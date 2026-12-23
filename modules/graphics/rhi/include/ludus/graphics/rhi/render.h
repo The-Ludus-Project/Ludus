@@ -80,8 +80,16 @@ struct ShaderDescription final
     std::string_view GlslEsEntry = "";
     /// Metal Shading Language 2.3 source, compiled at resource creation.
     std::string_view Msl = "";
-    /// Entry in Msl, independently verified against the compiled stage.
+    /// Entry in Msl or MetalLibrary, independently verified against the compiled stage.
     std::string_view MslEntry = "";
+    /// @brief Metal library (`.metallib`) that a host Mac compiled offline from Msl for the target OS and SDK.
+    ///
+    /// When it is not empty, CreateRasterShader on Metal loads these bytes instead of compiling Msl, which may
+    /// then be empty; MslEntry names the function. The bytes are copied during creation. Metal rejects a library
+    /// built for another platform, and creation then settles as Failed. Other backends ignore the field, and
+    /// CreateShader and native ray queries always compile Msl.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    ludus::foundation::BorrowedView<const ludus::foundation::uint8> MetalLibrary = {};
     /// @brief Direct3D 12 DXIL container (shader model 6.0), as written by the pinned DXC.
     ///
     /// The bytes are copied during CreateShader; the caller keeps them alive only for that

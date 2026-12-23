@@ -20,6 +20,11 @@ EXECUTABLE = "ludus_first_person_player"
 ENTRY_POINT = f"{APP}/Contents/MacOS/{EXECUTABLE}"
 SNAPSHOT = f"{APP}/Contents/Resources/world.luplay"
 SPAWN = f"{APP}/Contents/Resources/spawn.txt"
+# WB5: a project with ludus.rendering.json ships the Starting World's bound choice beside the World. The player
+# admits it against the table in place (apps/first_person_player/player_graph_selection.cpp).
+BOUND_GRAPHS = f"{APP}/Contents/Resources/bound-graphs"
+BOUND_GRAPH_FEATURE = "PlayableWorldBoundGraphs"
+BOUND_GRAPH_PROFILE = "metal"
 FRAMEWORKS = f"{APP}/Contents/Frameworks"
 # The player's install names the SDK runtime libraries it loads (apps/first_person_player/CMakeLists.txt).
 PLAYER_RUNTIME = f"{EXECUTABLE}.runtime.json"
@@ -105,7 +110,7 @@ def _prepared_header(snapshot: Path, *, world: str, spawn: str) -> dict:
 
 
 def verify_start_record(root: Path, record: dict, inventory: list[dict]) -> None:
-    fields(record, {"source", "spawn", "startSha256", "worldSha256", "snapshotSha256", "behavior"}, set(),
+    fields(record, {"source", "spawn", "startSha256", "worldSha256", "snapshotSha256", "behavior"}, {"graph"},
            "World package metadata")
     world = _world_path(record["source"])
     spawn = record["spawn"]
@@ -121,6 +126,78 @@ def verify_start_record(root: Path, record: dict, inventory: list[dict]) -> None
     header = _prepared_header(root / SNAPSHOT, world=world, spawn=spawn)
     if (header.get("behaviorPackage") is not None) != record["behavior"]:
         fail("packaged Behavior data differs from the recorded World", "InvalidPackage")
+    _verify_bound_graph(root, world, record.get("graph"), digests)
+
+
+def _verify_bound_graph(root: Path, world: str, graph, digests: dict[str, str]) -> None:
+    """The packaged bound graph is the recorded single choice, and nothing else ships under bound-graphs."""
+    from . import render_graph_binding_cook as bound
+    from .errors import ToolingError
+
+    shipped = {path for path in digests if path.startswith(f"{BOUND_GRAPHS}/")}
+    if graph is None:
+        if shipped:
+            fail("bound graph files are packaged without a recorded World graph", "InvalidPackage")
+        return
+    fields(graph, {"graph", "configuration", "binding", "table"}, set(), "World graph metadata")
+    if (not isinstance(graph["graph"], str) or not isinstance(graph["configuration"], str)
+            or not isinstance(graph["table"], str) or not DIGEST.fullmatch(graph["table"])
+            or not (graph["binding"] == "legacy"
+                    or isinstance(graph["binding"], str) and DIGEST.fullmatch(graph["binding"]))):
+        fail("invalid World graph metadata", "InvalidPackage")
+    try:
+        manifest = bound.verify_package(root / BOUND_GRAPHS, expected_identity=graph["table"])
+        selection = bound.select_choice(manifest, "world", world)
+    except ToolingError as error:
+        fail(f"packaged bound graph is invalid: {error.message}", "InvalidPackage")
+    binding = manifest["binding"]
+    revision = binding["sha256"] if binding["source"] == "file" else "legacy"
+    expected = {f"{BOUND_GRAPHS}/{bound.MANIFEST}"} | {f"{BOUND_GRAPHS}/{item['path']}" for item in manifest["payloads"]}
+    if (manifest["scope"] != "choice" or manifest["profile"] != BOUND_GRAPH_PROFILE or revision != graph["binding"]
+            or (selection["graph"], selection["configuration"]) != (graph["graph"], graph["configuration"])
+            or selection["artifact"] is None or shipped != expected):
+        fail("packaged bound graph differs from the recorded World graph", "InvalidPackage")
+
+
+def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch: Path, features,
+                        tool_resolver=None, root_compiler=None) -> dict | None:
+    """Cook the Starting World's default bound graph into the app, or None to play Engine Raster.
+
+    A project without ludus.rendering.json, or whose Starting World defaults to Engine Raster, ships no
+    table, as before bindings existed. Otherwise the one admitted choice is cooked for Metal and copied
+    flat into Resources/bound-graphs. An SDK whose player cannot read the table is refused before cooking,
+    so the package never silently substitutes Engine Raster for the bound graph.
+    """
+    from . import render_graph_binding_cook as bound
+    from . import render_graph_bindings as bindings
+    from .errors import ToolingError
+
+    if not (root / bindings.FILE_NAME).is_file():
+        return None
+    world = start.relative_world
+    try:
+        resolved = bindings.resolve(root, "world", world)
+    except ToolingError as error:
+        fail(f"{world} cannot start with its bound render graph: {error.message} Open World > Render Graphs to "
+             "repair the binding, then package again.", "GraphUnavailable")
+    if resolved["graph"] == bindings.RASTER:
+        return None
+    if BOUND_GRAPH_FEATURE not in features:
+        fail(f"{world} draws with {resolved['graph']}#{resolved['configuration']}, but the selected macOS Release "
+             "SDK's player only draws Engine Raster. Select an SDK with PlayableWorldBoundGraphs, or bind Engine "
+             "Raster as the Starting World's default.", "SdkIncompatible")
+    output = scratch / "bound-graphs"
+    try:
+        result = bound.cook(project=root, output=output, worlds=(world,), graph=resolved["graph"],
+                            configuration=resolved["configuration"], profile=BOUND_GRAPH_PROFILE,
+                            tool_resolver=tool_resolver, root_compiler=root_compiler)
+    except ToolingError as error:
+        fail(f"Could not cook {resolved['graph']}#{resolved['configuration']} for {world}: {error.message}",
+             "GraphUnavailable")
+    shutil.copytree(result["package"], payload / BOUND_GRAPHS)
+    binding = result["binding"]
+    return {"graph": resolved["graph"], "configuration": resolved["configuration"],
+            "binding": binding["sha256"] if binding["source"] == "file" else "legacy", "table": result["identity"]}
 
 
 def copy_player_frameworks(prefix: Path, payload: Path, runner, env) -> list[str]:
@@ -206,6 +283,8 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     entry.parent.mkdir(parents=True)
     shutil.copy2(player, entry)
     copy_player_frameworks(resolution.prefix, payload, runner, env)
+    graph = package_bound_graph(root=root, start=start, payload=payload, scratch=scratch,
+                                features=resolution.identity.features, tool_resolver=bound_graph_tools(root))
     (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
     (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": name,
@@ -222,6 +301,17 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     else:
         (payload / "NOTICE.txt").write_text("Built with Ludus. See licenses/Ludus for engine and third-party notices.\n",
                                              encoding="utf-8")
-    return player, {"source": start.relative_world, "spawn": start.spawn, "startSha256": start.settings_digest,
-                    "worldSha256": start.world_digest, "snapshotSha256": file_digest(snapshot),
-                    "behavior": needs_behavior}
+    record = {"source": start.relative_world, "spawn": start.spawn, "startSha256": start.settings_digest,
+              "worldSha256": start.world_digest, "snapshotSha256": file_digest(snapshot), "behavior": needs_behavior}
+    if graph is not None:
+        record["graph"] = graph
+    return player, record
+
+
+def bound_graph_tools(root: Path):
+    """Resolve each graph root's shader tools from the project's selected SDK, as Build & Preview does."""
+    def resolve(manifest):
+        from .render_graph_project import resolve_build_tools
+        tools, _ = resolve_build_tools(root, None, manifest)
+        return tools
+    return resolve

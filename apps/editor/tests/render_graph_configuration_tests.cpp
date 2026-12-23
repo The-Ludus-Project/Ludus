@@ -2,6 +2,8 @@
 #include "internal/render_graph_configuration_editor.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_pipeline.h"
+#include "internal/render_graph_shader_usages.h"
+#include "internal/render_graph_stage_bar.h"
 #include "internal/renderer_workspace.h"
 #include "mouse_fixture.h"
 
@@ -91,6 +93,72 @@ QJsonArray GetInputConnections(const RenderGraphDocument& document, const QStrin
     return result;
 }
 } // namespace
+
+TEST_CASE("a document without a loaded package reports no build manifest, stages or scene interface",
+          "[editor][render-graph][project-switch]")
+{
+    CHECK(GetRenderGraphManifestFile(ROOT_GRAPH) == QStringLiteral("main.lushader.json"));
+    CHECK(GetRenderGraphManifestFile({}).isEmpty() == true);
+    CHECK(GetRenderGraphManifestFile(QStringLiteral("main")).isEmpty() == true);
+
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakePackage(project), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const QJsonArray nodes =
+        GetConfiguration(document, ROOT_GRAPH, DEFAULT_CONFIGURATION).value(QStringLiteral("nodes")).toArray();
+    REQUIRE(nodes.isEmpty() == false);
+    const QString node = nodes.first().toObject().value(QStringLiteral("id")).toString();
+    document.Reset();
+    REQUIRE(document.GetRootGraph().isEmpty() == true);
+    // A view can still name a node of the package that was just closed.
+    CHECK(ListRenderGraphNodeStages(document, ROOT_GRAPH, DEFAULT_CONFIGURATION, node).isEmpty() == true);
+    RenderGraphSceneQueryBudgets budgets;
+    CHECK(document.GetSceneQueryBudgets(budgets) == false);
+    QString error;
+    CHECK(document.SetSceneQueryBudgets(budgets, error) == RenderGraphDocumentStatus::InvalidEdit);
+    CHECK(document.EnableSceneMaterials(error) == RenderGraphDocumentStatus::InvalidEdit);
+    CHECK(document.GetFiles().isEmpty() == true);
+}
+
+TEST_CASE("switching project with a node selected empties the canvas before closing its document",
+          "[editor][render-graph][project-switch]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(MakePackage(project)).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    const QJsonArray nodes = GetConfiguration(workspace.GetDocument(), canvas.GetFile(), canvas.GetConfiguration())
+                                 .value(QStringLiteral("nodes"))
+                                 .toArray();
+    REQUIRE(nodes.isEmpty() == false);
+    const QString node = nodes.first().toObject().value(QStringLiteral("id")).toString();
+    canvas.SelectNode(node);
+    REQUIRE(canvas.GetSelectedNodes() == QStringList{node});
+    QStringList leftFiles;
+    bool wasLoadedOnLeaving = false;
+    QObject::connect(&canvas,
+                     &RenderGraphCanvas::ConfigurationLeaving,
+                     &workspace,
+                     [&workspace, &leftFiles, &wasLoadedOnLeaving](const QString& file, const QString&) {
+                         if (leftFiles.isEmpty() == true)
+                         {
+                             wasLoadedOnLeaving = workspace.GetDocument().GetFiles().contains(file);
+                         }
+                         leftFiles.append(file);
+                     });
+    QTemporaryDir replacement;
+    REQUIRE(replacement.isValid() == true);
+    workspace.SetProject(replacement.path(), 2);
+    REQUIRE(leftFiles.isEmpty() == false);
+    CHECK(leftFiles.first() == ROOT_GRAPH);
+    CHECK(wasLoadedOnLeaving == true);
+    CHECK(canvas.GetSelectedNodes().isEmpty() == true);
+    CHECK(canvas.GetStageBar().GetStages().isEmpty() == true);
+}
 
 TEST_CASE("multiline shader failures preserve the render graph editing area", "[editor][render-graph][layout]")
 {

@@ -44,6 +44,15 @@ the logging sinks and the emergency path, where a direct, allocation-free,
 exception-free write to a file handle or `stderr` is exactly what is wanted.
 Do not use it for general engine diagnostics.
 
+RenderCallbacks may use standard streams only in the two entry points that
+preview programs call. `src/worker.cpp` duplicates standard output with
+`dup`/`dup2` (`_dup`/`_dup2` on Windows), so project text cannot enter the frame
+stream, then transfers frames with `read`/`write` (`_read`/`_write`). On POSIX it
+also arms `alarm`, which ends a worker whose host has gone.
+`src/replay.cpp` prints one JSON report with `std::fwrite`/`std::fflush`.
+`tests/worker_test.py` checks both programs. The runtime library, sessions and
+callbacks use neither.
+
 Assertions have a sanctioned independent emergency path in FoundationBase.
 They must not call normal Logging: the logger can itself be failing or holding
 locks. This path uses bounded buffers and private native OS byte output, not

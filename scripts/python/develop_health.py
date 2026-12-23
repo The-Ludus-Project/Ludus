@@ -45,10 +45,15 @@ DOCUMENTATION_SUITES = frozenset({"wiki", "wiki-macos", "wiki-macos-intel"})
 WINDOWS_EDITOR_JOBS = frozenset({"MSVC host and D3D12 / Editor", "MSVC host and D3D12 / Editor ASan"})
 WINDOWS_RUNTIME_ASAN_JOB = "MSVC host and D3D12 / MSVC ASan"
 WINDOWS_RUNTIME_SDK_DEVELOPMENT_JOB = "MSVC host and D3D12 / Runtime SDK (Development)"
-# Batch jobs that develop merged into another job. Batches run main's workflow definitions, so
-# until promotion a batch can fail a job that no branch dispatch runs any more; the successor runs
-# the same tests. Remove an entry once main defines the successor.
-PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
+# The browser job that webgpu-probe.yml's browser_tests_only dispatch runs after compile and package.
+BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
+# Batch jobs whose steps develop moved into another job. Batches run main's workflow definitions, so
+# until promotion a batch can fail a step that a branch dispatch runs only in the successor; either
+# job is then accepted, and the failed step decides which one proves the fix. Remove an entry once
+# main defines the successor.
+PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {
+    ("native", "Development and SDK"): "Vulkan pixels with validation layers",
+}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled", "startup_failure"})
@@ -282,6 +287,8 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
             options += f" -f evidence_job={job_id}"
     elif suite == "browser" and job == "compile-and-package":
         options = " -f compile_and_package_only=true"
+    elif suite == "browser" and job == BROWSER_TESTS_JOB:
+        options = " -f browser_tests_only=true"
     elif suite == "windows" and job in WINDOWS_EDITOR_JOBS:
         options = " -f editor_only=true"
     elif suite == "windows" and job == WINDOWS_RUNTIME_ASAN_JOB:
@@ -360,8 +367,11 @@ def evaluate(client, health: Health, *, body: object, head_sha: str, branch: str
         if not has_evidence(client, suite, job, head_sha):
             successor = PENDING_PROMOTION_SUCCESSORS.get((suite, job))
             described = f"`{job}` (or its develop successor `{successor}`)" if successor else f"`{job}`"
-            missing.append(f"- {name}: no successful {described} job on {head_sha}; run "
-                           f"`{dispatch_command(suite, branch, job)}`")
+            command = dispatch_command(suite, branch, job)
+            commands = f"`{command}`"
+            if successor and (moved := dispatch_command(suite, branch, successor)) != command:
+                commands += f", or `{moved}` if the failed step moved to the successor"
+            missing.append(f"- {name}: no successful {described} job on {head_sha}; run {commands}")
     if missing:
         return False, [header, "Prove each declared fix on this exact head commit, then re-run the "
                        f"{GATE_JOB} check:\n" + "\n".join(missing)]

@@ -16,6 +16,7 @@ import plistlib
 import tempfile
 import unittest
 
+from ludus_tools import device_package, render_graph_build
 import mobile_deploy
 from mobile_probe import Result
 
@@ -65,6 +66,10 @@ class FakeDevice:
         self.present_frame = True
         self.run_build_override: str | None = None
         self.pid = 400
+        self.demo: str | None = None
+        self.demo_override: str | None = None
+        self.demo_problem: str | None = None
+        self.exports_frame = False
 
 
 class FakeHost(mobile_deploy.DeployHost):
@@ -146,6 +151,9 @@ class FakeHost(mobile_deploy.DeployHost):
                 return answer({"error": {"code": 3002, "userInfo": {"NSLocalizedDescription": {
                     "string": "The application could not be verified: profile has not been explicitly trusted (0xe8008015)"}}}}, 1)
             self.device.installed[info["CFBundleIdentifier"]] = info.get(mobile_deploy.BUILD_KEY, "none")
+            self.device.demo = info.get(mobile_deploy.DEMO_KEY)
+            if self.device.demo is not None:
+                device_package.verify_package(app / mobile_deploy.DEMO_DIRECTORY, expected_identity=self.device.demo)
             return answer({"result": {"installedApplications": [{"bundleID": info["CFBundleIdentifier"]}]}})
         if arguments[:3] == ["device", "process", "launch"]:
             environment = json.loads(arguments[arguments.index("--environment-variables") + 1])
@@ -157,12 +165,26 @@ class FakeHost(mobile_deploy.DeployHost):
             nonce = environment[mobile_deploy.LAUNCH_ENVIRONMENT_VARIABLE]
             self.device.record = (f"LudusM1 event=shell pid={self.device.pid} ms=1 seq=0 generation=0 ticks=0 target=ios build=abc\n"
                                   f"LudusDeploy event=launch pid={self.device.pid} ms=1 build={build} launch={nonce} revision=abc\n")
-            if self.device.present_frame:
+            self.device.exports_frame = environment.get("LUDUS_DEMO_EXPORT_FRAME") == "1"
+            if self.device.demo is not None:
+                if self.device.demo_problem is not None:
+                    self.device.record += (f"LudusDemo event=stopped pid={self.device.pid} status=damaged "
+                                           f"detail={self.device.demo_problem}\n")
+                else:
+                    self.device.record += (f"LudusM2 event=first-present pid={self.device.pid} ms=2 "
+                                           f"demo={self.device.demo_override or self.device.demo} graph={'c' * 64}\n")
+            elif self.device.present_frame:
                 self.device.record += (f"LudusM2 event=first-present pid={self.device.pid} ms=2 host=1 window=1 swapchain=1 "
                                        "first=0 second=0 third=0 fourth=0 status=0 build=abc detail=clear\n")
             return answer({"result": {"process": {"processIdentifier": self.device.pid}}})
         if arguments[:3] == ["device", "copy", "from"]:
             destination = Path(arguments[arguments.index("--destination") + 1])
+            if destination.name in mobile_deploy.FRAME_FILES:
+                if not self.device.exports_frame:
+                    return Result(1, "no such file")
+                destination.write_bytes(json.dumps({"demo": self.device.demo}).encode()
+                                        if destination.suffix == ".json" else b"rgba")
+                return Result(0, "")
             if not self.device.record:
                 return Result(1, "no such file")
             destination.write_text(self.device.record)
@@ -481,6 +503,86 @@ class RecoveryTests(DeployTestCase):
         status, _, _ = self.run_job("reinstall", "--device", self.handle, "--profile", str(self.profile_path),
                                     "--frame-timeout", "0")
         self.assertEqual(status, 0)
+
+
+def write_demo(directory: Path, scene=b"scene") -> str:
+    """A minimal package that the desktop verifier accepts."""
+    payloads = {"world/scene.luscn": scene, "graph/runtime.lurgrt": b"graph", "shaders/a.metallib": b"MTLB"}
+    for name, data in payloads.items():
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_bytes(data)
+    data = device_package.encode_manifest({
+        "format": device_package.FORMAT, "version": device_package.VERSION, "target": {"id": "ipados-metal"},
+        "world": {"scene": "world/scene.luscn"}, "graph": {"runtime": "graph/runtime.lurgrt"},
+        "shaders": [{"library": "shaders/a.metallib"}],
+        "camera": {name: 0 for name in ("eye", "target", "up", "vertical_fov", "drawable", "aspect_policy")},
+        "payloads": [{"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                     for name, data in payloads.items()]})
+    (directory / device_package.MANIFEST).write_bytes(data)
+    return render_graph_build.digest(data)
+
+
+class DemoTests(DeployTestCase):
+    def setUp(self):
+        super().setUp()
+        self.player = self.make_app("ludus_device_player.app", b"player")
+        info = plistlib.loads((self.player / "Info.plist").read_bytes())
+        info["CFBundleExecutable"] = mobile_deploy.PLAYER_EXECUTABLE
+        (self.player / "Info.plist").write_bytes(plistlib.dumps(info))
+        self.demo = self.root / "demo"
+        self.identity = write_demo(self.demo)
+
+    def test_player_receives_the_verified_package_and_reports_its_identity(self):
+        saved = self.root / "frame"
+        status, output, report = self.deploy("--demo", str(self.demo), "--save-frame", str(saved), app=self.player)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.host.device.demo, self.identity)
+        self.assertEqual(report["demo"], {"package": self.identity[:mobile_deploy.SHORT_IDENTITY_CHARACTERS],
+                                          "graph": "c" * mobile_deploy.SHORT_IDENTITY_CHARACTERS})
+        self.assertEqual({path.name for path in saved.iterdir()}, set(mobile_deploy.FRAME_FILES))
+        self.assertFalse((self.player / mobile_deploy.DEMO_DIRECTORY).exists(), "the built app must stay unchanged")
+        self.assertEqual(list((self.state / mobile_deploy.STAGING_DIRECTORY).glob("*")), [])
+        self.assert_private(output + json.dumps(report))
+
+    def test_each_demo_gives_the_app_its_own_build_identity(self):
+        self.assertEqual(self.deploy("--demo", str(self.demo), app=self.player)[0], 0)
+        first = self.host.device.installed[BUNDLE]
+        write_demo(self.demo, scene=b"other scene")
+        self.assertEqual(self.deploy("--demo", str(self.demo), app=self.player)[0], 0)
+        self.assertNotEqual(self.host.device.installed[BUNDLE], first)
+
+    def test_published_output_directory_selects_its_current_generation(self):
+        output = self.root / "published"
+        identity = write_demo(output / "staged")
+        device_package.publish(output, output / "staged", identity, None)
+        self.assertEqual(self.deploy("--demo", str(output), app=self.player)[0], 0)
+        self.assertEqual(self.host.device.demo, identity)
+
+    def test_damaged_package_is_rejected_before_signing(self):
+        (self.demo / "world/scene.luscn").write_bytes(b"other")
+        status, _, report = self.deploy("--demo", str(self.demo), app=self.player)
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["failed"], "demo"))
+        self.assertIn("damaged", report["reason"])
+        self.assertEqual(self.installs(), [])
+
+    def test_only_the_device_player_takes_a_demo(self):
+        status, _, report = self.deploy("--demo", str(self.demo))
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["usage"], "demo"))
+        status, _, report = self.deploy("--save-frame", str(self.root / "frame"), app=self.player)
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["usage"], "demo"))
+        self.assertEqual(self.installs(), [])
+
+    def test_another_demo_on_the_device_fails(self):
+        self.host.device.demo_override = "d" * 64
+        status, _, report = self.deploy("--demo", str(self.demo), app=self.player)
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["failed"], "first-frame"))
+        self.assertIn("different demo", report["reason"])
+
+    def test_refused_demo_reports_the_message_the_device_shows(self):
+        self.host.device.demo_problem = "The demo file world/scene.luscn is damaged. Prepare the demo again."
+        status, _, report = self.deploy("--demo", str(self.demo), app=self.player)
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["failed"], "first-frame"))
+        self.assertIn("damaged. Prepare the demo again.", report["reason"])
 
 
 class RecordTests(unittest.TestCase):

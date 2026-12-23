@@ -3,7 +3,7 @@ local allowed: {[string]: boolean} = {
     assert = true, error = true, getmetatable = true, ipairs = true, next = true,
     pairs = true, rawequal = true, rawget = true, rawlen = true, select = true,
     tonumber = true, tostring = true, type = true, typeof = true,
-    _VERSION = true, _G = true, ["require"] = true, __ludus_api = true,
+    _VERSION = true, _G = true, ["require"] = true, __ludus_api = true, Debug = true,
 }
 return function(config: Config, state: State, event: Event, api: Api)
     for key in pairs(_G) do assert(allowed[key], "unexpected ambient global") end

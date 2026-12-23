@@ -52,8 +52,7 @@ bool AreSceneQueryBudgetsValid(const RenderGraphSceneQueryBudgets& budgets)
 
 bool RenderGraphDocument::GetSceneQueryBudgets(RenderGraphSceneQueryBudgets& outBudgets) const
 {
-    const QString manifestFile =
-        mRootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifestFile = GetRenderGraphManifestFile(mRootGraph);
     const QJsonObject manifest = QJsonDocument::fromJson(GetDraft(manifestFile)).object();
     const QJsonArray techniques = manifest.value(QStringLiteral("techniques")).toArray();
     const qsizetype index = FindSceneRayTechnique(techniques);
@@ -94,8 +93,7 @@ RenderGraphDocumentStatus RenderGraphDocument::SetSceneQueryBudgets(const Render
                 .arg(RenderGraphSceneQueryBudgets::MAX_VISIBILITY_QUERIES);
         return RenderGraphDocumentStatus::InvalidEdit;
     }
-    const QString manifestFile =
-        mRootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifestFile = GetRenderGraphManifestFile(mRootGraph);
     QJsonObject manifest = QJsonDocument::fromJson(GetDraft(manifestFile)).object();
     QJsonArray techniques = manifest.value(QStringLiteral("techniques")).toArray();
     const qsizetype index = FindSceneRayTechnique(techniques);

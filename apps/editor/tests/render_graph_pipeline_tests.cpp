@@ -536,6 +536,11 @@ TEST_CASE("legacy raster conversion retains shader state and resource ports", "[
     REQUIRE(document.Undo() == true);
     CHECK(GetConfiguration(document, LIBRARY, QStringLiteral("ColorAndDepth")) == configuration);
 
+    QJsonObject disabled = original;
+    disabled.insert(QStringLiteral("enabled"), false);
+    REQUIRE(MigrateRasterNode(disabled, manifest, node) == true);
+    CHECK(node.value(QStringLiteral("enabled")) == QJsonValue(false));
+
     QJsonObject ambiguous = manifest;
     QJsonArray techniques = ambiguous.value(QStringLiteral("techniques")).toArray();
     QJsonObject technique = techniques.at(0).toObject();
@@ -646,7 +651,7 @@ TEST_CASE("pipeline shader creation rejects conflicts without partial drafts",
     RenderGraphDocumentStatus expected = RenderGraphDocumentStatus::InvalidEdit;
     SECTION("case insensitive filename conflict")
     {
-        QFile file(QDir(package).filePath(QStringLiteral("shader_kernel.lusl")));
+        QFile file(QDir(package).filePath(QStringLiteral("kernel.lusl")));
         REQUIRE(file.open(QIODevice::WriteOnly) == true);
         REQUIRE(file.write("// user source\n") > 0);
         file.close();
@@ -692,7 +697,7 @@ TEST_CASE("pipeline shader creation rejects conflicts without partial drafts",
     }
     SECTION("file appears on disk after load")
     {
-        QFile file(QDir(package).filePath(QStringLiteral("shader_Kernel.lusl")));
+        QFile file(QDir(package).filePath(QStringLiteral("Kernel.lusl")));
         REQUIRE(file.open(QIODevice::WriteOnly) == true);
         REQUIRE(file.write("// external source\n") > 0);
         expected = RenderGraphDocumentStatus::Conflict;
@@ -780,7 +785,7 @@ TEST_CASE("pipeline shader creation reuses programs and preserves edited sources
                                          {QStringLiteral("program"), QStringLiteral("NewFragment")}}};
     node.insert(QStringLiteral("shaders"), shaders);
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-    const QString source = QStringLiteral("shader_NewVertex.lusl");
+    const QString source = QStringLiteral("NewVertex.lusl");
     REQUIRE(document.SetText(source, QByteArray("// authored replacement\n")) == RenderGraphDocumentStatus::Ok);
     const QByteArray manifest = document.GetDraft(QStringLiteral("main.lushader.json"));
     // Reuse the registered programs on a different pipeline without creating files.
@@ -1507,7 +1512,7 @@ TEST_CASE("shader renames and stage changes preserve one source per assignment",
                                    {QStringLiteral("program"), QStringLiteral("Program")}}};
     node.insert(QStringLiteral("shaders"), shaders);
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-    const QString originalSource = QStringLiteral("shader_Shader_trace_shader.lusl");
+    const QString originalSource = QStringLiteral("trace_shader.lusl");
     REQUIRE(document.GetFiles().contains(originalSource) == true);
     QStringList saved;
     REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
@@ -1519,7 +1524,7 @@ TEST_CASE("shader renames and stage changes preserve one source per assignment",
     shaders.replace(0, shader);
     node.insert(QStringLiteral("shaders"), shaders);
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-    const QString renamedSource = QStringLiteral("shader_Shader_trace_raygen.lusl");
+    const QString renamedSource = QStringLiteral("trace_raygen.lusl");
     CHECK(document.GetFiles().contains(originalSource) == false);
     CHECK(document.GetDraft(renamedSource) == authored);
     CHECK(document.GetFiles().size() == initialFiles + 1);
@@ -1550,7 +1555,7 @@ TEST_CASE("shader renames and stage changes preserve one source per assignment",
     node.insert(QStringLiteral("shaders"), shaders);
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
     CHECK(document.GetFiles().contains(renamedSource) == false);
-    CHECK(document.GetDraft(QStringLiteral("shader_SkyMiss.lusl")) == authored);
+    CHECK(document.GetDraft(QStringLiteral("SkyMiss.lusl")) == authored);
     REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
     RenderGraphDocument reloaded;
     REQUIRE(reloaded.Load(package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
@@ -1577,7 +1582,7 @@ TEST_CASE("shader edits reclaim only untouched unused generated sources",
     }
     node.insert(QStringLiteral("shaders"), shaders);
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-    const QString retained = QStringLiteral("shader_Shader_trace_authored.lusl");
+    const QString retained = QStringLiteral("trace_authored.lusl");
     REQUIRE(document.SetText(retained, QByteArray("// custom work must survive\n")) == RenderGraphDocumentStatus::Ok);
     const QJsonArray assigned = GetConfiguration(document, ROOT_GRAPH, DEFAULT_CONFIGURATION)
                                     .value(QStringLiteral("nodes"))
@@ -1590,7 +1595,7 @@ TEST_CASE("shader edits reclaim only untouched unused generated sources",
     const QStringList before = document.GetFiles();
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
     CHECK(document.GetFiles().size() == before.size() - 1);
-    CHECK(document.GetFiles().contains(QStringLiteral("shader_Shader_trace_unused.lusl")) == false);
+    CHECK(document.GetFiles().contains(QStringLiteral("trace_unused.lusl")) == false);
     CHECK(document.GetDraft(retained) == QByteArray("// custom work must survive\n"));
     REQUIRE(document.Undo() == true);
     CHECK(document.GetFiles() == before);
@@ -1634,12 +1639,12 @@ TEST_CASE("shared shader renames update all assignments and protect stages and e
             GetConfiguration(document, ROOT_GRAPH, DEFAULT_CONFIGURATION).value(QStringLiteral("nodes")).toArray();
         CHECK(nodes.at(nodes.size() - 2).toObject().value(QStringLiteral("shaders")) == QJsonArray{shader});
         CHECK(nodes.last().toObject().value(QStringLiteral("shaders")) == QJsonArray{shader});
-        CHECK(document.GetFiles().contains(QStringLiteral("shader_CameraRay.lusl")) == false);
-        CHECK(document.GetFiles().contains(QStringLiteral("shader_RenamedRay.lusl")) == true);
+        CHECK(document.GetFiles().contains(QStringLiteral("CameraRay.lusl")) == false);
+        CHECK(document.GetFiles().contains(QStringLiteral("RenamedRay.lusl")) == true);
     }
     SECTION("external destination")
     {
-        QFile external(QDir(package).filePath(QStringLiteral("shader_RenamedRay.lusl")));
+        QFile external(QDir(package).filePath(QStringLiteral("RenamedRay.lusl")));
         REQUIRE(external.open(QIODevice::WriteOnly) == true);
         REQUIRE(external.write("// external file\n") > 0);
         external.close();
@@ -1651,33 +1656,27 @@ TEST_CASE("shared shader renames update all assignments and protect stages and e
         QStringList saved;
         REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
         REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-        QFile external(QDir(package).filePath(QStringLiteral("shader_CameraRay.lusl")));
+        QFile external(QDir(package).filePath(QStringLiteral("CameraRay.lusl")));
         REQUIRE(external.open(QIODevice::WriteOnly) == true);
         REQUIRE(external.write("// changed in external editor\n") > 0);
         external.close();
         CHECK(document.Save(saved) == RenderGraphDocumentStatus::Conflict);
-        CHECK(QFileInfo::exists(QDir(package).filePath(QStringLiteral("shader_RenamedRay.lusl"))) == false);
+        CHECK(QFileInfo::exists(QDir(package).filePath(QStringLiteral("RenamedRay.lusl"))) == false);
     }
 }
 
-TEST_CASE("renaming a registered shader updates techniques and local include references",
+TEST_CASE("renaming a registered shader updates techniques and keeps an authored file name",
           "[editor][render-graph][pipeline][shader-creation]")
 {
     QTemporaryDir project;
     RenderGraphDocument document;
     const QDir package(MakePackage(project));
-    const QString luslHeader = QStringLiteral("main_shaders/interop.luslh");
-    const QByteArray luslBytes = QByteArrayLiteral("extern slang \"geometry.slang\" {}\n");
-    QFile interop(package.filePath(luslHeader));
-    REQUIRE(interop.open(QIODevice::WriteOnly) == true);
-    REQUIRE(interop.write(luslBytes) == luslBytes.size());
-    interop.close();
     REQUIRE(document.Load(package.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
     const QString original = QStringLiteral("main_shaders/geometry.slang");
     const QByteArray source = document.GetDraft(original);
     const QString consumer = QStringLiteral("main_shaders/color.slang");
-    REQUIRE(document.SetText(consumer, QByteArray("#include \"geometry.slang\"\n// keep this comment\n")) ==
-            RenderGraphDocumentStatus::Ok);
+    const QByteArray consumerBytes("#include \"geometry.slang\"\n// keep this comment\n");
+    REQUIRE(document.SetText(consumer, consumerBytes) == RenderGraphDocumentStatus::Ok);
     QJsonObject node = MakePipelineNode(QStringLiteral("GraphicsPipeline"), QStringLiteral("work"));
     REQUIRE(document.AddNode(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
     QJsonObject shader{{QStringLiteral("id"), QStringLiteral("vertex")},
@@ -1694,15 +1693,261 @@ TEST_CASE("renaming a registered shader updates techniques and local include ref
     {
         CHECK(technique.toObject().value(QStringLiteral("vertex")).toString() == QStringLiteral("CustomGeometry"));
     }
-    CHECK(document.GetFiles().contains(original) == false);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/shader_CustomGeometry.slang")) == source);
-    CHECK(document.GetDraft(consumer) ==
-          QByteArray("#include \"shader_CustomGeometry.slang\"\n// keep this comment\n"));
-    CHECK(document.GetDraft(luslHeader) == QByteArrayLiteral("extern slang \"shader_CustomGeometry.slang\" {}\n"));
-    REQUIRE(document.Undo() == true);
-    CHECK(document.GetDraft(luslHeader) == luslBytes);
+    bool hasProgram = false;
+    for (const QJsonValueConstRef value : manifest.value(QStringLiteral("programs")).toArray())
+    {
+        const QJsonObject program = value.toObject();
+        if (program.value(QStringLiteral("id")).toString() == QStringLiteral("CustomGeometry"))
+        {
+            hasProgram = true;
+            CHECK(program.value(QStringLiteral("source")).toString() == original);
+        }
+    }
+    CHECK(hasProgram == true);
+    // The author named this file, so the program rename leaves it and its includes alone.
     CHECK(document.GetDraft(original) == source);
-    CHECK(document.GetDraft(consumer).contains("geometry.slang") == true);
+    CHECK(document.GetDraft(consumer) == consumerBytes);
+    REQUIRE(document.Undo() == true);
+    CHECK(document.GetDraft(original) == source);
+}
+
+namespace
+{
+QString FindProgramSource(const RenderGraphDocument& document, const QString& program)
+{
+    const QJsonArray programs = QJsonDocument::fromJson(document.GetDraft(QStringLiteral("main.lushader.json")))
+                                    .object()
+                                    .value(QStringLiteral("programs"))
+                                    .toArray();
+    for (const QJsonValueConstRef value : programs)
+    {
+        if (value.toObject().value(QStringLiteral("id")).toString() == program)
+        {
+            return value.toObject().value(QStringLiteral("source")).toString();
+        }
+    }
+    return {};
+}
+
+void WritePackageFile(const QDir& package, const QString& file, const QByteArray& bytes)
+{
+    REQUIRE(QDir().mkpath(QFileInfo(package.filePath(file)).absolutePath()) == true);
+    QFile output(package.filePath(file));
+    REQUIRE(output.open(QIODevice::WriteOnly) == true);
+    REQUIRE(output.write(bytes) == bytes.size());
+}
+} // namespace
+
+TEST_CASE("moving a shader file updates programs, Buffer structs and includes in one undo step",
+          "[editor][render-graph][pipeline][shader-move]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    const QDir package(MakePackage(project));
+    const QString interop = QStringLiteral("main_shaders/interop.luslh");
+    WritePackageFile(package, interop, QByteArrayLiteral("extern slang \"geometry.slang\" {}\n"));
+    const QString consumer = QStringLiteral("main_shaders/color.slang");
+    // CRLF, a trailing comment and an unrelated include survive byte for byte.
+    WritePackageFile(package,
+                     consumer,
+                     QByteArray("#include \"depth.slang\"\r\n#include \"geometry.slang\" // vertex\r\n"));
+    REQUIRE(document.Load(package.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const QString original = QStringLiteral("main_shaders/geometry.slang");
+    const QString destination = QStringLiteral("main_shaders/raster/vertex_geometry.slang");
+    const QByteArray source = document.GetDraft(original);
+    QJsonObject buffer{{QStringLiteral("id"), QStringLiteral("records")},
+                       {QStringLiteral("kind"), QStringLiteral("Buffer")},
+                       {QStringLiteral("bytes"), 256},
+                       {QStringLiteral("shader_struct"),
+                        QJsonObject{{QStringLiteral("source"), original},
+                                    {QStringLiteral("type"), QStringLiteral("Record")},
+                                    {QStringLiteral("count"), 4}}}};
+    REQUIRE(document.AddNode(ROOT_GRAPH, DEFAULT_CONFIGURATION, buffer) == RenderGraphDocumentStatus::Ok);
+    const QStringList filesBefore = document.GetFiles();
+    QString error;
+    REQUIRE(document.MoveShaderSource(original, destination, error) == RenderGraphDocumentStatus::Ok);
+    CHECK(error.isEmpty() == true);
+    CHECK(document.GetFiles().contains(original) == false);
+    CHECK(document.GetDraft(destination) == source);
+    CHECK(FindProgramSource(document, QStringLiteral("Geometry")) == destination);
+    CHECK(GetNode(document, QStringLiteral("records"))
+              .value(QStringLiteral("shader_struct"))
+              .toObject()
+              .value(QStringLiteral("source"))
+              .toString() == destination);
+    CHECK(document.GetDraft(consumer) ==
+          QByteArray("#include \"depth.slang\"\r\n#include \"raster/vertex_geometry.slang\" // vertex\r\n"));
+    CHECK(document.GetDraft(interop) == QByteArrayLiteral("extern slang \"raster/vertex_geometry.slang\" {}\n"));
+    CHECK(QString::fromUtf8(document.GetHistory().GetUndoNameOrNull()) == QStringLiteral("Move Shader File"));
+    REQUIRE(document.Undo() == true);
+    CHECK(document.GetFiles() == filesBefore);
+    CHECK(document.GetDraft(original) == source);
+    CHECK(FindProgramSource(document, QStringLiteral("Geometry")) == original);
+    REQUIRE(document.Redo() == true);
+    QStringList saved;
+    REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
+    CHECK(QFileInfo::exists(package.filePath(original)) == false);
+    CHECK(QFileInfo::exists(package.filePath(destination)) == true);
+    RenderGraphDocument reloaded;
+    REQUIRE(reloaded.Load(package.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    CHECK(reloaded.GetFiles() == document.GetFiles());
+    CHECK(reloaded.GetDraft(consumer) == document.GetDraft(consumer));
+}
+
+TEST_CASE("moving a shader file rewrites its own includes and renames in place",
+          "[editor][render-graph][pipeline][shader-move]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    const QDir package(MakePackage(project));
+    const QString lighting = QStringLiteral("lighting.lusl");
+    WritePackageFile(package,
+                     lighting,
+                     QByteArray("#include \"scene_shader.luslh\"\n#include \"main_shaders/shared.luslh\"\n"));
+    WritePackageFile(package, QStringLiteral("main_shaders/shared.luslh"), QByteArray("#pragma once\n"));
+    REQUIRE(document.Load(package.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    QString error;
+    const QString destination = QStringLiteral("main_shaders/lighting.lusl");
+    REQUIRE(document.MoveShaderSource(lighting, destination, error) == RenderGraphDocumentStatus::Ok);
+    // The SDK header keeps its name; the package header is now beside the file.
+    CHECK(document.GetDraft(destination) == QByteArray("#include \"scene_shader.luslh\"\n#include \"shared.luslh\"\n"));
+    const QString renamed = QStringLiteral("main_shaders/direct_lighting.lusl");
+    REQUIRE(document.MoveShaderSource(destination, renamed, error) == RenderGraphDocumentStatus::Ok);
+    CHECK(QString::fromUtf8(document.GetHistory().GetUndoNameOrNull()) == QStringLiteral("Rename Shader File"));
+    CHECK(document.GetDraft(renamed).contains("#include \"shared.luslh\"") == true);
+    const uint64 revision = document.GetRevision();
+    REQUIRE(document.MoveShaderSource(renamed, renamed, error) == RenderGraphDocumentStatus::Ok);
+    CHECK(document.GetRevision() == revision);
+}
+
+TEST_CASE("rejected shader moves name the repair and leave the draft unchanged",
+          "[editor][render-graph][pipeline][shader-move]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    const QDir package(MakePackage(project));
+    const QString consumer = QStringLiteral("main_shaders/color.slang");
+    WritePackageFile(package, consumer, QByteArray("#include \"geometry.slang\"\n"));
+    REQUIRE(document.Load(package.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    // A file that appears on disk after load is not in the draft but still occupies the path.
+    WritePackageFile(package, QStringLiteral("main_shaders/late.slang"), QByteArray("// appeared later\n"));
+    const QString depth = QStringLiteral("main_shaders/depth.slang");
+    const uint64 revision = document.GetRevision();
+    struct RejectedMove final
+    {
+        QString Source;
+        QString Destination;
+        RenderGraphDocumentStatus Status;
+        QString Repair;
+    };
+    const RejectedMove moves[] = {
+        {consumer,
+         QStringLiteral("main_shaders/raster/color.slang"),
+         RenderGraphDocumentStatus::InvalidEdit,
+         QStringLiteral("same folder or below")},
+        {QStringLiteral("main_shaders/geometry.slang"),
+         QStringLiteral("geometry.slang"),
+         RenderGraphDocumentStatus::InvalidEdit,
+         QStringLiteral("main_shaders/color.slang")},
+        {depth,
+         QStringLiteral("main_shaders/color.slang"),
+         RenderGraphDocumentStatus::Conflict,
+         QStringLiteral("already exists")},
+        {depth,
+         QStringLiteral("main_shaders/Color.slang"),
+         RenderGraphDocumentStatus::Conflict,
+         QStringLiteral("already exists")},
+        {depth,
+         QStringLiteral("main_shaders/late.slang"),
+         RenderGraphDocumentStatus::Conflict,
+         QStringLiteral("on disk")},
+        {depth,
+         QStringLiteral("main_shaders/depth.lusl"),
+         RenderGraphDocumentStatus::InvalidEdit,
+         QStringLiteral("suffix")},
+        {depth, QStringLiteral("../depth.slang"), RenderGraphDocumentStatus::InvalidEdit, QStringLiteral("'..'")},
+        {depth,
+         QStringLiteral(".hidden/depth.slang"),
+         RenderGraphDocumentStatus::InvalidEdit,
+         QStringLiteral("leading dot")},
+        {depth, QStringLiteral("wrapper.slang"), RenderGraphDocumentStatus::InvalidEdit, QStringLiteral("reserved")},
+        {depth,
+         QStringLiteral("main_shaders/Depth.slang"),
+         RenderGraphDocumentStatus::Conflict,
+         QStringLiteral("letter case")},
+        {QStringLiteral("main.lushader.json"),
+         QStringLiteral("main_shaders/main.lushader.json"),
+         RenderGraphDocumentStatus::InvalidEdit,
+         QStringLiteral(".lusl")},
+    };
+    for (const RejectedMove& move : moves)
+    {
+        INFO(move.Source.toStdString() + " -> " + move.Destination.toStdString());
+        QString error;
+        CHECK(document.MoveShaderSource(move.Source, move.Destination, error) == move.Status);
+        CHECK(error.contains(move.Repair) == true);
+        CHECK(document.GetRevision() == revision);
+    }
+}
+
+TEST_CASE("new shader programs go to the chosen folder with readable generated names",
+          "[editor][render-graph][pipeline][shader-creation]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RenderGraphDocument document;
+    REQUIRE(document.Load(package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    QJsonObject node = MakePipelineNode(QStringLiteral("ComputePipeline"), QStringLiteral("edges"));
+    REQUIRE(document.AddNode(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
+    QJsonObject shader{{QStringLiteral("id"), QStringLiteral("edges")},
+                       {QStringLiteral("stage"), QStringLiteral("compute")},
+                       {QStringLiteral("program"), QStringLiteral("Program")}};
+    node.insert(QStringLiteral("shaders"), QJsonArray{shader});
+    QString error;
+    const uint64 revision = document.GetRevision();
+    CHECK(document.ApplyPipeline(ROOT_GRAPH,
+                                 DEFAULT_CONFIGURATION,
+                                 node,
+                                 &error,
+                                 RenderGraphShaderLanguage::Lusl,
+                                 QStringLiteral("../outside")) == RenderGraphDocumentStatus::InvalidEdit);
+    CHECK(error.contains(QStringLiteral("package folder")) == true);
+    CHECK(document.GetRevision() == revision);
+    REQUIRE(document.ApplyPipeline(ROOT_GRAPH,
+                                   DEFAULT_CONFIGURATION,
+                                   node,
+                                   &error,
+                                   RenderGraphShaderLanguage::Lusl,
+                                   QStringLiteral("passes/edges")) == RenderGraphDocumentStatus::Ok);
+    // The row repeats the node's name, so neither the program nor the file repeats it.
+    CHECK(GetNode(document, QStringLiteral("edges"))
+              .value(QStringLiteral("shaders"))
+              .toArray()
+              .at(0)
+              .toObject()
+              .value(QStringLiteral("program"))
+              .toString() == QStringLiteral("Shader_edges"));
+    const QString source = QStringLiteral("passes/edges/edges.lusl");
+    CHECK(FindProgramSource(document, QStringLiteral("Shader_edges")) == source);
+    CHECK(document.GetFiles().contains(source) == true);
+    QStringList saved;
+    REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
+    CHECK(QFileInfo::exists(QDir(package).filePath(source)) == true);
+    // A program rename moves the generated file within its folder.
+    shader.insert(QStringLiteral("program"), QStringLiteral("EdgeTable"));
+    node = GetNode(document, QStringLiteral("edges"));
+    node.insert(QStringLiteral("shaders"), QJsonArray{shader});
+    REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node, &error) == RenderGraphDocumentStatus::Ok);
+    CHECK(FindProgramSource(document, QStringLiteral("EdgeTable")) == QStringLiteral("passes/edges/EdgeTable.lusl"));
+    // Once the author names the file, later program renames keep it.
+    REQUIRE(document.MoveShaderSource(QStringLiteral("passes/edges/EdgeTable.lusl"),
+                                      QStringLiteral("passes/edge_table.lusl"),
+                                      error) == RenderGraphDocumentStatus::Ok);
+    shader.insert(QStringLiteral("program"), QStringLiteral("EdgeTableKernel"));
+    node = GetNode(document, QStringLiteral("edges"));
+    node.insert(QStringLiteral("shaders"), QJsonArray{shader});
+    REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node, &error) == RenderGraphDocumentStatus::Ok);
+    CHECK(FindProgramSource(document, QStringLiteral("EdgeTableKernel")) == QStringLiteral("passes/edge_table.lusl"));
 }
 
 TEST_CASE("ray state defaults are automatic and explicit overrides survive reset undo and save",
@@ -3319,18 +3564,17 @@ TEST_CASE("generated shader row renames avoid programs in other graph scopes",
     assignShader(LIBRARY, QStringLiteral("ColorAndDepth"), node, QStringLiteral("kernel"), QStringLiteral("Program"));
     assignShader(ROOT_GRAPH, DEFAULT_CONFIGURATION, node, QStringLiteral("shader"), QStringLiteral("Program"));
     const QByteArray imported = document.GetDraft(LIBRARY);
-    const QByteArray sharedSource = document.GetDraft(QStringLiteral("shader_Shader_work_kernel.lusl"));
+    const QByteArray sharedSource = document.GetDraft(QStringLiteral("work_kernel.lusl"));
     const QByteArray authored("// preserve authored source through a generated rename\n");
-    REQUIRE(document.SetText(QStringLiteral("shader_Shader_work_shader.lusl"), authored) ==
-            RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.SetText(QStringLiteral("work_shader.lusl"), authored) == RenderGraphDocumentStatus::Ok);
     assignShader(ROOT_GRAPH,
                  DEFAULT_CONFIGURATION,
                  GetNode(document, QStringLiteral("work")),
                  QStringLiteral("kernel"),
                  QStringLiteral("Shader_work_shader"));
     CHECK(document.GetDraft(LIBRARY) == imported);
-    CHECK(document.GetDraft(QStringLiteral("shader_Shader_work_kernel.lusl")) == sharedSource);
-    CHECK(document.GetDraft(QStringLiteral("shader_Shader_work_kernel_2.lusl")) == authored);
+    CHECK(document.GetDraft(QStringLiteral("work_kernel.lusl")) == sharedSource);
+    CHECK(document.GetDraft(QStringLiteral("work_kernel_2.lusl")) == authored);
     CHECK(GetNode(document, QStringLiteral("work"))
               .value(QStringLiteral("shaders"))
               .toArray()
@@ -3339,9 +3583,9 @@ TEST_CASE("generated shader row renames avoid programs in other graph scopes",
               .value(QStringLiteral("program"))
               .toString() == QStringLiteral("Shader_work_kernel_2"));
     REQUIRE(document.Undo() == true);
-    CHECK(document.GetDraft(QStringLiteral("shader_Shader_work_shader.lusl")) == authored);
+    CHECK(document.GetDraft(QStringLiteral("work_shader.lusl")) == authored);
     REQUIRE(document.Redo() == true);
-    CHECK(document.GetDraft(QStringLiteral("shader_Shader_work_kernel_2.lusl")) == authored);
+    CHECK(document.GetDraft(QStringLiteral("work_kernel_2.lusl")) == authored);
 }
 
 TEST_CASE("program assignment failure names the shared manifest and offers a working repair",
@@ -3380,7 +3624,7 @@ TEST_CASE("generated program names skip external source conflicts without overwr
     RenderGraphDocument document;
     REQUIRE(document.Load(package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
     const QByteArray external("// external source\n");
-    QFile source(QDir(package).filePath(QStringLiteral("shader_Shader_work_kernel.lusl")));
+    QFile source(QDir(package).filePath(QStringLiteral("work_kernel.lusl")));
     REQUIRE(source.open(QIODevice::WriteOnly) == true);
     REQUIRE(source.write(external) == external.size());
     source.close();
@@ -3391,7 +3635,7 @@ TEST_CASE("generated program names skip external source conflicts without overwr
                                        {QStringLiteral("stage"), QStringLiteral("compute")},
                                        {QStringLiteral("program"), QStringLiteral("Program")}}});
     REQUIRE(document.ApplyPipeline(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
-    CHECK(document.GetFiles().contains(QStringLiteral("shader_Shader_work_kernel_2.lusl")) == true);
+    CHECK(document.GetFiles().contains(QStringLiteral("work_kernel_2.lusl")) == true);
     REQUIRE(source.open(QIODevice::ReadOnly) == true);
     CHECK(source.readAll() == external);
 }

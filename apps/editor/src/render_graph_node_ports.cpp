@@ -9,6 +9,21 @@
 
 namespace ludus::editor
 {
+foundation::int32 GetSwitchInputCount(const QJsonObject& node)
+{
+    return qBound(MIN_SWITCH_INPUTS, node.value(QStringLiteral("input_count")).toInt(), MAX_SWITCH_INPUTS);
+}
+
+QString GetSwitchInputName(foundation::int32 number)
+{
+    return QStringLiteral("input%1").arg(number);
+}
+
+QString GetSelectedSwitchInput(const QJsonObject& node)
+{
+    return GetSwitchInputName(node.value(QStringLiteral("selected")).toInt());
+}
+
 QVector<RenderGraphPort> ReadRenderGraphInterfacePorts(const QJsonArray& ports)
 {
     QVector<RenderGraphPort> result;
@@ -31,6 +46,15 @@ bool GetRenderGraphNodePorts(const RenderGraphDocument& document,
         ports.Inputs = ReadRenderGraphInterfacePorts(GetUpscaleInputPorts(node));
         ports.Outputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};
     }
+    else if (kind == QStringLiteral("Switch"))
+    {
+        const foundation::int32 count = GetSwitchInputCount(node);
+        for (foundation::int32 number = 1; number <= count; ++number)
+        {
+            ports.Inputs.append({GetSwitchInputName(number), QStringLiteral("ColorTexture")});
+        }
+        ports.Outputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};
+    }
     else if (IsPipelineNode(kind) == true)
     {
         ports.Inputs = ReadRenderGraphInterfacePorts(node.value(QStringLiteral("inputs")).toArray());
@@ -38,7 +62,7 @@ bool GetRenderGraphNodePorts(const RenderGraphDocument& document,
         ports.Outputs = ReadRenderGraphInterfacePorts(node.value(QStringLiteral("outputs")).toArray());
     }
     else if (kind == QStringLiteral("Accumulate") || kind == QStringLiteral("ToneMap") ||
-             kind == QStringLiteral("Denoise"))
+             kind == QStringLiteral("Denoise") || kind == QStringLiteral("Antialias"))
     {
         ports.Inputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};
         ports.Outputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};

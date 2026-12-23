@@ -5,7 +5,8 @@ viewport camera, the project graph with its configuration and Graph settings, an
 and artifact revisions. It reuses the Editor's World extraction and SceneCook (`ludus_editor
 --capture-device-world`), the RG1 graph and shader build, the RG3 runtime cook and the pinned
 shader chain, then compiles each Metal stage for the device with the platform's own Metal compiler.
-It never selects Engine Raster or any other renderer in place of the project graph.
+It never selects Engine Raster or any other renderer in place of the project graph. A project with
+saved graph bindings must admit the root and configuration for the World (render_graph_binding_cook).
 
 Publication follows the RG1 build tree contract (see docs/architecture/playable-world-workflow.md,
 "Play on Device"): each verified demo is an immutable generation named by its manifest identity, and
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import render_graph_binding_cook as bound
 from . import render_graph_build as build
 from . import render_graph_execution as execution
 from . import render_graph_reload as reload
@@ -82,6 +84,8 @@ MAX_PAYLOAD_BYTES = MAX_SCENE_BYTES + MAX_RUNTIME_BYTES + MAX_LIBRARIES * MAX_LI
 # Bytes hashed per read when verifying a payload.
 HASH_CHUNK_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+# Members of one JSON object in the player's reader (FoundationParsing, MAX_JSON_OBJECT_MEMBERS).
+MAX_GRAPH_SOURCES = 256
 MAX_COORDINATE = 1.0e7
 # Bounds of a captured drawable, in pixels, for the camera aspect policy.
 MAX_DRAWABLE_EXTENT = 16384
@@ -244,17 +248,20 @@ def build_graph(*, manifest, root, output, runtime, configuration, cancel, tools
                'source': artifact['bytes'], 'source_file': programs.get(program, {}).get('source', '')}
               for (program, stage, profile), artifact in sorted(contents['artifacts'].items(),
                                                                  key=lambda item: item[1]['ordinal'])]
+    plan = contents['plan']
+    exports_color = any(output['kind'] == 'Export' and plan['resources'][output['resource']]['type'] == 'ColorTexture'
+                        for output in plan['roots'])
     return {'generation': generation.name, 'provenance': package['provenance'], 'tools': package['tools'],
             'root_graph': package['source_map']['root_graph'],
             'operations': [{'node': operation['id'], 'kind': operation['kind']}
-                           for operation in execution.runtime_operations(contents['plan'])],
+                           for operation in execution.runtime_operations(plan)], 'exports_color': exports_color,
             'stages': stages, 'runtime_sha256': cooked['sha256'], 'interface_identity': cooked['interface_identity'],
             'uniform_values': cooked['uniform_values'], 'cache_hits': report.get('cache_hits', 0),
             'cache_misses': report.get('cache_misses', 0)}
 
 
 def admit_operations(graph, target, configuration):
-    """Reject an operation the target cannot run, naming its node and the repair."""
+    """Reject an operation the target cannot run, or a graph without an image to show, naming the repair."""
     settings = TARGETS[target]
     for operation in graph['operations']:
         kind = operation['kind']
@@ -265,6 +272,9 @@ def admit_operations(graph, target, configuration):
         fail('Unsupported', f'{graph["root_graph"]}#{configuration}: node {node} is a {kind} pass, which '
              f'{settings["platform"]} {settings["backend"]} cannot run in Play on Device. {repair}',
              location={'source': graph['root_graph'], 'configuration': configuration, 'node': node})
+    require(graph['exports_color'], 'Unsupported', f'{graph["root_graph"]}#{configuration} exports no color texture for '
+            'the device to show. Connect its final color to an Export node, as the World viewport also requires, and '
+            'prepare again.', location={'source': graph['root_graph'], 'configuration': configuration})
 
 
 def device_stages(graph, target, manifest_label):
@@ -476,6 +486,8 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
         build.validate_manifest(value)
     except ToolingError as error:
         fail('Source', f'{graph_label}: {error.message}', location={'source': graph_label})
+    # The saved graph bindings must admit this root and configuration for the World (WB4).
+    binding = bound.admit_root_choice(root, 'world', world, manifest_path, configuration)
     profile = TARGETS[target]['profile']
     require(profile in value['profiles'], 'Unsupported', f'{graph_label} does not build the {profile} profile. Add '
             f'"{profile}" to its profiles and prepare again.', location={'source': graph_label})
@@ -531,8 +543,14 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
                                 'msl_sha256': build.digest(stage['source']), 'library': relative,
                                 'library_sha256': library_digest})
             checkpoint(cancel)
+            require(len(summary['provenance']) <= MAX_GRAPH_SOURCES, 'Capacity', f'{graph_label} has '
+                    f'{len(summary["provenance"])} source files; a device demo holds at most {MAX_GRAPH_SOURCES}. '
+                    'Remove unused files from the graph package.', location={'source': graph_label})
             require(reload.fingerprint(package_root) == sources_before, 'Stale', f'The sources of {graph_label} '
                     'changed during preparation. Save them and prepare again.', location={'source': graph_label})
+            require(bound.binding_revision(root) == {key: binding[key] for key in ('source', 'sha256')}, 'Stale',
+                    'The graph bindings changed during preparation. Save them and prepare again.',
+                    location={'source': 'ludus.rendering.json'})
             if applied_world is None:
                 saved_digest, _ = digest_file(root / world, MAX_WORLD_BYTES, 'World')
                 require(saved_digest == capture['savedFileSha256'], 'Stale', f'{world} changed during '
@@ -565,7 +583,7 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
                           'interface_identity': summary['interface_identity'], 'runtime': GRAPH_RUNTIME,
                           'runtime_sha256': summary['runtime_sha256'], 'settings': settings,
                           'uniform_values': summary['uniform_values'], 'passes': summary['operations'],
-                          'sources': summary['provenance']},
+                          'sources': summary['provenance'], 'binding': binding},
                 'shaders': shaders,
                 'tools': {'graph': summary['tools'], 'metal': identity},
                 'payloads': payloads,

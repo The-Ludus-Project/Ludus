@@ -190,6 +190,8 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/LudusGame.cmake")
     include("${CMAKE_CURRENT_LIST_DIR}/LudusGame.cmake")
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/LudusRenderCallbacks.cmake")
+
 # Public application compile/link policy helper for generated templates. Applies
 # C++23 + no-exceptions to an application target WITHOUT exporting engine
 # build-warning flags or any private target (design "Resolution and CMake

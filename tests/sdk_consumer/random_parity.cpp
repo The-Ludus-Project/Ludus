@@ -62,21 +62,26 @@ rhi::ReadbackTicket gReadback;
 usize gReadbackOffset = 0;
 Stage gStage = Stage::CreateResources;
 usize gMismatchCount = 0;
+ComplexPrecision gComplexPrecision;
 bool gHasFailed = false;
 bool gIsDone = false;
 #if defined(LUDUS_PLATFORM_WEB)
 core::UniquePtr<ludus::platform::Window> gWindow;
 // clang-format off
-EM_JS(void, Report, (uint32 stage, int32 hasFailed, int32 isDone, uint32 caseCount, uint32 mismatchCount), {
+EM_JS(void, Report, (uint32 stage, int32 hasFailed, int32 isDone, uint32 caseCount, uint32 mismatchCount,
+                    uint32 complexComponentCount, uint32 complexStrictExcessCount, float32 complexMaximumError), {
     const node = document.querySelector('#status');
     node.dataset.state = hasFailed ? 'failed' : isDone ? 'passed' : 'loading';
     node.dataset.stage = stage;
     node.dataset.cases = caseCount;
     node.dataset.mismatches = mismatchCount;
+    node.dataset.complexComponents = complexComponentCount;
+    node.dataset.complexStrictExcess = complexStrictExcessCount;
+    node.dataset.complexMaximumError = complexMaximumError;
 });
 // clang-format on
 #else
-void Report(uint32, int32, int32, uint32, uint32) noexcept {}
+void Report(uint32, int32, int32, uint32, uint32, uint32, uint32, float32) noexcept {}
 #endif
 bool IsAccepted(rhi::RasterStatus status) noexcept
 {
@@ -92,11 +97,20 @@ void Stop(bool hasFailed) noexcept
                    static_cast<uint32>(gStage),
                    gCorpus.GetCases().GetSize(),
                    gMismatchCount);
+    // Strict Complex32 precision is reported, not accepted on: physical qualification checks it.
+    LUDUS_LOG_INFO(LOG_RANDOM_PARITY,
+                   "Complex32 components {}; outside strict bound {}; maximum normalized error {}",
+                   gComplexPrecision.ComponentCount,
+                   gComplexPrecision.StrictExcessCount,
+                   gComplexPrecision.MaximumNormalizedError);
     Report(static_cast<uint32>(gStage),
            hasFailed == true ? 1 : 0,
            1,
            static_cast<uint32>(gCorpus.GetCases().GetSize()),
-           static_cast<uint32>(gMismatchCount));
+           static_cast<uint32>(gMismatchCount),
+           static_cast<uint32>(gComplexPrecision.ComponentCount),
+           static_cast<uint32>(gComplexPrecision.StrictExcessCount),
+           gComplexPrecision.MaximumNormalizedError);
     rhi::Shutdown();
     (void)logging::LogSystem::Shutdown();
 #if defined(LUDUS_PLATFORM_WEB)
@@ -215,6 +229,7 @@ void CompareAndStop() noexcept
         return;
     }
     gMismatchCount = comparison.MismatchCount;
+    gComplexPrecision = comparison.Complex;
     for (usize i = 0; i < comparison.MismatchCount && i < MAX_REPORTED_MISMATCHES; ++i)
     {
         const ParityMismatch& mismatch = comparison.Reported[i];

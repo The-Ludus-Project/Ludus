@@ -1,5 +1,6 @@
 // Shared CLI result records and readable Error List details, without a device.
 #include "internal/error_list.h"
+#include "internal/log_buffer.h"
 #include "internal/render_graph_job.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -316,6 +317,22 @@ TEST_CASE("CMake diagnostics keep their whole message and repeats are one row", 
     CHECK(entries.at(0).Count == 2);
     CHECK(entries.at(0).SourceIndex == 0);
     CHECK(entries.at(0).Location == QStringLiteral("23"));
+}
+
+TEST_CASE("Build diagnostics leave render callback builds to the Logic window", "[editor][diagnostics]")
+{
+    const QString begin = QLatin1StringView(ludus::editor::CALLBACK_BUILD_BEGIN) + QLatin1Char('\n');
+    const QString end = QLatin1StringView(ludus::editor::CALLBACK_BUILD_END) + QLatin1Char('\n');
+    const QString callback = QStringLiteral("meter.cpp:3: error: failure\n");
+    const QString game = QStringLiteral("game.cpp:4: error: failure\n");
+    CHECK(ParseBuildErrorEntries(begin + callback).isEmpty() == true);
+    // Truncation can remove the first line of a callback build.
+    for (const QString& output : {begin + callback + end + game, game + begin + callback, callback + end + game})
+    {
+        const QList<ErrorListEntry> entries = ParseBuildErrorEntries(output);
+        REQUIRE(entries.size() == 1);
+        CHECK(entries.at(0).File == QStringLiteral("game.cpp"));
+    }
 }
 
 TEST_CASE("Error List reports new errors and warnings once per changed result", "[editor][diagnostics]")

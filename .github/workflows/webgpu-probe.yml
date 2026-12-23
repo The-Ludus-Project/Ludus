@@ -76,6 +76,8 @@ on:
       - 'modules/content/voxel_format/**'
       - 'modules/content/voxel/**'
       - 'tools/web-voxel-probe/**'
+      - 'modules/runtime/render_variables/**'
+      - 'tools/web-render-variables-probe/**'
       - 'modules/foundation/identity/**'
       - 'modules/foundation/containers/**'
       - 'modules/foundation/time/**'
@@ -118,9 +120,15 @@ on:
         description: Run the compile and package job with the same checks as batch validation.
         type: boolean
         default: false
+      browser_tests_only:
+        description: >-
+          Run compile and package with the same checks as batch validation, then the packaged browser
+          tests. Skips the ICU probe and the advisory analyzer review, which batches do not run.
+        type: boolean
+        default: false
 
 concurrency:
-  group: webgpu-probe-${{ inputs.batch_sha || github.ref }}${{ inputs.compile_and_package_only && '-compile-and-package' || '' }}
+  group: webgpu-probe-${{ inputs.batch_sha || github.ref }}${{ inputs.compile_and_package_only && '-compile-and-package' || '' }}${{ inputs.browser_tests_only && '-browser-tests' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -329,7 +337,7 @@ jobs:
             ./scripts/check "$preset" --tidy
           done
       - name: Review complete browser analyzer baselines
-        if: inputs.batch_sha == '' && github.event_name != 'pull_request' && !inputs.compile_and_package_only
+        if: inputs.batch_sha == '' && github.event_name != 'pull_request' && !inputs.compile_and_package_only && !inputs.browser_tests_only
         continue-on-error: true
         run: |
           failed=0
@@ -450,7 +458,7 @@ jobs:
           if-no-files-found: error
 
   localization-icu-wasm:
-    if: ${{ !inputs.compile_and_package_only && (github.event_name != 'pull_request' || github.base_ref != 'develop') }}
+    if: ${{ !inputs.compile_and_package_only && !inputs.browser_tests_only && (github.event_name != 'pull_request' || github.base_ref != 'develop') }}
     # Separate runner: the ICU host data build and two wasm ICU compiles would
     # push compile-and-package past its timeout.
     name: L0 ICU backend probe (wasm)

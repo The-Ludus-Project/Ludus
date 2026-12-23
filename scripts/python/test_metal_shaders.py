@@ -238,6 +238,89 @@ class NoinlineTests(unittest.TestCase):
 
 
 
+# The pinned slangc (2026.1.2) output for a `double` that reaches its Metal or WGSL emitter.
+SLANG_DOUBLE_CRASH = (
+    "main_shaders/generate.lusl(14): note 99999: an internal error threw an exception while working on code near "
+    "this location\n"
+    "    double2 directComplexAmplitude = double2(0.0l);\n"
+    "                                     ^\n"
+    "(0): error 99999: Slang compilation aborted due to an exception of N5Slang13InternalErrorE: unexpected: "
+    "'double' type emitted\n"
+    "For assistance, file an issue on GitHub (https://github.com/shader-slang/slang/issues) or join the Slang "
+    "Discord (https://khr.io/slangdiscord)\n")
+FLOAT64_SOURCE = """RWStructuredBuffer<float> result;
+[numthreads(1, 1, 1)]
+void Main(uint3 id : SV_DispatchThreadID)
+{
+    double2 value = double2(id.xy);
+    result[0] = float(value.x * value.y);
+}
+"""
+
+
+class Float64TargetTests(unittest.TestCase):
+    def test_slang_crash_becomes_a_located_error_with_the_repair(self):
+        for target, name in (("metal", "Metal"), ("wgsl", "WebGPU"), (None, "Metal or WebGPU")):
+            explained = DRIVER.explain_unsupported_float64(SLANG_DOUBLE_CRASH, target)
+            lines = explained.split("\n")
+            self.assertTrue(lines[0].startswith(f"main_shaders/generate.lusl(14): error: float64 is not available on {name}:"),
+                            lines[0])
+            self.assertIn("Use float32", lines[0])
+            self.assertEqual(lines[1:3], ["    double2 directComplexAmplitude = double2(0.0l);",
+                                          "                                     ^"])
+            self.assertNotIn("99999", explained)
+            self.assertNotIn("InternalError", explained)
+            self.assertNotIn("For assistance", explained)
+
+    def test_crash_without_a_note_is_reported_unlocated(self):
+        output = SLANG_DOUBLE_CRASH.split("\n", 3)[3]
+        self.assertEqual(DRIVER.explain_unsupported_float64(output, "metal"),
+                         "error: " + DRIVER.float64_unavailable_message("metal"))
+
+    def test_other_failures_are_unchanged(self):
+        for output in ("", "a.slang(3): error 30015: undefined identifier 'x'.\n",
+                       "(0): error 99999: Slang compilation aborted due to an exception of X: unexpected: other\n"):
+            self.assertEqual(DRIVER.explain_unsupported_float64(output, "metal"), output)
+
+    def test_translated_metal_double_is_rejected_at_its_line(self):
+        code = ('#include <metal_stdlib>\n#line 10 "main_shaders/generate.lusl"\nfloat a = 1.0;\n'
+                'double2 b = double2(0.0);\n')
+        with self.assertRaisesRegex(RuntimeError, r"^main_shaders/generate\.lusl\(11\): error: float64 is not "
+                                                  r"available on Metal"):
+            DRIVER.reject_metal_float64(code)
+        with self.assertRaisesRegex(RuntimeError, r"^error: float64 is not available on Metal"):
+            DRIVER.reject_metal_float64("kernel void Main()\n{\n    double value = 0.0;\n}\n")
+        for code in ("float doubled = 2.0;\n", "// double precision is not used\n", "float4x4 doubleSided;\n"):
+            DRIVER.reject_metal_float64(code)
+
+    def test_metal_raster_double_float_is_rejected_while_compute_is_allowed(self):
+        code = ('#include <metal_stdlib>\n#line 12 "main_shaders/shade.lusl"\nfloat a = 1.0;\n'
+                'struct DoubleFloat_0 { float High_0; float Low_0; };\n')
+        for stage in ("vertex", "fragment"):
+            with self.assertRaisesRegex(RuntimeError, rf"^main_shaders/shade\.lusl\(13\): error: DoubleFloat is not "
+                                                      rf"allowed in Metal {stage} stages"):
+                DRIVER.reject_metal_raster_double_float(code, stage)
+        DRIVER.reject_metal_raster_double_float(code, "compute")
+        for benign in ("// DoubleFloat is unused\n", "float doubleFloatCount = 1.0;\n"):
+            DRIVER.reject_metal_raster_double_float(benign, "fragment")
+
+    def test_pinned_slang_double_crash_is_explained(self):
+        compiler = ROOT / "out/shader-tools/slang/bin/slangc"
+        if compiler.is_file() is False:
+            self.skipTest("the pinned slangc is not installed in this checkout")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "float64.slang"
+            source.write_text(FLOAT64_SOURCE)
+            for target in ("metal", "wgsl"):
+                with self.assertRaises(RuntimeError) as failure:
+                    DRIVER.run([str(compiler), str(source), "-target", target, "-profile", "sm_6_0", "-entry", "Main",
+                                "-stage", "compute", "-o", str(Path(temporary) / f"out.{target}")])
+                explained = DRIVER.explain_unsupported_float64(str(failure.exception), target)
+                self.assertRegex(explained, r"float64\.slang\(5\): error: float64 is not available on ")
+                self.assertNotIn("InternalError", explained)
+
+
+
 class MetalIndentationTests(unittest.TestCase):
     def test_generated_indentation_is_removed_without_changing_lines(self):
         source = 'kernel void main()\n{\n' + ' ' * 100 + 'value = 2;\n}\n'

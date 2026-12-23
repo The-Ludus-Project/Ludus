@@ -12,8 +12,9 @@ function(_ludus_render_graph_helper_files out)
         renderer_clear_coat_trial.lusl renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
         renderer_atmosphere_layout.luslh
-        renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h conductor_spectrum.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_query.slang emitter_chord.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
+        renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h conductor_spectrum.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_query.slang emitter_chord.slang scene_edge_hit.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh math.luslh scene_shader.luslh scene_payload.luslh scene_triangle_queries.luslh renderer_deferred_fullscreen.luslh
+        spatial_antialiasing.luslh
         wave_scene_layout.h wave_scene_queries.slang wave_connection_layout.h wave_connection.slang wave_field.slang wave_utd_edge.slang wave_sampling.slang wave_polarization.slang wave_polarization_layout.h wave_sampling_layout.h wave_edge_diffraction.slang wave_fraunhofer_diffraction.slang wave_relay.slang wave_reference_scene.slang elliptical_cone.slang spectral_sensor.slang spectral_sensor_layout.h
         ray_triangle_loop.slang ray_line_visibility.slang ray_bvh_nodes.slang ray_bvh_box.slang ray_bvh_traversal.slang renderer_reference_layout.h scene_data.h
         scene_shader_layout.h scene_query_layout.h lighting_layout.h deferred_layout.h deferred_binding_slots.inc
@@ -21,7 +22,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_aurora_layer.slang renderer_voxel_cloud.slang
         renderer_atmosphere_layout.h
         renderer_deferred_fullscreen.slang renderer_mesh_lights.slang renderer_shadow_depth.slang
-        display_tone_mapping.slang math.slang raster_bindings.slang metal_ray_pipeline_layout.h
+        display_tone_mapping.slang math.slang complex.slang double_float.slang raster_bindings.slang metal_ray_pipeline_layout.h
         projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang multiple_importance.slang orthonormal_basis.slang ray_triangle.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
         prepared_categorical.slang prepared_categorical_layout.h
         ltc_table_layout.h metropolis_layout.h geometry_sampling_layout.h photon_layout.h
@@ -151,10 +152,14 @@ function(ludus_compile_render_graph)
             list(APPEND tools "${LUDUS_SHADER_WORKER_EXECUTABLE}")
         endif()
     endif()
-    # luslc lowers .lusl program sources: the build tree's target, else the installed SDK's.
+    # luslc lowers .lusl program sources: the build tree's target, else LUDUS_LUSLC, else the installed SDK's.
     if(TARGET luslc)
         list(APPEND arguments --luslc "$<TARGET_FILE:luslc>")
         list(APPEND tools luslc)
+    elseif(LUDUS_LUSLC)
+        # A cross build has neither; it names the host luslc (_ludus_resolve_luslc).
+        list(APPEND arguments --luslc "${LUDUS_LUSLC}")
+        list(APPEND tools "${LUDUS_LUSLC}")
     elseif(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../bin/luslc${CMAKE_EXECUTABLE_SUFFIX}")
         get_filename_component(luslc "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../bin/luslc${CMAKE_EXECUTABLE_SUFFIX}" ABSOLUTE)
         list(APPEND arguments --luslc "${luslc}")

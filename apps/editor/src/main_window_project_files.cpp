@@ -6,6 +6,7 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/editor_files.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/main_window.h"
 #include "internal/project_explorer.h"
 #include "internal/project_files.h"
@@ -244,6 +245,24 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
                                  FILE_MESSAGE_MILLISECONDS);
         return;
     }
+    if (action == ProjectItemAction::RenameOrMove)
+    {
+        // A package shader moves inside its render-graph draft, so programs and includes follow it; Save writes it.
+        openProjectItem(ProjectItemKind::Shader, path);
+        const RenderGraphDocument& document = Renderer_->GetDocument();
+        const QString relative =
+            document.IsLoaded() == true ? QDir(document.GetPackageRoot()).relativeFilePath(path) : QString();
+        if (kind != ProjectItemKind::Shader || document.GetFiles().contains(relative) == false)
+        {
+            statusBar()->showMessage(
+                QStringLiteral("Rename or Move works on shader files of a render-graph package. Open the package's "
+                               "graph first, or move this file outside the editor and update what includes it."),
+                FILE_MESSAGE_MILLISECONDS);
+            return;
+        }
+        static_cast<void>(Renderer_->RequestMoveShaderSource(relative));
+        return;
+    }
     ProjectFileResult result;
     if (action == ProjectItemAction::Duplicate)
     {
@@ -357,6 +376,35 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
         }
         relativePaths.append(QDir(root).relativeFilePath(path));
     }
+    // Supported removals never leave ludus.rendering.json naming a missing World, scene or graph root: stop before
+    // moving anything and lead to the binding that needs repair.
+    const QString bindingBlock =
+        getGraphBindingRemovalBlock(folder.isEmpty() == true ? paths : QStringList{folder} + paths);
+    if (bindingBlock.isEmpty() == false)
+    {
+        QMessageBox blocked(QMessageBox::Information,
+                            QStringLiteral("Files are bound to render graphs"),
+                            QStringLiteral("These files are still used by the project's render graph bindings."),
+                            QMessageBox::Cancel,
+                            this);
+        blocked.setTextFormat(Qt::PlainText);
+        blocked.setInformativeText(bindingBlock);
+        const QPushButton* open = blocked.addButton(QStringLiteral("Open Graph Bindings"), QMessageBox::AcceptRole);
+        blocked.setDefaultButton(QMessageBox::Cancel);
+        blocked.exec();
+        if (blocked.clickedButton() == open)
+        {
+            GraphBindingScope scope;
+            const QString relative = QDir(mGraphBindingsOrNull->GetProjectRoot())
+                                         .relativeFilePath(QFileInfo(paths.first()).canonicalFilePath());
+            if (kind == ProjectItemKind::World)
+            {
+                scope = GraphBindingScope{ .Kind = GraphBindingTarget::World, .Path = relative };
+            }
+            showGraphBindings(scope);
+        }
+        return;
+    }
     if (isOtherDocumentOpen() == true)
     {
         QMessageBox::information(
@@ -436,6 +484,11 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     }
 
     ProjectFileResult result;
+    // The Rendering workspace watches its package folder, and Windows refuses to rename a watched directory.
+    if (shouldRemoveFolder == true)
+    {
+        Renderer_->ReleaseSourceWatch();
+    }
     const bool isRemoved = shouldRemoveFolder == true
                                ? ProjectFiles::RemoveRenderGraphFolder(root, paths.first(), result)
                                : ProjectFiles::Remove(root, paths, result);
@@ -446,6 +499,10 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
             Renderer_->ReloadAfterGraphRemoval();
             break;
         }
+    }
+    if (shouldRemoveFolder == true)
+    {
+        Renderer_->RestoreSourceWatch();
     }
     mProjectExplorer->Refresh();
     if (isRemoved == false)

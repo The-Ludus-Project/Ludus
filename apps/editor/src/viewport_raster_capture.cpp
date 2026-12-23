@@ -116,6 +116,7 @@ bool ViewportRasterCapture::Load(graphics::rhi::DeviceHandle device,
             ++mFrameCount;
         }
     });
+    mShouldKeepAntialiasing = source.ShouldKeepAntialiasing;
     graph.SetForceRaster(source.ShouldForceRaster);
     graph.SetOutputTarget(source.OutputTarget);
     if (graph.Attach(device, surface) == false)
@@ -155,7 +156,9 @@ bool ViewportRasterCapture::Begin(const RenderScene& scene, const renderer::View
     mRevision = 1;
     RenderGraphExtraction extraction;
     QString error;
-    if (MakeRenderGraphExtraction(scene, view, mRevision, extraction, error) == false)
+    renderer::ViewDescription camera = view;
+    camera.ShouldSkipAntialiasing = mShouldKeepAntialiasing == false;
+    if (MakeRenderGraphExtraction(scene, camera, mRevision, extraction, error) == false)
     {
         outError = QStringLiteral("The scene cannot be prepared for the raster capture: %1").arg(error);
         Release();

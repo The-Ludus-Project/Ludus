@@ -15,11 +15,20 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#if !defined(Q_OS_WASM)
+#    include <QtConcurrentRun>
+#endif
+
 namespace ludus::editor
 {
 namespace
 {
 constexpr foundation::int32 MINIMUM_IMAGE_EXTENT = 160;
+
+[[nodiscard]] QImage ScaleToFit(const QImage& image, const QSize& size)
+{
+    return image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
 } // namespace
 
 bool WritePngAtomically(const QString& path, const QImage& image, QString& outError)
@@ -48,6 +57,9 @@ CapturedImageView::CapturedImageView(const QString& fileStem, QWidget* parentOrN
     mSaveAction->setEnabled(false);
     connect(mCopyAction, &QAction::triggered, this, [this]() { static_cast<void>(CopyImage()); });
     connect(mSaveAction, &QAction::triggered, this, &CapturedImageView::saveWithDialog);
+#if !defined(Q_OS_WASM)
+    connect(&mScaling, &QFutureWatcher<QImage>::finished, this, &CapturedImageView::finishScaling);
+#endif
 }
 
 void CapturedImageView::SetImage(const QImage& image)
@@ -131,6 +143,32 @@ void CapturedImageView::showScaled()
         clear();
         return;
     }
-    setPixmap(QPixmap::fromImage(mImage).scaled(size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+#if defined(Q_OS_WASM)
+    setPixmap(QPixmap::fromImage(ScaleToFit(mImage, size())));
+#else
+    if (mScaling.isRunning() == true)
+    {
+        // finishScaling sees the newer image or size.
+        return;
+    }
+    mScalingImageKey = mImage.cacheKey();
+    mScalingSize = size();
+    mScaling.setFuture(QtConcurrent::run(&ScaleToFit, mImage, mScalingSize));
+#endif
 }
+
+#if !defined(Q_OS_WASM)
+void CapturedImageView::finishScaling()
+{
+    if (mImage.isNull() == true)
+    {
+        return;
+    }
+    setPixmap(QPixmap::fromImage(mScaling.result()));
+    if (mScalingImageKey != mImage.cacheKey() || mScalingSize != size())
+    {
+        showScaled();
+    }
+}
+#endif
 } // namespace ludus::editor

@@ -2425,9 +2425,12 @@ struct QuadItem final
     math::Vector4 TangentWorld{};
     /// AnisotropicMetal only, counterclockwise from the tangent toward the signed bitangent.
     float32 AnisotropyRotationRadians = 0;
-    /// Optional base texture multiplying BaseColor, sampled nearest and clamped. Corners c0..c3 map to UVs (0, 1),
-    /// (0, 0), (1, 0) and (1, 1), so u runs along c1 to c2.
+    /// Optional base texture multiplying BaseColor. Corners c0..c3 map to UVs (0, 1), (0, 0), (1, 0) and (1, 1), so u
+    /// runs along c1 to c2.
     rhi::TextureHandle Texture{};
+    /// Texture only: nearest and clamped by default, and the UV scale XY and offset ZW.
+    rhi::SamplerDescription Sampler{};
+    math::Vector4 UvTransform{1, 1, 0, 0};
     /// Closure program of a Program model, borrowed until BuildQuadSnapshot returns.
     const ludus::content::scene_format::MaterialProgram* ProgramOrNull = nullptr;
     /// Skin model only: the RGB scattering distance in world metres.
@@ -2481,9 +2484,8 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
     if (quad.Texture != rhi::TextureHandle{})
     {
         material.Surface.Texture = quad.Texture;
-        material.Surface.Sampler.Filter = rhi::RasterFilter::Nearest;
-        material.Surface.Sampler.U = rhi::RasterAddress::Clamp;
-        material.Surface.Sampler.V = rhi::RasterAddress::Clamp;
+        material.Surface.Sampler = quad.Sampler;
+        material.Surface.UvTransform = quad.UvTransform;
     }
     if (quad.ProgramOrNull != nullptr)
     {
@@ -9074,13 +9076,15 @@ void BuildMediumScene(MediumDevice& inoutDevice, const QuadItem* quads, usize co
     }
 }
 /// Capture with both implementations, check matched counts and per-pixel parity, and return both images.
+// Float32 crossing distances and exp differ by rounding only; matched samples follow matched paths.
+constexpr float32 MEDIUM_PARITY_TOLERANCE = 1e-5F;
 void CaptureMediumPair(MediumDevice& inoutDevice,
                        const rr::ReferenceCaptureDescription& capture,
                        Array<rr::ReferencePixel>& outCpu,
-                       Array<rr::ReferencePixel>& outGpu)
+                       Array<rr::ReferencePixel>& outGpu,
+                       float32 parityTolerance = MEDIUM_PARITY_TOLERANCE,
+                       uint64 queryTolerance = 0)
 {
-    // Float32 crossing distances and exp differ by rounding only; matched samples follow matched paths.
-    constexpr float32 PARITY_TOLERANCE = 1e-5F;
     rr::ReferenceCaptureInfo cpuInfo;
     Capture(inoutDevice.Cpu, capture, inoutDevice.Surface, outCpu, cpuInfo);
     CHECK(cpuInfo.InvalidContributions == 0);
@@ -9091,12 +9095,14 @@ void CaptureMediumPair(MediumDevice& inoutDevice,
     rr::ReferenceCaptureInfo gpuInfo;
     Capture(inoutDevice.Gpu, capture, inoutDevice.Surface, outGpu, gpuInfo);
     CHECK(gpuInfo.InvalidContributions == 0);
-    CHECK(gpuInfo.ClosestQueries == cpuInfo.ClosestQueries);
-    CHECK(gpuInfo.VisibilityQueries == cpuInfo.VisibilityQueries);
+    const auto countDifference = [](uint64 left, uint64 right) { return left > right ? left - right : right - left; };
+    CAPTURE(gpuInfo.ClosestQueries, cpuInfo.ClosestQueries, gpuInfo.VisibilityQueries, cpuInfo.VisibilityQueries);
+    CHECK(countDifference(gpuInfo.ClosestQueries, cpuInfo.ClosestQueries) <= queryTolerance);
+    CHECK(countDifference(gpuInfo.VisibilityQueries, cpuInfo.VisibilityQueries) <= queryTolerance);
     CHECK(gpuInfo.SceneFingerprintLow == cpuInfo.SceneFingerprintLow);
     const Comparison comparison = Compare(outCpu, outGpu, capture.TargetSamples);
     CAPTURE(comparison.MaximumRadiance, comparison.MaximumEmission, comparison.MaximumDirect);
-    CHECK(comparison.MaximumRadiance <= PARITY_TOLERANCE);
+    CHECK(comparison.MaximumRadiance <= parityTolerance);
 }
 QuadItem MakeMediumEmitter()
 {
@@ -10424,10 +10430,82 @@ constexpr float64 SLAB_EXTINCTION_PER_METRE = 200;
 constexpr float64 SLAB_STANDARD_ERRORS = 6;
 constexpr float32 SLAB_THIN_WORLD = .005F;
 constexpr float32 SLAB_INTERMEDIATE_WORLD = .015F;
-constexpr float32 SLAB_HELD_OUT_WORLD = .025F;
+constexpr float32 SLAB_MIDDLE_WORLD = .025F;
 constexpr float32 SLAB_THICK_WORLD = .05F;
+constexpr float32 SLAB_HELD_OUT_WORLD = .1F;
+constexpr float32 SLAB_DEEP_WORLD = .16F;
 constexpr float32 SLAB_HALF_SPACE_WORLD = 1;
 constexpr float64 SLAB_CONTROL_IRRADIANCE = static_cast<float64>(SKIN_LIGHT_INTENSITY);
+
+/// Fresnel reflectance of the skin's dielectric at normal incidence; its diffuse exit keeps the remainder.
+constexpr float64 NORMAL_INCIDENCE_FRESNEL = .04;
+/// Base colours whose media have the single-scattering albedos 0.99, 0.95 and 0.9, held out of the slab calibration.
+constexpr math::Vector3 SLAB_HELD_OUT_ALBEDO{.788224F, .533717F, .401117F};
+
+// Thanks to Subrahmanyan Chandrasekhar, "Radiative Transfer", Oxford, 1950, for the H-functions of a semi-infinite
+// isotropic atmosphere. Kawabata's integral (skin_narrow_spot_transport.py) evaluates them in closed form; this
+// fixture iterates the reciprocal form of the nonlinear equation by the midpoint rule instead, independently of the
+// renderer's rational inversion.
+float64 ComputeAxialHFunction(float64 singleScatteringAlbedo)
+{
+    constexpr usize COSINE_NODES = 256;
+    constexpr uint32 MAXIMUM_ITERATIONS = 2000;
+    constexpr float64 CONVERGENCE = 1e-11;
+    const float64 absorption = math::Sqrt(1 - singleScatteringAlbedo);
+    StaticArray<float64, COSINE_NODES> values{};
+    for (float64& value : values)
+    {
+        value = 1;
+    }
+    const auto evaluate = [&](float64 cosine) {
+        float64 integral = 0;
+        for (usize node = 0; node < COSINE_NODES; ++node)
+        {
+            const float64 other = (static_cast<float64>(node) + .5) / COSINE_NODES;
+            integral += other * values[node] / (cosine + other) / COSINE_NODES;
+        }
+        return 1 / (absorption + singleScatteringAlbedo / 2 * integral);
+    };
+    for (uint32 iteration = 0; iteration < MAXIMUM_ITERATIONS; ++iteration)
+    {
+        float64 change = 0;
+        StaticArray<float64, COSINE_NODES> updated{};
+        for (usize node = 0; node < COSINE_NODES; ++node)
+        {
+            updated[node] = (values[node] + evaluate((static_cast<float64>(node) + .5) / COSINE_NODES)) / 2;
+            change = math::Max(change, math::Abs(updated[node] - values[node]));
+        }
+        values = updated;
+        if (change <= CONVERGENCE)
+        {
+            break;
+        }
+    }
+    return evaluate(1);
+}
+/// The single-scattering albedo of the medium whose half-space has Ludus's axial diffuse radiance for `baseColour`:
+/// alpha H(1)^2 / 8 = (1 - F0) baseColour.
+float64 ComputeSlabScatteringAlbedo(float64 baseColour)
+{
+    constexpr uint32 BISECTIONS = 30;
+    constexpr float64 AXIAL_SCALE = 8;
+    float64 low = 0;
+    float64 high = 1;
+    for (uint32 step = 0; step < BISECTIONS; ++step)
+    {
+        const float64 middle = (low + high) / 2;
+        const float64 axialH = ComputeAxialHFunction(middle);
+        if (middle * axialH * axialH < AXIAL_SCALE * (1 - NORMAL_INCIDENCE_FRESNEL) * baseColour)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return (low + high) / 2;
+}
 
 struct SlabTransport final
 {
@@ -11513,7 +11591,7 @@ TEST_CASE("Plane-parallel skin comparator resolves escape and absorption by scat
 
 namespace
 {
-void CheckReferenceSkinSlab(float32 thicknessWorld)
+void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = SKIN_ALBEDO)
 {
     rhi::Shutdown();
     struct Guard final
@@ -11533,10 +11611,9 @@ void CheckReferenceSkinSlab(float32 thicknessWorld)
         WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
 
-    constexpr float64 NORMAL_INCIDENCE_FRESNEL = .04;
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
-        Widen(SKIN_ALBEDO) * ((1 - NORMAL_INCIDENCE_FRESNEL) * Widen(SKIN_LIGHT_INTENSITY) / math::kPi);
+        Widen(baseColour) * ((1 - NORMAL_INCIDENCE_FRESNEL) * Widen(SKIN_LIGHT_INTENSITY) / math::kPi);
     const rr::DirectLight frontLight = MakeSkinLight({0, 0, 1});
     const rr::DirectLight rearLight = MakeSkinLight({0, 0, -1});
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(SKIN_SAMPLES, SKIN_FIRST_SEED);
@@ -11547,7 +11624,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld)
     scene.Add(MakeSkinSlab({}, thicknessWorld));
     math::Vector3 cpuSpecular{};
     math::Vector3 gpuSpecular{};
-    for (const math::Vector3 albedo : {math::Vector3{}, SKIN_ALBEDO})
+    for (const math::Vector3 albedo : {math::Vector3{}, baseColour})
     {
         // Black metallic/roughness isolates the common dielectric lobe. Zero-distance skin
         // with the original base colour also blocks rear illumination, while reflecting diffuse.
@@ -11588,6 +11665,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld)
     }
 
     scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+    scene[0].Surface.BaseColor = baseColour;
     BuildSkinScene(devices, scene);
     capture.TargetSamples = SKIN_SAMPLES;
     SlabChannels cpuDiffusion;
@@ -11618,9 +11696,12 @@ void CheckReferenceSkinSlab(float32 thicknessWorld)
     const float64 opticalThickness = Widen(thicknessWorld) * SLAB_EXTINCTION_PER_METRE;
     for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
     {
-        const float64 albedo = Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]);
-        const SlabTransport comparator = MeasurePlaneParallelSlab({opticalThickness, albedo, SLAB_CONTROL_IRRADIANCE});
-        WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel " << channel);
+        const float64 scatteringAlbedo = ComputeSlabScatteringAlbedo(Widen(baseColour.*SLAB_CHANNELS[channel]));
+        const SlabTransport comparator =
+            MeasurePlaneParallelSlab({opticalThickness, scatteringAlbedo, SLAB_CONTROL_IRRADIANCE});
+        WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel " << channel
+                          << ", base colour " << baseColour.*SLAB_CHANNELS[channel] << ", single-scattering albedo "
+                          << scatteringAlbedo);
         for (const SlabChannels* measured : {&cpuDiffusion, &gpuDiffusion})
         {
             if (measured == &gpuDiffusion && devices.HasGpu == false)
@@ -11638,12 +11719,14 @@ void CheckReferenceSkinSlab(float32 thicknessWorld)
             // Each Lambertian exit's Fresnel factor is at most 1 - F0. Undo that maximum and
             // convert axial radiance to the corresponding angle-independent lobe power bound.
             const float64 fluxScale = math::kPi / ((1 - NORMAL_INCIDENCE_FRESNEL) * SLAB_CONTROL_IRRADIANCE);
-            const float64 totalBound = (radiance.Reflected.GetMean() + radiance.Transmitted.GetMean() +
-                                        SLAB_STANDARD_ERRORS * (radiance.Reflected.GetStandardError() +
-                                                                radiance.Transmitted.GetStandardError())) *
-                                       fluxScale;
-            CAPTURE(isCpu, channel, totalBound, albedo);
-            CHECK(totalBound <= albedo);
+            const float64 totalPower = (radiance.Reflected.GetMean() + radiance.Transmitted.GetMean()) * fluxScale;
+            const float64 powerNoise =
+                SLAB_STANDARD_ERRORS *
+                (radiance.Reflected.GetStandardError() + radiance.Transmitted.GetStandardError()) * fluxScale;
+            // A half-space absorbs light that a slab transmits, so the sum may exceed the base colour, never one.
+            // reference_subsurface_slab_tests.cpp checks the exact bound of the fractions.
+            CAPTURE(isCpu, channel, totalPower, powerNoise);
+            CHECK(totalPower <= 1 + powerNoise);
         }
     }
 
@@ -11667,16 +11750,28 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
     CheckReferenceSkinSlab(SLAB_INTERMEDIATE_WORLD);
 }
 
-TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at the 25 mm holdout",
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 25 mm",
           "[renderer][gpu][reference-compute][skin]")
 {
-    CheckReferenceSkinSlab(SLAB_HELD_OUT_WORLD);
+    CheckReferenceSkinSlab(SLAB_MIDDLE_WORLD);
 }
 
 TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 50 mm",
           "[renderer][gpu][reference-compute][skin]")
 {
     CheckReferenceSkinSlab(SLAB_THICK_WORLD);
+}
+
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 160 mm",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_DEEP_WORLD);
+}
+
+TEST_CASE("Reference skin slab matches plane-parallel transport at held-out albedos and 100 mm",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_HELD_OUT_WORLD, SLAB_HELD_OUT_ALBEDO);
 }
 
 TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gpu][reference-compute][skin]")
@@ -12225,5 +12320,433 @@ TEST_CASE("Depolarizing medium events leave polarimetric captures equal to scala
                 }
             }
         }
+    }
+}
+
+// --- Fixed-mip texture footprints -------------------------------------------------
+// renderer-systems.md, "Fixed-mip footprint probes": whether RT1's fixed texture mip aliases or blurs a fine texture at
+// near, far and grazing probes. The comparator integrates the base level over each pixel in image space with binary64
+// ray-plane intersections and shares nothing with the renderer.
+namespace
+{
+/// Linear texels 1, 0.5, 0, 0.5 at 1,024 texels per world unit, seen by the pixels of a 2,048-wide 90-degree view.
+constexpr usize STRIPE_TEXELS = 4;
+constexpr float64 STRIPE_TEXELS_PER_WORLD_UNIT = 1024;
+constexpr float64 STRIPE_PIXELS_PER_UNIT_TANGENT = 1024;
+constexpr float64 BYTE_MAXIMUM = 255;
+constexpr uint8 STRIPE_HALF_BYTE = 128;
+/// Places the centre of the brightest texel at the plane's origin, in repeats of the pattern.
+constexpr float32 STRIPE_PEAK_OFFSET = .5F / STRIPE_TEXELS;
+constexpr float64 STRIPE_REPEATS_PER_WORLD_UNIT = STRIPE_TEXELS_PER_WORLD_UNIT / STRIPE_TEXELS;
+
+enum class StripeAxis : uint8
+{
+    Tilt,
+    Perpendicular,
+};
+/// A plane through (0, 0, DistanceWorld) whose normal has NormalCosine with the central ray, tilted about y.
+struct StripePlane final
+{
+    float64 DistanceWorld = 1;
+    float64 NormalCosine = 1;
+    StripeAxis Axis = StripeAxis::Tilt;
+};
+/// Mean and variance over one pixel of the base level.
+struct PixelIntegral final
+{
+    float64 Mean = 0;
+    float64 Variance = 0;
+};
+/// The linearly filtered, repeated pattern at a signed distance from the brightest texel, in texels.
+float64 EvaluateStripe(float64 offsetTexels, float64 halfValue)
+{
+    constexpr float64 HALF_PERIOD = STRIPE_TEXELS / 2.;
+    const float64 periods = math::Abs(offsetTexels) / STRIPE_TEXELS;
+    const float64 phase = (periods - std::floor(periods)) * STRIPE_TEXELS;
+    const float64 distance = phase > HALF_PERIOD ? STRIPE_TEXELS - phase : phase;
+    return distance <= 1 ? 1 + (halfValue - 1) * distance : halfValue * (HALF_PERIOD - distance);
+}
+/// Integrate one pixel centred at (centreX, centreY) pixels from the central ray by the midpoint rule.
+PixelIntegral IntegrateStripePixel(const StripePlane& plane, float64 centreX, float64 centreY, float64 halfValue)
+{
+    constexpr uint32 MIDPOINTS = 128;
+    const float64 normalSine = math::Sqrt(1 - plane.NormalCosine * plane.NormalCosine);
+    // At normal incidence, the texture depends on one image axis.
+    const uint32 rows = plane.Axis == StripeAxis::Tilt ? 1 : MIDPOINTS;
+    float64 sum = 0;
+    float64 squaredSum = 0;
+    for (uint32 row = 0; row < rows; ++row)
+    {
+        for (uint32 column = 0; column < MIDPOINTS; ++column)
+        {
+            const float64 x = (centreX - .5 + (column + .5) / MIDPOINTS) / STRIPE_PIXELS_PER_UNIT_TANGENT;
+            const float64 y = (centreY - .5 + (row + .5) / rows) / STRIPE_PIXELS_PER_UNIT_TANGENT;
+            const float64 rayScale = plane.DistanceWorld * plane.NormalCosine / (plane.NormalCosine + normalSine * x);
+            const float64 position = plane.Axis == StripeAxis::Tilt ? rayScale * x / plane.NormalCosine : rayScale * y;
+            const float64 value = EvaluateStripe(position * STRIPE_TEXELS_PER_WORLD_UNIT, halfValue);
+            sum += value;
+            squaredSum += value * value;
+        }
+    }
+    const float64 count = static_cast<float64>(rows) * MIDPOINTS;
+    const float64 mean = sum / count;
+    return { .Mean = mean, .Variance = math::Max(squaredSum / count - mean * mean, 0.) };
+}
+
+/// Errors of one capture's pixels against the comparator, after division by the uniform white control.
+struct StripeError final
+{
+    float64 Bias = 0;
+    float64 RootMeanSquare = 0;
+    float64 Largest = 0;
+    /// Root mean square expected of independent uniform samples of each pixel, and the largest error in their
+    /// standard errors.
+    float64 ExpectedRootMeanSquare = 0;
+    float64 LargestDeviation = 0;
+};
+constexpr uint32 STRIPE_VIEW_WIDTH = 64;
+constexpr uint32 STRIPE_VIEW_HEIGHT = 8;
+/// A rectangle of the image that sees one plane.
+struct StripeProbe final
+{
+    const char* Name = "";
+    StripePlane Plane;
+    uint32 FirstColumn = 0;
+    uint32 ColumnCount = STRIPE_VIEW_WIDTH;
+};
+StripeError MeasureStripeError(const StripeProbe& probe,
+                               const Array<rr::ReferencePixel>& pixels,
+                               float64 white,
+                               float64 columnSign,
+                               uint32 samples)
+{
+    // Binary32 traversal, interpolation and filtering of a value near one.
+    constexpr float64 ROUNDING = 1e-4;
+    StripeError error;
+    for (uint32 row = 0; row < STRIPE_VIEW_HEIGHT; ++row)
+    {
+        for (uint32 column = 0; column < probe.ColumnCount; ++column)
+        {
+            const uint32 imageColumn = probe.FirstColumn + column;
+            const float64 centreX = columnSign * (imageColumn + .5 - STRIPE_VIEW_WIDTH / 2.);
+            const float64 centreY = row + .5 - STRIPE_VIEW_HEIGHT / 2.;
+            const PixelIntegral expected =
+                IntegrateStripePixel(probe.Plane, centreX, centreY, STRIPE_HALF_BYTE / BYTE_MAXIMUM);
+            const float64 measured =
+                static_cast<float64>(pixels[usize{row} * STRIPE_VIEW_WIDTH + imageColumn].Radiance.X) / white;
+            const float64 difference = measured - expected.Mean;
+            const float64 sampleVariance = expected.Variance / samples;
+            error.Bias += difference;
+            error.RootMeanSquare += difference * difference;
+            error.ExpectedRootMeanSquare += sampleVariance;
+            error.Largest = math::Max(error.Largest, math::Abs(difference));
+            error.LargestDeviation =
+                math::Max(error.LargestDeviation,
+                          math::Max(math::Abs(difference) - ROUNDING, 0.) / math::Sqrt(sampleVariance));
+        }
+    }
+    const float64 count = static_cast<float64>(probe.ColumnCount) * STRIPE_VIEW_HEIGHT;
+    error.Bias /= count;
+    error.RootMeanSquare = math::Sqrt(error.RootMeanSquare / count);
+    error.ExpectedRootMeanSquare = math::Sqrt(error.ExpectedRootMeanSquare / count);
+    return error;
+}
+
+rhi::TextureHandle CreateStripeTexture(rhi::DeviceHandle device, StripeAxis axis, bool isWhite)
+{
+    constexpr usize TEXEL_BYTES = 4;
+    constexpr usize MIP_COUNT = 3;
+    // Levels of four, two and one texels; each coarser texel averages two finer ones, rounded to a byte.
+    constexpr usize CHAIN_TEXELS = 7;
+    constexpr StaticArray<uint8, CHAIN_TEXELS> CHAIN{{255, STRIPE_HALF_BYTE, 0, STRIPE_HALF_BYTE, 192, 64, 128}};
+    StaticArray<uint8, CHAIN_TEXELS * TEXEL_BYTES> bytes{};
+    for (usize texel = 0; texel < CHAIN_TEXELS; ++texel)
+    {
+        for (usize channel = 0; channel < TEXEL_BYTES; ++channel)
+        {
+            const bool isAlpha = channel == TEXEL_BYTES - 1;
+            bytes[texel * TEXEL_BYTES + channel] = isWhite == true || isAlpha == true ? CHAIN[0] : CHAIN[texel];
+        }
+    }
+    const bool isRow = axis == StripeAxis::Tilt;
+    StaticArray<rhi::TextureMipUpload, MIP_COUNT> mips{};
+    usize offset = 0;
+    for (usize mip = 0; mip < MIP_COUNT; ++mip)
+    {
+        const usize texels = STRIPE_TEXELS >> mip;
+        mips[mip] = { .Offset = offset, .RowPitch = isRow == true ? texels * TEXEL_BYTES : TEXEL_BYTES };
+        offset += texels * TEXEL_BYTES;
+    }
+    rhi::TextureDescription description;
+    description.Width = isRow == true ? STRIPE_TEXELS : 1;
+    description.Height = isRow == true ? 1 : STRIPE_TEXELS;
+    description.Format = rhi::RasterFormat::Rgba8Unorm;
+    description.MipLevels = MIP_COUNT;
+    description.RetainCpuContent = true;
+    rhi::TextureUpload upload;
+    upload.Bytes = {bytes.GetData(), bytes.GetSize()};
+    upload.Mips = {mips.GetData(), mips.GetSize()};
+    rhi::TextureHandle texture;
+    REQUIRE(rhi::CreateTexture(device, description, upload, texture) == S::Ready);
+    return texture;
+}
+/// The part of `plane` between two positions along its tilt axis, facing the camera.
+QuadItem MakeStripeQuad(const StripePlane& plane, float32 firstWorld, float32 lastWorld, rhi::TextureHandle texture)
+{
+    constexpr float32 HALF_HEIGHT_WORLD = .25F;
+    const float32 cosine = static_cast<float32>(plane.NormalCosine);
+    const math::Vector3 tilt{cosine, 0, -math::Sqrt(1 - cosine * cosine)};
+    const math::Vector3 origin{0, 0, static_cast<float32>(plane.DistanceWorld)};
+    const math::Vector3 up{0, HALF_HEIGHT_WORLD, 0};
+    const math::Vector3 first = origin + tilt * firstWorld;
+    const math::Vector3 last = origin + tilt * lastWorld;
+    QuadItem quad;
+    quad.CornersWorld = {{first - up, first + up, last + up, last - up}};
+    quad.BaseColor = {1, 1, 1};
+    quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    quad.Texture = texture;
+    quad.Sampler.Filter = rhi::RasterFilter::Linear;
+    quad.Sampler.U = rhi::RasterAddress::Repeat;
+    quad.Sampler.V = rhi::RasterAddress::Repeat;
+    const float32 repeats = static_cast<float32>(STRIPE_REPEATS_PER_WORLD_UNIT);
+    quad.UvTransform = {(lastWorld - firstWorld) * repeats,
+                        2 * HALF_HEIGHT_WORLD * repeats,
+                        STRIPE_PEAK_OFFSET,
+                        STRIPE_PEAK_OFFSET};
+    return quad;
+}
+
+constexpr usize MAXIMUM_STRIPE_PROBES = 2;
+struct StripeView final
+{
+    StaticArray<StripeProbe, MAXIMUM_STRIPE_PROBES> Probes;
+    usize ProbeCount = 0;
+};
+struct StripeSetting final
+{
+    const char* Name = "";
+    uint32 Samples = 1;
+    uint32 Mip = 0;
+    bool HasCenterRays = false;
+};
+constexpr uint32 STRIPE_COARSE_SAMPLES = 16;
+constexpr uint32 STRIPE_CONVERGED_SAMPLES = 256;
+
+void CheckFixedMipFootprint(const StripeView& view)
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No compute adapter is available");
+    }
+    const StripePlane& plane = view.Probes[0].Plane;
+    rr::DirectLight sun;
+    sun.SourceId = 7;
+    // Along the shared plane normal, away from the camera, so the near half cannot shade the far one.
+    sun.Direction = {static_cast<float32>(math::Sqrt(1 - plane.NormalCosine * plane.NormalCosine)),
+                     0,
+                     static_cast<float32>(plane.NormalCosine)};
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = STRIPE_VIEW_WIDTH;
+    capture.Height = STRIPE_VIEW_HEIGHT;
+    capture.TargetSamples = 1;
+    capture.MaxDepth = 2;
+    capture.Seed = 1430;
+    capture.CameraPosition = {};
+    capture.Lights = &sun;
+    capture.LightCount = 1;
+    capture.LightSampling = rr::ReferenceLightSampling::SeparateDirectional;
+    math::Matrix4 lookAt;
+    math::Matrix4 projection;
+    constexpr float32 NEAR_WORLD = .05F;
+    constexpr float32 FAR_WORLD = 20;
+    REQUIRE(math::TryLookAt({}, {0, 0, 1}, {0, 1, 0}, lookAt) == math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(
+                2 * std::atan(STRIPE_VIEW_HEIGHT / 2.F / static_cast<float32>(STRIPE_PIXELS_PER_UNIT_TANGENT)),
+                static_cast<float32>(STRIPE_VIEW_WIDTH) / STRIPE_VIEW_HEIGHT,
+                NEAR_WORLD,
+                FAR_WORLD,
+                projection) == math::MathStatus::Success);
+    capture.WorldToClip = projection * lookAt;
+    capture.ReverseZ = true;
+    const float64 columnSign = capture.WorldToClip.Columns[0].X > 0 ? 1 : -1;
+
+    // Extents along the tilt axis in whole repeats. A grazing plane fills the image. A facing frame splits at its
+    // centre, and its second, farther half continues behind the nearer one so that no ray passes between them.
+    constexpr float32 FACING_EXTENT = .5F;
+    constexpr float32 GRAZING_EXTENT = 1;
+    constexpr float32 OVERLAP = 1.F / 64;
+    const auto buildQuads = [&](bool isWhite, StaticArray<QuadItem, MAXIMUM_STRIPE_PROBES>& outQuads) {
+        rhi::TextureHandle texture = CreateStripeTexture(devices.Device, plane.Axis, isWhite);
+        for (usize probe = 0; probe < view.ProbeCount; ++probe)
+        {
+            float32 first = -GRAZING_EXTENT;
+            float32 last = GRAZING_EXTENT;
+            if (view.ProbeCount > 1)
+            {
+                const float32 inner = probe == 0 ? 0 : -OVERLAP;
+                // The image's first half sees the positive side when image x runs against world x.
+                const bool isPositiveSide = (probe == 0) == (columnSign < 0);
+                first = isPositiveSide == true ? inner : -FACING_EXTENT;
+                last = isPositiveSide == true ? FACING_EXTENT : -inner;
+            }
+            outQuads[probe] = MakeStripeQuad(view.Probes[probe].Plane, first, last, texture);
+        }
+        BuildMediumScene(devices, outQuads.GetData(), view.ProbeCount);
+        REQUIRE(rhi::Destroy(devices.Device, texture) == S::Ready);
+    };
+    // Binary32 hit positions move the filtered value by up to a thousandth of a texel at the grazing plane, which
+    // centre rays repeat in every sample.
+    constexpr float32 PARITY_TOLERANCE = 2e-4F;
+    // A sample on the exact centre of the black texel reflects nothing and traces no further ray. Rounding decides
+    // which samples do.
+    constexpr uint64 QUERY_TOLERANCE = 16;
+    StaticArray<QuadItem, MAXIMUM_STRIPE_PROBES> quads{};
+    buildQuads(true, quads);
+    Array<rr::ReferencePixel> cpu;
+    Array<rr::ReferencePixel> gpu;
+    CaptureMediumPair(devices, capture, cpu, gpu, PARITY_TOLERANCE, QUERY_TOLERANCE);
+    const float64 white = static_cast<float64>(cpu[0].Radiance.X);
+    constexpr float64 CONTROL_TOLERANCE = 1e-5;
+    REQUIRE(white > 0);
+    for (const rr::ReferencePixel& pixel : cpu)
+    {
+        REQUIRE(math::Abs(static_cast<float64>(pixel.Radiance.X) / white - 1) <= CONTROL_TOLERANCE);
+    }
+
+    buildQuads(false, quads);
+    constexpr usize SETTING_COUNT = 5;
+    constexpr usize COARSE = 0;
+    constexpr usize CONVERGED = 1;
+    constexpr usize CENTER = 2;
+    constexpr usize COARSEST_MIP = 4;
+    const StaticArray<StripeSetting, SETTING_COUNT> settings{{
+        { .Name = "mip 0", .Samples = STRIPE_COARSE_SAMPLES },
+        { .Name = "mip 0", .Samples = STRIPE_CONVERGED_SAMPLES },
+        { .Name = "mip 0, centre rays", .Samples = STRIPE_COARSE_SAMPLES, .HasCenterRays = true },
+        { .Name = "mip 1", .Samples = STRIPE_CONVERGED_SAMPLES, .Mip = 1 },
+        { .Name = "mip 2", .Samples = STRIPE_CONVERGED_SAMPLES, .Mip = 2 },
+    }};
+    // Pixels of one capture are independent; the bias bound uses their count, the deviation bound their maximum.
+    constexpr float64 BIAS_STANDARD_ERRORS = 4;
+    constexpr float64 LARGEST_STANDARD_ERRORS = 5.5;
+    constexpr float64 EXPECTED_ERROR_SCALE = 1.25;
+    constexpr float64 ROUNDING = 1e-4;
+    // An error that more samples cannot remove, above every converged capture's.
+    constexpr float64 POLICY_ERROR = .03;
+    float64 worstCenter = 0;
+    float64 worstCoarsestMip = 0;
+    for (usize index = 0; index < SETTING_COUNT; ++index)
+    {
+        const StripeSetting& setting = settings[index];
+        capture.TargetSamples = setting.Samples;
+        capture.TextureMip = setting.Mip;
+        capture.CenterRays = setting.HasCenterRays;
+        CaptureMediumPair(devices, capture, cpu, gpu, PARITY_TOLERANCE, QUERY_TOLERANCE);
+        for (usize probeIndex = 0; probeIndex < view.ProbeCount; ++probeIndex)
+        {
+            const StripeProbe& probe = view.Probes[probeIndex];
+            for (const bool isGpu : {false, true})
+            {
+                if (isGpu == true && devices.HasGpu == false)
+                {
+                    continue;
+                }
+                const StripeError error =
+                    MeasureStripeError(probe, isGpu == true ? gpu : cpu, white, columnSign, setting.Samples);
+                WARN(probe.Name << ", " << setting.Name << ", " << setting.Samples << " samples, "
+                                << (isGpu == true ? "GPU" : "CPU") << ": bias " << error.Bias << ", RMS "
+                                << error.RootMeanSquare << ", expected sampling RMS " << error.ExpectedRootMeanSquare
+                                << ", largest " << error.Largest);
+                if (index == COARSE || index == CONVERGED)
+                {
+                    const float64 count = static_cast<float64>(probe.ColumnCount) * STRIPE_VIEW_HEIGHT;
+                    CHECK(math::Abs(error.Bias) <=
+                          BIAS_STANDARD_ERRORS * error.ExpectedRootMeanSquare / math::Sqrt(count) + ROUNDING);
+                    CHECK(error.RootMeanSquare <= EXPECTED_ERROR_SCALE * error.ExpectedRootMeanSquare + ROUNDING);
+                    CHECK(error.LargestDeviation <= LARGEST_STANDARD_ERRORS);
+                }
+                worstCenter = index == CENTER ? math::Max(worstCenter, error.RootMeanSquare) : worstCenter;
+                worstCoarsestMip =
+                    index == COARSEST_MIP ? math::Max(worstCoarsestMip, error.RootMeanSquare) : worstCoarsestMip;
+            }
+        }
+    }
+    // The controls fail, so the fixture can see both kinds of error that the trigger names.
+    CHECK(worstCoarsestMip > POLICY_ERROR);
+    CHECK(worstCenter > POLICY_ERROR);
+}
+} // namespace
+
+TEST_CASE("The stripe footprint comparator matches the independent centre-pixel integrals",
+          "[renderer][texture-footprint]")
+{
+    // Issue 1430, "A two-axis control for the oblique plane": 2,048-squared midpoint samples in image space.
+    struct CentrePixel final
+    {
+        StripePlane Plane;
+        float64 Mean;
+    };
+    constexpr float64 GRAZING_COSINE = .125;
+    constexpr float64 MIDPOINT_ERROR = 1e-4;
+    constexpr usize CASE_COUNT = 8;
+    const StaticArray<CentrePixel, CASE_COUNT> cases{{
+        {{1, 1, StripeAxis::Tilt}, .875},
+        {{1, 1, StripeAxis::Perpendicular}, .875},
+        {{2, 1, StripeAxis::Tilt}, .75},
+        {{2, 1, StripeAxis::Perpendicular}, .75},
+        {{1, GRAZING_COSINE, StripeAxis::Tilt}, .499993},
+        {{1, GRAZING_COSINE, StripeAxis::Perpendicular}, .874999},
+        {{2, GRAZING_COSINE, StripeAxis::Tilt}, .499992},
+        {{2, GRAZING_COSINE, StripeAxis::Perpendicular}, .749999},
+    }};
+    for (const CentrePixel& centre : cases)
+    {
+        const float64 mean = IntegrateStripePixel(centre.Plane, 0, 0, .5).Mean;
+        CAPTURE(centre.Plane.DistanceWorld, centre.Plane.NormalCosine, mean, centre.Mean);
+        CHECK(math::Abs(mean - centre.Mean) <= MIDPOINT_ERROR);
+    }
+}
+
+TEST_CASE("The fixed reference mip converges to the pixel footprint at near and far probes of one frame",
+          "[renderer][gpu][reference-compute][texture-footprint]")
+{
+    // A quarter texel and five texels per pixel.
+    constexpr float64 NEAR_DISTANCE_WORLD = .25;
+    constexpr float64 FAR_DISTANCE_WORLD = 5;
+    constexpr uint32 HALF_WIDTH = STRIPE_VIEW_WIDTH / 2;
+    StripeView view;
+    view.ProbeCount = 2;
+    view.Probes[0] = { .Name = "Near", .Plane = { .DistanceWorld = NEAR_DISTANCE_WORLD }, .ColumnCount = HALF_WIDTH };
+    view.Probes[1] =
+    {
+        .Name = "Far",
+        .Plane = { .DistanceWorld = FAR_DISTANCE_WORLD },
+        .FirstColumn = HALF_WIDTH,
+        .ColumnCount = HALF_WIDTH,
+    };
+    CheckFixedMipFootprint(view);
+}
+
+TEST_CASE("The fixed reference mip converges to the pixel footprint of a grazing plane",
+          "[renderer][gpu][reference-compute][texture-footprint]")
+{
+    // One texel per pixel across the tilt and eight along it.
+    constexpr float64 GRAZING_COSINE = .125;
+    for (const StripeAxis axis : {StripeAxis::Tilt, StripeAxis::Perpendicular})
+    {
+        StripeView view;
+        view.ProbeCount = 1;
+        view.Probes[0].Name = axis == StripeAxis::Tilt ? "Grazing, along the tilt" : "Grazing, across the tilt";
+        view.Probes[0].Plane = { .DistanceWorld = 1, .NormalCosine = GRAZING_COSINE, .Axis = axis };
+        CheckFixedMipFootprint(view);
     }
 }

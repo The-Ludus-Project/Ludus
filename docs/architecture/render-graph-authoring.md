@@ -105,11 +105,13 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1 and WB3 implemented.** The native Editor job and installed project tools share
+**WB1 to WB5 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
-The [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
-uses the resolved choices. Binding authoring controls, cooking and player integration remain
-proposed in the [delivery plan](#delivery-and-acceptance).
+The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes),
+the [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
+uses the resolved choices, [cooking](../development/render-graph-authoring.md#cook-bound-graph-choices)
+packages them and the macOS first-person player
+[plays each World with its bound graph](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
@@ -220,12 +222,17 @@ tools must agree on a common set of valid and invalid fixtures.
 
 ### Bind from either end
 
-**Proposed for WB2.** The CLI can already validate and save a binding.
+**WB2 implemented.** The Editor workflow is in
+[Bind a graph to Worlds and scenes](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
+Supported removals and configuration renames stop with a repair instead of
+updating references. Missing files are shown with **Rebind** repairs. Play
+and World Release use the saved result.
 
 1. From **World → Render Graphs** choose **Customize for this World**.
    Start with a copy of the shared choices. Add an existing project root,
    choose its starting configuration and select **Make Default**. The same
-   controls in **Project Settings → Rendering** accept a World or direct scene.
+   controls in **Project Settings → Render graph bindings** accept a World or
+   direct scene.
 2. From the root canvas context menu choose **Bind to World or Scene…**.
    Show where the graph is already available, including through inheritance.
    **Only selected targets** removes it from shared and all other lists.
@@ -254,7 +261,8 @@ started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
 
-The native viewport uses the resolver. Play and packaging remain proposed for WB4 and WB5.
+The native viewport uses the resolver, the cook (WB4) is implemented and Play and
+World Release honour the bindings (WB5) on the macOS Metal player.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,
@@ -283,6 +291,16 @@ Offer an explicit one-run Engine Raster choice only if allowed, or open the
 binding for repair. A running player checks every switch against the destination
 World, commits the pair together and keeps the old pair on failure.
 
+WB5 implements this for the macOS Metal first-person player. Play cooks the
+World's single admitted choice for `metal` and runs the player's
+`--check-bound-graph` admission before the window opens. Each World owns its
+renderer, so a doorway prepares the destination's graph, extraction, camera
+and history together and swaps them at a frame boundary only when its first
+frame succeeds. A shared root still starts with fresh history. The player
+admits only cooked graphs with Engine Raster's CPU interface; another
+interface is reported as an unavailable choice. See
+[Play a World with its bound render graph](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
+
 **Cook.** Freeze the policy revision, targets, choices, exact sources and build
 profile. A full export includes the reachable choices for its included targets.
 A single-output job such as [Play on Device](playable-world-workflow.md)
@@ -296,6 +314,14 @@ uses that choice as its local default. Share identical cooked artifacts by
 build identity without merging permissions. The Qt-free player validates table
 references and membership before activation, even when another World shipped
 the requested bytes. It needs no editor state, source paths or shader compiler.
+
+The [cook command](../development/render-graph-authoring.md#cook-bound-graph-choices)
+implements this boundary. It addresses each runtime by the SHA-256 of its
+bytes and records each root's generation and source digests in the table.
+It reports the targets whose choices changed since the previous package.
+Its verifier performs the membership check a player needs. Play on Device admits its
+root and configuration through the bindings and records their revision.
+Legacy projects keep discovery, and Engine Raster choices carry no artifact.
 
 ### Delivery and acceptance
 
@@ -318,16 +344,26 @@ table. Record GPU evidence per backend and capability in the
 
 ## Project render scripts and debug text
 
-**RS1 metadata is implemented.** The
+**RS1 metadata and DT1 gameplay text are implemented.** See the
+[hosted Play walkthrough and limits](playable-world-workflow.md#show-project-debug-text-in-play)
+for the available display controls. The
 [project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
-validate grants. The host, variables, lifecycle and editor interactions below
+validate grants. The [Qt-free RS2 host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
+runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
+[project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
+RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
+with bounded copies and CPU reductions.
+RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+as native building blocks. The editor and player do not yet schedule them.
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared
 results or supplies typed inputs to an eligible graph. **Debug text** lets
 any enabled development script post an event or replace a named value in
 one view. The viewport can show either without opening a second window.
-The controls and example APIs below are proposed.
+The remaining render controls and example render APIs below are proposed.
 
 ### Three author journeys
 
@@ -415,7 +451,19 @@ originating dialog as well as on the card. Clear it on success.
 
 ### User-defined render variables
 
-**Proposed in [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+**RV1 and RV2 implement the declaration, storage and scheduling portions of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+The [installed tools and native contract](../development/render-graph-authoring.md#declare-project-render-variables)
+cover explicit build and host admission. The
+[dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
+compiles watched sources and reverse edges and runs operations from changes and
+render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
+RV4 implements the C++ iteration part in the Editor's
+[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+Its worker process announces the digest of the generated plan before it receives
+data, exchanges bounded little-endian frames over pipes and is replaced after a
+crash, a timeout or a stop. A player links the same registry statically. The
+editor viewport and player do not run the schedule yet. Live inspection and the
+remaining editor journeys below are planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a
@@ -811,7 +859,7 @@ a blocking wait in a percentile. Use the
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
 | [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
@@ -2289,15 +2337,33 @@ The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
 at that write. In-place version ownership rejects readers of an intermediate
-raw version alongside a transformed version. A node authored with `"enabled": false`
-is [disabled](../development/render-graph-authoring.md#disable-a-node): source
-loading forwards its input's source to its consumers before validation of routes
-and lowering, so the plan and runtime package contain no trace of it and need no
-version change. Of the pass-through kinds, only Accumulate, Denoise and ToneMap admit the field,
-because each has one input and one output of the same type and extent. Export, a sink,
-also admits it: a disabled Export keeps its structurally checked wire but is not a root,
-so route selection never retains its producers. This bounded profile accepts ray
+raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
+
+An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
+node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
+renderer draws the pass into a private image and filters that into the output, so the
+graph allocates nothing for it and Off is byte-identical to a graph without the node.
+A ray or scene compute image passes through the node with no operation in the plan.
+Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
+only when a pass filters. It implies every earlier capability, so repackaging a generation
+that predates version 54's per-face point shadows is rejected with a rebuild request.
+
+A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+selects a one-based color input during graph compilation. Structural validation
+covers all inputs before route selection. Only the selected input creates a
+dependency for this consumer. Its initialized value reaches downstream nodes
+with the original resource version, camera and producer, so Accumulate can
+still fuse into the selected transport. A Switch adds no runtime operation.
+
+Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
+The compiler checks the authored graph before resolving requested outputs
+for each instance. It skips disabled effects and descends only into retained
+Subgraphs. Consumers of a disabled output use the paired input's existing
+value, with its original producer, resource version and camera provenance.
+Ambiguous, missing and undefined sources fail validation. Disabled nodes need
+no runtime opcode or package version change.
 
 Numeric plan version 10 and runtime package version 14 append the float32
 ToneMappingExposure field after AccumulationSamples. Zero bypasses conversion;

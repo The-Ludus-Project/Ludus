@@ -39,6 +39,8 @@ QString ReadShaderApi(bool isScene)
     if (isScene == true)
     {
         const QStringList samplingResources{QStringLiteral(":/shader-api/multiple_importance.slang"),
+                                            QStringLiteral(":/shader-api/complex.slang"),
+                                            QStringLiteral(":/shader-api/double_float.slang"),
                                             QStringLiteral(":/shader-api/orthonormal_basis.slang"),
                                             QStringLiteral(":/shader-api/prepared_categorical.slang"),
                                             QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
@@ -49,10 +51,12 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/spectral_sensor.slang"),
                                             QStringLiteral(":/shader-api/wave_field.slang"),
                                             QStringLiteral(":/shader-api/wave_utd_edge.slang"),
+                                            QStringLiteral(":/shader-api/scene_edge_hit.slang"),
                                             QStringLiteral(":/shader-api/wave_sampling.slang"),
                                             QStringLiteral(":/shader-api/wave_polarization.slang"),
                                             QStringLiteral(":/shader-api/ray_triangle.slang"),
-                                            QStringLiteral(":/shader-api/scene_triangle_queries.luslh")};
+                                            QStringLiteral(":/shader-api/scene_triangle_queries.luslh"),
+                                            QStringLiteral(":/shader-api/spatial_antialiasing.luslh")};
         for (const QString& resource : samplingResources)
         {
             QFile sampling(resource);
@@ -66,11 +70,63 @@ QString ReadShaderApi(bool isScene)
     return api;
 }
 
+constexpr foundation::int32 BLOCK_INDENT_SPACES = 4;
+
+/// Collapse clang-format hanging indentation from single-statement declarations so they wrap
+/// naturally at word boundaries inside the narrow Shader API side panel.
+[[nodiscard]] QString CollapseInlineDeclaration(const QString& declaration)
+{
+    return declaration.simplified();
+}
+
+/// Normalise indentation on multi-line struct, interface, and enum blocks so nested source
+/// indentation and hanging parameter lists do not push tokens past the narrow panel edge.
+[[nodiscard]] QString FormatBlockDeclaration(const QString& declaration)
+{
+    const QStringList rawLines = declaration.split(QLatin1Char('\n'));
+    QStringList formatted;
+    formatted.reserve(rawLines.size());
+    foundation::int32 braceDepth = 0;
+    foundation::int32 parenDepth = 0;
+    for (const QString& rawLine : rawLines)
+    {
+        const QString trimmed = rawLine.trimmed();
+        if (trimmed.isEmpty() == true)
+        {
+            continue;
+        }
+        if (parenDepth > 0 && formatted.isEmpty() == false)
+        {
+            formatted.last().append(QLatin1Char(' ') + trimmed);
+            if (trimmed.startsWith(QStringLiteral("//")) == false)
+            {
+                const foundation::int32 delta =
+                    static_cast<foundation::int32>(trimmed.count(QLatin1Char('(')) - trimmed.count(QLatin1Char(')')));
+                parenDepth = parenDepth + delta > 0 ? parenDepth + delta : 0;
+            }
+            continue;
+        }
+        const bool isClosingBrace = trimmed.startsWith(QLatin1Char('}'));
+        const foundation::int32 lineDepth = isClosingBrace == true && braceDepth > 0 ? braceDepth - 1 : braceDepth;
+        formatted.append(QString(static_cast<qsizetype>(lineDepth) * BLOCK_INDENT_SPACES, QLatin1Char(' ')) + trimmed);
+        if (trimmed.startsWith(QStringLiteral("//")) == false)
+        {
+            const foundation::int32 braceDelta =
+                static_cast<foundation::int32>(trimmed.count(QLatin1Char('{')) - trimmed.count(QLatin1Char('}')));
+            braceDepth = braceDepth + braceDelta > 0 ? braceDepth + braceDelta : 0;
+            const foundation::int32 parenDelta =
+                static_cast<foundation::int32>(trimmed.count(QLatin1Char('(')) - trimmed.count(QLatin1Char(')')));
+            parenDepth = parenDepth + parenDelta > 0 ? parenDepth + parenDelta : 0;
+        }
+    }
+    return formatted.join(QLatin1Char('\n'));
+}
+
 QString GetStructDeclaration(const QString& source, QStringView name)
 {
     const QRegularExpression expression(
         QStringLiteral("\\bstruct\\s+%1\\s*\\{[^}]*\\};").arg(QRegularExpression::escape(name.toString())));
-    return expression.match(source).captured();
+    return FormatBlockDeclaration(expression.match(source).captured());
 }
 
 /// A callback belongs to the technique that names it; a scene compute kernel shares the ray technique's
@@ -271,7 +327,7 @@ QString DescribeRayInterface(const QJsonObject& program,
         const QRegularExpressionMatch match = structureMatches.next();
         if (match.captured(1) != input)
         {
-            lines.append(match.captured());
+            lines.append(FormatBlockDeclaration(match.captured()));
         }
     }
     QStringList payloadFiles;
@@ -324,7 +380,8 @@ QString DescribeRayInterface(const QJsonObject& program,
     while (signatureMatches.hasNext() == true)
     {
         const QRegularExpressionMatch match = signatureMatches.next();
-        functions.append(match.captured(1) + QLatin1Char(' ') + match.captured(2) + QLatin1Char(';'));
+        functions.append(
+            CollapseInlineDeclaration(match.captured(1) + QLatin1Char(' ') + match.captured(2) + QLatin1Char(';')));
     }
     lines.append(functions.join(QLatin1Char('\n')));
     const QRegularExpression constants(QStringLiteral("^static const [^;]+;"), QRegularExpression::MultilineOption);
@@ -332,7 +389,7 @@ QString DescribeRayInterface(const QJsonObject& program,
     QStringList constantDeclarations;
     while (constantMatches.hasNext() == true)
     {
-        constantDeclarations.append(constantMatches.next().captured());
+        constantDeclarations.append(CollapseInlineDeclaration(constantMatches.next().captured()));
     }
     lines.append(constantDeclarations.join(QLatin1Char('\n')));
     return lines.join(QStringLiteral("\n\n"));

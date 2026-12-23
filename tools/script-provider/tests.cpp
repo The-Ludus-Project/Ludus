@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 
 #include <cstring>
 #include <fstream>
@@ -136,6 +137,37 @@ TEST_CASE("S4 aggregate defaults retain valid value kinds in every bounded slot"
             checkValue(value);
         }
     }
+}
+
+TEST_CASE("Text-only Luau gameplay publishes through the native debug sink", "[behavior][debug-text]")
+{
+    const Array<uint8> bytes = Package();
+    LuauProvider provider;
+    REQUIRE(provider.Load(ludus::sample::SCHEMA, bytes) == Status::Completed);
+    constexpr uint64 SIGNAL_ASSET = 0x200;
+    Invocation input = Input(SIGNAL_ASSET);
+    input.View = 2;
+    input.Event =
+        ludus::sample::MakeEvent({ .Target = {input.World, input.Session, input.Execution, 0, 1}, .Amount = 2 });
+    Outcome outcome;
+    Diagnostic diagnostic;
+    REQUIRE(provider.Invoke(input, {nullptr, Alive}, outcome, diagnostic) == Status::Completed);
+    CHECK(outcome.Count == 0);
+    const BorrowedView<const logging::DebugUpdate> updates = outcome.Debug.GetUpdates();
+    REQUIRE(updates.GetSize() == 4);
+    CHECK(updates[0].Text.GetView() == "Interacted");
+    CHECK(updates[0].Source.Line == 4);
+    CHECK(updates[1].Scope.Owner == input.Instance);
+    CHECK(updates[1].Scope.Generation == input.Execution);
+    CHECK(updates[1].Scope.Session == input.Session);
+    CHECK(updates[1].Scope.View == input.View);
+    CHECK(updates[1].Source.Asset == SIGNAL_ASSET);
+    CHECK(updates[1].Source.Serial == input.Tick);
+    CHECK(updates[1].Source.Line == 6);
+    CHECK(updates[1].Number == 2);
+    CHECK(updates[1].Unit.GetView() == "times");
+    CHECK(updates[2].Kind == logging::DebugValueKind::Boolean);
+    CHECK(updates[3].Action == logging::DebugAction::Clear);
 }
 
 TEST_CASE("S4 native and Luau share copied state and ordered checked commands")

@@ -136,8 +136,68 @@ def main():
     verify_runtime_package(output, header, runtime, package['package'])
     if 'spirv' in args.profiles and args.validator and args.spirv_cross:
         verify_native_record_targets(args, sdk, helper, output)
+    verify_bound_graph_cook(cli, output, flags[:4] + flags[6:], args.profiles)
     print('RG2 installed CLI/CMake, relocation, numeric header and nonvoid depth rejection passed.')
     print('RG3 installed CLI, relocated CMake RUNTIME_PACKAGE and source tool cook identical .lurgrt bytes.')
+    print('WB4 installed CLI cooks identical clean and incremental bound graph tables that verify after relocation.')
+
+
+def verify_bound_graph_cook(cli, output, flags, profiles):
+    """Cook World graph bindings with the installed CLI and relocated helper, each output tree its own cache."""
+    def run(*arguments, data=None, expect_success=True):
+        result = subprocess.run([cli, '--json', 'render-graph', *map(str, arguments)], cwd=output, input=data,
+                                check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if (result.returncode == 0) != expect_success:
+            raise RuntimeError(f'WB4 CLI {arguments[0]} returned {result.returncode}: {result.stdout!r}\n'
+                               f'{result.stderr!r}')
+        return json.loads(result.stdout)
+
+    def require(condition, message):
+        if not condition:
+            raise RuntimeError('WB4 bound graph cook: ' + message)
+    project = output / 'bound-project'
+    for name in ('Main', 'Menu'):
+        run('new', project / 'graphs' / name, '--output', 'depth')
+        run('new-build', project / 'graphs' / name / 'main.lurender.json', '--renderer-static', '--profiles', *profiles)
+    color = project / 'graphs/Menu/main_shaders/color.slang'
+    color.write_text(color.read_text().replace('return', '// Menu draws differently.\n    return', 1))
+    (project / 'assets').mkdir()
+    for name in ('title', 'gallery'):
+        (project / f'assets/{name}.world.json').write_text('{"version": 1, "entities": []}\n')
+    policy = {'version': 1,
+              'graphs': {'main': 'graphs/Main/main.lurender.json', 'menu': 'graphs/Menu/main.lurender.json'},
+              'shared': {'allowed': ['main'], 'default': {'graph': 'main', 'configuration': 'Default'}},
+              'targets': [{'world': 'assets/title.world.json', 'allowed': ['menu', 'engine:raster'],
+                           'default': {'graph': 'menu', 'configuration': 'Default'}}]}
+    run('save-bindings', '--project', project, data=json.dumps(policy).encode())
+    cook = ['cook-bindings', '--project', project, '--profile', profiles[0], *flags]
+    first = run(*cook[:1], output / 'bound-incremental', *cook[1:])['bound_graphs']
+    again = run(*cook[:1], output / 'bound-incremental', *cook[1:])['bound_graphs']
+    clean = run(*cook[:1], output / 'bound-clean', *cook[1:])['bound_graphs']
+    require(first['identity'] == again['identity'] == clean['identity'], 'clean and incremental tables differ')
+    require(again['graph_cache_misses'] == 0 and again['invalidated'] == [], 'an unchanged cook rebuilt or invalidated')
+    require((Path(first['package']) / 'bindings.json').read_bytes() == (Path(clean['package']) / 'bindings.json')
+            .read_bytes(), 'clean and incremental table bytes differ')
+    require(first['graphs'] == ['engine:raster', 'main', 'menu'] and first['artifacts'] == 2, f'unexpected {first}')
+    single = run(*cook[:1], output / 'bound-single', *cook[1:], '--world', 'assets/gallery.world.json')['bound_graphs']
+    require(single['graphs'] == ['main'] and single['artifacts'] == 1, f'single target carries other roots: {single}')
+    choice = run(*cook[:1], output / 'bound-choice', *cook[1:], '--world', 'assets/title.world.json', '--graph',
+                 'menu')['bound_graphs']
+    require(choice['scope'] == 'choice' and choice['graphs'] == ['menu'], f'unexpected single choice {choice}')
+    moved = output / 'bound-moved'
+    shutil.move(first['package'], moved)
+    shutil.rmtree(output / 'bound-incremental')
+    selected = run('verify-bindings', moved, '--world', 'assets/title.world.json')['bound_graphs']['selection']
+    require(selected['graph'] == 'menu' and selected['runtime'] is not None, f'unexpected selection {selected}')
+    denied = run('verify-bindings', moved, '--world', 'assets/gallery.world.json', '--graph', 'menu',
+                 expect_success=False)['error']['code']
+    require(denied == 'RenderGraphBindingCookDenied', f'Menu in Gallery returned {denied}')
+    policy['targets'][0]['allowed'].append('main')
+    run('save-bindings', '--project', project, data=json.dumps(policy).encode())
+    changed = run(*cook[:1], output / 'bound-clean', *cook[1:])['bound_graphs']
+    require(changed['invalidated'] == [{'kind': 'world', 'path': 'assets/title.world.json', 'change': 'changed'}]
+            and changed['graph_cache_misses'] == 0 and changed['previous'] == clean['identity'],
+            f'a binding change invalidated {changed["invalidated"]}')
 
 
 def verify_native_record_targets(args, sdk, helper, output):

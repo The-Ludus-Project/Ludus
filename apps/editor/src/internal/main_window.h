@@ -82,6 +82,11 @@ class ScriptWorkspace;
 class StateView;
 class RendererWorkspace;
 class ProjectRenderingSettings;
+class RenderCallbackPanel;
+class GraphBindingsDocument;
+class GraphBindingsSettings;
+struct GraphBindingScope;
+enum class WorldGraphBindingCommand : foundation::uint8;
 class SettingsColumn;
 class StatusChip;
 class TimingPanel;
@@ -128,6 +133,9 @@ private Q_SLOTS:
     void OnCopyJobDetails();
     void OnSetupProject();
     void OnDebuggerSetupRequested();
+    /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
+    /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).
+    void onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message);
     /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
     void OnCiPinOffered(const CiPinOffer& offer);
     void OnCiPinFinished(bool isSuccessful, const QString& text);
@@ -311,6 +319,15 @@ private:
     void openCodeFile(const QString& path, bool isPreview, foundation::int32 line = 0, foundation::int32 column = 0);
     void changeProjectItem(ProjectItemAction action, ProjectItemKind kind, const QString& path);
     void removeProjectItems(ProjectItemKind kind, const QStringList& paths, bool shouldRemoveFolder);
+    /// Explain why removing these project paths would leave ludus.rendering.json naming a missing World, scene or
+    /// graph root, with the repair; empty when nothing binds them.
+    [[nodiscard]] QString getGraphBindingRemovalBlock(const QStringList& paths) const;
+    /// Show Project Settings' Render graph bindings with scope selected and the choices focused.
+    void showGraphBindings(const GraphBindingScope& scope);
+    /// The World route: show the open World's graph choices, give it its own, or return it to the shared ones.
+    void editWorldGraphBindings(WorldGraphBindingCommand command);
+    /// The canvas route: bind a project root (project-relative main.lurender.json) to Worlds and scenes.
+    void bindRenderGraph(const QString& rootPath, const QString& configuration);
     void activateErrorEntry(const ErrorListEntry& entry);
     /// Offer the preview warning's luminaire repair in a confirmation box (Cancel is the default) and apply it to the
     /// World on acceptance. Returns false when the warning offers no repair.
@@ -344,6 +361,16 @@ private:
     /// open; it belongs on screen only while a capture is picked, built or inspected.
     void hideIdleRayPaths();
     void renderBuildErrors();
+#if !defined(Q_OS_WASM)
+    /// The Logic tool window: project C++ render callbacks.
+    void setupRenderCallbacks();
+    /// Save open code, then build the callbacks of target.
+    void buildRenderCallbacks(const RenderCallbackTarget& target);
+    /// Hand the current project and job state to the Logic window.
+    void renderRenderCallbacks();
+    /// Open the Logic window beside Properties, wide enough for its values.
+    void showRenderCallbacks();
+#endif
     void SaveWorkspaceLayout() const;
     [[nodiscard]] bool ConfirmProjectChange(const QString& action);
     void OpenProjectPath(const QString& path);
@@ -363,6 +390,7 @@ private:
         World,
         Renderer,
         Project,
+        GraphBindings,
     };
     [[nodiscard]] HistoryTarget getHistoryTarget() const;
     /// Command name Undo (or Redo, with isRedo) would act on in target; empty when target has none.
@@ -407,6 +435,9 @@ private:
     RendererWorkspace* Renderer_;
     ConfigurationWorkspace* Configuration_ = nullptr;
     ProjectRenderingSettings* mRenderingSettingsOrNull = nullptr;
+    /// The project's World and scene graph bindings draft, shared by Project Settings, the World and the canvas.
+    GraphBindingsDocument* mGraphBindingsOrNull = nullptr;
+    GraphBindingsSettings* mGraphBindingsSettingsOrNull = nullptr;
     QWidget* ProjectSettings_ = nullptr;
     AudioWorkspace* Audio_ = nullptr;
     ContentWorkspace* Content_ = nullptr;
@@ -492,6 +523,8 @@ private:
     QDockWidget* mProfilingDock;
     /// Ray Paths panel; null in builds without the native GPU preview.
     QDockWidget* mRayPathsDockOrNull = nullptr;
+    QDockWidget* mRenderCallbacksDockOrNull = nullptr;
+    RenderCallbackPanel* mRenderCallbacksOrNull = nullptr;
     /// Whether the panel was last shown for an active or unavailable capture, so it opens once per request.
     bool mHasShownRayPaths = false;
     ProfilingPanel* mProfilingPanel;
@@ -682,6 +715,11 @@ private:
     QString mPlaySpawnName;
     /// What Engine Raster leaves out of the Starting World, for the Play notice; empty when nothing.
     QString mPlayRasterNote;
+    /// The explicit graph the next launchBuiltInWorld requests once, such as engine:raster after a refusal.
+    QString mNextPlayGraph;
+    /// The last built-in Play's mode and spawn, so a one-run Engine Raster Play repeats it.
+    PlayMode mLastPlayMode{}; // InViewport; the enum is only declared here.
+    QString mLastPlaySpawn;
     bool mIsPlayProgressInViewport = false;
     /// The Live Play tooltip, restored when a project with a custom game opens after a built-in one.
     QString mLivePlayToolTip;

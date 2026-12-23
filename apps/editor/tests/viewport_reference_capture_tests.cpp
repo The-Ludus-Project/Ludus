@@ -12,6 +12,7 @@
 #include "internal/light_switches.h"
 #include "internal/material_inspection.h"
 #include "internal/reference_capture_window.h"
+#include "internal/reference_display_pass.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_absorbing_medium.h"
@@ -493,6 +494,98 @@ TEST_CASE("CPU oracle reference capture of the viewport scene completes and save
     capture.Release();
     CHECK(capture.GetPhase() == ViewportReferencePhase::Idle);
     CHECK(capture.EncodeHdr(hdr, error) == false);
+}
+
+TEST_CASE("A reference display pass converts a capture in slices and equals the whole-image conversion",
+          "[editor][reference-capture][gpu]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(root.path(), scene);
+    const QSize extent = ComputeReferenceExtent(QSize(640, 480), TEST_LONG_SIDE);
+    renderer::ViewDescription view;
+    DescribeTestView(scene, extent, view);
+    ViewportReferenceSettings settings;
+    settings.LongSide = TEST_LONG_SIDE;
+    settings.Samples = TEST_SAMPLES;
+    settings.MaxDepth = TEST_DEPTH;
+    settings.Traversal = renderer::ReferenceTraversal::CpuOracle;
+    settings.Display.Exposure = 2;
+    ViewportReferenceCapture capture;
+    ReferenceDisplayPass pass;
+    // Nothing to convert before a capture traces.
+    CHECK(pass.Begin(capture) == false);
+    CHECK(pass.Advance(capture, 0) == ReferenceDisplayPassStatus::Idle);
+    CHECK(pass.TakeImage().isNull() == true);
+    QString error;
+    REQUIRE(capture.Start(device.Device, device.Surface, scene, view, extent, settings, error) == true);
+    CHECK(pass.Begin(capture) == false);
+    const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(settings.Traversal));
+    INFO(capture.GetError().toStdString());
+    REQUIRE(phase == ViewportReferencePhase::Complete);
+
+    // A zero budget still advances, returns after each slice and withholds the unfinished image.
+    REQUIRE(pass.Begin(capture) == true);
+    int32 slices = 1;
+    while (pass.Advance(capture, 0) == ReferenceDisplayPassStatus::Converting)
+    {
+        CHECK(pass.TakeImage().isNull() == true);
+        ++slices;
+        REQUIRE(slices <= extent.height());
+    }
+    REQUIRE(pass.GetStatus() == ReferenceDisplayPassStatus::Ready);
+    CHECK(slices > 1);
+    const QImage sliced = pass.TakeImage();
+    CHECK(pass.GetStatus() == ReferenceDisplayPassStatus::Idle);
+    QImage whole;
+    REQUIRE(capture.CopyDisplayImage(whole, error) == true);
+    CHECK(sliced == whole);
+    // Check both against the raw means: the display changes no other pixel or channel.
+    Array<renderer::ReferencePixel> pixels;
+    REQUIRE(capture.CopyPixels(pixels, error) == true);
+    REQUIRE(sliced.size() == extent);
+    constexpr float32 CHANNEL_MAXIMUM = 255;
+    for (int32 y = 0; y < extent.height(); ++y)
+    {
+        for (int32 x = 0; x < extent.width(); ++x)
+        {
+            const math::Vector3 expected =
+                EncodeReferenceDisplayColor(pixels[static_cast<usize>(y * extent.width() + x)].Radiance,
+                                            settings.Display);
+            const QRgb actual = sliced.pixel(x, y);
+            REQUIRE(qRed(actual) == static_cast<int32>(expected.X * CHANNEL_MAXIMUM + .5F));
+            REQUIRE(qGreen(actual) == static_cast<int32>(expected.Y * CHANNEL_MAXIMUM + .5F));
+            REQUIRE(qBlue(actual) == static_cast<int32>(expected.Z * CHANNEL_MAXIMUM + .5F));
+        }
+    }
+
+    // Rows outside the image or an image of another size are refused before anything is written.
+    QImage target(extent, QImage::Format_RGB32);
+    target.fill(Qt::magenta);
+    const QImage untouched = target.copy();
+    CHECK(capture.EncodeDisplayRows(0, extent.height() + 1, target, error) == false);
+    CHECK(capture.EncodeDisplayRows(extent.height(), 1, target, error) == false);
+    CHECK(capture.EncodeDisplayRows(-1, 1, target, error) == false);
+    CHECK(capture.EncodeDisplayRows(0, 0, target, error) == false);
+    CHECK(target == untouched);
+    QImage other(extent + QSize(1, 0), QImage::Format_RGB32);
+    CHECK(capture.EncodeDisplayRows(0, 1, other, error) == false);
+
+    // Releasing the capture under a pass fails it instead of showing a partial image.
+    REQUIRE(pass.Begin(capture) == true);
+    REQUIRE(pass.Advance(capture, 0) == ReferenceDisplayPassStatus::Converting);
+    capture.Release();
+    CHECK(pass.Advance(capture, 0) == ReferenceDisplayPassStatus::Failed);
+    CHECK(pass.GetError().isEmpty() == false);
+    CHECK(pass.TakeImage().isNull() == true);
+    pass.Cancel();
+    CHECK(pass.GetStatus() == ReferenceDisplayPassStatus::Idle);
 }
 
 TEST_CASE("A reference capture traces pixel centres when asked and records it in the LUHDR flags",
@@ -2913,6 +3006,17 @@ TEST_CASE("Reference capture releases viewport GPU admission on stop and complet
     renderer::ReferenceCaptureInfo information;
     REQUIRE(window.GetCapture().GetInfo(information) == true);
     CHECK(information.Traversal == TRAVERSAL);
+    // The window converts its image over several ticks; CaptureFinished still finds every final sample in it.
+    QImage finalImage;
+    QString error;
+    REQUIRE(window.GetCapture().CopyDisplayImage(finalImage, error) == true);
+    CHECK(window.GetImage() == finalImage);
+    const QPushButton* captureButtonOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceCapture"));
+    const QPushButton* stopButtonOrNull = window.findChild<QPushButton*>(QStringLiteral("referenceStop"));
+    REQUIRE(captureButtonOrNull != nullptr);
+    REQUIRE(stopButtonOrNull != nullptr);
+    CHECK(captureButtonOrNull->isEnabled() == true);
+    CHECK(stopButtonOrNull->isEnabled() == false);
     CHECK(preview.HasActiveGpuCapture() == false);
 }
 
@@ -3273,16 +3377,18 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(workflowsOrNull != nullptr);
-    REQUIRE(workflowsOrNull->count() == 5);
+    constexpr int32 RECONSTRUCTION_TAB = 4;
+    constexpr int32 RT1_RAY_PATH_TAB = 5;
+    REQUIRE(workflowsOrNull->count() == RT1_RAY_PATH_TAB + 1);
     CHECK(workflowsOrNull->tabText(3) == QStringLiteral("Wave power"));
     CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
     CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
     CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
-    CHECK(workflowsOrNull->tabText(4) == QStringLiteral("Reconstruction comparison"));
+    CHECK(workflowsOrNull->tabText(RECONSTRUCTION_TAB) == QStringLiteral("Reconstruction comparison"));
+    CHECK(workflowsOrNull->tabText(RT1_RAY_PATH_TAB) == QStringLiteral("RT1 ray path"));
     // The reconstruction page is wider than the floating window, so it scrolls instead of setting the window's
     // minimum width (checked above).
-    QScrollArea* reconstructionScrollOrNull =
-        qobject_cast<QScrollArea*>(workflowsOrNull->widget(workflowsOrNull->count() - 1));
+    QScrollArea* reconstructionScrollOrNull = qobject_cast<QScrollArea*>(workflowsOrNull->widget(RECONSTRUCTION_TAB));
     REQUIRE(reconstructionScrollOrNull != nullptr);
     CHECK(reconstructionScrollOrNull->widget()->objectName() == QStringLiteral("reconstructionComparisonView"));
     QWidget* capturePageOrNull = workflowsOrNull->currentWidget();

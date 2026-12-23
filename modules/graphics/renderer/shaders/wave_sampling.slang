@@ -1,4 +1,5 @@
 #pragma once
+#include "wave_field.slang"
 #include "wave_sampling_layout.h"
 // GPU wave-aware light sampling: the binary32 twin of wave_sampling.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing", Section 5.2.1), the declared proposal, acceptance rule and bound, and their limits
@@ -53,11 +54,11 @@ void AddWaveSamplingTerm(inout WaveSamplingTerms inoutTerms, float2 field, float
 }
 float2 MultiplyWaveSamplingFields(float2 first, float2 second)
 {
-    return float2(first.x * second.x - first.y * second.y, first.x * second.y + first.y * second.x);
+    return MultiplyWaveField(first, second);
 }
 float2 MakeWaveSamplingPhase(float phase)
 {
-    return float2(cos(phase), sin(phase));
+    return MakeWavePhase(phase);
 }
 /// (exp(i x) - 1) / (i x).
 float2 EvaluateWaveSamplingFirstDifference(float x)

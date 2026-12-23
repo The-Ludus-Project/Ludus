@@ -31,9 +31,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QLineF>
 #include <QMenu>
+#include <QPushButton>
 #include <QString>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -162,6 +165,49 @@ struct Fixture final
     }
 };
 } // namespace
+
+TEST_CASE("Shaders shows and opens the selected entry when two stages share a source",
+          "[editor][render-graph][rw2][shader-entry]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphDocument& document = workspace.GetDocument();
+    QByteArray manifest = document.GetDraft(MANIFEST);
+    manifest.replace(MISS.toString().toUtf8(), GENERATE.toString().toUtf8());
+    REQUIRE(document.SetText(MANIFEST, manifest) == RenderGraphDocumentStatus::Ok);
+    const QByteArray combined = document.GetDraft(GENERATE) + '\n' + document.GetDraft(MISS);
+    REQUIRE(document.SetText(GENERATE, combined) == RenderGraphDocumentStatus::Ok);
+    const uint64 revision = document.GetRevision();
+    EnterInstance(workspace.GetCanvas(), QStringLiteral("transport"));
+    SelectOnCanvas(workspace.GetCanvas(), TRACE);
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    QTableWidget* shaders = properties->findChild<QTableWidget*>(QStringLiteral("shaders"));
+    QLineEdit* program = properties->findChild<QLineEdit*>(QStringLiteral("renderGraphProgramName"));
+    QLineEdit* entry = properties->findChild<QLineEdit*>(QStringLiteral("renderGraphEntryPoint"));
+    QLineEdit* source = properties->findChild<QLineEdit*>(QStringLiteral("renderGraphProgramSource"));
+    QPushButton* open = properties->findChild<QPushButton*>(QStringLiteral("renderGraphOpenEntryPoint"));
+    REQUIRE(shaders != nullptr);
+    REQUIRE(program != nullptr);
+    REQUIRE(entry != nullptr);
+    REQUIRE(source != nullptr);
+    REQUIRE(open != nullptr);
+    CHECK(entry->isReadOnly() == true);
+    CHECK(program->text() == QStringLiteral("Generate"));
+    CHECK(entry->text() == QStringLiteral("GenerateRay"));
+    CHECK(source->text() == GENERATE);
+    shaders->setCurrentCell(1, 2);
+    CHECK(program->text() == QStringLiteral("Miss"));
+    CHECK(entry->text() == QStringLiteral("ShadeMiss"));
+    CHECK(source->text() == GENERATE);
+    REQUIRE(open->isEnabled() == true);
+    open->click();
+    CodeDocumentTab* tabOrNull = fixture.Code.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    CHECK(tabOrNull->GetPath() == GENERATE);
+    CHECK(GetCaretLine(*tabOrNull) == GetEntryLine(workspace, GENERATE, QStringLiteral("ShadeMiss")));
+    CHECK(document.GetRevision() == revision);
+}
 
 TEST_CASE("RW2 canvas opens Generate on the nested trace pass at its entry in its context",
           "[editor][render-graph][rw2]")

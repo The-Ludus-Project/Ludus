@@ -71,4 +71,14 @@ void RenderGraphSourceWatch::SetDocument(const RenderGraphDocument& document, co
     static_cast<void>(projectRoot);
 #endif
 }
+void RenderGraphSourceWatch::Clear()
+{
+#if !defined(Q_OS_WASM)
+    const QStringList watched = mWatcher.files() + mWatcher.directories();
+    if (watched.isEmpty() == false)
+    {
+        mWatcher.removePaths(watched);
+    }
+#endif
+}
 } // namespace ludus::editor

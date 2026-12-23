@@ -1582,7 +1582,88 @@ class Operation:
             if report.exit_code != 0 or report.signal is not None:
                 raise _StageFailed(self._stage, "RuntimeFailed", report, message=(
                     f"Could not prepare {world}. See the preparation error in Output, repair the World and try Play again."))
+            graph_arguments = self._bound_graph_arguments(root, world, env)
+            if graph_arguments:
+                # Explain an unavailable choice before launch: the player admits it without a window or device.
+                self._run_graph_check(player, Path(directory), [snapshot, spawn, *graph_arguments], env, world)
+                player_arguments += graph_arguments
             return self._run_runtime(player, Path(directory), player_arguments, env, is_builtin=True)
+
+    def _bound_graph_arguments(self, root: Path, world: str, env: dict[str, str]) -> list[str]:
+        """WB5: the player arguments that draw the World with its bound render graph.
+
+        A project without ludus.rendering.json keeps Engine Raster, as before bindings existed. Otherwise the
+        World's effective default (or the request's explicit graph and configuration) is admitted by the
+        project resolver; ludus.start.json's renderer field never overrides it. Engine Raster needs no cook.
+        Another choice is cooked alone, for Metal, into the project's out/play cache, which reuses each root's
+        graph build. The player then admits the cooked choice again against the table before drawing.
+        """
+        from ludus_tools import render_graph_bindings as bindings
+        from ludus_tools.errors import ToolingError
+
+        graph = self._options.get("graph")
+        configuration = self._options.get("configuration")
+        if not (root / bindings.FILE_NAME).is_file():
+            if graph not in (None, bindings.RASTER):
+                raise _StageFailed("configuring", "GraphUnavailable", None, message=(
+                    f"This project has no {bindings.FILE_NAME}, so {world} plays with Engine Raster. Bind {graph} "
+                    "to the World in World > Render Graphs, save Project Settings and Play again."))
+            return []
+        try:
+            resolved = bindings.resolve(root, "world", world, graph=graph, configuration=configuration)
+        except ToolingError as error:
+            raise _StageFailed("configuring", "GraphUnavailable", None, message=(
+                f"{world} cannot start with its bound render graph: {error.message} Open World > Render Graphs to "
+                "repair the binding, or choose an allowed graph.")) from error
+        self._writer.output("configuring", "stdout", (
+            f"{world} plays with {resolved['graph']}#{resolved['configuration']} "
+            f"({resolved['source']} binding).\n"))
+        if resolved["graph"] == bindings.RASTER:
+            return []
+        output = self._project_path.parent / "out" / "play" / "bound-graphs"
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise _StageFailed("configuring", "InvalidProject", None, message=(
+                f"Cannot create {output}: {error.strerror or error}. Free space or permissions, then Play again.")) from error
+        python_root = self._context.tooling_root / "scripts" / "python"
+        cook = [sys.executable, "-m", "ludus_tools", "--json", "render-graph", "cook-bindings", str(output),
+                f"--project={root}", f"--world={world}", f"--graph={resolved['graph']}",
+                f"--configuration={resolved['configuration']}", "--profile=metal",
+                f"--tooling-root={self._context.tooling_root}"]
+        cook_env = {**env, "PYTHONPATH": os.pathsep.join(
+            item for item in (str(python_root), env.get("PYTHONPATH", "")) if item)}
+        self._supervisor.capture_stdout = True
+        self._supervisor.captured_stdout = ""
+        try:
+            try:
+                self._run_stage("configuring", cook, python_root, cook_env, "GraphUnavailable")
+            except _StageFailed as error:
+                raise _StageFailed("configuring", "GraphUnavailable", error.report, message=(
+                    f"Could not cook {resolved['graph']}#{resolved['configuration']} for {world}. See the cook "
+                    "error in Output, repair the graph or its binding, and Play again.")) from error
+            result = _find_json_key(self._supervisor.captured_stdout, "bound_graphs")
+        finally:
+            self._supervisor.capture_stdout = False
+        if not isinstance(result, dict) or not isinstance(result.get("package"), str):
+            raise _StageFailed("configuring", "GraphUnavailable", None, message=(
+                f"The graph cook for {world} returned no package. Play again; if it repeats, cook it with "
+                "ludus render-graph cook-bindings to see the error."))
+        binding = result.get("binding") or {}
+        revision = binding.get("sha256") if binding.get("source") == "file" else "legacy"
+        return ["--bound-graphs", result["package"], "--graph", resolved["graph"],
+                "--configuration", resolved["configuration"], "--binding-revision", str(revision)]
+
+    def _run_graph_check(self, player: Path, cwd: Path, arguments: list[str], env: dict[str, str],
+                         world: str) -> None:
+        argv = [str(player), *arguments, "--check-bound-graph"]
+        try:
+            self._run_stage("configuring", argv, cwd, env, "GraphUnavailable", timeout=60)
+        except _StageFailed as error:
+            raise _StageFailed("configuring", "GraphUnavailable", error.report, message=(
+                f"The first-person player cannot draw {world} with its bound render graph. Output names the "
+                "missing support. Choose another graph for this World in World > Render Graphs, or play once "
+                "with Engine Raster if the World allows it.")) from error
 
     def _launch_runtime(self, plan: Plan, artifact: Path) -> OperationResult:
         try:
@@ -1680,6 +1761,7 @@ class _StageFailed(Exception):
         self.stage = stage
         self.code = code
         self.message = message or f"{stage} failed"
+        self.report = report
         self.exit_code = report.exit_code if report else None
         self.signal = report.signal if report else None
 
@@ -1724,6 +1806,27 @@ def _read_one_request(control_fd: int, deadline: float) -> tuple[dict, bytes]:
         sel.close()
 
 
+def _find_json_key(text: str, key: str):
+    """The value of key in the last JSON line of text that holds it, searching nested objects; None otherwise."""
+    def search(value):
+        if isinstance(value, dict):
+            if key in value:
+                return value[key]
+            for item in value.values():
+                found = search(item)
+                if found is not None:
+                    return found
+        return None
+    for line in reversed(text.splitlines()):
+        try:
+            found = search(json.loads(line))
+        except ValueError:
+            continue
+        if found is not None:
+            return found
+    return None
+
+
 def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     if not isinstance(message, dict) or message.get("protocol") != PROTOCOL_VERSION:
         raise ProtocolError("bad request protocol/version")
@@ -1735,7 +1838,7 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
@@ -1797,6 +1900,19 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
                 or not isinstance(spawn, str) or not spawn or len(spawn.encode()) > 256
                 or any(ord(c) < 32 for c in world + spawn)):
             raise ProtocolError("play_world needs a project-relative World and a spawn entity")
+    if operation == "build_render_callbacks":
+        target = message.get("target")
+        if (message.get("kind") not in ("world", "scene") or not isinstance(target, str) or not target
+                or len(target.encode()) > 1024 or any(ord(c) < 32 for c in target)
+                or not {"graph", "configuration"} <= message.keys()):
+            raise ProtocolError("build_render_callbacks needs a kind, a target, a graph and a configuration")
+    for key in ("graph", "configuration"):
+        if key in message:
+            value = message.get(key)
+            if (operation not in ("play_world", "build_render_callbacks") or not isinstance(value, str) or not value or len(value.encode()) > 128
+                    or any(ord(c) < 32 for c in value)):
+                raise ProtocolError(key + " must name a bound graph choice for play_world or "
+                                    "build_render_callbacks")
     if "sky_control" in message:
         sky_control = message.get("sky_control")
         if (operation != "play_world" or not isinstance(sky_control, str)
@@ -1888,6 +2004,9 @@ def run_stdio(context: ToolContext, in_fd: int, out_fd: int) -> int:
     if operation == "build_generation":
         from play_build import GenerationOperation
         operation_obj = GenerationOperation(context, writer, job, operation, project, expected, in_fd, message)
+    elif operation == "build_render_callbacks":
+        from render_callback_build import RenderCallbackOperation
+        operation_obj = RenderCallbackOperation(context, writer, job, operation, project, expected, in_fd, message)
     else:
         operation_obj = Operation(context, writer, job, operation, project, expected, in_fd, message)
     operation_obj._supervisor._control_buf = remaining

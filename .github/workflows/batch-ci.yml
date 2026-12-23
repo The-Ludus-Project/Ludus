@@ -31,9 +31,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: batch-promotion
+    # checks: a scheduled tick reads the last batch's job annotations to leave the
+    # promotion slot to a pending runner retry.
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       should_run: ${{ steps.capture.outputs.should_run }}
       base_sha: ${{ steps.capture.outputs.base_sha }}
@@ -60,6 +63,7 @@ jobs:
         id: capture
         env:
           GH_TOKEN: ${{ steps.attempt-token.outputs.token }}
+          ACTIONS_TOKEN: ${{ github.token }}
           SHOULD_RETRY: ${{ inputs.retry }}
         run: |
           arguments=()
@@ -204,7 +208,8 @@ jobs:
     # A red batch used to run its 2-hour sanitizer and macOS jobs to the end after
     # a 5-minute build failure had already rejected the candidate, holding the
     # queue for the fix. Watch the suites from trusted main code; once one fails,
-    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel.
+    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel. A
+    # first failure after LATE_FAILURE_SECONDS lets the batch finish instead.
     needs: snapshot
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04

@@ -84,6 +84,17 @@ struct ToolingPaths;
 /// column beside a number field. Below it the inspector would have to clip.
 inline constexpr foundation::int32 WORLD_PROPERTIES_MINIMUM_WIDTH = design::SPACING_PAGE * 7;
 
+/// World → Render Graphs commands. The project's graph bindings (Project Settings) carry them out.
+enum class WorldGraphBindingCommand : foundation::uint8
+{
+    /// Show which graphs this World can select and where that comes from.
+    Show,
+    /// Give this World its own choices, starting as a copy of the shared ones.
+    Customize,
+    /// Remove this World's own choices so it inherits the shared ones again.
+    UseShared,
+};
+
 /// Where Play opens the game: a local editor preference, not project data.
 enum class PlayMode : foundation::uint8
 {
@@ -365,11 +376,13 @@ Q_SIGNALS:
     void DocumentChanged();
     void BrowseSequencesRequested();
     void SequenceSaved(const QString& path);
-    void BehaviorScriptRequested(const QString& asset);
+    void BehaviorScriptRequested(const QString& asset, int line = 0);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
     /// "Show in Materials" moved the World lists to the Materials tab; a tool window hosting them brings them forward.
     void WorldListsRequested();
+    /// World → Render Graphs: act on this World's graph bindings.
+    void GraphBindingsRequested(ludus::editor::WorldGraphBindingCommand command);
     void PreviewStarting();
     /// Play This World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.

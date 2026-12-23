@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render_graph_antialiasing.h"
 #include "render_graph_atmosphere.h"
 #include "render_graph_clear_glass.h"
 #include "render_graph_screen_space_gi.h"
@@ -161,6 +162,8 @@ public:
     /// Logical color plus private depth bytes of the sky lighting target; zero until PrepareSkyVisibility allocates it.
     [[nodiscard]] foundation::uint64 GetSkyVisibilityAttachmentBytes() const noexcept;
     [[nodiscard]] foundation::uint64 GetScreenSpaceGiAttachmentBytes() const noexcept;
+    /// Logical bytes of the unfiltered image an Antialias filters; zero until a view filters its image.
+    [[nodiscard]] foundation::uint64 GetAntialiasingAttachmentBytes() const noexcept;
 
 private:
     friend class RenderGraphDeferredPass;
@@ -181,6 +184,7 @@ private:
     ClearGlassTarget mClearGlass;
     RenderGraphScreenSpaceGi mScreenSpaceGi;
     RenderGraphScreenSpaceGi mDynamicGi;
+    RenderGraphAntialiasing mAntialiasing;
     rhi::TextureViewHandle mDepth{};
     rhi::TextureViewHandle mOutputDepth{};
     rhi::TextureHandle mOutput{};
@@ -220,7 +224,9 @@ struct DeferredResolveLights final
 /// ToneMap exposure and curve, when nonzero, are applied by the lighting resolve before RGBA8 output. A view with skin
 /// resolves into the targets' skin targets, spreads the skin diffuse horizontally, then vertically while compositing
 /// and tone mapping into the output (renderer_skin_diffusion.luslh). An Atmosphere-lit view first evaluates its sky
-/// visibility into the targets' reduced-resolution sky lighting target, which its resolve interpolates.
+/// visibility into the targets' reduced-resolution sky lighting target, which its resolve interpolates. An operation
+/// with Antialiasing draws its final colour, overlays included, into the targets' private image and filters that into
+/// the output.
 class RenderGraphDeferredPass final
 {
 public:
@@ -248,6 +254,13 @@ public:
 private:
     [[nodiscard]] rhi::RasterStatus pollSkin() noexcept;
     [[nodiscard]] rhi::RasterStatus pollScreenSpaceGi() noexcept;
+    /// Draw the view, overlays included, into image.
+    /// @param image Where the finished color and depth go: the operation's attachments, or the image a filter reads.
+    /// @param depthLoad The operation's authored depth load; Load means its depth holds a prepass.
+    [[nodiscard]] rhi::RasterStatus drawImage(Renderer& inoutRenderer,
+                                              PreparedView view,
+                                              const rhi::RasterPassDescription& image,
+                                              rhi::RasterLoad depthLoad) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkin(const rhi::RasterPassDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
     /// Hold the view's shared lighting environment and bind its pass (and, in test builds, its probe) once ready.
@@ -271,6 +284,9 @@ private:
     ViewDescription mCamera{};
     foundation::float32 mExposure = 0;
     foundation::uint32 mToneCurve = 0;
+    /// The view filters its final colour, unless preparation finds no built-in filter shader.
+    bool mShouldFilter = false;
+    bool mIsFilterBalanced = false;
     rhi::RasterBindingResource mMeshLights{};
     /// Sampled directional and mesh-light shadow atlas bound in place of the unused material base-colour texture, when
     /// present.

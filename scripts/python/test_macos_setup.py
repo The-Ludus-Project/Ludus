@@ -385,6 +385,95 @@ class MacosSetupTests(unittest.TestCase):
             self.assertLess(source.index("#include <cmath>"), source.index("#include <cfloat>"))
             self.assertIn("#ifndef DBL_MAX_10_EXP\n#error LudusSDK_missing_DBL_MAX_10_EXP", source)
 
+    def test_probe_links_pointer_hashing_against_the_system_libcxx(self):
+        # Official LLVM headers without availability annotations reference
+        # std::__1::__hash_memory, which a macOS 15 SDK's libc++ lacks.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "SDKSettings.json").write_text("{}")
+            (root / "__config").write_text("fixture")
+            with patch.object(engine, "capture_command_quiet", return_value=(0, "")) as capture:
+                engine.probe_macos_sdk(root, root, root)
+            source = capture.call_args.kwargs["input_text"]
+            self.assertIn("#include <unordered_map>", source)
+            self.assertIn("std::unordered_map<const void*, int>", source)
+
+    def write_libcxx(self, root: Path, annotations: str) -> Path:
+        headers = root / "llvm/include/c++/v1"
+        (headers / "__functional").mkdir(parents=True)
+        (headers / "__config").write_text("#include <__config_site>\n")
+        (headers / "vector").write_text("// vector\n")
+        (headers / "__config_site").write_text(
+            "#define _LIBCPP_ABI_VERSION 1\n"
+            f"#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS {annotations}\n")
+        return headers
+
+    def test_annotated_libcxx_headers_are_used_unchanged(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            headers = self.write_libcxx(root, "1")
+            self.assertEqual(engine.macos_libcxx_headers(root, headers), headers)
+            self.assertFalse((root / "out/host-tools/libcxx-availability").exists())
+            (headers / "__config_site").unlink()
+            self.assertEqual(engine.macos_libcxx_headers(root, headers), headers)
+
+    def test_unannotated_libcxx_headers_get_an_annotated_overlay(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            headers = self.write_libcxx(root, "0")
+            overlay = engine.macos_libcxx_headers(root, headers)
+            self.assertEqual(overlay, root / "out/host-tools/libcxx-availability")
+            site = (overlay / "__config_site").read_text()
+            self.assertIn("#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 1", site)
+            self.assertNotIn("_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0", site)
+            self.assertIn("#define _LIBCPP_ABI_VERSION 1", site)
+            self.assertFalse((overlay / "__config_site").is_symlink())
+            for name in ("__config", "vector", "__functional"):
+                self.assertEqual((overlay / name).resolve(), (headers / name).resolve())
+            self.assertIn("ANNOTATIONS 0", (headers / "__config_site").read_text())
+
+            # Unchanged inputs reuse the overlay; a new LLVM rebuilds it.
+            before = (overlay / "__config_site").stat().st_mtime_ns
+            self.assertEqual(engine.macos_libcxx_headers(root, headers), overlay)
+            self.assertEqual((overlay / "__config_site").stat().st_mtime_ns, before)
+            (headers / "new_header").write_text("// new\n")
+            (headers / "__config_site").write_text(
+                "#define _LIBCPP_ABI_VERSION 2\n#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0\n")
+            engine.macos_libcxx_headers(root, headers)
+            self.assertIn("_LIBCPP_ABI_VERSION 2", (overlay / "__config_site").read_text())
+            self.assertTrue((overlay / "new_header").is_symlink())
+            self.assertFalse((root / "out/host-tools/libcxx-availability.tmp").exists())
+
+    def test_overlay_never_replaces_a_directory_it_did_not_create(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            headers = self.write_libcxx(root, "0")
+            foreign = root / "out/host-tools/libcxx-availability"
+            foreign.mkdir(parents=True)
+            (foreign / "keep").write_text("user file")
+            with self.assertRaisesRegex(engine.EngineError, "not created by init.sh"):
+                engine.macos_libcxx_headers(root, headers)
+            self.assertEqual((foreign / "keep").read_text(), "user file")
+
+    def test_configure_links_the_annotated_overlay_for_unannotated_headers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            headers = self.write_libcxx(root, "0")
+            compiler = root / "llvm/bin/clang++"
+            compiler.parent.mkdir(parents=True)
+            compiler.touch()
+            sdk = root / "SDK"
+            sdk.mkdir()
+            (sdk / "SDKSettings.json").write_text("{}")
+            with patch.dict(engine.os.environ, {"SDKROOT": str(sdk)}), \
+                    patch.object(engine, "clang_cxx", return_value=compiler), \
+                    patch.object(engine, "probe_macos_sdk", return_value=(0, "")) as probe:
+                engine.configure_macos_sdk(root, LLVM_MAJOR)
+            overlay = root / "out/host-tools/libcxx-availability"
+            self.assertEqual(probe.call_args.args[2], overlay)
+            self.assertEqual((root / "out/host-tools/libcxx-include").resolve(), overlay.resolve())
+            self.assertNotEqual(overlay.resolve(), headers.resolve())
+
     def test_sdk_recovery_names_the_pinned_llvm(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

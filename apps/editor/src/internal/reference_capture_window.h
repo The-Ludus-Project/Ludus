@@ -5,9 +5,11 @@
 #include <ludus/foundation/memory/owned_object.hpp>
 
 #include "internal/reference_comparison.h"
+#include "internal/reference_display_pass.h"
 #include "internal/viewport_reference_capture.h"
 #include "internal/viewport_tone_curve.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    include "internal/reference_comparison_pass.h"
 #    include "internal/render_graph_library_capture.h"
 #    include "internal/viewport_graph_capture.h"
 #    include "internal/viewport_raster_capture.h"
@@ -71,9 +73,12 @@ struct CaptureProgressView final
 [[nodiscard]] CaptureProgressView
 DescribeCaptureProgress(bool isRunning, foundation::int32 samples, foundation::int32 targetSamples) noexcept;
 
-/// Wall time one service tick may spend preparing or tracing before yielding to the event loop.
+/// Wall time one service tick may spend preparing, tracing, converting display images and comparing them before
+/// yielding to the event loop.
 inline constexpr foundation::uint64 REFERENCE_SERVICE_BUDGET_NANOSECONDS = 8'000'000;
-/// Shortest interval between progressive display refreshes while tracing.
+/// Share of a service tick's budget that converts and compares rows while a capture still runs.
+inline constexpr foundation::uint64 REFERENCE_DISPLAY_SLICE_NANOSECONDS = REFERENCE_SERVICE_BUDGET_NANOSECONDS / 2;
+/// Shortest interval between showing one progressive image and starting to convert the next.
 inline constexpr foundation::int32 REFERENCE_DISPLAY_REFRESH_MILLISECONDS = 250;
 
 /// Source index of the RT1 progressive reference in the window's Source choice.
@@ -215,8 +220,27 @@ private:
     void startService();
     void stopService();
     void service();
-    void refreshImage();
-    void updateComparison();
+    /// Bring the display images and comparison up to date in slices. A progressive refresh is due every
+    /// REFERENCE_DISPLAY_REFRESH_MILLISECONDS, and at once when the comparison side or the whole capture finishes.
+    /// @return True when a refresh ended in this tick, so the window should show its images and progress.
+    [[nodiscard]] bool advanceDisplay(bool isFinished, bool hasSideFinished);
+    /// What a refresh converts next. A stage without pixels is skipped, so a refresh always reaches Idle.
+    enum class RefreshStage : foundation::uint8
+    {
+        Idle,
+        /// The captured image: RT1's, or the render graph's for the Render graph source.
+        Image,
+        /// The converged graph side of a comparison. A raster frame is converted once, when its capture completes.
+        ComparedImage,
+        /// The metrics and difference image.
+        Comparison,
+    };
+    void beginRefreshStage(RefreshStage stage);
+    /// Convert rows of the current stage for up to budgetNanoseconds, and begin the next stage after the last row.
+    void advanceRefreshStage(foundation::uint64 budgetNanoseconds);
+    /// Replace the shown images and metrics with the finished refresh's, all in one tick so they belong together.
+    void publishRefresh();
+    void cancelRefresh() noexcept;
     void updateControls();
     /// Show the progress bar as DescribeCaptureProgress says for the running or last capture.
     void updateProgress(bool isRunning);
@@ -293,6 +317,17 @@ private:
     QTimer mServiceTimer;
     QElapsedTimer mRefreshTimer;
     QElapsedTimer mCaptureTimer;
+    /// The refresh in progress. The shown images and metrics stay until publishRefresh replaces them.
+    RefreshStage mRefreshStage = RefreshStage::Idle;
+    ReferenceDisplayPass mDisplayPass;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    ReferenceComparisonPass mComparisonPass;
+#endif
+    /// Finished images of the refresh in progress; null when a stage was skipped or failed.
+    QImage mNextImage;
+    QImage mNextRasterImage;
+    /// The refresh over the finished capture's pixels has begun; an earlier one may hold rows of older samples.
+    bool mHasFinalDisplayBegun = false;
     QImage mImage;
     QImage mRasterImage;
     QImage mDifferenceImage;

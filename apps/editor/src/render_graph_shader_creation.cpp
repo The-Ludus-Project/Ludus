@@ -2,6 +2,7 @@
 #include "internal/render_graph_build_limits.h"
 #include "internal/render_graph_options.h"
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_shader_move.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -158,6 +159,41 @@ QByteArray MakeSource(QJsonObject& inoutProgram, const QJsonArray& schemas)
     inoutProgram.insert(QStringLiteral("output"), output);
     return source.toUtf8();
 }
+} // namespace
+
+QByteArray MakeShaderEntryTemplate(QJsonObject program, bool hasResources)
+{
+    const QString stage = program.value(QStringLiteral("stage")).toString();
+    const QString input = program.value(QStringLiteral("input")).toString();
+    const QString output = program.value(QStringLiteral("output")).toString();
+    const bool isVertex = stage == QStringLiteral("vertex");
+    const bool isFragment = stage == QStringLiteral("fragment");
+    if ((isVertex == false && isFragment == false && stage != QStringLiteral("compute") &&
+         IsSceneRayStage(stage) == false) ||
+        ((isVertex == true || isFragment == true) && IsIdentifier(input) == false) ||
+        (isVertex == true && IsIdentifier(output) == false) ||
+        (isFragment == true && output != QStringLiteral("Color") && output != QStringLiteral("Depth")))
+    {
+        return {};
+    }
+    const QJsonArray schemas{
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("Vertex")}, {QStringLiteral("id"), input}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("Varying")},
+                    {QStringLiteral("id"), isVertex ? output : input}}};
+    program.insert(QStringLiteral("function"), QStringLiteral("ShaderMain"));
+    QByteArray bytes = MakeSource(program, schemas);
+    if (stage == QStringLiteral("fragment") && output == QStringLiteral("Depth"))
+    {
+        return "void ShaderMain(" + input.toUtf8() + " input)\n{\n}\n";
+    }
+    if (hasResources == false)
+    {
+        bytes.replace(", in ShaderMainResources resources", "");
+        bytes.replace(", ShaderMainResources resources", "");
+    }
+    return bytes;
+}
+
 RenderGraphDocumentStatus GrowShaderBudgets(QJsonObject& inoutManifest,
                                             qsizetype programCount,
                                             const QString& manifestFile,
@@ -199,12 +235,28 @@ RenderGraphDocumentStatus GrowShaderBudgets(QJsonObject& inoutManifest,
     return RenderGraphDocumentStatus::Ok;
 }
 
+namespace
+{
+QString GetGeneratedNamePrefix(const QJsonObject& node)
+{
+    return QStringLiteral("Shader_%1")
+        .arg(node.value(QStringLiteral("id")).toString().left(GENERATED_NAME_PART_LENGTH))
+        .replace(QLatin1Char('-'), QLatin1Char('_'));
+}
+
+/// Shader_<node>_<row>, or Shader_<node> when the row repeats the node's name.
 QString MakeGeneratedName(const QJsonObject& node, const QString& identity)
 {
-    return QStringLiteral("Shader_%1_%2")
-        .arg(node.value(QStringLiteral("id")).toString().left(GENERATED_NAME_PART_LENGTH),
-             identity.left(GENERATED_NAME_PART_LENGTH))
-        .replace(QLatin1Char('-'), QLatin1Char('_'));
+    const QString prefix = GetGeneratedNamePrefix(node);
+    const QString row = QString(identity.left(GENERATED_NAME_PART_LENGTH)).replace(QLatin1Char('-'), QLatin1Char('_'));
+    return prefix == QStringLiteral("Shader_") + row ? prefix : prefix + QLatin1Char('_') + row;
+}
+
+/// True for a name MakeAvailableGeneratedName could give a row of node.
+bool IsGeneratedName(const QJsonObject& node, const QString& name)
+{
+    const QString prefix = GetGeneratedNamePrefix(node);
+    return name == prefix || name.startsWith(prefix + QLatin1Char('_')) == true;
 }
 
 qsizetype FindProgram(const QJsonArray& programs, const QString& name)
@@ -303,15 +355,24 @@ bool HasSourceConflict(const RenderGraphSnapshot& snapshot,
             return true;
         }
     }
+    if (source.compare(QStringLiteral("wrapper.slang"), Qt::CaseInsensitive) == 0)
+    {
+        // The shader builder reserves this name for its generated entry wrapper.
+        return true;
+    }
     const QFileInfo destination(QDir(packageRoot).filePath(source));
     return source != previous && originalSnapshot.Files.contains(source) == false &&
            (destination.exists() == true || destination.isSymLink() == true);
 }
 
-QString MakeGeneratedSourcePath(const QString& name, const QString& suffix, const QString& previousSource = {})
+/// The file a generated program gets in folder: its ID without the generated "Shader_" prefix, so program
+/// Shader_edges is edges.lusl. An empty folder is the package root.
+QString MakeGeneratedSourcePath(const QString& name, const QString& suffix, const QString& folder = {})
 {
-    const QString directory = QFileInfo(previousSource).path();
-    return QDir::cleanPath(QDir(directory).filePath(QStringLiteral("shader_") + name + suffix));
+    const QString prefix = QStringLiteral("Shader_");
+    const QString base =
+        name.startsWith(prefix) == true && name.size() > prefix.size() ? name.mid(prefix.size()) : name;
+    return QDir::cleanPath(QDir(folder.isEmpty() == true ? QStringLiteral(".") : folder).filePath(base + suffix));
 }
 
 QString GetProgramSourceSuffix(const QString& source)
@@ -321,6 +382,16 @@ QString GetProgramSourceSuffix(const QString& source)
                : GetShaderSourceSuffix(RenderGraphShaderLanguage::Slang);
 }
 
+/// True while source still has the name the editor gave program name, including the older shader_<ID> form;
+/// renaming the program then renames the file in its folder. A file the author named keeps its path.
+bool IsGeneratedSourcePath(const QString& name, const QString& source)
+{
+    const QString suffix = GetProgramSourceSuffix(source);
+    const QString fileName = QFileInfo(source).fileName();
+    return fileName == QFileInfo(MakeGeneratedSourcePath(name, suffix)).fileName() ||
+           fileName == QStringLiteral("shader_") + name + suffix;
+}
+
 QString MakeAvailableGeneratedName(const QJsonObject& node,
                                    const QString& identity,
                                    const QJsonArray& programs,
@@ -328,18 +399,18 @@ QString MakeAvailableGeneratedName(const QJsonObject& node,
                                    const RenderGraphSnapshot& originalSnapshot,
                                    const QString& packageRoot,
                                    const QString& suffix,
+                                   const QString& folder,
                                    const QString& previous = {},
                                    const QString& previousSource = {})
 {
     const QString base = MakeGeneratedName(node, identity);
     QString name = base;
-    for (qsizetype index = 2;
-         name != previous &&
-         (FindProgram(programs, name) >= 0 || HasSourceConflict(snapshot,
-                                                                MakeGeneratedSourcePath(name, suffix, previousSource),
-                                                                previousSource,
-                                                                packageRoot,
-                                                                originalSnapshot) == true);
+    for (qsizetype index = 2; name != previous && (FindProgram(programs, name) >= 0 ||
+                                                   HasSourceConflict(snapshot,
+                                                                     MakeGeneratedSourcePath(name, suffix, folder),
+                                                                     previousSource,
+                                                                     packageRoot,
+                                                                     originalSnapshot) == true);
          ++index)
     {
         name = base + QLatin1Char('_') + QString::number(index);
@@ -384,6 +455,7 @@ RenderGraphDocumentStatus ReconcileShader(RenderGraphSnapshot& inoutSnapshot,
                                           originalSnapshot,
                                           packageRoot,
                                           suffix,
+                                          QFileInfo(source).path(),
                                           previous,
                                           source);
     }
@@ -478,31 +550,48 @@ RenderGraphDocumentStatus ReconcileShader(RenderGraphSnapshot& inoutSnapshot,
                     "Program name '%1' is invalid. Use 1–63 ASCII letters, digits or '_', starting with a letter.")
                     .arg(name));
         }
-        const QString destination = MakeGeneratedSourcePath(name, suffix, source);
-        if (HasSourceConflict(inoutSnapshot, destination, source, packageRoot, originalSnapshot) == true)
+        // The file follows the program only while it has its generated name; an authored name stays put.
+        const QString destination = IsGeneratedSourcePath(previous, source) == true
+                                        ? MakeGeneratedSourcePath(name, suffix, QFileInfo(source).path())
+                                        : source;
+        if (destination != source)
         {
-            return ReportShaderFailure(RenderGraphDocumentStatus::Conflict,
-                                       outErrorOrNull,
-                                       QStringLiteral("Cannot rename program '%1' to '%2': source '%3' already exists. "
-                                                      "Choose a different program name or move the conflicting file.")
-                                           .arg(previous, name, destination));
-        }
-        // A source shared by multiple programs cannot be moved independently.
-        for (const QJsonValueConstRef value : inoutPrograms)
-        {
-            const QJsonObject other = value.toObject();
-            if (other.value(QStringLiteral("id")).toString() != previous &&
-                other.value(QStringLiteral("source")).toString() == source)
+            if (HasSourceConflict(inoutSnapshot, destination, source, packageRoot, originalSnapshot) == true)
             {
                 return ReportShaderFailure(
                     RenderGraphDocumentStatus::Conflict,
                     outErrorOrNull,
-                    QStringLiteral("Cannot rename program '%1': source '%2' is also used by '%3'. Keep the shared "
-                                   "source path and edit the program ID and references in Source.")
-                        .arg(previous, source, other.value(QStringLiteral("id")).toString()));
+                    QStringLiteral("Cannot rename program '%1' to '%2': source '%3' already exists. "
+                                   "Choose a different program name or move the conflicting file.")
+                        .arg(previous, name, destination));
+            }
+            // A source shared by multiple programs cannot be moved independently.
+            for (const QJsonValueConstRef value : inoutPrograms)
+            {
+                const QJsonObject other = value.toObject();
+                if (other.value(QStringLiteral("id")).toString() != previous &&
+                    other.value(QStringLiteral("source")).toString() == source)
+                {
+                    return ReportShaderFailure(
+                        RenderGraphDocumentStatus::Conflict,
+                        outErrorOrNull,
+                        QStringLiteral("Cannot rename program '%1': source '%2' is also used by '%3'. Keep the shared "
+                                       "source path and edit the program ID and references in Source.")
+                            .arg(previous, source, other.value(QStringLiteral("id")).toString()));
+                }
+            }
+            // Moves the bytes and keeps includes of and in the file reaching the same files.
+            QString moveError;
+            const RenderGraphDocumentStatus moveStatus =
+                MoveRenderGraphShaderSource(inoutSnapshot, source, destination, moveError);
+            if (moveStatus != RenderGraphDocumentStatus::Ok)
+            {
+                return ReportShaderFailure(
+                    moveStatus,
+                    outErrorOrNull,
+                    QStringLiteral("Cannot rename program '%1' to '%2': %3").arg(previous, name, moveError));
             }
         }
-        inoutSnapshot.Files.insert(destination, inoutSnapshot.Files.take(source));
         program.insert(QStringLiteral("id"), name);
         program.insert(QStringLiteral("source"), destination);
         for (QMap<QString, QByteArray>::iterator file = inoutSnapshot.Files.begin(); file != inoutSnapshot.Files.end();
@@ -516,50 +605,6 @@ RenderGraphDocumentStatus ReconcileShader(RenderGraphSnapshot& inoutSnapshot,
                 {
                     file.value() = EncodeCanonicalJson(renamed);
                 }
-            }
-        }
-        // Keep package-local includes valid when a referenced source is moved.
-        static const QRegularExpression INCLUDE_EXPRESSION(
-            QStringLiteral("(^[ \t]*#[ \t]*include[ \t]*\")([^\"]+)(\")"),
-            QRegularExpression::MultilineOption);
-        static const QRegularExpression LUSL_SOURCE_REFERENCE(
-            QStringLiteral(
-                R"pattern((^[ \t]*#[ \t]*include[ \t]*|\bextern[ \t\r\n]+slang[ \t\r\n]*)"([^"\n]+)")pattern"),
-            QRegularExpression::MultilineOption);
-        for (QMap<QString, QByteArray>::iterator file = inoutSnapshot.Files.begin(); file != inoutSnapshot.Files.end();
-             ++file)
-        {
-            if (IsRenderGraphShaderSource(file.key()) == false)
-            {
-                continue;
-            }
-            const QString text = QString::fromUtf8(file.value());
-            QString replaced;
-            qsizetype offset = 0;
-            const bool isLusl = IsLuslShaderSource(file.key());
-            const QRegularExpression& expression = isLusl == true ? LUSL_SOURCE_REFERENCE : INCLUDE_EXPRESSION;
-            QRegularExpressionMatchIterator matches = expression.globalMatch(text);
-            while (matches.hasNext() == true)
-            {
-                const QRegularExpressionMatch match = matches.next();
-                const QDir directory(QFileInfo(file.key()).path());
-                const QString relative = QDir::cleanPath(directory.filePath(match.captured(2)));
-                const bool isLocalReference = relative == source;
-                const bool isRootReference = isLusl == true && QDir::cleanPath(match.captured(2)) == source &&
-                                             inoutSnapshot.Files.contains(relative) == false;
-                if (isLocalReference == true || isRootReference == true)
-                {
-                    replaced += text.mid(offset, match.capturedStart(2) - offset);
-                    replaced += isLocalReference == true
-                                    ? directory.relativeFilePath(QFileInfo(destination).absoluteFilePath())
-                                    : destination;
-                    offset = match.capturedEnd(2);
-                }
-            }
-            if (offset > 0)
-            {
-                replaced += text.mid(offset);
-                file.value() = replaced.toUtf8();
             }
         }
         inoutNode = RenameReferences(inoutNode, previous, name).toObject();
@@ -588,7 +633,8 @@ RenderGraphDocumentStatus PreparePipelineShaders(RenderGraphSnapshot& inoutSnaps
                                                  const QString& manifestFile,
                                                  const QString& packageRoot,
                                                  RenderGraphShaderLanguage newShaderLanguage,
-                                                 QString* outErrorOrNull)
+                                                 QString* outErrorOrNull,
+                                                 const QString& newShaderFolder)
 {
     const QString newSourceSuffix = GetShaderSourceSuffix(newShaderLanguage);
     const RenderGraphSnapshot originalSnapshot = inoutSnapshot;
@@ -677,7 +723,6 @@ RenderGraphDocumentStatus PreparePipelineShaders(RenderGraphSnapshot& inoutSnaps
     {
         references.append(shader.toObject().value(QStringLiteral("program")).toString());
     }
-    const QString prefix = MakeGeneratedName(inoutNode, QString());
     for (qsizetype index = programs.size(); index > 0; --index)
     {
         QJsonObject program = programs.at(index - 1).toObject();
@@ -704,8 +749,8 @@ RenderGraphDocumentStatus PreparePipelineShaders(RenderGraphSnapshot& inoutSnaps
                 isSharedSource = true;
             }
         }
-        if (isSharedSource == false && name.startsWith(prefix) == true && references.contains(name) == false &&
-            source == MakeGeneratedSourcePath(name, GetProgramSourceSuffix(source)) &&
+        if (isSharedSource == false && IsGeneratedName(inoutNode, name) == true && references.contains(name) == false &&
+            IsGeneratedSourcePath(name, source) == true &&
             program.value(QStringLiteral("function")).toString() == QStringLiteral("ShaderMain") &&
             program.value(QStringLiteral("bindings")).toArray().isEmpty() == true &&
             inoutSnapshot.Files.value(source) ==
@@ -785,7 +830,8 @@ RenderGraphDocumentStatus PreparePipelineShaders(RenderGraphSnapshot& inoutSnaps
                                               inoutSnapshot,
                                               originalSnapshot,
                                               packageRoot,
-                                              newSourceSuffix);
+                                              newSourceSuffix,
+                                              newShaderFolder);
         }
         if (IsIdentifier(name) == false)
         {
@@ -837,8 +883,15 @@ RenderGraphDocumentStatus PreparePipelineShaders(RenderGraphSnapshot& inoutSnaps
         }
         if (hasProgram == false)
         {
-            // Keep new files beside the root manifest, without creating directories.
-            const QString sourceFile = MakeGeneratedSourcePath(name, newSourceSuffix);
+            // New files go to the chosen package folder; Save creates it.
+            QString folderError;
+            const RenderGraphDocumentStatus folderStatus =
+                CheckRenderGraphShaderFolder(packageRoot, newShaderFolder, folderError);
+            if (folderStatus != RenderGraphDocumentStatus::Ok)
+            {
+                return ReportShaderFailure(folderStatus, outErrorOrNull, folderError);
+            }
+            const QString sourceFile = MakeGeneratedSourcePath(name, newSourceSuffix, newShaderFolder);
             if (HasSourceConflict(inoutSnapshot, sourceFile, QString(), packageRoot, originalSnapshot) == true)
             {
                 return ReportShaderFailure(

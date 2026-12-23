@@ -13,9 +13,10 @@
 #include <QMap>
 #include <QUrl>
 
-// Thanks to Microsoft, Language Server Protocol 3.17, "WorkspaceEdit" and
-// "TextDocumentEdit": edits arrive per URI, optionally versioned, and resource
-// operations (create, rename, delete) may be mixed in.
+// Thanks to Microsoft, Language Server Protocol 3.17, "WorkspaceEdit",
+// "TextDocumentEdit" and "AnnotatedTextEdit": edits arrive per URI, optionally
+// versioned, resource operations (create, rename, delete) may be mixed in, and
+// an edit's change annotation may ask for the user's confirmation.
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspaceEdit
 namespace ludus::editor
 {
@@ -217,6 +218,30 @@ bool ReadCodeWorkspaceEdit(const QJsonObject& edit,
     }
     outChanges = Move(changes);
     return true;
+}
+
+bool NeedsCodeWorkspaceEditConfirmation(const QJsonObject& edit, QString& outReason)
+{
+    const QJsonObject annotations = edit.value(QStringLiteral("changeAnnotations")).toObject();
+    for (const QJsonValue change : edit.value(QStringLiteral("documentChanges")).toArray())
+    {
+        for (const QJsonValue textEdit : change.toObject().value(QStringLiteral("edits")).toArray())
+        {
+            const QString identifier = textEdit.toObject().value(QStringLiteral("annotationId")).toString();
+            const QJsonObject annotation = annotations.value(identifier).toObject();
+            if (identifier.isEmpty() == true ||
+                (annotation.isEmpty() == false &&
+                 annotation.value(QStringLiteral("needsConfirmation")).toBool(false) == false))
+            {
+                continue;
+            }
+            const QString description = annotation.value(QStringLiteral("description")).toString();
+            outReason =
+                description.isEmpty() == true ? annotation.value(QStringLiteral("label")).toString() : description;
+            return true;
+        }
+    }
+    return false;
 }
 
 QString ApplyCodeWorkspaceTextEdits(const QString& text, const QList<CodeWorkspaceTextEdit>& edits)

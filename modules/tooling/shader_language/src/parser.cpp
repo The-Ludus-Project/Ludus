@@ -1404,6 +1404,13 @@ private:
         {
             return NO_NODE;
         }
+        // `const` comes first, as on a local: `const in uniform T name`
+        // (docs/architecture/shading-language.md#const-parameters).
+        if (isWord("const") == true)
+        {
+            mTree.Nodes[node].IsConst = true;
+            ++mPosition;
+        }
         if (isWord("in") == true || isWord("out") == true || isWord("inout") == true)
         {
             mTree.Nodes[node].Direction = isWord("in") == true    ? ParameterDirection::In
@@ -1414,6 +1421,12 @@ private:
         if (isWord("uniform") == true)
         {
             mTree.Nodes[node].IsUniform = true;
+            ++mPosition;
+        }
+        if (isWord("const") == true)
+        {
+            reportMisplacedConst(node);
+            mTree.Nodes[node].IsConst = true;
             ++mPosition;
         }
         addChild(node, parseType());
@@ -1438,6 +1451,30 @@ private:
         }
         finish(node);
         return node;
+    }
+
+    /// @brief Report a `const` at the current token that follows the direction or `uniform` of
+    /// parameter `parameter`, or repeats its leading `const`.
+    ///
+    /// The fix removes a repeat, or moves the keyword to the front of the parameter, where LUSL
+    /// spells it.
+    void reportMisplacedConst(uint32 parameter) noexcept
+    {
+        const uint32 current = static_cast<uint32>(mPosition);
+        internal::FixBuilder fix(mRequest, mInput);
+        if (mTree.Nodes[parameter].IsConst == true)
+        {
+            fix.Remove(current);
+            reportWithFix(DiagnosticCode::UnexpectedToken, ComposeMessage("'const' appears twice"), fix.GetFix());
+            return;
+        }
+        fix.Remove(current);
+        fix.InsertBefore(mTree.Nodes[parameter].FirstToken, "const ");
+        reportWithFix(DiagnosticCode::UnexpectedToken,
+                      ComposeMessage("'const' comes first on a parameter: write 'const ",
+                                     spell(mTree.Nodes[parameter].FirstToken),
+                                     " ...'"),
+                      fix.GetFix());
     }
 
     // ----- Types ---------------------------------------------------------------------------------
@@ -2092,14 +2129,14 @@ private:
         {
             if (isPunctuator(Punctuator::Period) == false)
             {
-                reportExpected("a designated initializer such as '.Name = value'");
-                return node;
+                reportInitializerElement();
+                break;
             }
             const uint32 field = createNode(SyntaxKind::FieldInitializer);
             ++mPosition;
             if (parseDeclaredName(field) == false || expect(Punctuator::Equal, "'=' after the field name") == false)
             {
-                return node;
+                break;
             }
             addChild(field, parseExpression());
             finish(field);
@@ -2113,8 +2150,79 @@ private:
         {
             (void)expect(Punctuator::RightBrace, "',' or '}' in the initializer");
         }
+        if (mIsRecovering == true)
+        {
+            skipInitializerListRest();
+        }
         finish(node);
         return node;
+    }
+
+    /// @brief Report an initializer-list element that does not start with `.`.
+    ///
+    /// `Name = value` lacks only the `.` and gets a fix that inserts it. Any other value is a
+    /// positional element, which LUSL does not have for structs or arrays; the message names both
+    /// repairs. A `;` or the end of the file is an unterminated list.
+    void reportInitializerElement() noexcept
+    {
+        if (isName() == true && isPunctuator(Punctuator::Equal, 1) == true)
+        {
+            internal::FixBuilder fix(mRequest, mInput);
+            fix.InsertBefore(static_cast<uint32>(mPosition), ".");
+            reportWithFix(
+                DiagnosticCode::UnexpectedToken,
+                ComposeMessage("a designated initializer starts with '.': write '.", spellCurrent(), " = value'"),
+                fix.GetFix());
+            return;
+        }
+        if (isAtEnd() == true || isPunctuator(Punctuator::Semicolon) == true)
+        {
+            reportExpected("a designated initializer such as '.Name = value'");
+            return;
+        }
+        report(DiagnosticCode::PositionalInitializer,
+               ComposeMessage("LUSL has no positional initializer lists, found '",
+                              spellCurrent(),
+                              "'; build a struct with '{ .Name = value }', or declare an array '= 0' and assign "
+                              "each element"));
+    }
+
+    /// @brief Skip the rest of an initializer list after an error inside it.
+    ///
+    /// Stops just past the `}` that closes the list, so statement recovery does not take that `}` for
+    /// the end of the enclosing block. Stops before a `;` at nesting zero, which ends an unterminated
+    /// list, and leaves recovery active for the enclosing statement.
+    void skipInitializerListRest() noexcept
+    {
+        uint32 nesting = 0;
+        while (isAtEnd() == false)
+        {
+            const Token& token = mInput.Tokens[mPosition];
+            if (token.Kind == TokenKind::Punctuator)
+            {
+                if (token.Symbol == Punctuator::Semicolon && nesting == 0)
+                {
+                    return;
+                }
+                if (token.Symbol == Punctuator::LeftBrace || token.Symbol == Punctuator::LeftParenthesis ||
+                    token.Symbol == Punctuator::LeftBracket)
+                {
+                    ++nesting;
+                }
+                else if (token.Symbol == Punctuator::RightBrace || token.Symbol == Punctuator::RightParenthesis ||
+                         token.Symbol == Punctuator::RightBracket)
+                {
+                    // An unmatched `)` or `]` belongs to the element being skipped.
+                    if (nesting == 0 && token.Symbol == Punctuator::RightBrace)
+                    {
+                        ++mPosition;
+                        return;
+                    }
+                    nesting = nesting > 0 ? nesting - 1 : 0;
+                }
+            }
+            ++mPosition;
+        }
     }
 
     [[nodiscard]] uint32 parsePostfix(uint32 base) noexcept

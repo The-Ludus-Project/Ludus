@@ -743,6 +743,12 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         addFileAction(QStringLiteral("Duplicate..."),
                       ProjectItemAction::Duplicate,
                       QStringLiteral("projectExplorerDuplicate"));
+        if (kind == ProjectItemKind::Shader)
+        {
+            addFileAction(QStringLiteral("Rename or Move..."),
+                          ProjectItemAction::RenameOrMove,
+                          QStringLiteral("projectExplorerRenameOrMove"));
+        }
         const QStringList removalPaths = getRemovalPaths(kind);
         QAction* remove = menu->addAction(QStringLiteral("Remove..."));
         remove->setObjectName(QStringLiteral("projectExplorerRemove"));

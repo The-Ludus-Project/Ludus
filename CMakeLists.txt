@@ -56,6 +56,7 @@ option(LUDUS_BUILD_SMOKE_APP "Build the smoke executable" ON)
 option(LUDUS_BUILD_WINDOWS_RUNTIME "Build the Windows source runtime beyond Platform and RHI" OFF)
 option(LUDUS_BUILD_WORLD_DEMO "Build the graphical game world reference (requires shader tools)" OFF)
 option(LUDUS_BUILD_SHADER_PROBE "Build the isolated offline shader feasibility probe" OFF)
+option(LUDUS_BUILD_RENDER_SCRIPTS "Build the Qt-free project render callback host and acceptance loop" OFF)
 option(LUDUS_BUILD_LUAU_PROBE "Build the private S0 Luau feasibility probe (requires scripts/luau-probe bootstrap)" OFF)
 option(LUDUS_BUILD_ICU_PROBE "Build the private L0 ICU4C localization backend probe (requires scripts/icu-probe bootstrap)" OFF)
 option(LUDUS_BUILD_UNICODE "Build Ludus::Unicode and ICU-backed localization formatting (requires scripts/icu-probe bootstrap)" OFF)
@@ -243,10 +244,20 @@ if(Git_FOUND)
 endif()
 
 option(LUDUS_MOBILE_PLAYABLE "Build the packaged mobile route and runtime services" OFF)
+option(LUDUS_MOBILE_DEVICE_PLAYER "Build the iPad player of Play on Device packages with Renderer and Metal" OFF)
 option(LUDUS_MOBILE_HOST "Build the static mobile host and toolchain probes" OFF)
 if(LUDUS_MOBILE_HOST)
     if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
         message(FATAL_ERROR "Select an ios-* or android-* preset for LUDUS_MOBILE_HOST.")
+    endif()
+    if(LUDUS_MOBILE_DEVICE_PLAYER)
+        # docs/architecture/playable-world-workflow.md, "Play on Device". Its own presets keep the
+        # rendering closure out of the lifecycle and toolchain builds.
+        if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" OR LUDUS_MOBILE_PLAYABLE)
+            message(FATAL_ERROR "Select an ios-device-player-* preset for LUDUS_MOBILE_DEVICE_PLAYER.")
+        endif()
+        include(IosDevicePlayer)
+        return()
     endif()
     set(LUDUS_BUILD_TESTS OFF)
     string(APPEND LUDUS_SDK_VARIANT "-${CMAKE_CXX_COMPILER_TARGET}-playable-${LUDUS_MOBILE_PLAYABLE}")
@@ -591,6 +602,9 @@ add_subdirectory(modules/runtime/resources)
 # runtime library and the loader live under the native branch below.
 add_subdirectory(modules/runtime/game_api)
 add_subdirectory(modules/runtime/property_binding)
+add_subdirectory(modules/runtime/render_variables)
+add_subdirectory(modules/runtime/render_callbacks)
+add_subdirectory(modules/runtime/render_script_staging)
 
 if(NOT EMSCRIPTEN OR LUDUS_BUILD_WEB_TEXT)
     add_subdirectory(modules/text)
@@ -618,6 +632,7 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-collision-probe)
         add_subdirectory(tools/web-weather-probe)
         add_subdirectory(tools/web-voxel-probe)
+        add_subdirectory(tools/web-render-variables-probe)
         add_subdirectory(tools/web-observability-probe)
     endif()
     if(LUDUS_BUILD_SMOKE_APP)
@@ -686,7 +701,9 @@ else()
     endif()
 endif()
 
+add_subdirectory(apps/cooked_scene)
 add_subdirectory(apps/first_person_player)
+add_subdirectory(apps/device_player)
 
 if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
     add_subdirectory(apps/editor/document_core)
@@ -709,8 +726,12 @@ if(LUDUS_BUILD_ICU_PROBE)
     add_subdirectory(tools/icu-probe)
 endif()
 
-if(LUDUS_BUILD_SCRIPT_INTERACTION OR LUDUS_BUILD_SCRIPT_SESSION OR LUDUS_BUILD_VISUAL_SEQUENCE OR LUDUS_BUILD_BEHAVIOR)
+if(LUDUS_BUILD_SCRIPT_INTERACTION OR LUDUS_BUILD_SCRIPT_SESSION OR LUDUS_BUILD_VISUAL_SEQUENCE OR LUDUS_BUILD_BEHAVIOR OR LUDUS_BUILD_RENDER_SCRIPTS)
     add_subdirectory(modules/runtime/scripting)
+endif()
+if(LUDUS_BUILD_RENDER_SCRIPTS OR (LUDUS_BUILD_BEHAVIOR_ACCEPTANCE AND LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING))
+    enable_testing()
+    add_subdirectory(modules/runtime/render_scripts)
 endif()
 if(LUDUS_BUILD_BEHAVIOR_ACCEPTANCE AND NOT LUDUS_BUILD_BEHAVIOR)
     message(FATAL_ERROR "Behavior acceptance requires LUDUS_BUILD_BEHAVIOR=ON")
@@ -775,7 +796,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -919,7 +940,7 @@ install(
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${LUDUS_ENGINE_PACKAGE_NAME}/dependencies"
 )
 
-install(FILES cmake/LudusDependencies.cmake cmake/LudusShaders.cmake cmake/LudusRendererShaders.cmake cmake/LudusRenderGraph.cmake cmake/LudusWindowsDistribution.cmake DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
+install(FILES cmake/LudusDependencies.cmake cmake/LudusShaders.cmake cmake/LudusRendererShaders.cmake cmake/LudusRenderGraph.cmake cmake/LudusRenderCallbacks.cmake cmake/LudusWindowsDistribution.cmake DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
 if(CMAKE_CROSSCOMPILING AND LUDUS_LUSLC)
     # A cross SDK's consumers lower LUSL shaders, including the built-in renderer recipes, on the
     # build machine. Install the host luslc this tree lowered them with as bin/luslc, with the host
@@ -937,6 +958,9 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_bindings.py
     scripts/python/ludus_tools/render_graph_endpoints.py
     scripts/python/ludus_tools/render_graph_scripts.py
+    scripts/python/ludus_tools/render_variables.py
+    scripts/python/ludus_tools/render_variable_header.py
+    scripts/python/ludus_tools/render_callbacks.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

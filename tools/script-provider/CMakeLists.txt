@@ -82,9 +82,14 @@ add_test(NAME ludus_behavior_allocator_contract COMMAND ludus_behavior_allocator
 set_tests_properties(ludus_behavior_allocator_contract PROPERTIES TIMEOUT 30 LABELS "scripting;behavior;safety")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_behavior_tests tests.cpp)
+    set(reference_cook "${PROJECT_SOURCE_DIR}/out/script-provider/references")
+    file(READ "${reference_cook}/current.json" reference_pointer)
+    string(JSON reference_key GET "${reference_pointer}" key)
+    add_executable(ludus_behavior_tests tests.cpp references_tests.cpp)
     target_include_directories(ludus_behavior_tests PRIVATE "${cooked}")
-    target_compile_definitions(ludus_behavior_tests PRIVATE "LUDUS_BEHAVIOR_PACKAGE=\"${cooked}/behavior.lupack\"")
+    target_compile_definitions(ludus_behavior_tests PRIVATE "LUDUS_BEHAVIOR_PACKAGE=\"${cooked}/behavior.lupack\""
+        "LUDUS_REFERENCE_CONTRACT=\"${reference_cook}/${reference_key}/contract.h\""
+        "LUDUS_REFERENCE_PACKAGE=\"${reference_cook}/${reference_key}/package.h\"")
     target_link_libraries(ludus_behavior_tests PRIVATE Ludus::Behavior Ludus::FoundationContainers Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_behavior_tests)
     ludus_enable_test_exceptions(ludus_behavior_tests)

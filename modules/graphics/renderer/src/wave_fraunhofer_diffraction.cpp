@@ -1,5 +1,6 @@
 #include "internal/wave_fraunhofer_diffraction.h"
 #include "../shaders/wave_connection_layout.h"
+#include "internal/wave_field.h"
 
 // Thanks to Shlomi Steinberg, Ravi Ramamoorthi, Benedikt Bitterli, Arshiya Mollazainali, Eugene d'Eon and Matt
 // Pharr, "A Free-Space Diffraction BSDF", ACM Transactions on Graphics 43(4), Article 113 (SIGGRAPH 2024),
@@ -49,23 +50,6 @@ constexpr uint32 WALK_DIRECTIONS = 2;
 /// 0 + 1 + 2: subtracting two corner indices from it gives the third.
 constexpr uint32 CORNER_INDEX_SUM = 3;
 
-WaveField MakePhase(float64 phase) noexcept
-{
-    return {math::Cos(phase), math::Sin(phase)};
-}
-WaveField MultiplyFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-WaveField ScaleField(WaveField field, float64 scale) noexcept
-{
-    return {field.Real * scale, field.Imaginary * scale};
-}
-float64 MeasureFieldMagnitude(WaveField field) noexcept
-{
-    return math::Sqrt(field.Real * field.Real + field.Imaginary * field.Imaginary);
-}
 float64 EvaluateSinc(float64 value) noexcept
 {
     return math::Abs(value) < LUDUS_WAVE_UTD_SINC_LIMIT ? 1 - value * value * SINC_SECOND_TERM
@@ -193,6 +177,10 @@ struct SegmentSpan final
     float64 BeginAlongWorld = 0;
     float64 EndAlongWorld = 0;
 };
+float64 MeasureFieldMagnitude(WaveField value) noexcept
+{
+    return math::ComputeComplexMagnitude(ToComplex(value));
+}
 /// (1/2pi) times the boundary integral over one segment: the angle it subtends at the axis times the closed-form
 /// Fraunhofer edge wave of the linearly interpolated kernel, per unit length.
 WaveField EvaluateSegment(const EdgeLine& line,
@@ -263,7 +251,7 @@ WaveField EvaluateSegment(const EdgeLine& line,
             // (log forward ratio - log backward ratio), whose half divided by i is atan(last) - atan(first).
             return WaveField{
                 math::Log(MeasureFieldMagnitude(forward)) - math::Log(MeasureFieldMagnitude(backward)),
-                math::Atan2(forward.Imaginary, forward.Real) - math::Atan2(backward.Imaginary, backward.Real),
+                math::ComputeComplexPhase(ToComplex(forward)) - math::ComputeComplexPhase(ToComplex(backward)),
             };
         };
         const WaveField offsetCross = ScaleField(cross, line.OffsetWorld);
@@ -284,13 +272,12 @@ WaveField EvaluateSegment(const EdgeLine& line,
     // exp(i phase(mid)) (mean sinc(x) - i change (cos(x) - sinc(x)) / 2x), x half the phase change.
     const WaveField wave{mean * EvaluateSinc(halfPhase), -change * EvaluateLinearWeight(halfPhase)};
     const WaveField rotation = MakePhase(middle.Phase);
-    const WaveField rotated{wave.Real * rotation.Real - wave.Imaginary * rotation.Imaginary,
-                            wave.Real * rotation.Imaginary + wave.Imaginary * rotation.Real};
+    const WaveField rotated = MultiplyFields(wave, rotation);
     if (beam.Astigmatism.IsAstigmatic == true)
     {
         return MultiplyFields(weight, rotated);
     }
-    return {weight.Real * rotated.Real, weight.Real * rotated.Imaginary};
+    return ScaleField(rotated, weight.Real);
 }
 /// Accumulated contribution of one edge and where its stationary point lies.
 struct EdgeAccumulation final

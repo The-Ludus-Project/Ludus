@@ -4,11 +4,13 @@
 
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
+#include "internal/code_workspace_edit_preview.h"
 #include "internal/language_positions.h"
 
 // Thanks to Microsoft, Language Server Protocol 3.17, "Code Action Request" and
 // "Code Action Resolve Request": a reply mixes Command and CodeAction literals,
-// which may be preferred, disabled with a reason, or resolved for their edit.
+// which may be preferred, disabled with a reason, or resolved for their edit. Its
+// "ChangeAnnotation" says which edits the user must confirm.
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_codeAction
 namespace ludus::editor
 {
@@ -207,6 +209,66 @@ void CodeActions::apply(const QJsonObject& action)
         Q_EMIT StatusChanged(QStringLiteral("'%1' changes nothing here.").arg(title));
         return;
     }
+    QString reason;
+    if (NeedsCodeWorkspaceEditConfirmation(action.value(QStringLiteral("edit")).toObject(), reason) == true)
+    {
+        confirm(title, reason, changes);
+        return;
+    }
+    applyChanges(title, mScope.Identity, changes);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the action's title, then why it needs an answer.
+void CodeActions::confirm(const QString& title, const QString& reason, const QList<CodeWorkspaceFileChange>& changes)
+{
+    static_cast<void>(closePreview());
+    const QString sourceName = mEditor.GetNavigation().GetSource().isEmpty() == true
+                                   ? QStringLiteral("Current source")
+                                   : mEditor.GetNavigation().GetSource();
+    // A reason makes Cancel the preview's default button.
+    CodeWorkspaceEditPreview* preview = new CodeWorkspaceEditPreview(
+        title,
+        sourceName,
+        changes,
+        &mEditor,
+        reason.isEmpty() == true ? QStringLiteral("Check this change before applying it.") : reason);
+    preview->setAttribute(Qt::WA_DeleteOnClose);
+    mPreviewOrNull = preview;
+    // The scope may be replaced by an automatic request while the preview is open.
+    const CodeDocumentIdentity identity = mScope.Identity;
+    connect(preview, &QDialog::accepted, this, [this, title, identity, changes]() {
+        applyChanges(title, identity, changes);
+    });
+    connect(preview, &QDialog::rejected, this, [this, title]() {
+        Q_EMIT StatusChanged(QStringLiteral("Cancelled '%1'; nothing was changed.").arg(title));
+    });
+    preview->open();
+}
+
+bool CodeActions::closePreview()
+{
+    CodeWorkspaceEditPreview* previewOrNull = mPreviewOrNull;
+    mPreviewOrNull = nullptr;
+    if (previewOrNull == nullptr || previewOrNull->isVisible() == false)
+    {
+        return false;
+    }
+    disconnect(previewOrNull, nullptr, this, nullptr);
+    previewOrNull->close();
+    return true;
+}
+
+void CodeActions::applyChanges(const QString& title,
+                               const CodeDocumentIdentity& identity,
+                               const QList<CodeWorkspaceFileChange>& changes)
+{
+    if (identity != mDocument.Capture().Identity)
+    {
+        Q_EMIT StatusChanged(QStringLiteral("The source changed before '%1' was applied. Press Ctrl+. again; "
+                                            "nothing was changed.")
+                                 .arg(title));
+        return;
+    }
     const CodeEditStatus status = ApplyCodeWorkspaceChanges(mDocument,
                                                             mWorkspaceEditHostOrNull,
                                                             changes,
@@ -250,5 +312,10 @@ void CodeActions::Clear()
     mResolveRequest = 0;
     mActions.clear();
     mEditor.SetCodeActions(0, {});
+    if (closePreview() == true)
+    {
+        Q_EMIT StatusChanged(QStringLiteral("The source's context changed while its fix was being confirmed. Press "
+                                            "Ctrl+. again; nothing was changed."));
+    }
 }
 } // namespace ludus::editor

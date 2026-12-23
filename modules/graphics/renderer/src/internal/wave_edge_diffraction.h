@@ -1,6 +1,8 @@
 #pragma once
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/math/geometry.hpp>
+
 #include "../../shaders/wave_connection_layout.h"
 #include "wave_connection.h"
 #include "wave_sampling.h"
@@ -133,6 +135,10 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
                                                    float64 farMarginWorld,
                                                    const WaveExcludedTriangles& excluded,
                                                    bool& outIsClear) noexcept;
+/// Whether `bounds` hold both ends of an edge (IsUtdEdgeInsideBounds in wave_edge_diffraction.slang). A face's bounds,
+/// and so every hierarchy node above it, contain both of its corners exactly, so an edge search descends only into
+/// nodes that pass.
+[[nodiscard]] bool IsWaveEdgeInsideBounds(const math::Aabb3& bounds, math::Vector3 begin, math::Vector3 end) noexcept;
 /// Corner of `triangle` whose position equals `position` bit for bit, or WAVE_NO_TRIANGLE_CORNER.
 [[nodiscard]] uint32 FindWaveTriangleCorner(const ReferenceTriangle& triangle, math::Vector3 position) noexcept;
 /// A scene triangle that has an edge's two endpoints as corners.

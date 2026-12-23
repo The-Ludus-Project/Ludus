@@ -11,6 +11,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -32,6 +33,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -318,6 +320,91 @@ TEST_CASE("A graph capture compares its linear means with the reference and skip
                                            error) == false);
     CHECK(error.contains(QStringLiteral("graph capture")) == true);
     CHECK(comparison.MeanAbsoluteError == before.MeanAbsoluteError);
+}
+
+TEST_CASE("Comparing rows in groups equals comparing the whole image", "[editor][reference-comparison]")
+{
+    constexpr uint32 WIDTH = 13;
+    constexpr uint32 HEIGHT = 11;
+    constexpr usize COUNT = usize{WIDTH} * HEIGHT;
+    // Values whose sums round differently in another order, and a few pixels without samples on either side.
+    constexpr float32 RADIANCE_STEP = .0371F;
+    constexpr uint32 UNSAMPLED_REFERENCE_PERIOD = 17;
+    constexpr uint32 UNSAMPLED_CAPTURE_PERIOD = 23;
+    QVector<renderer::ReferencePixel> reference;
+    QVector<renderer::RenderGraphCapturePixel> capture;
+    InspectedTexture raster;
+    raster.Encoding = TexelEncoding::Rgba8Unorm;
+    raster.Width = WIDTH;
+    raster.Height = HEIGHT;
+    for (uint32 index = 0; index < COUNT; ++index)
+    {
+        const float32 value = RADIANCE_STEP * static_cast<float32>(index * index % COUNT);
+        renderer::ReferencePixel pixel;
+        pixel.Radiance = {value, value / 3, value * value};
+        pixel.Samples = index % UNSAMPLED_REFERENCE_PERIOD == 0 ? 0 : TEST_SAMPLES + index;
+        reference.append(pixel);
+        capture.append({{value / 3, value, 1 / (1 + value)}, index % UNSAMPLED_CAPTURE_PERIOD == 0 ? 0 : TEST_SAMPLES});
+        for (usize channel = 0; channel < RGBA_CHANNELS; ++channel)
+        {
+            raster.Bytes.append(static_cast<char>(index * (channel + 1) % BYTE_MAXIMUM));
+        }
+    }
+    renderer::ReferenceCaptureInfo information;
+    information.Width = WIDTH;
+    information.Height = HEIGHT;
+    information.TargetSamples = TEST_SAMPLES;
+    const BorrowedView<const renderer::ReferencePixel> pixels(reference.constData(), COUNT);
+    const BorrowedView<const renderer::RenderGraphCapturePixel> graph(capture.constData(), COUNT);
+    ViewportDisplayTransform display;
+    display.Exposure = 2;
+    const bool isGraph = GENERATE(false, true);
+    const uint32 group = GENERATE(1U, 4U, 11U);
+    CAPTURE(isGraph, group);
+    ReferenceComparison whole;
+    QImage wholeDifference;
+    QString error;
+    const bool isCompared =
+        isGraph == true
+            ? CompareGraphCaptureWithReference(pixels,
+                                               information,
+                                               false,
+                                               graph,
+                                               WIDTH,
+                                               HEIGHT,
+                                               display,
+                                               whole,
+                                               wholeDifference,
+                                               error)
+            : CompareRasterWithReference(pixels, information, false, raster, display, whole, wholeDifference, error);
+    REQUIRE(isCompared == true);
+    CHECK(whole.ComparedPixels < COUNT);
+
+    ReferenceComparisonRows rows;
+    REQUIRE((isGraph == true ? BeginGraphComparison(information, false, graph, WIDTH, HEIGHT, display, rows, error)
+                             : BeginRasterComparison(information, false, raster, display, rows, error)) == true);
+    const auto compareRows = [&](BorrowedView<const renderer::ReferencePixel> referenceRows) {
+        return isGraph == true ? CompareGraphRows(referenceRows, graph, rows)
+                               : CompareRasterRows(referenceRows, raster, rows);
+    };
+    ReferenceComparison sliced;
+    QImage difference;
+    while (rows.NextRow < HEIGHT)
+    {
+        // An unfinished comparison has no result, and partial or surplus rows are refused.
+        CHECK(FinishComparison(rows, sliced, difference, error) == false);
+        CHECK(difference.isNull() == true);
+        const uint32 first = rows.NextRow;
+        CHECK(compareRows({pixels.GetDataOrNull(), WIDTH - 1}) == false);
+        CHECK(compareRows({pixels.GetDataOrNull(), COUNT + WIDTH}) == false);
+        REQUIRE(rows.NextRow == first);
+        const uint32 count = math::Min(group, HEIGHT - first);
+        REQUIRE(compareRows({pixels.GetDataOrNull() + usize{first} * WIDTH, usize{count} * WIDTH}) == true);
+        REQUIRE(rows.NextRow == first + count);
+    }
+    REQUIRE(FinishComparison(rows, sliced, difference, error) == true);
+    CHECK(MakeReferenceComparisonJson(sliced) == MakeReferenceComparisonJson(whole));
+    CHECK(difference == wholeDifference);
 }
 
 TEST_CASE("Two graph captures compare candidate minus baseline in linear space",
@@ -608,7 +695,8 @@ void CaptureSavedWorldExports(const QString& worldName,
                               const QVector<SavedWorldExport>& exports,
                               QSize expected = {SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT},
                               rhi::Backend backend = rhi::Backend::Vulkan,
-                              QSize requested = {})
+                              QSize requested = {},
+                              bool shouldKeepAntialiasing = false)
 {
     const QString root = QDir::currentPath();
     const QString package = QDir(root).filePath(packageName);
@@ -633,6 +721,7 @@ void CaptureSavedWorldExports(const QString& worldName,
         INFO(request.Export.toStdString());
         ViewportRasterSource source;
         source.PackagePath = package;
+        source.ShouldKeepAntialiasing = shouldKeepAntialiasing;
         REQUIRE(ViewportGraphCapture::FindExportResource(package,
                                                          request.Export,
                                                          source.OutputResource,
@@ -703,6 +792,20 @@ TEST_CASE("World preview captures the fixed pixel grid on Metal", "[.sdk-pixel-g
                              {320, 240},
                              rhi::Backend::Metal,
                              {854, 602});
+}
+
+TEST_CASE("Saved World antialiased default graph matches the installed SDK on Metal", "[.sdk-antialiasing-baseline]")
+{
+    // Run beside `raster_capture --keep-antialiasing` (tests/sdk_consumer/raster_baseline) with one cooked copy of the
+    // default graph.
+    CaptureSavedWorldExports(QStringLiteral("cube.world.json"),
+                             QStringLiteral("graph.lurgrt"),
+                             1,
+                             {{QStringLiteral("Main/output"), QStringLiteral("capture.png")}},
+                             {SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT},
+                             rhi::Backend::Metal,
+                             {},
+                             true);
 }
 
 TEST_CASE("Saved World masked producer and resolve exports from the authored camera", "[.sdk-masked-baseline]")

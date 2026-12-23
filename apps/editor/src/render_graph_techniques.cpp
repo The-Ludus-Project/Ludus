@@ -234,8 +234,7 @@ void AppendRecipes(QJsonObject& inoutTechnique, const QJsonArray& additions)
 RenderGraphDocumentStatus
 PrepareRenderGraphTechniques(RenderGraphSnapshot& inoutSnapshot, const QString& rootGraph, QString& outError)
 {
-    const QString manifestFile =
-        rootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifestFile = GetRenderGraphManifestFile(rootGraph);
     const QJsonDocument document = QJsonDocument::fromJson(inoutSnapshot.Files.value(manifestFile));
     if (document.isObject() == false)
     {

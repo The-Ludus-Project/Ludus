@@ -383,7 +383,7 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
     Rendering_ = false;
     OpenSelected();
 }
-bool ScriptWorkspace::OpenAsset(const QString& asset)
+bool ScriptWorkspace::OpenAsset(const QString& asset, int line)
 {
     for (foundation::int32 index = 0; index < Assets_->count(); ++index)
     {
@@ -391,6 +391,10 @@ bool ScriptWorkspace::OpenAsset(const QString& asset)
         if (program.value(QStringLiteral("asset")).toString() == asset)
         {
             Assets_->setCurrentIndex(index);
+            if (Selected_ == index && line > 0 && Graph_ == false)
+            {
+                Text_->GoToLine(line);
+            }
             return Selected_ == index;
         }
     }

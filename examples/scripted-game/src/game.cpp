@@ -8,6 +8,7 @@
 #    include <ludus/foundation/parsing/json.hpp>
 #endif
 #include <ludus/runtime/behavior/behavior.h>
+#include <ludus/runtime/behavior/references.h>
 #include <ludus/runtime/game_api/api.h>
 #include <ludus/runtime/game_api/services.h>
 
@@ -48,10 +49,18 @@ constexpr uint64 DOOR_ASSET = 0x100;
 constexpr uint64 DOOR_CAPABILITY = 1;
 /// Simulation phase of door interactions.
 constexpr uint32 DOOR_PHASE = 3;
-/// Clear colour of the first door: red while closed, green once opened.
+/// Behavior asset that runs once when the World loads, with the phase and capability of the finish request.
+constexpr uint64 FINISH_ASSET = 0x102;
+constexpr uint32 WORLD_LOAD_PHASE = 1;
+constexpr uint64 FINISH_CAPABILITY = 4;
+constexpr uint32 DOOR_FINISH_OPERATION = 202;
+/// Authored World entity ID of each door, indexed by door slot. Scripts name doors by these IDs.
+constexpr StaticArray<std::string_view, DOOR_COUNT> DOOR_IDS = {{"door/entrance", "door/vault"}};
+/// Clear colour of the first door: red while closed, green once opened, with more blue once it has a finish.
 constexpr float32 CLOSED_RED = 0.3F;
 constexpr float32 OPENED_GREEN = 0.6F;
 constexpr float32 DOOR_BLUE = 0.15F;
+constexpr float32 FINISHED_BLUE = 0.45F;
 /// Checkpoint container format the sample writes.
 constexpr uint32 CHECKPOINT_FORMAT_VERSION = 1;
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
@@ -64,6 +73,10 @@ struct Owner
 {
     behavior::LuauProvider Scripts;
     CreateInfo Info;
+    /// Doors and materials that the cooked scripts name, resolved for this execution.
+    behavior::ReferenceBindings References;
+    /// Material of each door, chosen by the World-load script; an empty reference keeps the plain door.
+    StaticArray<behavior::AssetRef, DOOR_COUNT> Finishes = {};
     /// Declared state of each door, indexed by door slot. Record initializes its own items.
     StaticArray<behavior::Record, DOOR_COUNT> States;
     behavior::Diagnostic Last;
@@ -90,6 +103,24 @@ Owner* AsOwner(GameInstance* instance) noexcept
 bool Alive(void*, behavior::EntityRef ref) noexcept
 {
     return ref.Slot < DOOR_COUNT && ref.Generation == 1;
+}
+behavior::Services GetServices(const Owner& owner) noexcept
+{
+    return { .IsAlive = Alive, .ReferencesOrNull = &owner.References };
+}
+/// Finds a door of this World by its authored ID.
+bool FindDoor(void* user, std::string_view id, behavior::EntityRef& outEntity) noexcept
+{
+    const Owner& owner = *static_cast<const Owner*>(user);
+    for (usize door = 0; door < DOOR_COUNT; ++door)
+    {
+        if (DOOR_IDS[door] == id)
+        {
+            outEntity = {owner.Info.ProjectId, owner.Info.GameId, owner.Execution, static_cast<uint32>(door), 1};
+            return true;
+        }
+    }
+    return false;
 }
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 /// @brief Starts a new Play trace at the owner's current door state.
@@ -139,6 +170,45 @@ MakeDoorInvocation(const Owner& owner, uint64 asset, usize door, bool isLocked, 
         .Amount = amount,
     });
     return call;
+}
+/// @brief Loads the World for the current execution: resolves named references, then runs the finish script.
+///
+/// Door state, ticks and the Play trace belong to interactions and do not change here.
+/// @return False after logging the cause, such as a script that names a door this World does not have.
+bool LoadWorld(Owner& inoutOwner) noexcept
+{
+    behavior::Diagnostic diagnostic;
+    behavior::Outcome outcome;
+    behavior::Status status =
+        inoutOwner.References.Bind(project::SCHEMA, project::PACKAGE, {&inoutOwner, FindDoor}, diagnostic);
+    if (status == behavior::Status::Completed)
+    {
+        behavior::Invocation call = MakeDoorInvocation(inoutOwner, FINISH_ASSET, 0, false, 1);
+        call.Phase = WORLD_LOAD_PHASE;
+        call.Capabilities = FINISH_CAPABILITY;
+        status = inoutOwner.Scripts.Invoke(call, GetServices(inoutOwner), outcome, diagnostic);
+    }
+    if (status != behavior::Status::Completed)
+    {
+        const HostServices* servicesOrNull = inoutOwner.Info.Services;
+        if (servicesOrNull != nullptr && servicesOrNull->Log != nullptr)
+        {
+            const char* message =
+                diagnostic.Message[0] == '\0' ? "The World load script failed without a message." : diagnostic.Message;
+            servicesOrNull->Log(servicesOrNull->Context, LogSeverity::Error, message, std::strlen(message));
+        }
+        return false;
+    }
+    inoutOwner.Finishes = {};
+    for (uint32 i = 0; i < outcome.Count; ++i)
+    {
+        const behavior::Command& command = outcome.Commands[i];
+        if (command.Operation == DOOR_FINISH_OPERATION)
+        {
+            inoutOwner.Finishes[command.Arguments[0].Entity.Slot] = { .Index = command.Arguments[1].Scalar };
+        }
+    }
+    return true;
 }
 /// @brief Publishes a completed invocation of the pending door.
 ///
@@ -262,7 +332,8 @@ Owner* Make(const CreateInfo* info) noexcept
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
     BeginTrace(*owner, false);
 #endif
-    if (owner->Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
+    if (owner->Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed ||
+        LoadWorld(*owner) == false)
     {
         delete owner;
         return nullptr;
@@ -332,9 +403,9 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
         // The same input path uses real break/step in an editor generation and
         // the synchronous provider in the statically linked shipping player.
 #if defined(LUDUS_GAME_STATIC_DISPATCH)
-        const auto result = owner.Scripts.Invoke(call, {nullptr, Alive}, outcome, owner.Last);
+        const behavior::Status result = owner.Scripts.Invoke(call, GetServices(owner), outcome, owner.Last);
 #else
-        const auto result = owner.Scripts.BeginDebug(call, {nullptr, Alive}, outcome, owner.Last);
+        const behavior::Status result = owner.Scripts.BeginDebug(call, GetServices(owner), outcome, owner.Last);
 #endif
         if (result == behavior::Status::Completed)
         {
@@ -354,7 +425,7 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
     {
         .ClearRed = owner.Applied[0] == 0 ? CLOSED_RED : 0.0F,
         .ClearGreen = owner.Applied[0] == 0 ? 0.0F : OPENED_GREEN,
-        .ClearBlue = DOOR_BLUE,
+        .ClearBlue = owner.Finishes[0].Index == 0 ? DOOR_BLUE : FINISHED_BLUE,
         .ClearAlpha = 1.0F,
     };
     return Status::Ok;
@@ -537,6 +608,12 @@ Status Candidate(const CreateInfo* info, const CheckpointHeader* header, ByteVie
     if (owner->Execution <= previousExecution)
     {
         owner->Execution = previousExecution + 1;
+        // Entity references carry the execution, so the World's references resolve again.
+        if (LoadWorld(*owner) == false)
+        {
+            Destroy(reinterpret_cast<GameInstance*>(owner));
+            return Status::Internal;
+        }
     }
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
     BeginTrace(*owner, true);
@@ -748,7 +825,8 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
             ResetDoors(owner);
             owner.Tick = owner.PreviousActions = 0;
             BeginTrace(owner, false);
-            if (owner.Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
+            if (owner.Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed ||
+                LoadWorld(owner) == false)
             {
                 return Status::Internal;
             }
@@ -778,7 +856,7 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
                 });
                 const behavior::Invocation input =
                     MakeDoorInvocation(owner, asset, owner.PendingDoor, false, static_cast<uint32>(amount));
-                status = owner.Scripts.BeginDebug(input, {nullptr, Alive}, outcome, owner.Last);
+                status = owner.Scripts.BeginDebug(input, GetServices(owner), outcome, owner.Last);
             }
             else
             {

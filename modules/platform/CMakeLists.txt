@@ -127,20 +127,24 @@ target_link_libraries(
         Ludus::FoundationTime
 )
 
-if(EMSCRIPTEN)
-    message(STATUS "Ludus platform: browser canvas backend enabled")
-    target_sources(ludus_platform PRIVATE src/window_web.cpp)
-    target_compile_definitions(ludus_platform PRIVATE LUDUS_PLATFORM_BROWSER=1)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+# Objective-C++ settings shared by the Cocoa, UIKit and Metal targets of macOS and iOS.
+if(APPLE AND NOT EMSCRIPTEN)
     enable_language(OBJCXX)
     ludus_get_pinned_llvm_major(ludus_llvm_major)
     if(NOT CMAKE_OBJCXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_OBJCXX_COMPILER_VERSION MATCHES "^${ludus_llvm_major}\\.")
-        message(FATAL_ERROR "The Cocoa backend requires the pinned upstream Clang ${ludus_llvm_major} Objective-C++ compiler")
+        message(FATAL_ERROR "The Apple backends require the pinned upstream Clang ${ludus_llvm_major} Objective-C++ compiler")
     endif()
     function(ludus_configure_cocoa_target target)
         set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
         target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-fno-objc-exceptions>)
     endfunction()
+endif()
+
+if(EMSCRIPTEN)
+    message(STATUS "Ludus platform: browser canvas backend enabled")
+    target_sources(ludus_platform PRIVATE src/window_web.cpp)
+    target_compile_definitions(ludus_platform PRIVATE LUDUS_PLATFORM_BROWSER=1)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     message(STATUS "Ludus platform: Cocoa backend enabled")
     target_sources(ludus_platform PRIVATE src/window_cocoa.mm)
     target_compile_definitions(ludus_platform PRIVATE LUDUS_PLATFORM_COCOA=1)
@@ -197,7 +201,8 @@ endif()
 # time from LUDUS_HOSTED_WINDOW (docs/architecture/editor-gui-systems.md,
 # "The hosted window").
 set(LUDUS_PLATFORM_HOSTED_AVAILABLE OFF)
-if(NOT EMSCRIPTEN AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+# iOS applications have no editor process to host them.
+if(NOT EMSCRIPTEN AND (WIN32 OR CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$"))
     set(LUDUS_PLATFORM_HOSTED_AVAILABLE ON)
     target_sources(ludus_platform PRIVATE
         src/hosted_endpoint_session.cpp

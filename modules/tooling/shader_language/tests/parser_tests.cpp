@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -81,6 +82,37 @@ TEST_CASE("LUSL parser reads functions, parameters and attributes", "[shader-lan
     CHECK(ParseFirst("bool Trace(SceneContext scene, out float32x3 radiance, inout uint32 seed = 1);") ==
           "(function-declaration Trace (type bool) (parameter scene (type SceneContext)) (parameter out radiance "
           "(type float32x3)) (parameter inout seed (type uint32) (number-literal 1)))");
+}
+
+TEST_CASE("LUSL parser reads const parameters", "[shader-language][parser]")
+{
+    CHECK(ParseFirst("float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode);") ==
+          "(function-declaration Shade (type float32x3) (parameter const normalWorld (type float32x3)) (parameter "
+          "const in mode (type uint32)))");
+    // The checker, not the parser, rejects `const` on a written parameter.
+    CHECK(ParseFirst("void Store(const out float32 outValue);") ==
+          "(function-declaration Store (type void) (parameter const out outValue (type float32)))");
+}
+
+TEST_CASE("LUSL parser moves a misplaced parameter const to the front", "[shader-language][parser]")
+{
+    // `const` follows the direction: the fix removes it there and inserts it before `in`.
+    const ParsedSource misplaced("float32 F(in const float32 x);");
+    REQUIRE(misplaced.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& moved = misplaced.GetTree().Diagnostics[0];
+    CHECK(moved.Code == DiagnosticCode::UnexpectedToken);
+    CHECK(moved.Message.GetView().find("write 'const in ...'") != std::string_view::npos);
+    REQUIRE(moved.Fix.EditCount == 2);
+    CHECK(moved.Fix.Edits[1].Inserted.GetView() == "const ");
+
+    // A repeated `const` is removed.
+    const ParsedSource repeated("float32 F(const uniform const float32 x);");
+    REQUIRE(repeated.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& removed = repeated.GetTree().Diagnostics[0];
+    CHECK(removed.Message.GetView().find("'const' appears twice") != std::string_view::npos);
+    REQUIRE(removed.Fix.EditCount == 1);
+    CHECK(removed.Fix.Edits[0].Inserted.GetView().empty() == true);
+    RequireSyntaxError("float32 F(in uniform const float32 x);", DiagnosticCode::UnexpectedToken);
 }
 
 TEST_CASE("LUSL parser reads structs, enums, extern blocks and static asserts", "[shader-language][parser]")
@@ -174,7 +206,58 @@ TEST_CASE("LUSL parser enforces LUSL syntax rules", "[shader-language][parser]")
     RequireSyntaxError("float32 return = 1;", DiagnosticCode::KeywordAsName);
     RequireSyntaxError("float32 x = 1", DiagnosticCode::UnexpectedToken);
     RequireSyntaxError("void F() { case 1: break; }", DiagnosticCode::UnexpectedToken);
-    RequireSyntaxError("Hit hit = { 1, 2 };", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("Hit hit = { 1, 2 };", DiagnosticCode::PositionalInitializer);
+    RequireSyntaxError("Hit hit = { .A = 1, 2 };", DiagnosticCode::PositionalInitializer);
+    RequireSyntaxError("void F() { G({ a }); }", DiagnosticCode::PositionalInitializer);
+    RequireSyntaxError("Hit hit = { .A = 1;", DiagnosticCode::UnexpectedToken);
+}
+
+TEST_CASE("LUSL parser names the repair of a positional initializer list", "[shader-language][parser]")
+{
+    const ParsedSource parsed(
+        "void F()\n{\n    float32x3 corners[COUNT] =\n    {\n        a,\n        b,\n    };\n}\n");
+    REQUIRE(parsed.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& diagnostic = parsed.GetTree().Diagnostics[0];
+    CHECK(diagnostic.Code == DiagnosticCode::PositionalInitializer);
+    CHECK(diagnostic.Location.Line == 5);
+    CHECK(diagnostic.Location.Column == 9);
+    CHECK(diagnostic.Message.GetView().find("'= 0' and assign each element") != std::string_view::npos);
+    CHECK(diagnostic.Message.GetView().find("{ .Name = value }") != std::string_view::npos);
+}
+
+TEST_CASE("LUSL parser offers the missing '.' of a designated initializer", "[shader-language][parser]")
+{
+    const ParsedSource parsed("Hit hit = { Count = 1 };");
+    REQUIRE(parsed.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& diagnostic = parsed.GetTree().Diagnostics[0];
+    CHECK(diagnostic.Code == DiagnosticCode::UnexpectedToken);
+    CHECK(diagnostic.Message.GetView().find("'.Count = value'") != std::string_view::npos);
+    REQUIRE(diagnostic.Fix.EditCount == 1);
+    CHECK(diagnostic.Fix.Edits[0].Inserted.GetView() == ".");
+}
+
+TEST_CASE("LUSL parser keeps block braces after an initializer-list error", "[shader-language][parser]")
+{
+    // The list's own '}' must not end the loop body: the statements after it, and the
+    // declarations after the function, parse without cascading errors.
+    const ParsedSource parsed(
+        "void F()\n{\n    for (uint32 i = 0; i < n; ++i)\n    {\n        float32x3 p[COUNT] =\n"
+        "        {\n            { x, y },\n            q,\n        };\n        x = (float32)y;\n"
+        "    }\n    for (uint32 j = 0; j < n; ++j)\n    {\n        Done();\n    }\n    return;\n}\n"
+        "uint32 after = 1;\n");
+    CHECK(parsed.GetStatus() == Status::Failed);
+    REQUIRE(parsed.GetTree().Diagnostics.GetSize() == 2);
+    CHECK(parsed.GetTree().Diagnostics[0].Code == DiagnosticCode::PositionalInitializer);
+    CHECK(parsed.GetTree().Diagnostics[1].Code == DiagnosticCode::CStyleCast);
+    CHECK(parsed.Dump().find("(expression-statement (call-expression (name Done)))") != std::string::npos);
+    CHECK(parsed.Dump().find("(variable-declaration after (type uint32) (number-literal 1))") != std::string::npos);
+
+    // An unterminated list stops at its ';' and leaves the enclosing block intact.
+    const ParsedSource unterminated("void F()\n{\n    Hit hit = { .A = 1;\n    Good();\n}\nuint32 after = 1;\n");
+    REQUIRE(unterminated.GetTree().Diagnostics.GetSize() == 1);
+    CHECK(unterminated.Dump().find("(expression-statement (call-expression (name Good)))") != std::string::npos);
+    CHECK(unterminated.Dump().find("(variable-declaration after (type uint32) (number-literal 1))") !=
+          std::string::npos);
 }
 
 TEST_CASE("LUSL parser recovers and reports independent errors", "[shader-language][parser]")

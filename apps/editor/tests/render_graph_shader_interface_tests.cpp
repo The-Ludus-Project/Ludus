@@ -13,8 +13,11 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopedPointer>
 #include <QScrollBar>
+#include <QTextBlock>
 #include <QTextCursor>
+#include <QTextLayout>
 #include <QTextOption>
 #include <QWidget>
 
@@ -218,6 +221,8 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("ComputeMultipleImportancePowerWeight")) == true);
     CHECK(reference.contains(QStringLiteral("MakeMultipleImportanceRule")) == true);
     CHECK(reference.contains(QStringLiteral("MakeOrthonormalBasis")) == true);
+    CHECK(reference.contains(QStringLiteral("ComputeComplexExponential32")) == true);
+    CHECK(reference.contains(QStringLiteral("DivideComplex64")) == true);
     CHECK(reference.contains(QStringLiteral("TraceAndStorePrimaryHit")) == true);
     CHECK(reference.contains(QStringLiteral("LoadPrimaryHitSurface")) == true);
     CHECK(reference.contains(QStringLiteral("struct PrimaryHitRecord")) == true);
@@ -237,6 +242,10 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("struct WaveConnectionField")) == true);
     CHECK(reference.contains(QStringLiteral("TryMakeUtdEdge")) == true);
     CHECK(reference.contains(QStringLiteral("AddUtdEdgeToWaveConnectionField")) == true);
+    // Checked diffraction points on mesh edges (scene_edge_hit.slang).
+    CHECK(reference.contains(QStringLiteral("struct EdgeHit")) == true);
+    CHECK(reference.contains(QStringLiteral("MakeEdgeHit")) == true);
+    CHECK(reference.contains(QStringLiteral("IsEdgeHitCurrent")) == true);
     CHECK(reference.contains(QStringLiteral("ScaleWaveWavelengthWorld")) == true);
     CHECK(reference.contains(QStringLiteral("ConvertSpectralRadiance")) == true);
 }
@@ -324,4 +333,69 @@ TEST_CASE("Visibility ray references expose depth reconstruction and the codec",
     CHECK(generate.contains(QStringLiteral("float4 EncodeVisibility(")) == true);
     CHECK(generate.contains(QStringLiteral("float4x4 CameraClipToWorld;")) == true);
     CHECK(generate.contains(QStringLiteral("Ray SpawnSurfaceRay(")) == true);
+}
+
+TEST_CASE("Shader API normalises hanging indentation and wraps cleanly at narrow widths", "[editor][shader-api]")
+{
+    const QString declarations = DescribeShaderInterface(ReadFixture(QStringLiteral("scene_ray")),
+                                                         QStringLiteral("main_shaders/generate.slang"));
+    REQUIRE(declarations.isEmpty() == false);
+
+    // Multi-line function signatures and constants must not carry clang-format hanging indentation
+    // (15–60 leading spaces), which pushes tokens against the right edge of the narrow side panel.
+    constexpr ludus::foundation::int32 MAX_EXPECTED_INDENT = 4;
+    const QStringList lines = declarations.split(QLatin1Char('\n'));
+    for (const QString& line : lines)
+    {
+        ludus::foundation::int32 leadingSpaces = 0;
+        while (leadingSpaces < line.size() && line.at(leadingSpaces) == QLatin1Char(' '))
+        {
+            ++leadingSpaces;
+        }
+        INFO(line.toStdString());
+        CHECK(leadingSpaces <= MAX_EXPECTED_INDENT);
+    }
+
+    // The 7-parameter SampleLight overload and multi-line constants collapse to clean single-line
+    // declarations consistent with the 4-parameter overloads.
+    CHECK(declarations.contains(
+              QStringLiteral("SceneLightSample SampleLight(SceneContext scene, SurfaceHit shadingHit, "
+                             "RayLaunch launch, uint selectionDimension, uint incidentDimension, "
+                             "LightSelectionPolicy policy, inout RayQueryContext inoutQueries);")) == true);
+    CHECK(declarations.contains(QStringLiteral("static const float3x3 SPECTRUM_XYZ_TO_LINEAR_SRGB = float3x3(")) ==
+          true);
+
+    // Verify rendering inside a narrow side panel produces no horizontal overflow or clipped lines.
+    QPlainTextEdit* text = new QPlainTextEdit;
+    QScopedPointer<QWidget> page(CreateShaderInterfaceView(text, nullptr));
+    REQUIRE(page != nullptr);
+    constexpr ludus::foundation::int32 NARROW_PANEL_WIDTH = 280;
+    constexpr ludus::foundation::int32 NARROW_PANEL_HEIGHT = 480;
+    page->resize(NARROW_PANEL_WIDTH, NARROW_PANEL_HEIGHT);
+    page->show();
+    UpdateShaderInterfaceView(*text, QStringLiteral("main_shaders/generate.slang"), declarations);
+    QApplication::processEvents();
+
+    QLineEdit* searchOrNull = page->findChild<QLineEdit*>(QStringLiteral("shaderApiSearch"));
+    REQUIRE(searchOrNull != nullptr);
+    searchOrNull->setText(QStringLiteral("SampleLight("));
+    QApplication::processEvents();
+    const QPixmap rendered = page->grab();
+    CHECK(rendered.isNull() == false);
+
+    CHECK(text->horizontalScrollBar()->maximum() == 0);
+    CHECK(text->horizontalScrollBar()->value() == 0);
+
+    const ludus::foundation::int32 viewportWidth = text->viewport()->width();
+    REQUIRE(viewportWidth > 0);
+    const QTextBlock matchedBlock = text->textCursor().block();
+    REQUIRE(matchedBlock.isValid() == true);
+    const QTextLayout* layoutOrNull = matchedBlock.layout();
+    REQUIRE(layoutOrNull != nullptr);
+    REQUIRE(layoutOrNull->lineCount() > 0);
+    for (ludus::foundation::int32 lineIndex = 0; lineIndex < layoutOrNull->lineCount(); ++lineIndex)
+    {
+        const QTextLine visualLine = layoutOrNull->lineAt(lineIndex);
+        CHECK(visualLine.naturalTextWidth() <= static_cast<qreal>(viewportWidth));
+    }
 }

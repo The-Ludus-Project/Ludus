@@ -1,4 +1,6 @@
 #include "internal/code_editor.h"
+#include "internal/graph_bindings_document.h"
+#include "internal/graph_bindings_settings.h"
 #include "internal/main_window.h"
 #include "internal/project_rendering_settings.h"
 
@@ -146,6 +148,11 @@ void MainWindow::RenderDocumentActions()
         UndoAction_->setEnabled(Renderer_->CanUndo());
         RedoAction_->setEnabled(Renderer_->CanRedo());
     }
+    else if (isProject == true && mGraphBindingsSettingsOrNull->ContainsFocus() == true)
+    {
+        UndoAction_->setEnabled(mGraphBindingsOrNull->CanUndo());
+        RedoAction_->setEnabled(mGraphBindingsOrNull->CanRedo());
+    }
     else if (line != nullptr)
     {
         UndoAction_->setEnabled(line->isEnabled() && line->isReadOnly() == false && line->isUndoAvailable());
@@ -214,6 +221,10 @@ MainWindow::HistoryTarget MainWindow::getHistoryTarget() const
     {
         return HistoryTarget::Renderer;
     }
+    if (areaOrNull == ProjectSettings_ && mGraphBindingsSettingsOrNull->ContainsFocus() == true)
+    {
+        return HistoryTarget::GraphBindings;
+    }
     if (qobject_cast<QLineEdit*>(focusOrNull) != nullptr || qobject_cast<QPlainTextEdit*>(focusOrNull) != nullptr)
     {
         return qobject_cast<CodeEditor*>(focusOrNull) != nullptr ? HistoryTarget::CodeEditor : HistoryTarget::TextField;
@@ -267,6 +278,10 @@ QString MainWindow::getHistoryCommandName(HistoryTarget target, bool isRedo) con
             nameOrNull = isRedo == true ? Controller_->GetProjectHistory().GetRedoNameOrNull()
                                         : Controller_->GetProjectHistory().GetUndoNameOrNull();
             break;
+        case HistoryTarget::GraphBindings:
+            nameOrNull = isRedo == true ? mGraphBindingsOrNull->GetHistory().GetRedoNameOrNull()
+                                        : mGraphBindingsOrNull->GetHistory().GetUndoNameOrNull();
+            break;
     }
     return nameOrNull != nullptr ? QString::fromUtf8(nameOrNull) : QString();
 }
@@ -281,6 +296,8 @@ foundation::uint64 MainWindow::getHistoryRevision(HistoryTarget target) const
             return Renderer_->GetDocument().GetHistory().Revision();
         case HistoryTarget::Project:
             return Controller_->ProjectRevision();
+        case HistoryTarget::GraphBindings:
+            return mGraphBindingsOrNull->GetHistory().Revision();
         case HistoryTarget::None:
         case HistoryTarget::TextField:
         case HistoryTarget::CodeEditor:
@@ -303,6 +320,8 @@ EditHistoryState MainWindow::getHistoryState(HistoryTarget target) const
             return MakeEditHistoryState(QStringLiteral("Render Graph"), Renderer_->GetDocument().GetHistory());
         case HistoryTarget::Project:
             return MakeEditHistoryState(QStringLiteral("Project Settings"), Controller_->GetProjectHistory());
+        case HistoryTarget::GraphBindings:
+            return MakeEditHistoryState(QStringLiteral("Render Graph Bindings"), mGraphBindingsOrNull->GetHistory());
         case HistoryTarget::None:
             return EditHistoryState{ .DocumentName = {}, .Names = {}, .Details = {}, .Cursor = 0, .CanJump = true };
         case HistoryTarget::TextField:
@@ -337,6 +356,9 @@ void MainWindow::onHistoryJumpRequested(foundation::int32 cursor)
             break;
         case HistoryTarget::Project:
             hasJumped = cursor >= 0 && Controller_->JumpToProjectHistory(static_cast<foundation::usize>(cursor));
+            break;
+        case HistoryTarget::GraphBindings:
+            hasJumped = cursor >= 0 && mGraphBindingsOrNull->JumpTo(static_cast<foundation::usize>(cursor));
             break;
         case HistoryTarget::None:
         case HistoryTarget::TextField:
@@ -382,8 +404,8 @@ void MainWindow::OnUndoRequested()
     const foundation::uint64 revision = getHistoryRevision(target);
     const auto confirm = [this, target, name, revision]() {
         // Text fields and code editors show the change at the caret, so only document edits get a notice.
-        const bool isDocument =
-            target == HistoryTarget::World || target == HistoryTarget::Renderer || target == HistoryTarget::Project;
+        const bool isDocument = target == HistoryTarget::World || target == HistoryTarget::Renderer ||
+                                target == HistoryTarget::Project || target == HistoryTarget::GraphBindings;
         const bool hasChanged =
             isDocument == true ? getHistoryRevision(target) != revision : target == HistoryTarget::Script;
         if (name.isEmpty() == false && hasChanged == true)
@@ -395,6 +417,13 @@ void MainWindow::OnUndoRequested()
     if (getActiveWorkspaceOrNull() == ProjectSettings_ && mRenderingSettingsOrNull->ContainsFocus() == true)
     {
         Renderer_->Undo();
+        confirm();
+        RenderDocumentActions();
+        return;
+    }
+    if (getActiveWorkspaceOrNull() == ProjectSettings_ && mGraphBindingsSettingsOrNull->ContainsFocus() == true)
+    {
+        static_cast<void>(mGraphBindingsOrNull->Undo());
         confirm();
         RenderDocumentActions();
         return;
@@ -444,8 +473,8 @@ void MainWindow::OnRedoRequested()
     const foundation::uint64 revision = getHistoryRevision(target);
     const auto confirm = [this, target, name, revision]() {
         // Text fields and code editors show the change at the caret, so only document edits get a notice.
-        const bool isDocument =
-            target == HistoryTarget::World || target == HistoryTarget::Renderer || target == HistoryTarget::Project;
+        const bool isDocument = target == HistoryTarget::World || target == HistoryTarget::Renderer ||
+                                target == HistoryTarget::Project || target == HistoryTarget::GraphBindings;
         const bool hasChanged =
             isDocument == true ? getHistoryRevision(target) != revision : target == HistoryTarget::Script;
         if (name.isEmpty() == false && hasChanged == true)
@@ -457,6 +486,13 @@ void MainWindow::OnRedoRequested()
     if (getActiveWorkspaceOrNull() == ProjectSettings_ && mRenderingSettingsOrNull->ContainsFocus() == true)
     {
         Renderer_->Redo();
+        confirm();
+        RenderDocumentActions();
+        return;
+    }
+    if (getActiveWorkspaceOrNull() == ProjectSettings_ && mGraphBindingsSettingsOrNull->ContainsFocus() == true)
+    {
+        static_cast<void>(mGraphBindingsOrNull->Redo());
         confirm();
         RenderDocumentActions();
         return;

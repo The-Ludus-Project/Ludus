@@ -50,22 +50,19 @@ MAX_EXPANDED_NODES = 1024
 MAX_PASSES = 256
 MAX_TARGET_EXTENT = 16384
 MAX_ACCUMULATION_SAMPLES = 4096
+MAX_SWITCH_INPUTS = 8
 MIN_TONE_MAPPING_EXPOSURE = 0.01
 MAX_TONE_MAPPING_EXPOSURE = 64
 # ToneMap display curves; mirrors render_graph_format::DisplayCurve. Absent selects Reinhard.
 TONE_MAPPING_CURVES = ("Reinhard", "PbrNeutral")
+# Antialias modes in code order; mirrors render_graph_format::SpatialAntialiasing and the viewport's SpatialAntialiasing.
+ANTIALIASING_MODES = ("Off", "Fast", "Balanced")
 TYPES = ("Scene", "View", "ColorTexture", "DepthTexture")
 TEXTURES = TYPES[2:]
 MODES = ("ColorAndDepth", "DepthOnly")
 # Authored material families; each selects its own explicitly declared technique set.
 MATERIALS = {"DefaultOpaque": "DefaultStaticOpaque", "DefaultMasked": "DefaultStaticMasked"}
 FORMATS = {"ColorTexture": ("RGBA8Unorm", "RGBA16Float"), "DepthTexture": ("Depth32Float",)}
-# Kinds that may be authored with `"enabled": false`, and the (input, output) port a
-# disabled node forwards unchanged. Both ports share one type, so rewiring preserves typing.
-BYPASS_PORTS = {"Accumulate": ("color", "color"), "Denoise": ("color", "color"), "ToneMap": ("color", "color")}
-# Sinks that may be disabled. A disabled sink keeps its structurally validated wire but is
-# no root, so its input needs no connection and only enabled roots retain their routes.
-DISABLE_KINDS = (*BYPASS_PORTS, "Export")
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}\Z")
 
 
@@ -166,8 +163,10 @@ def _validate_extent(extent, where):
 def _validate_node(node, where):
     _require(type(node) is dict, "Schema", where, "node object required")
     kind = node.get("kind")
-    _require("enabled" not in node or kind in DISABLE_KINDS, "Schema", where,
-             f"only {', '.join(DISABLE_KINDS)} nodes can be disabled; remove the enabled field")
+    if "enabled" in node:
+        _boolean(node["enabled"], where)
+        # The switch belongs to the graph, outside each kind's strict field schema.
+        node = {key: value for key, value in node.items() if key != "enabled"}
     if kind in sizes.KINDS:
         sizes.validate(node, where, sys.modules[__name__])
         return
@@ -180,9 +179,11 @@ def _validate_node(node, where):
     if kind in pipeline.KINDS:
         pipeline.validate(node, where, sys.modules[__name__])
         return
-    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Accumulate", "ToneMap", "Denoise", "Subgraph", "Export", "Present"), where)
+    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Switch", "Accumulate", "ToneMap", "Denoise", "Antialias", "Subgraph", "Export", "Present"), where)
     fields = {"id", "kind"}
-    if kind == "Denoise":
+    if kind == "Switch":
+        fields |= {"input_count", "selected"}
+    elif kind == "Denoise":
         fields.add("quality")
     elif kind == "Accumulate":
         fields.add("samples")
@@ -190,6 +191,8 @@ def _validate_node(node, where):
         fields.add("exposure")
         if "curve" in node:
             fields.add("curve")
+    elif kind == "Antialias":
+        fields.add("mode")
     elif kind == "Camera":
         fields |= {"active", "role", "target_type"}
     elif kind == "Buffer":
@@ -207,12 +210,13 @@ def _validate_node(node, where):
         fields |= {"asset", "configuration"}
     elif kind == "Export":
         fields |= {"type"}
-    _keys(node, fields, where, ("enabled",) if kind in DISABLE_KINDS else ("overrides",) if kind == "Subgraph" else ())
+    _keys(node, fields, where, ("overrides",) if kind == "Subgraph" else ())
     _identifier(node["id"], where)
     _require(node["id"] != "input", "Schema", where, "input is reserved for interface ports")
-    if "enabled" in node:
-        _boolean(node["enabled"], where)
-    if kind == "Denoise":
+    if kind == "Switch":
+        _integer(node["input_count"], 2, MAX_SWITCH_INPUTS, where + "/input_count")
+        _integer(node["selected"], 1, node["input_count"], where + "/selected")
+    elif kind == "Denoise":
         _enum(node["quality"], tuple(quality.QUALITY_CODES), where + "/quality")
     elif kind == "Accumulate":
         _integer(node["samples"], 1, MAX_ACCUMULATION_SAMPLES, where)
@@ -222,6 +226,8 @@ def _validate_node(node, where):
                  "Capacity", where, f"exposure must be a finite multiplier in [{MIN_TONE_MAPPING_EXPOSURE}, {MAX_TONE_MAPPING_EXPOSURE}]")
         if "curve" in node:
             _enum(node["curve"], TONE_MAPPING_CURVES, where + "/curve")
+    elif kind == "Antialias":
+        _enum(node["mode"], ANTIALIASING_MODES, where + "/mode")
     elif kind == "Camera":
         _boolean(node["active"], where)
         _enum(node["role"], ("Presentation", "Offscreen"), where)
@@ -398,66 +404,31 @@ def _configuration(asset, identity, where):
     _fail("Configuration", where, f"configuration {identity} is not declared by {asset['id']}")
 
 
-def _bypass_disabled(asset, where, edge_origins):
-    """Return the execution view of a validated asset without its disabled nodes.
-
-    Each consumer of a disabled node's output receives that node's input source, as
-    though the node and its two wires were one wire; chains of disabled nodes collapse
-    to the first enabled source. Wires into a disabled node are dropped. Disabled sinks
-    stay; _is_effect excludes them from roots. The caller's document is not mutated, so
-    source bytes, layout and canonical form are unchanged. A consumed disabled output
-    whose input is unconnected raises UnboundInput.
-    """
-    configurations = []
-    for config in asset["configurations"]:
-        disabled = {node["id"]: BYPASS_PORTS[node["kind"]]
-                    for node in config["nodes"] if node.get("enabled") is False and node["kind"] in BYPASS_PORTS}
-        if not disabled:
-            configurations.append(config)
-            continue
-        location = where + "#" + config["id"]
-        sources = {}
-        for index, edge in enumerate(config["edges"]):
-            node, port = edge["to"].split(".")
-            if node in disabled and port == disabled[node][0]:
-                sources[node] = (edge["from"], index)
-
-        def forward(endpoint, consumer, origin=None):
-            visited = set()
-            node, port = endpoint.split(".")
-            while node in disabled and port == disabled[node][1]:
-                _require(node not in visited, "Cycle", location + "/" + node,
-                         "Disabled nodes forward each other's outputs in a cycle. Remove a feedback wire.")
-                visited.add(node)
-                _require(node in sources, "UnboundInput", location + "/" + node,
-                         f"Disabled node '{node}' would pass its {disabled[node][0]} input to {consumer}, but that "
-                         "input is unconnected. Connect its input, enable the node, or disconnect its output.",
-                         port=disabled[node][0], direction='input', expected='connected input of a disabled node',
-                         actual='unconnected', repair='Connect the input, enable the node, or remove its output wires.')
-                endpoint, origin = sources[node]
-                node, port = endpoint.split(".")
-            return endpoint, origin
-
-        origins = []
-        edges = []
-        for index, edge in enumerate(config['edges']):
-            if edge['to'].split('.')[0] in disabled:
-                continue
-            endpoint, origin = forward(edge['from'], edge['to'], index)
-            edges.append({'from': endpoint, 'to': edge['to']})
-            origins.append((origin, index))
-        edge_origins[(where, config['id'])] = origins
-        outputs = [{**output, "source": forward(output["source"], "output " + output["id"])[0]}
-                   for output in config["outputs"]]
-        configurations.append({**config, "nodes": [node for node in config["nodes"] if node["id"] not in disabled],
-                               "edges": edges, "outputs": outputs})
-    return {**asset, "configurations": configurations}
+def _switch_input(node):
+    return f"input{node['selected']}"
 
 
-def _is_effect(node):
-    """True for an observable sink: an enabled Export, a Present or an active camera obligation."""
-    return ((node['kind'] == 'Export' and node.get('enabled') is not False) or node['kind'] == 'Present' or
-            (node['kind'] == 'Camera' and node['active']))
+def _bypass_input(node, ports, output, consumer, where):
+    """Select a declared pair, never another branch or the first connected wire."""
+    inputs, outputs = ports
+    kind = node['kind']
+    if kind in pipeline.KINDS:
+        return next(port['target'] for port in node['outputs'] if port['id'] == output)
+    if kind == 'Upscale':
+        # The destination is storage, not the image to display without scaling.
+        return 'color'
+    output_type = outputs[output]
+    matches = [name for name, value in inputs.items() if value == output_type]
+    if output in matches:
+        return output
+    if len(matches) == 1:
+        return matches[0]
+    reason = ('ambiguous inputs ' + ', '.join(matches)) if matches else 'no matching input'
+    repair = f"Enable '{node['id']}' or reconnect {consumer} to another {output_type} output."
+    _fail('UnboundOutput', where,
+          f"Disabled node '{node['id']}' cannot supply {output} ({output_type}) to {consumer} "
+          f"because it has {reason}. {repair}", port=output, direction='output',
+          expected=f'one matching {output_type} input', actual=reason, repair=repair)
 
 
 def _locate_one(error, library, instances=None):
@@ -557,8 +528,6 @@ class _Library:
     def __init__(self, root):
         self.root = _resolve(root, str(root))
         self.assets = {}
-        self.authored = {}
-        self.edge_origins = {}
         self.bytes = {}
         self.identities = {}
         self.active = []
@@ -598,10 +567,9 @@ class _Library:
         _require(self.total <= MAX_TOTAL_BYTES, "Capacity", where,
                  f"the imported graph documents total {self.total} bytes, more than one package may "
                  f"({MAX_TOTAL_BYTES}). {GRAPH_SOURCE_REPAIR}")
-        # Disabled nodes are validated as authored, then forwarded out of every later stage.
+        # Keep the authored graph intact for structural checks and instance options.
         self.bytes[path] = data
-        self.authored[path] = _parse(data, where)
-        asset = _bypass_disabled(self.authored[path], where, self.edge_origins)
+        asset = _parse(data, where)
         _require(asset["id"] not in self.identities, "DuplicateIdentity", where,
                  f"asset identity {asset['id']} is already owned by another file")
         self.identities[asset["id"]] = path
@@ -644,7 +612,10 @@ class _Library:
         if kind in pipeline.KINDS:
             return (scene_bundle.ports({p["id"]: p["type"] for p in node["inputs"]}),
                     {p["id"]: p["type"] for p in node["outputs"]})
-        if kind in ("Accumulate", "ToneMap", "Denoise"):
+        if kind == "Switch":
+            return ({f"input{i}": "ColorTexture" for i in range(1, node["input_count"] + 1)},
+                    {"color": "ColorTexture"})
+        if kind in ("Accumulate", "ToneMap", "Denoise", "Antialias"):
             return {"color": "ColorTexture"}, {"color": "ColorTexture"}
         if kind == "Scene":
             return {}, {"scene": "Scene", **scene_bundle.TYPES, "bakedLighting": scene_bundle.BAKED_LIGHTING}
@@ -674,16 +645,14 @@ class _Library:
     # Thanks to Luo, Weng et al., "RuleScope", TVCG 32(8), Fig. 3 and section V
     # (https://dwe.ng/pdf/rulescope.pdf). Tie the fixed compatibility rule to its specific inputs.
     def connection_sites(self, path, configuration, edge_index, producer, actual_type):
-        """Project an execution edge back to its original array position, including bypassed wires."""
-        configs = self.authored[path]['configurations']
+        """Identify both ends of an authored wire before execution bypasses are applied."""
+        configs = self.assets[path]['configurations']
         config_index = next(i for i, item in enumerate(configs) if item['id'] == configuration)
         config = configs[config_index]
         prefix = ('configurations', config_index)
         label = self.label(path)
-        origins = self.edge_origins.get((label, configuration))
-        producer_index, consumer_index = origins[edge_index] if origins is not None else (edge_index, edge_index)
-        sites = [(label, (*prefix, 'edges', producer_index, 'from'), 'Producer assignment'),
-                 (label, (*prefix, 'edges', consumer_index, 'to'), 'Consumer input')]
+        sites = [(label, (*prefix, 'edges', edge_index, 'from'), 'Producer assignment'),
+                 (label, (*prefix, 'edges', edge_index, 'to'), 'Consumer input')]
         owner, port = producer.split('.')
         if owner == 'input':
             declarations = config['inputs']
@@ -695,7 +664,7 @@ class _Library:
                 return sites
             if node['kind'] == 'Subgraph':
                 child = self.inside(node['asset'], label)
-                configs = self.authored[child]['configurations']
+                configs = self.assets[child]['configurations']
                 index = next(i for i, item in enumerate(configs) if item['id'] == node['configuration'])
                 declarations = configs[index]['outputs']
                 label = self.label(child)
@@ -777,14 +746,16 @@ class _Library:
         """Explicit sinks and active-camera obligations survive unused output culling."""
         identity = (path, config['id'])
         if identity not in self.effects:
-            self.effects[identity] = any(
-                _is_effect(node) or (node['kind'] == 'Subgraph' and self.child_has_effects(node))
-                for node in config['nodes'])
+            self.effects[identity] = any(self.is_effect(node) for node in config['nodes'])
         return self.effects[identity]
 
-    def child_has_effects(self, node):
-        path = self.inside(node['asset'], node['id'])
-        return self.has_effects(path, _configuration(self.assets[path], node['configuration'], node['id']))
+    def is_effect(self, node):
+        if node.get('enabled') is False:
+            return False
+        if node['kind'] == 'Subgraph':
+            path = self.inside(node['asset'], node['id'])
+            return self.has_effects(path, _configuration(self.assets[path], node['configuration'], node['id']))
+        return node['kind'] in ('Export', 'Present') or (node['kind'] == 'Camera' and node['active'])
 
     def execution_order(self, path, config, requested_outputs, diagnostics=None):
         """Select observable dependencies before checking execution-only requirements.
@@ -797,21 +768,58 @@ class _Library:
         diagnostics = DiagnosticBatch() if own_diagnostics else diagnostics
         ordered, incoming = self.order(path, config)
         where = self.label(path) + '#' + config['id']
-        used = {port['source'] for port in config['outputs'] if port['id'] in requested_outputs}
-        selected = {node['id'] for node in ordered if _is_effect(node) or
-                    (node['kind'] == 'Subgraph' and self.child_has_effects(node))}
-        selected.update(_endpoint(endpoint, where)[0] for endpoint in used)
+        disabled = {node['id']: node for node in ordered if node.get('enabled') is False}
+        selected = {node['id'] for node in ordered if self.is_effect(node)}
+        used = set()
+        bypasses = {}
+
+        def require_source(endpoint, consumer):
+            # order() has already checked types, single writers and acyclicity.
+            # Follow only requested outputs, including those exposed by a library.
+            if endpoint in used or endpoint in bypasses:
+                return
+            original = endpoint
+            key, port = endpoint.split('.')
+            while key in disabled:
+                node = disabled[key]
+                location = where + '/' + key
+                name = _bypass_input(node, self.node_ports(node), port, consumer, location)
+                repair = f"Connect {key}.{name}, enable '{key}', or reconnect {consumer}."
+                _require(name in incoming[key], 'UnboundInput', location,
+                         f"Disabled node '{key}' would pass its {name} input to {consumer}, but that "
+                         f"input is unconnected. {repair}", port=name, direction='input',
+                         expected='connected input of a disabled node', actual='unconnected', repair=repair)
+                paired_output = endpoint
+                endpoint = incoming[key][name]
+                key, port = endpoint.split('.')
+            if original != endpoint:
+                bypasses[original] = (endpoint, paired_output, consumer)
+            used.add(endpoint)
+            selected.add(key)
+
+        for output in config['outputs']:
+            if output['id'] in requested_outputs:
+                with diagnostics.capture():
+                    require_source(output['source'], 'output ' + output['id'])
         # Reverse topological order visits each newly selected producer later.
         for node in reversed(ordered):
             if node['id'] in selected:
-                used.update(incoming[node['id']].values())
-                selected.update(_endpoint(endpoint, where)[0] for endpoint in incoming[node['id']].values())
+                key = node['id']
+                if node['kind'] == 'Switch':
+                    # order() checked every wire. Only the chosen branch supplies a value to expand().
+                    name = _switch_input(node)
+                    incoming[key] = {name: incoming[key][name]} if name in incoming[key] else {}
+                for port, endpoint in incoming[key].items():
+                    with diagnostics.capture():
+                        require_source(endpoint, node['id'] + '.' + port)
         ordered = [node for node in ordered if node['id'] in selected]
         for node in ordered:
             key = node['id']
             ports = self.node_ports(node)
             required = ({p["id"] for p in node["inputs"] if p["required"]}
                         if node["kind"] in pipeline.KINDS else set(ports[0]))
+            if node['kind'] == 'Switch':
+                required = {_switch_input(node)}
             if node['kind'] == 'Subgraph':
                 required -= {identity for identity, kind in ports[0].items() if kind == scene_bundle.BAKED_LIGHTING}
             if node["kind"] == "Camera" and not node["active"]:
@@ -824,6 +832,11 @@ class _Library:
             missing = sorted(required - incoming[key].keys())
             for port in missing:
                 with diagnostics.capture():
+                    if node['kind'] == 'Switch':
+                        repair = f"Connect a rendered color to {key}.{port} or select another input on {key}."
+                        _fail("UnboundInput", where + "/" + key,
+                              f"Selected Switch input {key}.{port} is disconnected. {repair}",
+                              port=port, direction="input", expected="ColorTexture", actual="unconnected", repair=repair)
                     _fail("UnboundInput", where + "/" + key,
                           f"Unconnected inputs: '{key}.{port}' ({ports[0][port]}). Connect a matching output; "
                           'writable resource inputs must be connected even when Load is Clear or Discard.',
@@ -841,7 +854,7 @@ class _Library:
                                  repair='Connect this required output, or make it optional in the subgraph interface.')
         if own_diagnostics:
             diagnostics.raise_if_any()
-        return ordered, incoming, used
+        return ordered, incoming, used, bypasses
 
     def validate_execution(self, path, config, requested_outputs, diagnostics, depth=0, budget=None, prefix=None, overrides=None):
         config = options.resolve_configuration(config, overrides or {}, self.label(path) + "#" + config["id"], sys.modules[__name__], self)
@@ -850,7 +863,7 @@ class _Library:
         _require(depth < MAX_DEPTH, 'Capacity', self.label(path), 'expanded subgraph depth exceeded')
         prefix = self.assets[path]['id'] if prefix is None else prefix
         first_issue = len(diagnostics.errors)
-        ordered, incoming, used = self.execution_order(path, config, requested_outputs, diagnostics)
+        ordered, incoming, used, _ = self.execution_order(path, config, requested_outputs, diagnostics)
         for issue in diagnostics.errors[first_issue:]:
             issue.target['instance'] = prefix + '/' + issue.where.rsplit('/', 1)[-1]
         for node in ordered:
@@ -966,7 +979,7 @@ class _Compiler:
         if depth == 0 and "script_endpoints" in config:
             self.script_outputs = {(port["producer"], port["port"]): None
                                    for port in config["script_endpoints"]["ports"] if port["kind"] != "Input"}
-        order, incoming, used = self.library.execution_order(path, config, requested_outputs)
+        order, incoming, used, bypasses = self.library.execution_order(path, config, requested_outputs)
         # Authoritative activity for this exact caller/output/override context. Retained IDs
         # share the existing expanded-node budget; no second graph walk or runtime schedule.
         self.activity.append({'instance': prefix, 'source': self.library.label(path),
@@ -974,11 +987,26 @@ class _Compiler:
         values = {"input." + key: value for key, value in bindings.items()}
         optional_inputs = {"input." + port['id'] for port in config['inputs']
                            if port['type'] == scene_bundle.BAKED_LIGHTING}
+
+        def read(endpoint):
+            if endpoint not in bypasses:
+                return values[endpoint]
+            source, paired_output, consumer = bypasses[endpoint]
+            value = values.get(source)
+            key, port = paired_output.split('.')
+            repair = f"Enable '{key}' or reconnect {consumer} to an output that supplies initialized data."
+            _require(value is not None and (value.type not in TEXTURES or value.defined),
+                     'Initialization', prefix + '/' + key,
+                     f"Disabled {paired_output} cannot forward {source} to {consumer}. "
+                     f"The source is missing or uninitialized. {repair}", port=port, direction='output',
+                     expected='initialized bypass source', actual=source, repair=repair)
+            return value
+
         for node in order:
             self.expanded += 1
             where = prefix + "/" + node["id"]
             _require(self.expanded <= MAX_EXPANDED_NODES, "Capacity", where, "expanded node capacity exceeded")
-            inputs = {key: values[endpoint] for key, endpoint in incoming[node["id"]].items()
+            inputs = {key: read(endpoint) for key, endpoint in incoming[node["id"]].items()
                       if endpoint in values or endpoint not in optional_inputs}
             outputs = {}
             kind = node["kind"]
@@ -1256,6 +1284,16 @@ class _Compiler:
                     'attachments': {'color': {'resource': value.resource, 'input_version': destination.version,
                         'output_version': value.version, 'defined': value.defined, 'load': 'Clear', 'store': 'Store'}}})
                 outputs['color'] = value
+            elif kind == "Switch":
+                name = _switch_input(node)
+                source = inputs[name]
+                repair = f"Connect a rendered color to {node['id']}.{name} or select another input."
+                _require(source.defined, "Initialization", where,
+                         f"Selected Switch input {node['id']}.{name} is uninitialized. {repair}",
+                         port=name, direction="input", expected="initialized color", actual=incoming[node["id"]][name],
+                         repair=repair)
+                # Preserve the exact producer, version and camera lineage for downstream fusion.
+                outputs["color"] = source
             elif kind == "Accumulate":
                 source = inputs['color']
                 producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)
@@ -1302,6 +1340,11 @@ class _Compiler:
                 producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)
                 while producer is not None and producer['kind'] in ('Accumulate', 'Denoise'):
                     producer = next(operation for operation in self.passes if operation['id'] == producer['dependencies'][0])
+                _require(producer is None or producer['kind'] != 'Antialias', 'Capability', where,
+                         f"ToneMap input is already antialiased by {producer and producer['id']}, whose edge test needs "
+                         'the display image.',
+                         port='color', direction='input', actual=producer and producer['id'],
+                         repair=f"Connect this ToneMap before {producer and producer['id']}.")
                 curve = node.get('curve', 'Reinhard')
                 # A raster producer is admitted when its color attachment is this exact version; the package build
                 # then requires the clustered deferred profile, whose lighting resolve applies the conversion.
@@ -1321,6 +1364,38 @@ class _Compiler:
                     'attachments': {'color': {'resource': value.resource, 'input_version': source.version,
                         'output_version': value.version, 'defined': value.defined, 'load': 'Load', 'store': 'Store'}}})
                 outputs['color'] = value
+            elif kind == "Antialias":
+                source = inputs['color']
+                producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)
+                _require(producer is None or producer['kind'] != 'Antialias', 'MultipleWriters', where,
+                         f"Antialias input is already filtered by {producer and producer['id']}; a second filter only "
+                         'blurs the image.',
+                         port='color', direction='input', actual=producer and producer['id'],
+                         repair=f"Clear Enabled on this Antialias, or remove {producer and producer['id']}.")
+                while producer is not None and producer['kind'] in ('Accumulate', 'Denoise', 'ToneMap'):
+                    producer = next(operation for operation in self.passes if operation['id'] == producer['dependencies'][0])
+                # Ray and scene compute images average jittered samples instead. Passing them through keeps a graph
+                # that replaces its raster pass with a ray subgraph valid without editing this node.
+                if producer is not None and producer['kind'] == 'RayTracing':
+                    outputs['color'] = source
+                else:
+                    # Like ToneMap, the filter is fused into the raster pass that drew the image; the package build then
+                    # requires the clustered deferred profile.
+                    _require(producer is not None and producer['kind'] == 'Raster' and
+                             producer['configuration'] == 'ColorAndDepth' and
+                             producer['attachments'].get('color', {}).get('resource') == source.resource,
+                             'Capability', where,
+                             'Antialias requires the color output of a ColorAndDepth raster pass, optionally through ToneMap.',
+                             port='color', direction='input', actual=producer and producer['kind'],
+                             repair='Connect the ToneMap that follows a clustered deferred raster pass, or remove Antialias.')
+                    value = self.write(source, {'color_load': 'Load', 'color_store': 'Store'}, 'color', where, source.cameras)
+                    producer['antialiasing'] = {'id': where, 'mode': node['mode']}
+                    self.add_pass({'id': where, 'kind': 'Antialias', 'mode': node['mode'],
+                        'source': self.library.label(path), 'asset': self.library.assets[path]['id'],
+                        'asset_configuration': config['id'], 'dependencies': [source.producer],
+                        'attachments': {'color': {'resource': value.resource, 'input_version': source.version,
+                            'output_version': value.version, 'defined': value.defined, 'load': 'Load', 'store': 'Store'}}})
+                    outputs['color'] = value
             elif kind == "Raster":
                 _require(inputs["view"].cameras, "CameraTarget", where, "raster requires an active camera",
                          port=input_mapping['view'] if authored_pipeline is not None else 'view', direction='input',
@@ -1389,7 +1464,7 @@ class _Compiler:
                     if (where, key) in self.script_outputs:
                         self.script_outputs[where, key] = value
             values.update({node["id"] + "." + key: value for key, value in outputs.items()})
-        return {p["id"]: values[p["source"]] for p in config["outputs"] if p['id'] in requested_outputs}
+        return {p["id"]: read(p["source"]) for p in config["outputs"] if p['id'] in requested_outputs}
 
     def root(self, where, kind, value):
         _require(value.type in TEXTURES, 'TypeMismatch', where,
@@ -1405,7 +1480,7 @@ class _Compiler:
                            "version": value.version, "cameras": list(value.cameras)})
 
     def finish(self):
-        for average in (operation for operation in self.passes if operation['kind'] in ('Accumulate', 'ToneMap', 'Denoise')):
+        for average in (operation for operation in self.passes if operation['kind'] in ('Accumulate', 'ToneMap', 'Denoise', 'Antialias')):
             source = average['attachments']['color']
             for operation in self.passes:
                 if operation['id'] == average['id']:
@@ -1425,11 +1500,13 @@ class _Compiler:
                 _require(any(root["kind"] == kind and root["resource"] == camera["target"] and
                              camera["id"] in root["cameras"] for root in self.roots),
                          "CameraRouteMissing", camera["id"],
-                         f"active camera has no rendered route to {kind} on {camera['target']}")
+                         f"active camera has no rendered route to {kind} on {camera['target']}. "
+                         f"Enable or reconnect its {kind} route, or deactivate the camera.",
+                         repair=f"Enable or reconnect its {kind} route, or deactivate the camera.")
         _require(self.roots, "UnboundOutput", "root graph",
                  "an execution graph needs an enabled Export or Present root",
                  expected='enabled Export or Present root', actual='none',
-                 repair='Enable a disabled Export node, or add and connect an Export node.')
+                 repair='Enable or connect an Export or Present node.')
         # A target consulted only for sizing supplies metadata, not a GPU allocation.
         used_resources = {root['resource'] for root in self.roots}
         used_resources.update(resource for operation in self.passes
@@ -1595,6 +1672,8 @@ def dump_plan(plan):
             lines.append(f"    OIDN RT HDR; quality: {entry['quality']}; before display conversion")
         if entry['kind'] == 'ToneMap':
             lines.append(f"    {entry.get('curve', 'Reinhard')} + sRGB; exposure multiplier: {entry['exposure']}")
+        if entry['kind'] == 'Antialias':
+            lines.append(f"    FXAA; mode: {entry['mode']}")
         if entry['kind'] == 'RayTracing':
             if 'work_items' in entry:
                 lines.append(f"    launch: {entry['work_items']} scene work items")

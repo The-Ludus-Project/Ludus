@@ -20,7 +20,9 @@ controller, default spawn and renderer. The proposed
 [World and scene graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings)
 let the project choose a different default graph and set of allowed graphs
 for each World. Play resolves the World it launches, independently of the
-graph open for editing. The current first-person player supports Engine Raster.
+graph open for editing. The macOS first-person player draws each World with
+its [bound graph](#play-a-world-with-its-bound-render-graph) when that graph
+shares Engine Raster's interface, and with Engine Raster otherwise.
 Platform, package and developer
 launch options belong in their existing project or Release surfaces. An author
 can learn the common path from one button and still find the individual choices
@@ -189,7 +191,9 @@ previous saved inputs and package.
 Release runs the same World preparation and paired script cook as Play. It
 packages the SDK's native player, the prepared snapshot with its runtime
 dependencies, and the saved starting spawn. It signs the app ad hoc and verifies
-the ZIP from a clean extraction. Extract `game.zip` and open **Ludus World.app**
+the ZIP from a clean extraction. A project with `ludus.rendering.json` also
+packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
+Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
 project source tree. `build-info.json` records the SDK and target identities,
 World and start digests, and the exact runtime snapshot digest.
@@ -237,7 +241,13 @@ QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
 
 ## Play on Device
 
-**Proposed.** A rendering developer has a World framed in the Mac Editor and
+**Partly implemented.** The [preparation job](#prepare-a-device-demo-package),
+the [iPad player](#run-a-demo-on-an-ipad) and the
+[deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device)
+work from the command line. The Editor action that joins them is tracked in
+[#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613).
+
+A rendering developer has a World framed in the Mac Editor and
 wants to walk into a meeting with just an iPad. In the Play menu, choose
 **Play on Device**, select the connected iPad and check the World, camera,
 graph and mode shown in the summary. After setup, one action repeats the
@@ -267,6 +277,10 @@ an explicit snapshot and target, with no dependency on open Editor windows.
 | Preparation | Reuse [World preparation](#prepare-a-first-person-world-snapshot) for extraction and dependency checks. Give the demo its own camera start and graph binding. The current first-person preparation path requires a spawn and Engine Raster. Keep its existing readers compatible. |
 | Offline tools | Use the [graph and shader build](render-graph-authoring.md#deterministic-shader-and-graph-build) for the target GPU profile. Stage the lowered graph, pipeline recipes, target shader artifacts and reachable cooked assets with the player. Compile for iPadOS even when the host also uses Metal. |
 | Mobile player | Validate the package, load the World and instantiate the graph through Renderer and RHI. Allocate fresh device resources and temporal history. Own the camera, frame loop, touch and presentation through the [mobile lifecycle](mobile-application-lifecycle.md) and [touch contract](touch-input.md). |
+
+In a project with [World graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings),
+the demo's root and configuration must be allowed for the World. The demo
+records the binding revision. A binding saved during preparation makes it stale.
 
 If a World edit is still preparing or a graph build failed while the viewport
 retained its previous image, show the mismatch in the device panel. Wait for
@@ -326,7 +340,7 @@ The Apple transport is implemented by the shared
 [deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device):
 explicit selection, development signing, install, launch and first-frame
 correlation, with **Reinstall Previous Demo** as `mobile-deploy reinstall`.
-The Editor action and the graph player are still proposed.
+The Editor action is still proposed.
 
 ### Prepare a device demo package
 
@@ -393,6 +407,8 @@ The job rejects these inputs and keeps the published generation:
   and Upscale passes need their own device evidence. A manifest without the
   `metal` profile is also rejected. The job never substitutes Engine Raster or
   another graph.
+- A configuration must export a color texture, as the World viewport also
+  requires. One that ends in a Present node is rejected.
 - Saved graph sources that differ from `--presented-generation` are stale.
   So are sources that change during the build, and a saved World that changes
   during preparation without `--applied-world`.
@@ -402,14 +418,124 @@ The job rejects these inputs and keeps the published generation:
   job is removed on the next run.
 
 The package does not yet record pixel formats, resource budgets or device
-features beyond the stage kinds. The player in
-[#3612](https://github.com/The-Ludus-Project/Ludus/issues/3612) checks them
-against the adapter at launch. Deployment
-([#3611](https://github.com/The-Ludus-Project/Ludus/issues/3611)) and the
-Editor action consume the published generation. `scripts/python/test_render_graph_device_package.py`
+features beyond the stage kinds. The [player](#run-a-demo-on-an-ipad) finds
+out from the adapter at launch. A demo's graph package may hold at most 256
+source files, the limit of the player's manifest reader. `scripts/python/test_render_graph_device_package.py`
 covers these rules. With `LUDUS_DEVICE_EDITOR`, `LUDUS_RG1_HELPER` and
 `LUDUS_RG1_SLANG` set on a Mac, it also prepares the First-Play fixture World
 with real tools.
+
+### Run a demo on an iPad
+
+`apps/device_player` is a UIKit app that draws one package with the package's
+own graph, the [Renderer](renderer-systems.md) and the Metal RHI. It contains
+no Editor code, compiler or project path and uses no network. It shares the
+[lifecycle session](mobile-application-lifecycle.md) and
+[touch contract](touch-input.md) with the mobile fixture.
+
+Build the player once per engine version, then deploy each prepared demo:
+
+```sh
+./scripts/bootstrap-luslc
+cmake --preset ios-device-player-development
+cmake --build --preset ios-device-player-development --target ludus_device_player
+./scripts/mobile-deploy deploy \
+    out/build/ios-device-player-development/apps/device_player/ludus_device_player.app \
+    --demo /path/to/demo --device ipad-80703dd4 --profile "$profile"
+```
+
+`--demo` takes the output directory of `ludus device prepare`, or one of its
+generations. The job verifies the package, copies it into a staged app, stamps
+the demo identity into `Info.plist` and signs the copy. It passes only after
+the iPad reports the first frame of this launch with this demo identity.
+
+**What the player checks.** Before it creates a GPU device, the player reads the
+package on a worker thread. It checks in this order: the format version; the
+demo identity stamped into the app; the target, iPadOS version and pass kinds;
+the complete file list; the camera; the size and digest of every file; that the
+graph has the generation and interface that the manifest names; and that every
+Metal stage has the library compiled from that stage's source. It then
+prepares the graph for the actual adapter. The graph must use the default World
+interface, because the player supplies the same World inputs as Engine Raster.
+A graph with its own per-object values or World inputs is refused.
+
+Any failure appears on the iPad as a sentence with the step that repairs it.
+The player draws nothing in that case. It never selects another graph or
+mode. `mobile-deploy` prints the same sentence.
+
+| Reported status | Meaning |
+| --- | --- |
+| `missing` | The app holds no demo, or its manifest cannot be read. |
+| `malformed` | The manifest, World or graph breaks its format. |
+| `unsupported-version` | The demo and the player come from different Ludus versions. |
+| `unsupported-target` | The demo was prepared for another platform or a newer iPadOS. |
+| `unsupported-operation` | A pass is not a raster pass. The message names its node. |
+| `damaged` | A file is missing, added, altered or a link. |
+| `mismatched` | The app, manifest, World, graph or shaders belong to different demos. |
+| `capacity-exceeded`, `out-of-memory` | The demo exceeds the player's limits or this iPad's memory. |
+| `graphics-failed` | The adapter refused the graph, or its GPU work failed. **Try Again** opens the demo again. |
+
+**View and navigation.** The demo opens at the captured view. The captured
+aspect fits inside the screen with black bars, in every orientation.
+
+| Gesture | Effect |
+| --- | --- |
+| One finger | Orbits the captured target. The view stops short of straight up and down. |
+| Two fingers | Moves the view with the fingers. |
+| Pinch | Moves toward or away from the target. |
+| **Reset View** | Returns to the captured view exactly. The button appears once the view moves. |
+
+A touch that starts in a black bar does nothing. Adding or lifting a finger
+continues from the current view without a jump.
+
+**Rotation, background and recovery.** A new drawable size keeps the view and
+draws the graph again at the new size. When the app leaves the foreground, the
+player stops input, waits for its last frame and submits nothing until it is
+active again. If the adapter stops, **Try Again** creates a new device from the
+package already in memory. Closing and opening the app restores the captured
+view.
+
+**Current limits.** The player draws raster graphs of a still World: no
+animation, physics, time of day or gameplay. The package carries the cooked
+geometry, materials and lights. It does not carry a resolved Atmosphere,
+fluid surfaces, weather or baked lighting, so a demo of a World that uses them
+looks different from the viewport.
+
+To check the app's layout, touch and lifecycle without an iPad, build the
+`ios-simulator-device-player-development` preset, copy one package generation
+into the app as `demo/` and install it in the iOS Simulator. The Simulator
+cannot load iPadOS shader libraries, so that build compiles the package's
+shader source instead. It is no evidence of a physical iPad.
+
+### Compare a demo's images
+
+Two checks show that the iPad runs the author's algorithm and no other. Both
+use images saved at the captured view, before any navigation. The Mac draws
+its reference with the player's own code and the package's shader source.
+
+```sh
+mkdir -p frames/ipad frames/mac
+./scripts/mobile-deploy deploy "$player_app" --demo /path/to/demo \
+    --device ipad-80703dd4 --profile "$profile" --save-frame frames/ipad
+out/build/macos-clang-development/apps/device_player/ludus_device_frame_capture \
+    /path/to/demo/generations/<identity> frames/mac 2420 1668
+python3 scripts/python/device_frame_compare.py same frames/ipad frames/mac
+```
+
+Pass the drawable size that the iPad reports. Each saved image records its demo
+and graph identities, so the tool refuses images of unrelated demos. It
+compares the 8-bit sRGB red, green and blue channels.
+
+| Check | Inputs | Passes when |
+| --- | --- | --- |
+| `same` | One demo on the iPad and on the Mac | The mean channel difference is at most 1, and at most 1% of pixels have a channel that differs by more than 8. |
+| `different` | Two demos on one device, with one World, camera, size and settings and different shader code | At least 5% of pixels have a channel that differs by more than 32. |
+
+The `same` limits allow for the rounding, interpolation and filtering of two
+GPU generations. Larger differences are expected only along edges. The
+`different` limit is far above that noise, so it needs a visible change of the
+image. `ludus_device_frame_capture --check <package> <identity>` runs the
+iPad's package check on the Mac without a GPU.
 
 The [mobile delivery plan](../development/mobile-support-plan.md#play-on-device-backlog)
 tracks physical acceptance. Live viewport streaming, remote debugger control,
@@ -619,7 +745,10 @@ The first Play opens **Set Up Play**. It reads saved Worlds and never edits one.
   chosen for you; the saved spawn or the selected entity comes first when the
   World has several. **Show in World** opens the World and selects the spawn
   while the dialog stays open.
-- **Renderer** is **Engine Raster**. The project's own render graph is unchanged.
+- **Renderer** is **Engine Raster** unless the project has `ludus.rendering.json`.
+  Then each World plays with its
+  [bound graph](#play-a-world-with-its-bound-render-graph). The graph open
+  for editing is unchanged.
   When the World has components the built-in Raster player does not draw or
   use, a note under the Renderer names them, such as **Engine Raster plays
   sponza without GI Probe Volume on GI Probe Volume**. The game leaves them out;
@@ -699,6 +828,94 @@ fields.
 Current limits: the spawn check does not yet preview the player's collision box
 in the viewport. Play starts saved Worlds only, and the setup choices
 are not yet on a **Project Settings → Play** page.
+
+## Play a World with its bound render graph
+
+A project with `ludus.rendering.json` plays each World with the graph its
+[binding](render-graph-authoring.md#world-and-scene-graph-bindings) selects.
+Play, **Play This World**, doorway transitions and World Release use the
+saved bindings, never the graph open for editing or the `renderer` field of
+`ludus.start.json`. A project without `ludus.rendering.json` plays every World
+with Engine Raster, as before.
+
+**Supported profile.** The macOS first-person player draws with Metal. It
+admits a cooked graph whose CPU interface is Engine Raster's: one `RendererStatic`
+scene draw, its camera and an exported color target, as in the engine's
+[default graph](../development/render-graph-authoring.md#start-customizing-the-renderer)
+and its edited copies. A graph with another interface, a graph without the
+`metal` profile and every other platform are reported before launch as
+unavailable. Nothing substitutes Engine Raster for them.
+
+1. Bind graphs to Worlds in **World → Render Graphs** or **Project Settings →
+   Render graph bindings**, and save Project Settings.
+2. Choose **Play** or **Play This World**. **Output** names the World's choice,
+   for example `title.world.json plays with menu#Night (target binding)`.
+   Engine Raster needs no shader tools. Another choice is cooked alone into
+   `out/play/bound-graphs` with the project's shader tools, reusing each root's
+   graph build. The player then admits the choice against the cooked table
+   without opening a window.
+3. When the choice cannot play, **Render Graph Unavailable** names the World,
+   the graph and the reason. **Open Render Graph Bindings** opens the World's
+   binding for repair. **Play Once with Engine Raster** appears only when the
+   World allows Engine Raster; it plays this run only and leaves the binding
+   unchanged. **Cancel** is the default.
+
+While the game runs, each doorway admits the destination World's default
+from the same table. The destination's renderer, extraction, camera and
+history are prepared together and presented at a frame boundary only after
+their first frame succeeds. A destination that fails, including a graph that
+belongs to another World, keeps the current World, its image and its input,
+and logs the reason. Its GPU resources are retired after their work completes.
+Every entry into a World starts fresh history, even when both Worlds share a
+root.
+
+**Release.** For `macos-world-release`, the selected macOS Release SDK must list
+`PlayableWorldBoundGraphs` when the Starting World's default is not Engine
+Raster. Release cooks that one choice for `metal` into
+`Ludus World.app/Contents/Resources/bound-graphs`. `build-info.json` records
+the graph, configuration, binding revision and table identity, and package
+verification admits exactly that choice from the moved archive. A Starting
+World that defaults to Engine Raster ships no table.
+
+**Run the player directly.** The player accepts a cooked generation from
+[`cook-bindings`](../development/render-graph-authoring.md#cook-bound-graph-choices):
+
+```sh
+./ludus_first_person_player walk.luplay SPAWN_ENTITY_KEY \
+  --bound-graphs out/play/bound-graphs/generations/IDENTITY \
+  [--graph KEY] [--configuration ID] [--binding-revision SHA256|legacy] [--check-bound-graph]
+```
+
+The player reads the World's project path from the snapshot manifest. Without
+`--graph` the World's default plays; `--graph` and `--configuration` apply to
+the starting World only, and doorway destinations play their defaults.
+`--binding-revision` rejects a table cooked from other saved bindings.
+`--check-bound-graph` admits the starting World's choice and exits. Each
+rejection starts with `[bound-graph:Status]`:
+
+| Status | Meaning and repair |
+| --- | --- |
+| `Unreadable`, `Malformed`, `UnsupportedVersion`, `CapacityExceeded` | The table is missing, damaged, from another version or larger than the player reads (256 artifacts or sources per graph). Cook it again. |
+| `OutOfScope` | The World is not in the table. Cook it with this World. |
+| `Denied` | The graph is not allowed for this World, even if another World ships its bytes. Choose an allowed graph or bind it. |
+| `Stale` | The table was cooked from other saved bindings. Play again. |
+| `Damaged` | A runtime does not match its recorded size or SHA-256. Cook it again. |
+| `Unavailable` | The choice has no `metal` runtime or another CPU interface. Choose another graph. |
+
+The two-World fixture binds blue to Engine Raster and green to a quarter-exposure
+copy of the default graph. It cooks the copy with the real graph build and
+compares the default and explicit choices with Engine Raster. It checks the
+denied, stale and corrupt requests, keeps blue when green's runtime is damaged
+and recovers after repair. It runs the player from a relocated app and from a
+moved World Release app.
+
+```sh
+ctest --test-dir out/build/macos-clang-debug -R ludus_first_person_world_bound_graphs --output-on-failure
+```
+
+The Metal result is recorded in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md). Other backends
+have no first-person player yet.
 
 ## Follow Play as it starts
 
@@ -1043,6 +1260,56 @@ the change. For a standalone run, prepare the World with the paired cook's
 `.luplay` carries the package. Pass `--project-behavior` to the
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
+
+### Show project debug text in Play
+
+Use the [World interaction setup](#attach-a-luau-interaction-to-a-world-entity)
+above. Choose **Play in viewport** and leave **Stats** off. To try a text-only
+interaction, replace the handler in the example script with this one, save it
+and press **E** twice within reach. The binding still needs a target Light.
+This handler leaves the Light unchanged.
+
+```lua
+--!strict
+return function(_config: Config, state: State, _event: Event, _api: Api)
+    state.HasInteracted = not state.HasInteracted
+    Debug.Print("Door switch pressed")
+    Debug.Watch("door.open", "Open", state.HasInteracted)
+    if state.HasInteracted then
+        Debug.Watch("door.travel", "Travel", 2.5, "m")
+    else
+        Debug.Clear("door.travel")
+    end
+end
+```
+
+**Print** shows the two latest events above the legend for three seconds of
+host time, even when gameplay pauses. Repeats show a count. An engine message
+takes precedence. **Watch** accepts a number, boolean or string and optional
+units. A key replaces one row for that binding. A second binding can use the
+same key independently. **Clear** removes one key.
+
+Click **Project** or open **Rendering → Debug text → Inspect debug text**.
+Use **Shift+F1** to release Play input first. Select a watch or recent event
+with the arrow keys and Tab to the actions. **Copy value** includes the units.
+**Open source** opens the project asset at the emitting line for Luau source.
+**Pin / unpin** moves priority rows into the four visible slots. **Freeze**
+holds the display while gameplay continues. **Resume** shows the latest
+values. **Clear** empties this display until producers send more.
+Turn off **Show debug text** to hide it in this viewport. The compact group
+can shrink to a chip or disappear when space runs out. The inspector remains
+available from the menu.
+
+The paired provider stages up to eight distinct changes per invocation.
+Keys and labels accept 32 UTF-8 bytes each, units 12, and events and string
+values 80. Use single-line text. Shorten invalid or oversized fields and
+reduce the number of distinct updates if the display reports drops. Each
+viewport tracks up to 64 owner identities, 32 watches and 16 recent events,
+with eight watches and eight events per owner. Watch updates coalesce over
+100 ms. Stop clears the session, including a frozen display. Start Play again
+to load edited scripts. Text is Editor chrome and stays out of the game's
+images, exports and viewport screenshots. Separate-window Play has no Editor
+overlay.
 
 ### Connect prepared Worlds through a doorway
 

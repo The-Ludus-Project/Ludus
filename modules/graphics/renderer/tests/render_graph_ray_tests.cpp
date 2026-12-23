@@ -5090,209 +5090,23 @@ TEST_CASE("Visibility-buffer identities survive the LUSL port and are checked ag
     }
 }
 
-TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
-          "[render-graph][gpu][template][lusl-parity]")
+namespace
 {
-    struct Wave3ParityEntry
-    {
-        const char* NameOrNull = nullptr;
-        PackageLocation Lusl;
-        PackageLocation Slang;
-        usize FrameCount = 4;
-        bool IsHotBenchmark = false;
-        bool IsDeterministicHash = true;
-    };
-    Wave3ParityEntry entry;
-    SECTION("visibility_secondary_rays")
-    {
-        entry = {
-            "visibility_secondary_rays",
-            {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_TEMPLATE_DIRECTORY, "rg2_visibility_secondary_rays_template.lurgrt"},
-            {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_SLANG_ORACLE_DIRECTORY,
-             "rg2_visibility_secondary_rays_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("hybrid_shadows")
-    {
-        entry = {"hybrid_shadows",
-                 {LUDUS_RG3_HYBRID_SHADOWS_TEMPLATE_DIRECTORY, "rg2_hybrid_shadows_template.lurgrt"},
-                 {LUDUS_RG3_HYBRID_SHADOWS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_shadows_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("hybrid_reflections")
-    {
-        entry = {"hybrid_reflections",
-                 {LUDUS_RG3_HYBRID_REFLECTIONS_TEMPLATE_DIRECTORY, "rg2_hybrid_reflections_template.lurgrt"},
-                 {LUDUS_RG3_HYBRID_REFLECTIONS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_reflections_slang_oracle.lurgrt"},
-                 4,
-                 true};
-    }
-    SECTION("hybrid_indirect_diffuse")
-    {
-        entry = {"hybrid_indirect_diffuse",
-                 {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_TEMPLATE_DIRECTORY, "rg2_hybrid_indirect_diffuse_template.lurgrt"},
-                 {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_SLANG_ORACLE_DIRECTORY,
-                  "rg2_hybrid_indirect_diffuse_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("tiled_vbuffer_nee")
-    {
-        entry = {"tiled_vbuffer_nee",
-                 {LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY, "rg2_tiled_vbuffer_nee_template.lurgrt"},
-                 {LUDUS_RG3_TILED_VBUFFER_NEE_SLANG_ORACLE_DIRECTORY, "rg2_tiled_vbuffer_nee_slang_oracle.lurgrt"},
-                 4,
-                 true};
-    }
-    SECTION("veach_guibas_mis")
-    {
-        entry = {"veach_guibas_mis",
-                 {LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"},
-                 {LUDUS_RG3_VEACH_GUIBAS_MIS_SLANG_ORACLE_DIRECTORY, "rg2_veach_guibas_mis_slang_oracle.lurgrt"},
-                 4,
-                 true};
-    }
-    SECTION("line_sampling")
-    {
-        entry = {"line_sampling",
-                 {LUDUS_RG3_LINE_SAMPLING_TEMPLATE_DIRECTORY, "rg2_line_sampling_template.lurgrt"},
-                 {LUDUS_RG3_LINE_SAMPLING_SLANG_ORACLE_DIRECTORY, "rg2_line_sampling_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("salesin_jarosz_lines")
-    {
-        entry = {
-            "salesin_jarosz_lines",
-            {LUDUS_RG3_SALESIN_JAROSZ_LINES_TEMPLATE_DIRECTORY, "rg2_salesin_jarosz_lines_template.lurgrt"},
-            {LUDUS_RG3_SALESIN_JAROSZ_LINES_SLANG_ORACLE_DIRECTORY, "rg2_salesin_jarosz_lines_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("polygonal_light_sampling")
-    {
-        entry = {
-            "polygonal_light_sampling",
-            {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_TEMPLATE_DIRECTORY, "rg2_polygonal_light_sampling_template.lurgrt"},
-            {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_SLANG_ORACLE_DIRECTORY,
-             "rg2_polygonal_light_sampling_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("slice_sampling_luminaire")
-    {
-        entry = {
-            "slice_sampling_luminaire",
-            {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_TEMPLATE_DIRECTORY, "rg2_slice_sampling_luminaire_template.lurgrt"},
-            {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_SLANG_ORACLE_DIRECTORY,
-             "rg2_slice_sampling_luminaire_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("one_more_vertex_nee")
-    {
-        entry = {"one_more_vertex_nee",
-                 {LUDUS_RG3_ONE_MORE_VERTEX_NEE_TEMPLATE_DIRECTORY, "rg2_one_more_vertex_nee_template.lurgrt"},
-                 {LUDUS_RG3_ONE_MORE_VERTEX_NEE_SLANG_ORACLE_DIRECTORY, "rg2_one_more_vertex_nee_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("ris_projected_solid_angle")
-    {
-        entry = {
-            "ris_projected_solid_angle",
-            {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_TEMPLATE_DIRECTORY, "rg2_ris_projected_solid_angle_template.lurgrt"},
-            {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_SLANG_ORACLE_DIRECTORY,
-             "rg2_ris_projected_solid_angle_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("rao_blackwell_mh")
-    {
-        entry = {"rao_blackwell_mh",
-                 {LUDUS_RG3_RAO_BLACKWELL_MH_TEMPLATE_DIRECTORY, "rg2_rao_blackwell_mh_template.lurgrt"},
-                 {LUDUS_RG3_RAO_BLACKWELL_MH_SLANG_ORACLE_DIRECTORY, "rg2_rao_blackwell_mh_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("rough_pair_slice")
-    {
-        entry = {"rough_pair_slice",
-                 {LUDUS_RG3_ROUGH_PAIR_SLICE_TEMPLATE_DIRECTORY, "rg2_rough_pair_slice_template.lurgrt"},
-                 {LUDUS_RG3_ROUGH_PAIR_SLICE_SLANG_ORACLE_DIRECTORY, "rg2_rough_pair_slice_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("wave_tracing")
-    {
-        entry = {"wave_tracing",
-                 {LUDUS_RG3_WAVE_TRACING_TEMPLATE_DIRECTORY, "rg2_wave_tracing_template.lurgrt"},
-                 {LUDUS_RG3_WAVE_TRACING_SLANG_ORACLE_DIRECTORY, "rg2_wave_tracing_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("steinberg_plt")
-    {
-        entry = {"steinberg_plt",
-                 {LUDUS_RG3_STEINBERG_PLT_TEMPLATE_DIRECTORY, "rg2_steinberg_plt_template.lurgrt"},
-                 {LUDUS_RG3_STEINBERG_PLT_SLANG_ORACLE_DIRECTORY, "rg2_steinberg_plt_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("steinberg_physical_optics")
-    {
-        entry = {
-            "steinberg_physical_optics",
-            {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_TEMPLATE_DIRECTORY, "rg2_steinberg_physical_optics_template.lurgrt"},
-            {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_SLANG_ORACLE_DIRECTORY,
-             "rg2_steinberg_physical_optics_slang_oracle.lurgrt"},
-            4,
-            false};
-    }
-    SECTION("conditional_restir")
-    {
-        entry = {"conditional_restir",
-                 {LUDUS_RG3_CONDITIONAL_RESTIR_TEMPLATE_DIRECTORY, "rg2_conditional_restir_template.lurgrt"},
-                 {LUDUS_RG3_CONDITIONAL_RESTIR_SLANG_ORACLE_DIRECTORY, "rg2_conditional_restir_slang_oracle.lurgrt"},
-                 4,
-                 false};
-    }
-    SECTION("restir_gi")
-    {
-        // restir_gi uses scene_interface.kernel_linking "PerProgram" so all three configurations and
-        // max-setting variants stay well under the 2 MiB SPIR-V artifact limit; per-configuration
-        // RayProgram indices ({0, 1, 2, 3}) differ from the merged Slang oracle's indices ({0, 2, 3, 4}),
-        // which decorrelates GetGraphPassIndex() random streams while preserving unbiased mean-RGB parity.
-        entry = {"restir_gi",
-                 {LUDUS_RG3_RESTIR_GI_TEMPLATE_DIRECTORY, "rg2_restir_gi_template.lurgrt"},
-                 {LUDUS_RG3_RESTIR_GI_SLANG_ORACLE_DIRECTORY, "rg2_restir_gi_slang_oracle.lurgrt"},
-                 4,
-                 true,
-                 false};
-    }
-    SECTION("guided_restir_fg_plus")
-    {
-        // Concurrent InterlockedCompareExchange photon linked-list prepending in photons.lusl varies
-        // bucket traversal order across dispatches (even on Slang-vs-Slang control), so verify
-        // zero failures and per-channel mean parity rather than bit-exact pixel hashes.
-        entry = {
-            "guided_restir_fg_plus",
-            {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_TEMPLATE_DIRECTORY, "rg2_guided_restir_fg_plus_template.lurgrt"},
-            {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_SLANG_ORACLE_DIRECTORY, "rg2_guided_restir_fg_plus_slang_oracle.lurgrt"},
-            4,
-            false,
-            false};
-    }
-    SECTION("restir_di")
-    {
-        entry = {"restir_di",
-                 {LUDUS_RG3_RESTIR_DIRECTORY, "rg2_restir_di.lurgrt"},
-                 {LUDUS_RG3_RESTIR_DI_SLANG_ORACLE_DIRECTORY, "rg2_restir_di_slang_oracle.lurgrt"},
-                 4,
-                 true};
-    }
+/// One LUSL template and the package cooked from its retained Slang original.
+struct LuslTemplateParity final
+{
+    const char* NameOrNull = nullptr;
+    PackageLocation Lusl;
+    PackageLocation Slang;
+    bool IsHotBenchmark = false;
+    bool IsDeterministicHash = true;
+};
+
+/// Draw the LUSL template and its Slang original from one room, and require the same exported image: byte for byte,
+/// or per-channel means for a template whose photon lists depend on dispatch order.
+void CheckLuslTemplateParity(const LuslTemplateParity& entry)
+{
+    constexpr usize FRAME_COUNT = 4;
     REQUIRE(entry.NameOrNull != nullptr);
     const core::UniquePtr<renderer::RenderGraphPackage> slangPackage = LoadPackage(entry.Slang);
     const core::UniquePtr<renderer::RenderGraphPackage> luslPackage =
@@ -5344,7 +5158,7 @@ TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
     static_cast<void>(PrepareRoomGraph(slangGraph, fixture, *slangPackage, room, items, TRAVERSAL_ITEM_COUNT));
     Array<uint8> luslPixels;
     Array<uint8> slangPixels;
-    for (usize frame = 0; frame < entry.FrameCount; ++frame)
+    for (usize frame = 0; frame < FRAME_COUNT; ++frame)
     {
         RenderExport(fixture.Graph, fixture, luslOutput, exportExtent, luslPixels);
         RenderExport(slangGraph, fixture, slangOutput, exportExtent, slangPixels);
@@ -5413,6 +5227,253 @@ TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
                                        RenderFrame(graph, fixture, {BENCHMARK_WIDTH, BENCHMARK_HEIGHT});
                                    });
     }
+}
+} // namespace
+
+// Each template is its own case, so each has its own CTest deadline and result. As sections of one case, the 21 pairs
+// of lavapipe pipeline compilations took 354 s, 525 s and then the whole 600 s limit under the Linux sanitizers
+// (batches 50939666369 and 50995707165, run 51065375373), and one template without ray queries reported all of them as
+// skipped.
+TEST_CASE("LUSL visibility_secondary_rays template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "visibility_secondary_rays",
+        .Lusl = {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_TEMPLATE_DIRECTORY,
+                 "rg2_visibility_secondary_rays_template.lurgrt"},
+        .Slang = {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_SLANG_ORACLE_DIRECTORY,
+                  "rg2_visibility_secondary_rays_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL hybrid_shadows template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "hybrid_shadows",
+        .Lusl = {LUDUS_RG3_HYBRID_SHADOWS_TEMPLATE_DIRECTORY, "rg2_hybrid_shadows_template.lurgrt"},
+        .Slang = {LUDUS_RG3_HYBRID_SHADOWS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_shadows_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL hybrid_reflections template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "hybrid_reflections",
+        .Lusl = {LUDUS_RG3_HYBRID_REFLECTIONS_TEMPLATE_DIRECTORY, "rg2_hybrid_reflections_template.lurgrt"},
+        .Slang = {LUDUS_RG3_HYBRID_REFLECTIONS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_reflections_slang_oracle.lurgrt"},
+        .IsHotBenchmark = true,
+    });
+}
+
+TEST_CASE("LUSL hybrid_indirect_diffuse template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "hybrid_indirect_diffuse",
+        .Lusl = {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_TEMPLATE_DIRECTORY, "rg2_hybrid_indirect_diffuse_template.lurgrt"},
+        .Slang = {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_SLANG_ORACLE_DIRECTORY,
+                  "rg2_hybrid_indirect_diffuse_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL tiled_vbuffer_nee template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "tiled_vbuffer_nee",
+        .Lusl = {LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY, "rg2_tiled_vbuffer_nee_template.lurgrt"},
+        .Slang = {LUDUS_RG3_TILED_VBUFFER_NEE_SLANG_ORACLE_DIRECTORY, "rg2_tiled_vbuffer_nee_slang_oracle.lurgrt"},
+        .IsHotBenchmark = true,
+    });
+}
+
+TEST_CASE("LUSL veach_guibas_mis template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "veach_guibas_mis",
+        .Lusl = {LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"},
+        .Slang = {LUDUS_RG3_VEACH_GUIBAS_MIS_SLANG_ORACLE_DIRECTORY, "rg2_veach_guibas_mis_slang_oracle.lurgrt"},
+        .IsHotBenchmark = true,
+    });
+}
+
+TEST_CASE("LUSL line_sampling template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "line_sampling",
+        .Lusl = {LUDUS_RG3_LINE_SAMPLING_TEMPLATE_DIRECTORY, "rg2_line_sampling_template.lurgrt"},
+        .Slang = {LUDUS_RG3_LINE_SAMPLING_SLANG_ORACLE_DIRECTORY, "rg2_line_sampling_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL salesin_jarosz_lines template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "salesin_jarosz_lines",
+        .Lusl = {LUDUS_RG3_SALESIN_JAROSZ_LINES_TEMPLATE_DIRECTORY, "rg2_salesin_jarosz_lines_template.lurgrt"},
+        .Slang = {LUDUS_RG3_SALESIN_JAROSZ_LINES_SLANG_ORACLE_DIRECTORY,
+                  "rg2_salesin_jarosz_lines_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL polygonal_light_sampling template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "polygonal_light_sampling",
+        .Lusl = {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_TEMPLATE_DIRECTORY, "rg2_polygonal_light_sampling_template.lurgrt"},
+        .Slang = {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_SLANG_ORACLE_DIRECTORY,
+                  "rg2_polygonal_light_sampling_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL slice_sampling_luminaire template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "slice_sampling_luminaire",
+        .Lusl = {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_TEMPLATE_DIRECTORY, "rg2_slice_sampling_luminaire_template.lurgrt"},
+        .Slang = {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_SLANG_ORACLE_DIRECTORY,
+                  "rg2_slice_sampling_luminaire_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL one_more_vertex_nee template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "one_more_vertex_nee",
+        .Lusl = {LUDUS_RG3_ONE_MORE_VERTEX_NEE_TEMPLATE_DIRECTORY, "rg2_one_more_vertex_nee_template.lurgrt"},
+        .Slang = {LUDUS_RG3_ONE_MORE_VERTEX_NEE_SLANG_ORACLE_DIRECTORY, "rg2_one_more_vertex_nee_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL ris_projected_solid_angle template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "ris_projected_solid_angle",
+        .Lusl = {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_TEMPLATE_DIRECTORY,
+                 "rg2_ris_projected_solid_angle_template.lurgrt"},
+        .Slang = {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_SLANG_ORACLE_DIRECTORY,
+                  "rg2_ris_projected_solid_angle_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL rao_blackwell_mh template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "rao_blackwell_mh",
+        .Lusl = {LUDUS_RG3_RAO_BLACKWELL_MH_TEMPLATE_DIRECTORY, "rg2_rao_blackwell_mh_template.lurgrt"},
+        .Slang = {LUDUS_RG3_RAO_BLACKWELL_MH_SLANG_ORACLE_DIRECTORY, "rg2_rao_blackwell_mh_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL rough_pair_slice template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "rough_pair_slice",
+        .Lusl = {LUDUS_RG3_ROUGH_PAIR_SLICE_TEMPLATE_DIRECTORY, "rg2_rough_pair_slice_template.lurgrt"},
+        .Slang = {LUDUS_RG3_ROUGH_PAIR_SLICE_SLANG_ORACLE_DIRECTORY, "rg2_rough_pair_slice_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL wave_tracing template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "wave_tracing",
+        .Lusl = {LUDUS_RG3_WAVE_TRACING_TEMPLATE_DIRECTORY, "rg2_wave_tracing_template.lurgrt"},
+        .Slang = {LUDUS_RG3_WAVE_TRACING_SLANG_ORACLE_DIRECTORY, "rg2_wave_tracing_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL steinberg_plt template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "steinberg_plt",
+        .Lusl = {LUDUS_RG3_STEINBERG_PLT_TEMPLATE_DIRECTORY, "rg2_steinberg_plt_template.lurgrt"},
+        .Slang = {LUDUS_RG3_STEINBERG_PLT_SLANG_ORACLE_DIRECTORY, "rg2_steinberg_plt_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL steinberg_physical_optics template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "steinberg_physical_optics",
+        .Lusl = {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_TEMPLATE_DIRECTORY,
+                 "rg2_steinberg_physical_optics_template.lurgrt"},
+        .Slang = {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_SLANG_ORACLE_DIRECTORY,
+                  "rg2_steinberg_physical_optics_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL conditional_restir template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "conditional_restir",
+        .Lusl = {LUDUS_RG3_CONDITIONAL_RESTIR_TEMPLATE_DIRECTORY, "rg2_conditional_restir_template.lurgrt"},
+        .Slang = {LUDUS_RG3_CONDITIONAL_RESTIR_SLANG_ORACLE_DIRECTORY, "rg2_conditional_restir_slang_oracle.lurgrt"},
+    });
+}
+
+TEST_CASE("LUSL restir_gi template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    // restir_gi uses scene_interface.kernel_linking "PerProgram" so all three configurations and
+    // max-setting variants stay well under the 2 MiB SPIR-V artifact limit; per-configuration
+    // RayProgram indices ({0, 1, 2, 3}) differ from the merged Slang oracle's indices ({0, 2, 3, 4}),
+    // which decorrelates GetGraphPassIndex() random streams while preserving unbiased mean-RGB parity.
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "restir_gi",
+        .Lusl = {LUDUS_RG3_RESTIR_GI_TEMPLATE_DIRECTORY, "rg2_restir_gi_template.lurgrt"},
+        .Slang = {LUDUS_RG3_RESTIR_GI_SLANG_ORACLE_DIRECTORY, "rg2_restir_gi_slang_oracle.lurgrt"},
+        .IsHotBenchmark = true,
+        .IsDeterministicHash = false,
+    });
+}
+
+TEST_CASE("LUSL guided_restir_fg_plus template matches its Slang original",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    // Concurrent InterlockedCompareExchange photon linked-list prepending in photons.lusl varies
+    // bucket traversal order across dispatches (even on Slang-vs-Slang control), so verify
+    // zero failures and per-channel mean parity rather than bit-exact pixel hashes.
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "guided_restir_fg_plus",
+        .Lusl = {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_TEMPLATE_DIRECTORY, "rg2_guided_restir_fg_plus_template.lurgrt"},
+        .Slang = {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_SLANG_ORACLE_DIRECTORY,
+                  "rg2_guided_restir_fg_plus_slang_oracle.lurgrt"},
+        .IsDeterministicHash = false,
+    });
+}
+
+TEST_CASE("LUSL restir_di template matches its Slang original", "[render-graph][gpu][template][lusl-parity]")
+{
+    CheckLuslTemplateParity(
+    {
+        .NameOrNull = "restir_di",
+        .Lusl = {LUDUS_RG3_RESTIR_DIRECTORY, "rg2_restir_di.lurgrt"},
+        .Slang = {LUDUS_RG3_RESTIR_DI_SLANG_ORACLE_DIRECTORY, "rg2_restir_di_slang_oracle.lurgrt"},
+        .IsHotBenchmark = true,
+    });
 }
 
 namespace

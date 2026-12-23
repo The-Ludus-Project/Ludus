@@ -79,7 +79,7 @@
       ]
     },
     {
-      "pattern": "^ludus_(graphics_terrain_gpu_tests|world_live_graph)$",
+      "pattern": "^ludus_(graphics_terrain_gpu_tests|result_readback_render_tests|world_live_graph)$",
       "capabilities": [
         "portable-raster"
       ]
@@ -118,6 +118,12 @@
       "pattern": "^ludus_sdk_dedicated_ray_acceptance$",
       "capabilities": [
         "ray-pipelines"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_script_work_tests$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {

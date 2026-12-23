@@ -39,6 +39,9 @@ struct ViewportRasterSource final
     foundation::uint32 OutputResource = content::render_graph_format::ABSENT;
     /// Draw FallbackPath (the engine default raster graph) instead of the package, whatever the package contains.
     bool ShouldForceRaster = false;
+    /// Keep the graph's Antialias filter, to compare the displayed image between hosts. By default the capture is
+    /// unfiltered, so comparisons with reference samples measure shading only.
+    bool ShouldKeepAntialiasing = false;
 };
 
 /// Copy the live producer's package, fallback, output and renderer choice.
@@ -98,7 +101,8 @@ public:
     {
         return mError;
     }
-    /// Display image of the captured output, as the viewport shows it.
+    /// Display image of the captured output, as the viewport shows it before its Antialias filter (see
+    /// ViewportRasterSource::ShouldKeepAntialiasing).
     [[nodiscard]] LUDUS_INLINE const QImage& GetImage() const noexcept
     {
         return mImage;
@@ -135,5 +139,6 @@ private:
     foundation::uint32 mFrameCount = 0;
     ViewportRasterPhase mPhase = ViewportRasterPhase::Idle;
     bool mWasStillAccumulating = false;
+    bool mShouldKeepAntialiasing = false;
 };
 } // namespace ludus::editor

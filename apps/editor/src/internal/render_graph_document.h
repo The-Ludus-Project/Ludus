@@ -27,6 +27,8 @@
 
 namespace ludus::editor
 {
+struct ShaderEntryEdit;
+
 /// Non-authoring cursor hint for the source transaction restored by Undo/Redo.
 struct RenderGraphTextState final
 {
@@ -105,6 +107,20 @@ struct RenderGraphLibraryRemoval final
     QString RetainedBy;
 };
 
+/// What a cross-package PasteNodes added to the destination package. Identities and paths name
+/// the destination: renamed copies appear under their new names. Shared (identical) items are omitted.
+struct RenderGraphShaderImport final
+{
+    /// Program IDs added to the destination manifest.
+    QStringList Programs;
+    /// Package-relative shader sources added to the destination.
+    QStringList Sources;
+    /// Schema and Graph setting IDs added to the destination manifest.
+    QStringList Declarations;
+    /// "old → new" for each program, source, schema or setting imported under a numbered name.
+    QStringList Renamed;
+};
+
 enum class RenderGraphDocumentStatus : foundation::uint8
 {
     Ok,
@@ -120,6 +136,10 @@ enum class RenderGraphDocumentStatus : foundation::uint8
 /// Recovery source paths use the authored package namespace: portable relative names,
 /// no hidden/output directories, traversal or drive prefixes. Does not access disk.
 [[nodiscard]] bool IsRecoverySourcePath(const QString& path);
+
+/// The build manifest beside a root graph: `main.lushader.json` for `main.lurender.json`. Empty when
+/// rootGraph does not name a graph file, as for a document without a loaded package. Does not access disk.
+[[nodiscard]] QString GetRenderGraphManifestFile(const QString& rootGraph);
 
 /// Serialize a JSON object exactly like ludus_tools.render_graph.canonical_asset:
 /// sorted keys, two-space indentation, ASCII escapes and a trailing newline. Saving
@@ -161,6 +181,9 @@ public:
                                    : package_policy::MAX_BUILD_SOURCE_FILE_BYTES);
     static constexpr qsizetype MAX_TOTAL_BYTES = static_cast<qsizetype>(package_policy::MAX_GRAPH_BYTES) +
                                                  static_cast<qsizetype>(package_policy::MAX_BUILD_SOURCE_BYTES);
+    /// Node clipboard payload limit: the copied group plus the shader sources a cross-package
+    /// paste imports, which can be at most one package's worth of graph and build sources.
+    static constexpr qsizetype MAX_NODE_TRANSFER_BYTES = MAX_TOTAL_BYTES;
     static constexpr foundation::usize HISTORY_CAPACITY = 64;
     /// Authoring limits mirrored from the shared render_graph.py format validator.
     static constexpr foundation::int32 MAX_CONFIGURATIONS = 8;
@@ -199,6 +222,10 @@ public:
     {
         return mRootGraph;
     }
+    /// Change a single pipeline slot and its entry registration as one undoable draft edit.
+    /// Unassign keeps the source and program. Delete checks references before removing a definition.
+    [[nodiscard]] RenderGraphDocumentStatus
+    EditShaderEntry(const RenderGraphNodeSelection& selection, const ShaderEntryEdit& edit, QString& outError);
     /// Package-relative files in the requested source version.
     [[nodiscard]] QStringList GetFiles(RenderGraphSource source = RenderGraphSource::Draft) const;
     [[nodiscard]] QByteArray GetDraft(const QString& file) const;
@@ -223,6 +250,14 @@ public:
                                                                      QString& outError,
                                                                      const QByteArray& initialSource = {},
                                                                      const QString& includeTarget = {});
+    /// Rename or move package shader file `source` to package-relative `destination` as one undoable edit: the
+    /// file, every manifest program `source` and Buffer `shader_struct.source` naming it, and every literal include
+    /// that reaches it or that it makes (see MoveRenderGraphShaderSource). Save writes the new file and removes the
+    /// old one; missing folders are created. The suffix must not change, and includes may not climb with `..`.
+    /// An equal destination succeeds without history. On failure the draft and history are unchanged and outError
+    /// names the file to change and the repair. Undo/Redo carry the source and destination as text hints.
+    [[nodiscard]] RenderGraphDocumentStatus
+    MoveShaderSource(const QString& source, const QString& destination, QString& outError);
     /// Add named Buffer access for one scene function and lift any explicit legacy opt-out for its
     /// programs. Applies the source and manifest edits as one undo step; Save publishes them.
     [[nodiscard]] RenderGraphDocumentStatus
@@ -230,17 +265,24 @@ public:
     /// Parse a draft graph document; returns false for missing or non-object JSON.
     [[nodiscard]] bool GetGraph(const QString& file, QJsonObject& outGraph) const;
 
+    /// Toggle only the node's enabled flag in one undo step. Keep even incomplete wires,
+    /// shader records and subgraph overrides intact. A missing node leaves history unchanged.
+    [[nodiscard]] RenderGraphDocumentStatus
+    ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node);
+
     /// Replace a node atomically, preserving connected port identities and types.
     /// Subgraph replacements automatically disconnect missing/incompatible ports and clear
     /// affected configuration-output sources while retaining their declarations, in the same undo step.
-    /// For pipeline nodes, newShaderLanguage selects the source language for newly created programs.
+    /// For pipeline nodes, newShaderLanguage selects the source language for newly created programs and
+    /// newShaderFolder the package folder they go to (empty for the package root).
     /// On failure the draft/history is preserved; optional error names the affected endpoint and repair.
     [[nodiscard]] RenderGraphDocumentStatus
     ReplaceNode(const QString& file,
                 const QString& configuration,
                 const QJsonObject& node,
                 QString* outErrorOrNull = nullptr,
-                RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl);
+                RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl,
+                const QString& newShaderFolder = {});
     /// Replace a configuration's public finite choices in one undo step. Targets forward to
     /// node.OptionId; incompatible bindings or existing caller overrides reject the edit.
     /// Failure preserves the complete draft and history. Save remains explicit. GUI thread only.
@@ -261,8 +303,9 @@ public:
                                                        QString& outError);
     /// Apply a pipeline and create missing shader programs and source templates as one
     /// undoable draft edit, including the selected technique and recipe. Program placeholders receive generated names.
-    /// New programs use newShaderLanguage and grow budgets.programs within supported build limits.
-    /// A larger authored budget is retained. Existing sources keep their language.
+    /// New programs use newShaderLanguage, go to package folder newShaderFolder (empty for the package root; Save
+    /// creates it) and grow budgets.programs within supported build limits.
+    /// A larger authored budget is retained. Existing sources keep their language and folder.
     /// Existing programs must match stage and source. Failure preserves all draft files; Save publishes new files
     /// without replacement.
     [[nodiscard]] RenderGraphDocumentStatus
@@ -270,7 +313,8 @@ public:
                   const QString& configuration,
                   const QJsonObject& node,
                   QString* outErrorOrNull = nullptr,
-                  RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl);
+                  RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl,
+                  const QString& newShaderFolder = {});
     /// Unpack full Scene wires touching a node into typed members as one undoable edit.
     /// Preserves the selected scene/data. Failure preserves all draft files. No disk writes.
     [[nodiscard]] RenderGraphDocumentStatus
@@ -416,15 +460,23 @@ public:
                                                       QJsonObject& outPayload,
                                                       QString& outError) const;
     /// Paste nodes with unique IDs and remapped internal edges at a canvas position.
-    /// References reuse destination assets; cross-package dependencies must match.
-    /// One undo step, no disk writes. Failure preserves the draft and outNodes.
+    /// Within the copying package, nodes keep naming its shader programs. In another package, the
+    /// programs pipeline nodes use arrive with their sources, include closure, schemas and Graph
+    /// settings (ImportRenderGraphShaderTransfer): identical ones are shared and different ones are
+    /// imported under numbered names, never replacing authored content; outImportOrNull reports
+    /// what was added. A needed budgets.programs increase or unused-settings removal reports
+    /// Capacity through inoutBudgetOrNull until approved. Subgraph assets and Raster techniques
+    /// are not imported and must match. One undo step, no disk writes. Failure preserves the
+    /// draft, outNodes and outImportOrNull; outError names the repair.
     [[nodiscard]] RenderGraphDocumentStatus PasteNodes(const QString& file,
                                                        const QString& configuration,
                                                        const QJsonObject& payload,
                                                        foundation::int32 x,
                                                        foundation::int32 y,
                                                        QStringList& outNodes,
-                                                       QString& outError);
+                                                       QString& outError,
+                                                       RenderGraphShaderImport* outImportOrNull = nullptr,
+                                                       RenderGraphTemplateBudgetIncrease* inoutBudgetOrNull = nullptr);
     /// Remove a group and its incident edges/output sources as one undo step.
     /// All IDs must exist; failure preserves the complete draft.
     [[nodiscard]] RenderGraphDocumentStatus

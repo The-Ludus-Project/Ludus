@@ -299,6 +299,52 @@ the opening line before collapsing it.
 the server provides them. Syntax tokens stay the base layer, so the colors don't
 flicker while a server is starting or has stopped.
 
+#### LUSL parameter highlighting
+
+Proposed with [directional argument bindings](shading-language.md#directional-argument-bindings)
+in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000).
+Show the direction of a parameter at its declaration and throughout the
+function body, even when the signature has scrolled out of view.
+
+```c
+void AccumulatePower(in float32 contribution, inout float32 total, out float32 previous)
+{
+    previous = total;
+    total += contribution;
+}
+```
+
+The LUSL language service resolves each identifier to its declaration.
+Both uses of `total` carry the `inout` role, including the read on the first
+line. `previous` carries the `out` role and `contribution` the input role.
+The role describes the parameter's direction throughout the call. A local,
+field or argument label with the same spelling must not inherit that role.
+In `queries <=> queries`, the left name belongs to the callee. Resolve the
+right name in the caller's scope.
+
+Map the three roles to distinct [theme](#theme) styles in the native and web
+Editor. Show the direction keyword on hover so readers can check it without
+relying on color. Apply tokens only to the matching document revision and
+shader context. Fall back to syntax highlighting when semantic information
+is stale or unavailable. Neither the theme nor the language service changes
+the saved text.
+
+#### LUSL output initializers
+
+Under the [output parameter initializer proposal](shading-language.md#output-parameter-initializers),
+show the initializer in signature help and hover. For `out Ray outRay = 0`,
+explain “Required destination. The function initializes the ray to zero on
+entry.” For `in float32 scale = 1`, explain “Optional input. Omit it to use 1.”
+Use the resolved parameter direction to decide which bindings completion
+must include. An initialized output still needs a binding, even when both
+parameters show `=`.
+
+In [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016), check
+both native and web Editors. Remove the destination, show which argument
+to supply, then restore it and verify the diagnostic clears. Edit the
+initializer in an included header and verify that signature help refreshes
+without changing the call.
+
 ### Language services
 
 **Generic client.** Turn `SlangLanguageService` into a `LanguageClient` that
@@ -333,7 +379,9 @@ generation). It adds:
   server, snippets, words in open buffers, and Ludus project symbols (see
   [engine context](#engine-context)). They are ranked with the command
   palette's fuzzy matcher, show resolved documentation lazily, and insert
-  snippets with tab stops.
+  snippets with tab stops. The proposed LUSL
+  [same-name completion](shading-language.md#directional-argument-bindings)
+  inserts the full named argument, including its direction operator.
 - **Signature help**, kept as implemented, plus active-parameter highlighting.
 - **Live diagnostics**: shown with a different source label from build results.
   The Error List groups them as "Analysis" and "Build"; the build report stays
@@ -344,7 +392,8 @@ generation). It adds:
 - **Rename**: inline rename box, preview of every affected file, then one
   workspace edit.
 - **Code actions**: a light bulb in the gutter on the caret line when actions
-  exist; Ctrl+. opens them.
+  exist; Ctrl+. opens them. Edits whose LSP `ChangeAnnotation` sets
+  `needsConfirmation` open the change preview first, with Cancel as the default.
 - **Workspace symbols**, references with a results tool window, Go to
   Definition / Declaration / Type Definition / Implementation.
 
@@ -813,10 +862,11 @@ These features are what VS Code cannot offer:
   [M7 batch 8](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06)
   and
   [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
-  decision-log entries. Luau has none yet: behavior contracts type only
-  `uint32`, `bool` and the opaque `EntityRef` handle, so the contract types
-  come first ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012), then
-  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)); see the
+  decision-log entries. Luau has none yet. Behavior contracts declare
+  [asset and World entity references](behavior-s4.md#named-references)
+  ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)), which the
+  cook and World load check. Completion and live checks in the editor follow in
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013); see the
   [Luau references decision-log entry](code-editor-decision-log.md#m7-luau-references-wait-for-contract-types-ce12-2026-12-07).
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them. Package

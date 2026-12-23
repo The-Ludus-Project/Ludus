@@ -47,7 +47,7 @@ public:
     void Refresh();
     [[nodiscard]] QList<ErrorListEntry> GetCookEntries() const;
     [[nodiscard]] bool ActivateCookDiagnostic(foundation::int32 index);
-    [[nodiscard]] bool OpenAsset(const QString& asset);
+    [[nodiscard]] bool OpenAsset(const QString& asset, int line = 0);
     /// Absolute source path of the loaded draft; empty when no program is selected.
     [[nodiscard]] QString GetPath() const;
     [[nodiscard]] bool ConfirmDiscard();

@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -20,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPen>
 #include <QPushButton>
@@ -333,7 +335,7 @@ TEST_CASE("Canvas keyboard copy paste and group deletion share document history"
     CHECK(canvas.GetNodeCount() == 3);
 }
 
-TEST_CASE("Pasting into another package preserves shared shader identity or rejects a mismatch",
+TEST_CASE("Pasting into another package shares identical shaders and imports a changed one",
           "[editor][render-graph][clipboard]")
 {
     QTemporaryDir sourceProject;
@@ -377,14 +379,279 @@ TEST_CASE("Pasting into another package preserves shared shader identity or reje
           pipeline);
     REQUIRE(destination.Undo() == true);
     CHECK(destination.GetDraft(ROOT) == before);
-    REQUIRE(destination.SetText(QStringLiteral("shader.slang"), QByteArray("void Different() {}\n")) ==
-            RenderGraphDocumentStatus::Ok);
+    const QByteArray different("void Different() {}\n");
+    REQUIRE(destination.SetText(QStringLiteral("shader.slang"), different) == RenderGraphDocumentStatus::Ok);
+    const QByteArray manifest = destination.GetDraft(QStringLiteral("main.lushader.json"));
+    // budgets.programs is absent (0), so importing a second program needs an approved increase.
+    RenderGraphTemplateBudgetIncrease budget;
+    RenderGraphShaderImport imported;
     const uint64 revision = destination.GetRevision();
-    CHECK(destination.PasteNodes(ROOT, DEFAULT, payload, 0, 0, created, error) ==
-          RenderGraphDocumentStatus::InvalidEdit);
-    CHECK(error.contains(QStringLiteral("shader.slang")) == true);
-    CHECK(destination.GetDraft(ROOT) == before);
+    REQUIRE(destination.PasteNodes(ROOT, DEFAULT, payload, 0, 0, created, error, &imported, &budget) ==
+            RenderGraphDocumentStatus::Capacity);
+    CHECK(budget.RequiredPrograms == 2);
+    CHECK(error.contains(QStringLiteral("budgets.programs")) == true);
     CHECK(destination.GetRevision() == revision);
+    budget.ApprovedPrograms = budget.RequiredPrograms;
+    REQUIRE(destination.PasteNodes(ROOT, DEFAULT, payload, 0, 0, created, error, &imported, &budget) ==
+            RenderGraphDocumentStatus::Ok);
+    CHECK(destination.GetDraft(QStringLiteral("shader.slang")) == different);
+    CHECK(destination.GetDraft(QStringLiteral("shader_2.slang")) == source.GetDraft(QStringLiteral("shader.slang")));
+    CHECK(imported.Programs == QStringList{QStringLiteral("Compute2")});
+    CHECK(imported.Sources == QStringList{QStringLiteral("shader_2.slang")});
+    const QJsonObject pasted =
+        ReadConfiguration(destination, ROOT, DEFAULT).value(QStringLiteral("nodes")).toArray().last().toObject();
+    CHECK(pasted.value(QStringLiteral("shaders")).toArray().at(0).toObject().value(QStringLiteral("program")) ==
+          QStringLiteral("Compute2"));
+    REQUIRE(destination.Undo() == true);
+    CHECK(destination.GetDraft(ROOT) == before);
+    CHECK(destination.GetDraft(QStringLiteral("main.lushader.json")) == manifest);
+    CHECK(destination.GetFiles().contains(QStringLiteral("shader_2.slang")) == false);
+}
+
+namespace
+{
+void WritePackageFile(const QString& package, const QString& file, const QByteArray& bytes)
+{
+    const QString path = QDir(package).filePath(file);
+    REQUIRE(QDir().mkpath(QFileInfo(path).path()) == true);
+    QFile output(path);
+    REQUIRE(output.open(QIODevice::WriteOnly) == true);
+    REQUIRE(output.write(bytes) == bytes.size());
+}
+
+QJsonObject MakeComputeNode(const QString& program)
+{
+    return QJsonObject{{QStringLiteral("id"), QStringLiteral("compute")},
+                       {QStringLiteral("kind"), QStringLiteral("ComputePipeline")},
+                       {QStringLiteral("shaders"),
+                        QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("main")},
+                                               {QStringLiteral("stage"), QStringLiteral("compute")},
+                                               {QStringLiteral("program"), program}}}}};
+}
+
+// Copy a compute node naming program Compute (shaders/compute.slang, which includes
+// shaders/common.slang and names schema Hits and setting COUNT) and a Buffer whose struct comes
+// from layout.slang.
+QJsonObject CopyComputeGroup(const QTemporaryDir& project)
+{
+    const QString package = MakeSelectionPackage(project);
+    WritePackageFile(package,
+                     QStringLiteral("main.lushader.json"),
+                     R"({"profiles":["metal"],"budgets":{"programs":4},
+                         "schemas":[{"id":"Hits","fields":[{"id":"Distance","type":"Float"}]}],
+                         "settings":[{"id":"COUNT","label":"Count","type":"UInt32","minimum":1,"maximum":8,"value":2},
+                                     {"id":"UNUSED","label":"Unused","type":"UInt32","minimum":1,"maximum":8,"value":1}],
+                         "programs":[{"id":"Compute","stage":"compute","source":"shaders/compute.slang",
+                                      "function":"ShaderMain","input":"Hits","output":"Radiance","bindings":[]}]})");
+    WritePackageFile(package,
+                     QStringLiteral("shaders/compute.slang"),
+                     "#include \"common.slang\"\nHits ShaderMain() { return MakeHits(COUNT); }\n");
+    WritePackageFile(package,
+                     QStringLiteral("shaders/common.slang"),
+                     "Hits MakeHits(uint count) { Hits hits; return hits; }\n");
+    WritePackageFile(package, QStringLiteral("layout.slang"), "struct EdgeRecord { float4 Begin; };\n");
+    RenderGraphDocument source;
+    REQUIRE(source.Load(package, ROOT) == RenderGraphDocumentStatus::Ok);
+    const QJsonObject buffer{{QStringLiteral("id"), QStringLiteral("edges")},
+                             {QStringLiteral("kind"), QStringLiteral("Buffer")},
+                             {QStringLiteral("shader_struct"),
+                              QJsonObject{{QStringLiteral("source"), QStringLiteral("layout.slang")},
+                                          {QStringLiteral("type"), QStringLiteral("EdgeRecord")},
+                                          {QStringLiteral("count"), 1}}}};
+    REQUIRE(source.AddNode(ROOT, DEFAULT, MakeComputeNode(QStringLiteral("Compute"))) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(source.AddNode(ROOT, DEFAULT, buffer) == RenderGraphDocumentStatus::Ok);
+    QJsonObject payload;
+    QString error;
+    REQUIRE(source.CopyNodes(ROOT,
+                             DEFAULT,
+                             {QStringLiteral("compute"), QStringLiteral("edges")},
+                             {{QStringLiteral("compute"), 0, 0}, {QStringLiteral("edges"), 0, 200}},
+                             payload,
+                             error) == RenderGraphDocumentStatus::Ok);
+    return payload;
+}
+
+QJsonObject ReadManifest(const RenderGraphDocument& document)
+{
+    return QJsonDocument::fromJson(document.GetDraft(QStringLiteral("main.lushader.json"))).object();
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the record list's field, then the record ID
+QJsonObject FindManifestRecord(const QJsonObject& manifest, const QString& field, const QString& identity)
+{
+    for (const QJsonValueConstRef value : manifest.value(field).toArray())
+    {
+        if (value.toObject().value(QStringLiteral("id")).toString() == identity)
+        {
+            return value.toObject();
+        }
+    }
+    return {};
+}
+} // namespace
+
+TEST_CASE("Cross-package paste imports programs under free names without changing authored shaders",
+          "[editor][render-graph][clipboard]")
+{
+    QTemporaryDir sourceProject;
+    QTemporaryDir destinationProject;
+    const QJsonObject payload = CopyComputeGroup(sourceProject);
+    REQUIRE(payload.value(QStringLiteral("shaders")).toObject().value(QStringLiteral("settings")).toArray().size() ==
+            1);
+    const QString package = MakeSelectionPackage(destinationProject);
+    const QByteArray manifest = EncodeCanonicalJson(QJsonDocument::fromJson(R"({"profiles":["metal"],
+        "budgets":{"programs":4},
+        "schemas":[{"id":"Hits","fields":[{"id":"Count","type":"UInt32"}]}],
+        "settings":[{"id":"COUNT","label":"Count","type":"UInt32","minimum":1,"maximum":8,"value":5}],
+        "programs":[{"id":"Compute","stage":"compute","source":"shaders/compute.slang",
+                     "function":"ShaderMain","input":"Hits","output":"Radiance","bindings":[]}]})")
+                                                        .object());
+    const QByteArray compute("Hits ShaderMain() { Hits hits; return hits; }\n");
+    const QByteArray common("// Destination helpers.\n");
+    WritePackageFile(package, QStringLiteral("main.lushader.json"), manifest);
+    WritePackageFile(package, QStringLiteral("shaders/compute.slang"), compute);
+    WritePackageFile(package, QStringLiteral("shaders/common.slang"), common);
+    RenderGraphDocument destination;
+    REQUIRE(destination.Load(package, ROOT) == RenderGraphDocumentStatus::Ok);
+    const QByteArray before = destination.GetDraft(ROOT);
+    const QStringList files = destination.GetFiles();
+    QStringList created;
+    QString error;
+    RenderGraphShaderImport imported;
+    REQUIRE(destination.PasteNodes(ROOT, DEFAULT, payload, 0, 0, created, error, &imported) ==
+            RenderGraphDocumentStatus::Ok);
+    // Authored content is untouched; every collision moved the import to a numbered name.
+    CHECK(destination.GetDraft(QStringLiteral("shaders/compute.slang")) == compute);
+    CHECK(destination.GetDraft(QStringLiteral("shaders/common.slang")) == common);
+    CHECK(destination.GetDraft(QStringLiteral("shaders/compute_2.slang")) ==
+          QByteArray("#include \"common_2.slang\"\nHits2 ShaderMain() { return MakeHits(COUNT); }\n"));
+    CHECK(destination.GetDraft(QStringLiteral("shaders/common_2.slang")) ==
+          QByteArray("Hits2 MakeHits(uint count) { Hits2 hits; return hits; }\n"));
+    CHECK(destination.GetDraft(QStringLiteral("layout.slang")) == QByteArray("struct EdgeRecord { float4 Begin; };\n"));
+    const QJsonObject merged = ReadManifest(destination);
+    const QJsonObject original = QJsonDocument::fromJson(manifest).object();
+    CHECK(FindManifestRecord(merged, QStringLiteral("programs"), QStringLiteral("Compute")) ==
+          FindManifestRecord(original, QStringLiteral("programs"), QStringLiteral("Compute")));
+    CHECK(FindManifestRecord(merged, QStringLiteral("schemas"), QStringLiteral("Hits")) ==
+          FindManifestRecord(original, QStringLiteral("schemas"), QStringLiteral("Hits")));
+    const QJsonObject program = FindManifestRecord(merged, QStringLiteral("programs"), QStringLiteral("Compute2"));
+    CHECK(program.value(QStringLiteral("source")) == QStringLiteral("shaders/compute_2.slang"));
+    CHECK(program.value(QStringLiteral("input")) == QStringLiteral("Hits2"));
+    CHECK(FindManifestRecord(merged, QStringLiteral("schemas"), QStringLiteral("Hits2"))
+              .value(QStringLiteral("fields"))
+              .toArray()
+              .at(0)
+              .toObject()
+              .value(QStringLiteral("id")) == QStringLiteral("Distance"));
+    // The identical setting is shared with its authored value; the unreferenced one is not copied.
+    CHECK(merged.value(QStringLiteral("settings")).toArray().size() == 1);
+    CHECK(FindManifestRecord(merged, QStringLiteral("settings"), QStringLiteral("COUNT"))
+              .value(QStringLiteral("value")) == 5);
+    CHECK(imported.Programs == QStringList{QStringLiteral("Compute2")});
+    CHECK(imported.Declarations == QStringList{QStringLiteral("Hits2")});
+    CHECK(imported.Sources.contains(QStringLiteral("layout.slang")) == true);
+    CHECK(imported.Renamed.contains(QStringLiteral("Compute → Compute2")) == true);
+    const QJsonArray nodes = ReadConfiguration(destination, ROOT, DEFAULT).value(QStringLiteral("nodes")).toArray();
+    for (const QJsonValueConstRef value : nodes)
+    {
+        const QJsonObject node = value.toObject();
+        if (node.value(QStringLiteral("id")) == QStringLiteral("compute"))
+        {
+            CHECK(node == MakeComputeNode(QStringLiteral("Compute2")));
+        }
+        if (node.value(QStringLiteral("id")) == QStringLiteral("edges"))
+        {
+            CHECK(node.value(QStringLiteral("shader_struct")).toObject().value(QStringLiteral("source")) ==
+                  QStringLiteral("layout.slang"));
+        }
+    }
+    // Pasting the same group again shares the copies the first paste imported.
+    const QJsonObject first = ReadManifest(destination);
+    REQUIRE(destination.PasteNodes(ROOT, DEFAULT, payload, 0, 400, created, error, &imported) ==
+            RenderGraphDocumentStatus::Ok);
+    CHECK(ReadManifest(destination) == first);
+    CHECK(imported.Programs.isEmpty() == true);
+    CHECK(imported.Sources.isEmpty() == true);
+    REQUIRE(destination.Undo() == true);
+    REQUIRE(destination.Undo() == true);
+    CHECK(destination.GetDraft(ROOT) == before);
+    CHECK(destination.GetDraft(QStringLiteral("main.lushader.json")) == manifest);
+    CHECK(destination.GetFiles() == files);
+}
+
+TEST_CASE("Canvas paste into another package confirms the program budget with Properties hidden",
+          "[editor][render-graph][clipboard][selection]")
+{
+    QTemporaryDir sourceProject;
+    QTemporaryDir destinationProject;
+    const QJsonObject payload = CopyComputeGroup(sourceProject);
+    const QString package = MakeSelectionPackage(destinationProject);
+    const QByteArray manifest = EncodeCanonicalJson(QJsonDocument::fromJson(R"({"profiles":["metal"],
+        "budgets":{"programs":1},
+        "programs":[{"id":"Other","stage":"compute","source":"other.slang",
+                     "function":"ShaderMain","input":"Launch","output":"Radiance","bindings":[]}]})")
+                                                        .object());
+    WritePackageFile(package, QStringLiteral("main.lushader.json"), manifest);
+    WritePackageFile(package, QStringLiteral("other.slang"), "float3 ShaderMain() { return 0; }\n");
+    RendererWorkspace workspace({});
+    workspace.SetProject(destinationProject.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT)) == true);
+    workspace.SetLivePreview(false);
+    workspace.resize(1200, 800);
+    workspace.show();
+    QCoreApplication::processEvents();
+    REQUIRE(workspace.SelectNode(ROOT, DEFAULT, {}) == true);
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    properties->hide();
+    QMimeData* clipboardData = new QMimeData;
+    clipboardData->setData(QStringLiteral("application/x-ludus-render-graph-nodes"),
+                           QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    QApplication::clipboard()->setMimeData(clipboardData);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    const int32 nodeCount = canvas.GetNodeCount();
+    const auto answer = [&workspace](bool shouldApprove) {
+        QTimer::singleShot(0, &workspace, [shouldApprove]() {
+            QMessageBox* confirmationOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            REQUIRE(confirmationOrNull != nullptr);
+            CHECK(confirmationOrNull->objectName() == QStringLiteral("renderGraphPasteBudgetConfirmation"));
+            CHECK(confirmationOrNull->text().contains(QStringLiteral("from 1 to 2")) == true);
+            CHECK(confirmationOrNull->defaultButton() == confirmationOrNull->button(QMessageBox::Cancel));
+            for (QAbstractButton* button : confirmationOrNull->buttons())
+            {
+                if ((confirmationOrNull->buttonRole(button) == QMessageBox::AcceptRole) == shouldApprove)
+                {
+                    button->click();
+                    return;
+                }
+            }
+            FAIL("Confirmation button is missing");
+        });
+    };
+    SECTION("Cancel keeps the draft")
+    {
+        answer(false);
+        QTest::keySequence(&canvas, QKeySequence(QKeySequence::Paste));
+        CHECK(canvas.GetNodeCount() == nodeCount);
+        CHECK(workspace.GetDocument().GetRevision() == 0);
+        CHECK(workspace.GetStatusText().contains(QStringLiteral("budgets.programs")) == true);
+    }
+    SECTION("Approval imports in one undo step")
+    {
+        answer(true);
+        QTest::keySequence(&canvas, QKeySequence(QKeySequence::Paste));
+        CHECK(canvas.GetNodeCount() == nodeCount + 2);
+        CHECK(workspace.GetDocument().GetRevision() == 1);
+        const QJsonObject merged = ReadManifest(workspace.GetDocument());
+        CHECK(merged.value(QStringLiteral("budgets")).toObject().value(QStringLiteral("programs")) == 2);
+        CHECK(FindManifestRecord(merged, QStringLiteral("programs"), QStringLiteral("Compute")).isEmpty() == false);
+        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("shaders/compute.slang")).isEmpty() == false);
+        CHECK(workspace.GetStatusText().contains(QStringLiteral("imported their shaders")) == true);
+        workspace.Undo();
+        CHECK(canvas.GetNodeCount() == nodeCount);
+        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main.lushader.json")) == manifest);
+        CHECK(workspace.GetDocument().GetFiles().contains(QStringLiteral("shaders/compute.slang")) == false);
+    }
 }
 
 TEST_CASE("Configuration and paste capacities fail without partial changes", "[editor][render-graph][clipboard]")
