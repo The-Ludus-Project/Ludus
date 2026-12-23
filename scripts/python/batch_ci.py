@@ -32,6 +32,11 @@ STOP_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 # its own, so they neither stop the batch nor block a runner retry.
 AGGREGATE_JOBS = frozenset({"native / Ubuntu Clang"})
 STOP_GRACE_SECONDS = 30 * 60
+# A first failure this long after the suites started leaves only the longest jobs
+# running. Cancelling those saves little and discards results that took hours, so a
+# batch whose first failure is this late runs to its end and reports every job. Of 55
+# batches that failed after 2026-12-09, 16 had their first failure this late.
+LATE_FAILURE_SECONDS = 75 * 60
 WATCH_INTERVAL_SECONDS = 60
 # Below the watcher's 360-minute job limit, so it reports instead of timing out.
 WATCH_LIMIT_SECONDS = 330 * 60
@@ -359,13 +364,21 @@ def stopping_suite_jobs(jobs: list[dict]) -> list[dict]:
     return [job for job in failed_suite_jobs(jobs) if job.get("name") not in AGGREGATE_JOBS]
 
 
+def suites_started_at(jobs: list[dict]) -> datetime | None:
+    """When the first suite job started, or None if no suite job reports a start time."""
+    started = [when for job in jobs if is_suite_job(job.get("name"))
+               and (when := parse_time(job.get("started_at"))) is not None]
+    return min(started, default=None)
+
+
 def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_GRACE_SECONDS) -> str:
     """Return "done", "stop" or "wait" for one listing of the batch's jobs.
 
     "done": every suite has completed, so there is nothing left to stop.
     "stop": a suite job failed at least grace_seconds ago; the jobs still running
     have had their chance to report and the run should be cancelled.
-    "wait": no suite job has failed yet, or the grace period is still running.
+    "wait": no suite job has failed yet, the grace period is still running, or the
+    first failure came LATE_FAILURE_SECONDS or more after the suites started.
     """
     if any(job.get("name") == COMPLETION_JOB for job in jobs):
         return "done"
@@ -374,6 +387,9 @@ def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_
         return "wait"
     # A failed job without a completion time counts from now: never stop early.
     first = min(parse_time(job.get("completed_at")) or now for job in failed)
+    started = suites_started_at(jobs)
+    if started is not None and (first - started).total_seconds() >= LATE_FAILURE_SECONDS:
+        return "wait"
     return "stop" if (now - first).total_seconds() >= grace_seconds else "wait"
 
 
@@ -447,7 +463,9 @@ def describe_watch(should_stop: bool, failed: list[str]) -> str:
                  f"Jobs still running {STOP_GRACE_SECONDS // 60} minutes after the first failure are cancelled "
                  "so the next candidate can start. Develop health treats this run as red.\n"]
     elif failed:
-        lines = ["### Batch finished with failures\n\nEvery job reported before the stop deadline.\n"]
+        lines = ["### Batch finished with failures\n\nThe batch was not stopped early: its jobs reported within "
+                 f"{STOP_GRACE_SECONDS // 60} minutes of the first failure, that failure came at least "
+                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, or the watcher stopped watching.\n"]
     else:
         return "### No suite failed while watching\n"
     return "\n".join([*lines, *(f"- {name}" for name in failed)]) + "\n"

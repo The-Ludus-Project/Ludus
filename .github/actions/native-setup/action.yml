@@ -8,7 +8,7 @@ inputs:
     description: Enable compiler caching (disable for timing profiles)
     default: 'true'
   cache-variant:
-    description: Distinguish compiler configurations such as PCH
+    description: Distinguish compiler configurations such as the Editor
     default: native
   conan-cache-writer:
     description: Save Conan packages (one writer per preset)
@@ -39,7 +39,7 @@ runs:
         # Thanks to Mesa's Gallivm authors, lp_bld_init.c, lp_bld_perf_flags/create_pass_manager:
         # https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/gallium/auxiliary/gallivm/lp_bld_init.c
         case "$RUNNER_OS:$GITHUB_JOB:$PRESET" in
-          Linux:development:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
+          Linux:development:linux-clang-development|Linux:vulkan-pixels:linux-clang-development|Linux:sanitizers:linux-clang-asan-ubsan|Linux:editor:linux-clang-development)
             printf 'GALLIVM_PERF=nopt\n' >> "$GITHUB_ENV"
             echo 'Mesa correctness profile: nopt'
             ;;
@@ -59,10 +59,10 @@ runs:
           bash .github/actions/apt-install/use-required-sources.sh
           bash .github/actions/native-setup/install-packages.sh
         fi
-    - name: Select Lavapipe for Linux Development and sanitizer tests
+    - name: Select Lavapipe for Linux Development, Vulkan pixel and sanitizer tests
       if: >-
         runner.os == 'Linux' &&
-        ((github.job == 'development' && inputs.preset == 'linux-clang-development') ||
+        (((github.job == 'development' || github.job == 'vulkan-pixels') && inputs.preset == 'linux-clang-development') ||
          (github.job == 'sanitizers' && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
       shell: bash
       run: |
@@ -76,7 +76,7 @@ runs:
           exit 1
         fi
         printf 'VK_DRIVER_FILES=%s\n' "$manifest" >> "$GITHUB_ENV"
-        if [[ "$GITHUB_JOB" == development ]]; then
+        if [[ "$GITHUB_JOB" == development || "$GITHUB_JOB" == vulkan-pixels ]]; then
           printf 'LUDUS_TEST_VULKAN_LLVMPIPE=1\n' >> "$GITHUB_ENV"
         fi
         printf 'Vulkan software driver manifest: %s\n' "$manifest"

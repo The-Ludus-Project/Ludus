@@ -134,6 +134,11 @@ class PlanTests(unittest.TestCase):
         checks = ci_checks.load_plan(plan)
         self.assertGreater(len(checks), 30)
 
+    def test_the_linux_vulkan_plan_loads(self):
+        plan = Path(__file__).resolve().parents[2] / "scripts/ci/linux_vulkan.py"
+        checks = ci_checks.load_plan(plan)
+        self.assertGreater(len(checks), 30)
+
 
 if __name__ == "__main__":
     # Plans import Check from ci_checks; keep one module for both.

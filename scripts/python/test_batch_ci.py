@@ -497,9 +497,11 @@ class CachePruningTests(unittest.TestCase):
 START = datetime(2026, 11, 8, 21, 0, tzinfo=timezone.utc)
 
 
-def watched_job(name, status="completed", conclusion="success", completed=None):
+def watched_job(name, status="completed", conclusion="success", completed=None, started=None):
+    def stamp(when):
+        return None if when is None else when.isoformat().replace("+00:00", "Z")
     return {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None,
-            "completed_at": None if completed is None else completed.isoformat().replace("+00:00", "Z")}
+            "started_at": stamp(started), "completed_at": stamp(completed)}
 
 
 class WatchTests(unittest.TestCase):
@@ -524,6 +526,30 @@ class WatchTests(unittest.TestCase):
             later = [watched_job("browser / compile-and-package", conclusion=conclusion,
                                  completed=failed_at + timedelta(minutes=20)), *jobs]
             self.assertEqual(batch_ci.watch_decision(later, failed_at + timedelta(seconds=self.GRACE)), "stop")
+
+    def test_a_late_first_failure_lets_the_remaining_jobs_report(self):
+        # The longest lanes were cancelled 30 minutes after a failure two hours in, so
+        # their own failures waited for a later batch.
+        grace = timedelta(seconds=self.GRACE)
+        late = START + timedelta(seconds=batch_ci.LATE_FAILURE_SECONDS)
+
+        def listing(failed_at):
+            return [watched_job("Capture develop candidate", completed=START, started=START - timedelta(hours=1)),
+                    watched_job("native / Source formatting", completed=START + timedelta(minutes=2), started=START),
+                    watched_job("native / macOS native backends and diagnostics", conclusion="failure",
+                                completed=failed_at, started=START + timedelta(minutes=20)),
+                    watched_job("native / ASan and UBSan (1/4)", "in_progress", started=START)]
+        self.assertEqual(batch_ci.watch_decision(listing(late), late + 10 * grace), "wait")
+        # Just before the boundary the batch still stops, and only suite jobs set its start.
+        early = late - timedelta(seconds=1)
+        self.assertEqual(batch_ci.watch_decision(listing(early), early + grace), "stop")
+        # The first failure decides: a later one does not turn an early failure into a late one.
+        both = [*listing(late), watched_job("native / Build-time budget", conclusion="failure",
+                                            completed=START + timedelta(minutes=5), started=START)]
+        self.assertEqual(batch_ci.watch_decision(both, late), "stop")
+        # The watch still ends when every suite has completed.
+        self.assertEqual(batch_ci.watch_decision([*listing(late), watched_job(batch_ci.COMPLETION_JOB, "queued")],
+                                                 late + grace), "done")
 
     def test_only_suite_failures_stop_and_completion_ends_the_watch(self):
         late = START + timedelta(hours=3)
