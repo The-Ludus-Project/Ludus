@@ -36,7 +36,6 @@
 
 #include <QByteArray>
 #include <QJsonObject>
-#include <QMap>
 #include <QPointF>
 #include <QPointer>
 #include <QScopedPointer>
@@ -873,8 +872,6 @@ private:
     void openNewSharedShaderSource(QWidget& inoutParent, const QString& nearbyFile);
     /// The rename or move dialog behind RequestMoveShaderSource, parented to the surface that asked.
     bool openMoveShaderSource(QWidget& inoutParent, const QString& file);
-    /// Program ID to package-relative source in the root manifest.
-    [[nodiscard]] QMap<QString, QString> getProgramSources() const;
     /// Package folders that hold shader files, sorted; the root is not listed.
     [[nodiscard]] QStringList getShaderFolders() const;
     [[nodiscard]] QString insertSharedShaderInclude(QWidget& inoutParent, const QString& target);

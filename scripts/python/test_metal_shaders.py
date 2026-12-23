@@ -293,6 +293,17 @@ class Float64TargetTests(unittest.TestCase):
         for code in ("float doubled = 2.0;\n", "// double precision is not used\n", "float4x4 doubleSided;\n"):
             DRIVER.reject_metal_float64(code)
 
+    def test_metal_raster_double_float_is_rejected_while_compute_is_allowed(self):
+        code = ('#include <metal_stdlib>\n#line 12 "main_shaders/shade.lusl"\nfloat a = 1.0;\n'
+                'struct DoubleFloat_0 { float High_0; float Low_0; };\n')
+        for stage in ("vertex", "fragment"):
+            with self.assertRaisesRegex(RuntimeError, rf"^main_shaders/shade\.lusl\(13\): error: DoubleFloat is not "
+                                                      rf"allowed in Metal {stage} stages"):
+                DRIVER.reject_metal_raster_double_float(code, stage)
+        DRIVER.reject_metal_raster_double_float(code, "compute")
+        for benign in ("// DoubleFloat is unused\n", "float doubleFloatCount = 1.0;\n"):
+            DRIVER.reject_metal_raster_double_float(benign, "fragment")
+
     def test_pinned_slang_double_crash_is_explained(self):
         compiler = ROOT / "out/shader-tools/slang/bin/slangc"
         if compiler.is_file() is False:

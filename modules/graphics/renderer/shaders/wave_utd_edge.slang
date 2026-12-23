@@ -1,4 +1,5 @@
 #pragma once
+#include "double_float.slang"
 #include "wave_field.slang"
 // One edge's UTD field and the coherent light connection that adds it to the direct field, without scene queries; the
 // scene UTD operator in wave_edge_diffraction.slang builds on them. See wave_edge_diffraction.cpp for the declared
@@ -483,4 +484,20 @@ float2 EvaluateWaveFreeSpaceField(float3 sourceWorld, float3 receiverWorld, floa
         return float2(0);
     float cycles = distanceWorld / wavelengthWorld;
     return MakeWavePhase(-2 * PI * (cycles - floor(cycles))) / distanceWorld;
+}
+/// Double-float counterpart of EvaluateWaveFreeSpaceField: exp(-i k r) / r for a unit point source at sourceWorld
+/// and receiver at receiverWorld, both stored as float32. Computes the distance and fractional cycles of r / wavelength
+/// in DoubleFloat (~48 significant bits), keeping propagation phase accurate over many thousands of wavelengths on
+/// Metal and WebGPU without float64. Use in compute or ray passes (safe math); Metal raster stages reject DoubleFloat.
+float2 EvaluateWaveFreeSpaceFieldDoubleFloat(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
+{
+    if (wavelengthWorld <= 0 || IsFiniteBits(wavelengthWorld) == false)
+        return float2(0);
+    DoubleFloat distanceWorld = ComputeDoubleFloatDistance(sourceWorld, receiverWorld);
+    float distanceF32 = RoundDoubleFloatToFloat32(distanceWorld);
+    if (distanceF32 <= 0 || IsFiniteBits(distanceF32) == false)
+        return float2(0);
+    DoubleFloat cycles = ComputeDoubleFloatFractionalCycles(distanceWorld, MakeDoubleFloat(wavelengthWorld));
+    Complex32 phasor = EvaluateDoubleFloatPhase(NegateDoubleFloat(cycles));
+    return float2(phasor.Real, phasor.Imaginary) / distanceF32;
 }

@@ -119,7 +119,11 @@ void EvaluateWaveSceneQueryFixture(uint index)
             isPlaneWave == true
                 ? float2(0)
                 : EvaluateWaveFreeSpaceField(incidence, asfloat(Cases[base + 1]).xyz, asfloat(Cases[2].w));
-        Results[destination + 2] = uint4(asuint(freeSpace), 0, 0);
+        float2 freeSpaceDoubleFloat =
+            isPlaneWave == true
+                ? float2(0)
+                : EvaluateWaveFreeSpaceFieldDoubleFloat(incidence, asfloat(Cases[base + 1]).xyz, asfloat(Cases[2].w));
+        Results[destination + 2] = uint4(asuint(freeSpace), asuint(freeSpaceDoubleFloat));
         return;
     }
     if (Cases[0].w == LUDUS_WAVE_PARITY_CHAIN_TAG)

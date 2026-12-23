@@ -9,10 +9,12 @@
 #include "internal/error_list.h"
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
+#include "internal/play_start.h"
 #include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/script_workspace.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -23,7 +25,9 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QComboBox>
+#include <QDir>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetrics>
@@ -1256,6 +1260,395 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
         QApplication::processEvents();
         CHECK(world->height() >= worldHeightBefore - design::SPACING_LARGE);
     }
+}
+
+TEST_CASE("The Play notice stays compact with Output open, setup notice shown, sky controls and restart",
+          "[editor][layout][play]")
+{
+    constexpr int NARROW_WIDTH = 640;
+    constexpr int MACBOOK_WIDTH = 1024;
+    constexpr int MACBOOK_HEIGHT = 666;
+    constexpr int MACBOOK_AIR_WIDTH = 1470;
+    constexpr int MACBOOK_AIR_HEIGHT = 920;
+    constexpr int WIDE_LINE_LIMIT = 2;
+    constexpr int NARROW_LINE_LIMIT = 6;
+    constexpr int MAXIMUM_HEIGHT_PERCENT = 25;
+    constexpr int PERCENT = 100;
+    constexpr int NOTICE_SETTLE_MILLISECONDS = 1000;
+    constexpr int MINIMUM_USABLE_WORLD_HEIGHT = 120;
+    struct WindowSpec final
+    {
+        int Width;
+        int Height;
+        int LineLimit;
+    };
+    const QString longNote = QStringLiteral("Engine Raster leaves out ray-traced lighting, refraction and volumes. "
+                                            "Use Raster for Play to see the World as the game draws it.");
+    for (const WindowSpec spec : {WindowSpec{NARROW_WIDTH, MACBOOK_HEIGHT, NARROW_LINE_LIMIT},
+                                  WindowSpec{MACBOOK_WIDTH, MACBOOK_HEIGHT, WIDE_LINE_LIMIT + 1},
+                                  WindowSpec{MACBOOK_AIR_WIDTH, MACBOOK_AIR_HEIGHT, WIDE_LINE_LIMIT}})
+    {
+        QTemporaryDir directory;
+        EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+        QWidget layoutHost;
+        MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+        QFile descriptor(directory.filePath(QStringLiteral("ludus.project.json")));
+        REQUIRE(descriptor.open(QIODevice::WriteOnly) == true);
+        descriptor.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+        descriptor.close();
+        window.setParent(&layoutHost, Qt::Widget);
+        layoutHost.show();
+        window.resize(spec.Width, spec.Height);
+        window.show();
+        controller.OpenProject(descriptor.fileName());
+        QApplication::processEvents();
+        Reset(window);
+        WorldWorkspace* worldOrNull = window.findChild<WorldWorkspace*>();
+        QDockWidget* outputDockOrNull = window.findChild<QDockWidget*>(QStringLiteral("outputDock"));
+        QToolBar* setupNoticeOrNull = window.findChild<QToolBar*>(QStringLiteral("projectSetupNotice"));
+        QToolButton* setupDismissOrNull = window.findChild<QToolButton*>(QStringLiteral("projectSetupNoticeDismiss"));
+        PlayProgressNotice* noticeOrNull = window.findChild<PlayProgressNotice*>();
+        REQUIRE(worldOrNull != nullptr);
+        REQUIRE(outputDockOrNull != nullptr);
+        REQUIRE(setupNoticeOrNull != nullptr);
+        REQUIRE(setupDismissOrNull != nullptr);
+        REQUIRE(noticeOrNull != nullptr);
+        REQUIRE(worldOrNull->Create(QFileInfo(directory.path()).canonicalFilePath() +
+                                    QStringLiteral("/opening.world.json")) == true);
+        REQUIRE(window.GetDocumentWell().OpenDocument(worldOrNull) == true);
+        QWidget* viewportOrNull = worldOrNull->findChild<QWidget*>(QStringLiteral("worldViewport"));
+        QLabel* textOrNull = noticeOrNull->findChild<QLabel*>(QStringLiteral("playProgressText"));
+        QPushButton* stopOrNull = noticeOrNull->findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+        QWidget* skyControlsOrNull = noticeOrNull->findChild<QWidget*>(QStringLiteral("playSkyControls"));
+        REQUIRE(viewportOrNull != nullptr);
+        REQUIRE(textOrNull != nullptr);
+        REQUIRE(stopOrNull != nullptr);
+        REQUIRE(skyControlsOrNull != nullptr);
+
+        // Open the Output dock so the central document has less vertical space, matching the reported setup.
+        outputDockOrNull->show();
+        QApplication::processEvents();
+        const int lineHeight = QFontMetrics(textOrNull->font()).lineSpacing();
+        const auto settleNotice = [noticeOrNull]() {
+            QApplication::processEvents();
+            QApplication::processEvents();
+            static_cast<void>(QTest::qWaitFor(
+                [noticeOrNull]() { return noticeOrNull->height() == noticeOrNull->sizeHint().height(); },
+                NOTICE_SETTLE_MILLISECONDS));
+        };
+        const auto checkLayout = [&](bool hasSky, bool hasNote, bool hasSetupNotice, const char* phase) {
+            INFO("window " << spec.Width << "x" << spec.Height << ", phase " << phase << ", sky " << hasSky << ", note "
+                           << hasNote << ", setup " << hasSetupNotice << ", notice " << noticeOrNull->width() << "x"
+                           << noticeOrNull->height() << ", sizeHint " << noticeOrNull->sizeHint().width() << "x"
+                           << noticeOrNull->sizeHint().height() << ", text " << textOrNull->width() << "x"
+                           << textOrNull->height() << ", skyControls " << skyControlsOrNull->width() << "x"
+                           << skyControlsOrNull->height() << ", world " << worldOrNull->width() << "x"
+                           << worldOrNull->height() << ", viewport " << viewportOrNull->width() << "x"
+                           << viewportOrNull->height() << ", window " << window.width() << "x" << window.height());
+            REQUIRE(noticeOrNull->isVisible() == true);
+            REQUIRE(setupNoticeOrNull->isVisible() == hasSetupNotice);
+            const int lines = spec.LineLimit + (hasNote == true ? spec.LineLimit : 0);
+            const int skyHeight = hasSky == true ? skyControlsOrNull->sizeHint().height() : 0;
+            const int padding = 2 * design::SPACING_LARGE;
+            const int expectedMax = qMax(lines * lineHeight, stopOrNull->sizeHint().height()) + skyHeight + padding;
+            CHECK(noticeOrNull->height() <= expectedMax);
+            CHECK(noticeOrNull->height() * PERCENT <= window.height() * MAXIMUM_HEIGHT_PERCENT);
+            CHECK(textOrNull->height() >= textOrNull->heightForWidth(textOrNull->width()));
+            CHECK(stopOrNull->isVisible() == true);
+            CHECK(stopOrNull->geometry().right() <= noticeOrNull->width());
+            const QRect stopInWindow(stopOrNull->mapTo(&window, QPoint(0, 0)), stopOrNull->size());
+            CHECK(window.rect().contains(stopInWindow) == true);
+            const QRect worldInWindow(worldOrNull->mapTo(&window, QPoint(0, 0)), worldOrNull->size());
+            // At the 640x666 floor with Output, the setup banner, a Raster note and sky controls all open at once,
+            // only ~97 px remain for the document; MacBook sizes keep a full usable World area.
+            if (spec.Width >= MACBOOK_WIDTH)
+            {
+                CHECK(worldOrNull->height() >= MINIMUM_USABLE_WORLD_HEIGHT);
+            }
+            CHECK(worldOrNull->height() > 0);
+            CHECK(window.rect().contains(worldInWindow) == true);
+            if (viewportOrNull->isVisible() == true)
+            {
+                const QRect viewportInWindow(viewportOrNull->mapTo(&window, QPoint(0, 0)), viewportOrNull->size());
+                CHECK(viewportOrNull->height() > 0);
+                CHECK(window.rect().contains(viewportInWindow) == true);
+            }
+        };
+
+        for (const bool hasSetupNotice : {true, false})
+        {
+            if (hasSetupNotice == true)
+            {
+                controller.ReportProjectSetupProblem(
+                    QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
+                QApplication::processEvents();
+                REQUIRE(setupNoticeOrNull->isVisible() == true);
+            }
+            else
+            {
+                setupDismissOrNull->click();
+                QApplication::processEvents();
+                REQUIRE(setupNoticeOrNull->isVisible() == false);
+            }
+            const int worldHeightBefore = worldOrNull->height();
+            REQUIRE(worldHeightBefore > 0);
+            if (spec.Width >= MACBOOK_WIDTH)
+            {
+                REQUIRE(worldHeightBefore >= MINIMUM_USABLE_WORLD_HEIGHT);
+            }
+            for (const bool hasSky : {false, true})
+            {
+                for (const char* cycle : {"first", "restart"})
+                {
+                    if (hasSky == true)
+                    {
+                        CHECK(noticeOrNull->BeginSessionControls(true).isEmpty() == false);
+                    }
+                    noticeOrNull->ShowStage(PlayProgressStage::WaitingForFirstFrame,
+                                            QStringLiteral("opening"),
+                                            QStringLiteral("spawn"),
+                                            true);
+                    noticeOrNull->SetNote(longNote);
+                    settleNotice();
+                    checkLayout(false, true, hasSetupNotice, cycle);
+                    CHECK(worldHeightBefore - worldOrNull->height() <= noticeOrNull->height() + design::SPACING_LARGE);
+
+                    noticeOrNull->ShowStage(PlayProgressStage::Controllable,
+                                            QStringLiteral("opening"),
+                                            QStringLiteral("spawn"),
+                                            true);
+                    settleNotice();
+                    checkLayout(hasSky, true, hasSetupNotice, cycle);
+                    CHECK(worldHeightBefore - worldOrNull->height() <= noticeOrNull->height() + design::SPACING_LARGE);
+
+                    noticeOrNull->ShowStage(PlayProgressStage::Hidden,
+                                            QStringLiteral("opening"),
+                                            QStringLiteral("spawn"),
+                                            true);
+                    noticeOrNull->SetNote(QString());
+                    QApplication::processEvents();
+                    CHECK(noticeOrNull->isVisible() == false);
+                    CHECK(worldOrNull->height() >= worldHeightBefore - design::SPACING_LARGE);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("First Play in the viewport keeps the Play notice compact from World and Scripts tabs on macOS",
+          "[editor][layout][play][.play-native]")
+{
+#if !defined(Q_OS_MACOS) || !defined(LUDUS_FIRST_PERSON_PLAYER) || !defined(LUDUS_EDITOR_EXECUTABLE)
+    SKIP("Needs macOS, the Metal first-person player and the editor executable.");
+#else
+    constexpr int MACBOOK_WIDTH = 1024;
+    constexpr int MACBOOK_HEIGHT = 666;
+    constexpr int PROJECT_WAIT_MILLISECONDS = 30'000;
+    constexpr int PLAY_WAIT_MILLISECONDS = 120'000;
+    constexpr int MAXIMUM_NOTICE_HEIGHT_PERCENT = 25;
+    constexpr int PERCENT = 100;
+    constexpr int MINIMUM_USABLE_WORLD_HEIGHT = 120;
+    constexpr int POLL_MILLISECONDS = 20;
+    constexpr int SETTLE_POLLS = 5;
+    constexpr int NOTICE_SETTLE_MILLISECONDS = 1000;
+    constexpr qsizetype OUTPUT_SHOWN_CHARACTERS = 2000;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
+    const QString worldPath = QDir(root).filePath(QStringLiteral("first-play.world.json"));
+    {
+        QFile file(descriptor);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        file.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+        file.close();
+    }
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
+                        worldPath) == true);
+    REQUIRE(QFile::setPermissions(worldPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner) == true);
+    QString startError;
+    REQUIRE(WritePlayStartSettings(root,
+                                   {
+                                       .World = QStringLiteral("first-play.world.json"),
+                                       .Controller = PlayController::FirstPerson,
+                                       .Spawn = QStringLiteral("entrance"),
+                                       .Renderer = PlayRenderer::Raster,
+                                   },
+                                   startError) == true);
+    ToolingPaths tooling;
+    tooling.PythonPath = QStringLiteral(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/scripts/python/editor_tool.py");
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    tooling.BuiltInPlayerPath = QStringLiteral(LUDUS_FIRST_PERSON_PLAYER);
+    tooling.EditorExecutablePath = QStringLiteral(LUDUS_EDITOR_EXECUTABLE);
+    QTemporaryDir settings;
+    REQUIRE(settings.isValid() == true);
+    EditorController controller(tooling, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.resize(MACBOOK_WIDTH, MACBOOK_HEIGHT);
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window) == true);
+    controller.OpenProject(descriptor);
+    QAction* playOrNull = window.findChild<QAction*>(QStringLiteral("play.start"));
+    WorldWorkspace* worldOrNull = window.findChild<WorldWorkspace*>();
+    ScriptWorkspace* scriptsOrNull = window.findChild<ScriptWorkspace*>();
+    PlayProgressNotice* noticeOrNull = window.findChild<PlayProgressNotice*>();
+    QDockWidget* outputDockOrNull = window.findChild<QDockWidget*>(QStringLiteral("outputDock"));
+    QToolBar* setupNoticeOrNull = window.findChild<QToolBar*>(QStringLiteral("projectSetupNotice"));
+    QToolButton* setupDismissOrNull = window.findChild<QToolButton*>(QStringLiteral("projectSetupNoticeDismiss"));
+    REQUIRE(playOrNull != nullptr);
+    REQUIRE(worldOrNull != nullptr);
+    REQUIRE(scriptsOrNull != nullptr);
+    REQUIRE(noticeOrNull != nullptr);
+    REQUIRE(outputDockOrNull != nullptr);
+    REQUIRE(setupNoticeOrNull != nullptr);
+    REQUIRE(setupDismissOrNull != nullptr);
+    QPushButton* stopOrNull = noticeOrNull->findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+    QLabel* textOrNull = noticeOrNull->findChild<QLabel*>(QStringLiteral("playProgressText"));
+    REQUIRE(stopOrNull != nullptr);
+    REQUIRE(textOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor(
+                [&controller, playOrNull]() {
+                    return playOrNull->isEnabled() == true && controller.State().OperationPhase == Phase::Idle &&
+                           controller.State().Result.Kind != Outcome::None;
+                },
+                PROJECT_WAIT_MILLISECONDS) == true);
+    REQUIRE(worldOrNull->Open(worldPath) == true);
+    REQUIRE(QTest::qWaitFor([worldOrNull]() { return worldOrNull->IsPlayViewportReady() == true; },
+                            PLAY_WAIT_MILLISECONDS) == true);
+    worldOrNull->SetPlayMode(PlayMode::InViewport);
+    QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    REQUIRE(statusOrNull != nullptr);
+
+    const auto checkNoticeAndViewport = [&](const char* scenario, const char* phase) {
+        QApplication::processEvents();
+        static_cast<void>(
+            QTest::qWaitFor([noticeOrNull]() { return noticeOrNull->height() == noticeOrNull->sizeHint().height(); },
+                            NOTICE_SETTLE_MILLISECONDS));
+        QWidget* viewportOrNull = worldOrNull->findChild<QWidget*>(QStringLiteral("worldViewport"));
+        INFO("scenario " << scenario << ", phase " << phase << ", window " << window.width() << "x" << window.height()
+                         << ", notice " << noticeOrNull->width() << "x" << noticeOrNull->height() << ", sizeHint "
+                         << noticeOrNull->sizeHint().width() << "x" << noticeOrNull->sizeHint().height() << ", text "
+                         << textOrNull->width() << "x" << textOrNull->height() << ", world " << worldOrNull->width()
+                         << "x" << worldOrNull->height() << ", worldVisible " << worldOrNull->isVisible()
+                         << ", viewport " << (viewportOrNull != nullptr ? viewportOrNull->width() : -1) << "x"
+                         << (viewportOrNull != nullptr ? viewportOrNull->height() : -1));
+        CHECK(noticeOrNull->height() * PERCENT <= window.height() * MAXIMUM_NOTICE_HEIGHT_PERCENT);
+        CHECK(textOrNull->height() >= textOrNull->heightForWidth(textOrNull->width()));
+        CHECK(stopOrNull->isVisible() == true);
+        const QRect stopInWindow(stopOrNull->mapTo(&window, QPoint(0, 0)), stopOrNull->size());
+        CHECK(window.rect().contains(stopInWindow) == true);
+        if (worldOrNull->isVisible() == true)
+        {
+            CHECK(worldOrNull->height() >= MINIMUM_USABLE_WORLD_HEIGHT);
+        }
+        if (viewportOrNull != nullptr && viewportOrNull->isVisible() == true)
+        {
+            const QRect viewportInWindow(viewportOrNull->mapTo(&window, QPoint(0, 0)), viewportOrNull->size());
+            CHECK(viewportOrNull->height() > 0);
+            CHECK(window.rect().contains(viewportInWindow) == true);
+        }
+    };
+
+    const auto runPlayCase = [&](const char* scenario,
+                                 bool shouldStartFromScripts,
+                                 bool shouldShowOutput,
+                                 bool shouldShowSetupNotice) {
+        if (shouldShowOutput == true)
+        {
+            outputDockOrNull->show();
+        }
+        else
+        {
+            outputDockOrNull->hide();
+        }
+        if (shouldShowSetupNotice == true)
+        {
+            controller.ReportProjectSetupProblem(
+                QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
+        }
+        else
+        {
+            setupDismissOrNull->click();
+        }
+        REQUIRE(window.GetDocumentWell().OpenDocument(worldOrNull) == true);
+        REQUIRE(QTest::qWaitFor(
+                    [&controller, playOrNull, worldOrNull]() {
+                        return controller.State().OperationPhase == Phase::Idle && playOrNull->isEnabled() == true &&
+                               worldOrNull->IsPlayViewportReady() == true;
+                    },
+                    PLAY_WAIT_MILLISECONDS) == true);
+        QApplication::processEvents();
+        const int worldHeightBefore = worldOrNull->height();
+        if (shouldStartFromScripts == true)
+        {
+            REQUIRE(window.GetDocumentWell().OpenDocument(scriptsOrNull) == true);
+            QApplication::processEvents();
+        }
+        playOrNull->trigger();
+        QElapsedTimer timer;
+        timer.start();
+        bool hasSeenPreparation = false;
+        while (noticeOrNull->GetStage() != PlayProgressStage::Controllable && timer.elapsed() < PLAY_WAIT_MILLISECONDS)
+        {
+            const PlayProgressStage stage = noticeOrNull->GetStage();
+            if (stage != PlayProgressStage::Hidden && stage != PlayProgressStage::Controllable)
+            {
+                if (hasSeenPreparation == false)
+                {
+                    hasSeenPreparation = true;
+                    checkNoticeAndViewport(scenario, "preparation");
+                }
+            }
+            if (hasSeenPreparation == true && stage == PlayProgressStage::Hidden)
+            {
+                break;
+            }
+            QTest::qWait(POLL_MILLISECONDS);
+        }
+        INFO("Scenario: " << scenario << "\nPlay status: " << controller.PlayState().Message.toStdString()
+                          << "\nStatus bar: " << statusOrNull->text().toStdString()
+                          << "\nLast result: " << controller.State().Result.Message.toStdString() << "\nOutput ends:\n"
+                          << controller.Log().Text().right(OUTPUT_SHOWN_CHARACTERS).toStdString());
+        REQUIRE(noticeOrNull->GetStage() == PlayProgressStage::Controllable);
+        QTest::qWait(POLL_MILLISECONDS * SETTLE_POLLS);
+        checkNoticeAndViewport(scenario, "controllable");
+        if (shouldStartFromScripts == true)
+        {
+            REQUIRE(window.GetDocumentWell().OpenDocument(worldOrNull) == true);
+            QApplication::processEvents();
+            checkNoticeAndViewport(scenario, "controllable-world-tab");
+        }
+        stopOrNull->click();
+        REQUIRE(QTest::qWaitFor(
+                    [&controller, noticeOrNull]() {
+                        return controller.State().OperationPhase == Phase::Idle &&
+                               noticeOrNull->GetStage() == PlayProgressStage::Hidden;
+                    },
+                    PLAY_WAIT_MILLISECONDS) == true);
+        QApplication::processEvents();
+        CHECK(noticeOrNull->isVisible() == false);
+        if (shouldStartFromScripts == false)
+        {
+            CHECK(worldOrNull->height() >= worldHeightBefore - design::SPACING_LARGE);
+        }
+        else
+        {
+            REQUIRE(window.GetDocumentWell().OpenDocument(worldOrNull) == true);
+            QApplication::processEvents();
+            CHECK(worldOrNull->height() >= worldHeightBefore - design::SPACING_LARGE);
+        }
+    };
+
+    runPlayCase("world-setup-dismissed", false, false, false);
+    runPlayCase("world-setup-dismissed-restart", false, false, false);
+    runPlayCase("scripts-tab", true, false, false);
+    runPlayCase("world-output-open", false, true, false);
+    runPlayCase("world-setup-visible", false, false, true);
+    worldOrNull->StopPreview();
+#endif
 }
 
 TEST_CASE("The viewport toolbar maximizes the World viewport and its button brings the panels back",

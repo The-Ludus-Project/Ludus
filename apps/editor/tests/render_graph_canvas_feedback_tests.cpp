@@ -508,10 +508,54 @@ TEST_CASE("disabled nodes are labeled and keep their upstream route", "[editor][
     const QHash<QString, RenderGraphActivityFeedback> feedback =
         InspectRenderGraphActivity(document, ROOT_GRAPH, DEFAULT_CONFIGURATION);
     CHECK(feedback.value(QStringLiteral("display")).Activity == RenderGraphActivity::Disabled);
-    CHECK(feedback.value(QStringLiteral("display")).Label == QStringLiteral("Disabled · bypassed"));
+    CHECK(feedback.value(QStringLiteral("display")).Label == QStringLiteral("Disabled · needs source"));
+    CHECK(feedback.value(QStringLiteral("display")).Explanation.contains(QStringLiteral("color.texture")) == true);
     CHECK(feedback.value(QStringLiteral("color")).Activity == RenderGraphActivity::Retained);
     CHECK(feedback.value(QStringLiteral("output")).Activity == RenderGraphActivity::Retained);
     CHECK(document.GetRevision() == revision);
+    CheckCompilerSelection(document, project.path());
+}
+
+TEST_CASE("disabled Subgraph skips nested effects and retains only the paired input",
+          "[editor][render-graph][canvas-feedback][disable-node]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakeFeedbackPackage(project), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const QString child = QStringLiteral("child.lurender.json");
+    QJsonObject record = ReadGraph(document, child).value(QStringLiteral("configurations")).toArray().at(0).toObject();
+    QJsonArray inputs = record.value(QStringLiteral("inputs")).toArray();
+    inputs.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("depth")},
+                              {QStringLiteral("type"), QStringLiteral("DepthTexture")}});
+    record.insert(QStringLiteral("inputs"), inputs);
+    record.insert(QStringLiteral("nodes"),
+                  QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("sink")},
+                                         {QStringLiteral("kind"), QStringLiteral("Export")},
+                                         {QStringLiteral("type"), QStringLiteral("DepthTexture")}}});
+    record.insert(QStringLiteral("edges"),
+                  QJsonArray{QJsonObject{{QStringLiteral("from"), QStringLiteral("input.depth")},
+                                         {QStringLiteral("to"), QStringLiteral("sink.texture")}}});
+    WriteRecord(document, record, child);
+    REQUIRE(document.Connect(ROOT_GRAPH,
+                             DEFAULT_CONFIGURATION,
+                             QStringLiteral("color.texture"),
+                             QStringLiteral("dormant.color")) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.Connect(ROOT_GRAPH,
+                             DEFAULT_CONFIGURATION,
+                             QStringLiteral("depth.texture"),
+                             QStringLiteral("dormant.depth")) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.ToggleNodeEnabled(ROOT_GRAPH, DEFAULT_CONFIGURATION, QStringLiteral("dormant")) ==
+            RenderGraphDocumentStatus::Ok);
+    CheckCompilerSelection(document, project.path());
+    REQUIRE(document.ReplaceConnection(ROOT_GRAPH,
+                                       DEFAULT_CONFIGURATION,
+                                       QStringLiteral("dormant.color"),
+                                       QStringLiteral("output.texture")) == RenderGraphDocumentStatus::Ok);
+    const QHash<QString, RenderGraphActivityFeedback> feedback =
+        InspectRenderGraphActivity(document, ROOT_GRAPH, DEFAULT_CONFIGURATION);
+    CHECK(feedback.value(QStringLiteral("depth")).Activity == RenderGraphActivity::Inactive);
+    CHECK(feedback.value(QStringLiteral("color")).Activity == RenderGraphActivity::Retained);
+    CHECK(feedback.value(QStringLiteral("dormant")).Activity == RenderGraphActivity::Disabled);
     CheckCompilerSelection(document, project.path());
 }
 

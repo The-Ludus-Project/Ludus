@@ -270,8 +270,8 @@ the name.
 | LUSL0552 | `non-uniform-derivative` | `Sample`, `SampleCmp`, `Gather`, `ddx`, `ddy`, `fwidth`, or a call of a function that performs one, in non-uniform control flow; the message names the deciding line, the varying value and the repair |
 | LUSL0553 | `non-uniform-argument` | A varying argument for a `uniform` parameter |
 | LUSL0554 | `invalid-uniform-parameter` | `uniform` on an `out` or `inout` parameter, or on an entry point's parameter |
-| LUSL0555 | `space-mismatch` | Values of two coordinate spaces combined, assigned, passed or returned, or a matrix applied outside its source space; the message names both spaces and the matrix that would fix it |
-| LUSL0556 | `invalid-space` | A space argument that names no `space`, the wrong number of spaces, or spaces on a type that is not a floating-point vector or matrix |
+| LUSL0555 | `space-mismatch` | Values of two coordinate spaces combined, assigned, passed or returned, or a matrix applied outside its source space; the message names both spaces and suggests a repair |
+| LUSL0556 | `invalid-space` | A space argument that names no `space`, the wrong number of spaces, or a tag on a type that cannot carry spaces |
 | LUSL0557 | `invalid-atomic` | An `Interlocked` call whose destination is not an `int32` or `uint32` element of an `RWStructuredBuffer` or `groupshared` variable, a marked destination, or an original value that is not an `out` argument of the destination's type |
 | LUSL0558 | `atomic-storage-access` | Atomic storage used by a compound assignment, `++`/`--`, an `out`/`inout` argument, or as a whole array or buffer |
 | LUSL0559 | `non-uniform-barrier` | A `barrier` statement, or a call of a function that reaches one, in non-uniform control flow; the message names the deciding line and the varying value |
@@ -496,7 +496,12 @@ The [directional argument bindings proposal](../../architecture/shading-language
 describes a future change. The compiler does not yet accept `=>` or `<=>` here.
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
-  binds once, and unbound parameters need defaults.
+  binds once. Only inputs with constant defaults may be omitted. The compiler
+  rejects `=` initializers on `out` and `inout` parameters. To give an output
+  a fallback, assign it at the start of the body. The proposed
+  [output parameter initializers](../../architecture/shading-language.md#output-parameter-initializers)
+  would move that assignment into the signature while keeping the destination
+  required.
 - **Overload choice:** among the overloads that accept the arguments, the one
   needing the fewest constant adaptations wins. A tie is an ambiguity error.
   Overloads must differ in parameter types: two that differ only in
@@ -622,7 +627,7 @@ emitted by the [lowering](#lowering-to-slang).
 
 The checker applies the
 [coordinate-space design](../../architecture/shading-language.md#matrices-and-coordinate-spaces).
-Spaces are declared once and named by vector and matrix types:
+Declare a space once, then name it on a numeric scalar, vector or floating-point matrix.
 
 ```c
 space Object;
@@ -643,12 +648,39 @@ use a matrix from Object, or transform the operand to World first`.
 
 - `space Name;` is a top-level declaration. Space names are PascalCase, and
   `space` stays usable as an ordinary name elsewhere.
-- Only floating-point vectors (one space) and matrices (source, then
-  destination) take spaces. Any other use is LUSL0556.
-- Untagged values combine with tagged ones freely, and tags never change the
-  emitted Slang. Each mismatch is reported once, including in specialized
-  templates.
+- Floating-point, signed integer and unsigned integer scalars and vectors
+  take one space. Floating-point matrices take two, source first. An unknown
+  space, wrong count or unsupported type such as `bool<World>` gives LUSL0556.
+- Hover and signature help show declared spaces. Tags are erased from Slang
+  and leave data layout unchanged.
 - Interface-qualified calls and `extern slang` declarations carry no spaces.
+
+For example, scale a pixel coordinate by a ratio of world distances.
+
+```c
+space World;
+space Pixel;
+
+float32<Pixel> ProjectColumn(in uint32x2<Pixel> positionPixel,
+                             in float32x3<World> offsetWorld,
+                             in float32<World> spanWorld)
+{
+    const uint32<Pixel> columnPixel = positionPixel.x;
+    const float32<World> distanceWorld = length(offsetWorld);
+    return float32(columnPixel) * (distanceWorld / spanWorld);
+}
+```
+
+The caller supplies a nonzero span. The division cancels the two `World`
+tags. The cast keeps `Pixel`, so the product is in pixels. Passing
+`float32(columnPixel)` as the divisor instead would mix spaces and give
+LUSL0555. Likewise, `uint32x2(columnPixel, rowPixel)` requires compatible
+components. Convert coordinates to the desired frame before extracting
+components or changing their numeric representation.
+
+Literals and untagged values work in any space. To keep checking across a
+local variable or helper, annotate its type or return type. For example,
+`float32 x = offsetWorld.x;` discards the tag when you read `x` again.
 
 ### Uniformity rules
 
@@ -1265,6 +1297,15 @@ that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
 run on these devices. Converting `float32` inputs to `float64` adds no
 precision. Keep `float64` arithmetic in CPU oracles.
+When a compute or ray shader on Metal or WebGPU needs extended precision (for
+example propagation phase over thousands of wavelengths from `float32`
+positions), use FoundationMath's explicit
+[`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
+(`double_float.slang` / `math.luslh`). It stores a canonical pair of `float32`
+values (~48 significant bits) and never substitutes implicitly for `float64`.
+Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
+error-free transforms; Metal vertex and fragment stages compile with fast math
+and reject `DoubleFloat` at build time.
 [Metal Shading Language Specification, section 2.1 "Scalar Data Types"](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) ·
 [WGSL plain types](https://www.w3.org/TR/WGSL/#plain-types-section)
 
@@ -1367,7 +1408,10 @@ luslc lsp --root shaders --include-directory _ludus_ray
 
 - **Workspace.** `--root` names the workspace; without it the server takes the
   client's `rootUri` from `initialize`. `--include-directory` and `--style`
-  work as for `luslc check`.
+  work as for `luslc check`. For an open `.luslh` header, use
+  `--translation-unit main/shade.lusl` to preprocess the including module
+  relative to the workspace root. The header keeps its own URI and edit
+  positions. Open `.lusl` documents still use their own module.
 - **Synchronization.** Documents open and change incrementally (UTF-16
   positions). Every change checks the document again, with the other open
   documents in place of their files on disk, and publishes its diagnostics:
@@ -1428,7 +1472,9 @@ generated `.lusl.slang` module stays Slang):
   headers below `_ludus_ray` and the generated `_ludus_graph/graph_schemas.luslh`)
   and returns `luslc lsp --root <context> --include-directory ...` as the server
   for the editor to start. The editor edits the source itself, with no wrapper
-  around it. `luslc` comes from the project SDK's `bin` directory or
+  around it. For a header, the Editor passes the selected program's source
+  as `--translation-unit`. Use an SDK with this option for header navigation.
+  `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
 
 ### Signature help
@@ -1679,8 +1725,8 @@ void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQue
 implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
-query entry. LUSL has no default arguments, so a provider passes the
-`excludedTriangles` argument explicitly.
+query entry. Neither query declares a default for `excludedTriangles`, so a
+provider passes that argument explicitly.
 
 **How the headers are generated.** Each header has a template beside it,
 `<name>.luslh.in`: the header with its `extern slang` blocks written as

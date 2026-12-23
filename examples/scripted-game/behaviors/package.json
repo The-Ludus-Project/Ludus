@@ -14,6 +14,13 @@
       "source": "encounter.luau",
       "entrypoint": true,
       "imports": []
+    },
+    {
+      "asset": "0000000000000102",
+      "revision": 1,
+      "source": "finish.luau",
+      "entrypoint": true,
+      "imports": []
     }
   ]
 }

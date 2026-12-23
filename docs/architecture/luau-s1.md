@@ -60,7 +60,11 @@ No additional device/platform support claim follows from these executions.
 interaction.json owns operation ID 200, configuration/state/event schema IDs
 100/101/102, field IDs, defaults, ranges, phase, capability, effect and signature.
 The generator accepts this first version's three record roles and one
-entity/uint32 command signature. It rejects unsupported types/effects, duplicate
+entity/uint32 command signature. Config fields can also be an `AssetRef` or a
+`WorldEntityRef`, and the command's entity can be a `WorldEntityRef`; the host then
+implements the generated `ResolveWorldEntity` declaration. S1 checks only the
+spelling of these IDs. The [installed cook](behavior-s4.md#named-references) checks
+assets against a catalog and World load checks entities. It rejects unsupported types/effects, duplicate
 IDs/keys, unknown keys and unsafe identifiers. It never parses C++ or executes
 snippets. Generated declarations/calls let the compiler check the native signature.
 

@@ -52,11 +52,20 @@ The sample manifest in `tools/script-provider/fixtures/contract.json` declares
 `Event.Amount`, and two independently gated operations. IDs identify fields and
 operations; names are stable authoring identifiers. The JSON schema is closed:
 unknown keys, duplicate IDs/names, unsupported kinds and invalid numeric bounds
-fail before compilation. Configuration and durable state support `uint32`/`bool`.
-Events and operation arguments also support opaque `EntityRef`.
+fail before compilation. Each record supports these types:
+
+| Type | Config | State | Event | Arguments | Value |
+| --- | --- | --- | --- | --- | --- |
+| `uint32`, `bool` | Yes | Yes | Yes | Yes | Copied scalar |
+| `EntityRef` | No | No | Yes | Yes | Opaque live entity that the game passes to the script |
+| `AssetRef` | Yes | No | No | Yes | Content catalog asset, written as its ID |
+| `WorldEntityRef` | Yes | No | No | Yes | Entity of the loaded World, written as its authored ID |
+
+See [Named references](#named-references) for the last two.
 
 Limits are deliberate: sixteen fields per record, sixteen operations, four arguments
 per operation, sixteen staged commands per invocation, eight programs per catalog,
+64 named assets and 64 named World entities per package,
 128 KiB source per program, 256 KiB bytecode per program and 2 MiB per package.
 A catalog has one contract and at least one entrypoint. These bounds make ownership
 and failure reviewable; extending them requires a game requirement and measurement.
@@ -104,6 +113,103 @@ immutable directory via the atomically replaced `current.json`; failed analysis,
 compilation or integrity checks leave the previous pointer and forwarding headers.
 Concurrent cooks must use separate output directories or an owner-serialized build.
 
+## Named references
+
+A script names an asset or a World entity with a string literal. The cook checks each
+asset name and the game checks each entity name when the World loads, so a misspelled
+name fails before play reaches it.
+
+Declare the types in the contract. An `AssetRef` can require one catalog kind:
+`lighting`, `license`, `material`, `mesh`, `scene` or `texture`. A configuration field
+needs a default ID. An operation argument has none.
+
+```json
+"config": [
+  {"id": 1, "name": "Home", "type": "WorldEntityRef", "default": "door/entrance"}
+],
+"operations": [
+  {"id": 202, "name": "RequestDoorFinish", "phase": 1, "capability": 4, "arguments": [
+    {"id": 1, "name": "Door", "type": "WorldEntityRef"},
+    {"id": 2, "name": "Finish", "type": "AssetRef", "kind": "material"}
+  ]}
+]
+```
+
+Give the cook the project's content catalog when the contract declares an `AssetRef`:
+
+```cmake
+ludus_cook_behaviors(NAME encounter CONTRACT behaviors/contract.json
+    PACKAGE behaviors/package.json CATALOG assets/catalog.json)
+```
+
+The direct cook and `ludus scripts cook` take the same file as `--catalog`. The Editor
+passes `assets/catalog.json`. `contract.d.luau` declares `AssetRef`, a type for each
+required kind such as `MaterialAssetRef`, and `WorldEntityRef`. The script passes the names:
+
+```lua
+api.RequestDoorFinish("door/entrance", "material/7eb29628-9cf9-5e30-acff-8f7aa76a11f5")
+```
+
+### Rules for script names
+
+A name can pass through locals, tables and `if` expressions. The cook follows it with
+the paired analyzer and reports the place where the value reaches a reference. It rejects
+names it cannot read: concatenated or computed strings, and casts to a reference type.
+Values typed `any` escape the analyzer, so the running script rejects a name that the
+package does not contain.
+
+`WorldEntityRef` and `EntityRef` are different types. A script cannot pass an ID where an
+operation expects a live `EntityRef`.
+
+### Resolve entities when the World loads
+
+`ReferenceBindings` in `ludus/runtime/behavior/references.h` resolves every entity the
+package names. Bind it after the World's entities exist and before the first invocation:
+
+```cpp
+ReferenceBindings references;
+Diagnostic diagnostic;
+if (references.Bind(SCHEMA, PACKAGE, { .UserOrNull = &world, .FindEntity = FindEntity }, diagnostic) != Status::Completed)
+{
+    // diagnostic.Message names the entity, its location and the repair. Do not start the World.
+}
+const Services services{ .User = &world, .IsAlive = IsAlive, .ReferencesOrNull = &references };
+```
+
+`FindEntity` returns the `EntityRef` for an authored ID. Bind again for each new World or
+execution, because an `EntityRef` carries both. A failed bind leaves the bindings empty.
+Admission still calls `IsAlive`, so a command that names an entity removed during play
+returns `InvalidEntity`.
+
+An accepted command holds a `WorldEntity` value with the resolved `EntityRef`, or an
+`Asset` value whose scalar is an `AssetRef` index. `GetAssetOrNull` returns the catalog ID
+and kind for that index. Generated `MakeDefaultConfig(references)` fills configuration
+defaults that name entities.
+
+### Diagnostics
+
+The cook reports a script name with its file, line and column, and a configuration default
+with its field name. An unknown name that is close to a catalog ID includes a suggestion.
+
+| Cause | Message |
+| --- | --- |
+| Unknown asset | `finish.luau:4:44: Unknown material asset "material/bras". Did you mean "material/brass"?` |
+| Wrong kind | `Asset "mesh/handle" is a mesh, but this reference needs a material asset ID. Choose a material.` |
+| No catalog | `Material asset ID "material/brass" cannot be checked without a content catalog. Pass --catalog assets/catalog.json, or CATALOG to ludus_cook_behaviors.` |
+| Unknown entity at World load | `finish.luau:4:27: World has no entity "door/north". Add it or correct the name.` |
+
+### Package table
+
+Names follow the programs in the package as a little-endian table, and the last header
+word holds its size. That word is zero for a contract without named references, whose
+package layout does not change. A provider built before this table rejects a package that
+has one. Only catalog entries that the scripts or contract name enter the cook identity,
+so importing an unrelated asset reuses the completed cook.
+
+The cook records names, not asset contents. Loading the named asset remains the game's
+work. The closed Interact contract of the
+[first-person World player](playable-world-workflow.md) does not use these types.
+
 ## Project diagnostics
 
 A native handler can call `transaction.GetDebugText()` and a Luau handler
@@ -146,8 +252,8 @@ values and numeric identities. It never accepts a file path from the player.
 
 ## Runtime ownership and effects
 
-Include only `ludus/runtime/behavior/behavior.h` and the generated contract/package
-headers. Create a `LuauProvider`, load a trusted package and borrowed immutable
+Include `ludus/runtime/behavior/behavior.h`, `references.h` from the same directory when the
+contract has named references, and the generated contract/package headers. Create a `LuauProvider`, load a trusted package and borrowed immutable
 contract, then invoke it synchronously on its owning thread. Contract descriptors,
 strings and package bytes must outlive the active VM. No source acquisition occurs
 inside `Load`. Candidate loading preserves the active VM on failure; old and new

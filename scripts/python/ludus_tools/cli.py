@@ -566,7 +566,8 @@ def cmd_scripts_cook(args) -> int:
     import subprocess
     try:
         result = behavior_cook.cook(*(Path(getattr(args, name)) for name in
-            ("contract", "package", "output", "profile", "compiler", "analyzer")))
+            ("contract", "package", "output", "profile", "compiler", "analyzer")),
+            catalog_path=None if args.catalog is None else Path(args.catalog))
     except (KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
         detail = getattr(error, "stderr", b"") or b""
         raise ToolingError("BehaviorCookFailed", str(error) + "\n" + detail[-8192:].decode(errors="replace")) from error
@@ -1386,6 +1387,7 @@ def build_parser() -> argparse.ArgumentParser:
     cook = scripts.add_parser("cook", help="explicit paired-tool cook; never downloads tools")
     for flag in ("contract", "package", "output", "profile", "compiler", "analyzer"):
         cook.add_argument("--" + flag, required=True)
+    cook.add_argument("--catalog", help="content catalog that asset references are checked against")
     cook.set_defaults(func=cmd_scripts_cook)
 
     sdk = sub.add_parser("sdk", help="manage installed SDKs").add_subparsers(dest="cmd", required=True)

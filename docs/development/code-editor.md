@@ -165,6 +165,13 @@ choose. The status bar's **Context** item offers the same choice:
    choose another context. A check mark shows the current one; each entry's
    tooltip names its programs, stage and manifest.
 
+In a package `.luslh` header, press **F12** on a call or **Ctrl+click**
+(**Cmd+click** on macOS) to jump to its definition. The Editor follows
+includes from executable `.lusl` programs, including nested includes, using
+the current drafts. If several programs include the header, the first in
+program ID order is selected initially. Choose another in **Shader context**
+when a declaration depends on which program includes the header.
+
 Choosing another context cancels a preparation still running for the previous
 one, so a late result is never shown for the new choice. The item reads the new
 context only once its preparation is accepted. It also closes an open
@@ -241,7 +248,9 @@ cooking. Editing the package or contract invalidates the current analysis contex
 Use **Completion** inside an `api.` call for generated operations. A literal
 `require` offers identities declared in the current program's imports. The
 cooker checks the import closure, and entity arguments use the project's
-`EntityRef` type. In the hosted door sample, request completion for
+`EntityRef` type. Assets and World entities that a script names have their own
+types; **Cook scripts** checks them. See
+[Named references](../architecture/behavior-s4.md#named-references). In the hosted door sample, request completion for
 `RequestDoorOpen`, put the caret on the binding, and choose **Binding example**
 to read the [canonical SDK example](../architecture/behavior-s4.md#runtime-ownership-and-effects)
 inside the Editor. It is also included in the offline Behavior SDK. The
@@ -529,8 +538,9 @@ The same shortcut in a source tab uses that tab's line numbers.
 For a LUSL shader, the build first lowers it to a generated Slang module, and
 the window shows the code compiled from that module. Its lines still link to
 the `.lusl` source and to the authored `.luslh` headers it includes. When
-several programs share a header, run **Target Code** in the header to populate
-the context picker. Choose a program and select **Refresh**.
+several programs share a header, **Target Code** uses the same
+[shader context](#shader-context) as Go to Definition. After choosing
+another program, select **Refresh** to compile it.
 
 Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
 targets have no line map yet and are refused with that reason. The browser editor does not compile
@@ -915,11 +925,11 @@ drafts, Target Code, color swatches and scrubbing, the preview's Shader sources,
 [Used By for content assets](#worlds-that-use-an-asset) are available. These
 are not available yet:
 
-- asset and entity references in Luau scripts, and Used By for scripts.
-  Behavior contracts cannot yet type a string as an asset or entity reference
-  ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
-  work follows in
-  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
+- completion and live checks for asset and World entity names in Luau scripts,
+  and Used By for scripts
+  ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)).
+  **Cook scripts** already checks
+  [asset names](../architecture/behavior-s4.md#named-references);
 - Target Code for the DXIL and GLSL targets;
 - the debugger (M8).
 

@@ -29,6 +29,8 @@
 
 namespace ludus::editor
 {
+struct ShaderEntryEdit;
+
 /// Non-authoring cursor hint for the source transaction restored by Undo/Redo.
 struct RenderGraphTextState final
 {
@@ -233,6 +235,10 @@ public:
     {
         return mRootGraph;
     }
+    /// Change a single pipeline slot and its entry registration as one undoable draft edit.
+    /// Unassign keeps the source and program. Delete checks references before removing a definition.
+    [[nodiscard]] RenderGraphDocumentStatus
+    EditShaderEntry(const RenderGraphNodeSelection& selection, const ShaderEntryEdit& edit, QString& outError);
     /// Package-relative files in the requested source version.
     [[nodiscard]] QStringList GetFiles(RenderGraphSource source = RenderGraphSource::Draft) const;
     [[nodiscard]] QByteArray GetDraft(const QString& file) const;
@@ -271,6 +277,11 @@ public:
     AddShaderBufferAccess(const QString& manifest, const QString& file, const QString& function, QString& outError);
     /// Parse a draft graph document; returns false for missing or non-object JSON.
     [[nodiscard]] bool GetGraph(const QString& file, QJsonObject& outGraph) const;
+
+    /// Toggle only the node's enabled flag in one undo step. Keep even incomplete wires,
+    /// shader records and subgraph overrides intact. A missing node leaves history unchanged.
+    [[nodiscard]] RenderGraphDocumentStatus
+    ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node);
 
     /// Replace a node atomically, preserving connected port identities and types.
     /// Subgraph replacements automatically disconnect missing/incompatible ports and clear

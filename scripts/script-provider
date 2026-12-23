@@ -14,6 +14,12 @@ S1=runpy.run_path(str(ROOT/'scripts/script-interaction'),run_name='s1_tool')
 sys.path.insert(0,str(ROOT/'scripts/python'))
 from ludus_tools import behavior_cook
 
+FIXTURES=ROOT/'tools/script-provider'
+# Output directory, contract, package and content catalog of each cooked fixture set.
+COOKS=(('cooked',FIXTURES/'fixtures/contract.json',FIXTURES/'fixtures/package.json',None),
+       ('safety',FIXTURES/'fixtures/contract.json',FIXTURES/'safety-fixtures/package.json',None),
+       ('references',FIXTURES/'reference-fixtures/contract.json',FIXTURES/'reference-fixtures/package.json',FIXTURES/'reference-fixtures/catalog.json'))
+
 def cook():
     S1['check_host']()
     work=ROOT/'out/script-provider'; work.mkdir(parents=True,exist_ok=True)
@@ -26,10 +32,9 @@ def cook():
             candidate=Path(temporary)/'profile.json'
             candidate.write_text(content)
             candidate.replace(profile_path)
-    fixture=ROOT/'tools/script-provider/fixtures'
-    result=behavior_cook.cook(fixture/'contract.json',fixture/'package.json',work/'cooked',work/'profile.json',S1['COMPILER'],S1['ANALYZER'])
-    behavior_cook.cook(fixture/'contract.json',ROOT/'tools/script-provider/safety-fixtures/package.json',work/'safety',work/'profile.json',S1['COMPILER'],S1['ANALYZER'])
-    return result
+    results=[behavior_cook.cook(contract,package,work/directory,work/'profile.json',S1['COMPILER'],S1['ANALYZER'],catalog)
+             for directory,contract,package,catalog in COOKS]
+    return results[0]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -42,12 +47,13 @@ def main():
     elif args.action=='verify-tools': S1['check_host']()
     elif args.action=='verify':
         S1['check_host']()
-        fixture=ROOT/'tools/script-provider/fixtures'
-        for directory,package in [('cooked',fixture/'package.json'),('safety',ROOT/'tools/script-provider/safety-fixtures/package.json')]:
+        for directory,contract,package,catalog in COOKS:
             work=ROOT/'out/script-provider'/directory
             pointer=behavior_cook.read_json(work/'current.json')
             evidence=behavior_cook.read_json(work/pointer['key']/'evidence.json')
-            expected=behavior_cook.cook_key(behavior_cook.contract(fixture/'contract.json'),behavior_cook.package(package),behavior_cook.read_json(ROOT/'out/script-provider/profile.json'))
+            schema,programs=behavior_cook.contract(contract),behavior_cook.package(package)
+            assets=behavior_cook.named_assets(schema,programs,None if catalog is None else behavior_cook.read_catalog(catalog))
+            expected=behavior_cook.cook_key(schema,programs,behavior_cook.read_json(ROOT/'out/script-provider/profile.json'),assets)
             behavior_cook.require(expected==pointer['key']==evidence['key'],'stale provider cook; run script-provider cook')
             behavior_cook.require(evidence['outputs']=={p.name:behavior_cook.sha(p.read_bytes()) for p in (work/pointer['key']).iterdir() if p.name!='evidence.json'}, 'modified provider cook')
     elif args.action=='run':

@@ -84,7 +84,80 @@ float3 EvaluateSubsurfaceProfile(float3 distanceWorld, float radiusWorld)
                   EvaluateSubsurfaceChannelProfile(distanceWorld.y, radiusWorld),
                   EvaluateSubsurfaceChannelProfile(distanceWorld.z, radiusWorld));
 }
-// Matched finite-slab fit and normalization. See reference_subsurface.cpp for the calibration and attribution.
+/// ReferenceSubsurfaceSlabFractions: a slab's reflected and transmitted diffuse light in units of the base colour.
+struct SubsurfaceSlabFractions
+{
+    float Reflected;
+    float Transmitted;
+};
+/// EvaluateReferenceSubsurfaceSlab, with the same operations. See reference_subsurface.cpp for the attribution.
+SubsurfaceSlabFractions EvaluateSubsurfaceSlab(float albedo, float scaledThickness)
+{
+    const float clampedAlbedo = clamp(albedo, 0.0, 1.0);
+    const float opticalDepth = scaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
+    // Solve 8 (1 - F0) A = (1 - s^2) H^2 for s with H = H1 / (1 + (H1 - 1) s), a quadratic in s.
+    static const float CONSERVATIVE_H = LUDUS_REFERENCE_SUBSURFACE_SLAB_CONSERVATIVE_H;
+    static const float CONSERVATIVE_H_SQUARED = CONSERVATIVE_H * CONSERVATIVE_H;
+    static const float H_SLOPE = CONSERVATIVE_H - 1;
+    const float scaledAlbedo = LUDUS_REFERENCE_SUBSURFACE_SLAB_ALBEDO_SCALE * clampedAlbedo;
+    const float root = (CONSERVATIVE_H * sqrt(CONSERVATIVE_H_SQUARED + scaledAlbedo * (H_SLOPE * H_SLOPE - 1)) -
+                        scaledAlbedo * H_SLOPE) /
+                       (CONSERVATIVE_H_SQUARED + scaledAlbedo * H_SLOPE * H_SLOPE);
+    const float absorption =
+        root * (1 + LUDUS_REFERENCE_SUBSURFACE_SLAB_ABSORPTION_CORRECTION * (1 - root) * (1 - root));
+    const float absorptionSquared = absorption * absorption;
+    // The diffusion limit's decay rate is sqrt(3) s.
+    static const float DIFFUSION_RATE_SQUARED = 3;
+    const float decayRate =
+        min(1.0,
+            absorption * sqrt(DIFFUSION_RATE_SQUARED -
+                              absorptionSquared * (LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_BASE +
+                                                   LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_SLOPE * absorptionSquared)));
+    const float internalReflection = exp(-LUDUS_REFERENCE_SUBSURFACE_SLAB_INTERNAL_REFLECTION_RATE * absorption);
+    const float decay = exp(-decayRate * opticalDepth);
+    // Light that crosses the slab any number of times, attenuated and returned by both faces.
+    const float crossing = decay / (1 - internalReflection * decay * decay);
+
+    const float transientExcess = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_MINIMUM +
+                                  (1 - decayRate) * (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_BASE +
+                                                     LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_SLOPE * decayRate);
+    const float transmissionAmplitude =
+        decayRate *
+        (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE +
+         decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE +
+                      LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_CURVE * decayRate)) /
+        transientExcess;
+    const float transmissionTransient = exp(-(decayRate + transientExcess) * opticalDepth) / (1 - internalReflection);
+    float transmitted = max(0.0, transmissionAmplitude * (crossing - transmissionTransient));
+
+    const float reflectionLoss =
+        decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
+                     decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE +
+                                  LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_CURVE * decayRate));
+    const float reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE +
+                                 LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * decayRate;
+    const float reflectionTransient =
+        (1 - reflectionLoss / (1 - internalReflection)) * exp(-reflectionRate * opticalDepth);
+    const float reflected = clamp(1 - reflectionLoss * decay * crossing - reflectionTransient, 0.0, 1.0);
+    // Two Lambertian exits cannot return more than the light that entered.
+    if (clampedAlbedo * (reflected + transmitted) > 1)
+    {
+        transmitted = 1 / clampedAlbedo - reflected;
+    }
+
+    const float solidBlend =
+        clamp((scaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
+                  (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
+              0.0,
+              1.0);
+    static const float SMOOTHSTEP_SCALE = 3;
+    const float slabWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
+    SubsurfaceSlabFractions fractions;
+    fractions.Reflected = 1 - slabWeight * (1 - reflected);
+    fractions.Transmitted = slabWeight * transmitted;
+    return fractions;
+}
+/// ComputeSlabProfileScale: the factor of one channel's half-space profile on the entry's or the opposite face.
 float ComputeSlabProfileScale(float albedo,
                               float thicknessWorld,
                               float distanceWorld,
@@ -95,26 +168,11 @@ float ComputeSlabProfileScale(float albedo,
     {
         return isTransmission == true ? 0.0 : 1.0;
     }
-    const float solidBlend =
-        clamp((scaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
-                  (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
-              0.0,
-              1.0);
-    static const float SMOOTHSTEP_SCALE = 3;
-    const float thinWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
-    const float singleScatterAlbedo = clamp(albedo, 0.0, 1.0);
-    const float opticalDepth = scaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
-    const float root = 1 + sqrt(1 - singleScatterAlbedo);
-    const float reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE -
-                                 LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * singleScatterAlbedo;
-    const float reflection = (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
-                              LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE * singleScatterAlbedo) *
-                             (1 - exp(-reflectionRate * opticalDepth)) / (root * root);
+    const SubsurfaceSlabFractions fractions = EvaluateSubsurfaceSlab(albedo, scaledThickness);
     if (isTransmission == false)
     {
-        return 1 - thinWeight * (1 - reflection);
+        return fractions.Reflected;
     }
-
     const float radialThickness = thicknessWorld / distanceWorld;
     if (radialThickness >= SUBSURFACE_RADIUS_SCALE)
     {
@@ -124,15 +182,7 @@ float ComputeSlabProfileScale(float albedo,
     const float farTail = exp(-radialThickness / SUBSURFACE_FAR_DISTANCE_SCALE) - (1 - SUBSURFACE_FAR_CAPTURED);
     const float tail =
         (SUBSURFACE_NEAR_WEIGHT * nearTail + (1 - SUBSURFACE_NEAR_WEIGHT) * farTail) / GetSubsurfaceCapturedEnergy();
-    const float transmissionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_BASE -
-                                   LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_SLOPE * singleScatterAlbedo;
-    const float transmissionPower = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_BASE +
-                                    LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_SLOPE * singleScatterAlbedo;
-    const float transmissionDepth = exp(transmissionPower * log(opticalDepth));
-    const float transmission = (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE +
-                                LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE * singleScatterAlbedo) *
-                               (1 - exp(-opticalDepth)) * exp(-transmissionRate * transmissionDepth);
-    return tail > 0 ? thinWeight * min(tail, min(transmission, 1 - reflection)) / tail : 0.0;
+    return tail > 0 ? min(tail, fractions.Transmitted) / tail : 0.0;
 }
 /// Visit the region's hits in the near-child-first order of TraceBvh. Return the count and write either the
 /// requested hit by index or the nearest hit of the segment.

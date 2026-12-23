@@ -77,13 +77,16 @@ class ActionableDiagnosticTests(unittest.TestCase):
         self.assertEqual(['Default', 'Other'], [issue['location']['configuration'] for issue in error.diagnostics])
         self.assertTrue(all(issue['code'] == 'RenderGraphPort' for issue in error.diagnostics))
 
-    def test_forwarded_wire_uses_the_authored_producer_and_consumer_edges(self):
+    def test_disabled_node_checks_both_authored_wires_before_forwarding(self):
         self.config['nodes'].append({'id': 'skip', 'kind': 'ToneMap', 'exposure': 1, 'enabled': False})
         edge = next(item for item in self.config['edges'] if item['to'] == 'raster.scene')
         edge['from'] = 'skip.color'
         self.config['edges'].insert(0, {'from': 'camera.view', 'to': 'skip.color'})
-        issue, = self.fail().diagnostics
-        producer, consumer = issue['sites']
+        incoming, outgoing = self.fail().diagnostics
+        producer, input_site = incoming['sites']
+        output_site, consumer = outgoing['sites']
+        self.assertEqual(input_site['path'], '/configurations/0/edges/0/to')
+        self.assertEqual(output_site['path'], f"/configurations/0/edges/{self.config['edges'].index(edge)}/from")
         self.assertEqual(producer['path'], '/configurations/0/edges/0/from')
         self.assertEqual(consumer['path'], f"/configurations/0/edges/{self.config['edges'].index(edge)}/to")
         data = self.path.read_bytes()

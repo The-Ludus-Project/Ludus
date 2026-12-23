@@ -123,6 +123,117 @@ be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addre
 for the browser command. See the
 [GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
 
+## Double-float (binary32 pair)
+
+Use `<ludus/foundation/math/double_float.hpp>` with `Ludus::FoundationMath`.
+Include `math.luslh` from LUSL or `double_float.slang` from Slang. A
+`DoubleFloat` stores an unevaluated sum `High + Low` of two IEEE binary32 values
+(8 bytes on CPU and GPU) in canonical non-overlapping form
+(`|Low| <= 0.5 ulp(High)`). It gives about 48 significant bits (relative unit
+roundoff `u^2 = 2^-48`, where `u = 2^-24`) within the binary32 exponent range
+without requiring native `float64`.
+
+`DoubleFloat` is a distinct explicit type. It never substitutes implicitly for
+`float64` or `Complex64`. Metal and WebGPU remain on explicit types; see
+[shader language targets](../tooling/shader-language.md#targets).
+
+```cpp
+namespace math = ludus::foundation::math;
+const math::DoubleFloat distance = math::ComputeDoubleFloatDistance(1.25F, -2.5F, 0.75F, 5001.25F, 0.625F, -0.625F);
+const math::DoubleFloat cycles = math::ComputeDoubleFloatFractionalCycles(distance, math::MakeDoubleFloat(0.005F));
+const math::Complex32 phasor = math::EvaluateDoubleFloatPhase(math::NegateDoubleFloat(cycles));
+```
+
+### Error bounds and relative cost
+
+Error bounds are stated in `u^2 = 2^-48` units (`u = 2^-24`, one binary32 unit
+roundoff) from Joldes, Muller, and Popescu (2017) for finite canonical inputs
+with normal operands and results in `2^-102 <= |x| <= 2^126`. Operation counts
+are scalar floating-point instructions (counting `fma` as one instruction)
+compared with a single `float32` operation:
+
+| Operation | Algorithm | Relative error bound | Approximate cost vs `float32` |
+| --- | --- | --- | --- |
+| `MakeDoubleFloat(float32)` | Store `{value, 0}` | 0 (exact) | 1× (zero arithmetic) |
+| `MakeDoubleFloat(high, low)` | Knuth `TwoSum` (skips when `low == 0`) | 0 (exact) | 6 FLOPs |
+| `SubtractFloat32Exact(a, b)` | Knuth `TwoSum(a, -b)` | 0 (exact) | 6 FLOPs |
+| `RoundDoubleFloatToFloat32` | `High + Low` | 0.5 binary32 ulp | 1 FLOP |
+| `NegateDoubleFloat`, `ComputeDoubleFloatAbs` | Sign flip on both parts | 0 (exact) | 2 ops |
+| `AddDoubleFloat(df, f32)`, `SubtractDoubleFloat(df, f32)` | JMP17 Alg. 4 (`DWPlusFP`) | ≤ 2 `u^2` | 10 FLOPs (~10×) |
+| `AddDoubleFloat(df, df)`, `SubtractDoubleFloat(df, df)` | JMP17 Alg. 6 (`AccurateDWPlusDW`) | ≤ 3 `u^2` + 13 `u^3` | 20 FLOPs (~20×) |
+| `MultiplyDoubleFloat(df, f32)` | JMP17 Alg. 8 (`DWTimesFP1`, FMA) | ≤ 2 `u^2` | 6 FLOPs (~6×) |
+| `MultiplyDoubleFloat(df, df)` | JMP17 Alg. 12 (`DWTimesDW3`, FMA) | ≤ 4 `u^2` | 9 FLOPs (~9×) |
+| `DivideDoubleFloat(df, f32)` | JMP17 Alg. 15 (`DWDivFP`, FMA) | ≤ 3 `u^2` | 1 div + 7 FLOPs (~8×) |
+| `DivideDoubleFloat(df, df)` | JMP17 Alg. 17 (`DWDivDW2`, exact residual) | ≤ 10 `u^2` | 2 div + ~27 FLOPs (~30×) |
+| `ComputeDoubleFloatSquareRoot(df)` | One Newton step from `sqrt(High)` | ≤ 2 `u^2` (with IEEE `sqrt`) | 1 sqrt + 1 div + ~24 FLOPs (~26×) |
+| `ComputeDoubleFloatDistance` | Exact `float32` deltas, 3 squarings, 2 adds, `sqrt` | ~16 `u^2` | ~100 FLOPs |
+| `ComputeDoubleFloatFractionalCycles` | Divide + exact `DoubleFloat` `floor` | ~(48 − log₂(d/λ)) fractional bits | ~60 FLOPs |
+| `EvaluateDoubleFloatPhase` | Quadrant reduction to [−0.125, 0.125] cycles, `DOUBLE_FLOAT_TAU`, degree 10/11 Horner to `Complex32` | ≤ 1e-6 absolute (~1–2 binary32 ulps) | ~80 FLOPs |
+| `IsDoubleFloat*`, `CompareDoubleFloat` | Lexicographical compare on `(High, Low)` | Exact for canonical values | 2–4 comparisons |
+
+### Non-finite, overflow, and subnormal behavior
+
+- **NaN inputs:** propagate NaN in `High`; `Low` is unspecified or NaN. Predicate
+  comparisons return `false`; `CompareDoubleFloat` returns `0` for unordered
+  operands.
+- **Infinity and overflow:** when `High` overflows binary32 (`±3.4028235e38`),
+  `TwoSum` and `TwoProduct` compute `Inf - Inf = NaN` in the residual term, and
+  the final `QuickTwoSum` adds that NaN back into `High`, yielding `{NaN, NaN}`.
+  Intermediate overflow can occur before the final value overflows (for example,
+  `dx^2 > FLT_MAX` in `ComputeDoubleFloatDistance`). `MakeDoubleFloat(Inf, 0)`
+  preserves `{Inf, 0}` because it skips `TwoSum` when `low == 0`.
+- **Subnormals:** `TwoSum` remains exact without flush-to-zero (FTZ).
+  `TwoProduct` loses `Low` precision when `|a * b|` falls below `2^-126`.
+  On GPUs with FTZ, values with `|High| < 2^-102` lose their `Low` term when it
+  flushes to zero.
+- **Negative square root:** returns `{NaN, NaN}`, including `{0, negative}`.
+  Zero returns `{0, 0}`.
+- **Phase range:** `ComputeDoubleFloatFractionalCycles` retains fractional bits
+  while `|distance / wavelength| < 2^48`; at `10^6` wavelengths, error stays
+  below `1e-7` cycles (compared with more than `1e-2` cycles in `float32`).
+
+### Fast math and compiler output
+
+The error-free transformations require IEEE round-to-nearest without
+reassociation and correctly rounded fused multiply-add (`fma`).
+
+- **C++ (`double_float.cpp`):** compiled with `-ffp-contract=off` so only
+  explicit `std::fma` calls fuse. `scalar.hpp` rejects `-ffast-math` and
+  `-ffinite-math-only`.
+- **Metal compute and ray passes:** compiled with `MTLMathModeSafe`
+  (`ConfigureMetalComputeLibrary`). Verified on Apple M5 with both direct
+  Slang→MSL and Slang→SPIR-V→SPIRV-Cross→MSL: `fma` stays fused and error terms
+  stay intact. In the 173,440-case installed parity corpus on Apple M5, all
+  `Add`, `Subtract`, `Multiply`, `Abs`, `Compare`, and `EvaluateDoubleFloatPhase`
+  results matched the C++ mirror bit for bit; `sqrt(pi)` and the
+  1,000,000-wavelength fractional-cycle `Low` word differed by 1 ulp (`3.6e-15`
+  and `2.3e-10` cycles respectively) because hardware `float32` division allows
+  up to 2.5 ulps even in `MTLMathModeSafe`.
+- **Metal raster stages:** vertex and fragment libraries compile with default
+  fast math, which folds error terms and destroys long-distance phases (7 of 7
+  probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
+  to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
+  rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
+- **SPIR-V and WGSL:** Slang 2026.1.2 emits explicit `GLSL.std.450 Fma` (33
+  instructions in the full probe) and un-reassociated `OpFAdd`/`OpFSub`/`OpFMul`
+  with no `NoContraction` or `RelaxedPrecision` decorations. WGSL preserves
+  `fma(...)`, parenthesized error terms, and exact `f32` literals for
+  `DOUBLE_FLOAT_TAU`.
+
+### References
+
+- T. J. Dekker, "A floating-point technique for extending the available
+  precision", *Numerische Mathematik* 18(3), 224–242, 1971.
+  https://doi.org/10.1007/BF01397083
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, 3rd ed., §4.2.2
+  (Theorem B, TwoSum), 1998.
+- Y. Hida, X. S. Li, D. H. Bailey, "Algorithms for quad-double precision
+  floating point arithmetic", ARITH-15, pp. 155–162, 2001.
+  https://doi.org/10.1109/ARITH.2001.930115
+- M. Joldes, J.-M. Muller, V. Popescu, "Tight and rigorous error bounds for
+  basic building blocks of double-word arithmetic", *ACM TOMS* 44(2), Art. 15,
+  2017. https://doi.org/10.1145/3121432
+
 ## Quick examples
 
 ### 2D affine transform

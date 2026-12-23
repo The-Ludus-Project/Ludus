@@ -83,10 +83,9 @@ struct SubsurfaceSlab final
     float32 ScaledThickness;
     bool IsTransmission;
 };
-// The two planar faces share one diffuse albedo budget. This is a fit to the all-order slab comparator's axial
-// diffuse data. Thanks to Craig Donner and Henrik Wann Jensen, "Light Diffusion in Multi-Layered Translucent
-// Materials", SIGGRAPH 2005, section 3, https://cseweb.ucsd.edu/~henrik/papers/layered/, for treating finite-slab
-// reflectance and transmittance jointly. This fit keeps Ludus's existing lateral kernel and does not use multipoles.
+/// The factor of one channel's half-space profile at an exit on the entry's side or, with IsTransmission, on the
+/// opposite face. The profile integrates to one over the near plane and to its tail beyond the thickness over the far
+/// one, so the far factor divides the slab's transmitted fraction by that tail.
 float32
 ComputeSlabProfileScale(const ReferenceSubsurfaceEntry& entry, usize channel, const SubsurfaceSlab& slab) noexcept
 {
@@ -95,26 +94,12 @@ ComputeSlabProfileScale(const ReferenceSubsurfaceEntry& entry, usize channel, co
     {
         return slab.IsTransmission == true ? 0.0F : 1.0F;
     }
-    const float32 solidBlend =
-        math::Clamp((slab.ScaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
-                        (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
-                    0.0F,
-                    1.0F);
-    constexpr float32 SMOOTHSTEP_SCALE = 3;
-    const float32 thinWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
-    const float32 singleScatterAlbedo = math::Clamp(GetComponent(entry.Albedo, channel), 0.0F, 1.0F);
-    const float32 opticalDepth = slab.ScaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
-    const float32 root = 1 + math::Sqrt(1 - singleScatterAlbedo);
-    const float32 reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE -
-                                   LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * singleScatterAlbedo;
-    const float32 reflection = (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
-                                LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE * singleScatterAlbedo) *
-                               (1 - Exp(-reflectionRate * opticalDepth)) / (root * root);
+    const ReferenceSubsurfaceSlabFractions fractions =
+        EvaluateReferenceSubsurfaceSlab(GetComponent(entry.Albedo, channel), slab.ScaledThickness);
     if (slab.IsTransmission == false)
     {
-        return 1 - thinWeight * (1 - reflection);
+        return fractions.Reflected;
     }
-
     const float32 radialThickness = slab.ThicknessWorld / distanceWorld;
     if (radialThickness >= RADIUS_SCALE)
     {
@@ -123,15 +108,7 @@ ComputeSlabProfileScale(const ReferenceSubsurfaceEntry& entry, usize channel, co
     const float32 nearTail = Exp(-radialThickness) - (1 - NEAR_CAPTURED);
     const float32 farTail = Exp(-radialThickness / FAR_DISTANCE_SCALE) - (1 - FAR_CAPTURED);
     const float32 tail = (NEAR_WEIGHT * nearTail + (1 - NEAR_WEIGHT) * farTail) / GetCapturedEnergy();
-    const float32 transmissionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_BASE -
-                                     LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_SLOPE * singleScatterAlbedo;
-    const float32 transmissionPower = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_BASE +
-                                      LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_SLOPE * singleScatterAlbedo;
-    const float32 transmissionDepth = Exp(transmissionPower * Log(opticalDepth));
-    const float32 transmission = (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE +
-                                  LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE * singleScatterAlbedo) *
-                                 (1 - Exp(-opticalDepth)) * Exp(-transmissionRate * transmissionDepth);
-    return tail > 0 ? thinWeight * math::Min(tail, math::Min(transmission, 1 - reflection)) / tail : 0.0F;
+    return tail > 0 ? math::Min(tail, fractions.Transmitted) / tail : 0.0F;
 }
 /// The probe frame of an entry normal: the normal, then the two tangents of the reference BSDF's basis.
 struct SubsurfaceFrame final
@@ -284,6 +261,78 @@ Status BuildReferenceSubsurfaceRegions(ReferenceSceneData& inoutScene) noexcept
                                         : LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
     }
     return Status::Ready;
+}
+// Thanks to Bruce Hapke, "Bidirectional reflectance spectroscopy: 1. Theory", JGR 86(B4), 1981, pp. 3039-3054,
+// https://doi.org/10.1029/JB086iB04p03039, for approximating Chandrasekhar's H by a rational function of
+// sqrt(1 - alpha), which makes the half-space reflectance invertible in closed form. This file replaces its value at
+// alpha = 1 by the exact one and corrects the root. Thanks to Craig Donner and Henrik Wann Jensen, "Light Diffusion in
+// Multi-Layered Translucent Materials", SIGGRAPH 2005, section 3, https://cseweb.ucsd.edu/~henrik/papers/layered/, for
+// treating finite-slab reflectance and transmittance jointly. This fit keeps Ludus's existing lateral kernel and does
+// not use multipoles.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the unitless base colour, then the thickness over the distance.
+ReferenceSubsurfaceSlabFractions EvaluateReferenceSubsurfaceSlab(float32 albedo, float32 scaledThickness) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    const float32 clampedAlbedo = math::Clamp(albedo, 0.0F, 1.0F);
+    const float32 opticalDepth = scaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
+    // Solve 8 (1 - F0) A = (1 - s^2) H^2 for s with H = H1 / (1 + (H1 - 1) s), a quadratic in s.
+    constexpr float32 CONSERVATIVE_H = LUDUS_REFERENCE_SUBSURFACE_SLAB_CONSERVATIVE_H;
+    constexpr float32 CONSERVATIVE_H_SQUARED = CONSERVATIVE_H * CONSERVATIVE_H;
+    constexpr float32 H_SLOPE = CONSERVATIVE_H - 1;
+    const float32 scaledAlbedo = LUDUS_REFERENCE_SUBSURFACE_SLAB_ALBEDO_SCALE * clampedAlbedo;
+    const float32 root = (CONSERVATIVE_H * math::Sqrt(CONSERVATIVE_H_SQUARED + scaledAlbedo * (H_SLOPE * H_SLOPE - 1)) -
+                          scaledAlbedo * H_SLOPE) /
+                         (CONSERVATIVE_H_SQUARED + scaledAlbedo * H_SLOPE * H_SLOPE);
+    const float32 absorption =
+        root * (1 + LUDUS_REFERENCE_SUBSURFACE_SLAB_ABSORPTION_CORRECTION * (1 - root) * (1 - root));
+    const float32 absorptionSquared = absorption * absorption;
+    // The diffusion limit's decay rate is sqrt(3) s.
+    constexpr float32 DIFFUSION_RATE_SQUARED = 3;
+    const float32 decayRate = math::Min(
+        1.0F,
+        absorption * math::Sqrt(DIFFUSION_RATE_SQUARED -
+                                absorptionSquared * (LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_BASE +
+                                                     LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_SLOPE * absorptionSquared)));
+    const float32 internalReflection = Exp(-LUDUS_REFERENCE_SUBSURFACE_SLAB_INTERNAL_REFLECTION_RATE * absorption);
+    const float32 decay = Exp(-decayRate * opticalDepth);
+    // Light that crosses the slab any number of times, attenuated and returned by both faces.
+    const float32 crossing = decay / (1 - internalReflection * decay * decay);
+
+    const float32 transientExcess = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_MINIMUM +
+                                    (1 - decayRate) * (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_BASE +
+                                                       LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_SLOPE * decayRate);
+    const float32 transmissionAmplitude =
+        decayRate *
+        (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE +
+         decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE +
+                      LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_CURVE * decayRate)) /
+        transientExcess;
+    const float32 transmissionTransient = Exp(-(decayRate + transientExcess) * opticalDepth) / (1 - internalReflection);
+    float32 transmitted = math::Max(0.0F, transmissionAmplitude * (crossing - transmissionTransient));
+
+    const float32 reflectionLoss =
+        decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
+                     decayRate * (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE +
+                                  LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_CURVE * decayRate));
+    const float32 reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE +
+                                   LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * decayRate;
+    const float32 reflectionTransient =
+        (1 - reflectionLoss / (1 - internalReflection)) * Exp(-reflectionRate * opticalDepth);
+    const float32 reflected = math::Clamp(1 - reflectionLoss * decay * crossing - reflectionTransient, 0.0F, 1.0F);
+    // Two Lambertian exits cannot return more than the light that entered.
+    if (clampedAlbedo * (reflected + transmitted) > 1)
+    {
+        transmitted = 1 / clampedAlbedo - reflected;
+    }
+
+    const float32 solidBlend =
+        math::Clamp((scaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
+                        (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
+                    0.0F,
+                    1.0F);
+    constexpr float32 SMOOTHSTEP_SCALE = 3;
+    const float32 slabWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
+    return { .Reflected = 1 - slabWeight * (1 - reflected), .Transmitted = slabWeight * transmitted };
 }
 math::Vector3 EvaluateReferenceSubsurfaceProfile(math::Vector3 distanceWorld, float32 radiusWorld) noexcept
 {

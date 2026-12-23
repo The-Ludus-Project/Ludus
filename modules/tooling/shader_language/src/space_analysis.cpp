@@ -1,15 +1,15 @@
 // Coordinate-space rules over the checked LUSL syntax tree
 // (docs/architecture/shading-language.md#matrices-and-coordinate-spaces).
 //
-// A vector type may name the space its values are in (`float32x3<World>`), and a matrix type the
-// spaces it maps between (`float32x4x4<World, Clip>`, source first, as in the `WorldToClip`
+// A numeric scalar or vector names one space (`float32<World>`, `uint32x2<Pixel>`). A matrix names
+// the spaces it maps between (`float32x4x4<World, Clip>`, source first, as in the `WorldToClip`
 // naming rule). Spaces are erased by lowering; this pass only reports values of two different
 // spaces meeting. A value without a space adopts the space of its context, so untagged code
 // checks as before.
 //
 // Spaces propagate through names, fields, swizzles, array elements, unary and arithmetic
-// operators, `?:`, constructions and conversions from one tagged vector, intrinsics whose result
-// is a vector or matrix (`transpose` swaps the spaces), and function returns. `M * v` requires v
+// operators, `?:`, constructions and numeric conversions, coordinate-valued intrinsics
+// (`transpose` swaps the spaces), and function returns. `M * v` requires v
 // in M's source space and yields M's destination space; `A * B` requires B's destination to be
 // A's source and maps from B's source to A's destination.
 
@@ -17,6 +17,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "internal/intrinsics.hpp"
 #include "internal/type_table.hpp"
 
 namespace ludus::tooling::shader_language::internal
@@ -27,7 +28,7 @@ using foundation::Array;
 using foundation::uint32;
 using foundation::uint8;
 
-/// The spaces of a value: a vector's space is To; a matrix maps From to To. NO_SYMBOL when absent.
+/// The spaces of a value: a coordinate uses To; a matrix maps From to To. NO_SYMBOL when absent.
 struct Spaces final
 {
     uint32 From = NO_SYMBOL;
@@ -72,13 +73,19 @@ public:
         {
             return false;
         }
+        mModelOrNull = &model;
+        visitInitializers(0);
         for (const FunctionBody& body : mBodies)
         {
             mModelOrNull = body.Specialization == NO_SPECIALIZATION ? &model : &mSpecializedModels[body.Specialization];
             mFunction = body.Function;
             for (uint32 child = firstChild(body.Node); child != NO_NODE; child = nextSibling(child))
             {
-                if (getKind(child) == SyntaxKind::Block)
+                if (getKind(child) == SyntaxKind::Parameter)
+                {
+                    visitDeclaration(child);
+                }
+                else if (getKind(child) == SyntaxKind::Block)
                 {
                     visitStatement(child);
                 }
@@ -151,17 +158,10 @@ private:
         return node == NO_NODE ? NO_SYMBOL : getModel().NodeSymbols[node];
     }
 
-    [[nodiscard]] TypeKind getTypeKind(uint32 node) const noexcept
+    [[nodiscard]] const SemanticType& getShape(uint32 node) const noexcept
     {
         const uint32 type = node == NO_NODE ? NO_TYPE : getModel().NodeTypes[node];
-        return type < getModel().Types.GetSize() ? getModel().Types[type].Kind : TypeKind::Error;
-    }
-
-    /// True when expression `node` is a vector or matrix, whose value can carry spaces.
-    [[nodiscard]] bool canCarry(uint32 node) const noexcept
-    {
-        const TypeKind kind = getTypeKind(node);
-        return kind == TypeKind::Vector || kind == TypeKind::Matrix;
+        return getModel().Types[type < getModel().Types.GetSize() ? type : TypeTable::ERROR_TYPE];
     }
 
     // ----- Declared spaces -----------------------------------------------------------------------
@@ -174,6 +174,11 @@ private:
             return Spaces{};
         }
         const uint32 first = firstChild(type);
+        if (getShape(type).Kind == TypeKind::Resource)
+        {
+            // The element has a space, independent of the address used to read it.
+            return getTypeSpaces(first);
+        }
         const uint32 second = nextSibling(first);
         const uint32 firstSpace = getSpaceSymbol(first);
         if (second == NO_NODE)
@@ -190,8 +195,8 @@ private:
 
     [[nodiscard]] uint32 getSpaceSymbol(uint32 argument) const noexcept
     {
-        const uint32 symbol = argument == NO_NODE ? NO_SYMBOL : mInputs.Model.NodeSymbols[argument];
-        return symbol != NO_SYMBOL && mInputs.Model.Symbols[symbol].Kind == SymbolKind::Space ? symbol : NO_SYMBOL;
+        const uint32 symbol = getSymbol(argument);
+        return symbol != NO_SYMBOL && getModel().Symbols[symbol].Kind == SymbolKind::Space ? symbol : NO_SYMBOL;
     }
 
     /// The spaces a variable, parameter or field is declared with, or a function returns.
@@ -248,7 +253,7 @@ private:
         return space == NO_SYMBOL ? std::string_view() : spell(mInputs.Model.Symbols[space].NameToken);
     }
 
-    /// Append "World" for a vector's space or "World to Clip" for a matrix's.
+    /// Append "World" for a coordinate or "World to Clip" for a matrix's.
     void appendSpaces(DiagnosticMessage& inoutMessage, const Spaces& spaces) const noexcept
     {
         if (spaces.IsMatrix() == true)
@@ -260,12 +265,22 @@ private:
     }
 
     /// Append the repair for a value in `found` where `expected` is required.
-    void appendRepair(DiagnosticMessage& inoutMessage, const Spaces& expected, const Spaces& found) const noexcept
+    void appendRepair(DiagnosticMessage& inoutMessage,
+                      const Spaces& expected,
+                      const Spaces& found,
+                      const SemanticType& shape) const noexcept
     {
         if (expected.IsMatrix() == true || found.IsMatrix() == true)
         {
             AppendPart(inoutMessage, "; use a matrix from ");
             appendSpaces(inoutMessage, expected);
+            return;
+        }
+        if (shape.Kind == TypeKind::Scalar || IsIntegerScalar(shape.Scalar) == true)
+        {
+            AppendPart(inoutMessage, ". Use a value expressed in ");
+            AppendPart(inoutMessage, getSpaceName(expected.To));
+            AppendPart(inoutMessage, ". A numeric cast preserves the original space");
             return;
         }
         AppendPart(inoutMessage, "; transform it with a matrix from ");
@@ -277,7 +292,7 @@ private:
     /// Report a value in `found` that meets `expected`, which `what` names (a target, a parameter).
     void requireSpaces(const Spaces& expected,
                        const Spaces& found,
-                       uint32 token,
+                       uint32 value,
                        std::string_view what,
                        std::string_view name) noexcept
     {
@@ -290,8 +305,8 @@ private:
         appendSpaces(message, expected);
         AppendPart(message, found.IsMatrix() == true ? ", but this value maps " : ", but this value is in ");
         appendSpaces(message, found);
-        appendRepair(message, expected, found);
-        report(token, message);
+        appendRepair(message, expected, found, getShape(value));
+        report(getNode(value).FirstToken, message);
     }
 
     /// The common spaces of two operands of `operation`; reports when both carry different ones.
@@ -309,6 +324,7 @@ private:
             appendSpaces(message, right);
             AppendPart(message, "; transform one into the other's space first");
             report(operation, message);
+            return Spaces{};
         }
         return left;
     }
@@ -341,14 +357,10 @@ private:
                 const uint32 value = nextSibling(target);
                 const Spaces targetSpaces = evaluate(target);
                 const Spaces valueSpaces = evaluate(value);
-                // `v *= M` applies a matrix; only a matrix product changes spaces.
-                if (getTypeKind(value) != TypeKind::Matrix || getTypeKind(target) == TypeKind::Matrix)
+                // A scalar factor scales a matrix without changing either of its spaces.
+                if (getShape(target).Kind != TypeKind::Matrix || getShape(value).Kind == TypeKind::Matrix)
                 {
-                    requireSpaces(targetSpaces,
-                                  valueSpaces,
-                                  getNode(value).FirstToken,
-                                  "target",
-                                  spell(getNode(target).Token));
+                    requireSpaces(targetSpaces, valueSpaces, value, "target", spell(getNode(target).Token));
                 }
                 return;
             }
@@ -415,6 +427,23 @@ private:
         }
     }
 
+    /// Check constants and field defaults outside the function bodies.
+    void visitInitializers(uint32 scope) noexcept
+    {
+        for (uint32 child = firstChild(scope); child != NO_NODE; child = nextSibling(child))
+        {
+            const SyntaxKind kind = getKind(child);
+            if (kind == SyntaxKind::VariableDeclaration)
+            {
+                visitDeclaration(child);
+            }
+            else if (kind == SyntaxKind::StructDeclaration || kind == SyntaxKind::ExtensionDeclaration)
+            {
+                visitInitializers(child);
+            }
+        }
+    }
+
     void visitDeclaration(uint32 node) noexcept
     {
         uint32 child = skipAttributes(firstChild(node));
@@ -424,12 +453,20 @@ private:
         {
             child = nextSibling(child);
         }
+        if (getKind(child) == SyntaxKind::Semantic)
+        {
+            child = nextSibling(child);
+        }
         if (child == NO_NODE || getKind(child) == SyntaxKind::VoidInitializer)
         {
             return;
         }
         const Spaces value = evaluate(child);
-        requireSpaces(declared, value, getNode(child).FirstToken, "variable", spell(getNode(node).Token));
+        requireSpaces(declared,
+                      value,
+                      child,
+                      getKind(node) == SyntaxKind::Parameter ? "parameter" : "variable",
+                      spell(getNode(node).Token));
     }
 
     void visitIf(uint32 node) noexcept
@@ -459,7 +496,7 @@ private:
         const Spaces found = evaluate(value);
         requireSpaces(getDeclaredSpaces(mFunction),
                       found,
-                      getNode(value).FirstToken,
+                      value,
                       "the result of",
                       spell(getModel().Symbols[mFunction].NameToken));
     }
@@ -475,19 +512,15 @@ private:
         return Spaces{};
     }
 
-    /// Keep `spaces` only when `node` is a vector or matrix; a vector keeps no source space.
+    /// A component can carry a coordinate, but a matrix entry has no single space.
     [[nodiscard]] Spaces carry(uint32 node, const Spaces& spaces) const noexcept
     {
-        const TypeKind kind = getTypeKind(node);
-        if (kind == TypeKind::Matrix)
+        const SemanticType& shape = getShape(node);
+        if (spaces.IsMatrix() == true)
         {
-            return spaces;
+            return shape.Kind == TypeKind::Matrix ? spaces : Spaces{};
         }
-        if (kind == TypeKind::Vector && spaces.IsMatrix() == false)
-        {
-            return spaces;
-        }
-        return Spaces{};
+        return IsCoordinateType(shape) == true ? spaces : Spaces{};
     }
 
     [[nodiscard]] Spaces evaluate(uint32 node) noexcept
@@ -499,6 +532,7 @@ private:
         switch (getKind(node))
         {
             case SyntaxKind::Name:
+            case SyntaxKind::ScopeExpression:
                 return getDeclaredSpaces(getSymbol(node));
             case SyntaxKind::MemberExpression: {
                 const Spaces object = evaluate(firstChild(node));
@@ -514,9 +548,10 @@ private:
                 const uint32 object = firstChild(node);
                 const Spaces spaces = evaluate(object);
                 (void)evaluate(nextSibling(object));
-                return getTypeKind(object) == TypeKind::Array ? spaces : Spaces{};
+                return getShape(object).Kind == TypeKind::Array ? spaces : carry(node, spaces);
             }
             case SyntaxKind::ParenthesizedExpression:
+                return evaluate(firstChild(node));
             case SyntaxKind::UnaryExpression:
                 return carry(node, evaluate(firstChild(node)));
             case SyntaxKind::BinaryExpression:
@@ -538,7 +573,7 @@ private:
                     const Spaces found = evaluate(value);
                     requireSpaces(getDeclaredSpaces(getSymbol(field)),
                                   found,
-                                  getNode(value).FirstToken,
+                                  value,
                                   "field",
                                   spell(getNode(field).Token));
                 }
@@ -546,12 +581,6 @@ private:
             default:
                 return evaluateChildren(node);
         }
-    }
-
-    [[nodiscard]] bool isComparison(std::string_view operation) const noexcept
-    {
-        return operation == "==" || operation == "!=" || operation == "<" || operation == ">" || operation == "<=" ||
-               operation == ">=";
     }
 
     [[nodiscard]] Spaces evaluateBinary(uint32 node) noexcept
@@ -562,36 +591,31 @@ private:
         const Spaces rightSpaces = evaluate(right);
         const uint32 operation = getNode(node).Token;
         const std::string_view spelling = spell(operation);
-        const TypeKind leftKind = getTypeKind(left);
-        const TypeKind rightKind = getTypeKind(right);
+        const TypeKind leftKind = getShape(left).Kind;
+        const TypeKind rightKind = getShape(right).Kind;
         if (spelling == "*" && leftKind == TypeKind::Matrix)
         {
             return applyMatrix(leftSpaces, rightSpaces, rightKind, operation);
         }
-        if (spelling == "*" && rightKind == TypeKind::Matrix && leftKind == TypeKind::Vector)
+        if (rightKind == TypeKind::Matrix && leftKind != TypeKind::Matrix)
         {
-            // `v * M` is the row-vector product; its spaces are not modeled.
-            return Spaces{};
-        }
-        if (spelling == "&&" || spelling == "||")
-        {
-            return Spaces{};
-        }
-        if (isComparison(spelling) == true)
-        {
-            (void)join(leftSpaces, rightSpaces, operation);
-            return Spaces{};
-        }
-        if (leftKind == TypeKind::Scalar || leftKind == TypeKind::UntypedFloat || leftKind == TypeKind::UntypedInteger)
-        {
+            // The type checker already rejects row-vector products.
             return carry(node, rightSpaces);
         }
-        if (rightKind == TypeKind::Scalar || rightKind == TypeKind::UntypedFloat ||
-            rightKind == TypeKind::UntypedInteger)
+        if (leftKind == TypeKind::Matrix && rightKind != TypeKind::Matrix)
         {
             return carry(node, leftSpaces);
         }
-        return carry(node, join(leftSpaces, rightSpaces, operation));
+
+        // Check comparisons and division before discarding their result space. Only two
+        // explicitly tagged scalar distances cancel. Dividing by a plain scale keeps the tag.
+        const Spaces common = join(leftSpaces, rightSpaces, operation);
+        if (spelling == "/" && getShape(node).Kind == TypeKind::Scalar && leftSpaces.IsTagged() == true &&
+            rightSpaces.IsTagged() == true)
+        {
+            return Spaces{};
+        }
+        return carry(node, common);
     }
 
     /// The spaces of `M * v` or `A * B` for a matrix `M` or `A` with spaces `matrix`.
@@ -633,9 +657,10 @@ private:
     {
         const uint32 callee = firstChild(node);
         const CallKind kind = getModel().NodeCallKinds[node];
+        Spaces receiver;
         if (getKind(callee) == SyntaxKind::MemberExpression)
         {
-            (void)evaluate(firstChild(callee));
+            receiver = evaluate(firstChild(callee));
         }
         uint32 function = NO_SYMBOL;
         if (kind == CallKind::Function || kind == CallKind::Method)
@@ -656,7 +681,7 @@ private:
             }
             else if (kind != CallKind::ResourceMethod)
             {
-                joined = join(joined, found, getNode(value).FirstToken);
+                joined = join(joined, found, getNode(callee).Token);
             }
         }
         switch (kind)
@@ -664,12 +689,17 @@ private:
             case CallKind::Function:
             case CallKind::Method:
                 return function == NO_SYMBOL ? Spaces{} : carry(node, getDeclaredSpaces(function));
-            case CallKind::Intrinsic:
-                if (spell(getNode(callee).Token) == "transpose")
+            case CallKind::ResourceMethod:
+                // Sampling and loading read elements. Dimensions describe the resource itself.
+                return spell(getNode(callee).Token) == "GetDimensions" ? Spaces{} : carry(node, receiver);
+            case CallKind::Intrinsic: {
+                const IntrinsicSpace result = INTRINSICS[getSymbol(node)].ResultSpace;
+                if (result == IntrinsicSpace::Transpose && joined.IsMatrix() == true)
                 {
-                    return joined.IsMatrix() == true ? Spaces{joined.To, joined.From} : Spaces{};
+                    return Spaces{joined.To, joined.From};
                 }
-                return carry(node, joined);
+                return result == IntrinsicSpace::Preserve ? carry(node, joined) : Spaces{};
+            }
             case CallKind::Construction:
             case CallKind::Conversion:
                 return carry(node, joined);
@@ -689,7 +719,7 @@ private:
         const uint32 parameter = getModel().Members[declared.FirstMember + position];
         requireSpaces(getDeclaredSpaces(parameter),
                       found,
-                      getNode(firstChild(argument)).FirstToken,
+                      firstChild(argument),
                       "parameter",
                       spell(getModel().Symbols[parameter].NameToken));
     }

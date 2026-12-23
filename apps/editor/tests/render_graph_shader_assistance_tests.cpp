@@ -3,11 +3,14 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/code_navigation.h"
 #include "internal/error_list.h"
 #include "internal/render_graph_code_document.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/renderer_workspace.h"
+
+#include <ludus/foundation/base/types.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -25,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
+#include <QTextDocument>
 
 using namespace ludus::editor;
 
@@ -226,6 +230,114 @@ TEST_CASE("Choosing a shader context from the status bar picker drops the previo
     CHECK(editor.GetShaderContextState().Selected == QStringLiteral("Depth"));
     CHECK(contextsOrNull->currentData().toString() == QStringLiteral("Depth"));
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
+}
+
+TEST_CASE("F12 and modifier-click resolve definitions in a shared LUSL header's selected draft",
+          "[editor][render-graph][assistance][header-navigation]")
+{
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir package(
+        MakeAssistancePackage(temporary, {{"color.slang", "color.lusl"}, {"depth.slang", "depth.lusl"}}));
+    const QString color = QStringLiteral("main_shaders/color.lusl");
+    const QString depth = QStringLiteral("main_shaders/depth.lusl");
+    const QString header = QStringLiteral("main_shaders/shared.luslh");
+    const QString helper = QStringLiteral("main_shaders/helper.luslh");
+    WriteSource(package, color, "#include \"shared.luslh\"\nfloat64 PSMain() { return SampleValue(); }\n");
+    WriteSource(package, depth, "#include \"bridge.luslh\"\nfloat64 DepthMain() { return SampleValue(); }\n");
+    WriteSource(package, QStringLiteral("main_shaders/bridge.luslh"), "#include \"shared.luslh\"\n");
+    WriteSource(package, header, "#pragma once\n");
+    WriteSource(package, helper, "#pragma once\n");
+
+    CodeEditorArea area;
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetCodeEditorArea(area);
+    workspace.SetProject(temporary.path(), 1);
+    workspace.SetBuildSettings(MakeSettings(temporary));
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(package.filePath(QStringLiteral("main.lurender.json"))) == true);
+    // Neither definition exists on disk. The depth module also supplies a declaration
+    // before the shared include, which checking the header in isolation would miss.
+    RenderGraphDocument& graph = workspace.GetDocument();
+    REQUIRE(graph.SetText(helper, "#pragma once\nfloat64 ReadValue() { return 1.0; }\n") ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(graph.SetText(header,
+                          "#pragma once\n#include \"helper.luslh\"\n"
+                          "float64 LocalValue() { return ReadValue(); }\n"
+                          "float64 SampleValue() { return LocalValue(); }\n") == RenderGraphDocumentStatus::Ok);
+    REQUIRE(graph.SetText(depth, "float64 ReadDepth() { return 2.0; }\n" + graph.GetDraft(depth)) ==
+            RenderGraphDocumentStatus::Ok);
+    area.resize(1000, 650);
+    area.show();
+    area.activateWindow();
+    const auto open = [&](const QString& file) -> CodeEditor& {
+        REQUIRE(workspace.OpenGraphSource(file) == true);
+        REQUIRE(area.GetActiveTabOrNull() != nullptr);
+        CodeEditor& editor = area.GetActiveTabOrNull()->GetEditor();
+        editor.setFocus();
+        // Let Qt deliver the tab change and register its widget shortcuts before sending F12.
+        QTest::qWait(0);
+        REQUIRE(QTest::qWaitFor([&editor]() { return editor.hasFocus(); }, PREPARATION_WAIT_MILLISECONDS));
+        return editor;
+    };
+    const auto goToDefinition =
+        [&](CodeEditor& inoutEditor, const QString& name, const QString& destination, bool shouldClick) {
+            const qsizetype call = inoutEditor.toPlainText().lastIndexOf(name);
+            REQUIRE(call >= 0);
+            QTextCursor cursor(inoutEditor.document());
+            cursor.setPosition(static_cast<ludus::foundation::int32>(call) + 1);
+            inoutEditor.setTextCursor(cursor);
+            QSignalSpy requests(&inoutEditor.GetNavigation(), &CodeNavigation::Requested);
+            if (shouldClick == true)
+            {
+                // Qt maps ControlModifier to Command on macOS.
+                QTest::mouseClick(inoutEditor.viewport(),
+                                  Qt::LeftButton,
+                                  Qt::ControlModifier,
+                                  inoutEditor.cursorRect().center());
+            }
+            else
+            {
+                QTest::keyClick(&inoutEditor, Qt::Key_F12);
+            }
+            REQUIRE(inoutEditor.GetLanguage() == CodeLanguage::Lusl);
+            REQUIRE(inoutEditor.isReadOnly() == false);
+            REQUIRE(requests.size() == 1);
+            const qsizetype declaration = QString::fromUtf8(graph.GetDraft(destination)).indexOf(name);
+            const bool hasArrived = QTest::qWaitFor(
+                [&]() {
+                    CodeDocumentTab* tabOrNull = area.GetActiveTabOrNull();
+                    return tabOrNull != nullptr && tabOrNull->GetPath() == destination &&
+                           tabOrNull->GetEditor().textCursor().selectedText() == name &&
+                           tabOrNull->GetEditor().textCursor().selectionStart() == declaration;
+                },
+                PREPARATION_WAIT_MILLISECONDS);
+            INFO(inoutEditor.GetShaderContextState().Message.toUtf8().constData());
+            REQUIRE(hasArrived == true);
+        };
+
+    CodeEditor& shared = open(header);
+    CHECK(shared.GetShaderContextState().IsAvailable == true);
+    goToDefinition(shared, QStringLiteral("LocalValue"), header, false);
+    REQUIRE(shared.GetShaderContextState().Contexts.size() == 2);
+    CHECK(shared.GetShaderContextState().Selected == QStringLiteral("Color"));
+    goToDefinition(shared, QStringLiteral("ReadValue"), helper, true);
+    CodeEditor& nested = open(header);
+    REQUIRE(nested.RequestShaderContext(QStringLiteral("Depth")) == true);
+    REQUIRE(QTest::qWaitFor([&]() { return nested.GetAnalysisSource() == QStringLiteral("luslc"); },
+                            PREPARATION_WAIT_MILLISECONDS));
+    QTextCursor edit = nested.document()->find(QStringLiteral("ReadValue"));
+    REQUIRE(edit.isNull() == false);
+    edit.insertText(QStringLiteral("ReadDepth"));
+    goToDefinition(nested, QStringLiteral("ReadDepth"), depth, false);
+    goToDefinition(open(depth), QStringLiteral("SampleValue"), header, false);
+    QFile saved(package.filePath(header));
+    REQUIRE(saved.open(QIODevice::ReadOnly) == true);
+    CHECK(saved.readAll() == "#pragma once\n");
 }
 
 TEST_CASE("Shared header edits refresh inactive shader tabs and Error List from the current draft",

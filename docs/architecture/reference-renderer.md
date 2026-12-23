@@ -68,12 +68,46 @@ qualifies only the capture.
 
 | Input | What RT1 can evaluate | Where the comparison stops |
 | --- | --- | --- |
-| Geometry and textures | Frozen triangle instances with retained texture data and a [fixed capture mip](renderer-systems.md#reference-workflow-and-frozen-profile) | No per-ray footprint selection. A static capture cannot qualify animated refits. |
+| Geometry and textures | Frozen triangle instances with retained texture data and a [fixed capture mip](renderer-systems.md#reference-workflow-and-frozen-profile) | No per-ray footprint selection. The [footprint probes](renderer-systems.md#fixed-mip-footprint-probes) found no lasting error at mip 0 and defer it. A static capture cannot qualify animated refits. |
 | Sky lighting | [Resolved sky and attenuated sunlight](renderer-systems.md#reference-capture-of-an-atmosphere) at the observer | Celestial disks appear on primary misses. Aerial perspective along scene segments and disk images through glass remain outside this model. |
 | Glass | [Smooth interfaces](renderer-systems.md#smooth-dielectric-reference) and [isotropic rough solid glass](renderer-systems.md#rough-solid-glass) | Excludes rough thin sheets and anisotropic rough transmission. |
-| Skin | [Diffusion with a finite-slab correction](renderer-systems.md#finite-slab-correction) | Check the fitted albedo and thickness range independently, especially the transition to thick geometry. |
+| Skin | [Diffusion with a finite-slab correction](renderer-systems.md#finite-slab-correction) | Transmission above base colour 0.79 and curved or folded features. See the [support decision](#material-support-decision). |
 | Participating media | [One homogeneous medium](renderer-systems.md#homogeneous-single-scattering-medium-reference) with absorption and single scattering on CPU and GPU compute | No overlapping media, density field or continuation from a scattering event. Check [optical restrictions](renderer-systems.md#polarized-medium-scattering-in-optical-captures) separately. |
 | Complex emitters | [Converted glass fixtures](../development/benchmark-scenes.md#glass-chandelier-in-a-cornell-box) with direct controls | Keep the converted material and emitter scale fixed. A published image with different materials is a visual comparison only. |
+
+## Material support decision
+
+Use this table to decide whether the paired reference can judge a material edit.
+**Judge** means that a capture of the declared model can decide an edit in the
+stated range. The linked section records the checks behind it. The skin, texture,
+medium and coated-diffuse rows compare with an independent result. The coated
+conductor and rough glass rest on matched CPU and GPU paths and on consistency
+checks, so treat a surprising result there as a reason to check the model. The physical evidence is from Apple M5 Metal unless the linked section
+names another device. Other backends are listed in the
+[GPU ledger](../development/gpu-coverage-ledger.md#ledger).
+
+| Profile | Decision | Do not judge | Refused at admission |
+| --- | --- | --- | --- |
+| [Metallic/roughness and conductors](renderer-systems.md#typed-diffuse-and-conductor-reference-materials) | Judge under the profile named in the capture. | Rough metal brightness under single scattering, which loses energy. Use the [compensated profile](renderer-systems.md#multiple-scattering-ggx-profile). | GPU previews with the compensated profile |
+| [Project BRDF](renderer-systems.md#project-brdf-programs) | Judge the version 1 cosine-power program. [#1310](https://github.com/The-Ludus-Project/Ludus/issues/1310) owns the remaining Editor evidence. | Fit to a measured material | Programs outside the versioned schema |
+| [Coated diffuse](renderer-systems.md#non-scattering-coated-diffuse-reference) and [coated conductor](renderer-systems.md#coated-conductor-layer) | Judge the ten-event layer model with a non-scattering coat. | Deeper interreflection in the coat, or refraction displaced across the surface | A scattering coat, which has no parameter |
+| [Smooth glass](renderer-systems.md#smooth-dielectric-reference) and [isotropic rough solid glass](renderer-systems.md#rough-solid-glass) | Judge closed solids and smooth thin sheets. | Efficiency of small lights behind rough glass, which only continuation finds | Rough thin sheets, anisotropic rough transmission, absorption inside the material |
+| [Skin, reflection](renderer-systems.md#finite-slab-correction) | Judge flat slabs of any thickness at every tested base colour (0.014–1): error at most 0.0029 in `πL/E`. | Curvature, folds and grazing views, which the slab fit does not cover. Human skin, which needs measured coefficients. | A medium, resampled light estimators, optical wavelengths and native ray queries |
+| [Skin, transmission](renderer-systems.md#finite-slab-correction) | Judge flat slabs up to base colour 0.79: error at most 0.0027. | Base colours above 0.79. At 0.85–1 the far face is up to 0.076 too dark at intermediate depths. | As for reflection |
+| [Textured base colour](renderer-systems.md#fixed-mip-footprint-probes) | Judge at mip 0 with jittered pixels, near, far and at grazing angles. | A coarser `TextureMip` or `CenterRays`, which change the integral. Filtered normal or roughness maps. | A mip without retained CPU texels |
+| [Homogeneous medium](renderer-systems.md#homogeneous-single-scattering-medium-reference) | Judge absorption and single scattering in one closed region. [#1395](https://github.com/The-Ludus-Project/Ludus/issues/1395) owns further work. | Dense media, where multiple scattering matters | Open or inconsistently wound boundaries, and skin in the same capture |
+
+Exploratory [polarized media](renderer-systems.md#polarized-medium-scattering-in-optical-captures),
+wave transport and birefringent plates have their own sections and do not extend
+these decisions.
+
+The slab and texture rows are the ones that
+[REF4](https://github.com/The-Ludus-Project/Ludus/issues/3841) changed. Their evidence is:
+
+| Profile | Independent result | Paired CPU and GPU | Negative admission test in `ludus_renderer_render_tests` or `ludus_renderer_tests` |
+| --- | --- | --- | --- |
+| Skin | [Sweep of 156 albedo and thickness cells](../assets/renderer/reference-skin-slab-sweep.json) | [Six slabs in RGB](renderer-systems.md#metal-finite-slab-validation), CPU/Metal means within 0.000026 | "Reference skin rejects unsupported profiles and preserves the active capture" and "Native reference queries admit zero-distance skin and reject subsurface skin" |
+| Texture | [Image-space integral of each pixel](renderer-systems.md#fixed-mip-footprint-probes) | Near, far and two grazing probes at five settings | "RT1 fixed-mip opacity retains texture views and refuses unavailable content", which rejects a missing mip and keeps the completed capture |
 
 ## Diagnose traversal disagreement
 
@@ -113,7 +147,7 @@ retain their existing scope.
 | [REF1 · Native traversal](https://github.com/The-Ludus-Project/Ludus/issues/3838) | Explain the dense Staircase2 failures and pass the original installed comparison with reduced regressions. |
 | [REF2 · Diagnostics and regressions](https://github.com/The-Ludus-Project/Ludus/issues/3839) | Reproduce a failed fixture from its report, including a negative control. [Selected-path inspection](https://github.com/The-Ludus-Project/Ludus/issues/2355) can proceed independently of the repair. |
 | [REF3 · Capture reliability](https://github.com/The-Ludus-Project/Ludus/issues/3840) | Use the [World and installed SDK replay](../examples/reference-scene.md#replay-a-saved-world-after-cancellation) to exercise [dispatch budgets](https://github.com/The-Ludus-Project/Ludus/issues/3256), cancellation, reset and publication in the Editor and SDK. Report [physical coverage](https://github.com/The-Ludus-Project/Ludus/issues/3150) by fixture. |
-| [REF4 · Material fidelity](https://github.com/The-Ludus-Project/Ludus/issues/3841) | Check the [slab fit](https://github.com/The-Ludus-Project/Ludus/issues/3793) before repeating its hardware comparisons. Measure whether [footprint filtering](https://github.com/The-Ludus-Project/Ludus/issues/1430) is warranted. |
+| [REF4 · Material fidelity](https://github.com/The-Ludus-Project/Ludus/issues/3841) | Recorded in the [support decision](#material-support-decision). The [slab fit](https://github.com/The-Ludus-Project/Ludus/issues/3793) is recalibrated, and [footprint filtering](https://github.com/The-Ludus-Project/Ludus/issues/1430) is deferred until a World capture needs it. [Other backends](https://github.com/The-Ludus-Project/Ludus/issues/3150) repeat the slab with the new fit. |
 | [REF5 · Difficult lighting](https://github.com/The-Ludus-Project/Ludus/issues/3842) | Establish uncertainty for [Chandelier](https://github.com/The-Ludus-Project/Ludus/issues/3760) and measure [Flower escape](https://github.com/The-Ludus-Project/Ludus/issues/3779) separately from receiver and image accuracy. |
 | REF6 · [Dynamic scenes under RT3](https://github.com/The-Ludus-Project/Ludus/issues/1249) | Compare pose updates with full rebuilds and measure peak overlap memory. [Instanced foliage](https://github.com/The-Ludus-Project/Ludus/issues/3027) has its own capacity test. |
 
