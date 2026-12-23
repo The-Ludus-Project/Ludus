@@ -648,7 +648,7 @@ QByteArray MakeVisibilitySource(const QByteArray& lightType, const QByteArray& c
            " light)\n"
            "{\n"
            "    SurfaceHit hit = void;\n"
-           "    if (LoadVisibilitySurface(scene = scene, launch = launch, queries <=> queries, outHit => hit) !=\n"
+           "    if (LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit) !=\n"
            "        SceneQuery::Surface)\n"
            "    {\n"
            "        return 0.0;\n"
