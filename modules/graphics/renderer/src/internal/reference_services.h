@@ -2223,19 +2223,40 @@ Status Renderer::CopyReferencePixels(ReferenceCapture handle, ReferencePixel* ou
     {
         return Status::InvalidHandle;
     }
-    const auto& pixels = record->Job->Pixels;
-    if (output == nullptr || count != pixels.GetSize())
+    if (count != record->Job->Pixels.GetSize())
+    {
+        return Status::InvalidDescription;
+    }
+    return CopyReferencePixelRange(handle, 0, {output, count});
+}
+Status Renderer::CopyReferencePixelRange(ReferenceCapture handle,
+                                         usize firstPixel,
+                                         BorrowedView<ReferencePixel> outPixels) const noexcept
+{
+    if (mState.Get() == nullptr || mState->Reference.Get() == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    const internal::ReferenceCaptureRecord* recordOrNull = Resolve(mState->Reference->Captures, mState->Owner, handle);
+    if (recordOrNull == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    const Array<internal::ReferenceAccumulator>& pixels = recordOrNull->Job->Pixels;
+    const usize count = outPixels.GetSize();
+    if (outPixels.IsValid() == false || count == 0 || firstPixel >= pixels.GetSize() ||
+        count > pixels.GetSize() - firstPixel)
     {
         return Status::InvalidDescription;
     }
     for (usize i = 0; i < count; ++i)
     {
-        const auto& p = pixels[i];
-        const auto weight = p.Samples == 0 ? 0.0F : 1 / float32(p.Samples);
-        const math::Vector3 emission = p.Emission.Value * weight;
-        const math::Vector3 direct = p.Direct.Value * weight;
-        const math::Vector3 indirect = p.Indirect.Value * weight;
-        output[i] = {emission + direct + indirect, emission, direct, indirect, p.Samples};
+        const internal::ReferenceAccumulator& pixel = pixels[firstPixel + i];
+        const float32 weight = pixel.Samples == 0 ? 0.0F : 1 / static_cast<float32>(pixel.Samples);
+        const math::Vector3 emission = pixel.Emission.Value * weight;
+        const math::Vector3 direct = pixel.Direct.Value * weight;
+        const math::Vector3 indirect = pixel.Indirect.Value * weight;
+        outPixels[i] = {emission + direct + indirect, emission, direct, indirect, pixel.Samples};
     }
     return Status::Ready;
 }

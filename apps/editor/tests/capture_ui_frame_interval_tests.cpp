@@ -9,6 +9,7 @@
 // https://mynameismjp.wordpress.com/2018/07/03/breaking-down-barriers-part-4-gpu-preemption/
 // https://mynameismjp.wordpress.com/2018/12/09/breaking-down-barriers-part-6-experimenting-with-overlap-and-preemption/
 
+#include "internal/editor_style.h"
 #include "internal/preview_viewport.h"
 #include "internal/reference_capture_window.h"
 #include "internal/render_preview.h"
@@ -492,9 +493,8 @@ public:
 
     [[nodiscard]] bool IsRunning() const override
     {
-        const ViewportReferencePhase phase = mWindow.GetCapture().GetPhase();
-        return mFinishTicks == 0 &&
-               (phase == ViewportReferencePhase::Preparing || phase == ViewportReferencePhase::Tracing);
+        // The window converts the final image for a few ticks after the last sample, then emits CaptureFinished.
+        return mFinishTicks == 0 && mWindow.GetCapture().GetPhase() != ViewportReferencePhase::Idle;
     }
 
     void Stop() override
@@ -651,6 +651,9 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         static_cast<int32>(profilePath.isEmpty() == true ? DEFAULT_RUNTIME_LAMPS : DEFAULT_PROFILE_LAMPS)));
     const RenderScene graphScene = MakeGraphScene(lamps);
 
+    // Every Editor window draws its controls with this style. The platform's own style can cost far more per repaint,
+    // which would charge the capture for work the Editor never does.
+    InstallEditorStyle();
     // The Editor's arrangement: the World viewport beside a panel with a field, divided by a splitter.
     // The preview outlives the viewport that the host window owns.
     RenderPreview preview;

@@ -924,6 +924,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_gpu_generation.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
+    src/reference_display_pass.cpp
+    src/internal/reference_display_pass.h
     src/reference_comparison.cpp
     src/internal/reference_comparison.h
     src/reference_capture_window.cpp
