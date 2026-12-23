@@ -6020,7 +6020,13 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
 
 Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
-triangle, which can then occlude it. Both forms take an `IncidentLightSample`
+triangle, which can then occlude it. LUSL warns about this
+([`surface-visibility-origin`](../modules/tooling/shader-language.md#diagnostic-codes)).
+Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
+visibility receiver** to pass the hit instead. The Editor shows the change first;
+**Cancel** keeps the explicit origin, and one undo restores the original call.
+When the menu offers no fix, for example in a header or a macro, change the
+argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
 (`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
 editor, signature help for a LUSL program shows these choices while you type the
 call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
@@ -12346,7 +12352,9 @@ change as one edit that a single **Undo** reverts, in every file it touched.
 Entries the server marks as unavailable, and actions that would run a server
 command, are listed but disabled, with the reason in their tooltip. An action
 that would change generated or read-only code is refused, and nothing changes.
-The pinned servers offer no code actions yet. **Go to Declaration**, **Go to Type Definition** and
+`luslc` offers the [LUSL fixes](../modules/tooling/shader-language.md#fixes); one that changes what the
+shader computes shows its change first, with **Cancel** as the default. The
+pinned `slangd` offers no code actions yet. **Go to Declaration**, **Go to Type Definition** and
 **Go to Implementation** (in the editor's context menu) behave the same way. **Go
 to Symbol in Workspace** asks the server for symbols named like the word at the
 caret across the captured context and lists those in authored sources. References cover the selected captured compiler context,

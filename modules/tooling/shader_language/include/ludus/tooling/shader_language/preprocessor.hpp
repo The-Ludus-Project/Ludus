@@ -64,8 +64,8 @@ enum class SdkHeader : foundation::uint8
 /// @brief Output of Preprocess.
 ///
 /// On Ready, `Tokens` is the complete translation unit after includes, conditionals and macro
-/// expansion, with comments removed. On any other outcome `Tokens`, `SynthesizedText` and
-/// `Expansions` are empty, while the diagnostics and read masks describe what was found.
+/// expansion, with comments removed. On any other outcome `Tokens`, `SynthesizedText`,
+/// `Expansions` and `MacroNames` are empty, while the diagnostics and read masks describe what was found.
 struct PreprocessResult final
 {
     /// Final outcome.
@@ -86,6 +86,10 @@ struct PreprocessResult final
     /// for other files and for files Preprocess did not read. Kept on every outcome, like the read
     /// masks.
     foundation::Array<SdkHeader> SdkHeaders;
+    /// Name token of each macro the translation unit knew, in the order first seen: configuration
+    /// values, then names of `#define` and `#undef`. An `#undef` does not remove a name. An edit
+    /// that inserts one of these names may expand it.
+    foundation::Array<Token> MacroNames;
     /// Reported problems in the order found; at most MAX_DIAGNOSTICS.
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.

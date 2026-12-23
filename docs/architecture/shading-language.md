@@ -1128,8 +1128,8 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
 
 ### Visibility origin warning
 
-Status: the warning (#3938) and signature help (#3940) are implemented. The
-quick fix under [Edits and feedback](#edits-and-feedback) is still proposed (#3939).
+Status: the warning (#3938), signature help (#3940) and the quick fix under
+[Edits and feedback](#edits-and-feedback) (#3939) are implemented.
 
 After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
 select different overloads. In the single-slit experiment the first ray
@@ -1232,6 +1232,32 @@ edits, comments, order and writable marks. Withhold the fix if it would
 remove a comment, change evaluation, span expansions
 or files, touch generated or read-only text, or exceed edit limits.
 Keep a proven warning even where no safe edit exists.
+
+Implemented:
+
+- **Proof.** The checker binds the call again with the hit in place of its
+  `PositionWorld`, using the binder that resolves every call, against all
+  functions of that name. It offers the fix only when exactly one candidate
+  accepts the arguments and that candidate is the SDK header's surface overload
+  for the same light type. A project overload that would also accept the call
+  withdraws the fix.
+- **Withheld, with the warning kept.** Any token of the call comes from a macro
+  or a configuration value; the call is in an included file; a preprocessor line
+  stands inside the call; a comment stands between the `.` and `PositionWorld`;
+  a macro named `receiver` would rewrite the new label; or the call is in the
+  body of a specialized template, whose instances may bind differently.
+- **Side effects.** The edit reorders no argument, so other arguments keep their
+  evaluation. An argument that writes the hit already silences the warning.
+- **Confirmation.** The language server marks the edit with an LSP
+  `ChangeAnnotation` whose `needsConfirmation` is set, because the ray's origin
+  changes. The Editor then shows its change preview, with **Cancel** as the
+  default, before it touches the draft. The server withholds the
+  fix from a client that does not support versioned document edits. A client
+  without change annotations gets the versioned edit with no annotation.
+- **Stale answers.** The server rechecks headers on disk before it offers the
+  fix. The Editor drops a reply for an older draft, and an accepted preview
+  changes nothing when the draft, another file of the package or the
+  configuration changed while it was open.
 
 Use the same diagnostic through `luslc check`, lowering, shader worker,
 language server and Editor. Test identical code, severity and authored
