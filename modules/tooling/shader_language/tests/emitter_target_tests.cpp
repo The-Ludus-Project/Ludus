@@ -1108,6 +1108,7 @@ Files MakeOutputFiles(std::string_view parameters, std::string_view entry)
     Files files;
     files.Add(std::string(ROOT),
               std::string(R"(static const uint32 NO_TRIANGLE = 0xffffffff;
+static const uint32 VALUE_COUNT = 2;
 RWStructuredBuffer<float32> results;
 struct Ray
 {
@@ -1133,8 +1134,8 @@ void Main(in uint32x3 id : DispatchThreadId)
     Sampler2 sampler = { .Weight = 0.5 };
     Ray ray;
     float32 density;
-    uint32 triangles[2] = 0;
-    float32 weights[2];
+    uint32 triangles[VALUE_COUNT] = 0;
+    float32 weights[VALUE_COUNT];
     bool isOk = sampler.TrySample(results[id.x], out ray, out density, out triangles[id.x & 1], out weights);
     results[id.x] = (isOk == true ? 1.0 : 0.0) + ray.Origin.x + ray.Range + density + float32(triangles[0]) + weights[1];
 }
@@ -1148,11 +1149,11 @@ TEST_CASE("Output initializers compile like assignments that start the body", "[
     // docs/modules/tooling/shader-language.md#output-initializers
     compiler::Compiler& slang = GetCompiler();
     Files initialized = MakeOutputFiles("out Ray outRay = 0, out float32 outDensity = 0.25, "
-                                        "out uint32 outTriangle = NO_TRIANGLE, out float32 outWeights[2] = 0",
+                                        "out uint32 outTriangle = NO_TRIANGLE, out float32 outWeights[VALUE_COUNT] = 0",
                                         "");
-    Files assigned =
-        MakeOutputFiles("out Ray outRay, out float32 outDensity, out uint32 outTriangle, out float32 outWeights[2]",
-                        "outRay = 0; outDensity = 0.25; outTriangle = NO_TRIANGLE; outWeights = 0;");
+    Files assigned = MakeOutputFiles(
+        "out Ray outRay, out float32 outDensity, out uint32 outTriangle, out float32 outWeights[VALUE_COUNT]",
+        "outRay = 0; outDensity = 0.25; outTriangle = NO_TRIANGLE; outWeights = 0;");
     (void)LowerInto(initialized, false);
     (void)LowerInto(assigned, false);
     for (const compiler::Target target :
