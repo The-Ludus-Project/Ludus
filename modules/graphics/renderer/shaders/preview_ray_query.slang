@@ -302,6 +302,10 @@ void TraceNativeQuery(float3 originWorld,
 // scene_query.slang serves v2 queries only where the packed BVH traversal is compiled in.
 #    define LUDUS_SCENE_QUERY_BVH_PROVIDER 1
 // Graph passes accept BVH candidates with the same fixed-mip masked coverage as the other strategies.
+// On Apple M5 the merged RIS kernel intermittently reports traversal stack overflow
+// when the opacity test is inlined. Isolate just this test. Moving the entire walk
+// out of line instead makes the Metal compiler fail on guided ReSTIR FG+.
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
 bool IsBvhCandidateAccepted(uint triangle, float2 barycentric)
 {
     if ((Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) != 0 ||
@@ -320,10 +324,6 @@ bool IsBvhCandidateAccepted(uint triangle, float2 barycentric)
 #ifdef LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL
 /// Trace the renderer's packed BVH in ordinary compute. A miss retains farDistanceWorld and the
 /// invalid-triangle sentinel; a traversal stack overflow reports the failed-triangle sentinel.
-// Keep the traversal stack out of the caller. Inlining this walk in the merged
-// RIS projected-solid-angle kernel on Apple M5 reported stack exhaustion on
-// different pixels across identical runs of the bounded Cornell box fixture.
-LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
 Hit TraceComputeBvh(float3 originWorld,
                     float3 directionWorld,
                     float nearDistanceWorld,
