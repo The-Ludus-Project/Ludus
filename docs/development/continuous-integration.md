@@ -1132,8 +1132,10 @@ the duration of each of its cases. The qualification inventory requires every
 shard index named by `--shard-count`. With `ludus_foundation_math_tests` at
 18 seconds, the job took 85 minutes and the eight shards 764 seconds in
 [run 51174823477](https://github.com/The-Ludus-Project/Ludus/actions/runs/51174823477).
-A slow runner, where that test takes about 28 seconds, needs about 99 minutes
-and 1142 seconds. If a slow runner leaves less than 15 minutes of the limit,
+On a slow runner, where that test took 29 seconds, they took 96 minutes and
+1107 seconds in
+[run 51224815794](https://github.com/The-Ludus-Project/Ludus/actions/runs/51224815794).
+If a slow runner leaves less than 15 minutes of the limit,
 split the job instead of raising the limit again. Unsanitized, the suite grew from about 270 seconds to over
 600 on 17 November 2026 as default-graph cases were added.
 Windows quality subprocesses share the editor's suspended-process admission and
