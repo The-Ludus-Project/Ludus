@@ -43,6 +43,7 @@ enum class ToolOperation : foundation::uint8
     ReleaseInit,
     Package,
     BuildGeneration,
+    BuildRenderCallbacks,
     CookScripts,
     InspectSetup,
     ProjectPlatforms,
@@ -63,6 +64,30 @@ struct ToolFailure
 [[nodiscard]] ToolFailure GetLastToolFailure() noexcept;
 #endif
 
+/// The World or scene, graph and configuration that a callback build serves.
+struct RenderCallbackTarget final
+{
+    /// "world" or "scene".
+    QString Kind;
+    /// Project-relative World or scene.
+    QString Path;
+    QString Graph;
+    QString Configuration;
+};
+
+/// A published callback preview build with the time of each step.
+struct RenderCallbackBuild final
+{
+    /// Absolute generation directory with manifest.json and both programs.
+    QString Directory;
+    /// Whether equal programs were already published.
+    bool IsReused = false;
+    /// Whether the build tree had no earlier result.
+    bool IsCold = false;
+    foundation::int32 ConfigureMilliseconds = 0;
+    foundation::int32 BuildMilliseconds = 0;
+};
+
 // Parsed protocol events surfaced to the controller. Raw bytes never reach the
 // controller; ToolProcess owns framing/decoding/bounds.
 struct ProtocolEvent
@@ -79,6 +104,8 @@ struct ProtocolEvent
         RuntimeReady,
         DebuggerStarted,
         Generation,
+        /// A callback preview build was published (BuildRenderCallbacks only).
+        RenderCallbacks,
         SetupDetails,
         EnginePin,
         /// After "Use this editor's engine": the CI pin move to offer (ProjectSetup only).
@@ -110,6 +137,8 @@ struct ProtocolEvent
     qint64 Pid = 0;
     QString Executable;
     QString GenerationPath;
+    // RenderCallbacks
+    RenderCallbackBuild Callbacks;
     // EnginePin
     EnginePinStatus Pin;
     // CiPinOffer
@@ -171,6 +200,8 @@ struct ToolLaunch
     QString WorldGraph;
     /// PlayWorld with WorldGraph: its configuration; empty follows the binding's selection rules.
     QString WorldGraphConfiguration;
+    /// BuildRenderCallbacks: the target whose callbacks are built.
+    RenderCallbackTarget Callbacks;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 

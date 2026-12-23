@@ -547,6 +547,13 @@ bool CodeNavigation::Navigate(const CodeNavigationTarget& target)
         CodeNavigation& owner = historyOwner();
         const Location origin = capture(mEditor.textCursor());
         Dismiss();
+        if (mViewHostOrNull->OpenAuthoredOwner(destination) == true)
+        {
+            appendLocation(owner.mPrevious, origin);
+            owner.mNext.clear();
+            owner.notifyHistoryChanged();
+            return true;
+        }
         CodeNavigation* targetViewOrNull = mViewHostOrNull->OpenNavigationTarget(destination);
         if (targetViewOrNull == nullptr)
         {

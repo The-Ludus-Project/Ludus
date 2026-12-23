@@ -47,10 +47,11 @@ central document well, and **tool windows** dock around it (see
 | --- | --- |
 | Project Explorer | The project's worlds, render graphs, shaders, scripts, audio and content; opening an item opens its document |
 | Properties | Fields of the active document's selection (the selected World entity or render-graph node) |
-| Error List | Render-graph, shader and build diagnostics; double-click navigates to the source |
+| Error List | Render-graph, shader, render callback and build diagnostics; double-click navigates to the source |
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
 | Render Preview | The World viewport rendered through the selected render graph (Preview Runtime, status, image, World features and Shader sources) |
+| Logic (desktop) | Declare, build, run and debug [C++ render callbacks](render-graph-authoring.md#write-a-render-callback-in-c) and the variables they share |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |

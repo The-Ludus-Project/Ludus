@@ -39,7 +39,7 @@ TARGET_TESTS = (
     "ludus_game_host_protocol_tests", "ludus_game_host_timing_tests", "ludus_game_host_session_tests",
     "ludus_scene_cook_tests", "ludus_scene_assets_tests", "ludus_best_effort_import_tests",
     "ludus_scene_import_tests",
-    "ludus_render_variables_tests", "ludus_render_script_tests",
+    "ludus_render_variables_tests", "ludus_render_callbacks_tests", "ludus_render_script_tests",
 )
 # Targets whose CTest tests are Catch2 shards named <target>_<index>; each shard's command names
 # --shard-count and --shard-index, and the inventory must cover every index (find_shards).

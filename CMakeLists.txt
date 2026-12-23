@@ -603,6 +603,7 @@ add_subdirectory(modules/runtime/resources)
 add_subdirectory(modules/runtime/game_api)
 add_subdirectory(modules/runtime/property_binding)
 add_subdirectory(modules/runtime/render_variables)
+add_subdirectory(modules/runtime/render_callbacks)
 add_subdirectory(modules/runtime/render_script_staging)
 
 if(NOT EMSCRIPTEN OR LUDUS_BUILD_WEB_TEXT)
@@ -795,7 +796,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -939,7 +940,7 @@ install(
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${LUDUS_ENGINE_PACKAGE_NAME}/dependencies"
 )
 
-install(FILES cmake/LudusDependencies.cmake cmake/LudusShaders.cmake cmake/LudusRendererShaders.cmake cmake/LudusRenderGraph.cmake cmake/LudusWindowsDistribution.cmake DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
+install(FILES cmake/LudusDependencies.cmake cmake/LudusShaders.cmake cmake/LudusRendererShaders.cmake cmake/LudusRenderGraph.cmake cmake/LudusRenderCallbacks.cmake cmake/LudusWindowsDistribution.cmake DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
 if(CMAKE_CROSSCOMPILING AND LUDUS_LUSLC)
     # A cross SDK's consumers lower LUSL shaders, including the built-in renderer recipes, on the
     # build machine. Install the host luslc this tree lowered them with as bin/luslc, with the host
@@ -959,6 +960,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_scripts.py
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
+    scripts/python/ludus_tools/render_callbacks.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

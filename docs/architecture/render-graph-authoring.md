@@ -355,6 +355,7 @@ RS3 adds [asynchronous reads of completed results](../development/render-graph-a
 with bounded copies and CPU reductions.
 RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. The editor and player do not yet schedule them.
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
 Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -456,8 +457,13 @@ cover explicit build and host admission. The
 [dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
 compiles watched sources and reverse edges and runs operations from changes and
 render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
-The editor viewport and player do not run the schedule yet. Live inspection and
-the editor journeys below remain planned.
+RV4 implements the C++ iteration part in the Editor's
+[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+Its worker process announces the digest of the generated plan before it receives
+data, exchanges bounded little-endian frames over pipes and is replaced after a
+crash, a timeout or a stop. A player links the same registry statically. The
+editor viewport and player do not run the schedule yet. Live inspection and the
+remaining editor journeys below are planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a
@@ -853,7 +859,7 @@ a blocking wait in a percentile. Use the
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
 | [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |

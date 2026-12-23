@@ -49,6 +49,8 @@ enum class ErrorListProducer : foundation::uint8
     Analysis,
     /// Failed to open a World. Activating the row returns to its recovery actions.
     WorldOpen,
+    /// Compile errors and failed runs of project C++ render callbacks (the Logic window).
+    RenderCallback,
 };
 
 /// One menu destination in the immutable render-graph report.

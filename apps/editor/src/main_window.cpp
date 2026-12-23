@@ -192,6 +192,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         static_cast<void>(mDocuments->OpenDocument(mCodeArea));
     });
 #endif
+#if !defined(Q_OS_WASM)
+    setupRenderCallbacks();
+#endif
     BuildMenus();
     // Apply the active keymap profile over the catalogue defaults now that every
     // shell action exists (CE07/CE17). The first-use profile choice runs once the
@@ -958,6 +961,9 @@ void MainWindow::BuildMenus()
     {
         addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
     }
+    QAction* logicAction = CreateEditorCommand(VIEW_LOGIC_COMMAND, this);
+    connect(logicAction, &QAction::triggered, this, &MainWindow::showRenderCallbacks);
+    viewMenu->addAction(logicAction);
 #endif
     addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
     viewMenu->addAction(mHistoryActionOrNull);
@@ -1558,6 +1564,9 @@ void MainWindow::OnStateChanged()
 #endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
+#if !defined(Q_OS_WASM)
+    renderRenderCallbacks();
+#endif
     RenderFields();
     RenderRecentProjects();
     RenderCapabilities();
