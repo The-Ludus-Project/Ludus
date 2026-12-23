@@ -1,6 +1,5 @@
 #undef LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS
 #include "renderer_gpu_preview_layout.luslh"
-#include "foundation_math.luslh"
 extern slang
 {
     void AppendRayPathEvent(uint32 kind, float32x3 originWorld, float32x3 directionWorld, float32 minimumDistanceWorld, float32 maximumDistanceWorld, uint32 outcome, float32 hitDistanceWorld, uint32 triangle);
@@ -149,6 +148,9 @@ float32x4 EncodeVisibility(uint32 instanceIndex, uint32 primitiveIndex)
 }
 
 #ifdef LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS
+// Raster-only snapshots stage just the encoder and its layout. Reconstruction
+// uses the ray wrapper's FoundationMath modules for finite checks.
+#    include "foundation_math.luslh"
 extern slang "visibility_bindings.slang"
 {
     Texture2D<float32x4> GraphVisibility;
