@@ -12,7 +12,7 @@ import json
 import math
 from pathlib import Path
 import random
-from statistics import NormalDist, fmean, variance
+from statistics import NormalDist, fmean, median, variance
 import subprocess
 import sys
 
@@ -178,7 +178,9 @@ def analyze_run(config, name, output):
     objects = read_array(regions_directory(output, run) / 'objects.u32', 'I', pixel_count)
     regions = make_regions(scene, objects, get_objects(run))
     result = {'settings': report['settings'], 'scene': run['scene'],
-              'seconds_per_batch': fmean(batch['seconds'] for batch in report['batches']),
+              # The median, because other programs on the machine slow some batches down.
+              'seconds_per_batch': median(batch['seconds'] for batch in report['batches']),
+              'seconds_range': [pick(batch['seconds'] for batch in report['batches']) for pick in (min, max)],
               'raw_sha256': {file: digest(directory / file) for file in ('batches.rgb32f', 'pixels.f64')},
               'regions': {region: measure_region(images, statistics, pixels, run['batches'], pixel_count)
                           for region, pixels in regions.items()}}
