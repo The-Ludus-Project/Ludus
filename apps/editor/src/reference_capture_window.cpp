@@ -1088,6 +1088,7 @@ QString ReferenceCaptureWindow::describeCaptureProfile() const
 
 void ReferenceCaptureWindow::releaseCaptures() noexcept
 {
+    mDisplayPass.Cancel();
     mCapture.Release();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     mRasterCapture.Release();
@@ -1985,6 +1986,7 @@ bool ReferenceCaptureWindow::saveComparison(const QString& hdrPath, QString& out
 void ReferenceCaptureWindow::startService()
 {
     mPreview->BeginGpuCapture();
+    mHasFinalDisplayBegun = false;
     mServiceTimer.start();
 }
 
@@ -2012,7 +2014,11 @@ void ReferenceCaptureWindow::service()
         return;
     }
 #endif
-    const ViewportReferencePhase phase = mCapture.Service(REFERENCE_SERVICE_BUDGET_NANOSECONDS);
+    // One tick's budget covers both tracing and converting rows for the display.
+    const bool isConverting = mDisplayPass.GetStatus() == ReferenceDisplayPassStatus::Converting;
+    const ViewportReferencePhase phase = mCapture.Service(isConverting == true ? REFERENCE_SERVICE_BUDGET_NANOSECONDS -
+                                                                                     REFERENCE_DISPLAY_SLICE_NANOSECONDS
+                                                                               : REFERENCE_SERVICE_BUDGET_NANOSECONDS);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (phase == ViewportReferencePhase::Failed && isRasterRendering() == true)
     {
@@ -2055,25 +2061,25 @@ void ReferenceCaptureWindow::service()
     const bool isReferenceFinished =
         phase != ViewportReferencePhase::Preparing && phase != ViewportReferencePhase::Tracing;
     const bool isFinished = isReferenceFinished == true && isRasterRendering() == false;
-    if (isFinished == true)
-    {
-        stopService();
-    }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const bool hasSideFinished = hasRasterFinished == true || hasGraphFinished == true;
 #else
     const bool hasSideFinished = hasRasterFinished;
 #endif
-    if (isFinished == true || hasSideFinished == true ||
-        mRefreshTimer.elapsed() >= REFERENCE_DISPLAY_REFRESH_MILLISECONDS)
+    if (advanceDisplay(isFinished, hasSideFinished) == false)
     {
-        refreshImage();
-        updateComparison();
-        showImages();
-        mRefreshTimer.restart();
-        updateControls();
-        updateStatus();
+        return;
     }
+    // The capture ends once its final image is shown, so CaptureFinished always finds it.
+    if (isFinished == true)
+    {
+        stopService();
+    }
+    updateComparison();
+    showImages();
+    mRefreshTimer.restart();
+    updateControls();
+    updateStatus();
     if (isFinished == true)
     {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2086,32 +2092,59 @@ void ReferenceCaptureWindow::service()
     }
 }
 
-void ReferenceCaptureWindow::refreshImage()
+bool ReferenceCaptureWindow::advanceDisplay(bool isFinished, bool hasSideFinished)
 {
-#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    if (mIsCapturingGraph == true)
+    const bool shouldBeginFinal = isFinished == true && mHasFinalDisplayBegun == false;
+    if (shouldBeginFinal == true || mDisplayPass.GetStatus() == ReferenceDisplayPassStatus::Idle)
     {
-        const QImage image = mGraphCapture.MakeDisplayImage(mDisplay);
-        if (image.isNull() == false)
+        if (isFinished == false && hasSideFinished == false &&
+            mRefreshTimer.elapsed() < REFERENCE_DISPLAY_REFRESH_MILLISECONDS)
         {
-            mImage = image;
+            return false;
         }
-        mProgressSamples = static_cast<int32>(mGraphCapture.GetInfo().ReadbackSamples);
-        return;
-    }
+        mHasFinalDisplayBegun = isFinished;
+        if (isFinished == true)
+        {
+            // Nothing is left to stop: a click while the final image converts must not discard the finished capture.
+            mStopButton->setEnabled(false);
+        }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mIsCapturingGraph == true)
+        {
+            const QImage image = mGraphCapture.MakeDisplayImage(mDisplay);
+            if (image.isNull() == false)
+            {
+                mImage = image;
+            }
+            mProgressSamples = static_cast<int32>(mGraphCapture.GetInfo().ReadbackSamples);
+            return true;
+        }
 #endif
+        // The final pass restarts from the first row: rows converted before the last samples are stale.
+        if (mDisplayPass.Begin(mCapture) == false)
+        {
+            return true;
+        }
+    }
+    const ReferenceDisplayPassStatus status = mDisplayPass.Advance(
+        mCapture,
+        isFinished == true ? REFERENCE_SERVICE_BUDGET_NANOSECONDS : REFERENCE_DISPLAY_SLICE_NANOSECONDS);
+    if (status == ReferenceDisplayPassStatus::Converting)
+    {
+        return false;
+    }
+    if (status == ReferenceDisplayPassStatus::Ready)
+    {
+        mImage = mDisplayPass.TakeImage();
+    }
+    // A failed pass keeps the last image; the next refresh tries again.
+    mDisplayPass.Cancel();
     graphics::renderer::ReferenceCaptureInfo info;
-    if (mCapture.GetInfo(info) == false)
+    if (mCapture.GetInfo(info) == true)
     {
-        return;
+        mProgressSamples = static_cast<int32>(info.MinimumSamples);
     }
-    QString error;
-    QImage image;
-    if (mCapture.CopyDisplayImage(image, error) == true)
-    {
-        mImage = image;
-    }
-    mProgressSamples = static_cast<int32>(info.MinimumSamples);
+    return true;
 }
 
 void ReferenceCaptureWindow::updateComparison()
@@ -2215,7 +2248,9 @@ void ReferenceCaptureWindow::updateControls()
     const bool canCaptureGraph = mGraphCaptureProblem.isEmpty() == true;
     const bool canCaptureSource =
         isComparisonConfigured == true ? mIsComparisonAvailable : isGraphSelected == false || canCaptureGraph == true;
-    mCaptureButton->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false && canCaptureSource == true);
+    // The service outlasts the capture by its final display pass.
+    mCaptureButton->setEnabled(isRunning == false && mServiceTimer.isActive() == false &&
+                               isAwaitingCaptureProfile() == false && canCaptureSource == true);
     mSettingsForm->setRowVisible(mSource, isComparisonConfigured == false);
     mSettingsForm->setRowVisible(mGraphTarget, isGraphSelected);
     mSettingsForm->setRowVisible(mGraph, isGraphSelected);
