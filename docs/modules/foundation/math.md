@@ -1043,6 +1043,16 @@ hit flag exactly, the distance and barycentrics within `1e-5` relative, because 
 GPU may fuse the products. Its cases stay at least `0.02` from an edge in
 barycentrics, or exactly on one, so rounding cannot move a ray across it.
 
+`ComputeTriangleOffset(point, position0, position1, position2)` returns the
+offset from a point to the nearest point of a triangle, in C++ and Slang; its
+length is their distance. `ComputeSegmentOffset(begin, end)` does the same for a
+segment given relative to the query point. Both work relative to the query point,
+so their rounding error grows with the triangle's extent around it and not with
+its distance from the world origin. A degenerate triangle is its three segments.
+The inputs must be finite. The renderer uses the triangle offset to find a
+surface too close to a diffraction point for a ray to separate them. The
+random-parity corpus compares the two languages within `1e-5` relative.
+
 ## Scalar inference helpers
 
 `TryConvertToFloat32` checks a binary64 input against the finite binary32 range

@@ -1707,16 +1707,15 @@ built-in function.
 
 The SDK scene header documents `TestVisibility` this way: pass a `SurfaceHit` as
 `receiver` for a point on a scene surface, which starts the ray at
-`SpawnSurfaceRay`'s offset, or `originWorld` for an exact free point; both take
+`SpawnSurfaceRay`'s offset, an `EdgeHit` for a checked diffraction point on a
+mesh edge, or `originWorld` for an exact free point; all take
 an `IncidentLightSample` or a legacy `LightSample`. See
 [Choose a visibility receiver](../../development/render-graph-authoring.md#choose-a-visibility-receiver).
 
 `luslc_tests` checks the scene header's overloads for positional, named,
 reordered and mixed calls, unfinished calls, a nested call, a line with
 non-ASCII text before the caret, both label forms and the places with no
-answer. An extended copy of the header with an `EdgeHit` receiver lists and
-explains that overload, while the current header mentions no edge receiver. A
-project header that declares its own `TestVisibility` keeps its own comment.
+answer, and that the `EdgeHit` receiver is listed and explained. A project header that declares its own `TestVisibility` keeps its own comment.
 `ludus_code_editor_tests` drives the same server from the code editor: it shows
 the overloads, cycles them with Alt+PageUp/PageDown and discards a reply that
 was dismissed with Esc or whose call changed before it arrived.

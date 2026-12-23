@@ -1274,6 +1274,29 @@ Ray MakeSceneShadowRay(in float3 originWorld, in IncidentLightSample light)
     }
     return shadow;
 }
+// Whether a visibility query may run: no earlier failure, a triangle-only view, a sample to aim at and budget for one
+// more query, in that order. Latches the first reason that it may not.
+static bool TryAdmitVisibilityQuery(SceneContext scene, inout RayQueryContext queries, bool hasSample)
+{
+    if (queries.HasFailed == true)
+        return false;
+    if (IsSceneViewTriangleOnly(scene) == false)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
+        return false;
+    }
+    if (hasSample == false)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
+        return false;
+    }
+    if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
+        return false;
+    }
+    return true;
+}
 /// Trace visibility from the supplied world-space ray origin in metres to an incident light sample.
 /// The ray starts at originWorld. For a finite light, aim at the sampled endpoint and offset a mesh
 /// endpoint against the sample's direction, toward the position it was sampled from. For an infinite
@@ -1286,23 +1309,8 @@ SceneQuery TestVisibilityExcludingTriangles(in SceneContext scene,
                                             in IncidentLightSample light,
                                             in uint2 excludedTriangles)
 {
-    if (queries.HasFailed == true)
+    if (TryAdmitVisibilityQuery(scene, queries, light.HasSample) == false)
         return SceneQuery::Failure;
-    if (IsSceneViewTriangleOnly(scene) == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
-        return SceneQuery::Failure;
-    }
-    if (light.HasSample == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
-        return SceneQuery::Failure;
-    }
-    if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
-        return SceneQuery::Failure;
-    }
     if (AreSceneTriangleExclusionsValid(excludedTriangles) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
@@ -1335,9 +1343,8 @@ TestVisibility(SceneContext scene, inout RayQueryContext queries, SurfaceHit rec
 {
     return TestVisibility(scene, queries, SpawnSurfaceRay(receiver, light.DirectionWorld, 0).OriginWorld, light);
 }
-/// Trace visibility from a world-space ray origin in metres to a legacy explicit-coordinate light sample.
-/// Uses the same endpoint handling, query budget and result codes as the incident sample overload.
-SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, float3 originWorld, LightSample light)
+// The fields of a legacy light sample that a visibility query reads, as an incident sample.
+static IncidentLightSample MakeVisibilityLightSample(LightSample light)
 {
     IncidentLightSample incident = (IncidentLightSample)0;
     incident.TriangleIndex = light.TriangleIndex;
@@ -1345,7 +1352,13 @@ SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, flo
     incident.PositionWorld = light.PositionWorld;
     incident.HasFiniteEndpoint = light.HasFiniteEndpoint;
     incident.HasSample = light.HasSample;
-    return TestVisibility(scene, queries, originWorld, incident);
+    return incident;
+}
+/// Trace visibility from a world-space ray origin in metres to a legacy explicit-coordinate light sample.
+/// Uses the same endpoint handling, query budget and result codes as the incident sample overload.
+SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, float3 originWorld, LightSample light)
+{
+    return TestVisibility(scene, queries, originWorld, MakeVisibilityLightSample(light));
 }
 /// Trace visibility to a legacy explicit-coordinate sample, offsetting the origin using the hit's triangle.
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, SurfaceHit receiver, LightSample light)
@@ -2587,6 +2600,7 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 #include "wave_connection.slang"
 // Checked diffraction points on mesh edges, built on the UTD edge helpers above.
 #include "scene_edge_hit.slang"
+#include "scene_edge_visibility.slang"
 // Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
 /// The normal reflectance of the metallic-roughness model's dielectric specular.

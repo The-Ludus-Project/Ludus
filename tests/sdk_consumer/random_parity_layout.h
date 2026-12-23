@@ -51,6 +51,8 @@
 // header.yzw. The result is (distance bits, barycentric x bits, barycentric y bits, hit flag).
 #define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE 16
 #define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES 17
+// Point-triangle offset: header.yzw = point bits, then the same two vertex cases. The result is (offset bits, 0).
+#define LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET 30
 
 // Operand holds two Cartesian pairs. Each case returns two pairs or four scalar results.
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM 18

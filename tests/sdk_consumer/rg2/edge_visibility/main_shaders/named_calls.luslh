@@ -1,0 +1,8 @@
+#pragma once
+
+// One case through the LUSL interface: x SceneQuery of the leg, y FailureReason, z visibility queries charged and
+// w case index plus one, zero for an unused case.
+struct EdgeVisibilityNamedRecord
+{
+    uint32x4 Result;
+};

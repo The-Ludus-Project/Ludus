@@ -1,18 +1,15 @@
 #include "internal/scene_edge_hit.h"
 
 #include "internal/wave_edge_diffraction.h"
+#include <ludus/foundation/math/queries.hpp>
+#include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
-#include <ludus/graphics/renderer/scene_shader_layout.h>
 
 namespace ludus::graphics::renderer::internal
 {
 namespace
 {
-/// The shader's per-component error factor gamma(n) = n u / (1 - n u).
-constexpr float64 EDGE_HIT_ERROR_FACTOR =
-    LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF /
-    (1 - LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF);
 /// 0 + 1 + 2: subtracting two corner indices from it gives the third.
 constexpr uint32 CORNER_INDEX_SUM = 3;
 /// Stack entries one inner node pushes.
@@ -33,16 +30,56 @@ bool IsEdgeHitFaceMasked(const ReferenceSceneData& scene, const ReferenceTriangl
     return triangle.Instance < scene.Instances.GetSize() && scene.Instances[triangle.Instance].Surface != nullptr &&
            scene.Instances[triangle.Instance].Surface->Alpha == MaterialAlpha::Masked;
 }
-/// The shader's FindEdgeHitFaces: every triangle of `instance` with both ends as corners, in traversal order, with
-/// request.StackCapacity traversal stack entries.
+/// The shader's IsBoxNearEdgeHit: whether bounds come within radiusWorld of centerWorld along every axis. False for a
+/// negative radius.
+bool IsBoxNearEdgeHit(math::Vector3 centerWorld, float64 radiusWorld, const math::Aabb3& bounds) noexcept
+{
+    const math::Vector3d center = WidenEdgeHitPosition(centerWorld);
+    const math::Vector3d below = WidenEdgeHitPosition(bounds.Min) - center;
+    const math::Vector3d above = center - WidenEdgeHitPosition(bounds.Max);
+    return radiusWorld >= 0 && math::Max(below.X, above.X) <= radiusWorld &&
+           math::Max(below.Y, above.Y) <= radiusWorld && math::Max(below.Z, above.Z) <= radiusWorld;
+}
+/// The shader's IsTriangleNearEdgeHit: whether a triangle may come within radiusWorld of centerWorld, with the shared
+/// distance's rounding error added to the radius.
+bool IsTriangleNearEdgeHit(math::Vector3 centerWorld, float64 radiusWorld, const ReferenceTriangle& candidate) noexcept
+{
+    math::Aabb3 bounds = math::EmptyAabb3();
+    float64 extentWorld = 0;
+    for (const math::Vector3 position : candidate.Positions)
+    {
+        bounds = math::Merge(bounds, {position, position});
+        extentWorld =
+            math::Max(extentWorld, math::Length(WidenEdgeHitPosition(position) - WidenEdgeHitPosition(centerWorld)));
+    }
+    if (IsBoxNearEdgeHit(centerWorld, radiusWorld, bounds) == false)
+    {
+        return false;
+    }
+    const math::Vector3 offsetWorld = math::ComputeTriangleOffset(centerWorld,
+                                                                  candidate.Positions[0],
+                                                                  candidate.Positions[1],
+                                                                  candidate.Positions[2]);
+    return math::Length(WidenEdgeHitPosition(offsetWorld)) <= radiusWorld + extentWorld * EDGE_HIT_ERROR_FACTOR;
+}
+/// The edge that FindEdgeHitFaces searches for.
+struct EdgeHitSearch final
+{
+    math::Vector3 BeginWorld{};
+    math::Vector3 EndWorld{};
+    uint32 Instance = 0;
+    /// Radius in metres around the request's point in which other triangles are reported; negative reports none.
+    float64 NeighborRadiusWorld = -1;
+};
+/// The shader's FindEdgeHitFaces: every triangle of the instance with both ends as corners, in traversal order, with
+/// request.StackCapacity traversal stack entries, and whether another triangle comes within the neighbor radius.
 EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
                                const EdgeHitRequest& request,
-                               math::Vector3 beginWorld,
-                               math::Vector3 endWorld,
-                               uint32 instance,
+                               const EdgeHitSearch& search,
                                EdgeHitSearchCost& inoutCost,
                                EdgeHitFaces& outFaces,
-                               uint32& outFaceCount) noexcept
+                               uint32& outFaceCount,
+                               bool& outHasNeighbor) noexcept
 {
     const usize nodeCount = scene.Nodes.GetSize();
     if (nodeCount == 0)
@@ -66,7 +103,8 @@ EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
             return EdgeHitStatus::Invalid;
         }
         const ReferenceBvhNode& node = scene.Nodes[nodeIndex];
-        if (IsWaveEdgeInsideBounds(node.Bounds, beginWorld, endWorld) == false)
+        if (IsWaveEdgeInsideBounds(node.Bounds, search.BeginWorld, search.EndWorld) == false &&
+            IsBoxNearEdgeHit(request.PointWorld, search.NeighborRadiusWorld, node.Bounds) == false)
         {
             continue;
         }
@@ -90,14 +128,16 @@ EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
             }
             const uint32 triangleIndex = scene.Order[orderIndex];
             const ReferenceTriangle& candidate = scene.Triangles[triangleIndex];
-            if (FindWaveTriangleCorner(candidate, beginWorld) == WAVE_NO_TRIANGLE_CORNER ||
-                FindWaveTriangleCorner(candidate, endWorld) == WAVE_NO_TRIANGLE_CORNER)
-            {
-                continue;
-            }
             // Coincident faces of other instances remain occluders, not faces of this edge.
-            if (candidate.ShaderInstance != instance)
+            if (FindWaveTriangleCorner(candidate, search.BeginWorld) == WAVE_NO_TRIANGLE_CORNER ||
+                FindWaveTriangleCorner(candidate, search.EndWorld) == WAVE_NO_TRIANGLE_CORNER ||
+                candidate.ShaderInstance != search.Instance)
             {
+                if (outHasNeighbor == false &&
+                    IsTriangleNearEdgeHit(request.PointWorld, search.NeighborRadiusWorld, candidate) == true)
+                {
+                    outHasNeighbor = true;
+                }
                 continue;
             }
             if (outFaceCount == EDGE_HIT_MAX_FACES)
@@ -144,13 +184,16 @@ EdgeHitStatus CheckEdgeHitPlacement(math::Vector3 beginWorld,
     return EdgeHitStatus::Ready;
 }
 
-EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,
-                          const EdgeHitRequest& request,
-                          EdgeHit& outEdgeHit,
-                          EdgeHitSearchCost& outCost) noexcept
+EdgeHitStatus ResolveEdgeHit(const ReferenceSceneData& scene,
+                             const EdgeHitRequest& request,
+                             float64 lineErrorWorld,
+                             EdgeHit& outEdgeHit,
+                             EdgeHitSearchCost& outCost,
+                             bool& outHasNeighbor) noexcept
 {
     outEdgeHit = {};
     outCost = {};
+    outHasNeighbor = false;
     if (request.StackCapacity == 0 || request.StackCapacity > EDGE_HIT_STACK_CAPACITY)
     {
         return EdgeHitStatus::Invalid;
@@ -185,11 +228,18 @@ EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,
     const uint32 instance = seed.ShaderInstance;
     EdgeHitFaces faces{{EDGE_HIT_NO_TRIANGLE, EDGE_HIT_NO_TRIANGLE}};
     uint32 faceCount = 0;
-    const EdgeHitStatus search =
-        FindEdgeHitFaces(scene, request, beginWorld, endWorld, instance, outCost, faces, faceCount);
-    if (search != EdgeHitStatus::Ready)
+    const EdgeHitSearch search
     {
-        return search;
+        .BeginWorld = beginWorld,
+        .EndWorld = endWorld,
+        .Instance = instance,
+        .NeighborRadiusWorld = lineErrorWorld < 0 ? -1 : math::Length(errorWorld) + lineErrorWorld,
+    };
+    const EdgeHitStatus searchStatus =
+        FindEdgeHitFaces(scene, request, search, outCost, faces, faceCount, outHasNeighbor);
+    if (searchStatus != EdgeHitStatus::Ready)
+    {
+        return searchStatus;
     }
     // The hierarchy must reach the seed itself.
     if (faces[0] != request.TriangleIndex && faces[1] != request.TriangleIndex)
@@ -244,6 +294,15 @@ EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,
     result.IsValid = true;
     outEdgeHit = result;
     return EdgeHitStatus::Ready;
+}
+
+EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,
+                          const EdgeHitRequest& request,
+                          EdgeHit& outEdgeHit,
+                          EdgeHitSearchCost& outCost) noexcept
+{
+    bool hasUnusedNeighbor = false;
+    return ResolveEdgeHit(scene, request, -1, outEdgeHit, outCost, hasUnusedNeighbor);
 }
 
 bool IsEdgeHitCurrent(const ReferenceSceneData& scene,

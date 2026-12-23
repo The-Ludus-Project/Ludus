@@ -3,7 +3,6 @@
 import argparse
 import json
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
@@ -923,13 +922,6 @@ SHADE_HEAD = ('#include "scene_shader.luslh"\n'
               "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
               "                in LightSample legacy, inout RayQueryContext inoutQueries)\n{\n")
 SHADE_TAIL = "    return float32x3(0.0);\n}\n"
-# A checked edge receiver, as the diffraction work (#3941, #3942) adds it after the surface overloads.
-EDGE_STRUCT = "    struct EdgeHit\n    {\n        float32x3 PositionWorld;\n    };\n"
-EDGE_OVERLOAD = ("    /// Trace visibility from a checked diffraction point on a mesh edge toward a sampled light.\n"
-                 "    /// @param receiver An EdgeHit whose incident faces the ray leaves.\n"
-                 "    SceneQuery TestVisibility(in SceneContext scene, inout RayQueryContext queries, in EdgeHit receiver,\n"
-                 "                              in IncidentLightSample light);\n")
-
 
 def split_caret(text):
     """`text` without its caret marker, and the marker's LSP position (UTF-16 columns)."""
@@ -1026,11 +1018,11 @@ class SignatureHelpTests(unittest.TestCase):
 
     def test_explains_surface_and_point_origins_for_complete_calls(self):
         server, _ = self.start()
-        # Positional: the checker resolved the surface overload; the point overload stays listed.
+        # Positional: the checker resolved the surface overload; the edge and point overloads stay listed.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, h"
                           + CARET + "it, incident);\n" + SHADE_TAIL)["result"]
         labels = [signature["label"] for signature in result["signatures"]]
-        self.assertEqual(len(labels), 2, labels)
+        self.assertEqual(len(labels), 3, labels)
         self.assertTrue(all("in IncidentLightSample light" in label for label in labels), labels)
         signature, parameter, documentation = self.active(result)
         self.assertEqual(parameter, "in SurfaceHit receiver")
@@ -1042,10 +1034,11 @@ class SignatureHelpTests(unittest.TestCase):
         self.assertIn("no offset is applied", point["parameters"][2]["documentation"])
         self.assertIn("legacy LightSample", point["parameters"][3]["documentation"])
 
-        # Named and reordered: the binding names the parameter; only the legacy surface overload binds.
+        # Named and reordered: the binding names the parameter; the legacy surface overload binds, and the edge
+        # receiver of the same name stays listed.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(light = legacy, receiver = h"
                           + CARET + "it, queries = inout inoutQueries, scene = scene);\n" + SHADE_TAIL)["result"]
-        self.assertEqual(len(result["signatures"]), 1, result)
+        self.assertEqual(len(result["signatures"]), 2, result)
         signature, parameter, _ = self.active(result)
         self.assertIn("in LightSample light", signature["label"])
         self.assertEqual(parameter, "in SurfaceHit receiver")
@@ -1064,17 +1057,14 @@ class SignatureHelpTests(unittest.TestCase):
 
     def test_lists_viable_overloads_while_the_call_is_unfinished(self):
         server, _ = self.start()
-        # At the receiver every form fits: both origins, both light types.
+        # At the receiver every form fits: surface, edge and point origins, both light types.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
                           + CARET)["result"]
-        self.assertEqual(len(result["signatures"]), 4, result)
+        self.assertEqual(len(result["signatures"]), 6, result)
         self.assertEqual({parameter_label(item, item["activeParameter"]) for item in result["signatures"]},
-                         {"in SurfaceHit receiver", "in float32x3 originWorld"})
+                         {"in SurfaceHit receiver", "in EdgeHit receiver", "in float32x3 originWorld"})
         self.assertEqual({item["label"].rsplit(", ", 1)[1] for item in result["signatures"]},
                          {"in IncidentLightSample light)", "in LightSample light)"})
-        # The current header has no edge receiver, so nothing advertises one.
-        self.assertNotIn("EdgeHit", json.dumps(result))
-        self.assertNotIn("diffraction", json.dumps(result))
 
         # Mixed: a named light of a known type and a named point origin keep one overload.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
@@ -1117,20 +1107,24 @@ class SignatureHelpTests(unittest.TestCase):
         for signature in result["signatures"]:
             self.assertEqual(signature["parameters"][0]["label"], "in SceneContext scene")
 
-    def test_extended_header_explains_checked_edge_receivers(self):
-        first = self.header.index("    /// Trace visibility toward a sampled light")
-        last = list(re.finditer(r"    SceneQuery TestVisibility\([^;]*;\n", self.header))[-1].end()
-        extended = self.header[:first] + EDGE_STRUCT + self.header[first:last] + EDGE_OVERLOAD + self.header[last:]
-        (self.root / "scene_shader.luslh").write_text(extended, encoding="utf-8")
+    def test_explains_checked_edge_receivers(self):
         server, _ = self.start()
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        head = SHADE_HEAD.replace("in LightSample legacy,", "in LightSample legacy, in EdgeHit edgeHit,")
+        # By position and by name, the edge overload is resolved and explained.
+        for arguments in ("scene, inout inoutQueries, edge" + CARET + "Hit, incident",
+                          "light = incident, receiver = edge" + CARET + "Hit, queries = inout inoutQueries, scene = scene"):
+            result = self.ask(server, head + "    SceneQuery query = TestVisibility(" + arguments + ");\n"
+                              + SHADE_TAIL)["result"]
+            signature, parameter, documentation = self.active(result)
+            self.assertEqual(parameter, "in EdgeHit receiver")
+            self.assertIn("diffraction point on a mesh edge", signature["documentation"])
+            self.assertIn("EdgeHit it leaves without an offset", documentation)
+        result = self.ask(server, head + "    SceneQuery query = TestVisibilityToEdge(scene, inout inoutQueries, hit, "
                           + CARET)["result"]
-        self.assertEqual(len(result["signatures"]), 5, result)
-        edge = next(item for item in result["signatures"] if "in EdgeHit receiver" in item["label"])
-        self.assertIn("checked diffraction point", edge["documentation"])
-        self.assertEqual(edge["parameters"][2]["documentation"], "An EdgeHit whose incident faces the ray leaves.")
-        surface = next(item for item in result["signatures"] if "in SurfaceHit receiver" in item["label"])
-        self.assertIn("cannot shadow itself", surface["documentation"])
+        self.assertEqual(len(result["signatures"]), 1, result)
+        signature, parameter, _ = self.active(result)
+        self.assertEqual(parameter, "in EdgeHit edge")
+        self.assertIn("No light sample or PDF is involved", signature["documentation"])
 
     def test_lookalike_declarations_keep_their_own_documentation(self):
         (self.root / "lookalike.luslh").write_text(

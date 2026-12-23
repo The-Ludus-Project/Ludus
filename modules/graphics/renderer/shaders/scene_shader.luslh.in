@@ -113,6 +113,8 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare RayQueryContext
 @declare SurfaceHit MaterialSample LightInfo SelectedLight LightSample IncidentLightSample SceneInfo
 @declare SceneLightSample
+/// A checked diffraction point on a mesh edge (scene_edge_hit.slang), which MakeEdgeHit publishes.
+@declare EdgeHit
 
 @declare FailSceneQuery MakeCameraRay SpawnSurfaceRay TraceClosest
 /// Trace visibility toward a sampled light: Miss for a clear connection, Surface for an occluder, or
@@ -122,13 +124,25 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 /// that triangle and can hit it again.
 /// Pass originWorld for an exact point that is no surface hit, such as a free point, a volume sample or
 /// a point you offset yourself; the ray starts there unchanged.
+/// Pass an EdgeHit as receiver for a diffraction point on a mesh edge: the ray starts on the edge and
+/// excludes the edge's own faces after proving that it can touch them nowhere else. A stale EdgeHit, a
+/// ray that grazes a face, or another surface at the point fails instead of returning a wrong answer.
 /// @param scene The scene the callback received.
 /// @param queries The invocation's query state; a failure latches queries.HasFailed.
-/// @param receiver The surface hit the ray leaves, offset from its triangle by SpawnSurfaceRay.
+/// @param receiver The surface hit the ray leaves, offset from its triangle by SpawnSurfaceRay, or the
+/// EdgeHit it leaves without an offset.
 /// @param originWorld The exact world-space start point in metres; no offset is applied.
 /// @param light An IncidentLightSample (SampleLight's Incident), or a legacy LightSample with explicit
 /// coordinates. A finite light is aimed at its sampled endpoint, an infinite one along its direction.
 @declare TestVisibility
+/// Trace visibility from a sensor or other surface hit to a checked diffraction point: Miss, Surface or
+/// Failure as TestVisibility returns them, for one visibility query. The ray leaves the hit through
+/// SpawnSurfaceRay toward the point and ends just before it. No light sample or PDF is involved.
+/// @param scene The scene the callback received.
+/// @param queries The invocation's query state; a failure latches queries.HasFailed.
+/// @param receiver The surface hit the ray leaves, such as the sensor's.
+/// @param edge The EdgeHit the ray reaches, checked and excluded as TestVisibility does.
+@declare TestVisibilityToEdge
 /// Trace one surface query, ignoring two packed GetTriangle indices. Use SCENE_INVALID_INDEX for an empty slot.
 @declare TraceClosestExcludingTriangles
 /// Trace light visibility while ignoring packed indices, with the ordinary visibility budget and endpoint handling.
@@ -304,7 +318,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
 /// Checked diffraction points on mesh edges (scene_edge_hit.slang): the incident triangle identities of
 /// a UTD diffraction point, resolved in the scene generation without a ray query.
-@declare EdgeHit MakeEdgeHit IsEdgeHitCurrent
+@declare MakeEdgeHit IsEdgeHitCurrent
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
 @declare WaveJonesAnisotropy WaveJonesMatrix ScatterWaveJonesPolarization MakeWaveConnectionAxis
