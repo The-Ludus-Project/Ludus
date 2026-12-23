@@ -67,6 +67,12 @@ TEST_CASE("The edge contact bound covers every point of the face near the leg", 
     const math::Vector3 beginWorld{-1, .25F, .5F};
     const math::Vector3 endWorld{1, .5F, -.25F};
     const math::Vector3 oppositeWorld{.75F, 1, .125F};
+    const internal::EdgeFaceCorners corners
+    {
+        .BeginWorld = beginWorld,
+        .EndWorld = endWorld,
+        .OppositeWorld = oppositeWorld,
+    };
     const auto widen = [](math::Vector3 value) {
         return math::Vector3d{static_cast<float64>(value.X),
                               static_cast<float64>(value.Y),
@@ -88,8 +94,7 @@ TEST_CASE("The edge contact bound covers every point of the face near the leg", 
             const math::Vector3d directionWorld{math::Sin(theta) * math::Cos(phi),
                                                 math::Sin(theta) * math::Sin(phi),
                                                 math::Cos(theta)};
-            const float64 bound =
-                internal::BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, directionWorld, RADIUS);
+            const float64 bound = internal::BoundEdgeFaceContact(corners, directionWorld, RADIUS);
             if (bound < 0)
             {
                 continue;
@@ -120,9 +125,9 @@ TEST_CASE("The edge contact bound covers every point of the face near the leg", 
     const math::Vector3d unitEdge = edgeWorld * (1 / math::Length(edgeWorld));
     const math::Vector3d normal = math::Cross(edgeWorld, sideWorld);
     const math::Vector3d inward = math::Cross(normal * (1 / math::Length(normal)), unitEdge);
-    CHECK(internal::BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, inward, RADIUS) < 0);
-    CHECK(internal::BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, unitEdge, RADIUS) < 0);
-    const float64 receding = internal::BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, inward * -1.0, RADIUS);
+    CHECK(internal::BoundEdgeFaceContact(corners, inward, RADIUS) < 0);
+    CHECK(internal::BoundEdgeFaceContact(corners, unitEdge, RADIUS) < 0);
+    const float64 receding = internal::BoundEdgeFaceContact(corners, inward * -1.0, RADIUS);
     CHECK(receding >= RADIUS);
     CHECK(receding < RADIUS * 2);
 }

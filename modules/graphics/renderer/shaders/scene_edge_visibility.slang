@@ -30,11 +30,11 @@ static float GetEdgeVisibilityTriangleError(uint triangleIndex)
 /// The face lies in one half of its plane, bounded by the edge. A line whose direction makes a certified angle with
 /// the plane leaves the plane, and a line that recedes from the edge within the plane leaves the half plane. Either
 /// separates the line from the whole face beyond the bound.
-float BoundEdgeFaceContact(float3 beginWorld,
-                           float3 endWorld,
-                           float3 oppositeWorld,
-                           float3 directionWorld,
-                           float contactRadiusWorld)
+static float BoundEdgeFaceContact(float3 beginWorld,
+                                  float3 endWorld,
+                                  float3 oppositeWorld,
+                                  float3 directionWorld,
+                                  float contactRadiusWorld)
 {
     float3 edgeWorld = endWorld - beginWorld;
     float3 sideWorld = oppositeWorld - beginWorld;

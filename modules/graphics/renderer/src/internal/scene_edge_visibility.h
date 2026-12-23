@@ -56,15 +56,19 @@ struct EdgeVisibilitySegment final
     EdgeHitFaces ExcludedTriangles{{EDGE_HIT_NO_TRIANGLE, EDGE_HIT_NO_TRIANGLE}};
 };
 
-/// Bound in metres on how far from the edge point a line in unit directionWorld can still touch the face with these
-/// corners, or a negative value when the line grazes the face too closely to bound it (the shader's
-/// BoundEdgeFaceContact). The corners must span a triangle; contactRadiusWorld bounds the line's distance from the
-/// edge at the edge point.
-[[nodiscard]] float64 BoundEdgeFaceContact(math::Vector3 beginWorld,
-                                           math::Vector3 endWorld,
-                                           math::Vector3 oppositeWorld,
-                                           math::Vector3d directionWorld,
-                                           float64 contactRadiusWorld) noexcept;
+/// The corners of one incident face: the edge's ends and the corner opposite to it. They must span a triangle.
+struct EdgeFaceCorners final
+{
+    math::Vector3 BeginWorld{};
+    math::Vector3 EndWorld{};
+    math::Vector3 OppositeWorld{};
+};
+
+/// Bound in metres on how far from the edge point a line in unit directionWorld can still touch the face, or a
+/// negative value when the line grazes the face too closely to bound it (the shader's BoundEdgeFaceContact).
+/// contactRadiusWorld bounds the line's distance from the edge at the edge point.
+[[nodiscard]] float64
+BoundEdgeFaceContact(const EdgeFaceCorners& face, math::Vector3d directionWorld, float64 contactRadiusWorld) noexcept;
 /// The segment that TestVisibility traces from an edge point to a light sample. Ready writes outSegment; any other
 /// status preserves it.
 [[nodiscard]] EdgeVisibilityStatus MakeEdgeLightSegment(const ReferenceSceneData& scene,

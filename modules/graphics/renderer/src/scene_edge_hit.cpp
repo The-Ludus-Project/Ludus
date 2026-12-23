@@ -71,15 +71,20 @@ struct EdgeHitSearch final
     /// Radius in metres around the request's point in which other triangles are reported; negative reports none.
     float64 NeighborRadiusWorld = -1;
 };
-/// The shader's FindEdgeHitFaces: every triangle of the instance with both ends as corners, in traversal order, with
-/// request.StackCapacity traversal stack entries, and whether another triangle comes within the neighbor radius.
+/// What FindEdgeHitFaces found: every triangle of the instance with both ends as corners, in traversal order, and
+/// whether another triangle comes within the neighbor radius.
+struct EdgeHitOwners final
+{
+    EdgeHitFaces Faces{{EDGE_HIT_NO_TRIANGLE, EDGE_HIT_NO_TRIANGLE}};
+    uint32 FaceCount = 0;
+    bool HasNeighbor = false;
+};
+/// The shader's FindEdgeHitFaces, with request.StackCapacity traversal stack entries.
 EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
                                const EdgeHitRequest& request,
                                const EdgeHitSearch& search,
                                EdgeHitSearchCost& inoutCost,
-                               EdgeHitFaces& outFaces,
-                               uint32& outFaceCount,
-                               bool& outHasNeighbor) noexcept
+                               EdgeHitOwners& inoutOwners) noexcept
 {
     const usize nodeCount = scene.Nodes.GetSize();
     if (nodeCount == 0)
@@ -133,18 +138,18 @@ EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
                 FindWaveTriangleCorner(candidate, search.EndWorld) == WAVE_NO_TRIANGLE_CORNER ||
                 candidate.ShaderInstance != search.Instance)
             {
-                if (outHasNeighbor == false &&
+                if (inoutOwners.HasNeighbor == false &&
                     IsTriangleNearEdgeHit(request.PointWorld, search.NeighborRadiusWorld, candidate) == true)
                 {
-                    outHasNeighbor = true;
+                    inoutOwners.HasNeighbor = true;
                 }
                 continue;
             }
-            if (outFaceCount == EDGE_HIT_MAX_FACES)
+            if (inoutOwners.FaceCount == EDGE_HIT_MAX_FACES)
             {
                 return EdgeHitStatus::Unsupported;
             }
-            outFaces[outFaceCount++] = triangleIndex;
+            inoutOwners.Faces[inoutOwners.FaceCount++] = triangleIndex;
         }
     }
     return EdgeHitStatus::Ready;
@@ -226,8 +231,6 @@ EdgeHitStatus ResolveEdgeHit(const ReferenceSceneData& scene,
         return placement;
     }
     const uint32 instance = seed.ShaderInstance;
-    EdgeHitFaces faces{{EDGE_HIT_NO_TRIANGLE, EDGE_HIT_NO_TRIANGLE}};
-    uint32 faceCount = 0;
     const EdgeHitSearch search
     {
         .BeginWorld = beginWorld,
@@ -235,12 +238,15 @@ EdgeHitStatus ResolveEdgeHit(const ReferenceSceneData& scene,
         .Instance = instance,
         .NeighborRadiusWorld = lineErrorWorld < 0 ? -1 : math::Length(errorWorld) + lineErrorWorld,
     };
-    const EdgeHitStatus searchStatus =
-        FindEdgeHitFaces(scene, request, search, outCost, faces, faceCount, outHasNeighbor);
+    EdgeHitOwners owners;
+    const EdgeHitStatus searchStatus = FindEdgeHitFaces(scene, request, search, outCost, owners);
+    outHasNeighbor = owners.HasNeighbor;
     if (searchStatus != EdgeHitStatus::Ready)
     {
         return searchStatus;
     }
+    const EdgeHitFaces& faces = owners.Faces;
+    const uint32 faceCount = owners.FaceCount;
     // The hierarchy must reach the seed itself.
     if (faces[0] != request.TriangleIndex && faces[1] != request.TriangleIndex)
     {

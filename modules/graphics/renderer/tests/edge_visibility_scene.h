@@ -378,9 +378,11 @@ struct EdgeVisibilityResult final
     EdgeVisibilityAnswer Answer{};
 };
 /// Apply a case's edit to its EdgeHit, as the fixture shader's EditEdgeHit.
-inline void EditEdgeVisibilityHit(foundation::uint32 edit, foundation::float32 operand, internal::EdgeHit& inoutEdgeHit)
+inline void EditEdgeVisibilityHit(const EdgeVisibilityCaseWords& words, internal::EdgeHit& inoutEdgeHit)
 {
     using foundation::uint32;
+    const uint32 edit = static_cast<uint32>(words[EDGE_VISIBILITY_WORD_EDIT]);
+    const foundation::float32 operand = words[EDGE_VISIBILITY_WORD_OPERAND];
     constexpr uint32 CORNER_INDEX_SUM = 3;
     const uint32 seed = inoutEdgeHit.SeedTriangleIndex;
     if (edit == EDGE_VISIBILITY_EDIT_CLEARED)
@@ -450,7 +452,7 @@ inline EdgeVisibilityResult EvaluateEdgeVisibilityCase(const internal::Reference
     };
     internal::EdgeHitSearchCost cost;
     result.Construction = internal::MakeEdgeHit(scene, request, result.Edge, cost);
-    EditEdgeVisibilityHit(getInteger(EDGE_VISIBILITY_WORD_EDIT), words[EDGE_VISIBILITY_WORD_OPERAND], result.Edge);
+    EditEdgeVisibilityHit(words, result.Edge);
 
     const uint32 leg = getInteger(EDGE_VISIBILITY_WORD_LEG);
     const uint32 state = getInteger(EDGE_VISIBILITY_WORD_STATE);

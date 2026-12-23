@@ -99,11 +99,13 @@ bool AreFaceContactsBounded(const ReferenceSceneData& scene,
         const ReferenceTriangle& triangle = scene.Triangles[edgeHit.TriangleIndices[face]];
         const uint32 faceBegin = FindWaveTriangleCorner(triangle, beginWorld);
         const uint32 faceEnd = FindWaveTriangleCorner(triangle, endWorld);
-        const float64 contactWorld = BoundEdgeFaceContact(beginWorld,
-                                                          endWorld,
-                                                          triangle.Positions[CORNER_INDEX_SUM - faceBegin - faceEnd],
-                                                          leg.DirectionWorld,
-                                                          contactRadiusWorld);
+        const EdgeFaceCorners corners
+        {
+            .BeginWorld = beginWorld,
+            .EndWorld = endWorld,
+            .OppositeWorld = triangle.Positions[CORNER_INDEX_SUM - faceBegin - faceEnd],
+        };
+        const float64 contactWorld = BoundEdgeFaceContact(corners, leg.DirectionWorld, contactRadiusWorld);
         if (contactWorld < 0 || contactWorld + contactRadiusWorld >= clearDistanceWorld)
         {
             return false;
@@ -158,14 +160,11 @@ CheckEdgeLeg(const ReferenceSceneData& scene, const EdgeHit& edgeHit, const Edge
 }
 } // namespace
 
-float64 BoundEdgeFaceContact(math::Vector3 beginWorld,
-                             math::Vector3 endWorld,
-                             math::Vector3 oppositeWorld,
-                             math::Vector3d directionWorld,
-                             float64 contactRadiusWorld) noexcept
+float64
+BoundEdgeFaceContact(const EdgeFaceCorners& face, math::Vector3d directionWorld, float64 contactRadiusWorld) noexcept
 {
-    const math::Vector3d edgeWorld = Widen(endWorld) - Widen(beginWorld);
-    const math::Vector3d sideWorld = Widen(oppositeWorld) - Widen(beginWorld);
+    const math::Vector3d edgeWorld = Widen(face.EndWorld) - Widen(face.BeginWorld);
+    const math::Vector3d sideWorld = Widen(face.OppositeWorld) - Widen(face.BeginWorld);
     const math::Vector3d areaNormalWorld = math::Cross(edgeWorld, sideWorld);
     const float64 normalLength = math::Length(areaNormalWorld);
     const float64 edgeLengthWorld = math::Length(edgeWorld);
