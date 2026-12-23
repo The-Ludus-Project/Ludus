@@ -122,20 +122,32 @@ constexpr ludus::foundation::StaticArray<std::string_view, CODE_FRAGMENT_COUNT> 
     "do",      "while",    "return", ".",          "::", "\"s\"",  "default",
     "++",      "Type",     "struct", "/* a\nb */", "  ",
 }};
-} // namespace
 
-TEST_CASE("LUSL formatter only changes whitespace and is idempotent on random input",
-          "[shader-language][formatter][random]")
+/// Number of fragments in BINDING_FRAGMENTS.
+constexpr usize BINDING_FRAGMENT_COUNT = 24;
+
+/// Mostly bindings and line breaks, so that random sources hold argument lists to align.
+constexpr ludus::foundation::StaticArray<std::string_view, BINDING_FRAGMENT_COUNT> BINDING_FRAGMENTS = {{
+    "Call(",     "Call(\n", ")",    ",\n", ",\n", ",",     "a =",       "longer =",
+    "wide <=>",  "out =>",  "b =>", "x",   "x",   "\n",    "<",         ">",
+    "// note\n", "/* c */", ";",    "{",   "}\n", "for (", "\n#if A\n", "\n#endif\n",
+}};
+
+/// Format random joins of `fragments`; check that only whitespace changes and that the result is a
+/// fixed point.
+template <usize FragmentCount>
+void RequireStableFormatting(const ludus::foundation::StaticArray<std::string_view, FragmentCount>& fragments,
+                             ludus::foundation::uint64 seed)
 {
     ludus::foundation::math::RandomStream random;
-    REQUIRE(random.TryReseed(0x464d5431U, 1) == true);
+    REQUIRE(random.TryReseed(seed, 1) == true);
     for (uint32 i = 0; i < CASE_COUNT; ++i)
     {
         std::string text;
         const uint32 count = random.NextUInt32() % MAX_FRAGMENTS;
         for (uint32 k = 0; k < count; ++k)
         {
-            text += CODE_FRAGMENTS[random.NextUInt32() % CODE_FRAGMENT_COUNT];
+            text += fragments[random.NextUInt32() % FragmentCount];
             text += ' ';
         }
         Status status = Status::InvalidRequest;
@@ -147,6 +159,18 @@ TEST_CASE("LUSL formatter only changes whitespace and is idempotent on random in
         Status again = Status::InvalidRequest;
         CHECK(ludus::tooling::shader_language::test::FormatText(formatted, again) == formatted);
     }
+}
+} // namespace
+
+TEST_CASE("LUSL formatter only changes whitespace and is idempotent on random input",
+          "[shader-language][formatter][random]")
+{
+    RequireStableFormatting(CODE_FRAGMENTS, 0x464d5431U);
+}
+
+TEST_CASE("LUSL formatter aligns random bindings to a fixed point", "[shader-language][formatter][random]")
+{
+    RequireStableFormatting(BINDING_FRAGMENTS, 0x464d5432U);
 }
 
 TEST_CASE("LUSL parser survives random token sequences deterministically", "[shader-language][parser][random]")

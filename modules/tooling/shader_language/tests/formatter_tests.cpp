@@ -168,6 +168,53 @@ TEST_CASE("LUSL formatter spaces argument bindings", "[shader-language][formatte
                      "void F()\n{\n    Load(key = id, value => values[i - 1], state <=> state, range = -1);\n}\n");
 }
 
+TEST_CASE("LUSL formatter aligns the equals signs of multiline bindings", "[shader-language][formatter]")
+{
+    // The `=` characters line up, so the `<` of `<=>` stands one column before them.
+    RequireFormatted("void F()\n{\nFail(\nqueries<=>queries,\nreason=INVALID,\narea=>sensorArea);\n}\n",
+                     "void F()\n{\n    Fail(\n        queries <=> queries,\n        reason   = INVALID,\n"
+                     "        area     => sensorArea);\n}\n");
+    // The first argument may follow the parenthesis.
+    RequireFormatted("Fail(queries <=> queries,\nreason = INVALID);\n",
+                     "Fail(queries <=> queries,\n     reason   = INVALID);\n");
+    // A call on one line, and a single binding, have nothing to align.
+    RequireFormatted("Fail(queries  <=>  queries, reason   = INVALID);\n",
+                     "Fail(queries <=> queries, reason = INVALID);\n");
+    RequireFormatted("Fail(\nqueries   <=> queries);\n", "Fail(\n    queries <=> queries);\n");
+    // Arguments that share a line keep single spaces; those that start one are aligned.
+    RequireFormatted("Fail(\na = 1, bcd = 2,\nlonger => x);\n", "Fail(\n    a      = 1, bcd = 2,\n    longer => x);\n");
+    RequireFormatted("x = Pick<float32, 4>(\na = 1,\nlonger => y);\n",
+                     "x = Pick<float32, 4>(\n    a      = 1,\n    longer => y);\n");
+}
+
+TEST_CASE("LUSL formatter aligns bindings around comments, wrapped values and nested calls",
+          "[shader-language][formatter]")
+{
+    RequireFormatted("Fail( // why\nqueries <=> queries, // state\n/* code */\nreason = INVALID, /* last */\n"
+                     "area => sensorArea);\n",
+                     "Fail( // why\n     queries <=> queries, // state\n     /* code */\n     reason   = INVALID, "
+                     "/* last */\n     area     => sensorArea);\n");
+    // A nested call aligns on its own, and its continuation lines follow the padded value.
+    RequireFormatted("Outer(\nlongLabel = 1,\na = Inner(x = 1,\nlong => y),\nb = p +\nq);\n",
+                     "Outer(\n    longLabel = 1,\n    a         = Inner(x    = 1,\n                      long => y),\n"
+                     "    b         = p +\n    q);\n");
+    RequireFormatted("Fail(\na = 1,\n#if WIDE\nlonger = 2,\n#endif\nb => c);\n",
+                     "Fail(\n    a      = 1,\n#if WIDE\n    longer = 2,\n#endif\n    b      => c);\n");
+}
+
+TEST_CASE("LUSL formatter leaves other equals signs and comparisons unaligned", "[shader-language][formatter]")
+{
+    RequireFormatted("Test(\na <= limit,\nlonger >= limit,\nb == c,\nPair<d, e>(f));\n",
+                     "Test(\n    a <= limit,\n    longer >= limit,\n    b == c,\n    Pair<d, e>(f));\n");
+    RequireFormatted("Test(\na = b <= limit,\nlonger = c >= limit);\n",
+                     "Test(\n    a      = b <= limit,\n    longer = c >= limit);\n");
+    RequireFormatted("for (i = 0,\nlonger = 1; i < 2; ++i)\nx = 1;\n",
+                     "for (i = 0,\n     longer = 1; i < 2; ++i)\n    x = 1;\n");
+    RequireFormatted("void F(in float32 a = 1,\nin float32 longer = 2);\n",
+                     "void F(in float32 a = 1,\n       in float32 longer = 2);\n");
+    RequireFormatted("a = 1;\nlonger = 2;\n", "a = 1;\nlonger = 2;\n");
+}
+
 TEST_CASE("LUSL formatter puts a multiline initializer's brace on its own line", "[shader-language][formatter]")
 {
     // The repository's initializer rule: `=` ends the line, `{` and `};` align with the statement,

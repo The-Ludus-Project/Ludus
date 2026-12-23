@@ -112,6 +112,8 @@ bool CodeActions::Receive(int32 request, LanguageRequestKind kind, const QJsonVa
     {
         return true;
     }
+    // The request waited for its text to be sent, so only now is the version the server answered for known.
+    mScope.Edit.SentVersion = mClient.GetSentVersion();
     const bool canResolve = mClient.CanRequest(LanguageRequestKind::CodeActionResolve);
     // Preferred fixes first, otherwise in the server's order.
     QList<QJsonObject> preferred;

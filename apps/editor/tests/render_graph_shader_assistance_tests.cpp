@@ -613,7 +613,8 @@ public:
         INFO(editor.GetShaderContextState().Message.toStdString());
         INFO("Dismissed requests: " << dismissalCount);
         REQUIRE(hasMenu == true);
-        REQUIRE(menuOrNull->actions().size() == 1);
+        // The repair leads; argument migrations follow it.
+        REQUIRE(menuOrNull->actions().isEmpty() == false);
         REQUIRE(menuOrNull->actions().at(0)->text() == QStringLiteral("Use surface hit as visibility receiver"));
         menuOrNull->actions().at(0)->trigger();
         menuOrNull->close();

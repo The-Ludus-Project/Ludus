@@ -1,3 +1,4 @@
+#include "internal/texture_comparison.h"
 #include "internal/texture_display_conversion.h"
 #include "internal/viewport_frame_pump.h"
 
@@ -105,6 +106,100 @@ bool WaitUntil(Predicate predicate)
     return predicate();
 }
 } // namespace
+
+TEST_CASE("Frozen texture compares raw linear values and refuses incompatible frames",
+          "[editor][texture-viewer][comparison]")
+{
+    TextureSnapshot live;
+    live.Origin.Name = QStringLiteral("Main/left/result");
+    live.Origin.HasExactNames = true;
+    live.Origin.HasCamera = true;
+    live.Origin.Generation = 1;
+    live.Origin.Transfer = TextureTransfer::Linear;
+    live.Texture = MakeTexture(0, 255);
+    live.Settings.Channel = TextureChannel::Green;
+    live.Image = MakeDisplayImage(live.Texture, live.Settings, live.Range);
+    TextureSnapshot frozen;
+    REQUIRE(FreezeTexture(live, frozen) == true);
+    live.Origin.Name = QStringLiteral("Main/right/result");
+    live.Origin.Generation = 2;
+    live.Texture = MakeTexture(255, 0);
+    live.Settings.Channel = TextureChannel::Red;
+    live.Image = MakeDisplayImage(live.Texture, live.Settings, live.Range);
+    CHECK(live.Image == frozen.Image);
+    CHECK(DescribeTextureDifference(live, frozen, 0, 0) == QStringLiteral("Linear RGBA (live − frozen)  1  -1  0  0"));
+    CHECK(DescribeTextureSnapshot(frozen).contains(QStringLiteral("Main/left/result")) == true);
+    CHECK(frozen.Settings.Channel == TextureChannel::Green);
+    live.Origin.Transfer = TextureTransfer::Display;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("linear")) == true);
+    live.Origin.Transfer = TextureTransfer::Linear;
+    live.Origin.CameraPositionWorld.X = 1;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("camera")) == true);
+    live.Origin.CameraPositionWorld.X = 0;
+    live.Origin.IsAccumulationComplete = true;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("histories")) == true);
+    live.Origin.IsAccumulationComplete = false;
+    live.Origin.Samples = 1;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("histories")) == true);
+    frozen.Origin.Samples = 1;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("histories")) == true);
+    live.Origin.HasExactNames = false;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("unverified")) == true);
+    live.Texture.Width = 2;
+    CHECK(DescribeTextureMismatch(live, frozen).contains(QStringLiteral("extents")) == true);
+    CHECK(FreezeTexture(live, frozen) == false);
+    CHECK(frozen.Texture.Bytes == MakeTexture(0, 255).Bytes);
+}
+
+TEST_CASE("Frozen HDR probes preserve non-finite channels before exposure", "[editor][texture-viewer][comparison]")
+{
+    TextureSnapshot live;
+    live.Origin.Transfer = TextureTransfer::Linear;
+    live.Origin.HasExactNames = true;
+    live.Origin.HasCamera = true;
+    live.Texture.Encoding = TexelEncoding::Rgba16Float;
+    live.Texture.Width = 1;
+    live.Texture.Height = 1;
+    // Red 1, green +infinity, blue NaN and alpha 1 in little-endian binary16.
+    live.Texture.Bytes = QByteArray::fromHex("003c007c007e003c");
+    live.Settings.Channel = TextureChannel::Red;
+    live.Settings.ExposureStops = -1;
+    live.Image = MakeDisplayImage(live.Texture, live.Settings, live.Range);
+    TextureSnapshot frozen;
+    REQUIRE(FreezeTexture(live, frozen) == true);
+    live.Settings.ExposureStops = 1;
+    live.Image = MakeDisplayImage(live.Texture, live.Settings, live.Range);
+    CHECK(live.Image != frozen.Image);
+    CHECK(DescribeTextureDifference(live, frozen, 0, 0).endsWith(QStringLiteral("0  non-finite  non-finite  0")) ==
+          true);
+    CHECK(DescribeTextureSnapshot(frozen).contains(QStringLiteral("-1 stops")) == true);
+}
+
+TEST_CASE("Inspection reserves readback and worker scratch before freezing", "[editor][texture-viewer][comparison]")
+{
+    CHECK(CanInspectTexture(3840, 2160) == true);
+    CHECK(CanInspectTexture(16384, 16384) == false);
+    CHECK(CanInspectTexture(0xFFFFFFFFU, 0xFFFFFFFFU) == false);
+    CHECK(CanInspectTexture(0, 1) == false);
+    TextureSnapshot live;
+    live.Texture = MakeTexture(255, 0);
+    live.Image = MakeDisplayImage(live.Texture, live.Settings, live.Range);
+    TextureSnapshot frozen;
+    REQUIRE(FreezeTexture(live, frozen) == true);
+    live.Texture.Width = 4096;
+    live.Texture.Height = 3072;
+    REQUIRE(CanInspectTexture(live.Texture.Width, live.Texture.Height) == true);
+    live.Texture.Bytes.resize(
+        static_cast<qsizetype>(live.Texture.Width * live.Texture.Height * GetTexelBytes(live.Texture.Encoding)));
+    live.Image = QImage(static_cast<int32>(live.Texture.Width),
+                        static_cast<int32>(live.Texture.Height),
+                        QImage::Format_RGBA8888);
+    REQUIRE(live.Image.isNull() == false);
+    REQUIRE(live.Texture.IsValid() == true);
+    CHECK(FreezeTexture(live, frozen) == false);
+    CHECK(frozen.Texture.Bytes == MakeTexture(255, 0).Bytes);
+    CHECK(live.Image.isNull() == false);
+}
 
 TEST_CASE("Texture conversion runs off the GUI thread and coalesces to the latest snapshot and controls",
           "[editor][texture-viewer][conversion-worker]")

@@ -30,11 +30,12 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
-/// Private native stdio LSP 3.17 client for one profiled server (code editor M4,
-/// CE09). No document/widget/file ownership; GUI-thread calls; process IO is
-/// asynchronous and bounded. The profile supplies the language identifier,
-/// configuration answers and message vocabulary; the client never interprets a
-/// language.
+/// Private LSP 3.17 client for one profiled server (code editor M4, CE09): a native
+/// stdio process or, where a profile creates one, a server inside this process.
+/// No document/widget/file ownership; GUI-thread calls; process IO is asynchronous
+/// and bounded. An in-process server answers on the GUI thread, one queued message
+/// per event-loop turn, so input stays ahead of its work; it has no deadlines. The profile supplies the language
+/// identifier, configuration answers and message vocabulary; the client never interprets a language.
 ///
 /// - **Capability dispatch.** A request kind the ready server does not advertise
 ///   is never sent: Request reports it unavailable, and CanRequest and
@@ -62,7 +63,7 @@ public:
     ~LanguageClient() override;
     /// Stop any running server, clear the crash history and start `program` for
     /// `profile`. The profile must outlive the connection; the built-in profiles
-    /// are static.
+    /// are static. A profile that creates its server in this process ignores `program`.
     void Start(const LanguageServerProfile& profile,
                const QString& program,
                const QString& workspace,
@@ -134,6 +135,11 @@ private:
     };
     void startProcess();
     void stopProcess();
+    /// Create the profile's in-process server and initialize it.
+    void startInProcess();
+    /// Hand the in-process server its oldest queued message, then dispatch its replies.
+    void serveQueued();
+    void sendInitialize();
     void send(const QJsonObject& message);
     void notify(const QString& method, const QJsonObject& parameters);
     void sendRequest(PendingRequest& inoutRequest);
@@ -151,6 +157,13 @@ private:
     QString mWorkspace;
     QStringList mArguments;
     QProcess* mProcessOrNull = nullptr;
+    /// The in-process server, a child of this object; at most one transport exists.
+    InProcessLanguageServer* mServerOrNull = nullptr;
+    /// Messages for the in-process server, oldest first.
+    QList<QJsonObject> mServerInput;
+    /// What it wrote while handling one message.
+    QList<QByteArray> mServerOutput;
+    QTimer mServe;
     QTimer mDeadline;
     QTimer mSynchronize;
     QTimer mRestart;

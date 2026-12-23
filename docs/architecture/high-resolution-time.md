@@ -308,7 +308,8 @@ This includes the trace and delays the CPU producer by 150 ms after frame 20
 and after frames 40 through 49. Compare the isolated gap, sustained delays
 and recovery with the same scene under `--pacing-trace`. Measure a GPU-limited
 load separately and confirm the GPU bottleneck independently.
-See [display observation evidence](../development/high-resolution-time-evidence.md#display-observations).
+See the [Metal](../development/high-resolution-time-evidence.md#display-observations) and
+[Vulkan](../development/high-resolution-time-evidence.md#vulkan-display-observations) display observations.
 
 ## Runtime timing telemetry
 

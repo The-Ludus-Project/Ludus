@@ -20,11 +20,13 @@
 QT_BEGIN_NAMESPACE
 class QComboBox;
 class QLabel;
+class QPushButton;
 QT_END_NAMESPACE
 
 namespace ludus::editor
 {
 class RenderGraphDocument;
+struct RenderGraphLuslContext;
 /// Renderer-specific context provider. Captures draft packages, asks the shared
 /// compiler owner to prepare sources, and supplies the reusable editing controller.
 /// Temporary/generated files never enter the project package or its history.
@@ -37,6 +39,14 @@ public:
                                 CodeDocumentController& inoutController,
                                 const ToolingPaths& tooling,
                                 QWidget* parentOrNull = nullptr);
+    /// Choose how LUSL contexts are prepared and served. In process, the Editor builds them from the draft
+    /// (MakeRenderGraphLuslContext) and runs the language service itself, starting no program; Slang sources and
+    /// target code then have no assistance. This is the browser Editor's only mode and its default; elsewhere the
+    /// default runs the project tooling and `luslc lsp`. Call before the first Update.
+    void SetInProcess(bool isInProcess) noexcept
+    {
+        mIsInProcess = isInProcess;
+    }
     void Update(const QString& project,
                 foundation::uint64 epoch,
                 const QString& manifest,
@@ -139,6 +149,20 @@ private:
     [[nodiscard]] QString findPreferredContext(const QJsonObject& payload) const;
     void publishContexts();
     void prepare();
+    /// Whether this host can assist the edited source's language.
+    [[nodiscard]] bool canAssist() const;
+    /// Build, stage and publish the edited LUSL source's context without starting a program.
+    void prepareInProcess();
+    /// Write `context` below mTemporary and describe it in mResult as the project tooling's payload does. False when
+    /// a file cannot be written.
+    [[nodiscard]] bool stageInProcess(const RenderGraphLuslContext& context);
+    /// Prepare again when an edit elsewhere in the draft, such as a graph port or a manifest setting, changed what the
+    /// in-process context generates, or to say why the draft no longer supplies it. A source edit that cannot be
+    /// described for now keeps the last context.
+    void refreshInProcess();
+    /// Build the in-process context of program `identity`, or of the first program that fits when it is empty.
+    [[nodiscard]] bool
+    makeInProcessContext(const QString& identity, RenderGraphLuslContext& outContext, QString& outError) const;
     void cancelPreparation();
     void updateDependencies();
     void accept(const RenderGraphJobResult& result);
@@ -161,12 +185,23 @@ private:
     RenderGraphJob mJob;
     QTimer mDeadline;
     QTimer mDependencyDelay;
+    /// Runs refreshInProcess once edits pause.
+    QTimer mContextCheckDelay;
     /// Authored inputs of this tab's compiler snapshot, shared with the draft until edited.
     QMap<QString, QByteArray> mDependencies;
     // Graph links, variants and registrations also determine the generated language-server overlay.
     QMap<QString, QByteArray> mInterfaces;
     QByteArray mSourceDraft;
     QStringList mDirectIncludes;
+    /// Generated headers and service arguments of the staged in-process context; empty without one.
+    QMap<QString, QByteArray> mGeneratedHeaders;
+    QStringList mContextArguments;
+    /// The edited source's text when the in-process context was last built or checked.
+    QByteArray mContextSource;
+    /// Draft revision the in-process context was last built or checked for.
+    foundation::uint64 mContextRevision = 0;
+    /// An in-process context was requested for this source, whether or not it could be built.
+    bool mHasInProcessRequest = false;
     /// This preparation must publish even without a live completion or navigation request.
     bool mShouldStartAnalysis = false;
     RenderGraphJob mTargetJob;
@@ -176,6 +211,7 @@ private:
     /// The target the last RequestTargetCode named.
     QString mRequestedTarget;
     QComboBox* mContexts;
+    QPushButton* mRetry;
     QLabel* mStatus;
     QString mProject;
     QString mManifest;
@@ -187,6 +223,11 @@ private:
     foundation::uint64 mEpoch = 0;
     foundation::uint64 mNextRequest = 0;
     foundation::uint64 mNextTargetRequest = 0;
+#if defined(Q_OS_WASM)
+    bool mIsInProcess = true;
+#else
+    bool mIsInProcess = false;
+#endif
     bool mIsTargetRunning = false;
     /// A target request waits for a cancelled compile to exit (cancellation is asynchronous).
     bool mHasTargetPending = false;
