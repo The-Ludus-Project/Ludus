@@ -47,10 +47,11 @@ central document well, and **tool windows** dock around it (see
 | --- | --- |
 | Project Explorer | The project's worlds, render graphs, shaders, scripts, audio and content; opening an item opens its document |
 | Properties | Fields of the active document's selection (the selected World entity or render-graph node) |
-| Error List | Render-graph, shader and build diagnostics; double-click navigates to the source |
+| Error List | Render-graph, shader, render callback and build diagnostics; double-click navigates to the source |
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
 | Render Preview | The World viewport rendered through the selected render graph (Preview Runtime, status, image, World features and Shader sources) |
+| Logic (desktop) | Declare, build, run and debug [C++ render callbacks](render-graph-authoring.md#write-a-render-callback-in-c) and the variables they share |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |
@@ -2423,8 +2424,10 @@ search, and **Balanced** searches farther along visible edges. The choice is
 saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
-output** uses the active render graph's own passes. **Play This World** uses
-the player's renderer settings.
+output** and **Play This World** follow the active render graph's
+[Antialias node](render-graph-authoring.md#antialias-raster-output) instead,
+which the engine default sets to **Fast**. To change it, customize the default
+graph and edit the node's **Mode** on the graph canvas.
 
 The editor owns a separate camera controller and publishes a validated C0
 pose/lens sample to the renderer. Navigation never changes an authored camera,

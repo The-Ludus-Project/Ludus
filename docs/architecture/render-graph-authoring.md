@@ -357,6 +357,7 @@ RS4 adds [staged writes, an optional GPU branch and later-render feedback](../de
 as native building blocks. RS5 adds
 [canvas authoring and live runs in the Rendering workspace](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
 over a separate worker process. The player does not schedule scripts yet.
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
 Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -479,8 +480,13 @@ cover explicit build and host admission. The
 [dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
 compiles watched sources and reverse edges and runs operations from changes and
 render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
-The editor viewport and player do not run the schedule yet. Live inspection and
-the editor journeys below remain planned.
+RV4 implements the C++ iteration part in the Editor's
+[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+Its worker process announces the digest of the generated plan before it receives
+data, exchanges bounded little-endian frames over pipes and is replaced after a
+crash, a timeout or a stop. A player links the same registry statically. The
+editor viewport and player do not run the schedule yet. Live inspection and the
+remaining editor journeys below are planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a
@@ -876,7 +882,7 @@ a blocking wait in a percentile. Use the
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
 | [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
@@ -2356,6 +2362,16 @@ sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
 at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
+
+An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
+node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
+renderer draws the pass into a private image and filters that into the output, so the
+graph allocates nothing for it and Off is byte-identical to a graph without the node.
+A ray or scene compute image passes through the node with no operation in the plan.
+Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
+only when a pass filters. It implies every earlier capability, so repackaging a generation
+that predates version 54's per-face point shadows is rejected with a rebuild request.
 
 A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation

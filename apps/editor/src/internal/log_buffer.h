@@ -24,6 +24,11 @@ enum class OutputStream : foundation::uint8
     Stderr,
 };
 
+/// Lines around the output of a render callback build. The Logic window reports its diagnostics with their owners, so
+/// ParseBuildErrorEntries skips the lines between them.
+inline constexpr const char* CALLBACK_BUILD_BEGIN = "=== Render callbacks: build started ===";
+inline constexpr const char* CALLBACK_BUILD_END = "=== Render callbacks: build ended ===";
+
 class LogBuffer
 {
 public:

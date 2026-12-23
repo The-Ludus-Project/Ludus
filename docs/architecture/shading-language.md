@@ -1128,8 +1128,8 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
 
 ### Visibility origin warning
 
-Status: the warning (#3938) and signature help (#3940) are implemented. The
-quick fix under [Edits and feedback](#edits-and-feedback) is still proposed (#3939).
+Status: the warning (#3938), signature help (#3940) and the quick fix under
+[Edits and feedback](#edits-and-feedback) (#3939) are implemented.
 
 After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
 select different overloads. In the single-slit experiment the first ray
@@ -1232,6 +1232,32 @@ edits, comments, order and writable marks. Withhold the fix if it would
 remove a comment, change evaluation, span expansions
 or files, touch generated or read-only text, or exceed edit limits.
 Keep a proven warning even where no safe edit exists.
+
+Implemented:
+
+- **Proof.** The checker binds the call again with the hit in place of its
+  `PositionWorld`, using the binder that resolves every call, against all
+  functions of that name. It offers the fix only when exactly one candidate
+  accepts the arguments and that candidate is the SDK header's surface overload
+  for the same light type. A project overload that would also accept the call
+  withdraws the fix.
+- **Withheld, with the warning kept.** Any token of the call comes from a macro
+  or a configuration value; the call is in an included file; a preprocessor line
+  stands inside the call; a comment stands between the `.` and `PositionWorld`;
+  a macro named `receiver` would rewrite the new label; or the call is in the
+  body of a specialized template, whose instances may bind differently.
+- **Side effects.** The edit reorders no argument, so other arguments keep their
+  evaluation. An argument that writes the hit already silences the warning.
+- **Confirmation.** The language server marks the edit with an LSP
+  `ChangeAnnotation` whose `needsConfirmation` is set, because the ray's origin
+  changes. The Editor then shows its change preview, with **Cancel** as the
+  default, before it touches the draft. The server withholds the
+  fix from a client that does not support versioned document edits. A client
+  without change annotations gets the versioned edit with no annotation.
+- **Stale answers.** The server rechecks headers on disk before it offers the
+  fix. The Editor drops a reply for an older draft, and an accepted preview
+  changes nothing when the draft, another file of the package or the
+  configuration changed while it was open.
 
 Use the same diagnostic through `luslc check`, lowering, shader worker,
 language server and Editor. Test identical code, severity and authored
@@ -1829,6 +1855,42 @@ adapter runs these cases: batch CI runs them on Linux only under Lavapipe, which
 no Windows job builds them. The [GPU coverage ledger](../development/gpu-coverage-ledger.md) records both gaps,
 tracked by [#3292](https://github.com/The-Ludus-Project/Ludus/issues/3292) and
 [#3293](https://github.com/The-Ludus-Project/Ludus/issues/3293).
+
+**Wave 4 status.** Sample's own programs are LUSL: the ray callbacks, G-buffer and edge-construction programs of
+`graphs/Main`, its UTD tracer, its `slice_sampling`, `slice_sampling_coupled` and `slice_sampling_gi` techniques, the
+visibility-buffer ray generators, the `graphs/IdealUtd` sensor and the `tests/ideal_utd` field test. Sample has no
+Slang sources left. Two build limits appeared with this port and are fixed in `ludus_tools`:
+
+- A program whose pass the selected route skips had no Buffer record or named texture type, so one such LUSL program
+  failed the whole cook. The build now reads both from the graph document.
+- Each LUSL source and its lowered Slang module both counted against the 4 MiB snapshot limit. Lowered modules now have
+  [their own limit](../development/render-graph-authoring.md#source-ownership-and-finite-choices).
+
+`graphs/Main` cooks for Metal and WGSL and repeats with 19/19 warm cache hits and an identical runtime package. The
+Slang and LUSL packages of each route were rendered twice on one physical Metal device (Apple M5, 128 × 128):
+
+| Route | Worlds | Result |
+| --- | --- | --- |
+| Default ray pipeline (`raytracing`) | 23 | Bit-exact; seven of the Worlds render black on this route |
+| `vbufferRt`, `defaultVbuffer` and `SliceSamplingCoupled` | 2 | Bit-exact |
+| `SliceSampling`, `sliceSampling`, `SliceSamplingGi` | 1 | Bit-exact |
+| `IdealUtd` sensor | 1 | Bit-exact |
+| `UTD` (the shipped configurations) | 23 | Bit-exact on 14 Worlds. On the rest 1–109 pixels differ, by at most 2.3 × 10⁻⁵ of their value; two runs of the Slang package differ on 1–125 pixels, by up to 2.3 × 10⁻³ |
+
+No route reported a failed pixel. The 23 Worlds are every World that Sample tracks. `test` renders black on both of
+the first and last routes and `sponza` nearly so, so those two say little. Four Worlds needed a disposable copy of the
+project: `skin`, `test` and `bathroom` have sources that changed or moved after their import, so the comparison used
+their cooked data, and `terrainworld.json` has no authored camera, so one was supplied. `hair` was submitted with its
+masked hair declared opaque for raster coverage, because these routes have no masked raster pass.
+
+Sample's graph manifests target `metal` and `wgsl`, and their ray programs compile only for Metal. Every shipped
+configuration of `Main` and `IdealUtd` has a ray pass, so neither has Vulkan, D3D12 or WebGPU pixels to compare.
+
+The dependency trace used `IdealUtd` with SDK revision `068116653`, copied to a new location, in a process that could
+not read the Ludus checkout. All 82 captured sources had an owner: 7 from Sample, 70 byte-identical to the SDK copy and
+5 lowered from those. The rendered World matched the Slang baseline bit for bit. Removing `scene_shader.luslh` from the
+SDK copy stopped a clean cook in Ninja (`missing and no known rule to make it`) and in the graph builder
+(`LUSL0203 include-not-found`), both naming the file. Restoring it reproduced the same runtime package and pixels.
 
 ### Acceptance
 

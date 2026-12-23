@@ -587,6 +587,23 @@ def cmd_install_butler(args) -> int:
     return EXIT_OK
 
 
+def _render_callbacks(args) -> int:
+    if args.graph_action == "compile-callbacks":
+        from .render_callbacks import write
+        kind = "world" if args.world is not None else "scene"
+        plan = write(args.project, args.output, kind, getattr(args, kind), graph=args.graph,
+                     configuration=args.configuration)
+        result = {"digest": plan["digest"], "operations": [row["id"] for row in plan["operations"]]}
+    else:
+        from . import render_callback_edit as editing
+        if args.graph_action == "describe-callbacks":
+            result = editing.describe(args.project)
+        else:
+            result = editing.edit(args.project, sys.stdin.buffer.read(editing.MAX_REQUEST_BYTES + 1), apply=args.apply)
+    print(_json.dumps({"schema": 1, "callbacks": result} if args.json else result, indent=None if args.json else 2))
+    return EXIT_OK
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
@@ -601,6 +618,8 @@ def cmd_render_graph(args) -> int:
                                   root=args.root, configuration=args.configuration)
         print(_json.dumps({"schema": 1, "scripts": result} if args.json else result, indent=None if args.json else 2))
         return EXIT_OK
+    if args.graph_action in ("describe-callbacks", "edit-callbacks", "compile-callbacks"):
+        return _render_callbacks(args)
     if args.graph_action in ("cook-bindings", "verify-bindings"):
         return _bound_graphs(args)
     if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
@@ -1127,6 +1146,16 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--project", required=True, help="project root directory")
     session.add_argument("--configuration", help="explicit root configuration ID")
     session.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
+                                  help="write typed C++ views and the static registry of the selected render callbacks")
+    callbacks.add_argument("--output", required=True, help="directory that receives only generated files")
+    callbacks = graphs.add_parser("describe-callbacks", help="list render callbacks, variables and their owners")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("edit-callbacks", help="preview one render callback edit from JSON on stdin")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.add_argument("--apply", action="store_true", help="save the edit and create its new source files")
+    callbacks.set_defaults(func=cmd_render_graph)
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)

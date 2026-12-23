@@ -47,20 +47,84 @@ def get_sampled_textures(operation):
     return ()
 
 
-def declared_word_ports(assets):
-    """Type-check inactive callbacks too, without binding or scheduling an inactive pass."""
+def _declared_record(node, port, nodes, origins):
+    """Follow one Buffer connection inside a graph to its node's shared record declaration.
+
+    Return None for a raw buffer, an unconnected port or a buffer that enters through the graph's own input.
+    """
+    visited = set()
+    while (node['id'], port) not in visited:
+        visited.add((node['id'], port))
+        source, _, source_port = origins.get(f"{node['id']}.{port}", '').partition('.')
+        node = nodes.get(source)
+        if node is None:
+            return None
+        if node['kind'] == 'Buffer':
+            return node.get('shader_struct')
+        # A pass that writes a buffer in place passes on the record of its own input.
+        port = next((output['target'] for output in node.get('outputs', ())
+                     if output['id'] == source_port and output.get('type') == 'Buffer'), None)
+        if port is None:
+            return None
+    return None
+
+
+def _declared_textures(node):
+    """Named texture fields of a pass, classified by its port declarations as render_graph_ray.lower_ports does."""
+    outputs = node.get('outputs', ())
+    written = [port['target'] for port in outputs if port.get('access') == 'ShaderReadWrite']
+    kinds = [port['type'] for port in node.get('inputs', ())]
+    sampled = []
+    if node['kind'] == 'ComputePipeline' and 'DepthTexture' not in kinds:
+        targets = {port['target'] for port in outputs if port['type'] == 'ColorTexture'}
+        sampled = [port['id'] for port in node.get('inputs', ())
+                   if port['type'] == 'ColorTexture' and port['id'] not in targets]
+    return [{'field': port[0].upper() + port[1:], 'slot': index, 'record': None, 'writable': is_writable,
+             'texture': True, 'texture_view': True}
+            for group, is_writable in ((written, True), (sampled, False)) for index, port in enumerate(group)]
+
+
+def _merge_declarations(first, second):
+    """Combine two uses of one program; a record that only one use can resolve types both. None means a conflict."""
+    def interface(fields):
+        return [(field['field'], field['writable'], field.get('texture', False)) for field in fields]
+
+    if interface(first) != interface(second):
+        return None
+    merged = []
+    for left, right in zip(first, second):
+        records = [field['record'] for field in (left, right) if field['record'] is not None]
+        if len({(record['source'], record['type'], record.get('access')) for record in records}) > 1:
+            return None
+        merged.append(left if left['record'] is not None else right)
+    return merged
+
+
+def declared_resource_ports(assets, typed_programs=frozenset(), program_sources=frozenset()):
+    """Type-check inactive callbacks too, without binding or scheduling an inactive pass.
+
+    A program in `typed_programs` receives its named textures, and each Buffer port has the record type of the Buffer
+    node it connects to in its graph. Every other program receives raw word views of its Buffer ports only. A record
+    declared in a program source (`program_sources`) is visible only there, so its port also keeps the word view.
+    """
     declarations = {}
     for asset in assets:
         for configuration in asset['configurations']:
+            nodes = {node['id']: node for node in configuration['nodes']}
+            origins = {edge['to']: edge['from'] for edge in configuration.get('edges', ())}
             for node in configuration['nodes']:
                 if not node.get('shaders'):
                     continue
                 ports = [port['id'] for port in node.get('inputs', ()) if port['type'] == 'Buffer']
-                if not ports:
-                    continue
                 outputs = {port['target'] for port in node.get('outputs', ()) if port['type'] == 'Buffer'}
-                fields = [{'field': port[0].upper() + port[1:], 'slot': index, 'record': None,
-                           'writable': port in outputs, 'word_view': True} for index, port in enumerate(ports)]
+                records = [_declared_record(node, port, nodes, origins) for port in ports]
+                typed = [None if record is None or record['source'] in program_sources else record for record in records]
+                typed_fields, word_fields = (
+                    [{'field': port[0].upper() + port[1:], 'slot': index, 'record': record,
+                      'writable': port in outputs, 'word_view': record is None}
+                     for index, (port, record) in enumerate(zip(ports, choice))]
+                    for choice in (typed, [None] * len(ports)))
+                typed_fields += _declared_textures(node)
                 for shader in node.get('shaders', ()):
                     if shader['stage'] in ('compute', 'ray_generation', 'miss', 'closest_hit'):
                         choices = [shader['program']]
@@ -68,8 +132,11 @@ def declared_word_ports(assets):
                             if option['target'] == f"shaders.{shader['id']}.program":
                                 choices.extend(option['values'])
                         for identity in choices:
-                            if declarations.setdefault(identity, fields) != fields:
-                                declarations[identity] = []
+                            fields = typed_fields if identity in typed_programs else word_fields
+                            if not fields:
+                                continue
+                            declarations[identity] = _merge_declarations(
+                                declarations.get(identity, fields), fields) or []
     return declarations
 
 

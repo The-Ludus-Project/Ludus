@@ -4,16 +4,13 @@
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
+#include "../cooked_scene/cooked_scene.h"
+
 namespace ludus::first_person
 {
-struct PlayerScene final
+/// The cooked scene's renderer inputs with the Play-only lighting, water and Earth state of one snapshot.
+struct PlayerScene final : cooked_scene::CookedSceneInputs
 {
-    foundation::Array<graphics::renderer::RenderGraphMesh> Meshes;
-    foundation::Array<graphics::renderer::RenderGraphItem> Items;
-    foundation::Array<graphics::renderer::SceneShaderMaterial> Materials;
-    foundation::Array<graphics::renderer::DirectLight> Lights;
-    foundation::Array<foundation::uint32> MaterialBindings;
-    graphics::renderer::SceneShaderInputs Inputs;
     bool HasProceduralWater = false;
     struct LightFlickerBinding final
     {

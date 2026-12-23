@@ -141,6 +141,10 @@ enum class RenderGraphDocumentStatus : foundation::uint8
 /// no hidden/output directories, traversal or drive prefixes. Does not access disk.
 [[nodiscard]] bool IsRecoverySourcePath(const QString& path);
 
+/// The build manifest beside a root graph: `main.lushader.json` for `main.lurender.json`. Empty when
+/// rootGraph does not name a graph file, as for a document without a loaded package. Does not access disk.
+[[nodiscard]] QString GetRenderGraphManifestFile(const QString& rootGraph);
+
 /// Serialize a JSON object exactly like ludus_tools.render_graph.canonical_asset:
 /// sorted keys, two-space indentation, ASCII escapes and a trailing newline. Saving
 /// an editor draft therefore produces the same bytes as the shared CLI backend.

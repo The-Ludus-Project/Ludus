@@ -1838,7 +1838,7 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
@@ -1900,12 +1900,19 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
                 or not isinstance(spawn, str) or not spawn or len(spawn.encode()) > 256
                 or any(ord(c) < 32 for c in world + spawn)):
             raise ProtocolError("play_world needs a project-relative World and a spawn entity")
+    if operation == "build_render_callbacks":
+        target = message.get("target")
+        if (message.get("kind") not in ("world", "scene") or not isinstance(target, str) or not target
+                or len(target.encode()) > 1024 or any(ord(c) < 32 for c in target)
+                or not {"graph", "configuration"} <= message.keys()):
+            raise ProtocolError("build_render_callbacks needs a kind, a target, a graph and a configuration")
     for key in ("graph", "configuration"):
         if key in message:
             value = message.get(key)
-            if (operation != "play_world" or not isinstance(value, str) or not value or len(value.encode()) > 128
+            if (operation not in ("play_world", "build_render_callbacks") or not isinstance(value, str) or not value or len(value.encode()) > 128
                     or any(ord(c) < 32 for c in value)):
-                raise ProtocolError(key + " must name a bound graph choice for play_world")
+                raise ProtocolError(key + " must name a bound graph choice for play_world or "
+                                    "build_render_callbacks")
     if "sky_control" in message:
         sky_control = message.get("sky_control")
         if (operation != "play_world" or not isinstance(sky_control, str)
@@ -1997,6 +2004,9 @@ def run_stdio(context: ToolContext, in_fd: int, out_fd: int) -> int:
     if operation == "build_generation":
         from play_build import GenerationOperation
         operation_obj = GenerationOperation(context, writer, job, operation, project, expected, in_fd, message)
+    elif operation == "build_render_callbacks":
+        from render_callback_build import RenderCallbackOperation
+        operation_obj = RenderCallbackOperation(context, writer, job, operation, project, expected, in_fd, message)
     else:
         operation_obj = Operation(context, writer, job, operation, project, expected, in_fd, message)
     operation_obj._supervisor._control_buf = remaining

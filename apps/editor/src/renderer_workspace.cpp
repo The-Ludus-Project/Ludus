@@ -500,6 +500,10 @@ QJsonObject MakeNode(const QString& kind, const QString& identity)
         node.insert(QStringLiteral("exposure"), 1);
         node.insert(QStringLiteral("curve"), QStringLiteral("Reinhard"));
     }
+    else if (kind == QStringLiteral("Antialias"))
+    {
+        node.insert(QStringLiteral("mode"), QStringLiteral("Fast"));
+    }
     else if (kind == QStringLiteral("Accumulate"))
     {
         node.insert(QStringLiteral("samples"),
@@ -2112,6 +2116,8 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mResolvedSdk.clear();
     mSourceDocument.ResetBinding();
     mResourceInspectorOrNull->Reset();
+    // The canvas reads mDocument for its cards and selection, so empty it before the document it shows.
+    mCanvas->ShowConfiguration({}, {});
     mCanvas->GetHistory().Reset();
     mDocument.Reset();
     mBuildProblem.clear();
@@ -4551,7 +4557,12 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         {
             continue;
         }
-        QStringList choices = GetChoices(name);
+        const bool isAntialiasingMode =
+            node.value(QStringLiteral("kind")) == QStringLiteral("Antialias") && name == QStringLiteral("mode");
+        QStringList choices =
+            isAntialiasingMode == true
+                ? QStringList{QStringLiteral("Off"), QStringLiteral("Fast"), QStringLiteral("Balanced")}
+                : GetChoices(name);
         if (choices.isEmpty() == true)
         {
             choices = GetNodeFieldChoices(mDocument, mSelectedFile, node, name);
@@ -4565,7 +4576,16 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             connect(combo, &QComboBox::activated, this, [this, name, combo]() {
                 replaceSelectedField(name, combo->currentText());
             });
-            outFields.addRow(name == QStringLiteral("curve") ? QStringLiteral("Curve") : name, combo);
+            if (isAntialiasingMode == true)
+            {
+                combo->setToolTip(QStringLiteral("FXAA of the finished display image. Fast uses a short edge search; "
+                                                 "Balanced searches farther and blends more. Off shows the raster "
+                                                 "image unfiltered and adds no pass."));
+            }
+            outFields.addRow(name == QStringLiteral("curve") ? QStringLiteral("Curve")
+                             : isAntialiasingMode == true    ? QStringLiteral("Mode")
+                                                             : name,
+                             combo);
         }
         else if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Accumulate") &&
                  name == QStringLiteral("samples"))
@@ -5466,8 +5486,8 @@ void RendererWorkspace::replaceSelectedField(const QString& field, const QJsonVa
             node.remove(QStringLiteral("scale"));
         }
     }
-    // Authored mode and texture-type choices carry their dependent fields explicitly.
-    if (field == QStringLiteral("mode"))
+    // Authored raster modes and texture-type choices carry their dependent fields explicitly.
+    if (field == QStringLiteral("mode") && node.value(QStringLiteral("kind")) != QStringLiteral("Antialias"))
     {
         if (value.toString() == QStringLiteral("DepthOnly"))
         {

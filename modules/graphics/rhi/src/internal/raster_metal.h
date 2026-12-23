@@ -375,6 +375,8 @@ struct MetalShaderPreparation final : NativePreparationTask
 {
     id<MTLDevice> DeviceOrNull = nil;
     NSString* SourceOrNull = nil;
+    /// Bytes of an offline library, loaded instead of compiling the source.
+    dispatch_data_t LibraryBytesOrNull = nil;
     NSString* EntryOrNull = nil;
     NSError* ErrorOrNull = nil;
     RasterMetalShader Shader;
@@ -383,14 +385,22 @@ struct MetalShaderPreparation final : NativePreparationTask
     {
         @autoreleasepool
         {
-            MTLCompileOptions* options = [MTLCompileOptions new];
-            options.languageVersion = MTLLanguageVersion2_4;
-            if (Shader.Info.Stage == ShaderStage::Compute)
-            {
-                internal::ConfigureMetalComputeLibrary(options);
-            }
             NSError* errorOrNull = nil;
-            id<MTLLibrary> libraryOrNull = CompileMetalLibrary(DeviceOrNull, SourceOrNull, options, &errorOrNull);
+            id<MTLLibrary> libraryOrNull = nil;
+            if (LibraryBytesOrNull != nil)
+            {
+                libraryOrNull = [DeviceOrNull newLibraryWithData:LibraryBytesOrNull error:&errorOrNull];
+            }
+            else
+            {
+                MTLCompileOptions* options = [MTLCompileOptions new];
+                options.languageVersion = MTLLanguageVersion2_4;
+                if (Shader.Info.Stage == ShaderStage::Compute)
+                {
+                    internal::ConfigureMetalComputeLibrary(options);
+                }
+                libraryOrNull = CompileMetalLibrary(DeviceOrNull, SourceOrNull, options, &errorOrNull);
+            }
             ErrorOrNull = errorOrNull;
             id<MTLFunction> functionOrNull = [libraryOrNull newFunctionWithName:EntryOrNull];
             const MTLFunctionType expected = Shader.Info.Stage == ShaderStage::Vertex     ? MTLFunctionTypeVertex
@@ -794,8 +804,14 @@ RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpl
         descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView |
                            (info.Attachment ? MTLTextureUsageRenderTarget : MTLTextureUsageUnknown) |
                            (info.IsStorage ? MTLTextureUsageShaderWrite : MTLTextureUsageUnknown);
+#if defined(LUDUS_PLATFORM_MACOS)
+        constexpr MTLStorageMode COMPRESSED_STORAGE = MTLStorageModeManaged;
+#else
+        // Managed storage exists only on macOS; iOS and iPadOS GPUs share memory with the CPU.
+        constexpr MTLStorageMode COMPRESSED_STORAGE = MTLStorageModeShared;
+#endif
         descriptor.storageMode = info.Attachment                            ? MTLStorageModePrivate
-                                 : internal::CompressedTexture(info.Format) ? MTLStorageModeManaged
+                                 : internal::CompressedTexture(info.Format) ? COMPRESSED_STORAGE
                                                                             : MTLStorageModeShared;
         auto texture = [GetMetal().Device newTextureWithDescriptor:descriptor];
         if (texture == nil)
@@ -927,21 +943,33 @@ RasterStatus RasterCreateShader(usize slot,
         {
             return internal::StorageFailure();
         }
+        const bool hasLibrary = artifact.MetalLibrary.IsEmpty() == false;
+        const usize artifactBytes = hasLibrary == true ? artifact.MetalLibrary.GetSize() : artifact.Msl.size();
         usize sourceBytes = 0;
-        if (foundation::TryAdd(artifact.Msl.size(), artifact.MslEntry.size(), sourceBytes) == false ||
+        if (foundation::TryAdd(artifactBytes, artifact.MslEntry.size(), sourceBytes) == false ||
             internal::ReserveHostStorage(sourceBytes) == false)
         {
             return internal::StorageFailure();
         }
         task->AllocationBytes += sourceBytes;
         task->DeviceOrNull = GetMetal().Device;
-        task->SourceOrNull = [[NSString alloc] initWithBytes:artifact.Msl.data()
-                                                      length:artifact.Msl.size()
-                                                    encoding:NSUTF8StringEncoding];
+        if (hasLibrary == true)
+        {
+            task->LibraryBytesOrNull = dispatch_data_create(artifact.MetalLibrary.GetDataOrNull(),
+                                                            artifact.MetalLibrary.GetSize(),
+                                                            nil,
+                                                            DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        }
+        else
+        {
+            task->SourceOrNull = [[NSString alloc] initWithBytes:artifact.Msl.data()
+                                                          length:artifact.Msl.size()
+                                                        encoding:NSUTF8StringEncoding];
+        }
         task->EntryOrNull = [[NSString alloc] initWithBytes:artifact.MslEntry.data()
                                                      length:artifact.MslEntry.size()
                                                    encoding:NSUTF8StringEncoding];
-        if (task->SourceOrNull == nil || task->EntryOrNull == nil)
+        if ((task->SourceOrNull == nil && task->LibraryBytesOrNull == nil) || task->EntryOrNull == nil)
         {
             return RasterStatus::InvalidDescription;
         }

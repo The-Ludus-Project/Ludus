@@ -81,7 +81,7 @@ def _targets(root, policy, item, field):
     return seen
 
 
-def _validate_attachment(root, policy, item, field, claimed, version):
+def _validate_attachment(root, policy, item, field, claimed, version, pending):
     """Check project metadata even for inactive attachments, without compiling unrelated plans."""
     expected = {"id", "source", "targets", "graph", "root", "configuration", "ports"}
     if version == variables.VERSION and type(item) is dict and "bindings" in item:
@@ -104,10 +104,17 @@ def _validate_attachment(root, policy, item, field, claimed, version):
     if item["configuration"] not in interface["configurations"]:
         _reject(field + ".configuration", "unknown root configuration", "Select one of the graph's root configurations.")
     targets = _targets(root, policy, item, field + ".targets")
+    # A C++ callback receives typed variables only. Graph endpoints stay with the Luau host.
+    is_native = type(item["source"]) is str and item["source"].endswith(".cpp")
+    if is_native and "cadence" not in item:
+        _reject(field + ".source", "graph ports need a .luau script",
+                "Bind variables with ports [] and a cadence, or attach a .luau file.")
     try:
-        bindings._reference(root, item["source"], field + ".source", kind="script", suffix=".luau")
+        if item["source"] not in pending:
+            bindings._reference(root, item["source"], field + ".source", kind="script",
+                                suffix=".cpp" if is_native else ".luau")
     except ToolingError as error:
-        _reject(field + ".source", error.message, "Select a regular project-relative .luau file.")
+        _reject(field + ".source", error.message, "Select a regular project-relative .luau or .cpp file.")
     if "cadence" in item:
         if not item["bindings"] or item["cadence"] not in (endpoints.WRITE_PHASES + endpoints.READ_PHASES
                                                            + variables.HOST_PHASES):
@@ -143,25 +150,28 @@ def _reserve(writers, port, field):
     writers.setdefault(identity, []).append((start, end, field))
 
 
-def _prepare(root, policy, document, *, refresh=False):
+def _prepare(root, policy, document, *, refresh=False, pending=()):
     claimed = set()
     attachments = []
     for index, item in endpoints.rows(document["attachments"], MAX_ATTACHMENTS, FILE_NAME, "attachments", minimum=0):
         field = f"attachments[{index}]"
-        targets = _validate_attachment(root, policy, item, field, claimed, document["version"])
+        targets = _validate_attachment(root, policy, item, field, claimed, document["version"], pending)
         attachments.append((field, item, targets))
     slots = variables.catalog(root, document, refresh=refresh) if document["version"] == variables.VERSION else {}
     return attachments, slots
 
 
-def save(directory, data, *, apply=False):
-    """Preview normalized metadata, or publish after checking every distinct invocation set."""
+def save(directory, data, *, apply=False, pending=()):
+    """Preview normalized metadata, or publish after checking every distinct invocation set.
+
+    A preview may name pending source paths that its caller creates before publication.
+    """
     root = bindings._project(directory)
     if len(data) > MAX_BYTES:
         _reject("document", "draft exceeds 256 KiB", "Reduce the number or size of declarations.")
     document = _parse(data)
     policy = bindings.load_policy(root)
-    attachments, slots = _prepare(root, policy, document, refresh=True)
+    attachments, slots = _prepare(root, policy, document, refresh=True, pending=pending)
     encoded = (json.dumps(document, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     if len(encoded) > MAX_BYTES:
         _reject("document", "extracted metadata exceeds 256 KiB", "Reduce the number or size of declarations.")

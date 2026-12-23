@@ -5,26 +5,26 @@ namespace ludus::tooling::shader_language::internal
 using foundation::uint32;
 using foundation::usize;
 
-bool MatchesInferredArrayLength(const TypeTable& types, uint32 from, uint32 to) noexcept
+bool MatchesInferredArrayLength(foundation::BorrowedView<const SemanticType> types, uint32 from, uint32 to) noexcept
 {
     if (from == NO_TYPE || to == NO_TYPE)
     {
         return false;
     }
-    const SemanticType& source = types.Get(from);
-    const SemanticType& target = types.Get(to);
+    const SemanticType& source = types[from];
+    const SemanticType& target = types[to];
     return source.Kind == TypeKind::Array && target.Kind == TypeKind::Array && source.Count != 0 && target.Count == 0 &&
            source.Element == target.Element;
 }
 
-bool IsImplicitlyConvertible(const TypeTable& types, uint32 from, uint32 to) noexcept
+bool IsImplicitlyConvertible(foundation::BorrowedView<const SemanticType> types, uint32 from, uint32 to) noexcept
 {
     if (from == to || MatchesInferredArrayLength(types, from, to) == true)
     {
         return true;
     }
-    const SemanticType& source = types.Get(from);
-    const SemanticType& target = types.Get(to);
+    const SemanticType& source = types[from];
+    const SemanticType& target = types[to];
     if (source.Kind == TypeKind::Error || target.Kind == TypeKind::Error)
     {
         return true;
@@ -46,7 +46,7 @@ bool IsImplicitlyConvertible(const TypeTable& types, uint32 from, uint32 to) noe
 
 bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
                    foundation::BorrowedView<const ParameterFacts> parameters,
-                   const TypeTable& types,
+                   foundation::BorrowedView<const SemanticType> types,
                    BindingResult& outResult) noexcept
 {
     outResult = BindingResult{};
@@ -113,7 +113,7 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
         {
             // A template parameter takes the argument's type: a concrete value of one type, the same
             // for every argument it types. Untyped constants have no type to deduce.
-            const TypeKind kind = types.Get(argument.Type).Kind;
+            const TypeKind kind = types[argument.Type].Kind;
             uint32& deduced = outResult.TypeArguments[target.TypeParameter];
             if (kind == TypeKind::UntypedInteger || kind == TypeKind::UntypedFloat ||
                 (deduced != NO_TYPE && deduced != argument.Type))

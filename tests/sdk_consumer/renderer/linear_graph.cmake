@@ -1,4 +1,4 @@
-# Stage scene-linear exports for the renderer and relocated SDK pixel replays.
+# Stage scene-linear, unfiltered exports for the renderer and relocated SDK pixel replays.
 function(ludus_disable_staged_tone_maps staged)
     file(READ "${staged}/main.lurender.json" graph)
     string(JSON configuration_count LENGTH "${graph}" configurations)
@@ -8,7 +8,7 @@ function(ludus_disable_staged_tone_maps staged)
         math(EXPR last_node "${node_count} - 1")
         foreach(node RANGE ${last_node})
             string(JSON kind GET "${graph}" configurations ${configuration} nodes ${node} kind)
-            if(kind STREQUAL "ToneMap")
+            if(kind STREQUAL "ToneMap" OR kind STREQUAL "Antialias")
                 string(JSON graph SET "${graph}" configurations ${configuration} nodes ${node} enabled false)
             endif()
         endforeach()

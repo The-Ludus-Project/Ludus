@@ -85,6 +85,8 @@
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
 /// Version 53 appends one DrawSelection word per pass after the resource encodings. Earlier passes use OpaqueAndMasked.
 /// Version 54 keeps that layout and identifies deferred resolves that read per-face point shadow sizes.
+/// Version 55 appends one SpatialAntialiasing word per pass after the draw selections. The cooker writes it only when a
+/// pass filters its image.
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -200,6 +202,8 @@ inline constexpr foundation::uint32 COLOR_ENCODING_PACKAGE_VERSION = 52;
 inline constexpr foundation::uint32 DRAW_SELECTION_PACKAGE_VERSION = 53;
 /// First clustered deferred package whose punctual resolve supports one doubled cube face per point light.
 inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 54;
+/// First package carrying the spatial antialiasing mode of each pass.
+inline constexpr foundation::uint32 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

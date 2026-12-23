@@ -22,6 +22,15 @@ namespace ludus::editor
 class CodeDocumentTab;
 class NativeCodeWorkspace;
 
+/// Leads locations in generated project files to their authored owner.
+class GeneratedSourceResolver
+{
+public:
+    virtual ~GeneratedSourceResolver() = default;
+    /// Show the owner of a 1-based line. False when path is not generated or has no owner there.
+    [[nodiscard]] virtual bool OpenGeneratedReference(const QString& path, foundation::int32 line) = 0;
+};
+
 /// The central code-tab area: one tab per open file view, arranged in up to two
 /// editor groups, over a shared CodeDocumentRegistry (CE01, CE02). It owns the
 /// tab lifetimes, the preview-tab rule, mirroring between groups, and the
@@ -91,6 +100,10 @@ public:
     /// immediately when the destination is outside the lines prepared for first paint.
     [[nodiscard]] bool
     OpenFileAtLocation(const QString& absolutePath, foundation::int32 line, foundation::int32 column);
+
+    /// Resolver for definitions in generated files, or null. It must outlive the area or be cleared.
+    void SetGeneratedSourceResolver(GeneratedSourceResolver* resolverOrNull) noexcept;
+    [[nodiscard]] GeneratedSourceResolver* GetGeneratedSourceResolverOrNull() const noexcept;
 
     /// Open or focus a session-owned code tab. Session tabs share the normal
     /// preview slot and are kept out of ordinary file persistence and recovery.
@@ -205,6 +218,7 @@ private:
 
     CodeDocumentRegistry mRegistry;
     NativeCodeWorkspace* mNativeCode;
+    GeneratedSourceResolver* mGeneratedSourceResolverOrNull = nullptr;
     QSplitter* mSplitter;
     QPushButton* mSessionAction;
     QList<Group> mGroups;

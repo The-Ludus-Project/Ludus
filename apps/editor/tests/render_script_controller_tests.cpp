@@ -164,6 +164,37 @@ TEST_CASE("A script body edit reruns the callback without a graph edit or shader
     CHECK(GetValue(controller) == 0.0);
 }
 
+TEST_CASE("C++ variable callbacks stay with the Logic window", "[editor][render-scripts]")
+{
+    LiveProject project;
+    const QJsonObject native{
+        {QStringLiteral("id"), QStringLiteral("meter")},
+        {QStringLiteral("source"), QStringLiteral("render/callbacks/meter.cpp")},
+        {QStringLiteral("targets"), QJsonArray{QJsonObject{{QStringLiteral("world"), WORLD_A}}}},
+        {QStringLiteral("graph"), project.Context.Graph},
+        {QStringLiteral("root"), project.Context.Root},
+        {QStringLiteral("configuration"), CONFIGURATION},
+        {QStringLiteral("ports"), QJsonArray{}},
+        {QStringLiteral("cadence"), QStringLiteral("HostFrame")},
+        {QStringLiteral("bindings"), QJsonArray{}},
+    };
+    const QByteArray sidecar = QJsonDocument(QJsonObject{
+                                                 {QStringLiteral("version"), 2},
+                                                 {QStringLiteral("variables"), QJsonArray{}},
+                                                 {QStringLiteral("attachments"), QJsonArray{native}},
+                                             })
+                                   .toJson();
+    WriteFixture(project.Folder.filePath(GetRenderScriptsFileName()), sidecar);
+    REQUIRE(project.Document.SetScriptProject(project.Folder.path()) == RenderGraphDocumentStatus::Ok);
+    RenderScriptController controller(ToolingPaths{}, project.Document, project.Preview);
+    controller.SetContext(project.Context);
+    controller.Refresh();
+    // Scripts neither reports it as broken nor drops it from the document.
+    CHECK(controller.GetProblem().isEmpty() == true);
+    CHECK(controller.GetRows().isEmpty() == true);
+    CHECK(project.Document.GetScripts().Metadata.contains("meter.cpp") == true);
+}
+
 TEST_CASE("A saved script body runs from its file, not from the text it was added with", "[editor][render-scripts]")
 {
     const StandInProvider provider;

@@ -1271,6 +1271,26 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, 'helper file limit'):
             build.Snapshot(self.manifest.parent).capture('_ludus_ray/large.slang', oversized, external=helper)
 
+    def test_modules_lowered_from_lusl_have_their_own_byte_limit(self):
+        # A LUSL source and the Slang it lowers to are one authored source: a package that fits
+        # as Slang must still fit after its programs move to LUSL.
+        snapshot = build.Snapshot(self.manifest.parent)
+        chunk = b' ' * build.MAX_FILE
+        for index in range(build.MAX_BYTES // build.MAX_FILE):
+            snapshot.capture(f'authored{index}.lusl', chunk)
+        self.assertEqual(build.MAX_BYTES, snapshot.total)
+        for index in range(build.MAX_GENERATED_BYTES // build.MAX_FILE):
+            snapshot.capture(f'authored{index}.lusl.slang', chunk, generated=True)
+        self.assertEqual((build.MAX_BYTES, build.MAX_GENERATED_BYTES), (snapshot.total, snapshot.generated_total))
+        captured = set(snapshot.files)
+        with self.assertRaisesRegex(ToolingError, rf'extra.lusl.slang: generated source byte limit exceeded.*'
+                                                  rf'\({build.MAX_GENERATED_BYTES}\).*Remove Unused Shaders'):
+            snapshot.capture('extra.lusl.slang', b' ', generated=True)
+        with self.assertRaisesRegex(ToolingError, 'extra.lusl: source byte limit exceeded'):
+            snapshot.capture('extra.lusl', b' ')
+        self.assertEqual(captured, set(snapshot.files))
+        self.assertEqual((build.MAX_BYTES, build.MAX_GENERATED_BYTES), (snapshot.total, snapshot.generated_total))
+
     def add_shader_dependencies(self, program, count):
         source = self.manifest.parent / program['source']
         includes = []
@@ -1675,8 +1695,8 @@ class InstalledToolsTests(unittest.TestCase):
             # build.py's own imports, resolved against only the installed copy (-E -s also drop
             # PYTHONPATH and user site-packages, which may hold the full ludus_tools).
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
-                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts, render_variable_header; '
-                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts, render_variable_header); '
+                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts, render_variable_header, render_callbacks; '
+                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts, render_variable_header, render_callbacks); '
                      'sys.exit(0 if all(m.__file__.startswith(sys.argv[1]) for m in modules) else 1)')
             result = subprocess.run([sys.executable, '-O', '-E', '-s', '-c', probe, temporary],
                                     capture_output=True, text=True, check=False)

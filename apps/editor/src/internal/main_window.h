@@ -82,6 +82,7 @@ class ScriptWorkspace;
 class StateView;
 class RendererWorkspace;
 class ProjectRenderingSettings;
+class RenderCallbackPanel;
 class GraphBindingsDocument;
 class GraphBindingsSettings;
 struct GraphBindingScope;
@@ -360,6 +361,16 @@ private:
     /// open; it belongs on screen only while a capture is picked, built or inspected.
     void hideIdleRayPaths();
     void renderBuildErrors();
+#if !defined(Q_OS_WASM)
+    /// The Logic tool window: project C++ render callbacks.
+    void setupRenderCallbacks();
+    /// Save open code, then build the callbacks of target.
+    void buildRenderCallbacks(const RenderCallbackTarget& target);
+    /// Hand the current project and job state to the Logic window.
+    void renderRenderCallbacks();
+    /// Open the Logic window beside Properties, wide enough for its values.
+    void showRenderCallbacks();
+#endif
     void SaveWorkspaceLayout() const;
     [[nodiscard]] bool ConfirmProjectChange(const QString& action);
     void OpenProjectPath(const QString& path);
@@ -512,6 +523,8 @@ private:
     QDockWidget* mProfilingDock;
     /// Ray Paths panel; null in builds without the native GPU preview.
     QDockWidget* mRayPathsDockOrNull = nullptr;
+    QDockWidget* mRenderCallbacksDockOrNull = nullptr;
+    RenderCallbackPanel* mRenderCallbacksOrNull = nullptr;
     /// Whether the panel was last shown for an active or unavailable capture, so it opens once per request.
     bool mHasShownRayPaths = false;
     ProfilingPanel* mProfilingPanel;

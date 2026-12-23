@@ -764,13 +764,38 @@ bool ViewportReferenceCapture::CopyPixels(Array<renderer::ReferencePixel>& outPi
         outError = QStringLiteral("Could not allocate the reference image copy.");
         return false;
     }
-    const rhi::RasterStatus status = mGeneration->Renderer.CopyReferencePixels(mCapture, pixels.GetData(), count);
+    if (CopyPixelRows(0, mExtent.height(), {pixels.GetData(), pixels.GetSize()}, outError) == false)
+    {
+        return false;
+    }
+    outPixels = Move(pixels);
+    return true;
+}
+
+bool ViewportReferenceCapture::CopyPixelRows(int32 firstRow,
+                                             int32 rowCount,
+                                             BorrowedView<renderer::ReferencePixel> outPixels,
+                                             QString& outError) const
+{
+    if (mHasCapture == false)
+    {
+        outError = QStringLiteral("No reference samples exist yet.");
+        return false;
+    }
+    const usize width = mDescription.Width;
+    if (firstRow < 0 || rowCount <= 0 || rowCount > mExtent.height() - firstRow ||
+        outPixels.GetSize() != static_cast<usize>(rowCount) * width)
+    {
+        outError = QStringLiteral("The requested rows do not match the reference capture.");
+        return false;
+    }
+    const rhi::RasterStatus status =
+        mGeneration->Renderer.CopyReferencePixelRange(mCapture, static_cast<usize>(firstRow) * width, outPixels);
     if (status != rhi::RasterStatus::Ready)
     {
         outError = QStringLiteral("Could not copy reference pixels: %1.").arg(DescribeStatus(status));
         return false;
     }
-    outPixels = Move(pixels);
     return true;
 }
 
@@ -799,13 +824,8 @@ bool ViewportReferenceCapture::EncodeDisplayRows(int32 firstRow,
     }
     for (int32 y = firstRow; y < firstRow + rowCount; ++y)
     {
-        const rhi::RasterStatus status =
-            mGeneration->Renderer.CopyReferencePixelRange(mCapture,
-                                                          static_cast<usize>(y) * width,
-                                                          {pixels.GetData(), pixels.GetSize()});
-        if (status != rhi::RasterStatus::Ready)
+        if (CopyPixelRows(y, 1, {pixels.GetData(), pixels.GetSize()}, outError) == false)
         {
-            outError = QStringLiteral("Could not copy reference pixels: %1.").arg(DescribeStatus(status));
             return false;
         }
         QRgb* row = reinterpret_cast<QRgb*>(inoutImage.scanLine(y));

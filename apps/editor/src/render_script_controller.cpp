@@ -170,7 +170,15 @@ void RenderScriptController::Refresh()
         Q_EMIT Changed();
         return;
     }
-    mAttachments = attachments;
+    mAttachments.clear();
+    for (const RenderScriptAttachment& attachment : attachments)
+    {
+        // A C++ callback works on variables, not on graph endpoints. View > Logic lists, builds and repairs it.
+        if (attachment.Ports.isEmpty() == false || attachment.Source.endsWith(QStringLiteral(".cpp")) == false)
+        {
+            mAttachments.append(attachment);
+        }
+    }
     QStringList attached;
     for (const RenderScriptAttachment& attachment : mAttachments)
     {

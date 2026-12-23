@@ -313,8 +313,7 @@ RenderGraphDocumentStatus PrepareSceneComputeTemplateConfiguration(
         outError = DescribeConfigurationCapacity(name, file);
         return RenderGraphDocumentStatus::Capacity;
     }
-    const QString manifestFile =
-        rootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifestFile = GetRenderGraphManifestFile(rootGraph);
     QJsonObject manifest = QJsonDocument::fromJson(inoutSnapshot.Files.value(manifestFile)).object();
     const QJsonArray profiles = manifest.value(QStringLiteral("profiles")).toArray();
     if (manifest.isEmpty() == true ||

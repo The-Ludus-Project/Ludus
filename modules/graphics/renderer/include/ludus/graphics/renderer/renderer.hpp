@@ -410,6 +410,9 @@ struct ViewDescription final
     /// orthographic views. Off by default. Reference views, lighting diagnostics and other entry points
     /// ignore this display aid. It does not change scene lights or baked data.
     bool ShouldShowWorkLight = false;
+    /// Leave the final colour of clustered deferred passes unfiltered, whatever their Antialias nodes select. For
+    /// captures and comparisons that measure shading, where a display filter would add its own differences.
+    bool ShouldSkipAntialiasing = false;
     /// Trial thickness for a solid smooth dielectric, in world metres. Zero selects the ordinary raster profile.
     /// A finite positive value up to one metre enables clear glass for opaque-coverage typed dielectrics in a
     /// single clear-and-store clustered deferred pass on Metal or Vulkan. Thin dielectrics use zero displacement.

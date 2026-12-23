@@ -1644,6 +1644,12 @@ Pass a writable raw port's `.Words` to helpers taking an
 Hit and miss callbacks can declare their own final Resources parameter to
 access the same named ports as their ray generator.
 
+A build compiles every program in the manifest, including programs whose passes the
+selected route skips. For a pass outside every selected plan, the build takes the
+record of a structured Buffer port and the type of a named texture port from the
+graph document. The callback therefore compiles against the same Resources fields
+whichever route is selected.
+
 For spatial reuse, read neighbours from one allocation and write the other, then
 swap their input order in the next pass. Separate passes establish GPU visibility;
 there is no cross-thread synchronization between arbitrary pixels inside a dispatch.
@@ -6020,7 +6026,13 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
 
 Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
-triangle, which can then occlude it. Both forms take an `IncidentLightSample`
+triangle, which can then occlude it. LUSL warns about this
+([`surface-visibility-origin`](../modules/tooling/shader-language.md#diagnostic-codes)).
+Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
+visibility receiver** to pass the hit instead. The Editor shows the change first;
+**Cancel** keeps the explicit origin, and one undo restores the original call.
+When the menu offers no fix, for example in a header or a macro, change the
+argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
 (`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
 editor, signature help for a LUSL program shows these choices while you type the
 call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
@@ -6254,6 +6266,20 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
+search that the [Antialias node](#antialias-raster-output) and the viewport share.
+Implement `AntialiasingSource::LoadLuma` for your image, clamping the pixel with
+`ClampPixel`. `FindAntialiasingBlend` returns the neighbour across the edge and its
+weight, and your shader mixes its own colors:
+
+```lusl
+#include "spatial_antialiasing.luslh"
+
+AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, pixels.LoadLuma(pixel), ANTIALIASING_BALANCED);
+float32x3 across = LoadDisplayColor(ClampPixel(pixel + blend.OffsetPixel, size));
+color = lerp(color, across, blend.Weight);
+```
 
 When you write a template or engine shader:
 
@@ -7377,6 +7403,70 @@ allocate another texture or GPU pass. Route other consumers through its output;
 simultaneous raw and mapped images require separate ray targets. Editing exposure
 recooks the graph and restarts its sample history through normal graph activation.
 
+### Antialias raster output
+
+Add **Antialias** from the canvas's **Add Node** menu or Properties, after the
+ToneMap of a clustered deferred raster pass. It smooths the visible edges of the
+finished display image with FXAA 3.11. The
+[engine default](#default-clustered-deferred-lighting) includes the node in
+**Fast**, so the Editor's **Final output**, **Play This World** and a packaged
+game that cooks the default graph show the same filtered image:
+
+```text
+RasterizeGraph (ClusteredDeferred) → ToneMap → Antialias → Export / Present
+```
+
+```json
+{"id": "antialias", "kind": "Antialias", "mode": "Fast"}
+```
+
+| Mode | Effect |
+| --- | --- |
+| `Off` | Shows the raster image unfiltered. Adds no pass and no image. |
+| `Fast` | Searches up to 4 pixels along each visible edge. The default. |
+| `Balanced` | Searches up to 16 pixels, accepts weaker edges and blends more. Nearly horizontal and vertical edges look smoother; fine detail and acute corners soften more. |
+
+Change **Mode** in Properties or through the canvas's **Edit Node** action. Both
+use the same validation, undo, redo and Save. The edit rebuilds the graph, and the
+viewport keeps its last image until the new one is ready. To compare modes, switch
+between them, or [disable the node](#disable-a-node), which has the same result as
+`Off`.
+
+The filter works on the display-encoded image, so connect it after ToneMap. With
+ToneMap disabled it filters the clamped linear image instead. It includes what the
+renderer draws after the lighting resolve: transparent and glass surfaces, the
+World grid and diagnostic markers. The Editor's selection outline is drawn later
+and stays sharp. A feature thinner than a pixel can still vanish between samples
+as the camera moves; the filter only sees edges that the raster image contains.
+See the [measured coverage](../architecture/renderer-systems.md#measured-coverage-of-spatial-antialiasing).
+
+The input must be the color output of a `ClusteredDeferred` ColorAndDepth raster
+pass, optionally through one ToneMap. Images from ray pipelines and scene compute
+passes go through unchanged, and the node adds no pass for them, so you can replace
+the raster node with a ray subgraph without editing Antialias. Accumulate jittered
+samples to antialias those images. Other raster profiles, a second Antialias and a
+ToneMap after Antialias are rejected. Like ToneMap, the node is fused into its producing raster pass: the
+pass draws into a private RGBA8 image with depth, then one fullscreen draw writes
+the graph's output and copies the depth. The private image costs 8 bytes per pixel,
+16.6 MB at 1920 × 1080, reported as
+`RenderGraphAllocationReport::AntialiasingAttachmentBytes`.
+
+These views stay unfiltered whatever the node selects:
+
+- the World viewport's lighting views and built-in debug views;
+- the raster image of a [reference comparison](editor-workspace.md#compare-several-render-graphs),
+  which measures shading against converged samples;
+- any view whose `ViewDescription::ShouldSkipAntialiasing` is set. SDK code that
+  exports or compares raw output uses this flag.
+
+A package whose graph filters its image uses runtime package version 55. Update
+the SDK and recook such a graph together.
+
+Thanks to Timothy Lottes, NVIDIA, for FXAA 3.11, and to Johan Andersson,
+[*DirectX 11 Rendering in Battlefield 3*](https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3),
+GDC 2011, slides 39–49, for presenting post-process antialiasing as a selectable
+stage of a deferred frame.
+
 ### Accumulate ray samples explicitly
 
 Add **Accumulate** from the canvas's Add Node menu or Properties. Connect the ray
@@ -7487,7 +7577,7 @@ compiler follows the connected input according to these rules.
 | Subgraph | An input with the same ID and type as the output, otherwise the only declared input of that type. Multiple candidates without an exact match are ambiguous even if only one is connected. |
 | GraphicsPipeline, ComputePipeline, RayTracingPipeline | The input paired by the output's `target` field. |
 | Raster | The corresponding `color` or `depth` input. |
-| Accumulate, Denoise, ToneMap, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
+| Accumulate, Denoise, ToneMap, Antialias, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
 | RenderSize derived from OutputSize | The unscaled `output` input. |
 | Scene, Camera, Target, Buffer, StructuredBuffer, OutputSize, other RenderSize modes | No replacement value. Reconnect any active consumers or re-enable the node. |
 | Export, Present | No root. A disabled Camera also loses its active route requirement. |
@@ -8305,8 +8395,10 @@ three. Everything here works with **Properties** hidden.
    used is disabled and says why.
 4. Pick the implementation: a ready operation (hold, ease, pulse, watch,
    running average, change), an existing `.luau` file, or another endpoint of
-   an existing script. **New C++ callback** copies a typed stub for your own
-   host. The Editor does not load project C++, so it cannot run that stub.
+   an existing script. **New C++ callback** copies a typed stub that binds the
+   endpoint in your own host. The Editor does not run that stub. For C++ that
+   the Editor builds and runs, [compute render variables in **View > Logic**](#write-a-render-callback-in-c).
+   Those callbacks have no graph endpoint, so Scripts leaves them to Logic.
 5. Pick the trigger and the Worlds or scenes it runs for, then **Add Script**.
 
 The node gets a badge below its card. Right-click the node to run, cancel,
@@ -8708,8 +8800,10 @@ failed saves and stale sources. These are host checks with no GPU work.
 
 RV2 compiles when each host operation runs and which edits wake it. A source
 build or an installed project runs it on the presentation owner thread. The
-editor viewport and player do not drive it yet. Editor authoring and inspection
-are [RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
+editor viewport and player do not drive it yet. The
+[Logic window](#write-a-render-callback-in-c) runs portless C++ callbacks in a
+preview. Events and live inspection are
+[RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
 
 A portless attachment with variable bindings is an operation. Its `cadence`
 chooses when it runs.
@@ -8842,6 +8936,152 @@ The Luau replay is native-only. To run the browser suite:
 ./scripts/build web-emscripten-development --target ludus_web_render_variables_probe
 out/host-tools/venv/bin/ctest --preset web-emscripten-development -R '^ludus_web_render_variables_tests$'
 ```
+
+### Write a render callback in C++
+
+A C++ callback computes [render variables](#declare-project-render-variables)
+from other render variables. The desktop Editor creates, builds, runs and
+debugs it in the **Logic** window. A shipped player registers the same source
+statically. The Editor never loads project code.
+
+Before you start, set up the project with an installed SDK, select a native
+Debug or Development preset and
+[bind a render graph to a World](#declare-and-check-render-script-access).
+
+1. Choose **View > Logic** and select the **Target**: a World or scene, its
+   graph and a configuration.
+2. Choose **New C++ Callback**, enter a name such as `meter` and keep
+   **Add a worked example** checked. The Editor creates
+   `render/callbacks/meter.cpp` and `render/callbacks/meter_sampler.cpp`,
+   declares their variables and opens the source.
+3. Choose **Build & Apply**. The first build of a project asks whether you
+   trust it. The Editor saves open code, compiles the callbacks and starts them
+   in a separate process.
+4. Read the results. **Value** shows each published variable or the status of
+   each callback. The lower list shows trace output. Double-click a row to open
+   its source line.
+5. Edit the source and choose **Build & Apply** again. Only changed files
+   compile, and an unchanged build is reused.
+
+The example shows the parts of a callback. `meter_scale` is an editable input.
+`meter_sampler` turns it into `meter_samples`, a list of up to eight values.
+`meter` depends on that list and publishes the scalar `meter_average`, or a
+status that explains why it cannot.
+
+```cpp
+#include <ludus_render/meter.hpp>
+
+namespace ludus_render::meter
+{
+Status Evaluate(const Inputs& inputs, Outputs& outOutputs, const Event& event, Trace& inoutTrace) noexcept
+{
+    if (inputs.meter_samples.Count == 0)
+    {
+        return Fail(Outcome::Unresolved, "meter_samples is empty. Run its producer first.");
+    }
+    const ludus::foundation::float32 first = inputs.meter_samples.Elements[0];
+    inoutTrace.Report("first sample", first);
+    outOutputs.meter_average = first;
+    return Succeed();
+}
+} // namespace ludus_render::meter
+```
+
+**The callback contract**
+
+- `Inputs` and `Outputs` have one member per binding, named after the variable
+  ID. A list has `Count` active entries in `Elements`. `event` names the
+  reason for the run.
+- Return `Succeed()` to publish every output together. Return `Fail` with
+  `InvalidInput`, `Unresolved` or `Failed`, a cause and a repair to publish
+  nothing. The previous values stay visible, and callbacks that need the
+  output wait. A nonfinite or out-of-bounds output also fails the run.
+- `inoutTrace.Report` records a number and `inoutTrace.Print` a message with
+  the calling line. Text printed to standard output or standard error appears
+  in the same list.
+- Compute only from `inputs`. Static state, time and random numbers make the
+  player differ from the preview.
+
+**Change declarations**
+
+Each declaration has one owner, shown in the **Owner** column.
+
+| Owner | Create | Change |
+| --- | --- | --- |
+| Editor | **More > New Variable**, or an output in the callback dialog | **More > Edit** |
+| C++ file | A `ludus-variable-v1` comment, then **More > Read Declarations from C++** | Edit the file, then **Build & Apply** |
+
+Use **More > Edit** on a callback to choose which variables it reads, writes or
+reads from the previous run, and when it runs. The Editor checks each edit
+before it changes a file. It asks first when an edit removes a declaration or
+resets a value, and names both. If a C++ declaration changes its type, scope or
+unit, choose **Update Callbacks** to accept the new contract. These edits are
+not in the undo history. Source files are never deleted.
+
+Generated headers under `.ludus/render-callbacks/` are read-only views. **Go to
+Definition**, compiler errors and Error List rows that point into them open the
+owner instead: the callback source, the C++ declaration or the variable's row.
+Go to Definition needs clangd, a configured project and one callback build.
+
+**Build, run and repair**
+
+- A compile error, a crash, a timeout or an incompatible build leaves the last
+  accepted build and its values active. **Open Source** leads to the first
+  compile error.
+- A new build keeps computed values and evaluates again where needed. It resets
+  a value whose type, scope or unit changed, or that no longer exists, and names
+  it. Inputs always show their current default. **More > Reset State** resets
+  everything.
+- **Run** evaluates the selected callback and its consumers. **Cancel** stops a
+  build, a check or a run without changing published values. **More > Retry**
+  runs a failed callback again.
+- **More > Compare with Player** evaluates the callbacks from their defaults in
+  the preview process and in a program that registers them statically. It
+  compares every value bit for bit and names the first difference.
+
+The preview process has your user account's permissions. It protects the Editor
+from a crash or an endless loop, but it is **not a sandbox**. Build only
+projects you trust. The Editor stops an evaluation after five seconds.
+
+**Ship the callbacks**
+
+Add the registry to your player. The path selects the same World as the target
+in the Logic window.
+
+```cmake
+ludus_add_render_callbacks(game_render_callbacks WORLD assets/title.world.json)
+target_link_libraries(game PRIVATE game_render_callbacks)
+```
+
+Include `<ludus_render/callbacks.hpp>` and activate
+`ludus::runtime::render_callbacks::Session` with `ludus_render::GetPlan()` and
+a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
+`Advance` and `GetValue` on one thread.
+
+**Limits**
+
+- Callbacks compute on the CPU from variables. Graph ports in the live viewport
+  belong to [Luau render scripts](#author-render-scripts-in-the-rendering-workspace),
+  and player scheduling to
+  [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
+  uses one private target and view, and a presentation, render or completion
+  cadence runs only when you choose **Run**.
+- Luau attachments do not run in this preview.
+- Preview sources can include Ludus SDK and project headers. Other libraries of
+  the game are not linked.
+- Release, web and mobile presets show the declarations and disable
+  **Build & Apply** with the setting to change.
+
+On an Intel Core i5-8265U with Ubuntu 26.04 and the Development preset, the
+installed example took 1.5 s for a cold build (0.7 s configure, 0.8 s compile),
+0.6 s after a one-line change and 0.2 s when unchanged. Reproduce it with
+`tests/sdk_consumer/verify_render_callbacks.py --sdk <prefix> --output <folder>`.
+The same steps run inside the Editor window with
+`LUDUS_SETUP_TEST_SDK=<prefix> ludus_editor_tests "[.render-callback-journey]"`.
+`ludus_render_callbacks_tests`, `ludus_render_callback_worker_tests` and
+`ludus_editor_render_callback_tests` cover values, scheduling, crashes,
+timeouts, late replies, retention and the window itself. No GPU work is
+involved.
 
 ### Stage script writes and optional GPU work
 
@@ -10961,7 +11201,8 @@ The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
 authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
-depth 16. The native shader worker retains
+depth 16. Slang modules lowered from LUSL sources are derived data and do not count
+toward the 4 MiB; their total is bounded to 8 MiB. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
@@ -12374,7 +12615,9 @@ change as one edit that a single **Undo** reverts, in every file it touched.
 Entries the server marks as unavailable, and actions that would run a server
 command, are listed but disabled, with the reason in their tooltip. An action
 that would change generated or read-only code is refused, and nothing changes.
-The pinned servers offer no code actions yet. **Go to Declaration**, **Go to Type Definition** and
+`luslc` offers the [LUSL fixes](../modules/tooling/shader-language.md#fixes); one that changes what the
+shader computes shows its change first, with **Cancel** as the default. The
+pinned `slangd` offers no code actions yet. **Go to Declaration**, **Go to Type Definition** and
 **Go to Implementation** (in the editor's context menu) behave the same way. **Go
 to Symbol in Workspace** asks the server for symbols named like the word at the
 caret across the captured context and lists those in authored sources. References cover the selected captured compiler context,

@@ -737,6 +737,10 @@ QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument&
                                                       const QString& configuration,
                                                       const QString& node)
 {
+    if (document.IsLoaded() == false)
+    {
+        return {};
+    }
     const QMap<QString, QByteArray> files = GetDraftFiles(document);
     bool isGraphReadable = false;
     const QJsonObject record = FindGraphConfiguration(files, file, configuration, isGraphReadable);
@@ -752,8 +756,7 @@ QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument&
     QString message;
     // A sibling root can register the same ID for a different function. Stage navigation and the
     // pipeline inspector must follow the manifest used to build this root, including in subgraphs.
-    const QString manifest =
-        document.GetRootGraph().chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifest = GetRenderGraphManifestFile(document.GetRootGraph());
     const ProgramCatalog catalog = ReadProgramCatalog({{manifest, files.value(manifest)}}, message);
     QList<RenderGraphNodeStage> stages;
     const auto append = [&catalog, &files, &stages](RenderGraphNodeStage& inoutStage) {

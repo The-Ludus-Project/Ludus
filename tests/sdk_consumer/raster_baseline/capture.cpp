@@ -1,6 +1,7 @@
 // A standalone installed-SDK application for saved, translation-only Worlds.
 // With no arguments it captures the cube World's Main/output export as capture.png. Otherwise:
 //   raster_capture <world.json> <package.lurgrt> <export id> <png> [<export id> <png>]...
+// --keep-antialiasing instead captures the cube World with the graph's Antialias filter, which every other run skips.
 // Every input is read from the working directory, and each PNG holds the export's raw RGBA8 bytes,
 // so a label export keeps the identity it stores in alpha. A renderable's optional "coverage" makes it a
 // masked item and supplies the per-draw uniform values the package reads, matched by field name against
@@ -85,6 +86,8 @@ int32 FindExport(const QByteArray& bytes, const QString& namesPath, const Export
 struct World final
 {
     QVector<math::Vector3> Positions;
+    /// Area-weighted vertex normals, derived as the Editor derives them. Lit graphs require them.
+    QVector<math::Vector3> Normals;
     QVector<uint32> Indices;
     QVector<renderer::RenderGraphItem> Items;
     /// Each item's authored coverage "values" object; empty without coverage.
@@ -215,6 +218,28 @@ bool LoadMesh(World& inoutWorld)
             return false;
         }
         inoutWorld.Indices.append(static_cast<uint32>(vertex));
+    }
+    constexpr qsizetype TRIANGLE_INDEX_COUNT = 3;
+    const QVector<math::Vector3>& positions = inoutWorld.Positions;
+    inoutWorld.Normals.fill({}, positions.size());
+    for (qsizetype i = 0; i + 2 < inoutWorld.Indices.size(); i += TRIANGLE_INDEX_COUNT)
+    {
+        const uint32 first = inoutWorld.Indices[i];
+        const uint32 second = inoutWorld.Indices[i + 1];
+        const uint32 third = inoutWorld.Indices[i + 2];
+        const math::Vector3 faceMesh =
+            math::Cross(positions[second] - positions[first], positions[third] - positions[first]);
+        for (const uint32 vertex : {first, second, third})
+        {
+            inoutWorld.Normals[vertex] = inoutWorld.Normals[vertex] + faceMesh;
+        }
+    }
+    for (math::Vector3& normal : inoutWorld.Normals)
+    {
+        if (math::TryNormalize(normal, 0, normal) != math::MathStatus::Success)
+        {
+            normal = {0, 1, 0};
+        }
     }
     return inoutWorld.Indices.isEmpty() == false;
 }
@@ -379,6 +404,7 @@ bool Capture(rhi::DeviceHandle device,
              rhi::SurfaceHandle surface,
              const QString& worldPath,
              const QString& packagePath,
+             bool shouldKeepAntialiasing,
              QVector<ExportRequest> requests)
 {
     const QByteArray bytes = ReadFile(packagePath);
@@ -410,6 +436,8 @@ bool Capture(rhi::DeviceHandle device,
         qCritical() << "Could not load the saved translation-only cubes and orthographic camera of" << worldPath;
         return false;
     }
+    // The exact-pixel baselines measure rasterization, so only an explicit request keeps the graph's Antialias filter.
+    world.Camera.ShouldSkipAntialiasing = shouldKeepAntialiasing == false;
     if (PackUniforms(packagePath + ".resources.json", plan.Description.UniformValueCount, world) == false)
     {
         return false;
@@ -431,13 +459,34 @@ bool Capture(rhi::DeviceHandle device,
                      static_cast<usize>(world.Positions.size()),
                      world.Indices.constData(),
                      static_cast<usize>(world.Indices.size())};
+    mesh.Geometry.Normals = world.Normals.constData();
+    // The World has no lights. A lit graph shows its colours as the Editor does: emission over a black base.
+    QVector<renderer::SceneShaderMaterial> materials;
+    QVector<uint32> materialIndices;
+    for (renderer::RenderGraphItem& item : world.Items)
+    {
+        renderer::SceneShaderMaterial material;
+        material.BaseColor = {0, 0, 0};
+        material.Emission = {item.Material.Color.X, item.Material.Color.Y, item.Material.Color.Z};
+        material.ShouldRegisterRasterMeshLight = false;
+        item.SurfaceTint = item.Material.Color;
+        materialIndices.append(static_cast<uint32>(materials.size()));
+        materials.append(material);
+    }
+    for (qsizetype i = 0; i < world.Items.size(); ++i)
+    {
+        world.Items[i].MaterialOverrides = {materialIndices.constData() + i, 1};
+    }
+    renderer::SceneShaderInputs lighting;
+    lighting.Materials = {materials.constData(), static_cast<usize>(materials.size())};
     renderer::RenderGraphReport report;
     const Status updated = graph.Update({&mesh, 1},
                                         {world.Items.constData(), static_cast<usize>(world.Items.size())},
                                         {&world.Camera, 1},
                                         1,
                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
-                                        report);
+                                        report,
+                                        shouldKeepAntialiasing == true ? &lighting : nullptr);
     if ((updated != Status::Ready && updated != Status::Pending) ||
         WaitFor(device, "scene upload", [&graph]() { return graph.Poll(); }) == false)
     {
@@ -535,12 +584,14 @@ int main(int argc, char** argv)
     QString worldPath = QStringLiteral("cube.world.json");
     QString packagePath = QStringLiteral("graph.lurgrt");
     QVector<ExportRequest> requests{{QStringLiteral("Main/output"), QStringLiteral("capture.png")}};
-    if (argc > 1)
+    const bool shouldKeepAntialiasing = argc == 2 && qstrcmp(argv[1], "--keep-antialiasing") == 0;
+    if (argc > 1 && shouldKeepAntialiasing == false)
     {
         if (argc < ARGUMENTS_BEFORE_EXPORTS + 2 || (argc - ARGUMENTS_BEFORE_EXPORTS) % 2 != 0)
         {
             qCritical()
-                << "Usage: raster_capture <world.json> <package.lurgrt> <export id> <png> [<export id> <png>]...";
+                << "Usage: raster_capture [--keep-antialiasing | <world.json> <package.lurgrt> <export id> <png> "
+                   "[<export id> <png>]...]";
             return 1;
         }
         worldPath = QString::fromLocal8Bit(argv[1]);
@@ -576,7 +627,8 @@ int main(int argc, char** argv)
                             information.Startup.SelectedBackend == EXPECTED_BACKEND;
     qInfo() << "SDK raster adapter" << information.Adapter.Name.GetData();
     const bool hasCaptured =
-        hasBackend == true && Capture(device, surface, worldPath, packagePath, Move(requests)) == true;
+        hasBackend == true &&
+        Capture(device, surface, worldPath, packagePath, shouldKeepAntialiasing, Move(requests)) == true;
     rhi::Shutdown();
     return hasCaptured == true ? 0 : 1;
 }

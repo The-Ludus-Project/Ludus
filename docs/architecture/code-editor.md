@@ -392,7 +392,8 @@ generation). It adds:
 - **Rename**: inline rename box, preview of every affected file, then one
   workspace edit.
 - **Code actions**: a light bulb in the gutter on the caret line when actions
-  exist; Ctrl+. opens them.
+  exist; Ctrl+. opens them. Edits whose LSP `ChangeAnnotation` sets
+  `needsConfirmation` open the change preview first, with Cancel as the default.
 - **Workspace symbols**, references with a results tool window, Go to
   Definition / Declaration / Type Definition / Implementation.
 

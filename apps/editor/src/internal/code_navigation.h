@@ -90,6 +90,12 @@ public:
         static_cast<void>(results);
         return false;
     }
+    /// Show the authored owner of a generated location instead of the location, returning true when that happened.
+    [[nodiscard]] virtual bool OpenAuthoredOwner(const CodeNavigationTarget& target)
+    {
+        static_cast<void>(target);
+        return false;
+    }
     /// Open a validated location, returning null if its source is unavailable.
     [[nodiscard]] virtual CodeNavigation* OpenNavigationTarget(const CodeNavigationTarget& target) = 0;
     /// Restore an existing view or reopen its authored file, returning null on failure.

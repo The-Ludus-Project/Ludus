@@ -154,7 +154,7 @@ QString ResolveName(const RenderGraphDocument& document,
     }
     QString target;
     if (kind == QStringLiteral("Raster") || kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Accumulate") ||
-        kind == QStringLiteral("Denoise"))
+        kind == QStringLiteral("Denoise") || kind == QStringLiteral("Antialias"))
     {
         target = port;
     }

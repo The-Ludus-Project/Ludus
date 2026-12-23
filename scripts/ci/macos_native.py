@@ -300,6 +300,22 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
           run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_shader_target test_render_graph_binding_cook -v
 """),
+    # Play on Device (issue 3612): prepares the First-Play fixture World and reads and draws the packages with
+    # the iPad player's own code. The iPadOS shader compiler is a separate Xcode component.
+    Check('device-demo-package', 'Draw a prepared device demo with the iPad player code', needs=('sdk-install',),
+          env={'QT_QPA_PLATFORM': 'offscreen',
+               'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc',
+               'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
+               'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
+               'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc',
+               'LUDUS_DEVICE_EDITOR': '$GITHUB_WORKSPACE/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor',
+               'LUDUS_DEVICE_FRAME_CAPTURE': '$GITHUB_WORKSPACE/out/build/macos-clang-development/apps/device_player/ludus_device_frame_capture'},
+          run=r"""if ! xcrun -sdk iphoneos metal --version; then
+  echo "::notice::The runner has no iPadOS Metal compiler; the device demo package check did not run."
+  exit 0
+fi
+PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_device_package.DevicePackageToolTests -v
+"""),
     Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install', 'project-tooling-cli'), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
           run=r"""./init.sh --cli --preset macos-clang-release --preset-only --locked --no-system-install
 out/host-tools/venv/bin/cmake --preset macos-clang-release -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"

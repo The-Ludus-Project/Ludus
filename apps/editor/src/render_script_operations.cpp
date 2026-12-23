@@ -173,7 +173,7 @@ QString MakeNativeRenderScriptStub(const QString& id, const RenderScriptCandidat
 QString DescribeNativeRenderScriptSetup()
 {
     return QStringLiteral(
-        "The Editor does not load project C++, so it cannot run this callback in the preview. Copy the "
-        "stub into your own host and register it there, or choose a Luau callback to run it here.");
+        "C++ bound to a graph endpoint runs only in your own host. Copy the stub and register it there, or choose a "
+        "Luau callback to run it here. To build and run C++ in the Editor, use render variables in View > Logic.");
 }
 } // namespace ludus::editor
