@@ -1865,6 +1865,29 @@ TEST_CASE("RT1 capture replay, target continuation, resets and retained lifetime
         CHECK(pixels[i].Indirect == math::Vector3{});
         CHECK(pixels[i].Radiance == other[i].Radiance);
     }
+    // A range copies the same pixels the whole-image copy returns, and nothing outside its destination.
+    constexpr usize RANGE_FIRST = 2;
+    StaticArray<rr::ReferencePixel, 3> range{};
+    REQUIRE(session.Renderer.CopyReferencePixelRange(first, RANGE_FIRST, {range.GetData(), 2}) ==
+            rhi::RasterStatus::Ready);
+    CHECK(range[0].Radiance == pixels[RANGE_FIRST].Radiance);
+    CHECK(range[1].Radiance == pixels[RANGE_FIRST + 1].Radiance);
+    CHECK(range[1].Samples == 2);
+    CHECK(range[2].Samples == 0);
+    // Rejected ranges leave the destination unchanged.
+    CHECK(session.Renderer.CopyReferencePixelRange(first, 0, {range.GetData(), 0}) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixelRange(first, 0, {nullptr, 1}) == rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixelRange(first, 6, {range.GetData(), 1}) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixelRange(first, 4, {range.GetData(), 3}) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixelRange(first, ~usize{0}, {range.GetData(), 2}) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixelRange({}, 0, {range.GetData(), 1}) == rhi::RasterStatus::InvalidHandle);
+    CHECK(range[2].Samples == 0);
+    CHECK(session.Renderer.CopyReferencePixels(first, pixels, 5) == rhi::RasterStatus::InvalidDescription);
+    CHECK(session.Renderer.CopyReferencePixels(first, nullptr, 6) == rhi::RasterStatus::InvalidDescription);
     rr::ReferenceCaptureInfo info;
     REQUIRE(session.Renderer.GetReferenceCaptureInfo(first, info) == rhi::RasterStatus::Ready);
     CHECK(info.CommittedSamples == 12);
