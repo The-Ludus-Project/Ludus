@@ -164,7 +164,7 @@ bool PrepareTriangle(const resources::SceneMesh& mesh,
 /// Material and orientation of a hit, seen from viewWorld, as reference_path.cpp's PrepareReferenceSurface builds it.
 struct StudyVertex final
 {
-    const internal::ReferenceTriangle* Triangle = nullptr;
+    const internal::ReferenceTriangle* TriangleOrNull = nullptr;
     math::Vector3 PositionWorld{};
     /// Geometric and interpolated normals turned to the viewer's side.
     math::Vector3 GeometricNormalWorld{};
@@ -192,7 +192,7 @@ void PrepareStudyVertex(const internal::ReferenceJob& job,
     }
     const math::Vector4 texel =
         internal::SampleReferenceTexture(instance, internal::InterpolateReferenceUv(triangle, u, v));
-    outVertex.Triangle = &triangle;
+    outVertex.TriangleOrNull = &triangle;
     outVertex.PositionWorld = internal::InterpolateReferencePosition(triangle, u, v);
     outVertex.GeometricNormalWorld = geometricNormal;
     outVertex.ShadingNormalWorld = normal;
@@ -254,6 +254,7 @@ Status TraceCameraPath(const internal::ReferenceJob& job,
         for (uint32 shadow = 0; status == Status::Ready && shadow < path.ShadowCount; ++shadow)
         {
             rhi::RayResult visibility{};
+            ++inoutInfo.VisibilityQueries;
             status = internal::TraceReferenceOracle(job.Scene, path.Shadows[shadow], visibility);
             if (status == Status::Ready && visibility.Hit == 0)
             {
@@ -275,8 +276,8 @@ Status TraceCameraPath(const internal::ReferenceJob& job,
 
 struct CameraWorker final
 {
-    const StudyScene* Scene = nullptr;
-    StudyBatchImage* Image = nullptr;
+    const StudyScene* SceneOrNull = nullptr;
+    StudyBatchImage* ImageOrNull = nullptr;
     BorrowedView<StudyPixelStatistics> Statistics{nullptr, 0};
     ReferenceCaptureInfo Info;
     StudyCameraCounts Counts;
@@ -286,7 +287,7 @@ struct CameraWorker final
 
     void operator()() noexcept
     {
-        const internal::ReferenceJob& job = Scene->GetJob();
+        const internal::ReferenceJob& job = SceneOrNull->GetJob();
         const uint32 pixelCount = job.Description.Width * job.Description.Height;
         for (uint32 pixel = Index; pixel < pixelCount; pixel += Stride)
         {
@@ -306,7 +307,7 @@ struct CameraWorker final
                 AddStatistics(Statistics.GetDataOrNull()[pixel], luminance);
                 sum = sum + wideRadiance;
             }
-            Image->Pixels[pixel] = sum * (1 / static_cast<float64>(SamplesPerPixel));
+            ImageOrNull->Pixels[pixel] = sum * (1 / static_cast<float64>(SamplesPerPixel));
         }
         Counts.RouletteTerminations = Info.RouletteTerminations;
         Counts.ClosestQueries = Info.ClosestQueries;
@@ -316,7 +317,7 @@ struct CameraWorker final
 
 struct LightWorker final
 {
-    const StudyScene* Scene = nullptr;
+    const StudyScene* SceneOrNull = nullptr;
     Array<math::Vector3d> Pixels;
     Array<StudyPixelStatistics> Statistics;
     StudyFlux Flux;
@@ -336,7 +337,7 @@ struct LightWorker final
 private:
     [[nodiscard]] float32 sample(uint64 particle, uint32 event, uint16 dimension) const noexcept
     {
-        return math::SampleFloat01(Scene->GetLightKey(), {particle, event, dimension});
+        return math::SampleFloat01(SceneOrNull->GetLightKey(), {particle, event, dimension});
     }
     void addLoss(StudyFluxLoss loss, math::Vector3d flux) noexcept
     {
@@ -350,9 +351,9 @@ private:
                        float32 distance,
                        math::Vector3d intensity) noexcept
     {
-        const internal::ReferenceJob& job = Scene->GetJob();
+        const internal::ReferenceJob& job = SceneOrNull->GetJob();
         const ReferenceCaptureDescription& description = job.Description;
-        const float64 cameraCosine = -static_cast<float64>(math::Dot(toCameraWorld, Scene->GetForwardWorld()));
+        const float64 cameraCosine = -static_cast<float64>(math::Dot(toCameraWorld, SceneOrNull->GetForwardWorld()));
         if (cameraCosine <= 0)
         {
             return;
@@ -383,9 +384,8 @@ private:
             return;
         }
         const float64 wideDistance = static_cast<float64>(distance);
-        const math::Vector3d radiance =
-            intensity *
-            (1 / (wideDistance * wideDistance * Scene->GetPixelArea() * cameraCosine * cameraCosine * cameraCosine));
+        const math::Vector3d radiance = intensity * (1 / (wideDistance * wideDistance * SceneOrNull->GetPixelArea() *
+                                                          cameraCosine * cameraCosine * cameraCosine));
         const usize pixel = static_cast<usize>(row) * description.Width + static_cast<usize>(column);
         Pixels[pixel] = Pixels[pixel] + radiance;
         AddStatistics(Statistics[pixel], ComputeStudyLuminance(radiance));
@@ -393,7 +393,7 @@ private:
     }
     void connectVertex(const StudyVertex& vertex, math::Vector3 lightWorld, math::Vector3d flux) noexcept
     {
-        const math::Vector3 offset = Scene->GetJob().Description.CameraPosition - vertex.PositionWorld;
+        const math::Vector3 offset = SceneOrNull->GetJob().Description.CameraPosition - vertex.PositionWorld;
         const float32 distance = math::Length(offset);
         const math::Vector3 toCamera = internal::ReferenceNormalize(offset);
         const float32 geometricCosine = math::Dot(vertex.GeometricNormalWorld, toCamera);
@@ -411,7 +411,7 @@ private:
         {
             return;
         }
-        connectCamera(*vertex.Triangle,
+        connectCamera(*vertex.TriangleOrNull,
                       vertex.PositionWorld,
                       toCamera,
                       distance,
@@ -420,10 +420,10 @@ private:
     /// Launch one particle: its ray and its flux. False when the draw yields no particle.
     [[nodiscard]] bool launchParticle(uint64 particle, rhi::RayInput& outRay, math::Vector3d& outFlux) noexcept
     {
-        const internal::ReferenceJob& job = Scene->GetJob();
+        const internal::ReferenceJob& job = SceneOrNull->GetJob();
         const internal::ReferenceEmissiveTriangleSelection selection =
             internal::SelectReferenceEmissiveTriangle(job.Scene,
-                                                      Scene->GetLightKey(),
+                                                      SceneOrNull->GetLightKey(),
                                                       {particle, 0, static_cast<uint16>(EmissionDimension::Triangle)});
         if (selection.HasSample == false)
         {
@@ -518,7 +518,7 @@ private:
         math::Vector3d weight = Widen(scattered.Weight);
         if (isTransmitted == true && model == format::MaterialModel::Dielectric)
         {
-            if (Scene->GetSettings().IsImportanceTransport == true)
+            if (SceneOrNull->GetSettings().IsImportanceTransport == true)
             {
                 // The radiance-mode weight carries the solid-angle compression 1 / relativeEta^2; flux does not.
                 const float64 eta = static_cast<float64>(internal::GetReferenceDielectricIndex(vertex.Bsdf));
@@ -539,10 +539,10 @@ private:
         {
             return false;
         }
-        if (MakeLeavingRay(*vertex.Triangle,
+        if (MakeLeavingRay(*vertex.TriangleOrNull,
                            vertex.PositionWorld,
                            scattered.Direction,
-                           Scene->GetJob().Description.SecondaryDistance,
+                           SceneOrNull->GetJob().Description.SecondaryDistance,
                            outRay) == false)
         {
             addLoss(StudyFluxLoss::Invalid, inoutFlux);
@@ -552,7 +552,7 @@ private:
     }
     void traceParticle(uint64 particle) noexcept
     {
-        const internal::ReferenceJob& job = Scene->GetJob();
+        const internal::ReferenceJob& job = SceneOrNull->GetJob();
         rhi::RayInput ray;
         math::Vector3d flux{};
         if (launchParticle(particle, ray, flux) == false)
@@ -849,8 +849,8 @@ bool TraceCameraBatch(const StudyScene& scene,
     for (uint32 index = 0; index < threads; ++index)
     {
         CameraWorker& worker = workers[index];
-        worker.Scene = &scene;
-        worker.Image = &outImage;
+        worker.SceneOrNull = &scene;
+        worker.ImageOrNull = &outImage;
         worker.Statistics = inoutStatistics;
         worker.SamplesPerPixel = samplesPerPixel;
         worker.Index = index;
@@ -890,7 +890,7 @@ bool TraceLightBatch(const StudyScene& scene,
     for (uint32 index = 0; index < threads; ++index)
     {
         LightWorker& worker = workers[index];
-        worker.Scene = &scene;
+        worker.SceneOrNull = &scene;
         worker.ParticleCount = particles;
         worker.Index = index;
         worker.Stride = threads;
