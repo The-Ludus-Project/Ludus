@@ -467,12 +467,104 @@ and [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1).
 | [R4 · Report a non-crashing problem](https://github.com/The-Ludus-Project/Ludus/issues/2104) | From a healthy Editor, describe a problem, review included diagnostics, and explicitly submit to a private intake or save a local bundle. Preserve the draft if submission fails. | R3 |
 | [R5 · Qualify a standalone app](https://github.com/The-Ludus-Project/Ludus/issues/2105) | An installed-SDK macOS World demo player verifies app-owned capture, consent, and source-level symbolization. A consumer with reporting disabled remains independent of the reporter. | R2, R3 |
 | [R6 · Decide the next coverage targets](https://github.com/The-Ludus-Project/Ludus/issues/2106) | Record the Linux, Windows, browser, and hang support gaps and file the next qualified scope against a named user workflow and acceptance fixture. | R5 |
+| [R7 · Qualify the Linux Release player](https://github.com/The-Ludus-Project/Ludus/issues/4020) | The World demo player built from the installed Linux x86-64 Release SDK captures locally, submits only after opt-in, and resolves the known caller chain with its retained executable and matching symbols. | R6 |
 
 The [assertion plan](assertions-implementation-plan.md#m5-richer-diagnostics-only-after-their-prerequisites-exist)
 owns collector hooks. The [logging plan](logging-review.md#12-staged-migration-and-acceptance-gates)
 owns the breadcrumb and log transport contracts. Continuous remote log export
 remains a separate logging follow-up. Windows GPU crash analysis is tracked in
 [#2004](https://github.com/The-Ludus-Project/Ludus/issues/2004).
+
+#### Coverage decision
+
+Decision, December 23, 2026: the next target is **native crashes in a Linux
+x86-64 Release player**, scoped in
+[R7](https://github.com/The-Ludus-Project/Ludus/issues/4020). The named consumer is
+the World demo built from the installed Release SDK. Every other gap is deferred
+until its trigger below occurs.
+
+| Product | macOS arm64 | Linux x86-64 | Windows x64 | Browser |
+| --- | --- | --- | --- | --- |
+| Editor, native crash | Qualified (R1–R3) | Deferred | Deferred | Deferred, as a page failure |
+| Standalone player, native crash | Qualified for the Development World demo (R5) | **Selected (R7)** | Deferred | Deferred, as a page failure |
+| Hang | Deferred | Deferred | Deferred | Deferred |
+| GPU device loss | Development log, [#2926](https://github.com/The-Ludus-Project/Ludus/issues/2926) | Development log, [#2926](https://github.com/The-Ludus-Project/Ludus/issues/2926) | DRED log, then [#2004](https://github.com/The-Ludus-Project/Ludus/issues/2004) | Reported by the page |
+
+A user of any native Editor can already describe a failure after a relaunch with
+[Report a Problem](../development/diagnostics.md#report-a-problem-from-the-editor).
+No row covers a fault before the handler registers, a forced kill, an
+out-of-memory kill or a whole-machine failure. Those leave only the user's
+description and the operating system's log.
+
+**Why Linux first.** A Linux Release build is the only native output with a
+[live upload path to players](../development/game-packaging-publishing.md), so its
+crashes happen on machines the developer cannot reach. It also keeps the least
+evidence: the Windows release helper retains a matching PDB, the macOS player
+retains a dSYM, and a Linux Release build has no line tables or symbol file. The
+pinned Crashpad source, diagnostics manifest and consent model carry over from R5,
+and the project has the hardware.
+
+##### Gaps and triggers
+
+Every target keeps the R5 rules. Capture is local by default and belongs to the
+product that crashed. Upload needs that product's own opt-in for one destination.
+Reports live in an owner-only directory with bounded retention, and symbols stay in
+restricted storage for as long as the build is supported. The table lists only
+what differs.
+
+| Gap and user workflow | Capture and symbols | Consent and retention | Smallest fixture | Trigger |
+| --- | --- | --- | --- | --- |
+| **Linux player crash.** A player runs a Release package and it disappears. | Crashpad handler with a minidump. The retained executable unwinds, and a separate symbol file with the same build ID resolves lines. | A system core-dump handler can also store a copy outside Ludus control. | World demo Release player with one known call chain | Selected |
+| **Linux Editor crash.** A contributor loses a session of a locally built Editor. | Today, a relaunch under `gdb` with the local Development build. Ubuntu's default crash handler kept no core dump for the unpackaged trial player. Later, the R7 capture path with the Editor's existing consent dialog. | The Editor's destination and report limits apply unchanged. | The existing `ludus_editor_crash_probe`, ported to Linux | R7 is complete, and someone receives a Linux Editor they did not build |
+| **Windows player or Editor crash.** A tester runs an extracted portable ZIP. | Crashpad's Windows handler. Windows Error Reporting local dumps are a manual alternative. The [release bundle](../development/game-packaging-publishing.md#windows-portable-release-distributions-d8) already retains PDBs matched by GUID and age. | Local dumps configured through Windows have their own folder and count limit. | The relocated application from the Windows Release distribution workflow | A named tester outside the project receives a Windows bundle |
+| **GPU fault on Windows.** Rendering stops with a removed device. | DRED today. [#2004](https://github.com/The-Ludus-Project/Ludus/issues/2004) decides whether Aftermath adds a diagnosis, using matching DXIL. | GPU dumps can contain shaders and resource data. Keep trial dumps local. | The `[d5b]` removal control and one physical fault | Owned by #2004 |
+| **Browser failure.** The Editor page or a hosted game stops before or after its first frame. | The page's error text and console. A WebAssembly trap has a JavaScript stack, but shipped modules carry no function names, so a symbol map would be retained under the module digest. A closed tab leaves nothing. | A bundle the user reviews and saves. The page stores and sends nothing by itself. | The [`hosted_release`](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/hosted_release) sample or Browser Editor with one refused package and one refused graphics start | A hosted build has named testers, and one of their reports cannot be reproduced from the page text |
+| **Hang.** The Editor or a player stops responding but does not exit. | A dump requested from outside the process: Crashpad's `generate_dump`, `sample` on macOS or Task Manager on Windows. It has no faulting thread, so the maintainer starts from the main thread. The symbols are the same as for a crash. | One explicit user action per dump. An automatic watchdog could mistake a debugger pause, a modal dialog or a long shader compile for a hang. | A spinning variant of the platform's crash fixture | A reported hang that the existing job deadlines do not end and the maintainer cannot reproduce |
+
+For browser reporting, first give a maintainer the two refusal reports from the
+fixture without naming the causes. Record which facts they can identify and what
+they ask for, then choose the smallest evidence path. That comparison has not been
+run, because no browser consumer is selected.
+
+##### Linux Release trial
+
+A disposable fixture tested the capture path before the decision. It added
+Crashpad and a four-call chain to the World demo at `64c046dc8`, linked against the
+installed Release SDK (Clang 23.1.4, Ubuntu 26.04, x86-64), and ran the stripped
+executable with uploads off.
+
+| Check | Result |
+| --- | --- |
+| Frames before symbol lookup | For a null store and a failed `LUDUS_REQUIRE`, the unwind tables in the stripped executable recovered the whole chain up to `main`, in order and at the return addresses in the disassembly. |
+| Frame pointers | Release omits them. A frame-pointer walk recovered none of the chain. |
+| Symbols with the matching build ID | Application frames resolved to function, file and line. Engine frames resolved to function names only, because SDK Release libraries have no line tables. |
+| Wrong-build and missing symbol files | Every player frame stayed unresolved, and the diagnostic named the required build ID. |
+| System libraries | An assertion stack starts inside libc. Without the reporter's exact libc image, unwinding stopped at the first frame. |
+| Signal stack | With Crashpad's default 8 KiB alternate stack, its client overflowed the stack and wrote no report. A 64 KiB stack installed first fixed this. |
+| Dependencies | The capture build needed libcurl and zlib, which the Release package policy rejects. The policy also rejects the unmodified player because of its Wayland client library. |
+| Spinning process | `generate_dump` recovered the chain only after the process allowed tracing. Under Ubuntu's default `ptrace` restriction, the request was refused. |
+
+The trial sets the minimum contract for R7:
+
+- Keep Release's frame-pointer policy and require unwind tables. The
+  [Profile flavor decision](https://github.com/The-Ludus-Project/Ludus/issues/3019)
+  is separate.
+- Request a build ID explicitly, and retain the exact stripped executable with its
+  separate symbol file. The symbol file alone cannot unwind.
+- Build the application with `-gline-tables-only` and decide the same for SDK
+  Release libraries. For 60 Base, Logging and Renderer objects the option left the
+  disassembly identical and grew the objects 1.26 times.
+- Install a 64 KiB signal stack before starting the handler.
+
+The fixture covered the main thread, local storage and one distribution. Worker
+threads, submission, relocation and a different libc remain R7 acceptance.
+
+Thanks to Théophile Bastian, Stephen Kell and Francesco Zappa Nardelli,
+[*Reliable and Fast DWARF-Based Stack Unwinding*](https://fzn.fr/projects/frdwarf/frdwarf-oopsla19.pdf),
+OOPSLA 2019, §§1–2, for separating unwind tables from address-to-source tables. The
+trial checks the two results independently for that reason. Thanks also to Sentry,
+[Sentry Native 0.17.4, `sentry_backend_crashpad.cpp`](https://github.com/getsentry/sentry-native/blob/0.17.4/src/backends/sentry_backend_crashpad.cpp),
+whose Linux backend replaces Crashpad's signal stack with a 64 KiB one.
 
 ## 9. Editor and contributor experience
 
