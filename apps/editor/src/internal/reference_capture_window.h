@@ -5,6 +5,7 @@
 #include <ludus/foundation/memory/owned_object.hpp>
 
 #include "internal/reference_comparison.h"
+#include "internal/reference_display_pass.h"
 #include "internal/viewport_reference_capture.h"
 #include "internal/viewport_tone_curve.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -71,9 +72,12 @@ struct CaptureProgressView final
 [[nodiscard]] CaptureProgressView
 DescribeCaptureProgress(bool isRunning, foundation::int32 samples, foundation::int32 targetSamples) noexcept;
 
-/// Wall time one service tick may spend preparing or tracing before yielding to the event loop.
+/// Wall time one service tick may spend preparing, tracing and converting the display image before yielding to the
+/// event loop.
 inline constexpr foundation::uint64 REFERENCE_SERVICE_BUDGET_NANOSECONDS = 8'000'000;
-/// Shortest interval between progressive display refreshes while tracing.
+/// Share of a service tick's budget that converts rows of the display image while a capture still traces.
+inline constexpr foundation::uint64 REFERENCE_DISPLAY_SLICE_NANOSECONDS = REFERENCE_SERVICE_BUDGET_NANOSECONDS / 2;
+/// Shortest interval between showing one progressive image and starting to convert the next.
 inline constexpr foundation::int32 REFERENCE_DISPLAY_REFRESH_MILLISECONDS = 250;
 
 /// Source index of the RT1 progressive reference in the window's Source choice.
@@ -215,7 +219,10 @@ private:
     void startService();
     void stopService();
     void service();
-    void refreshImage();
+    /// Bring the display image up to date in slices. A progressive refresh is due every
+    /// REFERENCE_DISPLAY_REFRESH_MILLISECONDS, and at once when the comparison side or the whole capture finishes.
+    /// @return True when a refresh ended in this tick, so the window should show its images and progress.
+    [[nodiscard]] bool advanceDisplay(bool isFinished, bool hasSideFinished);
     void updateComparison();
     void updateControls();
     /// Show the progress bar as DescribeCaptureProgress says for the running or last capture.
@@ -293,6 +300,10 @@ private:
     QTimer mServiceTimer;
     QElapsedTimer mRefreshTimer;
     QElapsedTimer mCaptureTimer;
+    /// Conversion of the next progressive image; mImage stays shown until it is ready.
+    ReferenceDisplayPass mDisplayPass;
+    /// The pass over the finished capture's pixels has begun; an earlier pass may hold rows of older samples.
+    bool mHasFinalDisplayBegun = false;
     QImage mImage;
     QImage mRasterImage;
     QImage mDifferenceImage;
