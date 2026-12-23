@@ -58,7 +58,7 @@ L4 is in progress:
   calls, and `uniform` parameters take only uniform arguments.
 
 - L4d: [coordinate-space types](#matrices-and-coordinate-spaces):
-  `space` declarations, vectors and matrices that name their spaces, and errors
+  `space` declarations, numeric types that name their spaces, and errors
   where values of two spaces meet.
 - L4e: debug-view qualification per target, behind
   `Request::ShouldEmitDebugInformation`, and the
@@ -365,19 +365,39 @@ declaration. Usage and diagnostics are in the
 
   - `space Name;` declares a space at the top level. `space` is contextual, so
     existing names stay valid.
-  - A floating-point vector names one space (`float32x3<World>`). A matrix
-    names its source and destination spaces (`float32x4x4<World, Clip>`), in
-    the order of the `WorldToClip` naming rule.
+  - A numeric scalar or vector can name one space. This covers floating-point,
+    signed integer and unsigned integer elements of every supported width.
+    A floating-point matrix names its source and destination spaces
+    (`float32x4x4<World, Clip>`), in the order of the `WorldToClip` naming rule.
+    Booleans, enums and integer matrices cannot carry space annotations.
   - `M * v` needs `v` in `M`'s source space and gives `M`'s destination space.
-    `A * B` needs `B`'s destination to be `A`'s source.
-  - Values of two different spaces may not meet in an operator, an
-    intrinsic, an assignment, an initializer, an argument or a return.
-  - Spaces propagate through swizzles, fields, array elements, arithmetic,
-    `?:`, constructions such as `float32x4(positionWorld, 1.0)`, vector and
-    matrix intrinsics, and returns. `transpose` swaps a matrix's spaces.
-  - **A value without a space adopts its context's space.** Untagged code
-    therefore checks as before, and authors tag the values they care about.
-    Moving a value to another space takes a matrix, never a cast.
+    `A * B` needs `B`'s destination to be `A`'s source. A scalar scale
+    preserves the transform. A matrix entry has no single coordinate space.
+  - Declared fields, array elements, parameters and function results carry
+    their annotations. A vector component (`v.x` or `v[i]`) and a swizzle
+    inherit the vector's space. The index selects the component and contributes
+    no space. Numeric casts, splats and constructors preserve the common space
+    of their inputs, so `float32(pixel.x)` still has space `Pixel`.
+  - A buffer or texture can store tagged elements. Indexing
+    `StructuredBuffer<uint32<Pixel>>` yields `uint32<Pixel>`. Texture loads
+    and samples also preserve the element tag. Addresses, sampling coordinates
+    and `GetDimensions()` are independent of the stored value's space.
+  - The checker rejects conflicting tags in arithmetic, comparisons, branches
+    of `?:`, intrinsic arguments, constructors and assignments, including
+    initializers, call arguments and returns. Comparisons yield untagged
+    booleans. Arithmetic keeps the common space, with one exception. **Dividing
+    two tagged scalars in the same space produces an untagged ratio.** Dividing
+    by an untagged scale keeps the tag. Vector division remains component-wise
+    and preserves the vector's space.
+  - `length` and `distance` return a scalar in the input space. Component-wise
+    operations such as `abs`, `min`, `max` and `clamp` preserve the common
+    space. `dot`, `determinant`, `sign`, `atan2`, `step` and `smoothstep`
+    check their inputs and produce untagged results. `transpose` swaps a
+    matrix's spaces.
+  - **A value without a space adopts its context's space.** An untagged
+    declaration drops the initializer's tag on later reads. A cast alone
+    cannot change a coordinate's frame. These checks do not track physical
+    dimensions, powers of units or the distinction between points and directions.
   - The row-vector product `v * M` is not modeled.
   - Spaces are compile-time only: lowering erases them, so layouts, build
     identity and generated Slang do not change.
