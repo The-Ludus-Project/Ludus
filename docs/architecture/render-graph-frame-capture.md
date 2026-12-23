@@ -751,7 +751,8 @@ arrangement on screen:
   viewport's preparation paused (`RenderPreview::BeginGpuCapture`). Stop releases
   it.
 - An **RT1** capture runs through the Reference window itself: its controls, its
-  service loop and its **Stop** button.
+  service loop and its **Stop** button. The same goes for the window's Render graph
+  source and its comparisons, which use the compute ray-tracing template.
 
 The viewport shows the live-edit sample World with its 12 point lamps, which RT1
 captures. The polygonal-light template samples emissive triangles, so the graph
@@ -775,8 +776,9 @@ LUDUS_CAPTURE_UI_SCENARIO=graph caffeinate -u -d out/build/macos-clang-developme
 LUDUS_CAPTURE_UI_SCENARIO=rt1-gpu-compute caffeinate -u -d out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.capture-ui-frame-interval]'
 ```
 
-`LUDUS_CAPTURE_UI_SCENARIO` is `graph`, `rt1-gpu-compute`, `rt1-native-queries` or
-`rt1-cpu-oracle`. Further variables set the lamp count (`_LAMPS`), the graph extent
+`LUDUS_CAPTURE_UI_SCENARIO` is `graph`, `rt1-gpu-compute`, `rt1-native-queries`,
+`rt1-cpu-oracle`, `window-graph`, `comparison-graph` or `comparison-raster`. The last
+three run the Reference window's [other refreshes](#graph-and-comparison-refresh). Further variables set the lamp count (`_LAMPS`), the graph extent
 (`_GRAPH_WIDTH`, `_GRAPH_HEIGHT`), the RT1 long side and depth
 (`_REFERENCE_LONG_SIDE`, `_REFERENCE_DEPTH`), samples (`_SAMPLES`) and the window
 length (`_WINDOW_MILLISECONDS`), each prefixed `LUDUS_CAPTURE_UI`. Without a capture
@@ -794,6 +796,7 @@ the longest band of every measured sample; compare it with the two-second TDR de
 | `graph` | [Measured](#measurements-metal) | Not measured | Not available: the `dxil` profile refuses the template |
 | `rt1-gpu-compute` | [Measured](#measurements-metal) | Not measured | Not available: the Windows Editor has no reference compute kernels |
 | `rt1-native-queries` | [Measured](#measurements-metal) | Needs an adapter with inline ray queries; otherwise the case skips | Not available: no ray query backend |
+| `window-graph`, `comparison-graph`, `comparison-raster` | [Measured](#graph-and-comparison-refresh) | Not measured | Not available: as for `graph` and `rt1-gpu-compute` |
 
 **Vulkan.** Run the harness on a Linux machine with a physical adapter, in a Wayland or
 X11 session with the display on and the Editor window visible. The project's only such
@@ -986,8 +989,61 @@ Each cell gives the lowest and highest of the five run maxima, in milliseconds.
   [first table](#measurements-metal) used the platform style, so compare the rows above
   with each other rather than with it.
 
-The Render graph source and the comparison refresh still convert whole images on the GUI
-thread. They run in the same window but were not part of this measurement.
+The window's Render graph source and comparisons had the same problem. The next section
+covers them.
+
+### Graph and comparison refresh
+
+The Reference window has two more progressive refreshes. The **Render graph source** tone
+maps the graph's means. A **comparison** copies RT1's means, compares them with a graph
+capture or one raster frame, and draws the difference image. Both used to do this for the
+whole image in one step on the GUI thread.
+
+They now run in the same slices as RT1. A refresh converts the captured image, then the
+compared graph image, then compares the two, all within one share of each service tick:
+
+- **Graph image.** `ReferenceDisplayPass` also converts graph captures. Its rows and the
+  saved PNG share `ViewportGraphCapture::EncodeDisplayRows`.
+- **Comparison.** `ReferenceComparisonPass`
+  (`apps/editor/src/internal/reference_comparison_pass.h`) copies and compares four rows
+  at a time. The sums run in pixel order, as in a whole-image comparison, so the metrics
+  are equal to the last bit however the rows are grouped.
+- **Showing the result.** The images and metrics of one refresh replace the previous ones
+  together. While a capture runs they can mix sample counts, as RT1's progressive image can.
+- **Final result.** After the last sample the window repeats the whole refresh from the
+  first row. The final images and metrics therefore equal the whole-image conversion.
+  **Stop** and **Save…** stay disabled until then, so a file never holds final pixels
+  beside an older comparison.
+
+**Results.** One build held the old and new refreshes and alternated them, three runs each,
+on the same Apple M5 (Metal, macOS 26.6) with GPU compute. Images were 2048 × 1460. The
+graph scenarios took 4 samples per pixel and the raster comparison 256. The load average
+was 6 to 33. Each cell gives the lowest and highest of the three run maxima, in
+milliseconds. The first column is GUI-thread CPU time in one tick's refresh, which machine
+load hardly changes; the others are wall time.
+
+| Run | Refresh in one tick | Typing: field | Stop: field | Stop: viewport | Drag: widget | Drag: viewport |
+| --- | --- | --- | --- | --- | --- | --- |
+| Graph source, whole image | 106–123 | **115–137** | 16–80 | 45–**143** | **129–139** | **130–137** |
+| Graph source, sliced | 8 | 28–39 | 14–86 | 35–**131** | 32–57 | 35–92 |
+| Raster comparison, whole image | 225–383 | **260–294** | 24–**442** | 51–**691** | **246–263** | **249–255** |
+| Raster comparison, sliced | 8–9 | 35–43 | 27–**307** | 50–**365** | 36–59 | 41–54 |
+| Graph comparison, whole image | 393–434 | **397–921** | 38–39 | 55–60 | **330–2903** | **332–3040** |
+| Graph comparison, sliced | 8–9 | 40–68 | 28–42 | 46–59 | 35–44 | 44–46 |
+
+- **Typing and drag** are within the 100 ms budget in all nine sliced runs, and over it in
+  all nine whole-image runs.
+- **Stop** did not improve reliably. One sliced run of the graph source and one of the
+  raster comparison exceeded the budget, as whole-image runs did. In the slowest sliced
+  run, 155 of the 307 ms passed inside the window's own Stop handler, which releases the
+  capture. No refresh runs there.
+- **Capture time** did not grow: 46–59 s against 53–56 s for the graph source, 32–42 s
+  against 46–49 s for the raster comparison and 69–77 s against 97–131 s for the graph
+  comparison.
+- **Single long ticks remain.** Starting a comparison takes one tick of 106 to 203 ms of
+  CPU time, and starting a graph capture one of 61 to 85 ms. Completing the raster frame
+  takes 53 to 68 ms, and a graph read-back 16 to 46 ms. They happen with both refreshes
+  and are not part of either.
 
 ## Open questions
 

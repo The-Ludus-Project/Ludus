@@ -1,5 +1,8 @@
 #include "internal/reference_display_pass.h"
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    include "internal/viewport_graph_capture.h"
+#endif
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/foundation/base/core.h>
@@ -11,41 +14,29 @@
 
 namespace ludus::editor
 {
-namespace
-{
 using namespace foundation;
-/// Rows converted between two looks at the clock: well under a millisecond at the largest capture width.
-constexpr int32 ROWS_PER_BLOCK = 4;
-} // namespace
 
-bool ReferenceDisplayPass::Begin(const ViewportReferenceCapture& capture)
+void ReferenceDisplayPass::begin(const QSize& extent)
 {
-    Cancel();
-    graphics::renderer::ReferenceCaptureInfo info;
-    if (capture.GetInfo(info) == false)
-    {
-        return false;
-    }
-    mImage = QImage(capture.GetExtent(), QImage::Format_RGB32);
+    mImage = QImage(extent, QImage::Format_RGB32);
     if (mImage.isNull() == true)
     {
-        mError = QStringLiteral("Could not allocate the reference display image.");
+        mError = QStringLiteral("Could not allocate the capture's display image.");
         mStatus = ReferenceDisplayPassStatus::Failed;
-        return true;
+        return;
     }
     mStatus = ReferenceDisplayPassStatus::Converting;
-    return true;
 }
 
-ReferenceDisplayPassStatus ReferenceDisplayPass::Advance(const ViewportReferenceCapture& capture,
-                                                         uint64 budgetNanoseconds)
+template <typename EncodeRows>
+ReferenceDisplayPassStatus ReferenceDisplayPass::advance(uint64 budgetNanoseconds, const EncodeRows& encodeRows)
 {
     QElapsedTimer timer;
     timer.start();
     while (mStatus == ReferenceDisplayPassStatus::Converting)
     {
-        const int32 rows = math::Min(ROWS_PER_BLOCK, mImage.height() - mNextRow);
-        if (capture.EncodeDisplayRows(mNextRow, rows, mImage, mError) == false)
+        const int32 rows = math::Min(REFERENCE_DISPLAY_ROWS_PER_BLOCK, mImage.height() - mNextRow);
+        if (encodeRows(mNextRow, rows, mImage, mError) == false)
         {
             mImage = {};
             mStatus = ReferenceDisplayPassStatus::Failed;
@@ -63,6 +54,51 @@ ReferenceDisplayPassStatus ReferenceDisplayPass::Advance(const ViewportReference
     }
     return mStatus;
 }
+
+bool ReferenceDisplayPass::Begin(const ViewportReferenceCapture& capture)
+{
+    Cancel();
+    graphics::renderer::ReferenceCaptureInfo info;
+    if (capture.GetInfo(info) == false)
+    {
+        return false;
+    }
+    begin(capture.GetExtent());
+    return true;
+}
+
+ReferenceDisplayPassStatus ReferenceDisplayPass::Advance(const ViewportReferenceCapture& capture,
+                                                         uint64 budgetNanoseconds)
+{
+    return advance(budgetNanoseconds,
+                   [&capture](int32 firstRow, int32 rowCount, QImage& inoutImage, QString& outError) {
+                       return capture.EncodeDisplayRows(firstRow, rowCount, inoutImage, outError);
+                   });
+}
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+bool ReferenceDisplayPass::Begin(const ViewportGraphCapture& capture)
+{
+    Cancel();
+    if (capture.GetPixels().IsEmpty() == true)
+    {
+        return false;
+    }
+    const graphics::renderer::RenderGraphCaptureInfo info = capture.GetInfo();
+    begin(QSize(static_cast<int32>(info.Width), static_cast<int32>(info.Height)));
+    return true;
+}
+
+ReferenceDisplayPassStatus ReferenceDisplayPass::Advance(const ViewportGraphCapture& capture,
+                                                         const ViewportDisplayTransform& display,
+                                                         uint64 budgetNanoseconds)
+{
+    return advance(budgetNanoseconds,
+                   [&capture, &display](int32 firstRow, int32 rowCount, QImage& inoutImage, QString& outError) {
+                       return capture.EncodeDisplayRows(display, firstRow, rowCount, inoutImage, outError);
+                   });
+}
+#endif
 
 void ReferenceDisplayPass::Cancel() noexcept
 {

@@ -271,6 +271,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
         src/internal/viewport_raster_capture.h src/viewport_raster_capture.cpp
         src/internal/viewport_graph_capture.h src/viewport_graph_capture.cpp
+        src/internal/reference_comparison_pass.h src/reference_comparison_pass.cpp
         src/internal/rendering_experiment.h src/rendering_experiment.cpp
         src/internal/rendering_experiment_run.h src/rendering_experiment_run.cpp
         src/internal/reconstruction_comparison.h src/reconstruction_comparison.cpp
@@ -2095,6 +2096,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${progressive_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_PROGRESSIVE_RAY_FIXTURE=\"${editor_progressive_ray_RUNTIME_PACKAGE}\"")
+        # The Reference window's Render graph source and comparisons, refreshed in slices (#4026).
+        target_sources(ludus_editor_tests PRIVATE tests/reference_capture_refresh_tests.cpp)
         # The polygonal-light template: a scene with more emissive triangles than its interactive budget makes the
         # viewport name the visibility budget as the failure reason.
         set(polygonal_light_source "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/polygonal_light_sampling")
