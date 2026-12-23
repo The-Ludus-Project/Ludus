@@ -18,6 +18,7 @@
 #include <QAction>
 #include <QByteArray>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -561,6 +562,11 @@ public:
         editor.setTextCursor(cursor);
         QAction* actionsOrNull = editor.findChild<QAction*>(QStringLiteral("codeEditorCodeActions"));
         REQUIRE(actionsOrNull != nullptr);
+        // Losing focus dismisses a request that still waits for its context. Native Windows queues the focus
+        // changes of the preview closed just before: deliver them first, and ask again after a later one.
+        QCoreApplication::processEvents();
+        const QSignalSpy dismissals(&editor, &CodeEditor::AssistanceDismissed);
+        qsizetype dismissalCount = 0;
         actionsOrNull->trigger();
         QMenu* menuOrNull = nullptr;
         const bool hasMenu = QTest::qWaitFor(
@@ -569,11 +575,17 @@ public:
                 {
                     menuOrNull = menu->isVisible() == true ? menu : menuOrNull;
                 }
+                if (menuOrNull == nullptr && dismissals.size() != dismissalCount)
+                {
+                    dismissalCount = dismissals.size();
+                    actionsOrNull->trigger();
+                }
                 return menuOrNull != nullptr;
             },
             PREPARATION_WAIT_MILLISECONDS);
         // The status says why a request opened no menu.
         INFO(editor.GetShaderContextState().Message.toStdString());
+        INFO("Dismissed requests: " << dismissalCount);
         REQUIRE(hasMenu == true);
         REQUIRE(menuOrNull->actions().size() == 1);
         REQUIRE(menuOrNull->actions().at(0)->text() == QStringLiteral("Use surface hit as visibility receiver"));
