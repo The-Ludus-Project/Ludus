@@ -141,10 +141,11 @@ public:
         }
     }
 
-    void Begin(uint32 operation, uint64 run) noexcept
+    /// Name the evaluation that later trace records belong to.
+    void Begin(const FrameHeader& request) noexcept
     {
-        mOperation = operation;
-        mRun = run;
+        mOperation = request.Operation;
+        mRun = request.Run;
     }
 
     void Write(const TraceRecord& record) noexcept override
@@ -194,7 +195,7 @@ void Answer(const Registry& registry,
             Buffers& inoutBuffers,
             Channel& inoutChannel) noexcept
 {
-    inoutChannel.Begin(header.Operation, header.Run);
+    inoutChannel.Begin(header);
     Event event;
     Status status = Fail(Outcome::Failed, "The host sent a malformed event. Restart the preview.");
     usize outputBytes = 0;

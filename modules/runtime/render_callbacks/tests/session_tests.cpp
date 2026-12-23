@@ -13,7 +13,7 @@ namespace variables = ludus::runtime::variables;
 
 // exposure --Double(on change)--> gain --Accumulate(each frame, reads its previous total)--> total
 // total --Publish(before render)--> level --Halve(on change)--> half. Fit(on demand) --> fitted.
-enum Slot : uint32
+enum Slot : uint8
 {
     EXPOSURE,
     GAIN,
@@ -24,7 +24,7 @@ enum Slot : uint32
     SLOT_COUNT,
 };
 
-enum Position : uint32
+enum Position : uint8
 {
     DOUBLE,
     ACCUMULATE,
@@ -53,8 +53,8 @@ constexpr uint32 CHANNEL_SLOTS[] = {EXPOSURE, GAIN, TOTAL, LEVEL, HALF, FITTED};
 struct Tables final
 {
     StaticArray<SlotPlan, SLOT_COUNT> Slots{};
-    StaticArray<uint8, SLOT_COUNT * VALUE_BYTES> Defaults{};
-    StaticArray<uint8, 2 * VALUE_BYTES> Bounds{};
+    StaticArray<uint8, usize{SLOT_COUNT} * VALUE_BYTES> Defaults{};
+    StaticArray<uint8, usize{2} * VALUE_BYTES> Bounds{};
 
     explicit Tables(float32 maximumTotal = 1000.0F)
     {
@@ -191,7 +191,7 @@ public:
     uint32 Operation = 0;
     Event Context;
     uint32 OutputBytes = 0;
-    StaticArray<uint8, 2 * VALUE_BYTES> Inputs{};
+    StaticArray<uint8, usize{2} * VALUE_BYTES> Inputs{};
     usize InputBytes = 0;
     uint64 Stopped = 0;
 };

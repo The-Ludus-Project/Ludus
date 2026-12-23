@@ -28,8 +28,8 @@ inline constexpr usize MAX_VALUE_BYTES = 16384;
 /// Largest payload of any frame: every catalog value read twice, or a status and every output.
 inline constexpr usize MAX_FRAME_PAYLOAD_BYTES = 2 * MAX_VALUE_BYTES + 2048;
 
-/// Frame purpose.
-enum class FrameKind : uint32
+/// Frame purpose. The header stores it as a uint32.
+enum class FrameKind : uint8
 {
     /// Worker to host, once: DIGEST_BYTES characters, then the operation count (uint32).
     Hello,
