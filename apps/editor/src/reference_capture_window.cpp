@@ -1088,7 +1088,7 @@ QString ReferenceCaptureWindow::describeCaptureProfile() const
 
 void ReferenceCaptureWindow::releaseCaptures() noexcept
 {
-    mDisplayPass.Cancel();
+    cancelRefresh();
     mCapture.Release();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     mRasterCapture.Release();
@@ -2015,7 +2015,7 @@ void ReferenceCaptureWindow::service()
     }
 #endif
     // One tick's budget covers both tracing and converting rows for the display.
-    const bool isConverting = mDisplayPass.GetStatus() == ReferenceDisplayPassStatus::Converting;
+    const bool isConverting = mRefreshStage != RefreshStage::Idle;
     const ViewportReferencePhase phase = mCapture.Service(isConverting == true ? REFERENCE_SERVICE_BUDGET_NANOSECONDS -
                                                                                      REFERENCE_DISPLAY_SLICE_NANOSECONDS
                                                                                : REFERENCE_SERVICE_BUDGET_NANOSECONDS);
@@ -2070,12 +2070,11 @@ void ReferenceCaptureWindow::service()
     {
         return;
     }
-    // The capture ends once its final image is shown, so CaptureFinished always finds it.
+    // The capture ends once its final images are shown, so CaptureFinished always finds them.
     if (isFinished == true)
     {
         stopService();
     }
-    updateComparison();
     showImages();
     mRefreshTimer.restart();
     updateControls();
@@ -2094,8 +2093,12 @@ void ReferenceCaptureWindow::service()
 
 bool ReferenceCaptureWindow::advanceDisplay(bool isFinished, bool hasSideFinished)
 {
+    QElapsedTimer timer;
+    timer.start();
+    const uint64 budget =
+        isFinished == true ? REFERENCE_SERVICE_BUDGET_NANOSECONDS : REFERENCE_DISPLAY_SLICE_NANOSECONDS;
     const bool shouldBeginFinal = isFinished == true && mHasFinalDisplayBegun == false;
-    if (shouldBeginFinal == true || mDisplayPass.GetStatus() == ReferenceDisplayPassStatus::Idle)
+    if (shouldBeginFinal == true || mRefreshStage == RefreshStage::Idle)
     {
         if (isFinished == false && hasSideFinished == false &&
             mRefreshTimer.elapsed() < REFERENCE_DISPLAY_REFRESH_MILLISECONDS)
@@ -2107,106 +2110,137 @@ bool ReferenceCaptureWindow::advanceDisplay(bool isFinished, bool hasSideFinishe
         {
             // Nothing is left to stop: a click while the final image converts must not discard the finished capture.
             mStopButton->setEnabled(false);
+            // As updateControls: the comparison still describes older pixels than Save would write.
+            mSaveButton->setEnabled(false);
         }
-#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-        if (mIsCapturingGraph == true)
+        // The final refresh restarts from the first row: rows converted before the last samples are stale.
+        cancelRefresh();
+        beginRefreshStage(RefreshStage::Image);
+    }
+    while (mRefreshStage != RefreshStage::Idle)
+    {
+        const uint64 elapsed = static_cast<uint64>(timer.nsecsElapsed());
+        if (elapsed >= budget)
         {
-            const QImage image = mGraphCapture.MakeDisplayImage(mDisplay);
-            if (image.isNull() == false)
-            {
-                mImage = image;
-            }
-            mProgressSamples = static_cast<int32>(mGraphCapture.GetInfo().ReadbackSamples);
-            return true;
+            return false;
         }
-#endif
-        // The final pass restarts from the first row: rows converted before the last samples are stale.
-        if (mDisplayPass.Begin(mCapture) == false)
-        {
-            return true;
-        }
+        advanceRefreshStage(budget - elapsed);
     }
-    const ReferenceDisplayPassStatus status = mDisplayPass.Advance(
-        mCapture,
-        isFinished == true ? REFERENCE_SERVICE_BUDGET_NANOSECONDS : REFERENCE_DISPLAY_SLICE_NANOSECONDS);
-    if (status == ReferenceDisplayPassStatus::Converting)
-    {
-        return false;
-    }
-    if (status == ReferenceDisplayPassStatus::Ready)
-    {
-        mImage = mDisplayPass.TakeImage();
-    }
-    // A failed pass keeps the last image; the next refresh tries again.
-    mDisplayPass.Cancel();
-    graphics::renderer::ReferenceCaptureInfo info;
-    if (mCapture.GetInfo(info) == true)
-    {
-        mProgressSamples = static_cast<int32>(info.MinimumSamples);
-    }
+    publishRefresh();
     return true;
 }
 
-void ReferenceCaptureWindow::updateComparison()
+void ReferenceCaptureWindow::beginRefreshStage(RefreshStage stage)
 {
+    mRefreshStage = stage;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    const bool hasGraphPixels = mIsGraphComparison == true && mGraphCapture.GetPixels().IsEmpty() == false;
-    if (mIsComparing == false ||
-        (hasGraphPixels == false && mRasterCapture.GetPhase() != ViewportRasterPhase::Complete))
+    if ((stage == RefreshStage::Image && mIsCapturingGraph == true) ||
+        (stage == RefreshStage::ComparedImage && mIsGraphComparison == true))
+    {
+        static_cast<void>(mDisplayPass.Begin(mGraphCapture));
+        return;
+    }
+    if (stage == RefreshStage::Comparison && mIsGraphComparison == true)
+    {
+        static_cast<void>(mComparisonPass.Begin(mCapture, mGraphCapture, mDisplay));
+        return;
+    }
+    if (stage == RefreshStage::Comparison && mRasterCapture.GetPhase() == ViewportRasterPhase::Complete)
+    {
+        static_cast<void>(mComparisonPass.Begin(mCapture, mRasterCapture.GetTexture(), mDisplay));
+        return;
+    }
+#endif
+    if (stage == RefreshStage::Image)
+    {
+        static_cast<void>(mDisplayPass.Begin(mCapture));
+    }
+}
+
+void ReferenceCaptureWindow::advanceRefreshStage(uint64 budgetNanoseconds)
+{
+    ReferenceDisplayPassStatus status = ReferenceDisplayPassStatus::Idle;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mRefreshStage == RefreshStage::Comparison)
+    {
+        status = mIsGraphComparison == true
+                     ? mComparisonPass.Advance(mCapture, mGraphCapture, budgetNanoseconds)
+                     : mComparisonPass.Advance(mCapture, mRasterCapture.GetTexture(), budgetNanoseconds);
+    }
+    else if (mIsCapturingGraph == true || mRefreshStage == RefreshStage::ComparedImage)
+    {
+        status = mDisplayPass.Advance(mGraphCapture, mDisplay, budgetNanoseconds);
+    }
+    else
+#endif
+    {
+        status = mDisplayPass.Advance(mCapture, budgetNanoseconds);
+    }
+    if (status == ReferenceDisplayPassStatus::Converting)
     {
         return;
     }
-    Array<graphics::renderer::ReferencePixel> pixels;
-    QString error;
-    if (mCapture.CopyPixels(pixels, error) == false)
+    // A failed or skipped pass hands over a null image, which keeps the last one shown; the next refresh tries again.
+    if (mRefreshStage == RefreshStage::Image)
     {
-        return;
+        mNextImage = mDisplayPass.TakeImage();
+        mDisplayPass.Cancel();
+        beginRefreshStage(mIsComparing == true ? RefreshStage::ComparedImage : RefreshStage::Idle);
     }
-    renderer::ReferenceCaptureInfo information;
-    if (mCapture.GetInfo(information) == false)
+    else if (mRefreshStage == RefreshStage::ComparedImage)
     {
-        return;
-    }
-    ReferenceComparison comparison;
-    QImage difference;
-    const bool hasReferenceFailed = mCapture.GetPhase() == ViewportReferencePhase::Failed;
-    bool isCompared = false;
-    if (hasGraphPixels == true)
-    {
-        const renderer::RenderGraphCaptureInfo graph = mGraphCapture.GetInfo();
-        mRasterImage = mGraphCapture.MakeDisplayImage(mDisplay);
-        isCompared = CompareGraphCaptureWithReference({pixels.GetData(), pixels.GetSize()},
-                                                      information,
-                                                      hasReferenceFailed,
-                                                      mGraphCapture.GetPixels(),
-                                                      graph.Width,
-                                                      graph.Height,
-                                                      mDisplay,
-                                                      comparison,
-                                                      difference,
-                                                      error);
+        mNextRasterImage = mDisplayPass.TakeImage();
+        mDisplayPass.Cancel();
+        beginRefreshStage(RefreshStage::Comparison);
     }
     else
     {
-        isCompared = CompareRasterWithReference({pixels.GetData(), pixels.GetSize()},
-                                                information,
-                                                hasReferenceFailed,
-                                                mRasterCapture.GetTexture(),
-                                                mDisplay,
-                                                comparison,
-                                                difference,
-                                                error);
+        beginRefreshStage(RefreshStage::Idle);
     }
-    if (isCompared == false)
+}
+
+void ReferenceCaptureWindow::publishRefresh()
+{
+    if (mNextImage.isNull() == false)
     {
-        mComparisonError = error;
-        return;
+        mImage = Move(mNextImage);
     }
-    mComparison = comparison;
-    mDifferenceImage = difference;
-    mHasComparison = true;
-    mComparisonError.clear();
+    if (mNextRasterImage.isNull() == false)
+    {
+        mRasterImage = Move(mNextRasterImage);
+    }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mComparisonPass.TakeResult(mComparison, mDifferenceImage) == true)
+    {
+        mHasComparison = true;
+        mComparisonError.clear();
+    }
+    else if (mComparisonPass.GetStatus() == ReferenceDisplayPassStatus::Failed)
+    {
+        mComparisonError = mComparisonPass.GetError();
+    }
+    if (mIsCapturingGraph == true)
+    {
+        mProgressSamples = static_cast<int32>(mGraphCapture.GetInfo().ReadbackSamples);
+    }
 #endif
+    graphics::renderer::ReferenceCaptureInfo info;
+    if (mIsCapturingGraph == false && mCapture.GetInfo(info) == true)
+    {
+        mProgressSamples = static_cast<int32>(info.MinimumSamples);
+    }
+    cancelRefresh();
+}
+
+void ReferenceCaptureWindow::cancelRefresh() noexcept
+{
+    mRefreshStage = RefreshStage::Idle;
+    mDisplayPass.Cancel();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mComparisonPass.Cancel();
+#endif
+    mNextImage = {};
+    mNextRasterImage = {};
 }
 
 void ReferenceCaptureWindow::showImages()
@@ -2300,7 +2334,9 @@ void ReferenceCaptureWindow::updateControls()
         canSaveCapture = mComparisonPanel->CanSave();
     }
 #endif
-    mSaveButton->setEnabled(canSaveCapture);
+    // Until the final refresh ends, the comparison still describes older pixels than Save would write.
+    mSaveButton->setEnabled(canSaveCapture == true &&
+                            (mServiceTimer.isActive() == false || mHasFinalDisplayBegun == false));
     updateProgress(isRunning);
 }
 

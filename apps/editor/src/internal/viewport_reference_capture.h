@@ -274,6 +274,15 @@ public:
     /// False before tracing has begun; outPixels is unchanged on failure.
     [[nodiscard]] bool CopyPixels(foundation::Array<graphics::renderer::ReferencePixel>& outPixels,
                                   QString& outError) const;
+    /// Copy whole rows of the pixels CopyPixels copies, so a caller can spread them over several service ticks
+    /// (ReferenceComparisonPass).
+    /// @param outPixels Receives rowCount rows of GetExtent's width.
+    /// @return False with outError before tracing has begun, for rows outside the image or a view of another size;
+    /// outPixels is unchanged then.
+    [[nodiscard]] bool CopyPixelRows(foundation::int32 firstRow,
+                                     foundation::int32 rowCount,
+                                     foundation::BorrowedView<graphics::renderer::ReferencePixel> outPixels,
+                                     QString& outError) const;
     /// Encode the current LUHDR01 capture, including partial progress with exact counts.
     [[nodiscard]] bool EncodeHdr(QByteArray& outBytes, QString& outError) const;
     /// Atomically write the LUHDR01 capture to hdrPath and its display image beside it as PNG.

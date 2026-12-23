@@ -104,6 +104,16 @@ public:
     [[nodiscard]] ViewportDisplayTransform GetDisplayTransform() const noexcept;
     /// Display image of the last read-back using the supplied transform. Empty before a read-back finished.
     [[nodiscard]] QImage MakeDisplayImage(const ViewportDisplayTransform& display = {}) const;
+    /// Write rows of the image MakeDisplayImage makes, so a caller can spread it over several service ticks
+    /// (ReferenceDisplayPass).
+    /// @param inoutImage A Format_RGB32 image of the capture's extent.
+    /// @return False with outError before a read-back finished, for another image or rows outside it; inoutImage is
+    /// unchanged then.
+    [[nodiscard]] bool EncodeDisplayRows(const ViewportDisplayTransform& display,
+                                         foundation::int32 firstRow,
+                                         foundation::int32 rowCount,
+                                         QImage& inoutImage,
+                                         QString& outError) const;
     /// Write the `.lurgcap` capture and, beside it, its display PNG (GetDisplayImagePath).
     [[nodiscard]] bool
     Save(const QString& capturePath, QString& outError, const ViewportDisplayTransform& display = {}) const;
