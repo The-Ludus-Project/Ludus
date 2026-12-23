@@ -8651,7 +8651,19 @@ the one-based `event.Inputs` array and writes output ordinals with
 two views, retried renders, pause, jobs, stale results, cancellation, refresh,
 failure recovery and a `WorkerQueue` job. It reports cold, burst and
 1,000-frame timings. `ludus_render_script_tests` replays one trace through
-native and Luau providers and requires identical results.
+native and Luau providers and requires identical results. Linux batch jobs run
+both suites, and `tests/build_contract/windows_qualification.py` requires both
+from the MSVC runtime and AddressSanitizer builds. Browser presets have no
+Catch2, so `tools/web-render-variables-probe` compiles the same test sources
+for Wasm and runs them under Node as `ludus_web_render_variables_tests`. The
+`WorkerQueue` case is skipped there because the browser build has no worker
+thread; the deferred-job cases still cover `Complete`, `Cancel` and `Retry`.
+The Luau replay is native-only. To run the browser suite:
+
+```bash
+./scripts/build web-emscripten-development --target ludus_web_render_variables_probe
+out/host-tools/venv/bin/ctest --preset web-emscripten-development -R '^ludus_web_render_variables_tests$'
+```
 
 ### Stage script writes and optional GPU work
 
