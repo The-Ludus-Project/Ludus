@@ -6041,6 +6041,36 @@ call resolves to. The explanation is the scene header's own documentation; see
 the [scene shader contract](../architecture/shared-scene-shader-contract.md)
 for the full rules.
 
+#### Migrate calls to direction operators
+
+LUSL can state each argument's direction at the call: `name = input`,
+`name => output` and `name <=> state`
+([argument rules](../modules/tooling/shader-language.md#argument-rules)). Projects
+that copied a graph template can rewrite their own calls. Both spellings build
+today, so migrating is optional.
+
+1. Save and close the package's sources in the Editor.
+2. Preview the changes. Nothing is written:
+
+    ```bash
+    ludus render-graph migrate-arguments graphs/Main/main.lushader.json --project .
+    ```
+
+    The command prints a diff for every LUSL program of the manifest and the
+    headers they share. It then lists each place it left unchanged with the reason
+    and what to do, such as text a macro writes or a file a generator owns.
+
+3. Run it again with `--write` to replace the sources. If a file changed since it
+   was read, or `luslc` could not read the whole package, nothing is written and
+   the command says why.
+4. Align the new operators with **Format Document** or `luslc format --write`,
+   then build the graph.
+
+Running the migration again changes nothing. `--rename-parameters` also drops the
+`out` and `inout` prefixes of parameter names. Leave it out for now: the default
+build still requires the prefixes. For one call or one file, use
+[code actions in the editor](code-editor.md#lusl-parameters-and-arguments).
+
 #### Name results and kinds with the scene enumerations
 
 Closed sets of choices in the scene interface are scoped Slang enums, not

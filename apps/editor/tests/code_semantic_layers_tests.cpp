@@ -111,10 +111,21 @@ TEST_CASE("Semantic tokens decode relative to the legend inside the authored sou
     CHECK(utf8.at(0) == CodeSyntaxToken({4, 5}, CodeSyntaxRole::Variable));
 
     CodeSyntaxRole role = CodeSyntaxRole::Default;
-    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), false, role) == true);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), {}, role) == true);
     CHECK(role == CodeSyntaxRole::Parameter);
-    CHECK(ReadSemanticTokenRole(QStringLiteral("label"), false, role) == false);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("label"), {}, role) == false);
     CHECK(role == CodeSyntaxRole::Parameter);
+    // A declared direction selects the role; an argument label names the callee's parameter, not one in scope.
+    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), { .IsInput = true }, role) == true);
+    CHECK(role == CodeSyntaxRole::InputParameter);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), { .IsOutput = true }, role) == true);
+    CHECK(role == CodeSyntaxRole::OutputParameter);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), { .IsInOut = true }, role) == true);
+    CHECK(role == CodeSyntaxRole::InOutParameter);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("parameter"), { .IsInOut = true, .IsLabel = true }, role) == true);
+    CHECK(role == CodeSyntaxRole::Parameter);
+    CHECK(ReadSemanticTokenRole(QStringLiteral("variable"), { .IsReadonly = true, .IsInOut = true }, role) == true);
+    CHECK(role == CodeSyntaxRole::Constant);
 }
 
 TEST_CASE("Server folding ranges decode by kind inside the authored source", "[editor][code-editor][assistance]")

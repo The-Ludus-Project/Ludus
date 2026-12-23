@@ -277,6 +277,18 @@ can be edited and saved in the browser. Shader builds and runtime cooking run
 on the host. Native ray stages and OIDN denoising need a desktop device and
 tools. See [device badges on the graph canvas](render-graph-authoring.md#see-which-nodes-cannot-run-here).
 
+### LUSL assistance
+
+Render-graph sources in LUSL have diagnostics, parameter colors, completion,
+signature help, Go to Definition and code actions in the browser too. They work as
+in the [native editor](code-editor.md#lusl-parameters-and-arguments); nothing is
+installed or sent to a server. Press Ctrl+Space in a source to start.
+
+A program that includes `graph_resources.luslh` or `graph_payload.luslh` needs the
+native editor for these features, because only its build can generate those headers.
+The status line under the source says so. Editing, syntax colors and Format Document
+still work. Slang sources and target code also need the native editor.
+
 ## Preview the complete website
 
 Build MkDocs and the API reference first, then copy the editor payload; MkDocs

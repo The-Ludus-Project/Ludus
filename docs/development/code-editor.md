@@ -143,7 +143,8 @@ pinned `slangd` for Slang and `luslc lsp` for LUSL. This covers package shaders
 opened in **Code** and in the graph's Source pane. Ludus never runs a server
 named by project settings. The Scripts work area supports Luau, and the Code
 workspace supports C and C++ through clangd. Language servers require the
-native editor.
+native editor, except for LUSL, whose service also runs
+[inside the browser editor](browser-editor.md#lusl-assistance).
 
 ### Shader context
 
@@ -228,13 +229,46 @@ The pinned servers support only part of the command table:
 | --- | --- | --- |
 | Completion, Show Hover, Go to Definition, Go to Symbol | Yes | Yes |
 | Signature help | Yes | Yes |
-| Semantic colors, inlay hints | Yes | No |
+| Semantic colors | Yes | Yes (parameters by direction) |
+| Inlay hints | Yes | No |
 | Go to Declaration, Go to Type Definition, Go to Implementation | No | No |
 | Go to Symbol in Workspace, Find References | No | No |
-| Code actions | No | Yes (quick fixes) |
+| Code actions | No | Yes (quick fixes, argument migration) |
 | Rename Symbol, server folding ranges | No | No |
 
 The unsupported commands work with any server that offers them.
+
+### LUSL parameters and arguments
+
+Once the shader context is prepared, a LUSL source shows which way each
+parameter's data flows, even when the signature is out of view. Input, output and
+inout parameters have their own colors at the declaration and at every use. Show
+Hover names the direction, so you do not have to rely on the color. A local
+variable or field with the same name keeps its ordinary color.
+
+To pass a variable that has the parameter's name:
+
+1. Start an argument with the first letters of the name, for example `quer` in
+   `RejectKnifeSample(quer, reason = 1)`, and press Ctrl+Space.
+2. Choose the first suggestion, `queries <=> queries`. It replaces the letters you
+   typed, and one Undo brings them back. Escape changes nothing.
+
+The operator is the parameter's direction: `=` passes a value in, `=>` receives an
+output and `<=>` updates a variable. If the binding is missing from the list, the
+variable is out of scope, has another type, is not initialized or cannot be
+written, or several overloads still fit. Signature help shows what the call needs.
+
+To rewrite existing calls such as `Load(inout queries, 1)`:
+
+1. Put the caret in the call and press Ctrl+.
+2. Choose **Write this call's arguments with direction operators**, or **Write
+   every call in this file with direction operators** to see all changes first
+   and then apply or cancel them. Either is one undo step.
+
+An action shown in gray names what prevents it in its tooltip, for example an
+argument that a macro writes. Change that text yourself, then ask again. To migrate
+a whole render graph, use
+[`ludus render-graph migrate-arguments`](render-graph-authoring.md#migrate-calls-to-direction-operators).
 
 ### Luau in Scripts
 
