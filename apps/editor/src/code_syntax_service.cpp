@@ -116,7 +116,7 @@ SyntaxQueryProfile GetQueryProfile(CodeLanguage language)
             return {QByteArray(LUSL_HIGHLIGHTS_QUERY) + LUSL_FOLDS_QUERY,
                     "function_declarator parameter_declaration field_expression initializer_pair enum_specifier "
                     "attribute_declaration extern_declaration compound_statement field_declaration_list parameter_list "
-                    "initializer_list enumerator_list argument_list"};
+                    "initializer_list enumerator_list argument_list argument"};
         case CodeLanguage::Luau:
             return {"(fn_stmt function_name: (name) @function) (local_fn_stmt function_name: (name) @function) "
                     "(param parameter_name: (name) @parameter)",
