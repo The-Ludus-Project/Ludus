@@ -185,12 +185,29 @@ def describe_awaited_run(run_id: int) -> str:
     return f"Batch run {run_id} lost jobs for lack of a runner"
 
 
-def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False,
+def stale_capture(client: GitHub, base: str, candidate: str, *, retry: bool, is_scheduled: bool) -> dict:
+    """Return the capture decision for a run whose workflow revision main has moved past.
+
+    A run waiting for the promotion slot keeps the revision it was created from, so
+    a promotion leaves it with outdated workflow definitions. A scheduled run that
+    still has something to validate asks for one replacement from current main. A
+    dispatched run, which every replacement is, never asks for another.
+    """
+    stale = "main advanced before this scheduler started"
+    if candidate == base or (candidate == client.head(ATTEMPT_BRANCH) and not retry):
+        return {"should_run": "false", "reason": f"{stale}; develop has nothing new to validate."}
+    if not is_scheduled:
+        return {"should_run": "false", "reason": f"{stale}; dispatch the batch again."}
+    return {"should_run": "false", "should_replace": "true",
+            "reason": f"{stale}; a new run from current main replaces this one."}
+
+
+def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
              awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
     base = client.head("main")
     candidate = client.head("develop")
     if base != validate_sha(expected_main):
-        return {"should_run": "false", "reason": "main advanced before this scheduler started; next tick will retry."}
+        return stale_capture(client, base, candidate, retry=retry, is_scheduled=is_scheduled)
     if base == candidate:
         return {"should_run": "false", "reason": "develop has no unpromoted changes."}
     if not client.is_ancestor(base, candidate):
@@ -814,6 +831,7 @@ def main() -> int:
         client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
         if arguments.command == "snapshot":
             outputs = snapshot(client, Path.cwd(), os.environ["GITHUB_SHA"], retry=arguments.retry,
+                               is_scheduled=os.environ.get("GITHUB_EVENT_NAME") == "schedule",
                                awaited_retry=scheduled_retry_check)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                 for name, value in outputs.items():

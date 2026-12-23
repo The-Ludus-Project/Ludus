@@ -104,7 +104,8 @@ Do not bypass full qualification to clear a backlog.
 `.github/workflows/batch-ci.yml` wakes at minutes 13 and 43 of each hour. Merging
 into `develop` does not start a batch; the next tick picks up every change merged
 since the last one. A tick that held back for a [runner retry](#retry-jobs-that-found-no-runner)
-is replaced by one dispatched batch when the retry ends. When `BATCH_CI_ENABLED` is `true`, it captures the current
+is replaced by one dispatched batch when the retry ends, and so is one that waited while
+`main` advanced. When `BATCH_CI_ENABLED` is `true`, it captures the current
 `main` and `develop` commit SHAs.
 If they differ and `develop` descends from `main`, it records the candidate in
 `ci/last-batch-attempt` and invokes the existing validation workflows with that
@@ -239,9 +240,14 @@ Batches use this job only after the workflow change reaches `main`. Until then
 both dispatches. Dispatch the one that runs the step that failed.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
-Concurrent scheduler ticks coalesce into at most one pending run. A tick captured
-before `main` advanced records no attempt and skips, letting the next tick use the
-new stable revision.
+Concurrent scheduler ticks coalesce into at most one pending run. A tick that waited
+while `main` advanced still has the earlier workflow definitions, so it records no
+attempt and skips. If `develop` has changes that no batch attempted, its **Mark run as
+not validated** job dispatches one replacement, which uses the new stable revision.
+Scheduled run 51217724962 waited almost two hours for a promotion and captured nothing,
+and GitHub started the next tick more than six hours after it. Only a scheduled run is
+replaced, so a replacement never starts another; a manual dispatch that waited out a
+promotion says to dispatch again. If the replacement cannot be requested, the run fails.
 Native, SDK, Linux wiki, both macOS documentation checks, browser, both
 threading checks and Windows workflows must all succeed. Filesystem block-prefix
 recovery additionally runs when its workflow, persistence implementation, recovery
@@ -279,9 +285,9 @@ that job's failure. The stop log records when GitHub CLI confirmed that it
 submitted the cancellation request. The report reconstructs results and running
 jobs at that point from job timestamps, and labels queue state from the last
 watcher poll. Artifacts are linked at run scope. Missing timestamps and expired
-logs can leave individual fields unknown. Historical bot dispatches used the
-same actor for the protected-develop wake and stale-request handoff, so the
-actor alone cannot distinguish those triggers.
+logs can leave individual fields unknown. The [runner retry](#retry-jobs-that-found-no-runner)
+and the replacement of a stale tick dispatch as the same bot actor, as did the
+develop wake retired on 2026-11-13, so the actor alone cannot distinguish them.
 
 Replay the three historical runs and the rerun fixtures with
 `PYTHONPATH=scripts/python python3 -m unittest test_batch_outcome`. After the
@@ -1014,7 +1020,9 @@ coordinator once, only when a tick's notice names the batch it retried and no ne
 batch has started. The dispatched batch captures `develop` as a tick would and
 captures nothing if `develop` has not changed since the last attempt. If the retry
 cannot start it, **Retry jobs that found no runner** fails and says so; dispatch the
-coordinator by hand. No other workflow dispatches the coordinator.
+coordinator by hand. The only other automatic dispatch replaces a tick that waited
+while `main` advanced, described under
+[Integrate changes and promote a validated batch](#integrate-changes-and-promote-a-validated-batch).
 
 The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is

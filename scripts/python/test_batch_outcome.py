@@ -6,7 +6,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import batch_ci
 import batch_outcome
@@ -55,11 +55,34 @@ class ReplayClient:
             return batch_outcome.collect_report(self, self.run_id, attempt)
 
 
+class CaptureReasonTests(unittest.TestCase):
+    def test_every_skip_reason_the_coordinator_writes_is_recognized(self):
+        main, develop, stale = "a" * 40, "b" * 40, "c" * 40
+        heads = {"main": main, "develop": develop, batch_ci.ATTEMPT_BRANCH: None}
+        client = Mock(repository="example/engine", token="test-token", head=lambda branch: heads[branch])
+        client.is_ancestor.return_value = True
+
+        def capture(expected_main=main, **options):
+            return batch_ci.snapshot(client, Path.cwd(), expected_main, **options)
+
+        outcomes = [capture(stale), capture(stale, is_scheduled=True), capture(awaited_retry=lambda: 42)]
+        heads[batch_ci.ATTEMPT_BRANCH] = develop
+        outcomes += [capture(stale), capture()]
+        heads["develop"] = main
+        outcomes.append(capture())
+        self.assertEqual(len({outcome["reason"] for outcome in outcomes}), 6)
+        for outcome in outcomes:
+            with self.subTest(reason=outcome["reason"]):
+                notice, _ = batch_ci.describe_snapshot(outcome)
+                log = f"2026-12-23T03:10:50.0000000Z ##[notice]{notice.split('::', 2)[2]}"
+                self.assertEqual(batch_outcome.capture_evidence(log), (None, None, outcome["reason"]))
+
+
 class HistoricalReplayTests(unittest.TestCase):
     def test_stale_request_did_no_validation(self):
         report = ReplayClient(load_fixture(STALE)).report()
         self.assertIn("**Stale no-op**. main advanced", report)
-        self.assertIn("protected-develop wake or stale-request handoff unknown", report)
+        self.assertIn("runner retry or stale-tick replacement", report)
         self.assertIn("Candidate: none captured", report)
         self.assertIn("| Capture to first required failure | unknown |", report)
         self.assertIn("| Capture to promotion | unknown |", report)

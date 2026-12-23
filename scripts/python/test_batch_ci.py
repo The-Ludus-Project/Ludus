@@ -58,10 +58,32 @@ class CaptureTests(unittest.TestCase):
                 self.heads.update(main=main, develop=develop)
                 result = self.capture()
                 self.assertEqual(result["should_run"], "false")
-                # A stale tick waits for the next scheduled tick; it never dispatches another run.
-                self.assertNotIn("should_redispatch", result)
+                self.assertNotIn("should_replace", result)
                 self.client.request.assert_not_called()
                 self.git.assert_not_called()
+
+    def test_only_a_stale_scheduled_run_with_new_changes_is_replaced(self):
+        # Scheduled run 51217724962 waited out a promotion, then captured nothing.
+        self.heads["main"] = LATER
+        result = self.capture(is_scheduled=True)
+        self.assertEqual((result["should_run"], result["should_replace"]), ("false", "true"))
+        # A replacement is a dispatched run, so it cannot ask for another.
+        dispatched = self.capture()
+        self.assertNotIn("should_replace", dispatched)
+        self.assertIn("dispatch the batch again", dispatched["reason"])
+        for develop, attempted in ((LATER, None), (CANDIDATE, CANDIDATE)):
+            with self.subTest(develop=develop, attempted=attempted):
+                self.heads.update({"develop": develop, batch_ci.ATTEMPT_BRANCH: attempted})
+                result = self.capture(is_scheduled=True)
+                self.assertNotIn("should_replace", result)
+                self.assertIn("nothing new to validate", result["reason"])
+        # An explicit retry of the attempted candidate still needs a person's dispatch.
+        self.assertIn("dispatch the batch again", self.capture(retry=True)["reason"])
+        # A current tick is never replaced, and a stale one leaves the marker alone.
+        self.heads.update({"main": BASE, "develop": CANDIDATE, batch_ci.ATTEMPT_BRANCH: CANDIDATE})
+        self.assertNotIn("should_replace", self.capture(is_scheduled=True))
+        self.client.request.assert_not_called()
+        self.git.assert_not_called()
 
     def test_same_failed_or_cancelled_candidate_waits_for_fix_or_explicit_retry(self):
         self.heads[batch_ci.ATTEMPT_BRANCH] = CANDIDATE
@@ -120,10 +142,18 @@ class SnapshotReportTests(unittest.TestCase):
                            "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
             with mock.patch.dict("os.environ", environment), \
                     mock.patch("sys.argv", ["batch_ci.py", "snapshot"]), \
-                    mock.patch("batch_ci.snapshot", return_value=outputs), \
+                    mock.patch("batch_ci.snapshot", return_value=outputs) as self.captured, \
                     mock.patch("builtins.print") as printed:
                 self.assertEqual(batch_ci.main(), 0)
             return output.read_text(), summary.read_text(), printed.call_args.args[0]
+
+    def test_only_a_scheduled_event_captures_as_scheduled(self):
+        for event, expected in (("schedule", True), ("workflow_dispatch", False)):
+            with self.subTest(event=event), mock.patch.dict("os.environ", {"GITHUB_EVENT_NAME": event}):
+                result = {"should_run": "false", "should_replace": "true", "reason": "main advanced"}
+                output, _, _ = self.run_snapshot(result)
+                self.assertEqual(output, "should_run=false\nshould_replace=true\n")
+                self.assertIs(self.captured.call_args.kwargs["is_scheduled"], expected)
 
     def test_skipped_capture_annotates_run_and_summary_with_reason(self):
         reason = f"develop {CANDIDATE} was already attempted; fix develop or dispatch with retry."
@@ -763,14 +793,25 @@ class WorkflowContractTests(unittest.TestCase):
         promote = workflow.split("\n  promote:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn("unvalidated", promote)
 
-    def test_no_workflow_dispatches_the_batch_coordinator(self):
-        # The schedule starts batches, and the runner retry replaces a tick that held
-        # back for it (HeldBatchTests). A dispatch per develop merge or per stale tick
-        # floods the run list with replaced and cancelled requests.
+    def test_only_a_stale_scheduled_run_dispatches_the_batch_coordinator(self):
+        # The schedule starts batches. The runner retry replaces a tick that held back
+        # for it (HeldBatchTests), and a tick that waited out a promotion replaces
+        # itself once. A dispatch per develop merge, or one that a dispatched run can
+        # repeat, floods the run list with replaced and cancelled requests.
+        dispatch = r"gh workflow run [\"']?batch-ci\.yml"
         for path in (self.ROOT / ".github/workflows").glob("*.yml"):
             with self.subTest(workflow=path.name):
-                self.assertNotRegex(path.read_text(), r"gh workflow run [\"']?batch-ci\.yml")
-                self.assertNotIn("should_redispatch", path.read_text())
+                expected = 1 if path.name == "batch-ci.yml" else 0
+                self.assertEqual(len(re.findall(dispatch, path.read_text())), expected)
+        workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
+        self.assertIn("      should_replace: ${{ steps.capture.outputs.should_replace }}\n",
+                      split_jobs(workflow)["snapshot"])
+        replace, cancel = split_jobs(workflow)["unvalidated"].split("      - name: Cancel this run", 1)
+        self.assertRegex(replace, dispatch + r' --repo "\$GITHUB_REPOSITORY" --ref main\n')
+        self.assertIn("        if: github.event_name == 'schedule' && "
+                      "needs.snapshot.outputs.should_replace == 'true'\n", replace)
+        # The request precedes the cancellation that ends this run.
+        self.assertIn("gh run cancel", cancel)
 
     def test_failed_batch_is_stopped_by_trusted_code_outside_promotion(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
