@@ -119,6 +119,8 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "syntax-depth-limit";
         case DiagnosticCode::PositionalInitializer:
             return "positional-initializer";
+        case DiagnosticCode::IncompleteArgumentBinding:
+            return "incomplete-argument-binding";
         case DiagnosticCode::FormattedSourceLimit:
             return "formatted-source-limit";
         case DiagnosticCode::UnknownName:
@@ -233,6 +235,10 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "invalid-barrier";
         case DiagnosticCode::SurfaceVisibilityOrigin:
             return "surface-visibility-origin";
+        case DiagnosticCode::UnnamedArgument:
+            return "unnamed-argument";
+        case DiagnosticCode::LegacyArgumentMark:
+            return "legacy-argument-mark";
         case DiagnosticCode::NamingStyle:
             return "naming-style";
         case DiagnosticCode::BareBoolOperand:

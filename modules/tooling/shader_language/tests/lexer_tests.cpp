@@ -73,6 +73,19 @@ TEST_CASE("LUSL lexer takes the longest punctuator", "[shader-language][lexer]")
     CHECK(lexed.Tokens[16].Kind == TokenKind::Identifier);
 }
 
+TEST_CASE("LUSL lexer keeps argument operators apart from comparisons", "[shader-language][lexer]")
+{
+    const Lexed lexed("a=>b<=>c<=d>=e==f=g");
+    REQUIRE(lexed.Outcome == LexOutcome::Complete);
+    REQUIRE(lexed.Tokens.GetSize() == 13);
+    CHECK(lexed.Tokens[1].Symbol == Punctuator::EqualGreater);
+    CHECK(lexed.Tokens[3].Symbol == Punctuator::LessEqualGreater);
+    CHECK(lexed.Tokens[5].Symbol == Punctuator::LessEqual);
+    CHECK(lexed.Tokens[7].Symbol == Punctuator::GreaterEqual);
+    CHECK(lexed.Tokens[9].Symbol == Punctuator::EqualEqual);
+    CHECK(lexed.Tokens[11].Symbol == Punctuator::Equal);
+}
+
 TEST_CASE("LUSL lexer reads preprocessing numbers and strings", "[shader-language][lexer]")
 {
     const Lexed lexed("1.5e+3 0x1F .5 2.0h \"a\\\"b\\\\c\\n\" \"\xc3\xa9\"");

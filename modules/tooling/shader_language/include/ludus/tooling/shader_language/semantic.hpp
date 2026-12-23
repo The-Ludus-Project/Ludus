@@ -305,8 +305,8 @@ enum class CallKind : foundation::uint8
     /// method of that name, or for `GetDimensions()` to a generated helper that returns the size.
     ResourceMethod,
     /// An `Interlocked` operation, such as `InterlockedAdd(counters[i], 1, out original)`;
-    /// SemanticModel::NodeSymbols names the intrinsic. The first argument is the destination and an
-    /// `out` last argument receives the original value.
+    /// SemanticModel::NodeSymbols names the intrinsic and SemanticModel::NodeParameters gives each
+    /// argument's position: the destination is at zero and an `out` last one receives the original value.
     Atomic,
 };
 
@@ -342,7 +342,8 @@ struct SemanticModel final
     /// Symbol a Name, MemberExpression, ScopeExpression or CallExpression refers to, the symbol a
     /// declaration declares, or the field a FieldInitializer sets; NO_SYMBOL elsewhere.
     foundation::Array<foundation::uint32> NodeSymbols;
-    /// Parameter position each Argument binds to; NO_SYMBOL for other nodes.
+    /// Parameter position each Argument binds to, including the arguments of an `Interlocked` call in
+    /// GetBuiltInParameter order (parameter_bindings.hpp); NO_SYMBOL for other nodes.
     foundation::Array<foundation::uint32> NodeParameters;
     /// How each CallExpression is lowered; CallKind::None for other nodes.
     foundation::Array<CallKind> NodeCallKinds;
@@ -392,11 +393,29 @@ enum class StyleSetting : foundation::uint8
     Off,
 };
 
+/// @brief How calls with `out` or `inout` parameters bind their arguments
+/// (docs/architecture/shading-language.md#directional-argument-bindings).
+///
+/// `name = input`, `name => output` and `name <=> state` are accepted under both rules.
+enum class ArgumentRule : foundation::uint8
+{
+    /// Also accept positional and marked arguments, `Trace(ray, out radiance)` and
+    /// `Trace(ray = ray, outRadiance = out radiance)`, and require the `out`/`inout` prefixes of
+    /// parameter names. The default until shipped sources migrate.
+    Compatible,
+    /// When the selected function has an `out` or `inout` parameter, every argument the call supplies
+    /// is named and its operator states the direction. Parameter names carry no direction prefix.
+    /// Calls with inputs only stay positional or named. An error at every style setting.
+    Directional,
+};
+
 /// Options of Check.
 struct CheckOptions final
 {
     /// How style rules report; language rules are errors regardless.
     StyleSetting Style = StyleSetting::Strict;
+    /// How calls with writable parameters bind their arguments.
+    ArgumentRule Arguments = ArgumentRule::Compatible;
     /// Most template specializations the translation unit may create. Values above
     /// MAX_SPECIALIZATIONS mean MAX_SPECIALIZATIONS. A call that needs one more is a
     /// `specialization-budget` error, so a package keeps its compile cost within what it declared.
@@ -409,9 +428,10 @@ struct CheckOptions final
 /// expression a type, and binds calls to overloads, intrinsics or conversions. Enforces the L1
 /// rules the design lists under conversions, literals, zero initialization, calls and arrays:
 /// no implicit conversions except untyped constants that fit their target, the literal `0`
-/// zero-filling any non-opaque type, matched `out`/`inout` marks, no aliasing between writable
+/// zero-filling any non-opaque type, matched argument directions, no aliasing between writable
 /// arguments, named arguments with defaults, designated initializers, named array sizes and
-/// `bool` conditions.
+/// `bool` conditions. `options.Arguments` selects how calls with writable parameters are written;
+/// a direction never decides between overloads.
 ///
 /// When those pass, flow and style rules run: definite assignment (`= void` opts out), `out`
 /// parameters written before every return, a return on every path, no recursion, `groupshared`
@@ -426,7 +446,7 @@ struct CheckOptions final
 /// @param request The request given to Preprocess; its file texts must still be alive.
 /// @param preprocessed The Ready Preprocess result the tree was parsed from.
 /// @param tree A Ready result of Parse for `preprocessed`.
-/// @param options Style setting.
+/// @param options Style setting, argument rule and specialization budget.
 /// @param outModel Receives the model; any previous contents are replaced.
 /// @return The same value as `outModel.Outcome`; InvalidRequest when `preprocessed` or `tree` is not
 /// Ready. Style warnings alone leave the outcome Ready.

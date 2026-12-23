@@ -139,6 +139,9 @@ enum class DiagnosticCode : foundation::uint16
     /// An initializer list with a positional element, such as `{ a, b }`. Structs name each field
     /// (`{ .A = a }`); arrays are declared `= 0` and assigned element by element.
     PositionalInitializer = 312,
+    /// A named argument without its parameter name or without the caller's value, such as
+    /// `Trace(ray =>)` or `Trace(=> ray)`. Both sides are written, even when they are the same name.
+    IncompleteArgumentBinding = 313,
 
     /// The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES`.
     FormattedSourceLimit = 401,
@@ -269,9 +272,16 @@ enum class DiagnosticCode : foundation::uint16
     /// triangle. Passing the hit as `receiver` offsets the origin by the hit's error bound. Reported
     /// only when the declarations come from a recognized SDK header (SdkHeader::SceneShader).
     SurfaceVisibilityOrigin = 561,
+    /// A positional argument in a call whose function has an `out` or `inout` parameter, under
+    /// ArgumentRule::Directional.
+    UnnamedArgument = 562,
+    /// A named argument that repeats its direction as an `out` or `inout` mark, `name = out value`
+    /// instead of `name => value`, under ArgumentRule::Directional.
+    LegacyArgumentMark = 563,
 
     /// A name breaks the naming rules: PascalCase types, functions and fields, lowerCamelCase
-    /// parameters and locals, `out`/`inout` prefixes, UPPER_CASE constants, question-like booleans.
+    /// parameters and locals, `out`/`inout` prefixes (not under ArgumentRule::Directional),
+    /// UPPER_CASE constants, question-like booleans.
     NamingStyle = 601,
     /// A `bool` value used directly as a condition or `&&`/`||` operand; compare with `== true`.
     BareBoolOperand = 602,

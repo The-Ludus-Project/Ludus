@@ -78,6 +78,8 @@ enum class Punctuator : foundation::uint8
     Arrow,               ///< `->`
     Hash,                ///< `#`
     HashHash,            ///< `##`
+    EqualGreater,        ///< `=>`, which binds a named `out` argument and nothing else
+    LessEqualGreater,    ///< `<=>`, which binds a named `inout` argument and nothing else
 };
 
 /// Token::ExpansionIndex of a token that does not come from a macro expansion.

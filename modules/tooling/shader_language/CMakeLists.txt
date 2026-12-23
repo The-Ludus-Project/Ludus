@@ -3,7 +3,7 @@
 add_library(ludus_shader_language STATIC
     src/access_path.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
     src/hide_set.cpp src/include_path.cpp src/intrinsics.cpp src/lexer.cpp
-    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
+    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parameter_bindings.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
     src/type_table.cpp src/visibility_origin.cpp)
 add_library(Ludus::ShaderLanguage ALIAS ludus_shader_language)
 set_target_properties(ludus_shader_language PROPERTIES EXPORT_NAME ShaderLanguage)
@@ -13,6 +13,7 @@ target_sources(ludus_shader_language PUBLIC FILE_SET public_headers TYPE HEADERS
     include/ludus/tooling/shader_language/emitter.hpp
     include/ludus/tooling/shader_language/formatter.hpp
     include/ludus/tooling/shader_language/limits.hpp
+    include/ludus/tooling/shader_language/parameter_bindings.hpp
     include/ludus/tooling/shader_language/pipeline.hpp
     include/ludus/tooling/shader_language/preprocessor.hpp
     include/ludus/tooling/shader_language/semantic.hpp
@@ -42,7 +43,7 @@ install(TARGETS ludus_shader_language EXPORT LudusTargets ARCHIVE DESTINATION "$
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_shader_language_tests
-        tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
+        tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/directional_argument_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/parameter_binding_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
         tests/preprocessor_randomized_tests.cpp tests/shared_memory_tests.cpp tests/space_tests.cpp tests/uniformity_tests.cpp
         tests/visibility_origin_tests.cpp)
     # Lexer tests reach the internal lexer directly.

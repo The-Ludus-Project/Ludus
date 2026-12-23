@@ -16,6 +16,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/tooling/shader_language/formatter.hpp>
+#include <ludus/tooling/shader_language/parameter_bindings.hpp>
 #include <ludus/tooling/shader_language/preprocessor.hpp>
 #include <ludus/tooling/shader_language/semantic.hpp>
 #include <ludus/tooling/shader_language/syntax.hpp>
@@ -861,6 +862,7 @@ private:
         }
         language::CheckOptions options;
         options.Style = mOptions.Style;
+        options.Arguments = mOptions.Arguments;
         (void)language::Check(analysis.Request, analysis.Preprocessed, analysis.Tree, options, analysis.Model);
         analysis.HasModel = analysis.Model.Symbols.IsEmpty() == false;
         return true;
@@ -1062,15 +1064,60 @@ private:
                    : std::string_view{};
     }
 
+    /// @brief The symbol `node` refers to, or NO_SYMBOL.
+    ///
+    /// An argument label refers to the parameter of the resolved call, not to a caller's variable of
+    /// the same name. A name inside a specialized template refers to the template's parameter.
+    /// `outArgument` receives the resolved argument of a label; its Argument is NO_NODE otherwise.
+    [[nodiscard]] uint32 resolveSymbol(uint32 node, language::ResolvedArgument& outArgument) const noexcept
+    {
+        outArgument = language::ResolvedArgument{};
+        if (hasSymbol(node) == true)
+        {
+            return mAnalysis.Model.NodeSymbols[node];
+        }
+        language::ParameterBindings bindings;
+        if (node == language::NO_NODE || mAnalysis.HasModel == false ||
+            language::CollectParameterBindings(
+                mAnalysis.Request, mAnalysis.Preprocessed, mAnalysis.Tree, mAnalysis.Model, bindings) !=
+                language::Status::Ready)
+        {
+            return language::NO_SYMBOL;
+        }
+        for (const language::ResolvedArgument& argument : bindings.Arguments)
+        {
+            if (argument.Argument == node && argument.Binding != language::ArgumentBinding::Positional)
+            {
+                outArgument = argument;
+                return argument.Parameter;
+            }
+        }
+        for (const language::ParameterOccurrence& occurrence : bindings.Occurrences)
+        {
+            if (occurrence.Node == node)
+            {
+                return occurrence.Parameter;
+            }
+        }
+        return language::NO_SYMBOL;
+    }
+
+    /// The qualifier hover shows for a parameter that writes its argument.
+    [[nodiscard]] static std::string_view getDirectionQualifier(language::ParameterDirection direction) noexcept
+    {
+        return direction == language::ParameterDirection::Out     ? "out "
+               : direction == language::ParameterDirection::Inout ? "inout "
+                                                                  : std::string_view{};
+    }
+
     void respondDefinition(const Message& message) noexcept
     {
         const parsing::JsonValue id = message.Id;
         const parsing::JsonValue parameters = message.Parameters;
         usize document = MAX_DOCUMENTS;
         const uint32 node = locate(parameters, document);
-        const uint32 symbol = node != language::NO_NODE && mAnalysis.HasModel == true
-                                  ? mAnalysis.Model.NodeSymbols[node]
-                                  : language::NO_SYMBOL;
+        language::ResolvedArgument argument;
+        const uint32 symbol = resolveSymbol(node, argument);
         const uint32 name =
             symbol != language::NO_SYMBOL ? mAnalysis.Model.Symbols[symbol].NameToken : language::NO_TOKEN;
         if (name == language::NO_TOKEN || name >= mAnalysis.Preprocessed.Tokens.GetSize())
@@ -1165,6 +1212,7 @@ private:
             default: {
                 const language::TypeNameText type = typeName(declared.Type);
                 inoutLine.Append(getConstantQualifier(declared));
+                inoutLine.Append(getDirectionQualifier(declared.Direction));
                 inoutLine.Append(type.GetView());
                 inoutLine.Append(" ");
                 inoutLine.Append(name);
@@ -1207,7 +1255,8 @@ private:
             return;
         }
         Line text;
-        const uint32 symbol = mAnalysis.Model.NodeSymbols[node];
+        language::ResolvedArgument argument;
+        const uint32 symbol = resolveSymbol(node, argument);
         const uint32 type = mAnalysis.Model.NodeTypes[node];
         if (symbol != language::NO_SYMBOL)
         {
@@ -1217,7 +1266,14 @@ private:
         {
             const language::TypeNameText name =
                 language::FormatTypeName(mAnalysis.Model, type, mAnalysis.Request, mAnalysis.Preprocessed);
+            text.Append(getDirectionQualifier(argument.Direction));
             text.Append(name.GetView());
+            if (argument.Argument != language::NO_NODE)
+            {
+                // The label of a built-in function, whose parameters have no declaration.
+                text.Append(" ");
+                text.Append(argument.Name);
+            }
         }
         else
         {

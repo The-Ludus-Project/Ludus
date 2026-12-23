@@ -188,6 +188,40 @@ TEST_CASE("LUSL parser reads named arguments, call marks and initializers", "[sh
     CHECK(ParseBody("hit = {};") == "(block (assignment-statement = (name hit) (initializer-list {)))");
 }
 
+TEST_CASE("LUSL parser reads directional argument bindings", "[shader-language][parser]")
+{
+    CHECK(ParseBody("Trace(ray = ray, radiance => radiance, seed <=> seeds[i]);") ==
+          "(block (expression-statement (call-expression (name Trace) (argument ray (name ray)) (argument out radiance "
+          "(name radiance)) (argument inout seed (index-expression (name seeds) (name i))))))");
+    // The value is a whole expression: comparisons and nested calls stay inside it.
+    CHECK(ParseBody("Take(isLess = a <= b, isMore = a >= Pick(value = c));") ==
+          "(block (expression-statement (call-expression (name Take) (argument isLess (binary-expression <= (name a) "
+          "(name b))) (argument isMore (binary-expression >= (name a) (call-expression (name Pick) (argument value "
+          "(name c))))))))");
+}
+
+TEST_CASE("LUSL parser requires both sides of a named argument", "[shader-language][parser]")
+{
+    for (const std::string_view call : {"G(ray =);",
+                                        "G(ray =>);",
+                                        "G(queries <=>);",
+                                        "G(ray =>, seed = 1);",
+                                        "G(=> ray);",
+                                        "G(<=> queries);",
+                                        "G(= launch);"})
+    {
+        INFO(call);
+        RequireSyntaxError("void F() { " + std::string(call) + " }", DiagnosticCode::IncompleteArgumentBinding);
+    }
+    // Outside an argument the operators are not expressions, and a mark cannot repeat them.
+    RequireSyntaxError("void F() { bool isLess = a => b; }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { a <=> b; }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { G(a + b => c); }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { G(values[0] => c); }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { G(ray => out r); }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { G(ray => r, 2); }", DiagnosticCode::PositionalAfterNamed);
+}
+
 TEST_CASE("LUSL parser enforces LUSL syntax rules", "[shader-language][parser]")
 {
     RequireSyntaxError("float32 a, b;", DiagnosticCode::MultipleDeclarators);

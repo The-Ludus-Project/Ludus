@@ -42,15 +42,19 @@ constexpr usize MAX_DEFINES = language::MAX_CONFIGURATION_VALUES;
 
 const std::string_view USAGE =
     "usage: luslc check  [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
-    "                    [--define NAME=VALUE]... [--max-specializations N] SOURCE\n"
+    "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
+    "                    [--max-specializations N] SOURCE\n"
     "       luslc lower  [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
-    "                    [--define NAME=VALUE]... [--max-specializations N] [--bounds-checks]\n"
-    "                    [--byte-address-record STRUCT]... [--output FILE] [--report FILE] SOURCE\n"
+    "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
+    "                    [--max-specializations N] [--bounds-checks] [--byte-address-record STRUCT]...\n"
+    "                    [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write] FILE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
-    "                    [--define NAME=VALUE]...\n"
+    "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
-    "current directory). --max-specializations is the specialization budget, 1 to 256 (default 256).\n"
+    "current directory). --argument-bindings directional requires calls with an out or inout parameter to\n"
+    "name every argument: 'name = input', 'name => output', 'name <=> state'; compatible (default) also\n"
+    "accepts positional and marked arguments. --max-specializations is the specialization budget, 1 to 256 (default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
     "bounds-check sites. --byte-address-record names a struct whose StructuredBuffer and\n"
     "RWStructuredBuffer are lowered to byte-address storage, for records larger than Direct3D 12's\n"
@@ -110,6 +114,21 @@ struct Options final
     if (text == "off")
     {
         outStyle = language::StyleSetting::Off;
+        return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool ParseArgumentRule(std::string_view text, language::ArgumentRule& outRule) noexcept
+{
+    if (text == "compatible")
+    {
+        outRule = language::ArgumentRule::Compatible;
+        return true;
+    }
+    if (text == "directional")
+    {
+        outRule = language::ArgumentRule::Directional;
         return true;
     }
     return false;
@@ -184,6 +203,15 @@ struct Options final
             ++i;
             if (ParseStyle(arguments[i], outOptions.Lowering.Check.Style) == false)
             {
+                return false;
+            }
+        }
+        else if (argument == "--argument-bindings" && hasValue == true)
+        {
+            ++i;
+            if (ParseArgumentRule(arguments[i], outOptions.Lowering.Check.Arguments) == false)
+            {
+                WriteError("luslc: --argument-bindings takes compatible or directional\n");
                 return false;
             }
         }
@@ -594,6 +622,7 @@ int main(int argc, char** argv)
         server.Configuration =
             BorrowedView<const language::ConfigurationValue>(options.Defines.GetData(), options.DefineCount);
         server.Style = options.Lowering.Check.Style;
+        server.Arguments = options.Lowering.Check.Arguments;
         return RunLanguageServer(server);
     }
     filesystem::Directory root;

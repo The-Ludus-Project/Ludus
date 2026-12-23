@@ -21,6 +21,8 @@ struct LanguageServerOptions final
     BorrowedView<const language::ConfigurationValue> Configuration;
     /// Style setting of the diagnostics.
     language::StyleSetting Style = language::StyleSetting::Strict;
+    /// How calls with writable parameters bind their arguments.
+    language::ArgumentRule Arguments = language::ArgumentRule::Compatible;
 };
 
 /// Serve until `exit`. Returns 0 after `shutdown` then `exit`, 1 otherwise.

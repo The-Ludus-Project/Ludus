@@ -17,6 +17,7 @@
 // body, plus one scan of each loop or switch for the hits it writes.
 
 #include "internal/analysis.hpp"
+#include "internal/token_text.hpp"
 
 #include <ludus/foundation/base/core.h>
 
@@ -1022,25 +1023,6 @@ private:
 
     // ----- Diagnostics ---------------------------------------------------------------------------
 
-    /// Bytes from the first to the end of the last token of `node`, when both are spelled together in
-    /// one file; zero otherwise.
-    [[nodiscard]] uint32 getSpanBytes(uint32 node) const noexcept
-    {
-        const uint32 first = getNode(node).FirstToken;
-        const uint32 last = getNode(node).LastToken;
-        const Array<Token>& tokens = mInputs.Preprocessed.Tokens;
-        if (first >= tokens.GetSize() || last >= tokens.GetSize())
-        {
-            return 0;
-        }
-        const Token& start = tokens[first];
-        const Token& end = tokens[last];
-        const bool isContiguous =
-            start.IsSynthesized == false && end.IsSynthesized == false && start.ExpansionIndex == end.ExpansionIndex &&
-            start.Location.FileIndex == end.Location.FileIndex && end.Location.ByteOffset >= start.Location.ByteOffset;
-        return isContiguous == true ? end.Location.ByteOffset + end.SpellingSize - start.Location.ByteOffset : 0;
-    }
-
     void report(uint32 member, std::string_view hitName) noexcept
     {
         const uint32 token = getNode(member).FirstToken;
@@ -1082,7 +1064,7 @@ private:
                                     hitName,
                                     "' to offset the ray, or keep an explicit origin if intended"),
                      DiagnosticFix{},
-                     getSpanBytes(member));
+                     GetTokenRangeBytes(mInputs.Preprocessed, getNode(member).FirstToken, getNode(member).LastToken));
     }
 
     const AnalysisInputs& mInputs;

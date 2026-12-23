@@ -151,6 +151,34 @@ void ComputeMain()
         quiet = run("check", "style.lusl", "--style", "off", root=self.root)
         self.assertEqual((quiet.returncode, quiet.stderr), (0, ""))
 
+    def test_argument_bindings_select_the_call_rule(self):
+        source = ("void Split(in float32 value, out float32 low, inout float32 total)\n"
+                  "{\n    low = value * 0.5;\n    total = total + value;\n}\n"
+                  "void Caller(inout float32 sum)\n{\n    float32 half = 0;\n    %s\n}\n")
+        directional = ("--argument-bindings", "directional")
+        self.write("new.lusl", source % "Split(value = 2.0, low => half, total <=> sum);")
+        self.write("old.lusl", (source % "Split(2.0, out half, inout inoutSum);")
+                   .replace(" low", " outLow").replace("total", "inoutTotal").replace(" sum", " inoutSum"))
+        # The target rule takes the new call and unprefixed names; its prefix rule is off.
+        accepted = run("check", "new.lusl", *directional, root=self.root)
+        self.assertEqual((accepted.returncode, accepted.stderr), (0, ""))
+        rejected = run("check", "old.lusl", *directional, "--style", "off", root=self.root)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertEqual(rejected.stderr.count("error LUSL0562 unnamed-argument"), 3, rejected.stderr)
+        self.assertIn("write 'outLow => value'", rejected.stderr)
+        # The default keeps existing sources, and lowers the new call the same way.
+        for arguments in ((), ("--argument-bindings", "compatible")):
+            legacy = run("check", "old.lusl", *arguments, root=self.root)
+            self.assertEqual((legacy.returncode, legacy.stderr), (0, ""))
+        lowered = [run("lower", "new.lusl", "--style", "off", *arguments, root=self.root)
+                   for arguments in ((), directional)]
+        self.assertEqual([result.returncode for result in lowered], [0, 0], lowered[0].stderr)
+        self.assertEqual(lowered[0].stdout, lowered[1].stdout)
+        self.assertIn("Split(2.0f, half, sum);", lowered[0].stdout)
+        invalid = run("check", "new.lusl", "--argument-bindings", "strict", root=self.root)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("takes compatible or directional", invalid.stderr)
+
     def test_define_selects_configuration(self):
         self.write("mode.lusl", "#if MODE == 2\nstatic const uint32 SELECTED = 2;\n#endif\n")
         report = self.root / "report.txt"
@@ -527,6 +555,47 @@ class LanguageServerTests(unittest.TestCase):
         self.assertNotIn("const", writable["result"]["contents"]["value"])
         self.assertEqual(server.close(), 0)
 
+    def test_argument_labels_resolve_to_the_called_parameter(self):
+        server = LanguageServer(self.root, "--argument-bindings", "directional")
+        with server.process:
+            try:
+                server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+                server.notify("initialized", {})
+                uri = (self.root / "main.lusl").as_uri()
+                text = ("RWStructuredBuffer<uint32> counters;\n"
+                        "void Load(in float32 value, out float32 result)\n{\n    result = value;\n}\n"
+                        "void Caller(in float32 value, inout uint32 seed)\n{\n    float32 result = 0;\n"
+                        "    Load(value = value, result => result);\n"
+                        "    InterlockedAdd(destination = counters[0], value = 1, original => seed);\n"
+                        "    seed = seed + 1;\n}\n")
+                server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl",
+                                                                        "version": 1, "text": text}})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                call = text.split("\n")[8]
+
+                def ask(method, line, character):
+                    return server.request(f"textDocument/{method}", {
+                        "textDocument": {"uri": uri}, "position": {"line": line, "character": character}})["result"]
+
+                # The label is the callee's parameter; the value beside it is the caller's variable.
+                label = call.index("result")
+                value = call.rindex("result")
+                self.assertIn("out float32 result", ask("hover", 8, label)["contents"]["value"])
+                self.assertNotIn("out ", ask("hover", 8, value)["contents"]["value"])
+                self.assertEqual(ask("definition", 8, label)["range"]["start"], {"line": 1, "character": 40})
+                self.assertEqual(ask("definition", 8, value)["range"]["start"], {"line": 7, "character": 12})
+                # A read of an inout parameter shows its direction, like its declaration.
+                self.assertIn("inout uint32 seed", ask("hover", 10, 11)["contents"]["value"])
+                # Built-in labels have a direction and a type, but no declaration.
+                atomic = text.split("\n")[9]
+                self.assertIn("out uint32 original",
+                              ask("hover", 9, atomic.index("original"))["contents"]["value"])
+                self.assertIsNone(ask("definition", 9, atomic.index("original")))
+                self.assertEqual(server.close(), 0)
+            finally:
+                if server.process.poll() is None:
+                    server.process.kill()
+
     def test_offers_diagnostic_fixes_as_code_actions(self):
         server = self.server
         initialized = server.request("initialize", {
@@ -758,6 +827,11 @@ class SignatureHelpTests(unittest.TestCase):
         signature, parameter, _ = self.active(result)
         self.assertIn("in LightSample light", signature["label"])
         self.assertEqual(parameter, "in SurfaceHit receiver")
+
+        # Directional labels bind the same way while the value is still missing.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> "
+                          "inoutQueries, receiver = " + CARET)["result"]
+        self.assertEqual(self.active(result)[1], "in SurfaceHit receiver")
 
         # A deliberate point origin resolves the point overload, with the surface alternative beside it.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
