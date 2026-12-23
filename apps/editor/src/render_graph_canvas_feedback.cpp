@@ -1,11 +1,13 @@
 #include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_node_ports.h"
 #include "internal/render_graph_pipeline_node.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <QStringList>
 
 namespace ludus::editor
 {
@@ -47,8 +49,11 @@ public:
             return EffectState::Unknown;
         }
         const QString kind = node.value(QStringLiteral("kind")).toString();
-        if ((kind == QStringLiteral("Export") && IsRenderGraphNodeEnabled(node) == true) ||
-            kind == QStringLiteral("Present") ||
+        if (IsRenderGraphNodeEnabled(node) == false)
+        {
+            return EffectState::None;
+        }
+        if (kind == QStringLiteral("Export") || kind == QStringLiteral("Present") ||
             (kind == QStringLiteral("Camera") && node.value(QStringLiteral("active")).toBool() == true))
         {
             return EffectState::Present;
@@ -94,6 +99,36 @@ private:
     int32 mRemainingSteps = MAX_EFFECT_STEPS;
 };
 
+/// Mirror the compiler's declared pair selection for draft reachability only.
+/// Initialization and resource versions require a compiled instance.
+QString FindBypassInput(const QJsonObject& node, const RenderGraphNodePorts& ports, const RenderGraphPort& output)
+{
+    if (IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == true)
+    {
+        for (const QJsonValueConstRef value : node.value(QStringLiteral("outputs")).toArray())
+        {
+            if (value.toObject().value(QStringLiteral("id")).toString() == output.Id)
+            {
+                return value.toObject().value(QStringLiteral("target")).toString();
+            }
+        }
+        return {};
+    }
+    QStringList matches;
+    for (const RenderGraphPort& input : ports.Inputs)
+    {
+        if (input.Type == output.Type)
+        {
+            if (input.Id == output.Id)
+            {
+                return input.Id;
+            }
+            matches.append(input.Id);
+        }
+    }
+    return matches.size() == 1 ? matches.first() : QString{};
+}
+
 bool AreTypesCompatible(const QString& source, const QString& destination)
 {
     return source.isEmpty() == false && destination.isEmpty() == false &&
@@ -117,6 +152,10 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
     QHash<QString, QString> sources;
     QHash<QString, QString> destinations;
     QSet<QString> selected;
+    QHash<QString, QString> bypasses;
+    QHash<QString, QString> bypassProblems;
+    QSet<QString> emptyTargets;
+    QHash<QString, QStringList> incoming;
     bool hasUnknown = record.isEmpty() == true || nodes.size() > RenderGraphDocument::MAX_NODES ||
                       edges.size() > RenderGraphDocument::MAX_EDGES;
     for (const QJsonValueConstRef value : record.value(QStringLiteral("inputs")).toArray())
@@ -131,12 +170,13 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         const QJsonObject node = value.toObject();
         const QString identity = node.value(QStringLiteral("id")).toString();
         const QString kind = node.value(QStringLiteral("kind")).toString();
-        hasUnknown = hasUnknown == true || (GetRenderGraphDomain(kind) == RenderGraphDomain::Execution &&
-                                            kind != QStringLiteral("Raster") && kind != QStringLiteral("Present") &&
-                                            kind != QStringLiteral("Accumulate") && kind != QStringLiteral("ToneMap") &&
-                                            kind != QStringLiteral("Denoise") && IsPipelineNode(kind) == false);
+        hasUnknown = hasUnknown == true || CanDisableRenderGraphNode(kind) == false;
         hasUnknown = hasUnknown == true || identity.isEmpty() == true || dependencies.contains(identity) == true;
         dependencies.insert(identity, {});
+        if (kind == QStringLiteral("Target") && node.value(QStringLiteral("initialized")) == QJsonValue(false))
+        {
+            emptyTargets.insert(identity + QStringLiteral(".texture"));
+        }
         RenderGraphNodePorts ports;
         if (GetRenderGraphNodePorts(document, node, ports) == false)
         {
@@ -148,7 +188,13 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         }
         for (const RenderGraphPort& port : ports.Outputs)
         {
-            sources.insert(identity + QLatin1Char('.') + port.Id, port.Type);
+            const QString endpoint = identity + QLatin1Char('.') + port.Id;
+            sources.insert(endpoint, port.Type);
+            if (IsRenderGraphNodeEnabled(node) == false)
+            {
+                const QString input = FindBypassInput(node, ports, port);
+                bypasses.insert(endpoint, input.isEmpty() == true ? QString{} : identity + QLatin1Char('.') + input);
+            }
         }
         const EffectState effect = effects.Inspect(node);
         hasUnknown = hasUnknown == true || effect == EffectState::Unknown;
@@ -157,7 +203,8 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
             selected.insert(identity);
         }
     }
-    QSet<QString> writers;
+    QHash<QString, QString> writers;
+    QStringList pending;
     for (const QJsonValueConstRef value : edges)
     {
         const QJsonObject edge = value.toObject();
@@ -165,7 +212,8 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         const QString to = edge.value(QStringLiteral("to")).toString();
         hasUnknown = hasUnknown == true || writers.contains(to) == true ||
                      AreTypesCompatible(sources.value(from), destinations.value(to)) == false;
-        writers.insert(to);
+        writers.insert(to, from);
+        incoming[to.section(QLatin1Char('.'), 0, 0)].append(from);
         const QString producer = from.section(QLatin1Char('.'), 0, 0);
         if (producer != QStringLiteral("input"))
         {
@@ -178,7 +226,7 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         const QString source = output.value(QStringLiteral("source")).toString();
         hasUnknown = hasUnknown == true || sources.value(source).isEmpty() == true ||
                      sources.value(source) != output.value(QStringLiteral("type")).toString();
-        selected.insert(source.section(QLatin1Char('.'), 0, 0));
+        pending.append(source);
     }
     // Structural cycles anywhere remain validation errors, including unused branches.
     QSet<QString> ordered;
@@ -195,16 +243,52 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         }
     }
     hasUnknown = hasUnknown == true || ordered.size() != dependencies.size();
-    for (qsizetype pass = 0; pass < nodes.size(); ++pass)
+    // A disabled node needs only the paired inputs of its requested outputs.
+    for (const QString& identity : selected)
     {
-        const QSet<QString> previous = selected;
-        for (const QString& identity : previous)
+        pending.append(incoming.value(identity));
+    }
+    QSet<QString> visited;
+    while (pending.isEmpty() == false)
+    {
+        const QString endpoint = pending.takeLast();
+        if (visited.contains(endpoint) == true)
         {
-            selected.unite(dependencies.value(identity));
+            continue;
         }
-        if (previous == selected)
+        visited.insert(endpoint);
+        if (bypasses.contains(endpoint) == true)
         {
-            break;
+            const QString input = bypasses.value(endpoint);
+            const QString source = writers.value(input);
+            const QString node = endpoint.section(QLatin1Char('.'), 0, 0);
+            if (source.isEmpty() == true)
+            {
+                hasUnknown = true;
+                bypassProblems.insert(
+                    node,
+                    input.isEmpty() == true
+                        ? QStringLiteral("%1 has no unambiguous input. Re-enable %2 or reconnect its consumers.")
+                              .arg(endpoint, node)
+                        : QStringLiteral("Connect %1 to bypass %2, or re-enable %3.").arg(input, endpoint, node));
+                continue;
+            }
+            if (emptyTargets.contains(source) == true)
+            {
+                bypassProblems.insert(
+                    node,
+                    QStringLiteral("%1 cannot forward the uninitialized target %2. "
+                                   "Re-enable %3 or connect another producer's output to its consumers.")
+                        .arg(endpoint, source, node));
+            }
+            pending.append(source);
+            continue;
+        }
+        const QString identity = endpoint.section(QLatin1Char('.'), 0, 0);
+        if (selected.contains(identity) == false)
+        {
+            selected.insert(identity);
+            pending.append(incoming.value(identity));
         }
     }
     QHash<QString, RenderGraphActivityFeedback> feedback;
@@ -221,22 +305,25 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         {
             // An authored fact, so it holds even where dependency inspection is unknown.
             annotation.Activity = RenderGraphActivity::Disabled;
-            if (value.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("Export"))
+            const QString kind = value.toObject().value(QStringLiteral("kind")).toString();
+            annotation.Label = QStringLiteral("Disabled");
+            if (kind == QStringLiteral("Export"))
             {
                 annotation.Label = QStringLiteral("Disabled · not exported");
-                annotation.Explanation = QStringLiteral(
-                    "Disabled: the compiler builds no root for this Export, so its input may stay unconnected and "
-                    "nodes used only by it are skipped. Its wire is kept; enable it from the context menu or "
-                    "Properties.");
             }
-            else
+            else if (kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
+                     kind == QStringLiteral("ToneMap"))
             {
                 annotation.Label = QStringLiteral("Disabled · bypassed");
-                annotation.Explanation =
-                    QStringLiteral("Disabled: the compiler connects this node's color input directly to its "
-                                   "consumers and emits no operation for it. Its settings and wires are kept; enable "
-                                   "it from the context menu or Properties.");
             }
+            annotation.Explanation = DescribeDisabledNode(kind);
+            if (bypassProblems.contains(identity) == true)
+            {
+                annotation.Label = QStringLiteral("Disabled · needs source");
+                annotation.Explanation = bypassProblems.value(identity);
+            }
+            annotation.Explanation +=
+                QStringLiteral(" Settings and wires are kept. Re-enable from the context menu or Properties.");
         }
         else if (hasUnknown == true)
         {

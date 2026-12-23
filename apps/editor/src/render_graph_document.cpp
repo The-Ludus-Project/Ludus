@@ -1129,6 +1129,34 @@ RenderGraphDocumentStatus RenderGraphDocument::editConfiguration(const QString& 
     return commit(candidate, name, shouldMerge);
 }
 
+RenderGraphDocumentStatus
+RenderGraphDocument::ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node)
+{
+    // A flag edit must never prepare pipeline shaders or reconcile a changed Subgraph interface.
+    const auto toggle = [](QJsonObject& inoutConfiguration, const QStringList& arguments) {
+        QJsonArray nodes = inoutConfiguration.value(QStringLiteral("nodes")).toArray();
+        const qsizetype index = FindNode(nodes, arguments.at(0));
+        if (index < 0)
+        {
+            return false;
+        }
+        QJsonObject record = nodes.at(index).toObject();
+        if (record.value(QStringLiteral("enabled")) == QJsonValue(false))
+        {
+            record.remove(QStringLiteral("enabled"));
+        }
+        else
+        {
+            record.insert(QStringLiteral("enabled"), false);
+        }
+        nodes.replace(index, record);
+        inoutConfiguration.insert(QStringLiteral("nodes"), nodes);
+        return true;
+    };
+    mLastMove.clear();
+    return editConfiguration(file, configuration, {node}, toggle, false, "Toggle Node Enabled");
+}
+
 RenderGraphDocumentStatus RenderGraphDocument::ReplaceNode(const QString& file,
                                                            const QString& configuration,
                                                            const QJsonObject& node,

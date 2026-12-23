@@ -3411,6 +3411,97 @@ TEST_CASE("disabling a node keeps its settings and wires through canvas and Prop
     CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
 }
 
+TEST_CASE("Subgraph toggles preserve the whole instance and its wires on every editing surface",
+          "[editor][render-graph][disable-node]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    const QString identity = QStringLiteral("raster");
+    REQUIRE(workspace.SelectNode(GetRootGraph(), GetDefaultConfiguration(), identity) == true);
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    workspace.resize(1200, 800);
+    workspace.show();
+    propertiesOrNull->hide();
+    QCoreApplication::processEvents();
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    canvas.Rebuild();
+    const RenderGraphDocument& document = workspace.GetDocument();
+    const QJsonObject original = FindNode(document, identity);
+    REQUIRE(original.value(QStringLiteral("kind")) == QStringLiteral("Subgraph"));
+    const QJsonObject configuration = GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration());
+    const QByteArray library = document.GetDraft(GetLibrary());
+    const uint64 revision = document.GetRevision();
+    const auto openMenu = [&canvas, &identity]() {
+        const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(identity) + QPointF(20, 10));
+        QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &context);
+    };
+    QTimer::singleShot(0, &canvas, []() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* actionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphDisableNodeAction"));
+        REQUIRE(actionOrNull != nullptr);
+        CHECK(actionOrNull->isChecked() == false);
+        CHECK(actionOrNull->toolTip().contains(QStringLiteral("nested")) == true);
+        menuOrNull->close();
+        actionOrNull->trigger();
+    });
+    openMenu();
+    CHECK(document.GetRevision() == revision + 1);
+    QJsonObject disabled = original;
+    disabled.insert(QStringLiteral("enabled"), false);
+    CHECK(FindNode(document, identity) == disabled);
+    workspace.Undo();
+    CHECK(GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration()) == configuration);
+    workspace.Redo();
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    CHECK(FindNode(reopened, identity) == disabled);
+    CHECK(reopened.GetDraft(GetLibrary()) == library);
+    CHECK(GetConfiguration(reopened, GetRootGraph(), GetDefaultConfiguration()).value(QStringLiteral("edges")) ==
+          configuration.value(QStringLiteral("edges")));
+
+    QTimer::singleShot(0, &canvas, [&canvas, propertiesOrNull]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* editOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        REQUIRE(editOrNull != nullptr);
+        QTimer::singleShot(0, &canvas, [propertiesOrNull]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialogOrNull != nullptr);
+            CHECK(propertiesOrNull->isVisible() == false);
+            QCheckBox* enabledOrNull = dialogOrNull->findChild<QCheckBox*>(QStringLiteral("renderGraphField_enabled"));
+            REQUIRE(enabledOrNull != nullptr);
+            CHECK(enabledOrNull->isChecked() == false);
+            QLabel* explanationOrNull =
+                dialogOrNull->findChild<QLabel*>(QStringLiteral("renderGraphDisabledExplanation"));
+            REQUIRE(explanationOrNull != nullptr);
+            CHECK(explanationOrNull->text().contains(QStringLiteral("uninitialized target color.texture")) == true);
+            CHECK(explanationOrNull->text().contains(QStringLiteral("Re-enable raster")) == true);
+            enabledOrNull->click();
+            CHECK(dialogOrNull->findChild<QLabel*>(QStringLiteral("renderGraphDisabledExplanation")) == nullptr);
+            dialogOrNull->accept();
+        });
+        menuOrNull->close();
+        editOrNull->trigger();
+    });
+    openMenu();
+    CHECK(GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration()) == configuration);
+    propertiesOrNull->show();
+    QCheckBox* enabledOrNull = propertiesOrNull->findChild<QCheckBox*>(QStringLiteral("renderGraphField_enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    CHECK(enabledOrNull->isChecked() == true);
+    enabledOrNull->click();
+    CHECK(FindNode(document, identity) == disabled);
+    CHECK(document.GetDraft(GetRootGraph()) == reopened.GetDraft(GetRootGraph()));
+}
+
 TEST_CASE("disabling an Export node keeps its type and wire", "[editor][render-graph][disable-node]")
 {
     QTemporaryDir project;

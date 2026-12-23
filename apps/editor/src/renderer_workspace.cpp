@@ -21,6 +21,8 @@
 #include "internal/lusl_formatting.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
+#include "internal/render_graph_canvas.h"
+#include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_comments.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_execution_plan.h"
@@ -645,18 +647,6 @@ QString DescribeProblemCount(const RenderGraphJobResult& result)
 QString DescribePackageOutsideProject()
 {
     return QStringLiteral("The render graph's package lies outside the project folder, so it has no build tree there.");
-}
-
-/// What disabling a node of this kind does in the compiled graph; Export is a sink, the others pass through.
-QString DescribeDisabledNode(const QString& kind)
-{
-    if (kind == QStringLiteral("Export"))
-    {
-        return QStringLiteral("When disabled, the compiler builds no root for this Export: its input may stay "
-                              "unconnected and nodes used only by it are skipped. Its wire is kept for re-enabling.");
-    }
-    return QStringLiteral("When disabled, the compiler connects this node's color input directly to its consumers. "
-                          "Settings and wires are kept for re-enabling.");
 }
 
 QString DescribeSceneComputeConversion()
@@ -4226,6 +4216,24 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
     }
     populateNodeNameFields(outFields, inoutParent);
     outFields.addRow(QStringLiteral("Kind"), new QLabel(node.value(QStringLiteral("kind")).toString(), &inoutParent));
+    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
+    {
+        QCheckBox* enabled = new QCheckBox(&inoutParent);
+        enabled->setObjectName(QStringLiteral("renderGraphField_enabled"));
+        enabled->setChecked(IsRenderGraphNodeEnabled(node));
+        enabled->setToolTip(DescribeDisabledNode(node.value(QStringLiteral("kind")).toString()));
+        connect(enabled, &QCheckBox::toggled, this, &RendererWorkspace::setSelectedNodeEnabled);
+        outFields.addRow(QStringLiteral("Enabled"), enabled);
+        if (enabled->isChecked() == false)
+        {
+            const RenderGraphActivityFeedback feedback =
+                InspectRenderGraphActivity(mDocument, mSelectedFile, mSelectedConfiguration).value(mSelectedNode);
+            QLabel* explanation = new QLabel(feedback.Explanation, &inoutParent);
+            explanation->setObjectName(QStringLiteral("renderGraphDisabledExplanation"));
+            explanation->setWordWrap(true);
+            outFields.addRow(explanation);
+        }
+    }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Buffer") &&
         node.contains(QStringLiteral("bytes_per_pixel")) == false)
     {
@@ -4367,15 +4375,6 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                            "Original shaders keep their behavior through adapters. Save publishes the change."));
         connect(enable, &QPushButton::clicked, this, &RendererWorkspace::enableSceneMaterials);
         outFields.addRow(enable);
-    }
-    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
-    {
-        QCheckBox* enabled = new QCheckBox(&inoutParent);
-        enabled->setObjectName(QStringLiteral("renderGraphField_enabled"));
-        enabled->setChecked(IsRenderGraphNodeEnabled(node));
-        enabled->setToolTip(DescribeDisabledNode(node.value(QStringLiteral("kind")).toString()));
-        connect(enabled, &QCheckBox::toggled, this, &RendererWorkspace::setSelectedNodeEnabled);
-        outFields.addRow(QStringLiteral("Enabled"), enabled);
     }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Raster"))
     {
@@ -5366,22 +5365,21 @@ void RendererWorkspace::replaceSelectedField(const QString& field, const QJsonVa
 
 void RendererWorkspace::setSelectedNodeEnabled(bool isEnabled)
 {
-    QJsonObject node = selectedNode();
-    if (node.isEmpty() == true || CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == false ||
+    const QJsonObject node = selectedNode();
+    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == false ||
         IsRenderGraphNodeEnabled(node) == isEnabled)
     {
         return;
     }
-    // Enabled is the default, so the saved source records only a disabled node.
-    if (isEnabled == true)
+    const RenderGraphDocumentStatus status =
+        mDocument.ToggleNodeEnabled(mSelectedFile, mSelectedConfiguration, mSelectedNode);
+    documentEdited(status);
+    if (status != RenderGraphDocumentStatus::Ok)
     {
-        node.remove(QStringLiteral("enabled"));
+        renderInspector();
+        Q_EMIT NodeFieldsChanged(nullptr);
+        Q_EMIT NodeOperationFailed(mStatus->text());
     }
-    else
-    {
-        node.insert(QStringLiteral("enabled"), false);
-    }
-    replaceSelectedNode(node);
 }
 
 void RendererWorkspace::replaceSelectedNode(const QJsonObject& node)

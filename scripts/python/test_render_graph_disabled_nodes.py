@@ -1,4 +1,4 @@
-"""Exercise disabled Accumulate/ToneMap/Export nodes through production graph validation/lowering."""
+"""Exercise disabled nodes through production graph validation/lowering."""
 import json
 from pathlib import Path
 import tempfile
@@ -95,16 +95,199 @@ class DisabledNodeTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, 'integer must be'):
             self.compile()
 
-    def test_only_pass_through_and_export_kinds_accept_the_field(self):
-        baseline = list(self.configuration['nodes'])
-        for node, message in (({'id': 'average', 'kind': 'Accumulate', 'samples': 8, 'enabled': 0}, 'Boolean required'),
-                              ({'id': 'raw', 'kind': 'Export', 'type': 'ColorTexture', 'enabled': 1}, 'Boolean required'),
-                              ({'id': 'screen', 'kind': 'Present', 'enabled': False},
-                               'only Accumulate, Denoise, ToneMap, Export nodes can be disabled')):
-            with self.subTest(kind=node['kind']):
-                self.configuration['nodes'] = [*baseline, node]
-                with self.assertRaisesRegex(ToolingError, message):
-                    self.compile()
+    def test_switch_requires_a_boolean_even_on_specialized_node_schemas(self):
+        for node in [*self.configuration['nodes'], {'kind': 'RenderSize'}, {'kind': 'Upscale'},
+                     {'kind': 'StructuredBuffer'}, {'kind': 'Subgraph'}, {'kind': 'Present'}]:
+            with self.subTest(kind=node['kind']), self.assertRaisesRegex(ToolingError, 'Boolean required'):
+                graph._validate_node({**node, 'enabled': 0}, 'test')
+
+    def test_explicit_true_keeps_the_same_lowered_pipeline(self):
+        raw = self.compile()
+        for node in self.configuration['nodes']:
+            node['enabled'] = True
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+
+    def test_disabled_sinks_camera_and_unused_resources_have_no_obligations(self):
+        raw = self.compile()
+        self.configuration['nodes'] += [
+            {'id': 'screen', 'kind': 'Present', 'enabled': False},
+            {'id': 'other', 'kind': 'Camera', 'role': 'Presentation', 'target_type': 'ColorTexture',
+             'active': True, 'enabled': False},
+            {'id': 'scratch', 'kind': 'Buffer', 'bytes': 64, 'enabled': False},
+            {'id': 'size', 'kind': 'RenderSize', 'extent': 'Texture', 'enabled': False}]
+        plan = self.compile()
+        for key in ('passes', 'cameras', 'resources', 'activity'):
+            self.assertEqual(raw[key], plan[key])
+
+    def test_used_source_nodes_cannot_produce_a_value_while_disabled(self):
+        for identity in ('scene', 'camera', 'color'):
+            self.disable(identity)
+            with self.subTest(identity=identity), self.assertRaisesRegex(ToolingError, 'no matching input') as raised:
+                self.compile()
+            self.assertEqual('RenderGraphUnboundOutput', raised.exception.code)
+            self.assertIn('reconnect', raised.exception.diagnostics[0]['repair'])
+
+    def test_unused_branch_can_keep_a_disabled_source(self):
+        raw = self.compile()
+        self.configuration['nodes'] += [
+            {'id': 'scratch', 'kind': 'ToneMap', 'exposure': 1},
+            {'id': 'other', 'kind': 'Export', 'type': 'ColorTexture', 'enabled': False},
+            {'id': 'draft', 'kind': 'ToneMap', 'exposure': 1, 'enabled': False}]
+        self.configuration['edges'] += [{'from': 'draft.color', 'to': 'scratch.color'},
+                                        {'from': 'scratch.color', 'to': 'other.texture'}]
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+
+    def test_pipeline_uses_explicit_target_and_ignores_other_inputs(self):
+        raw = self.compile()
+        trace = next(node for node in self.configuration['nodes'] if node['id'] == 'trace')
+        update = {**trace, 'id': 'update', 'enabled': False,
+                  'inputs': [*trace['inputs'], {'id': 'image', 'type': 'ColorTexture', 'required': True}],
+                  'outputs': [{**trace['outputs'][0], 'target': 'image'}]}
+        self.configuration['nodes'].append(update)
+        edges = self.configuration['edges']
+        next(edge for edge in edges if edge['to'] == 'output.texture')['from'] = 'update.color'
+        self.configuration['edges'] += [{'from': 'trace.color', 'to': 'update.image'},
+                                        {'from': 'color.texture', 'to': 'update.color'}]
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+        next(edge for edge in edges if edge['to'] == 'update.image')['from'] = 'color.texture'
+        with self.assertRaisesRegex(ToolingError, 'uninitialized'):
+            self.compile()
+
+    def test_disabled_compute_pipeline_does_not_require_executable_stages(self):
+        raw = self.compile()
+        update = graph.pipeline.new_node('ComputePipeline', 'update')
+        update.update(enabled=False, inputs=[{'id': 'color', 'type': 'ColorTexture', 'required': True}],
+                      outputs=[{'id': 'color', 'type': 'ColorTexture', 'target': 'color',
+                                'format': 'RGBA8Unorm', 'load': 'Load', 'store': 'Store'}])
+        self.insert_before_output(update)
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+
+    def test_raster_bypass_preserves_versions_and_survives_pipeline_conversion(self):
+        raw = self.compile()
+        fixture = ROOT / 'tests/sdk_consumer/rg2/offscreen'
+        raster = json.loads((fixture / 'rasterize.lurender.json').read_text())
+        manifest = json.loads((fixture / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        draw = raster['configurations'][0]['nodes'][0]
+        draw['enabled'] = False
+        self.insert_before_output(draw)
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+        converted = graph.pipeline.migrate_document(raster, manifest)
+        self.configuration['nodes'][-1] = converted['configurations'][0]['nodes'][0]
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+
+    def test_disabled_size_scale_passes_the_output_extent(self):
+        self.configuration['nodes'] += [
+            {'id': 'outputSize', 'kind': 'OutputSize', 'extent': [96, 64]},
+            {'id': 'size', 'kind': 'RenderSize', 'extent': 'OutputSize', 'scale': [1, 2], 'enabled': False}]
+        self.configuration['edges'] += [{'from': 'outputSize.size', 'to': 'size.output'},
+                                        {'from': 'size.size', 'to': 'color.size'}]
+        next(node for node in self.configuration['nodes'] if node['id'] == 'color')['extent'] = 'RenderSize'
+        self.assertEqual([96, 64], self.compile()['resources']['Main/color']['extent'])
+        self.disable()
+        self.assertEqual([48, 32], self.compile()['resources']['Main/color']['extent'])
+
+    def test_duplicate_and_cyclic_wires_are_checked_before_bypass(self):
+        self.insert_before_output({'id': 'display', 'kind': 'ToneMap', 'exposure': 1, 'enabled': False})
+        edges = self.configuration['edges']
+        edges.append({'from': 'color.texture', 'to': 'display.color'})
+        with self.assertRaises(ToolingError) as raised:
+            self.compile()
+        self.assertEqual('RenderGraphMultipleWriters', raised.exception.code)
+        edges.pop()
+        edges[-1]['from'] = 'display.color'
+        with self.assertRaises(ToolingError) as raised:
+            self.compile()
+        self.assertEqual('RenderGraphCycle', raised.exception.code)
+
+    def test_disabled_upscale_skips_unsupported_backend_and_destination(self):
+        raw = self.compile()
+        self.insert_before_output({'id': 'scale', 'kind': 'Upscale', 'algorithm': 'dlss-sr', 'enabled': False})
+        self.configuration['edges'].append({'from': 'color.texture', 'to': 'scale.destination'})
+        self.assertEqual(raw['passes'], self.compile()['passes'])
+
+    def test_disabled_subgraph_skips_nested_passes_and_effects(self):
+        raw = self.compile()
+        library = self.path.parent / 'post.lurender.json'
+        library.write_bytes(graph.canonical_asset({
+            'version': 1, 'id': 'Post', 'default': 'Default', 'configurations': [{
+                'id': 'Default', 'inputs': [{'id': 'color', 'type': 'ColorTexture'}],
+                'outputs': [{'id': 'color', 'type': 'ColorTexture', 'required': True, 'source': 'display.color'}],
+                'nodes': [{'id': 'display', 'kind': 'ToneMap', 'exposure': 2},
+                          {'id': 'inspect', 'kind': 'Export', 'type': 'ColorTexture'}],
+                'edges': [{'from': 'input.color', 'to': 'display.color'},
+                          {'from': 'display.color', 'to': 'inspect.texture'}]}]}))
+        post = {'id': 'post', 'kind': 'Subgraph', 'asset': library.name, 'configuration': 'Default', 'overrides': {}}
+        self.insert_before_output(post)
+        enabled = self.compile()
+        self.assertIn('Main/post/inspect', [root['id'] for root in enabled['roots']])
+        post['enabled'] = False
+        plan = self.compile()
+        for key in ('passes', 'roots', 'resources', 'activity'):
+            self.assertEqual(raw[key], plan[key])
+        self.assertEqual(self.document, json.loads(self.path.read_text()))
+        del post['enabled']
+        self.assertEqual(enabled, self.compile())
+
+    def test_parallel_transports_require_explicit_switch_from_uninitialized_target(self):
+        trace = next(node for node in self.configuration['nodes'] if node['id'] == 'trace')
+        self.configuration['nodes'].remove(trace)
+        library = self.path.parent / 'transport.lurender.json'
+        inputs = [{key: port[key] for key in ('id', 'type')} for port in trace['inputs']]
+        library.write_bytes(graph.canonical_asset({
+            'version': 2, 'id': 'Transport', 'default': 'Main', 'configurations': [{
+                'id': 'Main', 'inputs': inputs,
+                'outputs': [{'id': 'color', 'type': 'ColorTexture', 'source': 'trace.color', 'required': True}],
+                'nodes': [trace], 'edges': [{'from': 'input.' + port['id'], 'to': 'trace.' + port['id']}
+                                            for port in inputs]}]}))
+        for name in ('first', 'second'):
+            self.configuration['nodes'].append({'id': name, 'kind': 'Subgraph', 'asset': library.name,
+                                                'configuration': 'Main'})
+        edges = self.configuration['edges']
+        for edge in list(edges):
+            if edge['to'].startswith('trace.'):
+                edge['to'] = edge['to'].replace('trace.', 'first.')
+                edges.append({**edge, 'to': edge['to'].replace('first.', 'second.')})
+            elif edge['to'] == 'output.texture':
+                edge['from'] = 'first.color'
+        self.insert_before_output({'id': 'average', 'kind': 'Accumulate', 'samples': 8})
+        self.disable('first')
+        with self.assertRaisesRegex(ToolingError, 'uninitialized') as raised:
+            self.compile()
+        issue = raised.exception.diagnostics[0]
+        self.assertEqual('first', issue['location']['node'])
+        self.assertIn('reconnect average.color', issue['repair'])
+        self.disable('first', 'average')
+        with self.assertRaisesRegex(ToolingError, "Enable 'first'"):
+            self.compile()
+        self.disable('first')
+        next(edge for edge in edges if edge['to'] == 'average.color')['from'] = 'second.color'
+        plan = self.compile()
+        self.assertEqual(['Main/second/trace', 'Main/average', 'Main/output'], [p['id'] for p in plan['passes']])
+        self.assertEqual((8, 0), self.lowered(plan))
+
+    def test_subgraph_interface_pairing_and_configuration_output(self):
+        library = self.path.parent / 'pair.lurender.json'
+        self.configuration['nodes'].append({'id': 'pair', 'kind': 'Subgraph', 'enabled': False,
+                                            'asset': library.name, 'configuration': 'Main'})
+        self.configuration['edges'].append({'from': 'trace.color', 'to': 'pair.image'})
+        self.configuration['outputs'] = [{'id': 'copy', 'type': 'ColorTexture', 'required': False,
+                                          'source': 'pair.color'}]
+
+        def compile_with_inputs(*names):
+            library.write_bytes(graph.canonical_asset({
+                'version': 1, 'id': 'Pair', 'default': 'Main', 'configurations': [{
+                    'id': 'Main', 'inputs': [{'id': name, 'type': 'ColorTexture'} for name in names],
+                    'outputs': [{'id': 'color', 'type': 'ColorTexture', 'source': 'input.image', 'required': False}],
+                    'nodes': [], 'edges': []}]}))
+            return self.compile()
+
+        self.assertEqual(2, len(compile_with_inputs('image')['roots']))
+        with self.assertRaisesRegex(ToolingError, 'ambiguous inputs'):
+            compile_with_inputs('image', 'other')
+        with self.assertRaisesRegex(ToolingError, 'input is unconnected'):
+            compile_with_inputs('image', 'color')
+        self.configuration['edges'].append({'from': 'trace.color', 'to': 'pair.color'})
+        self.assertEqual(2, len(compile_with_inputs('image', 'color')['roots']))
 
     def add_alternative_route(self):
         """Add trace -> ToneMap -> Export beside the raw trace -> Export route; both write one target."""
