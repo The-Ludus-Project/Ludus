@@ -58,6 +58,10 @@ def load_config(path=CONFIG):
     for comparison in config['comparisons']:
         require(comparison['first'] in config['runs'] and comparison['second'] in config['runs'],
                 f"{comparison['name']}: unknown run")
+    pairs = {frozenset((comparison['first'], comparison['second'])) for comparison in config['comparisons']}
+    for target in config['targets']:
+        require(frozenset((target['run'], target['confirmed_by'])) in pairs,
+                f"{target['name']}: no comparison covers its two strategies")
     return config
 
 
@@ -97,7 +101,7 @@ def select_pixels(spec, objects, width, exclude=()):
 
 
 def make_regions(scene, objects, variant):
-    """Pixel lists of the frozen regions, plus every remaining pixel that sees the fixture."""
+    """Pixel lists of the frozen regions, plus every remaining pixel that sees the fixture (none in `bare`)."""
     width = scene['width']
     specs = {name: spec for name, spec in scene['regions'].items() if variant in spec.get('objects', (variant,))}
     regions = {}
@@ -105,6 +109,8 @@ def make_regions(scene, objects, variant):
         other = specs.get(spec.get('except'))
         exclude = set(select_pixels(other, objects, width)) if other is not None else ()
         regions[name] = select_pixels(spec, objects, width, exclude)
+    if variant == 'bare':
+        return regions
     named = {index for pixels in regions.values() for index in pixels}
     regions[scene['fixture_region']] = [index for index, value in enumerate(objects)
                                         if value != EMPTY_PIXEL and index not in named]
@@ -153,6 +159,11 @@ def measure_flux(batches, tolerance):
     require(closure <= tolerance, f'flux closes to {closure:.3g}, above the declared {tolerance:.3g}')
     return {'launched_rgb': batches[0]['flux']['launched'], 'closure': closure,
             'fractions': {name: summarize(values) for name, values in fractions.items()},
+            # One path's share of a batch's escaped flux, and of the whole run's.
+            'largest_batch_escape_share': max(batch['flux']['largest_escape_share'] for batch in batches),
+            'largest_escape_share': max(batch['flux']['largest_escape_share'] * luminance(batch['flux']['escaped'])
+                                        for batch in batches)
+            / math.fsum(luminance(batch['flux']['escaped']) for batch in batches),
             'escaped_rgb': [summarize(list(values)) for values in zip(*escaped_rgb)],
             'escape_bins': [summarize(list(values)) for values in zip(*bins)]}
 
@@ -220,12 +231,12 @@ def compare_runs(config, comparison, runs):
     for name in first['regions'].keys() & second['regions'].keys():
         a, b = first['regions'][name], second['regions'][name]
         if a['mean'] <= 0 or b['mean'] <= 0:
-            regions[name] = {'agrees': False, 'reason': 'one strategy found no light'}
+            regions[name] = {'agrees': False, 'is_comparable': False, 'reason': 'one strategy found no light'}
             continue
         difference = b['mean'] - a['mean']
         z = difference / math.hypot(a['standard_error'], b['standard_error'])
         agrees = abs(z) <= tolerances['agreement_z'] and abs(difference / b['mean']) <= tolerances['agreement_relative']
-        regions[name] = {'relative_difference': difference / b['mean'], 'z': z, 'agrees': agrees}
+        regions[name] = {'relative_difference': difference / b['mean'], 'z': z, 'agrees': agrees, 'is_comparable': True}
         if agrees:
             speed = compare_efficiency(a['batch_luminance'], b['batch_luminance'],
                                        (first['seconds_per_batch'], second['seconds_per_batch']),
@@ -237,22 +248,45 @@ def compare_runs(config, comparison, runs):
     return {**comparison, 'regions': dict(sorted(regions.items()))}
 
 
-def is_resolved(region, tolerances):
-    """Whether one run alone meets the declared uncertainty and rare-contribution tolerances."""
+def is_precise(region, tolerances):
+    """Whether one run meets the uncertainty and rare-contribution tolerances.
+
+    Precision is not convergence: paths that no batch sampled leave no trace here. decide_target adds the second
+    strategy."""
     return (region['relative_half_width'] is not None
             and region['relative_half_width'] <= tolerances['target_half_width']
             and region['largest_contribution_share'] <= tolerances['largest_contribution_share']
             and region['leave_one_out'] <= tolerances['leave_one_out_half_widths'])
 
 
+def decide_target(target, runs, comparisons):
+    """Per region: `target` needs a precise mean that the other strategy confirms."""
+    pair = {target['run'], target['confirmed_by']}
+    checked = next(item['regions'] for item in comparisons if {item['first'], item['second']} == pair)
+    decisions = {}
+    for name, region in runs[target['run']]['regions'].items():
+        if name not in checked or not checked[name]['is_comparable']:
+            decisions[name] = 'unconfirmed' if region['precise'] else 'unresolved'
+        elif not checked[name]['agrees']:
+            decisions[name] = 'rejected'
+        else:
+            decisions[name] = 'target' if region['precise'] else 'unresolved'
+    return {**target, 'regions': decisions}
+
+
 def analyze(config, output, provenance):
     runs = {name: analyze_run(config, name, output) for name in config['runs']}
     for run in runs.values():
         for region in run['regions'].values():
-            region['resolved'] = is_resolved(region, config['tolerances'])
+            region['precise'] = is_precise(region, config['tolerances'])
+        if 'flux' in run:
+            escaped = {**run['flux']['fractions']['escaped'],
+                       'largest_contribution_share': run['flux']['largest_escape_share']}
+            run['flux']['is_escape_precise'] = is_precise(escaped, config['tolerances'])
+    comparisons = [compare_runs(config, comparison, runs) for comparison in config['comparisons']]
     return {'schema': 1, 'issue': 3842, 'provenance': provenance, 'tolerances': config['tolerances'],
-            'scenes': {name: scene['sha256'] for name, scene in config['scenes'].items()}, 'runs': runs,
-            'comparisons': [compare_runs(config, comparison, runs) for comparison in config['comparisons']]}
+            'scenes': {name: scene['sha256'] for name, scene in config['scenes'].items()}, 'runs': runs, 'comparisons': comparisons,
+            'targets': [decide_target(target, runs, comparisons) for target in config['targets']]}
 
 
 def call(command):
@@ -292,7 +326,11 @@ def print_summary(evidence):
         for region, value in run['regions'].items():
             share, width = value['largest_contribution_share'], value['relative_half_width']
             print(f"  {region:14} {value['mean']:.6g} +-{100 * (width or 0):.3f}% largest {100 * (share or 0):.3f}% "
-                  f"leave-one-out {value['leave_one_out']:.2f} {'resolved' if value['resolved'] else 'UNRESOLVED'}")
+                  f"leave-one-out {value['leave_one_out']:.2f} {'precise' if value['precise'] else 'IMPRECISE'}")
+        if 'flux' in run:
+            print(f"    escaped flux {'precise' if run['flux']['is_escape_precise'] else 'IMPRECISE'}, largest path "
+                  f"{100 * run['flux']['largest_escape_share']:.3f}% of the run and "
+                  f"{100 * run['flux']['largest_batch_escape_share']:.3f}% of a batch")
         for term, value in run.get('flux', {}).get('fractions', {}).items():
             print(f"    {term:24} {100 * value['mean']:.3f}% +-{100 * value['half_width']:.3f}")
     for comparison in evidence['comparisons']:
@@ -302,6 +340,8 @@ def print_summary(evidence):
             print(f"  {region:14} difference {100 * value.get('relative_difference', math.nan):+.2f}% "
                   f"z {value.get('z', math.nan):+.2f} {'agrees' if value['agrees'] else 'DISAGREES'}"
                   + (f" cost ratio {speed['ratio']:.3g} [{speed['low']:.3g}, {speed['high']:.3g}]" if speed else ''))
+    for target in evidence['targets']:
+        print(target['name'], ', '.join(f'{region}: {state}' for region, state in target['regions'].items()))
 
 
 def main(arguments=None):

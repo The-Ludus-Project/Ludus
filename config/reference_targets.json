@@ -38,7 +38,7 @@
       "regions": {
         "wall": {"object": 0, "rows": [0, 48], "except": "filament view"},
         "floor": {"object": 0, "rows": [49, 64]},
-        "filament view": {"rows": [25, 28], "columns": [30, 34], "objects": ["bare"]}
+        "filament view": {"rows": [25, 28], "columns": [30, 34], "objects": ["bare", "exposed"]}
       },
       "fixture_region": "flower"
     },
@@ -68,6 +68,15 @@
     "escape": {"scene": "flower", "strategy": "light", "samples": 200000, "batches": 32, "seed": 133000},
     "escape-authored": {"scene": "flower", "strategy": "light", "samples": 200000, "batches": 32, "seed": 134000, "emitter": "0.85,0.75,0.6"}
   },
+  "targets": [
+    {"name": "Chandelier, exposed bulbs", "run": "direct-light", "confirmed_by": "direct-camera"},
+    {"name": "Chandelier, rough glass", "run": "glass-light", "confirmed_by": "glass-camera"},
+    {"name": "Chandelier, rough glass, camera paths", "run": "glass-camera", "confirmed_by": "glass-light"},
+    {"name": "Flower, bare filament", "run": "bare-light", "confirmed_by": "bare-camera"},
+    {"name": "Flower, bare black filament", "run": "bare-black-light", "confirmed_by": "bare-black-camera"},
+    {"name": "Flower receivers", "run": "flower-light", "confirmed_by": "flower-camera"},
+    {"name": "Flower receivers, camera paths", "run": "flower-camera", "confirmed_by": "flower-light"}
+  ],
   "comparisons": [
     {"name": "exposed bulbs", "first": "direct-camera", "second": "direct-light"},
     {"name": "chandelier glass", "first": "glass-camera", "second": "glass-light"},

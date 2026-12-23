@@ -39,7 +39,7 @@ constexpr uint32 NO_TEXTURE = ~uint32{0};
 constexpr math::Vector3d LUMINANCE_WEIGHTS{.2126, .7152, .0722};
 
 /// Random dimensions of a light path's emission event (event zero).
-enum class EmissionDimension : uint16
+enum class EmissionDimension : uint8
 {
     Triangle,
     BarycentricFirst,
@@ -49,7 +49,7 @@ enum class EmissionDimension : uint16
     Side,
 };
 /// Random dimensions of every scattering event (event one onwards).
-enum class ScatteringDimension : uint16
+enum class ScatteringDimension : uint8
 {
     Lobe,
     First,
@@ -234,8 +234,8 @@ void AddStatistics(StudyPixelStatistics& inoutStatistics, float64 luminance) noe
 /// One RT1 CPU path, the loop of TraceReferencePathFromJob without its recorder.
 Status TraceCameraPath(const internal::ReferenceJob& job,
                        uint32 pixel,
-                       uint32 sample,
                        ReferenceCaptureInfo& inoutInfo,
+                       uint32 sample,
                        math::Vector3& outRadiance) noexcept
 {
     internal::ReferencePath path{};
@@ -296,7 +296,7 @@ struct CameraWorker final
             {
                 math::Vector3 radiance;
                 ++Counts.Paths;
-                if (TraceCameraPath(job, pixel, sample, Info, radiance) != Status::Ready)
+                if (TraceCameraPath(job, pixel, Info, sample, radiance) != Status::Ready)
                 {
                     ++Counts.InvalidPaths;
                     continue;

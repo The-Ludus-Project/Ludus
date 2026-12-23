@@ -118,8 +118,12 @@ struct Options final
     for (usize channel = 0; channel < CHANNELS; ++channel)
     {
         const usize separator = channel + 1 < CHANNELS ? text.find(',') : text.size();
-        if (separator == std::string_view::npos ||
-            ParseFloat32(text.data(), separator, channels[channel]) != NumberParseStatus::Success ||
+        if (separator == std::string_view::npos)
+        {
+            return false;
+        }
+        const std::string_view field = text.substr(0, separator);
+        if (ParseFloat32(field.data(), field.size(), channels[channel]) != NumberParseStatus::Success ||
             channels[channel] < 0 || channels[channel] > 1)
         {
             return false;
@@ -210,11 +214,11 @@ public:
     explicit ReportWriter(std::span<uint8> output) noexcept : mWriter(output) {}
     void BeginObject(std::string_view key = {}) noexcept
     {
-        begin(key, "{");
+        begin(key, false);
     }
     void BeginArray(std::string_view key) noexcept
     {
-        begin(key, "[");
+        begin(key, true);
     }
     void EndObject() noexcept
     {
@@ -234,6 +238,7 @@ public:
         beginValue(key);
         mWriter.Number(value);
     }
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a JSON member's key precedes its value.
     void WriteText(std::string_view key, std::string_view value) noexcept
     {
         beginValue(key);
@@ -273,10 +278,10 @@ private:
             mWriter.Raw(":");
         }
     }
-    void begin(std::string_view key, std::string_view bracket) noexcept
+    void begin(std::string_view key, bool isArray) noexcept
     {
         beginValue(key);
-        mWriter.Raw(bracket);
+        mWriter.Raw(isArray == true ? "[" : "{");
         mHasPrevious = false;
     }
     void end(std::string_view bracket) noexcept
@@ -439,8 +444,9 @@ void WriteCounts(const study::StudyCameraCounts& counts, ReportWriter& inoutRepo
             WriteCounts(counts, inoutReport);
         }
         inoutReport.EndObject();
+        const uint64 completed = batch + 1;
         std::printf("batch %llu of %llu: %.3f s\n",
-                    static_cast<unsigned long long>(batch + 1),
+                    static_cast<unsigned long long>(completed),
                     static_cast<unsigned long long>(options.Batches),
                     seconds);
         std::fflush(stdout);

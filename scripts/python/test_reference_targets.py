@@ -23,14 +23,16 @@ def make_config():
                             'fixture_region': 'lamp'}},
         'runs': {'camera': {'scene': 'room', 'strategy': 'camera', 'samples': 4, 'batches': BATCHES, 'seed': 1},
                  'light': {'scene': 'room', 'strategy': 'light', 'samples': 4, 'batches': BATCHES, 'seed': 100}},
-        'comparisons': [{'name': 'room', 'first': 'camera', 'second': 'light'}]}
+        'comparisons': [{'name': 'room', 'first': 'camera', 'second': 'light'}],
+        'targets': [{'name': 'light', 'run': 'light', 'confirmed_by': 'camera'},
+                    {'name': 'camera', 'run': 'camera', 'confirmed_by': 'light'}]}
 
 
 def make_flux(escaped=0.75):
     zero = [0.0, 0.0, 0.0]
     flux = {name: list(zero) for name in (*targets.FLUX_TERMS, 'unbalanced_escape')}
     flux.update(launched=[1.0] * 3, escaped=[escaped] * 3, diffuse=[0.25] * 3, escape_bins=[escaped / 2] * 2,
-                first_diffuse_arrivals=[0.25])
+                first_diffuse_arrivals=[0.25], largest_escape_share=0.001)
     return flux
 
 
@@ -94,7 +96,9 @@ class ReferenceTargetsTests(unittest.TestCase):
         scene = self.config['scenes']['room']
         scene['regions']['wall']['except'] = 'view'
         scene['regions']['view'] = {'rows': [0, 1], 'columns': [1, 2], 'objects': ['bare']}
-        self.assertEqual(targets.make_regions(scene, OBJECTS, 'bare')['wall'], [0, 2])
+        bare = targets.make_regions(scene, OBJECTS, 'bare')
+        self.assertEqual(bare['wall'], [0, 2])
+        self.assertNotIn('lamp', bare)
         self.assertEqual(targets.make_regions(scene, OBJECTS, 'all')['wall'], [0, 1, 2])
 
     def test_agreeing_strategies_report_equal_time_cost(self):
@@ -105,7 +109,7 @@ class ReferenceTargetsTests(unittest.TestCase):
         self.assertTrue(wall['agrees'])
         self.assertTrue(wall['equal_time_cost_ratio']['conclusive'])
         self.assertGreater(wall['equal_time_cost_ratio']['low'], 1)
-        self.assertTrue(evidence['runs']['light']['regions']['wall']['resolved'])
+        self.assertTrue(evidence['runs']['light']['regions']['wall']['precise'])
 
     def test_disagreement_blocks_the_cost_comparison(self):
         self.record('camera', level=0.977)
@@ -114,17 +118,30 @@ class ReferenceTargetsTests(unittest.TestCase):
         self.assertFalse(wall['agrees'])
         self.assertNotIn('equal_time_cost_ratio', wall)
 
+    def test_a_precise_mean_is_no_target_until_the_other_strategy_agrees(self):
+        self.record('camera', level=0.977)
+        self.record('light')
+        evidence = self.analyze()
+        self.assertTrue(evidence['runs']['camera']['regions']['wall']['precise'])
+        self.assertEqual(evidence['targets'][1]['regions'],
+                         {'wall': 'rejected', 'floor': 'rejected', 'lamp': 'unconfirmed'})
+        self.record('camera')
+        evidence = self.analyze()
+        self.assertEqual(evidence['targets'][0]['regions'], {'wall': 'target', 'floor': 'target'})
+
     def test_black_camera_image_is_not_a_target(self):
         self.record('camera', level=0.0)
         self.record('light')
         evidence = self.analyze()
-        self.assertFalse(evidence['runs']['camera']['regions']['wall']['resolved'])
+        self.assertFalse(evidence['runs']['camera']['regions']['wall']['precise'])
         self.assertFalse(evidence['comparisons'][0]['regions']['wall']['agrees'])
+        self.assertEqual(evidence['targets'][0]['regions']['wall'], 'unconfirmed')
+        self.assertEqual(evidence['targets'][1]['regions']['wall'], 'unresolved')
 
     def test_one_dominant_contribution_is_unresolved(self):
         self.record('camera', largest=0.5)
         self.record('light')
-        self.assertFalse(self.analyze()['runs']['camera']['regions']['wall']['resolved'])
+        self.assertFalse(self.analyze()['runs']['camera']['regions']['wall']['precise'])
 
     def test_light_paths_do_not_claim_the_glass(self):
         self.record('camera')
@@ -132,6 +149,15 @@ class ReferenceTargetsTests(unittest.TestCase):
         runs = self.analyze()['runs']
         self.assertIn('lamp', runs['camera']['regions'])
         self.assertNotIn('lamp', runs['light']['regions'])
+
+    def test_one_dominant_escaping_path_is_imprecise(self):
+        self.record('camera')
+        self.record('light')
+        self.assertTrue(self.analyze()['runs']['light']['flux']['is_escape_precise'])
+        flux = make_flux()
+        flux['largest_escape_share'] = 0.9
+        self.record('light', flux=flux)
+        self.assertFalse(self.analyze()['runs']['light']['flux']['is_escape_precise'])
 
     def test_open_flux_and_changed_settings_are_rejected(self):
         self.record('camera')
