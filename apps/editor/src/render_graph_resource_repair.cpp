@@ -34,7 +34,7 @@ QStringList GetNamedInputs(const QJsonObject& node)
         const QJsonObject input = value.toObject();
         const QString name = input.value(QStringLiteral("id")).toString();
         const QString type = input.value(QStringLiteral("type")).toString();
-        hasDepth = hasDepth || type == QStringLiteral("DepthTexture");
+        hasDepth = hasDepth == true || type == QStringLiteral("DepthTexture");
         if (targets.contains(name) == false)
         {
             if (type == QStringLiteral("Buffer"))

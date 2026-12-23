@@ -384,23 +384,25 @@ void RenderGraphShaderAssistance::updateDependencies()
     QMap<QString, QByteArray> interfaces;
     for (const QString& file : mDocument.GetFiles())
     {
-        if (file.endsWith(QStringLiteral(".lurender.json")) || file.endsWith(QStringLiteral(".lushader.json")))
+        if (file.endsWith(QStringLiteral(".lurender.json")) == true ||
+            file.endsWith(QStringLiteral(".lushader.json")) == true)
         {
             interfaces.insert(file, mDocument.GetDraft(file));
         }
     }
     const bool hasInterfaceChange = mInterfaces.isEmpty() == false && interfaces != mInterfaces;
     mInterfaces = Move(interfaces);
-    bool hasChanged = hasInterfaceChange;
+    bool hasIncludeChange = false;
     for (QMap<QString, QByteArray>::const_iterator input = mDependencies.cbegin(); input != mDependencies.cend();
          ++input)
     {
         if (mDocument.GetDraft(input.key()) != input.value())
         {
-            hasChanged = true;
+            hasIncludeChange = true;
             break;
         }
     }
+    const bool hasChanged = hasIncludeChange == true || hasInterfaceChange == true;
     const QByteArray source = mDocument.GetDraft(mFile);
     if (hasChanged == false && source == mSourceDraft)
     {
@@ -419,7 +421,9 @@ void RenderGraphShaderAssistance::updateDependencies()
         // linked inputs and avoid walking their transitive includes again.
         return;
     }
-    const bool shouldRefresh = hasChanged == true || mSelectedContext.isEmpty() == false || mJob.IsActive() == true;
+    // A package edit need not start a language server for every unopened context.
+    const bool shouldRefresh = hasIncludeChange == true || mSelectedContext.isEmpty() == false ||
+                               mShouldStartAnalysis == true || mJob.IsActive() == true;
     mDirectIncludes = direct;
     QMap<QString, QByteArray> dependencies;
     QStringList pending = direct;

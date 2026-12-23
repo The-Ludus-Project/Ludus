@@ -5128,7 +5128,7 @@ void RendererWorkspace::updateSourceInterfaceContents()
         if (target.Program.isEmpty() == true || entry.toObject().value(QStringLiteral("program")) == target.Program)
         {
             canAddBufferAccess =
-                canAddBufferAccess || entry.toObject().value(QStringLiteral("needs_upgrade")).toBool() == true;
+                canAddBufferAccess == true || entry.toObject().value(QStringLiteral("needs_upgrade")).toBool() == true;
         }
     }
     for (const QJsonValueConstRef entry : FindShaderBufferCallbacks(manifest, file))
