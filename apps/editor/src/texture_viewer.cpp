@@ -539,7 +539,9 @@ void TextureViewer::finishDisplay()
     const TextureDisplayConversionResult& result = mConversion->GetResult();
     if (result.Image.isNull() == true)
     {
-        mStatus->setText(QStringLiteral("Texture conversion failed; the last image is kept."));
+        mIsCurrent = false;
+        updateComparison();
+        mStatus->setText(QStringLiteral("Texture conversion failed. The last image is kept."));
         mPreview->RecordInspectionConversion(result.WorkMilliseconds, result.ElapsedMilliseconds, 0);
         return;
     }

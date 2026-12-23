@@ -2769,7 +2769,7 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     DeviceFixture device;
     if (device.IsAvailable == false)
     {
-        SKIP("No GPU adapter on this host");
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
     }
     RenderGraphPreview preview = MakePreview();
     TextureViewer viewer;
@@ -2817,7 +2817,16 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 0, 0));
     CHECK(viewer.GetProbeText().contains(QStringLiteral("R 255")) == true);
     CHECK(viewer.GetProbeText().contains(QStringLiteral("G 255")) == true);
+    Q_EMIT frozenOrNull->TexelClicked(WIDTH / 2, HEIGHT / 2);
     CHECK(differenceOrNull->text().contains(QStringLiteral("1  -1  0  0")) == true);
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        constexpr int32 CAPTURE_WIDTH = 1200;
+        constexpr int32 CAPTURE_HEIGHT = 600;
+        viewer.resize(CAPTURE_WIDTH, CAPTURE_HEIGHT);
+        REQUIRE(viewer.grab().save(capture + QStringLiteral("-rw6-comparison.png")) == true);
+    }
 
     // A rebuilt generation (Live Preview republishes the runtime) keeps the selection by name.
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
@@ -2874,6 +2883,8 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     REQUIRE(TickUntilDisplay(preview, [&]() { return displayed.count() == 1; }) == true);
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 255, 255));
     CHECK(frozenOrNull->isVisible() == true);
+    freezeOrNull->click();
+    CHECK(differenceOrNull->text().contains(QStringLiteral("0  0  0  0")) == true);
     clearOrNull->click();
     CHECK(frozenOrNull->isVisible() == false);
     controls.Channel = TextureChannel::Green;
@@ -2890,7 +2901,7 @@ TEST_CASE("canvas resource inspection opens the existing viewer and shares its G
     DeviceFixture device;
     if (device.IsAvailable == false)
     {
-        SKIP("No GPU adapter on this host");
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
     }
     QTemporaryDir project;
     const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT) + QStringLiteral("/tests/sdk_consumer/rg2/offscreen"));

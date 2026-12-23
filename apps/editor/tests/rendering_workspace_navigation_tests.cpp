@@ -145,13 +145,12 @@ T& Find(const QObject& parent, const QString& name)
     return *childOrNull;
 }
 
-void Capture(const MainWindow& window, const QString& name)
+void Capture(QWidget& inoutWidget, const QString& name)
 {
     const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
     if (capture.isEmpty() == false)
     {
-        REQUIRE(const_cast<MainWindow&>(window).grab().save(capture + QStringLiteral("-") + name +
-                                                            QStringLiteral(".png")) == true);
+        REQUIRE(inoutWidget.grab().save(capture + QStringLiteral("-") + name + QStringLiteral(".png")) == true);
     }
 }
 } // namespace
@@ -226,6 +225,7 @@ TEST_CASE("Rendering Workspace opens, pins and returns to a nested shader stage 
     CHECK(renderer.IsShaderPinned() == true);
     CHECK(code.GetActiveTabOrNull() == pinnedOrNull);
     Capture(window, QStringLiteral("rw6-upstream"));
+    Capture(inspector, QStringLiteral("rw6-inspector"));
     inspector.close();
     Find<QToolButton>(*barOrNull, QStringLiteral("renderGraphShaderBack")).click();
     Settle();
