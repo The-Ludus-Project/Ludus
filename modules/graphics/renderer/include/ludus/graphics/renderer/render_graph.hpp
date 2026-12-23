@@ -350,6 +350,19 @@ inline constexpr foundation::uint32 DEFAULT_RAY_PATH_SAMPLES = 16;
 /// Largest Accumulate sample limit a frame capture may set with RenderGraph::SetAccumulationLimitOverride.
 /// Interactive graphs keep RenderGraphFormat::MAX_ACCUMULATION_SAMPLES.
 inline constexpr foundation::uint32 MAX_RENDER_GRAPH_CAPTURE_SAMPLES = 65536;
+/// @brief Live replacements for one pass's authored display exposure and sample limit (RenderGraph::SetPassInputs).
+struct RenderGraphPassInputs final
+{
+    /// Linear multiplier of the pass's ToneMap within the RenderGraphFormat tone-mapping exposure range, or zero to
+    /// keep the authored one. On a clustered deferred pass it also replaces ViewDescription::Exposure, whose
+    /// RasterExposureStops still apply.
+    foundation::float32 ToneMappingExposure = 0;
+    /// Samples the pass's Accumulate averages, up to RenderGraphFormat::MAX_ACCUMULATION_SAMPLES, or zero to keep
+    /// the authored limit.
+    foundation::uint32 AccumulationSamples = 0;
+    /// Compare both replacements.
+    [[nodiscard]] bool operator==(const RenderGraphPassInputs&) const noexcept = default;
+};
 /// Most row bands RenderGraph::SetRayTileCount may split one ray sample into. Each band is a separate
 /// submission, so a long frame-capture sample stays under the GPU watchdog and, in the Editor, under the UI's
 /// frame budget. One band per row of a 1024-row image; see docs/architecture/render-graph-frame-capture.md.
@@ -1490,6 +1503,20 @@ public:
     /// @return Ready when set; InvalidDescription for samples out of range; InvalidState when uninitialized,
     /// not Ready, in a frame or after a scene was accepted. Failure leaves the graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetAccumulationLimitOverride(foundation::uint32 samples) noexcept;
+    /// Replace one pass's authored ToneMap exposure, Accumulate sample limit or both from the next Update on, for a
+    /// render script or another live control. Shaders, resources and the uploaded scene stay as they are: an Update
+    /// that offers the same scene content prepares only new view values. A ray pass restarts its accumulation, as a
+    /// camera change does. The drawable output keeps the previous values until that Update's cameras are Ready.
+    /// Call between frames after Initialize reaches Ready. The values stay until replaced and belong to this graph
+    /// instance only, so a newly activated generation starts from its authored values.
+    /// @param pass Plan pass index.
+    /// @param inputs Replacements; a zero field keeps the authored value.
+    /// @return Ready when stored; InvalidDescription for a pass or value out of range; Unsupported for an exposure on
+    /// a pass without an enabled ToneMap or with a denoiser, whose encoded display exposure cannot change, for
+    /// samples on a pass that does not accumulate, or while a frame capture owns the sample limit; InvalidState when
+    /// uninitialized, not Ready or in a frame. Failure leaves the graph unchanged.
+    [[nodiscard]] rhi::RasterStatus SetPassInputs(foundation::uint32 pass,
+                                                  const RenderGraphPassInputs& inputs) noexcept;
     /// Borrow the accumulation buffer of a ray pass after its producer completed, for a read-only consumer
     /// such as a frame capture's readback. The buffer holds RENDER_GRAPH_ACCUMULATION_WORDS float4 values per
     /// pixel of the pass's colour resource, in row-major order. The graph owns it; finish every use, including

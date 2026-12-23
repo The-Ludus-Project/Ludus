@@ -2164,6 +2164,42 @@ TEST_CASE("A scene compute pass traces the World and feeds Accumulate and ToneMa
     CHECK(fixture.Graph.HasPendingSamples() == true);
     ReadGraphFrame(fixture, output);
     CHECK(fixture.Pixels[center] == one); // A camera revision restarts at sample 1.
+
+    // A live control replaces the exposure and sample limit through the camera path, without another ray scene.
+    constexpr float32 LIVE_EXPOSURE = 4;
+    constexpr uint8 LIVE_DISPLAYED_ONE = 231; // sRGB of Reinhard 4 / 5.
+    const uint64 sceneBuilds = renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(fixture.Graph);
+    const auto update = [&fixture, &report, &finish](uint64 revision) {
+        finish(fixture.Graph.Update({},
+                                    {},
+                                    {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                    revision,
+                                    renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                    report,
+                                    nullptr,
+                                    1));
+    };
+    if (exposure == 0)
+    {
+        CHECK(fixture.Graph.SetPassInputs(0, { .ToneMappingExposure = LIVE_EXPOSURE }) ==
+              rhi::RasterStatus::Unsupported);
+    }
+    const renderer::RenderGraphPassInputs live{ .ToneMappingExposure = exposure == 0 ? 0 : LIVE_EXPOSURE,
+                                                .AccumulationSamples = 1 };
+    REQUIRE(fixture.Graph.SetPassInputs(0, live) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Graph.HasPendingSamples() == true); // The drawable scene keeps its limit until the next Update.
+    uint64 revision = 2;
+    update(++revision);
+    CHECK(fixture.Graph.HasPendingSamples() == true);
+    ReadGraphFrame(fixture, output);
+    CHECK(fixture.Pixels[center] == (exposure == 0 ? one : LIVE_DISPLAYED_ONE));
+    CHECK(fixture.Graph.HasPendingSamples() == false);
+    REQUIRE(fixture.Graph.SetPassInputs(0, {}) == rhi::RasterStatus::Ready);
+    update(++revision);
+    ReadGraphFrame(fixture, output);
+    CHECK(fixture.Pixels[center] == one); // Clearing the replacements restores the authored values.
+    CHECK(fixture.Graph.HasPendingSamples() == true);
+    CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(fixture.Graph) == sceneBuilds);
 }
 
 TEST_CASE("Emitter bounds read on the GPU match their packed emitter triangles",

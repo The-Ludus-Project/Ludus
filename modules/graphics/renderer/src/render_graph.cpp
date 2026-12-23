@@ -450,6 +450,14 @@ ViewDescription MakeRasterPassView(const ViewDescription& source,
     }
     return view;
 }
+/// The camera a deferred pass resolves with: a live exposure replaces the metered or manual one of the view, so
+/// both exposure modes show the value the script or control asked for.
+ViewDescription MakeExposureView(const ViewDescription& source, const RenderGraphPassInputs& inputs) noexcept
+{
+    ViewDescription view = source;
+    view.Exposure = inputs.ToneMappingExposure != 0 ? ExposureMode::Graph : view.Exposure;
+    return view;
+}
 Status ValidateUniforms(const RenderGraphPlan& plan, StaticArray<bool, format::TECHNIQUE_COUNT> isUsed) noexcept
 {
     const format::Header& header = plan.Description;
@@ -1286,12 +1294,26 @@ struct RenderGraph::State final
     bool HasForwardSurfaceChartProgram = false;
     bool HasForwardProbeProgram = false;
     bool HasForwardResources = false;
-    /// The sample limit an Accumulate on operation averages to: the authored limit, or the capture override
-    /// when one is set and the pass accumulates at all. Zero outputs individual samples.
-    [[nodiscard]] LUDUS_INLINE uint32 GetAccumulationSamples(const format::Pass& operation) const noexcept
+    using PassInputs = StaticArray<RenderGraphPassInputs, format::MAX_PASSES>;
+    /// Replacements the next Update prepares its views with (SetPassInputs). A scene and a camera update keep the
+    /// values they were prepared with, so the drawable frame never mixes two sets.
+    PassInputs RequestedInputs{};
+    /// The pass with its live replacements: the capture's sample limit first, then the requested one. A pass that
+    /// does not accumulate or tone map keeps its zero, which disables either.
+    [[nodiscard]] format::Pass ResolvePass(usize pass, const PassInputs& inputs) const noexcept
     {
-        return operation.AccumulationSamples != 0 && AccumulationLimitOverride != 0 ? AccumulationLimitOverride
-                                                                                    : operation.AccumulationSamples;
+        format::Pass operation = Passes[pass];
+        if (operation.AccumulationSamples != 0)
+        {
+            const uint32 requested = AccumulationLimitOverride != 0 ? AccumulationLimitOverride
+                                                                    : inputs[pass].AccumulationSamples;
+            operation.AccumulationSamples = requested != 0 ? requested : operation.AccumulationSamples;
+        }
+        if (operation.ToneMappingExposure != 0 && inputs[pass].ToneMappingExposure != 0)
+        {
+            operation.ToneMappingExposure = inputs[pass].ToneMappingExposure;
+        }
+        return operation;
     }
     /// The largest accumulation limit of this graph, which bounds the submitted-sample counter.
     [[nodiscard]] LUDUS_INLINE uint32 GetMaximumAccumulationSamples() const noexcept
@@ -1360,6 +1382,7 @@ struct RenderGraph::State final
         rhi::OrderedGraph RasterGraph{};
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
+        PassInputs Inputs{};
         StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
         StaticArray<usize, format::MAX_PASSES> Counts{};
         StaticArray<bool, format::MAX_PASSES> HasSnapshots{};
@@ -1426,6 +1449,7 @@ struct RenderGraph::State final
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredPass>, format::MAX_PASSES> DeferredPasses{};
         StaticArray<bool, format::MAX_PASSES> HasRayCamera{};
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
+        PassInputs Inputs{};
         SharedPtr<internal::PreparedShadowResources> Shadows;
         uint64 Revision = 0;
         ~CameraUpdate() noexcept
@@ -1522,6 +1546,7 @@ struct RenderGraph::State final
             }
         }
         candidate->Revision = revision;
+        candidate->Inputs = RequestedInputs;
         for (usize i = 0; i < cameras.GetSize(); ++i)
         {
             candidate->Cameras[i] = cameras[i];
@@ -1537,7 +1562,9 @@ struct RenderGraph::State final
             Status status = Status::NotReady;
             if (pass.Program == format::Technique::RayTracing)
             {
-                status = Current->RayPasses[i].PrepareCamera(cameras[pass.Camera], revision);
+                const format::Pass operation = ResolvePass(i, candidate->Inputs);
+                status = Current->RayPasses[i].PrepareCamera(
+                    cameras[pass.Camera], revision, operation.ToneMappingExposure, operation.AccumulationSamples);
                 candidate->HasRayCamera[i] = IsAccepted(status);
             }
             else
@@ -1593,10 +1620,10 @@ struct RenderGraph::State final
                     status = PrepareDeferredView(update.DeferredPasses[i],
                                                  *Current->DeferredTargets[i],
                                                  update.Views[i],
-                                                 update.Cameras[Passes[i].Camera],
+                                                 MakeExposureView(update.Cameras[Passes[i].Camera], update.Inputs[i]),
                                                  *Current->ForwardGeneration,
                                                  Current->Probes,
-                                                 Passes[i],
+                                                 ResolvePass(i, update.Inputs),
                                                  update.Shadows.Get());
                 }
             }
@@ -1638,6 +1665,7 @@ struct RenderGraph::State final
             Current->ForwardGeneration->CommitCameraShadows(update.Shadows);
         }
         Current->Cameras = update.Cameras;
+        Current->Inputs = update.Inputs;
         Current->Revision = update.Revision;
         Current->SubmittedRaySamples = 0;
         Current->NextRayTile = 0;
@@ -1977,12 +2005,12 @@ struct RenderGraph::State final
             {
                 if (inoutScene.HasViews[i] == false)
                 {
-                    const format::Pass& pass = Passes[i];
+                    const format::Pass pass = ResolvePass(i, inoutScene.Inputs);
                     const bool isBufferDispatch = pass.WorkItemCount != 0;
                     GpuPreviewGraphInvocation invocation{0,
                                                          {},
-                                                         GetAccumulationSamples(Passes[i]),
-                                                         Passes[i].ToneMappingExposure,
+                                                         pass.AccumulationSamples,
+                                                         pass.ToneMappingExposure,
                                                          Passes[i].DenoisingQuality,
                                                          {},
                                                          Passes[i].Traversal == format::RayTraversal::HardwarePipeline};
@@ -2089,10 +2117,11 @@ struct RenderGraph::State final
                 const Status deferred = PrepareDeferredView(inoutScene.DeferredPasses[i],
                                                             *inoutScene.DeferredTargets[i],
                                                             inoutScene.Views[i],
-                                                            inoutScene.Cameras[Passes[i].Camera],
+                                                            MakeExposureView(inoutScene.Cameras[Passes[i].Camera],
+                                                                             inoutScene.Inputs[i]),
                                                             *inoutScene.ForwardGeneration,
                                                             inoutScene.Probes,
-                                                            Passes[i]);
+                                                            ResolvePass(i, inoutScene.Inputs));
                 if (deferred != Status::Ready)
                 {
                     return deferred;
@@ -2475,6 +2504,36 @@ Status RenderGraph::SetAccumulationLimitOverride(uint32 samples) noexcept
         return Status::InvalidState;
     }
     state.AccumulationLimitOverride = samples;
+    return Status::Ready;
+}
+Status RenderGraph::SetPassInputs(uint32 pass, const RenderGraphPassInputs& inputs) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    const bool isExposureInRange = inputs.ToneMappingExposure == 0 ||
+                                   (inputs.ToneMappingExposure >= format::MIN_TONE_MAPPING_EXPOSURE &&
+                                    inputs.ToneMappingExposure <= format::MAX_TONE_MAPPING_EXPOSURE);
+    if (pass >= state.Header.PassCount || isExposureInRange == false ||
+        inputs.AccumulationSamples > format::MAX_ACCUMULATION_SAMPLES)
+    {
+        return Status::InvalidDescription;
+    }
+    if (state.IsReady == false || state.Recording.IsOpen() == true || state.HasExternalRecording == true)
+    {
+        return Status::InvalidState;
+    }
+    const format::Pass& operation = state.Passes[pass];
+    if ((inputs.ToneMappingExposure != 0 &&
+         (operation.ToneMappingExposure == 0 || operation.DenoisingQuality != 0)) ||
+        (inputs.AccumulationSamples != 0 &&
+         (operation.AccumulationSamples == 0 || state.AccumulationLimitOverride != 0)))
+    {
+        return Status::Unsupported;
+    }
+    state.RequestedInputs[pass] = inputs;
     return Status::Ready;
 }
 Status RenderGraph::SetRayTileCount(uint32 tileCount) noexcept
@@ -4451,6 +4510,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->RayAtmosphere = rayAtmosphere;
     candidate->CoveragePolicy = policy;
     candidate->LaunchSizes = launchSizes;
+    candidate->Inputs = state.RequestedInputs;
     for (usize camera = 0; camera < cameras.GetSize(); ++camera)
     {
         candidate->Cameras[camera] = cameras[camera];
@@ -4798,7 +4858,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             continue;
         }
-        const format::Pass& operation = state.Passes[pass];
+        const format::Pass operation = state.ResolvePass(pass, candidate->Inputs);
         rayScene.SceneData = operation.SceneData;
         StaticArray<GpuPreviewGraphBuffer, format::MAX_RAY_BUFFERS> buffers{};
         const StaticArray<uint32, format::MAX_RAY_BUFFERS> indices{{operation.Buffer0, operation.Buffer1}};
@@ -4843,7 +4903,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             state.Programs.HasPersistentRayBuffers == true
                 ? BorrowedView<const GpuPreviewGraphBuffer>{buffers.GetData(), buffers.GetSize()}
                 : BorrowedView<const GpuPreviewGraphBuffer>{},
-            state.GetAccumulationSamples(operation),
+            operation.AccumulationSamples,
             operation.ToneMappingExposure,
             operation.DenoisingQuality,
             state.RayPathCapture.GetBuffer(),
@@ -5195,7 +5255,7 @@ bool RenderGraph::HasPendingSamples() const noexcept
             hasLaterWriter = hasLaterWriter == true || (state.Passes[next].Program == format::Technique::RayTracing &&
                                                         state.Passes[next].Color == operation.Color);
         }
-        const uint32 limit = state.GetAccumulationSamples(operation);
+        const uint32 limit = state.ResolvePass(pass, state.Current->Inputs).AccumulationSamples;
         if (hasLaterWriter == false && operation.Program == format::Technique::RayTracing &&
             (limit == 0 || state.Current->SubmittedRaySamples < limit))
         {

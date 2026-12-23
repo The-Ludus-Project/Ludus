@@ -934,6 +934,7 @@ class _Compiler:
         self.instances = {}
         self.activity = []
         self.script_outputs = {}
+        self.captures_script_outputs = False
 
     def add_pass(self, entry):
         _require(len(self.passes) < MAX_PASSES, "Capacity", entry["id"], "serial pass capacity exceeded")
@@ -963,7 +964,7 @@ class _Compiler:
         if requested_outputs is None:
             requested_outputs = {port['id'] for port in config['outputs']}
         # Permissions belong to the selected root only. Imported libraries cannot grant access.
-        if depth == 0 and "script_endpoints" in config:
+        if depth == 0 and "script_endpoints" in config and not self.captures_script_outputs:
             self.script_outputs = {(port["producer"], port["port"]): None
                                    for port in config["script_endpoints"]["ports"] if port["kind"] != "Input"}
         order, incoming, used = self.library.execution_order(path, config, requested_outputs)
@@ -1384,9 +1385,9 @@ class _Compiler:
                                "asset": self.library.assets[path]["id"], "asset_configuration": config["id"],
                                "dependencies": [value.producer] if value.producer else [],
                                "resource": value.resource, "version": value.version})
-            if self.script_outputs and kind != "Subgraph":
+            if (self.script_outputs or self.captures_script_outputs) and kind != "Subgraph":
                 for key, value in outputs.items():
-                    if (where, key) in self.script_outputs:
+                    if self.captures_script_outputs or (where, key) in self.script_outputs:
                         self.script_outputs[where, key] = value
             values.update({node["id"] + "." + key: value for key, value in outputs.items()})
         return {p["id"]: values[p["source"]] for p in config["outputs"] if p['id'] in requested_outputs}
@@ -1484,10 +1485,25 @@ def compile_graph(path, *, configuration=None, root=None):
     work. Returns copied diagnostic records only after all checks/source snapshots
     succeed. Failures leave sources and previously returned plans unchanged.
     """
+    return _compile_graph(path, configuration, root)[0]
+
+
+def compile_script_candidates(path, *, configuration=None, root=None):
+    """Compile a root graph without linking its script endpoints, for authoring and repair.
+
+    Returns the plan, the finished compiler holding every node output in script_outputs, and the
+    root's endpoint declaration (or None). A stale endpoint therefore stays inspectable instead of
+    hiding the graph; compile_graph still rejects it before a build.
+    """
+    return _compile_graph(path, configuration, root, links_scripts=False)
+
+
+def _compile_graph(path, configuration, root, *, links_scripts=True):
     library, path = _library(path, root)
     asset = library.assets[path]
     selected = asset["default"] if configuration is None else configuration
     compiler = _Compiler(library)
+    compiler.captures_script_outputs = not links_scripts
     try:
         _identifier(selected, library.label(path))
         config = _configuration(asset, selected, library.label(path))
@@ -1500,7 +1516,7 @@ def compile_graph(path, *, configuration=None, root=None):
         for key, value in outputs.items():
             compiler.root(asset["id"] + "/output/" + key, "Export", value)
         compiler.finish()
-        if "script_endpoints" in config:
+        if links_scripts and "script_endpoints" in config:
             endpoints.link(config["script_endpoints"], library.label(path) + "#" + selected, compiler)
         library.verify_snapshot()
     except ToolingError as error:
@@ -1512,7 +1528,7 @@ def compile_graph(path, *, configuration=None, root=None):
             **document, "configurations": [{k: v for k, v in c.items() if k != "layout"}
                                           for c in document["configurations"]]}})
     identity = {"documents": semantic, "configuration": selected}
-    return {"version": PLAN_VERSION, "stage": "RG0", "execution": "ContractOnly", "asset": asset["id"],
+    plan = {"version": PLAN_VERSION, "stage": "RG0", "execution": "ContractOnly", "asset": asset["id"],
             "configuration": selected, "selection": "Default" if configuration is None else "Explicit",
             "semantic_digest": hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
             "dependencies": [{"source": library.label(p), "sha256": hashlib.sha256(library.bytes[p]).hexdigest()}
@@ -1522,6 +1538,7 @@ def compile_graph(path, *, configuration=None, root=None):
             "passes": compiler.passes, "resources": compiler.resources, "roots": compiler.roots,
             "cameras": compiler.cameras, "techniques": sorted(compiler.techniques),
             "checks_pending": ["ShaderBuild", "DeviceCapabilities", "SceneCoverage", "GpuExecution"]}
+    return plan, compiler, config.get("script_endpoints")
 
 
 # Thanks to Yuriy O'Donnell, "FrameGraph: Extensible Rendering Architecture in

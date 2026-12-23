@@ -594,6 +594,12 @@ def cmd_render_graph(args) -> int:
         document = scripts.save(args.project, sys.stdin.buffer.read(scripts.MAX_BYTES + 1), apply=args.apply)
         print(_json.dumps({"schema": 1, "document": document} if args.json else document, indent=2))
         return EXIT_OK
+    if args.graph_action == "describe-scripts":
+        from . import render_graph_script_session as session
+        result = session.describe(args.project, args.graph, sys.stdin.buffer.read(session.MAX_REQUEST_BYTES + 1),
+                                  root=args.root, configuration=args.configuration)
+        print(_json.dumps({"schema": 1, "scripts": result} if args.json else result, indent=None if args.json else 2))
+        return EXIT_OK
     if args.graph_action in ("cook-bindings", "verify-bindings"):
         return _bound_graphs(args)
     if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
@@ -1113,6 +1119,13 @@ def build_parser() -> argparse.ArgumentParser:
     scripts.add_argument("--project", required=True)
     scripts.add_argument("--apply", action="store_true", help="atomically replace ludus.render-scripts.json")
     scripts.set_defaults(func=cmd_render_graph)
+    session = graphs.add_parser("describe-scripts",
+                                help="check an Editor script draft from stdin and list bindable endpoints, without running it")
+    session.add_argument("graph", help="root .lurender.json, saved or staged")
+    session.add_argument("--root", help="package directory for imports (default: the graph's directory)")
+    session.add_argument("--project", required=True, help="project root directory")
+    session.add_argument("--configuration", help="explicit root configuration ID")
+    session.set_defaults(func=cmd_render_graph)
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)

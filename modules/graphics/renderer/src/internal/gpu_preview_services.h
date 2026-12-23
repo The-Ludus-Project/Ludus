@@ -2894,8 +2894,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     if (invocationOrNull != nullptr)
     {
         uniform.Sampling[2] |= invocationOrNull->Program << LUDUS_GRAPH_PASS_INDEX_SHIFT;
-        constexpr usize SAMPLE_LIMIT_COMPONENT = 3;
-        uniform.Sampling[SAMPLE_LIMIT_COMPONENT] = invocationOrNull->AccumulationSamples;
+        uniform.Sampling[GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = invocationOrNull->AccumulationSamples;
     }
     uniform.Options.Y = invocationOrNull != nullptr ? invocationOrNull->ToneMappingExposure : state.Options.Exposure;
     job.HasNativeRayInvocation = invocationOrNull != nullptr && invocationOrNull->HasNativeRayInvocation == true;

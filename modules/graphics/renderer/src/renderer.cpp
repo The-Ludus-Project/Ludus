@@ -6680,7 +6680,11 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
 }
 } // namespace
 
-Status Renderer::prepareGpuPreviewCamera(GpuPreview handle, const ViewDescription& camera, uint64 revision) noexcept
+Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
+                                         const ViewDescription& camera,
+                                         uint64 revision,
+                                         float32 toneMappingExposure,
+                                         uint32 accumulationSamples) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
@@ -6697,8 +6701,11 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle, const ViewDescriptio
     {
         return Status::CapacityExceeded;
     }
+    internal::GpuPreviewUniform uniform = job.Uniform;
+    uniform.Options.Y = toneMappingExposure;
+    uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = accumulationSamples;
     const Status status = job.CameraUpdate.Prepare(mState->Device,
-                                                   job.Uniform,
+                                                   uniform,
                                                    camera,
                                                    revision,
                                                    GetGpuComputeLayout(*mState->GpuPreview, job),
@@ -6731,6 +6738,8 @@ void Renderer::commitGpuPreviewCamera(GpuPreview handle) noexcept
     job.HasPendingCamera = false;
     job.GpuBytes -= sizeof(internal::GpuPreviewUniform);
     mState->GpuPreview->GpuBytes -= sizeof(internal::GpuPreviewUniform);
+    const uint32 sampleLimit = job.Uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT];
+    job.Info.TargetSamples = sampleLimit != 0 ? sampleLimit : job.Info.TargetSamples;
     job.Info.CompletedSamples = 0;
     job.Info.Complete = false;
 }
