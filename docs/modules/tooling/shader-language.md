@@ -1452,7 +1452,9 @@ luslc lsp --root shaders --include-directory _ludus_ray
   a `ChangeAnnotation` with `needsConfirmation` and a description of the change.
   A client that does not declare `workspaceEdit.documentChanges`, or that sent no
   document version, does not receive this fix; one without
-  `workspaceEdit.changeAnnotationSupport` receives it with no annotation. The server reads the headers again before it offers this fix.
+  `workspaceEdit.changeAnnotationSupport` receives it with no annotation. The server
+  reads the headers again for each request while its last published check offers
+  this fix, so a header that was briefly incomplete does not withdraw it.
 - **Signature help.** `initialize` advertises `signatureHelpProvider`,
   triggered by `(` and `,` and retriggered by `)` and `=`; see
   [Signature help](#signature-help).
@@ -1489,6 +1491,8 @@ generated `.lusl.slang` module stays Slang):
   for the editor to start. The editor edits the source itself, with no wrapper
   around it. For a header, the Editor passes the selected program's source
   as `--translation-unit`. Use an SDK with this option for header navigation.
+  A repeated export leaves files that already hold the same bytes untouched, because the
+  running server reads them.
   `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
 

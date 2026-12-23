@@ -563,7 +563,7 @@ public:
         REQUIRE(actionsOrNull != nullptr);
         actionsOrNull->trigger();
         QMenu* menuOrNull = nullptr;
-        REQUIRE(QTest::qWaitFor(
+        const bool hasMenu = QTest::qWaitFor(
             [&]() {
                 for (QMenu* menu : editor.findChildren<QMenu*>(QStringLiteral("codeEditorCodeActionMenu")))
                 {
@@ -571,7 +571,10 @@ public:
                 }
                 return menuOrNull != nullptr;
             },
-            PREPARATION_WAIT_MILLISECONDS));
+            PREPARATION_WAIT_MILLISECONDS);
+        // The status says why a request opened no menu.
+        INFO(editor.GetShaderContextState().Message.toStdString());
+        REQUIRE(hasMenu == true);
         REQUIRE(menuOrNull->actions().size() == 1);
         REQUIRE(menuOrNull->actions().at(0)->text() == QStringLiteral("Use surface hit as visibility receiver"));
         menuOrNull->actions().at(0)->trigger();

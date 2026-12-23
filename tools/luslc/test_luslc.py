@@ -792,7 +792,11 @@ class LanguageServerTests(unittest.TestCase):
         original = header.read_bytes()
         header.write_bytes(original + b"// Another SDK.\n")
         self.assertEqual(self.request_actions(uri), [])
+        # A tool rewriting the header leaves it empty for a moment. Neither state is remembered.
+        header.write_bytes(b"")
+        self.assertEqual(self.request_actions(uri), [])
         header.write_bytes(original)
+        self.assertEqual(len(self.request_actions(uri)), 1)
         # Each source keeps its warning and offers nothing.
         shared = VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#pragma once\nfloat32 Shade")
         (self.root / "shared.luslh").write_text(shared, encoding="utf-8")
