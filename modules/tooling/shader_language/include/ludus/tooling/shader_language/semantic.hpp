@@ -380,6 +380,9 @@ struct SemanticModel final
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.
     foundation::usize DroppedDiagnosticCount = 0;
+    /// True when the flow rules ran, such as definite assignment. They read only a model without
+    /// name, type or call errors; when false, their absence from Diagnostics proves nothing.
+    bool HasFlowResults = false;
 };
 
 /// How LUSL style rules (naming and bare `bool` operands) report.
@@ -409,6 +412,9 @@ enum class ArgumentRule : foundation::uint8
     Directional,
 };
 
+/// CheckOptions::UnfinishedCall when every call is complete.
+inline constexpr foundation::uint32 NO_UNFINISHED_CALL = 0xffffffffU;
+
 /// Options of Check.
 struct CheckOptions final
 {
@@ -420,6 +426,11 @@ struct CheckOptions final
     /// MAX_SPECIALIZATIONS mean MAX_SPECIALIZATIONS. A call that needs one more is a
     /// `specialization-budget` error, so a package keeps its compile cost within what it declared.
     foundation::usize SpecializationBudget = MAX_SPECIALIZATIONS;
+    /// For editors: the byte offset in request file 0 of the function name of one call the author is
+    /// still writing. That call may leave out required arguments; every other rule applies to the
+    /// arguments it has. When only its missing arguments could tell several overloads apart, the call
+    /// is ambiguous. NO_UNFINISHED_CALL, the default, checks every call completely.
+    foundation::uint32 UnfinishedCall = NO_UNFINISHED_CALL;
 };
 
 /// @brief Check the types, names and calls of a parsed translation unit.

@@ -315,6 +315,7 @@ public:
         // Flow and style rules read a complete, consistent model, so they run only after it checks.
         if (mSink.HasErrors() == false && mSink.HasOutOfMemory() == false && mIsFatal == false)
         {
+            mModel.HasFlowResults = true;
             const internal::AnalysisInputs inputs{mRequest, mInput, mTree, mModel};
             if (internal::AnalyzeFlow(inputs, mSink) == false || internal::AnalyzeAtomics(inputs, mSink) == false ||
                 internal::AnalyzeSpaces(inputs, mSink) == false)
@@ -6922,11 +6923,14 @@ private:
         uint32 bestConversions = 0;
         uint32 ties = 0;
         uint32 candidateCount = 0;
+        uint32 unfinishedCount = 0;
         bool isConstraintFailure = false;
         Array<uint32> tied;
         Array<internal::BindingResult> tiedBindings;
         internal::BindingResult bestBinding;
         internal::BindingResult lastFailure;
+        uint32 unfinished = NO_SYMBOL;
+        internal::BindingResult unfinishedBinding;
         foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS> parameters{};
         for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
         {
@@ -6942,6 +6946,13 @@ private:
             if (isViable == false)
             {
                 lastFailure = binding;
+                // Binding stops at a missing argument only after every written one binds.
+                if (binding.Failure == internal::BindingFailure::Missing && isUnfinishedCall(node) == true)
+                {
+                    ++unfinishedCount;
+                    unfinished = candidate;
+                    unfinishedBinding = binding;
+                }
                 continue;
             }
             if (satisfiesConstraints(candidate, binding) == false)
@@ -6972,7 +6983,19 @@ private:
                 return TypeTable::ERROR_TYPE;
             }
         }
+        if (best == NO_SYMBOL && unfinishedCount == 1 && satisfiesConstraints(unfinished, unfinishedBinding) == true)
+        {
+            best = unfinished;
+            bestBinding = unfinishedBinding;
+        }
         const std::string_view name = getSymbolName(head);
+        if (best == NO_SYMBOL && unfinishedCount > 1)
+        {
+            report(DiagnosticCode::AmbiguousCall,
+                   node,
+                   ComposeMessage("several overloads of '", name, "' accept the arguments written so far"));
+            return TypeTable::ERROR_TYPE;
+        }
         if (best == NO_SYMBOL && isConstraintFailure == true)
         {
             report(DiagnosticCode::TemplateDeduction,
@@ -7121,6 +7144,19 @@ private:
             }
         }
         return declared.TypeParameterCount == 0 || satisfiesConcepts(function, binding.TypeArguments) == true;
+    }
+
+    /// True for the call CheckOptions::UnfinishedCall names by the offset of its function name.
+    [[nodiscard]] bool isUnfinishedCall(uint32 node) const noexcept
+    {
+        if (mOptions.UnfinishedCall == NO_UNFINISHED_CALL)
+        {
+            return false;
+        }
+        const uint32 callee = mTree.Nodes[firstChild(node)].Token;
+        return callee != NO_TOKEN && mInput.Tokens[callee].Location.FileIndex == 0 &&
+               mInput.Tokens[callee].ExpansionIndex == NO_EXPANSION &&
+               mInput.Tokens[callee].Location.ByteOffset == mOptions.UnfinishedCall;
     }
 
     void fillParameterFacts(

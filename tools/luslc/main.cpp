@@ -597,7 +597,7 @@ int main(int argc, char** argv)
         // Base-protocol headers end in CRLF and Content-Length counts bytes; text mode would translate both.
         (void)::_setmode(STANDARD_INPUT, _O_BINARY);
 #endif
-        LanguageServerOptions server;
+        LanguageServiceOptions server;
         server.Root = options.HasRoot == true ? options.Root : std::string_view{};
         server.TranslationUnit = options.TranslationUnit;
         server.IncludeDirectories = BorrowedView<const BorrowedView<const char>>(options.IncludeDirectories.GetData(),

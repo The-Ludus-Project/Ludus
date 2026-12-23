@@ -511,3 +511,42 @@ void Set(in uint32 value, out uint32 result)
     REQUIRE(result.Diagnostics.IsEmpty() == false);
     CHECK(result.Diagnostics[0].Code == DiagnosticCode::InvalidAtomic);
 }
+
+TEST_CASE("An unfinished call may leave out required arguments", "[shader-language][directional]")
+{
+    // `|` marks the function name of the call the author is still writing.
+    const auto check = [](std::string body) {
+        std::string text = std::string(PRELUDE) + "void Overload(in uint32 count, in uint32 size)\n{\n}\n" +
+                           "void Overload(in uint32 count, in float32 weight)\n{\n}\n" +
+                           "void Caller(in Ray ray, inout Queries queries)\n{\n    " + body + "\n}\n";
+        CheckOptions options = MakeDirectional(StyleSetting::Off);
+        const usize mark = text.find('|');
+        if (mark != std::string::npos)
+        {
+            text.erase(mark, 1);
+            options.UnfinishedCall = static_cast<ludus::foundation::uint32>(mark);
+        }
+        return CheckedSource(text, options);
+    };
+    const CheckedSource complete = check("Trace(queries <=> queries);");
+    CHECK(complete.HasDiagnostic(DiagnosticCode::MissingArgument) == true);
+    CHECK(complete.GetModel().HasFlowResults == false);
+
+    const CheckedSource unfinished = check("|Trace(queries <=> queries);");
+    INFO(unfinished.DescribeDiagnostics());
+    CHECK(unfinished.GetStatus() == Status::Ready);
+    CHECK(unfinished.GetModel().HasFlowResults == true);
+
+    // The written arguments keep every rule: direction, types, initialization and overlap.
+    CHECK(check("|Trace(queries => queries);").GetStatus() == Status::Failed);
+    CHECK(check("|Trace(queries <=> ray);").GetStatus() == Status::Failed);
+    const CheckedSource uninitialized = check("Queries local;\n    |Trace(queries <=> local);");
+    CHECK(uninitialized.GetStatus() == Status::Failed);
+    CHECK(uninitialized.GetModel().HasFlowResults == true);
+
+    // The option names one call, and only its missing arguments could choose between the overloads.
+    CHECK(check("|Trace(queries <=> queries);\n    Trace(ray = ray);").HasDiagnostic(DiagnosticCode::MissingArgument) ==
+          true);
+    CHECK(check("|Overload(count = 1);").HasDiagnostic(DiagnosticCode::AmbiguousCall) == true);
+    CHECK(check("|Overload(count = 1, size = 2);").GetStatus() == Status::Ready);
+}
