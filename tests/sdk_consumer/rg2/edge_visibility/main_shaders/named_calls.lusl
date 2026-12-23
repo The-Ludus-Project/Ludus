@@ -78,12 +78,12 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
     EdgeHit edgeHit = 0;
     if (edit == EDGE_VISIBILITY_EDIT_NONE)
     {
-        WaveQuery status = MakeEdgeHit(scene = scene,
+        WaveQuery status = MakeEdgeHit(scene         = scene,
                                        triangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_SEED),
-                                       beginCorner = GetInteger(data, EDGE_VISIBILITY_WORD_BEGIN_CORNER),
-                                       endCorner = GetInteger(data, EDGE_VISIBILITY_WORD_END_CORNER),
-                                       pointWorld = GetVector(data, EDGE_VISIBILITY_WORD_POINT),
-                                       outEdgeHit = out edgeHit);
+                                       beginCorner   = GetInteger(data, EDGE_VISIBILITY_WORD_BEGIN_CORNER),
+                                       endCorner     = GetInteger(data, EDGE_VISIBILITY_WORD_END_CORNER),
+                                       pointWorld    = GetVector(data, EDGE_VISIBILITY_WORD_POINT),
+                                       outEdgeHit    = out edgeHit);
     }
     RayQueryContext caseQueries = inoutQueries;
     uint32 state = GetInteger(data, EDGE_VISIBILITY_WORD_STATE);
