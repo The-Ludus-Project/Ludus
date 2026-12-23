@@ -112,9 +112,13 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 isSimilar == true ? ComputeShiftedWeight(scene, target, neighborReceiver, neighbor, false, inout inoutQueries) : 0;
             // Section 5: halve the radius when the neighbour provides no sample.
             if (weight <= 0)
+            {
                 radiusPixels = max(radiusPixels * 0.5, SPATIAL_MINIMUM_RADIUS_PIXELS);
+            }
             if (isSimilar == false)
+            {
                 continue;
+            }
             // Line 14 MERGE, line 15 Q <- Q + q_n.
             StreamCandidate(neighbor.Sample,
                             weight,
@@ -142,12 +146,16 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
             for (uint32 k = 0; k < neighborCount; ++k)
             {
                 if (selected == CANDIDATE_FIRST_NEIGHBOR + k)
+                {
                     continue;
+                }
                 Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixels[k]);
                 Receiver neighborReceiver =
                     LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
                 if (CanGenerateSample(scene, neighborReceiver, samplePoint, true, inout inoutQueries) == false)
+                {
                     normalizationCount -= neighbor.CandidateCount;
+                }
             }
         }
         // Lines 20-21.

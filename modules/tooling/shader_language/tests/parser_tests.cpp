@@ -139,19 +139,19 @@ TEST_CASE("LUSL parser reads statements", "[shader-language][parser]")
           "(block (variable-declaration x (type float32) (number-literal 0)) (assignment-statement += (name x) "
           "(number-literal 2)) (assignment-statement = (name x) (call-expression (name Foo) (argument (name x)))) "
           "(increment-statement ++ (name i)) (increment-statement -- (name j)))");
-    CHECK(ParseBody("if (a == true) { Go(); } else if (b) Stop(); else {}") ==
+    CHECK(ParseBody("if (a == true) { Go(); } else if (b) { Stop(); } else {}") ==
           "(block (if-statement (binary-expression == (name a) (boolean-literal true)) (block (expression-statement "
-          "(call-expression (name Go)))) (if-statement (name b) (expression-statement (call-expression (name Stop))) "
-          "(block))))");
+          "(call-expression (name Go)))) (if-statement (name b) (block (expression-statement (call-expression "
+          "(name Stop)))) (block))))");
     CHECK(ParseBody("[unroll] for (uint32 i = 0; i < COUNT; i++) { continue; }") ==
           "(block (for-statement (attribute unroll) (variable-declaration i (type uint32) (number-literal 0)) "
           "(binary-expression < (name i) (name COUNT)) (increment-statement ++ (name i)) (block (continue-statement "
           "continue))))");
     CHECK(ParseBody("for (;;) { break; }") ==
           "(block (for-statement (empty) (empty) (empty) (block (break-statement break))))");
-    CHECK(ParseBody("while (x < 1) x += 1; do { discard; } while (y);") ==
-          "(block (while-statement (binary-expression < (name x) (number-literal 1)) (assignment-statement += (name x) "
-          "(number-literal 1))) (do-statement (block (discard-statement discard)) (name y)))");
+    CHECK(ParseBody("while (x < 1) { x += 1; } do { discard; } while (y);") ==
+          "(block (while-statement (binary-expression < (name x) (number-literal 1)) (block (assignment-statement += "
+          "(name x) (number-literal 1)))) (do-statement (block (discard-statement discard)) (name y)))");
     CHECK(ParseBody("switch (mode) { case Mode::Off: [[fallthrough]]; case Mode::On: return; default: break; }") ==
           "(block (switch-statement (name mode) (case-clause case (scope-expression :: (name Mode) (name Off)) "
           "(fallthrough-statement fallthrough)) (case-clause case (scope-expression :: (name Mode) (name On)) "

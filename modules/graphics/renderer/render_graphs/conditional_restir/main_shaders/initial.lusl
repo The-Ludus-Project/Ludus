@@ -20,7 +20,9 @@ float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, 
         SpecularChain chain =
             FollowSpecularChain(scene, launch, inout inoutQueries, primary, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
         if (chain.IsSurface == true)
+        {
             support = TracePrefix(scene, launch, chain.Hit, inout inoutQueries);
+        }
     }
     if (support.IsValid == true)
     {
@@ -42,7 +44,9 @@ float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, 
             SurfaceHit endpoint = 0;
             float32 inverseDensityArea = 0.0;
             if (TrySampleMeshEndpoint(scene, launch, dimension, inout inoutQueries, out endpoint, out inverseDensityArea) == false)
+            {
                 continue;
+            }
             Reservoir suffix = MakeEmptyReservoir(scene, launch);
             suffix.TriangleIndex = endpoint.TriangleIndex;
             suffix.Barycentric = endpoint.Barycentric;
@@ -63,7 +67,9 @@ float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, 
         Reservoir suffix = GenerateScatteringSuffix(scene, launch, suffixBounces, inout inoutQueries, out inverseDensityArea);
         result.CandidateCount = 1;
         if (IsFiniteBits(suffix.TailCoefficient) == false || any(suffix.TailCoefficient < float32x3(0.0)) == true)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        }
         if (suffix.TriangleIndex != SCENE_INVALID_INDEX)
         {
             float32 target = EvaluateTarget(scene, support, suffix, inout inoutQueries);
@@ -73,7 +79,9 @@ float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, 
     FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
     result.Weight *= float32(CRIS_SUFFIX_BOUNCES + 1); // Inverse discrete path-length PMF.
     if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
     // The internal endpoint RIS is ONE canonical mixture sample. Its confidence must not depend on
     // the random length, or later M-weighted averages would preferentially weight shorter paths.
     result.CandidateCount = 1;

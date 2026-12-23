@@ -155,12 +155,18 @@ bool TryPrepareTriangleLightPolygons(in ReceiverLightingFrame frame,
     outPolygons.SpecularIntegral = 0;
     ProjectedPolygonInput polygon = MakeTrianglePolygonInput(frame, position0World, position1World, position2World);
     if (TryPrepareProjectedSolidAnglePolygon(polygon, out outPolygons.Diffuse) == false)
+    {
         return false;
+    }
     outPolygons.DiffuseIntegral = outPolygons.Diffuse.ProjectedSolidAngle / PI;
     if (frame.HasSpecular == false)
+    {
         return true;
+    }
     if (TryPrepareLinearlyTransformedCosinePolygon(polygon, frame.Specular, out outPolygons.Specular) == false)
+    {
         return false;
+    }
     outPolygons.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(outPolygons.Specular);
     return true;
 }
@@ -179,17 +185,23 @@ bool TryApproximateTriangleLightIntegrals(in ReceiverLightingFrame frame,
     ProjectedPolygonInput polygon = MakeTrianglePolygonInput(frame, position0World, position1World, position2World);
     ApproximatePolygonIntegral diffuse = 0;
     if (TryApproximateClampedCosinePolygonIntegral(polygon, out diffuse) == false)
+    {
         return false;
+    }
     bool hasVertexAboveHorizon =
         polygon.PositionsTangent[0].z > 0 || polygon.PositionsTangent[1].z > 0 || polygon.PositionsTangent[2].z > 0;
     float32x2 integrals = float32x2(0);
     if (hasVertexAboveHorizon == true)
+    {
         integrals.x = max(diffuse.Integral, APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+    }
     if (frame.HasSpecular == true)
     {
         ApproximatePolygonIntegral specular = 0;
         if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon, frame.Specular, out specular) == false)
+        {
             return false;
+        }
         integrals.y = specular.Integral;
     }
     outIntegrals = integrals;
@@ -232,7 +244,9 @@ float32x2 ComputeClampedOptimalMisWeights(in float32x2 coefficients, in float32x
 {
     float32 densitySum = densities.x + densities.y;
     if ((densitySum > 0) == false)
+    {
         return float32x2(0);
+    }
     float32x2 balance = densities / densitySum;
     float32x2 weightedDensities = coefficients * densities;
     float32 weightedSum = weightedDensities.x + weightedDensities.y;
@@ -252,7 +266,9 @@ float32 EvaluateSurrogateTriangleProbability(in float32 emissiveCategoryProbabil
                                              in uint32 candidateCount)
 {
     if ((emissiveCategoryProbability > 0) == false || (target > 0) == false || (sourcePmf > 0) == false)
+    {
         return 0;
+    }
     float32 inclusionBound = min(1.0, float32(candidateCount) * sourcePmf);
     // Compare before dividing, so a tiny Z-hat never overflows the ratio.
     float32 resampledProbability = normalizationEstimate > 0 && target < inclusionBound * normalizationEstimate

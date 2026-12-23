@@ -11,7 +11,9 @@ bool HasPreviousFgPool(in RWStructuredBuffer<uint32x4> inputWords, in SceneConte
 float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in UpdateGuideDirectionsResources resources)
 {
     if (HasFgPoolCapacity(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    {
         return float32x3(0);
+    }
     bool hasHistory = HasPreviousFgPool(resources.Pool.Words, scene, launch);
     uint32 lightCount = GetLightCount(scene);
     for (uint32 light = GetFgPixel(launch); light < lightCount; light += GetFgPixelCount(launch))
@@ -19,14 +21,20 @@ float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inou
         uint32 address = GetFgLightAddress(light);
         uint32 total = 0;
         if (hasHistory == true)
+        {
             for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
-            total += resources.Pool.Words[address + 1 + cell].y;
+            {
+                total += resources.Pool.Words[address + 1 + cell].y;
+            }
+        }
         for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
         {
             uint32x4 entry = resources.Pool.Words[address + 1 + cell];
             float32 probability = hasHistory == true ? asfloat(entry.x) : 1 / float32(FG_DIRECTION_CELLS);
             if (total > 0)
+            {
                 probability = lerp(probability, float32(entry.y) / float32(total), FG_GUIDING_ALPHA);
+            }
             resources.Pool.Words[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);
         }
         uint32x4 header = resources.Pool.Words[address];
@@ -39,7 +47,9 @@ float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inou
 float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in UpdateGuideLightsResources resources)
 {
     if (HasFgPoolCapacity(resources.Pool.Words, scene, launch, inout inoutQueries) == false || GetFgPixel(launch) != 0)
+    {
         return float32x3(0);
+    }
     uint32 lightCount = GetLightCount(scene);
     uint32 finiteCount = 0;
     uint32 totalContribution = 0;
@@ -70,7 +80,9 @@ float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout Ra
         {
             probability = asfloat(header.x);
             if (totalContribution > 0)
+            {
                 probability = lerp(probability, float32(header.z) / float32(totalContribution), FG_GUIDING_ALPHA);
+            }
         }
         uint32 count = isFinite == true ? uint32(floor(1 + probability * float32(requestedPaths - finiteCount))) : 0;
         cumulative += count;

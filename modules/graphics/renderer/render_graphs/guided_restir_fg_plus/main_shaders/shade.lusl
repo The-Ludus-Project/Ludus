@@ -24,7 +24,9 @@ float32x3 ShadeGuidedFg(in SceneContext scene, in RayLaunch launch, inout RayQue
     }
     FgPathReservoir reservoir = LoadFgPath(resources.SpatialPaths.Words, resources.CausticHistory.Words, false, GetFgPixel(launch));
     if (IsCurrentFgPath(reservoir, scene, launch, inout inoutQueries) == false)
+    {
         return float32x3(0);
+    }
     FgCausticReservoir caustic = LoadFgCaustic(resources.SpatialPaths.Words, resources.CausticHistory.Words, launch, false);
     if (caustic.Version != FG_VERSION)
     {
@@ -36,13 +38,17 @@ float32x3 ShadeGuidedFg(in SceneContext scene, in RayLaunch launch, inout RayQue
     FgPoint receiver = TraceFgCamera(scene, launch, key, inout inoutQueries, out emission);
     float32x3 direct = emission;
     if (receiver.IsValid == true)
+    {
         direct += EstimateFgDirect(scene, launch, receiver, inout inoutQueries);
+    }
     FgPoint reservoirReceiver = LoadFgReceiver(scene, reservoir, inout inoutQueries);
     float32x3 indirect = EvaluateFgPath(scene, reservoir, reservoirReceiver, false, inout inoutQueries) * reservoir.Weight;
     float32x3 causticRadiance = EvaluateFgCaustic(scene, launch, caustic.Photon, inout inoutQueries) * caustic.Weight;
     float32x3 radiance = direct + indirect + causticRadiance;
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     switch (FgRadianceComponent(FG_RADIANCE_COMPONENT))
     {
         case FgRadianceComponent::Direct:

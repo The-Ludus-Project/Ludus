@@ -24,11 +24,15 @@ float32x3 ShadeRestirGi(in SceneContext scene, in RayLaunch launch, inout RayQue
     }
     Receiver receiver = 0;
     if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == false)
+    {
         return inoutQueries.HasFailed == false ? receiver.Radiance : float32x3(0);
+    }
     SurfaceHit hit = receiver.Hit;
     ShadingPoint shadingPoint = 0;
     if (TryMakeShadingPoint(scene, hit, -hit.IncomingRay.DirectionWorld, inout inoutQueries, out shadingPoint) == false)
+    {
         return float32x3(0);
+    }
     if (reservoir.ReceiverTriangleIndex != hit.TriangleIndex ||
         all(reservoir.ReceiverBarycentric == hit.Barycentric) == false)
     {

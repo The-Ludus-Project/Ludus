@@ -6,7 +6,9 @@
 float32x3 RecordPathGuiding(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in RecordPathGuidingResources resources)
 {
     if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    {
         return float32x3(0);
+    }
     FgPathReservoir reservoir = LoadFgPath(resources.Pool.Words, resources.SpatialPaths.Words, true, GetFgPixel(launch));
     if (IsCurrentFgPath(reservoir, scene, launch, inout inoutQueries) == true && reservoir.Weight > 0)
     {
