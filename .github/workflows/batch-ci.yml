@@ -31,9 +31,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: batch-promotion
+    # checks: a scheduled tick reads the last batch's job annotations to leave the
+    # promotion slot to a pending runner retry.
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       should_run: ${{ steps.capture.outputs.should_run }}
       base_sha: ${{ steps.capture.outputs.base_sha }}
@@ -60,6 +63,7 @@ jobs:
         id: capture
         env:
           GH_TOKEN: ${{ steps.attempt-token.outputs.token }}
+          ACTIONS_TOKEN: ${{ github.token }}
           SHOULD_RETRY: ${{ inputs.retry }}
         run: |
           arguments=()

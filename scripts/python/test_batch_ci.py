@@ -70,6 +70,17 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.capture(retry=True)["should_run"], "true")
         self.client.request.assert_not_called()
 
+    def test_a_batch_awaiting_a_runner_retry_defers_capture_without_marking(self):
+        self.heads[batch_ci.ATTEMPT_BRANCH] = BASE
+        result = self.capture(awaited_retry=lambda: 42)
+        self.assertEqual(result["should_run"], "false")
+        self.assertIn("Batch run 42 lost jobs for lack of a runner", result["reason"])
+        self.client.request.assert_not_called()
+        self.git.assert_not_called()
+        # Ticks with nothing to capture never ask.
+        self.heads["develop"] = BASE
+        self.capture(awaited_retry=mock.Mock(side_effect=AssertionError))
+
     def test_next_candidate_advances_marker_without_force(self):
         self.heads[batch_ci.ATTEMPT_BRANCH] = BASE
         self.capture()
@@ -980,7 +991,8 @@ def batch_job(job_id, name, conclusion="success", runner="GitHub Actions 1", sta
 class RetryClient:
     """Serves a batch run whose attempts are scripted as job listings."""
 
-    def __init__(self, attempts, annotations=None, newer_runs=None):
+    def __init__(self, attempts, annotations=None, newer_runs=None, refuse_together=False):
+        self.refuse_together = refuse_together
         self.attempts = attempts
         self.attempt = 1
         self.annotations = annotations or {}
@@ -991,6 +1003,12 @@ class RetryClient:
     def request(self, path, method="GET", data=None):
         self.requests.append((method, path))
         if method == "POST":
+            if path == "actions/runs/42/rerun-failed-jobs":
+                if self.refuse_together:
+                    raise batch_ci.BatchError("GitHub POST failed with HTTP 403.")
+                self.reruns.append("failed")
+                self.attempt += 1
+                return {}
             match = re.fullmatch(r"actions/jobs/(\d+)/rerun", path)
             assert match is not None, path
             self.reruns.append(int(match.group(1)))
@@ -1047,9 +1065,71 @@ class RunnerRetryTests(unittest.TestCase):
         self.assertIn(batch_ci.RETRY_DELAY_SECONDS, sleeps)
         self.assertIn("Retry 1 of 2: re-running native / macOS native backends and diagnostics", lines[0])
         self.assertEqual(lines[-1], "No job was cancelled for lack of a runner.")
-        # The delay is spent before the re-run request, not after it.
+        # The newer-batch check directly precedes the request, after the delay.
         rerun_index = client.requests.index(("POST", "actions/jobs/7/rerun"))
-        self.assertTrue(any(path.startswith("actions/workflows/") for _, path in client.requests[:rerun_index]))
+        self.assertTrue(client.requests[rerun_index - 1][1].startswith("actions/workflows/"))
+
+    def test_a_batch_that_starts_during_the_delay_supersedes_the_retry(self):
+        newer = {"id": 50, "status": "in_progress", "jobs": [batch_job(52, "native / changes", status="queued")]}
+        client = RetryClient([self.expired_attempt()], annotations={7: [UNACQUIRED]})
+        now = [START]
+
+        def sleep(seconds):
+            now[0] += timedelta(seconds=seconds)
+            client.newer_runs = [newer]
+
+        _, lines = batch_ci.retry_unacquired(client, 42, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(client.reruns, [])
+        self.assertIn("newer batch", lines[-1])
+
+    # Batch run 51246438429: two jobs found no runner. Re-running one per round let a
+    # newer batch take the slot before the other ran, so nothing was promoted.
+    ASAN = "native / macOS ASan and UBSan"
+    WIKI = "wiki-macos / Documentation tools (macos-15)"
+
+    def two_lost_jobs(self, first_id=7, wiki_at="2026-12-23T05:05:00Z", asan_at="2026-12-23T04:55:36Z"):
+        return [batch_job(1, "Capture develop candidate"),
+                batch_job(first_id, self.ASAN, "cancelled", runner="", completed_at=asan_at),
+                batch_job(first_id + 1, self.WIKI, "cancelled", runner="", completed_at=wiki_at),
+                batch_job(4, "native / Ubuntu Clang", "failure")]
+
+    def test_every_unacquired_job_is_rerun_in_one_round(self):
+        passed = [batch_job(20, self.ASAN), batch_job(21, self.WIKI), batch_job(22, "native / Ubuntu Clang")]
+        client = RetryClient([self.two_lost_jobs(), passed], annotations={7: [UNACQUIRED], 8: [UNACQUIRED]})
+        (needs_attention, lines), _ = self.run_retry(client)
+        self.assertEqual((needs_attention, client.reruns), (False, ["failed"]))
+        self.assertIn(self.ASAN, lines[0])
+        self.assertIn(self.WIKI, lines[0])
+        self.assertEqual(len(lines), 2)
+
+    def test_jobs_lost_again_after_a_joint_rerun_stay_bounded(self):
+        attempts = [self.two_lost_jobs(7), self.two_lost_jobs(17, "2026-12-23T07:00:00Z", "2026-12-23T07:01:00Z"),
+                    self.two_lost_jobs(27, "2026-12-23T08:00:00Z", "2026-12-23T08:01:00Z")]
+        client = RetryClient(attempts, annotations={job: [UNACQUIRED] for job in (7, 8, 17, 18, 27, 28)})
+        (needs_attention, lines), _ = self.run_retry(client)
+        self.assertEqual((needs_attention, client.reruns), (True, ["failed", "failed"]))
+        self.assertIn("after 2 retries", lines[-1])
+
+    def test_a_joint_rerun_that_skips_cancelled_jobs_falls_back_to_one_at_a_time(self):
+        # The new attempt only copied both jobs: same names and completion times.
+        asan_done = [batch_job(30, self.ASAN), self.two_lost_jobs(37)[2], batch_job(31, "native / Ubuntu Clang")]
+        passed = [batch_job(40, self.ASAN), batch_job(41, self.WIKI)]
+        client = RetryClient([self.two_lost_jobs(7), self.two_lost_jobs(17), asan_done, passed],
+                             annotations={7: [UNACQUIRED], 8: [UNACQUIRED]})
+        (needs_attention, lines), _ = self.run_retry(client)
+        # The ineffective attempt costs no round: both jobs still get their own.
+        self.assertEqual((needs_attention, client.reruns), (False, ["failed", 17, 38]))
+        self.assertIn("re-ran none of those jobs", lines[1])
+        self.assertIn("Retry 2 of 2", lines[3])
+
+    def test_a_refused_joint_rerun_reruns_one_job(self):
+        passed = [batch_job(20, self.ASAN), batch_job(21, self.WIKI)]
+        client = RetryClient([self.two_lost_jobs(), passed], annotations={7: [UNACQUIRED], 8: [UNACQUIRED]},
+                             refuse_together=True)
+        with mock.patch("sys.stderr"):
+            (_, lines), _ = self.run_retry(client)
+        self.assertEqual(client.reruns, [7])
+        self.assertNotIn(self.WIKI, lines[0])
 
     def test_retries_are_bounded_and_end_as_a_capacity_failure(self):
         attempts = [self.expired_attempt(7), self.expired_attempt(11), self.expired_attempt(12)]
@@ -1134,8 +1214,9 @@ class RunnerRetryTests(unittest.TestCase):
         self.assertEqual(sleeps.count(batch_ci.WATCH_INTERVAL_SECONDS), 3)
 
     def test_a_carried_unacquired_job_is_retried_in_a_later_round(self):
-        # Batch run 45203619841: two jobs found no runner. The first round re-ran one;
-        # the re-run attempt copied the other under a new id without its annotations.
+        # Batch run 45203619841: two jobs found no runner. The first round re-ran one
+        # (as it still does if GitHub refuses the joint request); the re-run attempt
+        # copied the other under a new id without its annotations.
         oracle = "native / macOS GPU reference oracle"
         butler = "sdk / Pinned butler installation (macos-15)"
         cancelled_at = "2026-11-23T15:50:26Z"
@@ -1149,7 +1230,8 @@ class RunnerRetryTests(unittest.TestCase):
                   batch_job(9, "native / Ubuntu Clang")]
         third = [batch_job(1, "Capture develop candidate"), batch_job(8, oracle),
                  batch_job(22, butler), batch_job(9, "native / Ubuntu Clang")]
-        client = RetryClient([first, second, third], annotations={7: [UNACQUIRED], 20: [UNACQUIRED]})
+        client = RetryClient([first, second, third], annotations={7: [UNACQUIRED], 20: [UNACQUIRED]},
+                             refuse_together=True)
         (needs_attention, lines), _ = self.run_retry(client)
         self.assertFalse(needs_attention)
         self.assertEqual(client.reruns, [7, 21])
@@ -1159,7 +1241,8 @@ class RunnerRetryTests(unittest.TestCase):
         # A copy matches only the same name and completion time of an unacquired job.
         moved = [dict(job) for job in second]
         moved[2]["completed_at"] = "2026-11-23T16:00:00Z"
-        client = RetryClient([first, moved], annotations={7: [UNACQUIRED], 20: [UNACQUIRED]})
+        client = RetryClient([first, moved], annotations={7: [UNACQUIRED], 20: [UNACQUIRED]},
+                             refuse_together=True)
         (needs_attention, lines), _ = self.run_retry(client)
         self.assertEqual((needs_attention, client.reruns), (False, [7]))
         self.assertEqual(lines[-1], "No job was cancelled for lack of a runner.")
@@ -1167,6 +1250,72 @@ class RunnerRetryTests(unittest.TestCase):
     def test_summary_marks_attention(self):
         self.assertIn("needs attention", batch_ci.describe_retry(True, ["x"]))
         self.assertEqual(batch_ci.describe_retry(False, ["x"]), "### Runner retry\n\n- x\n")
+
+
+class AwaitedRetryTests(unittest.TestCase):
+    """A scheduled tick leaves the promotion slot to a retry that is about to run."""
+
+    LOST = "native / macOS ASan and UBSan"
+
+    def awaited(self, *, age=60, conclusion="cancelled", attempt=1, annotations=None, attempts=None, extra=()):
+        completed = (START - timedelta(seconds=age)).isoformat()
+        attempts = attempts or [[batch_job(7, self.LOST, "cancelled", runner="", completed_at="t1")]]
+        idle = [batch_job(51, "Capture develop candidate"), batch_job(52, "native", "skipped", runner="")]
+        annotations = {7: [UNACQUIRED]} if annotations is None else annotations
+        runs = [{"id": 90, "status": "in_progress"}, {"id": 50, "status": "completed", "conclusion": "cancelled"},
+                {"id": 42, "status": "completed", "conclusion": conclusion, "run_attempt": attempt,
+                 "updated_at": completed}]
+
+        def request(path, method="GET", data=None):
+            self.assertEqual(method, "GET")
+            if path.startswith("actions/workflows/batch-ci.yml/runs"):
+                return {"workflow_runs": runs}
+            match = re.fullmatch(r"actions/runs/(\d+)(?:/attempts/(\d+))?/jobs.*", path)
+            if match is not None:
+                jobs = idle if match.group(1) == "50" else [*attempts[int(match.group(2) or attempt) - 1], *extra]
+                return {"total_count": len(jobs), "jobs": jobs}
+            match = re.fullmatch(r"check-runs/(\d+)/annotations.*", path)
+            self.assertIsNotNone(match, path)
+            return [{"message": message} for message in annotations.get(int(match.group(1)), [])]
+
+        return batch_ci.run_awaiting_retry(mock.Mock(request=request), 90, now=START)
+
+    def test_recent_capacity_loss_is_awaited_past_idle_ticks(self):
+        self.assertEqual(self.awaited(), 42)
+        self.assertGreater(batch_ci.RETRY_DEFERRAL_SECONDS, batch_ci.RETRY_DELAY_SECONDS)
+
+    def test_nothing_else_defers_the_schedule(self):
+        self.assertIsNone(self.awaited(age=batch_ci.RETRY_DEFERRAL_SECONDS))
+        self.assertIsNone(self.awaited(conclusion="success"))
+        self.assertIsNone(self.awaited(annotations={7: ["The operation was canceled."]}))
+        self.assertIsNone(self.awaited(extra=[batch_job(9, "windows / MSBuild", "failure")]))
+        self.assertIsNone(self.awaited(extra=[batch_job(9, batch_ci.STOP_JOB)]))
+
+    def test_later_attempts_recognize_copies_until_retries_run_out(self):
+        first = [batch_job(7, self.LOST, "cancelled", runner="", completed_at="t1")]
+        copied = [batch_job(17, self.LOST, "cancelled", runner="", completed_at="t1")]
+        self.assertEqual(self.awaited(attempt=2, attempts=[first, copied]), 42)
+        self.assertIsNone(self.awaited(attempt=batch_ci.MAX_ACQUISITION_RETRIES + 1, attempts=[first, copied, copied]))
+
+    def test_only_scheduled_ticks_ask_and_an_unanswered_check_does_not_block_capture(self):
+        environment = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "example/engine",
+                       "ACTIONS_TOKEN": "test-token", "GITHUB_RUN_ID": "90"}
+        with mock.patch("batch_ci.run_awaiting_retry", return_value=42) as check, mock.patch("sys.stderr"):
+            with mock.patch.dict("os.environ", environment):
+                self.assertIsNone(batch_ci.scheduled_retry_check())
+                check.assert_not_called()
+                os.environ["GITHUB_EVENT_NAME"] = "schedule"
+                self.assertEqual(batch_ci.scheduled_retry_check(), 42)
+                check.side_effect = batch_ci.BatchError("HTTP 403")
+                self.assertIsNone(batch_ci.scheduled_retry_check())
+                del os.environ["ACTIONS_TOKEN"]
+                self.assertIsNone(batch_ci.scheduled_retry_check())
+
+    def test_capture_job_can_read_runs_and_annotations(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/batch-ci.yml").read_text()
+        job = split_jobs(workflow)["snapshot"]
+        self.assertEqual(read_permissions(job, "    "), {"contents": "read", "actions": "read", "checks": "read"})
+        self.assertIn("          ACTIONS_TOKEN: ${{ github.token }}\n", job)
 
 
 class RunnerRetryWorkflowTests(unittest.TestCase):
