@@ -1644,6 +1644,12 @@ Pass a writable raw port's `.Words` to helpers taking an
 Hit and miss callbacks can declare their own final Resources parameter to
 access the same named ports as their ray generator.
 
+A build compiles every program in the manifest, including programs whose passes the
+selected route skips. For a pass outside every selected plan, the build takes the
+record of a structured Buffer port and the type of a named texture port from the
+graph document. The callback therefore compiles against the same Resources fields
+whichever route is selected.
+
 For spatial reuse, read neighbours from one allocation and write the other, then
 swap their input order in the next pass. Separate passes establish GPU visibility;
 there is no cross-thread synchronization between arbitrary pixels inside a dispatch.
@@ -10939,7 +10945,8 @@ The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
 authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
-depth 16. The native shader worker retains
+depth 16. Slang modules lowered from LUSL sources are derived data and do not count
+toward the 4 MiB; their total is bounded to 8 MiB. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
