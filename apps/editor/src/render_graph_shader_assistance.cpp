@@ -525,7 +525,14 @@ bool RenderGraphShaderAssistance::stageInProcess(const RenderGraphLuslContext& c
             identity.addData(QCryptographicHash::hash(file.value(), QCryptographicHash::Sha256));
         }
     }
-    const QDir root(mTemporary.filePath(CONTEXT_ROOT));
+    // Use one physical path for the service root and every document URI. The service
+    // opens a rooted filesystem, and macOS normally places TMPDIR below the /var link.
+    const QString temporary = QFileInfo(mTemporary.path()).canonicalFilePath();
+    if (temporary.isEmpty() == true)
+    {
+        return false;
+    }
+    const QDir root(QDir(temporary).filePath(CONTEXT_ROOT));
     const QString name = QString::fromLatin1(identity.result().toHex());
     if (root.exists(name) == false && QDir(root).removeRecursively() == false)
     {
