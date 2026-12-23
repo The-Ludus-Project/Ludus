@@ -236,6 +236,32 @@ TEST_CASE("Choosing a shader context from the status bar picker drops the previo
     CHECK(editor.GetShaderContextState().Selected == QStringLiteral("Depth"));
     CHECK(contextsOrNull->currentData().toString() == QStringLiteral("Depth"));
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
+    REQUIRE(assistance.HasCurrentResourceApi() == true);
+    CHECK(assistance.MatchesProgram(QStringLiteral("Color")) == false);
+    CHECK(assistance.MatchesProgram(QStringLiteral("Depth")) == true);
+
+    // Supersede a running request with two graph edits while the source bytes stay identical.
+    const QString graphFile = QStringLiteral("rasterize.lurender.json");
+    const QByteArray original = graph.GetDraft(graphFile);
+    REQUIRE(editor.RequestShaderContext(QStringLiteral("Depth")) == true);
+    REQUIRE(jobOrNull->IsActive() == true);
+    QSignalSpy published(&assistance, &RenderGraphShaderAssistance::ResourceApiChanged);
+    QByteArray disconnected = original;
+    disconnected.replace("draw.color", "draw.stale");
+    REQUIRE(disconnected != original);
+    for (const QByteArray& bytes : {disconnected, original})
+    {
+        REQUIRE(graph.SetText(graphFile, bytes) == RenderGraphDocumentStatus::Ok);
+        assistance.Update(temporary.path(),
+                          1,
+                          QStringLiteral("main.lushader.json"),
+                          sourceFile,
+                          MakeSettings(temporary));
+        CHECK(assistance.HasCurrentResourceApi() == false);
+    }
+    REQUIRE(QTest::qWaitFor([&]() { return assistance.HasCurrentResourceApi(); }, PREPARATION_WAIT_MILLISECONDS));
+    CHECK(published.size() == 1);
+    CHECK(assistance.GetSelectedContext() == QStringLiteral("Depth"));
 }
 
 TEST_CASE("F12 and modifier-click resolve definitions in a shared LUSL header's selected draft",

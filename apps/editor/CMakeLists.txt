@@ -785,6 +785,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_shader_explorer.h src/render_graph_shader_explorer.cpp
     src/internal/render_graph_stage_bar.h src/render_graph_stage_bar.cpp
     src/internal/render_graph_shader_navigation.h src/render_graph_shader_navigation.cpp
+    src/internal/render_graph_pass_bindings.h src/render_graph_pass_bindings.cpp
+    src/internal/render_graph_resource_repair.h src/render_graph_resource_repair.cpp
     src/internal/render_graph_availability.h src/render_graph_availability.cpp
     src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/render_graph_navigation.h src/render_graph_navigation.cpp
@@ -2566,7 +2568,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
     ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph"
-        --order decl)
+        --order decl "~[rw3]")
+    add_test(NAME ludus_render_graph_bindings COMMAND ludus_render_graph_configuration_tests "[rw3]")
+    set_tests_properties(ludus_render_graph_bindings PROPERTIES LABELS "editor;render-graph"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
         set(opaque_resolve_validator_arguments)
         if(LUDUS_SPIRV_VALIDATOR)

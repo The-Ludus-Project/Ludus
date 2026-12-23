@@ -399,3 +399,15 @@ TEST_CASE("Shader API normalises hanging indentation and wraps cleanly at narrow
         CHECK(visualLine.naturalTextWidth() <= static_cast<qreal>(viewportWidth));
     }
 }
+
+TEST_CASE("Shader API scopes a shared file to the stage's program", "[editor][shader-api]")
+{
+    const QByteArray manifest = QByteArrayLiteral(
+        R"({"programs":[{"id":"First","function":"FirstEntry","source":"kernels.lusl","stage":"compute"},)"
+        R"({"id":"Second","function":"SecondEntry","source":"kernels.lusl","stage":"compute"}]})");
+    const QString source = QStringLiteral("kernels.lusl");
+    const QString selected = DescribeShaderInterface(manifest, source, {}, {}, QStringLiteral("Second"));
+    CHECK(selected.contains(QStringLiteral("SecondEntry")) == true);
+    CHECK(selected.contains(QStringLiteral("FirstEntry")) == false);
+    CHECK(DescribeShaderInterface(manifest, source).contains(QStringLiteral("FirstEntry")) == true);
+}
