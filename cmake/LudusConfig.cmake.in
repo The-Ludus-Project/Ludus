@@ -182,6 +182,7 @@ if(NOT "@CMAKE_SYSTEM_NAME@" STREQUAL "Windows" OR @LUDUS_BUILD_WINDOWS_RUNTIME@
     include("${CMAKE_CURRENT_LIST_DIR}/LudusRendererShaders.cmake")
     include("${CMAKE_CURRENT_LIST_DIR}/LudusRenderGraph.cmake")
     include("${CMAKE_CURRENT_LIST_DIR}/LudusReflection.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/LudusRenderCallbacks.cmake")
 endif()
 
 # Gameplay project helper (project-live-reload). Only present when the installed
@@ -189,8 +190,6 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/LudusGame.cmake")
     include("${CMAKE_CURRENT_LIST_DIR}/LudusGame.cmake")
 endif()
-
-include("${CMAKE_CURRENT_LIST_DIR}/LudusRenderCallbacks.cmake")
 
 # Public application compile/link policy helper for generated templates. Applies
 # C++23 + no-exceptions to an application target WITHOUT exporting engine
