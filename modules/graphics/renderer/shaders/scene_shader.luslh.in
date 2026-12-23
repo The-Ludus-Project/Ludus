@@ -413,5 +413,9 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare IsSceneViewTriangleOnly MakeSceneShadowRay
 @declare TraceClosestInteraction TestRayVisibility TestInteractionVisibility SpawnInteractionRay
 @declare TryGetInteractionTriangle TryGetSurfaceHit EvaluateInteractionMaterial EvaluateInteractionEmission
+@declare EvaluateInteractionLightAlongRay
 @declare EncodeSceneHitRecord DecodeSceneHitRecord
+/// Analytic spheres and unbounded planes (scene_analytic.slang), served by the "Analytic" scene query provider.
+@declare SCENE_REPRESENTATION_ANALYTIC SceneAnalyticKind SceneAnalyticSurface
+@declare GetAnalyticSurfaceCount GetAnalyticSurface
 @end

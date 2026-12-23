@@ -5,6 +5,7 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <cstring>
+#include <limits>
 
 namespace
 {
@@ -698,4 +699,96 @@ TEST_CASE("Cooked v6 carries linear surface maps, emission maps and vertex tange
         REQUIRE(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
         REQUIRE(scene.Materials[0].SurfaceTexture == 1);
     }
+}
+
+namespace
+{
+/// Trailer of a version 21 bundle: a sphere and a plane that use the fixture's only material.
+struct AnalyticTrailerFixture final
+{
+    uint32 Count = 2;
+    uint64 SphereSourceId = 71;
+    uint32 SphereKind = sceneFormat::ANALYTIC_SPHERE;
+    uint32 SphereMaterial = 0;
+    float32 SphereRadius = 2;
+    float32 PlaneHeight = -1;
+};
+constexpr uint64 PLANE_SOURCE_ID = 72;
+Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
+{
+    SurfaceFixture base;
+    base.Version = sceneFormat::VERSION_21;
+    Array<uint8> bytes = MakeSurfaceFixture(base);
+    const auto writeInteger = [&](uint32 value) {
+        const usize offset = bytes.GetSize();
+        REQUIRE(bytes.TryResize(offset + sizeof(value)) == true);
+        REQUIRE(
+            ludus::foundation::core::TryWriteLittleEndian<uint32>(value, {bytes.GetData() + offset, sizeof(value)}) ==
+            true);
+    };
+    const auto writeSurface = [&](uint64 sourceId, uint32 kind, uint32 material, float32 scale, float32 height) {
+        constexpr uint32 WORD_BITS = 32;
+        writeInteger(static_cast<uint32>(sourceId));
+        writeInteger(static_cast<uint32>(sourceId >> WORD_BITS));
+        writeInteger(kind);
+        writeInteger(material);
+        for (float32 value : {scale, 0.F, 0.F, 0.F, scale, 0.F, 0.F, 0.F, scale, 0.F, height, 0.F})
+        {
+            uint32 bits = 0;
+            std::memcpy(&bits, &value, sizeof(value));
+            writeInteger(bits);
+        }
+    };
+    writeInteger(fixture.Count);
+    writeSurface(fixture.SphereSourceId, fixture.SphereKind, fixture.SphereMaterial, fixture.SphereRadius, 0);
+    writeSurface(PLANE_SOURCE_ID, sceneFormat::ANALYTIC_PLANE, 0, 1, fixture.PlaneHeight);
+    return bytes;
+}
+} // namespace
+TEST_CASE("Cooked v21 carries analytic spheres and unbounded planes and rejects invalid ones atomically",
+          "[resources][scene][analytic-surface]")
+{
+    const Array<uint8> bytes = MakeAnalyticFixture();
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    CHECK(scene.AnalyticSurfaces[0].SourceId == 71);
+    CHECK(scene.AnalyticSurfaces[0].Kind == r::SceneAnalyticSurfaceKind::Sphere);
+    CHECK(scene.AnalyticSurfaces[0].Transform.Columns[1].Y == 2);
+    CHECK(scene.AnalyticSurfaces[1].SourceId == PLANE_SOURCE_ID);
+    CHECK(scene.AnalyticSurfaces[1].Kind == r::SceneAnalyticSurfaceKind::Plane);
+    CHECK(scene.AnalyticSurfaces[1].Transform.Translation.Y == -1);
+    r::SceneDefinition copy;
+    REQUIRE(scene.TryCopyTo(copy) == r::Status::Ok);
+    REQUIRE(copy.AnalyticSurfaces.GetSize() == 2);
+    CHECK(copy.AnalyticSurfaces[1].SourceId == PLANE_SOURCE_ID);
+
+    // Any truncation, including inside the trailer, keeps the last good definition.
+    for (usize count = 0; count < bytes.GetSize(); ++count)
+    {
+        REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), count, scene) == r::Status::Failed);
+        REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    }
+    for (const AnalyticTrailerFixture& invalid :
+         {AnalyticTrailerFixture{ .Count = 1 },
+          AnalyticTrailerFixture{ .Count = 3 },
+          AnalyticTrailerFixture{ .Count = sceneFormat::MAX_ANALYTIC_SURFACES + 1 },
+          AnalyticTrailerFixture{ .SphereSourceId = 0 },
+          AnalyticTrailerFixture{ .SphereSourceId = PLANE_SOURCE_ID },
+          AnalyticTrailerFixture{ .SphereSourceId = 1 },
+          AnalyticTrailerFixture{ .SphereKind = 0 },
+          AnalyticTrailerFixture{ .SphereKind = sceneFormat::ANALYTIC_PLANE + 1 },
+          AnalyticTrailerFixture{ .SphereMaterial = 1 },
+          AnalyticTrailerFixture{ .SphereRadius = 0 },
+          AnalyticTrailerFixture{ .SphereRadius = std::numeric_limits<float32>::infinity() },
+          AnalyticTrailerFixture{ .PlaneHeight = std::numeric_limits<float32>::quiet_NaN() }})
+    {
+        const Array<uint8> malformed = MakeAnalyticFixture(invalid);
+        REQUIRE(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
+        REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    }
+
+    // A mirrored transform is invertible, so it is valid.
+    const Array<uint8> mirrored = MakeAnalyticFixture({ .SphereRadius = -2 });
+    CHECK(r::SceneDefinition::Decode(mirrored.GetData(), mirrored.GetSize(), scene) == r::Status::Ok);
 }

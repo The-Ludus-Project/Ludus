@@ -40,6 +40,7 @@
 /// Version 18 admits display-only material emission in the same layout.
 /// Version 19 appends a ConductorSpectrumRecord after the extension of every material whose model has a
 /// rough conductor lobe (HasConductorSpectrumRecord), and only there.
+/// Version 21 ends with an AnalyticSurfaceTableRecord and its AnalyticSurfaceRecords, after the environment payload.
 /// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
@@ -103,6 +104,8 @@ inline constexpr uint32 VERSION_19 = 19;
 inline constexpr uint32 VERSION_20 = 20;
 /// Serialized width of the version 20 projection field.
 inline constexpr usize CLIFF_REPEAT_BYTES = sizeof(float32);
+/// Version 21 appends analytic spheres and unbounded planes (AnalyticSurfaceTableRecord) after the lighting trailer.
+inline constexpr uint32 VERSION_21 = 21;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -227,7 +230,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_20.
+    uint32 Version;       ///< VERSION_1 through VERSION_21.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -410,6 +413,24 @@ struct LightRecord final
 };
 /// Number of float32 components in ObjectRecord::Linear plus Translation.
 inline constexpr usize OBJECT_TRANSFORM_COMPONENTS = 12;
+/// AnalyticSurfaceRecord::Kind of the unit sphere around the local origin; its outside is the front.
+inline constexpr uint32 ANALYTIC_SPHERE = 2;
+/// AnalyticSurfaceRecord::Kind of the unbounded local plane z = 0; its +Z side is the front.
+inline constexpr uint32 ANALYTIC_PLANE = 3;
+/// Version 21 trailer, followed by Count AnalyticSurfaceRecords.
+struct AnalyticSurfaceTableRecord final
+{
+    uint32 Count; ///< 0..MAX_ANALYTIC_SURFACES.
+};
+/// Version 21 analytic surface: exact geometry without a mesh. Planes have no extent, so no bounds include them.
+struct AnalyticSurfaceRecord final
+{
+    uint64 SourceId;        ///< Stable nonzero identity unique among analytic surfaces and placed objects.
+    uint32 Kind;            ///< ANALYTIC_SPHERE or ANALYTIC_PLANE.
+    uint32 Material;        ///< Index into the materials.
+    float32 Linear[9];      ///< Invertible local-to-world linear columns; a sphere's radius is its scale.
+    float32 Translation[3]; ///< World translation in metres.
+};
 
 /// Fixed triangle chart tile width: a two-texel interior and one-texel gutter.
 inline constexpr uint32 BAKE_CHART_TILE_PIXELS = 4;
@@ -517,12 +538,15 @@ static_assert(sizeof(LightingRecord) == 28 && offsetof(LightingRecord, Environme
 static_assert(sizeof(LightRecord) == 64 && offsetof(LightRecord, IntensityRgb) == 16 &&
               offsetof(LightRecord, PositionWorld) == 28 && offsetof(LightRecord, DirectionWorld) == 40 &&
               offsetof(LightRecord, Range) == 52);
+static_assert(sizeof(AnalyticSurfaceTableRecord) == sizeof(uint32));
+static_assert(sizeof(AnalyticSurfaceRecord) == 64 && offsetof(AnalyticSurfaceRecord, Kind) == 8 &&
+              offsetof(AnalyticSurfaceRecord, Linear) == 16 && offsetof(AnalyticSurfaceRecord, Translation) == 52);
 static_assert(MAGIC.size() == sizeof(Header::Magic));
 
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_20;
+    return version >= VERSION_1 && version <= VERSION_21;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -552,6 +576,11 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 [[nodiscard]] constexpr bool HasSurfaceMaps(uint32 version) noexcept
 {
     return version >= VERSION_6;
+}
+/// True when the bundle ends with analytic surfaces (AnalyticSurfaceTableRecord).
+[[nodiscard]] constexpr bool HasAnalyticSurfaces(uint32 version) noexcept
+{
+    return version >= VERSION_21;
 }
 /// Decode and assembly ceilings for a supported version. Versions 5-11 admit
 /// combined World bundles. A single-source best-effort cook uses IMPORT_LIMITS.

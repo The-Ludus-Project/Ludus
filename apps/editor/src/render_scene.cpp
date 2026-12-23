@@ -231,6 +231,9 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     ResolveGiProbeReceiverDraws(inoutScene);
     inoutScene.LuminaireBinding = authored.LuminaireBinding;
     inoutScene.Luminaires = authored.Luminaires;
+    inoutScene.AnalyticSurfaceBinding = authored.AnalyticSurfaceBinding;
+    // A composed packet decodes the authored surfaces without their entity names, which the snapshot still has.
+    inoutScene.AnalyticSurfaces = authored.AnalyticSurfaces;
     inoutScene.Medium = authored.Medium;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
@@ -751,6 +754,45 @@ bool Transform(const QJsonObject& values, math::TransformTRS& output, QString& e
     output = candidate;
     return true;
 }
+/// Preview descriptor binding of an analytic sphere or plane.
+const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
+
+/// Read an analytic surface's shape, constant material and placement; its identity is the caller's.
+bool ReadAnalyticSurface(const QJsonObject& values,
+                         const math::TransformTRS& placement,
+                         PreviewAnalyticSurface& outSurface,
+                         QString& outError)
+{
+    // The renderer's admission range for perceptual roughness.
+    constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
+    PreviewAnalyticSurface surface;
+    const QString shape = values.value(QStringLiteral("shape")).toString();
+    if (shape != QStringLiteral("sphere") && shape != QStringLiteral("plane"))
+    {
+        return Fail(outError, QStringLiteral("choose the Sphere or Plane shape for the Analytic Surface."));
+    }
+    surface.Kind = shape == QStringLiteral("plane") ? rr::AnalyticSurfaceKind::Plane : rr::AnalyticSurfaceKind::Sphere;
+    const auto readUnit = [&values](const QString& key, float32& outValue) {
+        return Number(values.value(key), outValue) == true && outValue >= 0 && outValue <= 1;
+    };
+    if (readUnit(QStringLiteral("r"), surface.BaseColor.X) == false ||
+        readUnit(QStringLiteral("g"), surface.BaseColor.Y) == false ||
+        readUnit(QStringLiteral("b"), surface.BaseColor.Z) == false ||
+        readUnit(QStringLiteral("metallic"), surface.Metallic) == false ||
+        readUnit(QStringLiteral("roughness"), surface.Roughness) == false || surface.Roughness < MINIMUM_ROUGHNESS)
+    {
+        return Fail(outError,
+                    QStringLiteral("set the Analytic Surface colour and Metallic from 0 to 1 and Roughness from 0.045 "
+                                   "to 1."));
+    }
+    if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, surface.ShapeToWorld) != math::MathStatus::Success)
+    {
+        return Fail(outError, QStringLiteral("invalid Analytic Surface Transform."));
+    }
+    outSurface = surface;
+    return true;
+}
+
 template <class T>
 int32 Find(const QVector<T>& values, const QString& id)
 {
@@ -1152,9 +1194,15 @@ bool RenderScene::Load(const QString& root,
                     outError.isEmpty() ? QStringLiteral("Open a world in a project with authoring/render.preview.json.")
                                        : outError);
     }
+    if (isBuiltIn == true && world.HasBuiltInSchema() == false)
+    {
+        // A project may keep an older copy of the default schema, which has no analytic surfaces to bind.
+        descriptor.remove(ANALYTIC_SURFACE);
+    }
     QJsonObject requiredDescriptor = descriptor;
     requiredDescriptor.remove(QStringLiteral("light"));
     requiredDescriptor.remove(QStringLiteral("luminaire"));
+    requiredDescriptor.remove(ANALYTIC_SURFACE);
     requiredDescriptor.remove(QStringLiteral("browserGraph"));
     if (Fields(requiredDescriptor,
                {QStringLiteral("version"),
@@ -1278,12 +1326,31 @@ bool RenderScene::Load(const QString& root,
     {
         return false;
     }
+    QJsonObject analyticBinding;
+    if (descriptor.contains(ANALYTIC_SURFACE) == true && descriptor.value(ANALYTIC_SURFACE).isNull() == false &&
+        Binding(world,
+                descriptor,
+                ANALYTIC_SURFACE,
+                {QStringLiteral("shape"),
+                 QStringLiteral("enabled"),
+                 QStringLiteral("r"),
+                 QStringLiteral("g"),
+                 QStringLiteral("b"),
+                 QStringLiteral("metallic"),
+                 QStringLiteral("roughness")},
+                {QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number},
+                analyticBinding,
+                outError) == false)
+    {
+        return false;
+    }
     RenderScene candidate;
     ReadBrowserGraphChoices(descriptor.value(QStringLiteral("browserGraph")), canonical, candidate);
     candidate.RenderableBinding = renderable;
     candidate.TransformBinding = transform;
     candidate.LightBinding = lightBinding;
     candidate.LuminaireBinding = luminaireBinding;
+    candidate.AnalyticSurfaceBinding = analyticBinding;
     candidate.StaticColliderEntityIds = GetWorldStaticColliderEntityIds(world);
     StaticArray<rr::PanelLuminaire, rr::MAX_PANEL_LUMINAIRES> luminaires{};
     usize luminaireCount = 0;
@@ -1419,7 +1486,7 @@ bool RenderScene::Load(const QString& root,
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
         if (hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
             Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
-            Attached(entity, luminaireBinding) == false)
+            Attached(entity, luminaireBinding) == false && Attached(entity, analyticBinding) == false)
         {
             continue;
         }
@@ -1575,6 +1642,39 @@ bool RenderScene::Load(const QString& root,
                 luminaires[luminaireCount++] = luminaire;
                 assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
                                                             {QStringLiteral("luminaire"), values},
+                                                            {QStringLiteral("transform"), Values(entity, transform)}})
+                                      .toJson(QJsonDocument::Compact);
+            }
+        }
+        if (Attached(entity, analyticBinding) == true)
+        {
+            const QJsonObject values = Values(entity, analyticBinding);
+            if (values.value(QStringLiteral("enabled")).toBool() == true)
+            {
+                PreviewAnalyticSurface surface;
+                if (hasRenderable == true || hasTerrain == true || hasAperture == true)
+                {
+                    return Fail(outError,
+                                name + QStringLiteral(": an Analytic Surface needs its own entity. Move it to one "
+                                                      "without a mesh."));
+                }
+                if (ReadAnalyticSurface(values, trs, surface, outError) == false)
+                {
+                    return Fail(outError, name + QStringLiteral(": ") + outError);
+                }
+                if (static_cast<usize>(candidate.AnalyticSurfaces.size()) >= rr::MAX_ANALYTIC_SURFACES)
+                {
+                    return Fail(outError,
+                                QStringLiteral("World exceeds the %1-surface limit for analytic spheres and planes; "
+                                               "disable or remove one.")
+                                    .arg(rr::MAX_ANALYTIC_SURFACES));
+                }
+                surface.Id = id;
+                surface.Name = name;
+                surface.SourceId = ComputeSourceId(id);
+                candidate.AnalyticSurfaces.append(surface);
+                assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
+                                                            {ANALYTIC_SURFACE, values},
                                                             {QStringLiteral("transform"), Values(entity, transform)}})
                                       .toJson(QJsonDocument::Compact);
             }
@@ -2217,8 +2317,8 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
-    return Identity.isEmpty() == false && Objects.isEmpty() == true && Atmosphere.IsEnabled == false &&
-           AtmosphereStatus.isEmpty() == true;
+    return Identity.isEmpty() == false && Objects.isEmpty() == true && AnalyticSurfaces.isEmpty() == true &&
+           Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
 bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) const noexcept
 {
@@ -2255,6 +2355,29 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
                              math::Max(candidate.Max.Z, positionWorld.Z)};
             hasPoint = true;
         }
+    }
+    for (const PreviewAnalyticSurface& surface : AnalyticSurfaces)
+    {
+        if (surface.Kind != rr::AnalyticSurfaceKind::Sphere || (id.isEmpty() == false && surface.Id != id))
+        {
+            continue;
+        }
+        // An affine image of the unit sphere reaches, along each world axis, the length of that row of the map.
+        const math::Vector3& columnX = surface.ShapeToWorld.Columns[0];
+        const math::Vector3& columnY = surface.ShapeToWorld.Columns[1];
+        const math::Vector3& columnZ = surface.ShapeToWorld.Columns[2];
+        const math::Vector3 extentWorld{math::Length(math::Vector3{columnX.X, columnY.X, columnZ.X}),
+                                        math::Length(math::Vector3{columnX.Y, columnY.Y, columnZ.Y}),
+                                        math::Length(math::Vector3{columnX.Z, columnY.Z, columnZ.Z})};
+        const math::Vector3 lowWorld = surface.ShapeToWorld.Translation - extentWorld;
+        const math::Vector3 highWorld = surface.ShapeToWorld.Translation + extentWorld;
+        candidate.Min = {math::Min(candidate.Min.X, lowWorld.X),
+                         math::Min(candidate.Min.Y, lowWorld.Y),
+                         math::Min(candidate.Min.Z, lowWorld.Z)};
+        candidate.Max = {math::Max(candidate.Max.X, highWorld.X),
+                         math::Max(candidate.Max.Y, highWorld.Y),
+                         math::Max(candidate.Max.Z, highWorld.Z)};
+        hasPoint = true;
     }
     if (hasPoint == false)
     {
@@ -2459,7 +2582,10 @@ bool ComposeWorldScene(const RenderScene& authored,
     RenderScene& output = outScene;
     // A loaded scene decoded from these cooked bytes stands in for decoding them again.
     const bool hasLoaded = loadedOrNull != nullptr && loadedOrNull->Definition != nullptr;
-    if (authored.Objects.isEmpty() == true && authored.AuthoredLights.Count == 0)
+    // Only an encoded packet needs the analytic surfaces written into it: the snapshot already carries them.
+    const bool hasAnalyticToEncode = encodedOrNull != nullptr && authored.AnalyticSurfaces.isEmpty() == false;
+    if (authored.Objects.isEmpty() == true && authored.AuthoredLights.Count == 0 &&
+        (cooked.isEmpty() == true || hasAnalyticToEncode == false))
     {
         if (cooked.isEmpty() == false)
         {
@@ -2485,7 +2611,9 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             encodedOrNull->clear();
         }
-        output = {};
+        // A cooked packet needs a mesh, so a World of only analytic surfaces previews without one.
+        RenderScene uncooked = authored.AnalyticSurfaces.isEmpty() == true ? RenderScene{} : authored;
+        output = foundation::Move(uncooked);
         error.clear();
         return true;
     }
@@ -2504,9 +2632,15 @@ bool ComposeWorldScene(const RenderScene& authored,
         return Fail(error, QStringLiteral("Invalid imported scene during World composition."));
     }
     const resources::SceneDefinition& imported = loadedDefinition != nullptr ? *loadedDefinition : decoded;
+    if (imported.AnalyticSurfaces.IsEmpty() == false)
+    {
+        return Fail(error,
+                    QStringLiteral("The imported scene already has analytic surfaces. Author them in the World."));
+    }
     const usize meshCount = imported.Meshes.GetSize() +
                             (authored.Objects.isEmpty() == true ? 0 : static_cast<usize>(authored.Meshes.size()));
-    const usize materialCount = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size());
+    const usize materialCount = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
+                                static_cast<usize>(authored.AnalyticSurfaces.size());
     const usize textureCount = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size());
     const usize objectCount = imported.Objects.GetSize() + static_cast<usize>(authored.Objects.size());
     const format::BundleLimits& limits = format::ASSEMBLED_IMPORT_LIMITS;
@@ -2537,6 +2671,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             version = math::Max(version, format::VERSION_18);
         }
+    }
+    if (authored.AnalyticSurfaces.isEmpty() == false)
+    {
+        version = format::VERSION_21;
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -2625,6 +2763,18 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             material.Scattering.Model = format::MaterialModel::Diffuse;
         }
+        WriteSourceMaterialExtension(stream, material, version);
+    }
+    for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+    {
+        stream << format::NO_TEXTURE << uint32{0} << surface.Metallic << surface.Roughness << float32{0} << float32{0}
+               << float32{0} << uint32{0};
+        WriteLittleEndianUint64(stream, 0);
+        stream << float32{0} << format::ALPHA_OPAQUE << float32{0} << format::NO_TEXTURE << format::NO_TEXTURE
+               << float32{0};
+        resources::SceneMaterial material;
+        material.HasSourceMaterial = true;
+        material.Reflectance = surface.BaseColor;
         WriteSourceMaterialExtension(stream, material, version);
     }
     usize vertexCount = 0;
@@ -2751,6 +2901,25 @@ bool ComposeWorldScene(const RenderScene& authored,
     for (const math::Vector3 pixel : imported.Environment.Pixels)
     {
         stream << pixel.X << pixel.Y << pixel.Z;
+    }
+    if (format::HasAnalyticSurfaces(version) == true)
+    {
+        stream << static_cast<uint32>(authored.AnalyticSurfaces.size());
+        usize material = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size());
+        for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+        {
+            WriteLittleEndianUint64(stream, surface.SourceId);
+            stream << (surface.Kind == rr::AnalyticSurfaceKind::Plane ? format::ANALYTIC_PLANE
+                                                                      : format::ANALYTIC_SPHERE)
+                   << static_cast<uint32>(material);
+            ++material;
+            for (const math::Vector3 column : surface.ShapeToWorld.Columns)
+            {
+                stream << column.X << column.Y << column.Z;
+            }
+            const math::Vector3 translation = surface.ShapeToWorld.Translation;
+            stream << translation.X << translation.Y << translation.Z;
+        }
     }
     mergedLevel.insert(QStringLiteral("objects"), objects);
     if (stream.status() != QDataStream::Ok || bytes.size() > static_cast<qsizetype>(limits.BundleBytes))

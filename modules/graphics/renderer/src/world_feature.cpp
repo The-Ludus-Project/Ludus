@@ -7,6 +7,12 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, WorldFeature feature) noexcept
 {
+    // No raster pass draws an analytic surface, so its support follows the ray kernels' declared query providers.
+    if (feature == WorldFeature::AnalyticSurfaces)
+    {
+        return programs.HasAnalyticQueries == true ? WorldFeatureSupport::Approximated
+                                                   : WorldFeatureSupport::NotRendered;
+    }
     // The clustered deferred resolve composes the whole Atmosphere (render_graph_atmosphere.cpp). A ray kernel draws a
     // feature only when reflection kept the table its scene function reads, so the flags follow the kernel's calls.
     if (programs.HasClusteredDeferred == true)
@@ -23,6 +29,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
                                                          : WorldFeatureSupport::NotRendered;
         case WorldFeature::Aurora:
         case WorldFeature::CloudLayer:
+        case WorldFeature::AnalyticSurfaces:
             return WorldFeatureSupport::NotRendered;
     }
     return WorldFeatureSupport::NotRendered;

@@ -1428,6 +1428,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     for (const QString& preset : {QStringLiteral("Cube"),
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
+                                  QStringLiteral("Analytic Sphere"),
+                                  QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),

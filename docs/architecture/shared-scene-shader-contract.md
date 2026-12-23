@@ -177,12 +177,20 @@ The triangle provider and its v1 adapter ship as `scene_query.slang`
 | Exact ties | World distance, then source identity, instance, mesh-local primitive and packed index (`SceneStableTieOrder`). v1 keeps its packed-order rule. |
 | Mixed input | A v1 query on a view with another representation fails with `InterfaceVersion`; a v2 query on a view no provider serves fails with `InvalidArgument`. |
 
-Every v2 query traverses the compute BVH, whatever the pass's traversal
+The analytic provider for spheres and unbounded planes ships as
+`scene_analytic.slang` ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684));
+[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)
+owns its conventions, materials and limits. A package names its providers in
+`scene_query_providers`. `TriangleScan` is the full-scan control of the BVH. The
+sphere codec stores three payload words and the plane codec two, so codec
+revision 1 and the triangle form are unchanged.
+
+v2 triangle queries take their traversal from that list, whatever the pass's
 strategy, so the GPU records match the independent float64 full scan in
 `scene_query_oracle.cpp` on each strategy. Native hardware traversal and ray path
 capture of v2 queries ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)),
 Vulkan Native, D3D12 and WebGPU qualification
-([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), other providers
+([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), SDF providers
 and boundary references remain open.
 
 ## Surface and material values

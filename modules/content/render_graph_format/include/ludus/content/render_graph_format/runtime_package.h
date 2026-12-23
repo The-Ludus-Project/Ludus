@@ -166,6 +166,11 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_ATMOSPHERE_SKY = 8U;
 /// Scene resource bit: the linked scene ray kernel calls ApplyAerialPerspective and reads the renderer's aerial
 /// perspective table at LUDUS_GRAPH_AERIAL_PERSPECTIVE_BINDING, before the LTC table.
 inline constexpr foundation::uint32 SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16U;
+/// Scene resource bit: the package declares the "Analytic" scene query provider, so interface v2 queries intersect the
+/// scene's analytic surfaces. Admitted from WORLD_FEATURE_PACKAGE_VERSION without a version of its own: decoders that
+/// predate the bit reject the unknown value, and it changes no record width. A ray package without it cannot draw a
+/// scene with analytic surfaces (docs/development/render-graph-authoring.md, "Trace analytic spheres and planes").
+inline constexpr foundation::uint32 SCENE_RESOURCE_ANALYTIC_QUERIES = 32U;
 /// First generation carrying each pass's buffer-only scene dispatch work item count.
 inline constexpr foundation::uint32 SCENE_WORK_ITEMS_PACKAGE_VERSION = 39;
 /// First package whose deferred resolve blends a stabilized near directional region with its whole-scene region.

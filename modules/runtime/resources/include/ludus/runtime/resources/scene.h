@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ludus/content/content.h>
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/base/core.h>
@@ -115,6 +116,20 @@ struct SceneEnvironment final
     foundation::math::Vector3 Rgb{}; ///< RGB scale of Pixels, or constant nits when dimensions are zero.
     foundation::Array<foundation::math::Vector3> Pixels; ///< Width*Height finite nonnegative RGB nits, north-to-south.
 };
+/// Shape of a SceneAnalyticSurface, with the LUSCN record tags.
+enum class SceneAnalyticSurfaceKind : uint32
+{
+    Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.
+    Plane = content::scene_format::ANALYTIC_PLANE,   ///< Unbounded local plane z = 0; its +Z side is the front.
+};
+/// Exact sphere or unbounded plane (LUSCN v21). It has no mesh, and a plane has no bounds.
+struct SceneAnalyticSurface final
+{
+    uint64 SourceId = 0; ///< Stable nonzero identity unique among AnalyticSurfaces and Objects.
+    SceneAnalyticSurfaceKind Kind = SceneAnalyticSurfaceKind::Sphere; ///< Local shape.
+    uint32 Material = 0;                                              ///< Index into SceneDefinition::Materials.
+    foundation::math::Affine3 Transform{}; ///< Invertible local-to-world map; a sphere's radius is its scale.
+};
 /// Fully resident initial reference profile. Independent of Qt, source formats and GPU handles.
 /// Decode on a worker, then publish immutable storage on the Manager control owner.
 /// Runtime reconstruction uses exact project artifact revisions; no source parser is called.
@@ -127,13 +142,14 @@ struct SceneDefinition final
     foundation::Array<SceneMesh> Meshes;        ///< Distinct meshes; at most 6 (v1-v4) or 256 (v5).
     foundation::Array<SceneObject> Objects;     ///< Independent instances; at most 128 (v1-v4) or 1024 (v5).
     foundation::Array<SceneLight> Lights;       ///< At most 128 analytic sources; empty for legacy bundles.
-    SceneEnvironment Environment;               ///< Authored environment; black for legacy bundles.
-    foundation::math::Vector3 Eye;              ///< Authored perspective pinhole in world units.
-    foundation::math::Vector3 Target;           ///< Finite look-at target distinct from Eye.
-    foundation::math::Vector3 Up;               ///< Camera up direction not parallel to its forward direction.
-    float32 VerticalFov = 1;                    ///< Perspective vertical field of view in radians, in (0,pi).
-    /// Decode LUSCN01 versions one through eleven little-endian interchange, at most 64 MiB for versions one to
-    /// four and 576 MiB for versions five through eleven (BundleLimits::BundleBytes). No file I/O or source
+    foundation::Array<SceneAnalyticSurface> AnalyticSurfaces; ///< At most MAX_ANALYTIC_SURFACES; empty before v21.
+    SceneEnvironment Environment;                             ///< Authored environment; black for legacy bundles.
+    foundation::math::Vector3 Eye;                            ///< Authored perspective pinhole in world units.
+    foundation::math::Vector3 Target;                         ///< Finite look-at target distinct from Eye.
+    foundation::math::Vector3 Up; ///< Camera up direction not parallel to its forward direction.
+    float32 VerticalFov = 1;      ///< Perspective vertical field of view in radians, in (0,pi).
+    /// Decode LUSCN01 versions one through twenty-one little-endian interchange, at most 64 MiB for versions one to
+    /// four and 576 MiB for later versions (BundleLimits::BundleBytes). No file I/O or source
     /// import. Failure preserves output; allocation failures return OutOfMemory. The caller owns all resulting arrays
     /// and must keep them immutable while any adapter/lease references them.
     [[nodiscard]] static Status Decode(const uint8* bytesOrNull, usize count, SceneDefinition& outScene) noexcept;

@@ -210,6 +210,14 @@ DEFAULT_LINE_TRAVERSAL = 'ComputeBvh'
 # docs/development/render-graph-authoring.md#link-one-kernel-per-ray-program.
 KERNEL_LINKINGS = ('Merged', 'PerProgram')
 DEFAULT_KERNEL_LINKING = 'Merged'
+# scene_interface.scene_query_providers: the representations interface v2 queries serve, in evaluation order. One
+# triangle provider is required; the packed BVH is the default and the linear scan its full-scan control. "Analytic" adds
+# spheres and unbounded planes. The order never changes a result.
+# docs/development/render-graph-authoring.md#trace-analytic-spheres-and-planes.
+TRIANGLE_QUERY_PROVIDERS = ('TriangleBvh', 'TriangleScan')
+ANALYTIC_QUERY_PROVIDER = 'Analytic'
+SCENE_QUERY_PROVIDERS = (*TRIANGLE_QUERY_PROVIDERS, ANALYTIC_QUERY_PROVIDER)
+DEFAULT_SCENE_QUERY_PROVIDERS = ('TriangleBvh',)
 # Suffix of a per-program kernel's identity; the program's Pass::RayProgram index follows it.
 PROGRAM_COMPUTE_SUFFIX = 'Program'
 
@@ -224,7 +232,7 @@ IMAGE_FRAGMENT_ID = 'GraphRayImageFragment'
 # stage_helpers adds every helper file they include, so a new engine include needs no entry here.
 HELPERS = ('scene_data.h', 'renderer_gpu_preview_layout.h', 'renderer_surface_functions.slang', 'recipes.json',
            'native_metal_ray.slang', 'metal_ray_pipeline_layout.h',
-           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'scene_query_layout.h', 'scene_query.slang', 'ray_shader.slang', 'visibility_buffer.slang')
+           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'scene_query_layout.h', 'scene_query.slang', 'scene_analytic.slang', 'ray_shader.slang', 'visibility_buffer.slang')
 # Staged and included only for scene_interface.polygonal_light_sampling: FoundationMath's projected-solid-angle,
 # LTC, weighted-reservoir and shading-normal primitives and the renderer's LTC table lookup, in include order, so
 # packages that do not request them keep their snapshot and cache identity. The table itself is a renderer-bound buffer.
@@ -239,6 +247,32 @@ POLYGONAL_LIGHT_INCLUDES = ('projected_solid_angle.slang', 'linearly_transformed
 def links_per_program(technique):
     """Whether the ray technique cooks one compute artifact per ray program (scene_interface.kernel_linking)."""
     return technique.get('scene_interface', {}).get('kernel_linking', DEFAULT_KERNEL_LINKING) == 'PerProgram'
+
+
+def validate_query_providers(providers, build):
+    """Require one triangle provider and at most one Analytic provider, each named once."""
+    build.bounded_list(providers, len(SCENE_QUERY_PROVIDERS), 'scene_query_providers')
+    for provider in providers:
+        build.enum(provider, SCENE_QUERY_PROVIDERS, 'scene_query_providers')
+    build.require(len(set(providers)) == len(providers), 'Schema', 'scene_query_providers', 'name each provider once')
+    build.require(sum(provider in TRIANGLE_QUERY_PROVIDERS for provider in providers) == 1, 'Schema',
+                  'scene_query_providers', 'name exactly one triangle provider: TriangleBvh or TriangleScan')
+
+
+def has_analytic_queries(interface):
+    """Whether interface v2 queries of these kernels serve analytic spheres and planes."""
+    return ANALYTIC_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
+
+
+def query_provider_defines(interface):
+    """Macros scene_query.slang reads to link the declared providers; none for the default, keeping wrapper bytes."""
+    providers = interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
+    names = (['TRIANGLE_SCAN'] if 'TriangleScan' in providers else [])
+    if has_analytic_queries(interface):
+        names.append('ANALYTIC_PROVIDER')
+        if providers[0] == ANALYTIC_QUERY_PROVIDER:
+            names.append('ANALYTIC_FIRST')
+    return ''.join(f'#define LUDUS_SCENE_QUERY_{name} 1\n' for name in names)
 
 
 def resolve_state(state):
@@ -968,6 +1002,7 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
     if interface.get('line_traversal', DEFAULT_LINE_TRAVERSAL) == 'TriangleLoop':
         # Read by ray_line_visibility.slang; the default BVH walk adds nothing, keeping wrapper bytes.
         wrapper = '#define LUDUS_SCENE_LINE_TRIANGLE_LOOP 1\n' + wrapper
+    wrapper = query_provider_defines(interface) + wrapper
     wrapper += storage_source
     compatibility = compatibility or {'sources': {}, 'callbacks': []}
     if interface.get('visibility_buffer', False):
@@ -1025,7 +1060,7 @@ float3 EvaluateGraphRay(uint pixel)
     SceneContext scene;
     scene.Version = SCENE_INTERFACE_VERSION;
     scene.Generation = uint2(asuint(BoundsMinimumWorld.w), asuint(BoundsMaximumWorld.w));
-    scene.Representations = SCENE_REPRESENTATION_TRIANGLES;
+    scene.Representations = LUDUS_GRAPH_REPRESENTATIONS;
     RayQueryContext queries = (RayQueryContext)0;
     queries.MaximumSurfaceQueries = MAX_SURFACE_QUERIES;
     queries.MaximumVisibilityQueries = MAX_VISIBILITY_QUERIES;
@@ -1073,6 +1108,9 @@ float3 EvaluateGraphRay(uint pixel)
         wrapper = wrapper.replace('float3 EvaluateGraphRay(uint pixel)\n{', VISIBILITY_SHADE + 'float3 EvaluateGraphRay(uint pixel)\n{', 1)
     wrapper = wrapper.replace('MAX_SURFACE_QUERIES', str(interface['surface_queries']))
     wrapper = wrapper.replace('MAX_VISIBILITY_QUERIES', str(interface['visibility_queries']))
+    # A kernel always asks for every representation it serves; a scene without analytic surfaces binds an empty list.
+    wrapper = wrapper.replace('LUDUS_GRAPH_REPRESENTATIONS', 'SCENE_REPRESENTATION_TRIANGLES' + (
+        ' | SCENE_REPRESENTATION_ANALYTIC' if has_analytic_queries(interface) else ''), 1)
     # An absent or zero line budget keeps the zero-initialized maximum and omits the assignment, so
     # packages without line queries keep their wrapper bytes.
     line_queries = interface.get('line_queries', 0)

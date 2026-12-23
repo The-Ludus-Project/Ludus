@@ -591,6 +591,15 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v21 ends with a list of analytic surfaces, after the environment pixels:
+a `uint32` count of at most 256, then one 64-byte `AnalyticSurfaceRecord` each. A
+record holds the source identity, `ANALYTIC_SPHERE` or `ANALYTIC_PLANE`, a material
+index and the local-to-world transform. World assembly selects v21 only when the
+World has an enabled Analytic Surface. The decoder rejects a zero or repeated
+identity, an unknown kind, a missing material and a transform without an inverse.
+Scene bounds omit planes. See
+[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes).
+
 LUSCN v20 appends one little-endian binary32 tile width in metres to every
 material after any program or spectrum. World assembly selects v20 only
 when a slot requests [cliff projection](../modules/graphics/terrain.md#trial-cliff-projection-on-scene-meshes).

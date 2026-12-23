@@ -147,7 +147,7 @@ bool IsValidTangent(Reader& inoutReader, const math::Vector3& normal, math::Vect
     outTangent = {direction.X, direction.Y, direction.Z, handedness};
     return true;
 }
-Status ReadLighting(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
+Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inoutScene) noexcept
 {
     uint32 profile = 0;
     uint32 lightCount = 0;
@@ -165,7 +165,7 @@ Status ReadLighting(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
     const usize pixelCount = usize(environment.Width) * environment.Height;
     const usize payloadBytes =
         usize(lightCount) * sizeof(format::LightRecord) + pixelCount * format::ENVIRONMENT_TEXEL_BYTES;
-    if (payloadBytes != inoutReader.Remaining())
+    if (payloadBytes > inoutReader.Remaining() || (hasTrailer == false && payloadBytes != inoutReader.Remaining()))
     {
         return Status::Failed;
     }
@@ -206,6 +206,53 @@ Status ReadLighting(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
         if (inoutReader.Read(pixel) == false || IsNonnegative(pixel, format::MAX_EMISSION) == false)
         {
             return Status::Failed;
+        }
+    }
+    return Status::Ok;
+}
+/// Read the LUSCN v21 trailer: every surface names a material and has an invertible transform and its own identity.
+Status ReadAnalyticSurfaces(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
+{
+    uint32 count = 0;
+    if (inoutReader.Read(count) == false || count > format::MAX_ANALYTIC_SURFACES ||
+        usize{count} * sizeof(format::AnalyticSurfaceRecord) != inoutReader.Remaining())
+    {
+        return Status::Failed;
+    }
+    if (inoutScene.AnalyticSurfaces.TryResize(count) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    for (usize i = 0; i < count; ++i)
+    {
+        SceneAnalyticSurface& surface = inoutScene.AnalyticSurfaces[i];
+        uint32 kind = 0;
+        math::Affine3 inverse;
+        if (inoutReader.Read(surface.SourceId) == false || surface.SourceId == 0 || inoutReader.Read(kind) == false ||
+            (kind != format::ANALYTIC_SPHERE && kind != format::ANALYTIC_PLANE) ||
+            inoutReader.Read(surface.Material) == false || surface.Material >= inoutScene.Materials.GetSize() ||
+            inoutReader.Read(surface.Transform.Columns[0]) == false ||
+            inoutReader.Read(surface.Transform.Columns[1]) == false ||
+            inoutReader.Read(surface.Transform.Columns[2]) == false ||
+            inoutReader.Read(surface.Transform.Translation) == false ||
+            math::TryInverse(surface.Transform, inverse) != math::MathStatus::Success)
+        {
+            return Status::Failed;
+        }
+        surface.Kind = static_cast<SceneAnalyticSurfaceKind>(kind);
+        for (usize j = 0; j < i; ++j)
+        {
+            if (inoutScene.AnalyticSurfaces[j].SourceId == surface.SourceId)
+            {
+                return Status::Failed;
+            }
+        }
+        for (const SceneObject& object : inoutScene.Objects)
+        {
+            if (object.SourceId == surface.SourceId)
+            {
+                return Status::Failed;
+            }
         }
     }
     return Status::Ok;
@@ -528,10 +575,18 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
     }
     if (format::HasLightingRecords(version) == true)
     {
-        const Status lightingStatus = ReadLighting(reader, scene);
+        const Status lightingStatus = ReadLighting(reader, format::HasAnalyticSurfaces(version), scene);
         if (lightingStatus != Status::Ok)
         {
             return lightingStatus;
+        }
+    }
+    if (format::HasAnalyticSurfaces(version) == true)
+    {
+        const Status surfaceStatus = ReadAnalyticSurfaces(reader, scene);
+        if (surfaceStatus != Status::Ok)
+        {
+            return surfaceStatus;
         }
     }
     if (reader.Remaining() != 0)
@@ -545,7 +600,8 @@ uint64 SceneDefinition::Bytes() const noexcept
 {
     uint64 bytes = Textures.GetSize() * sizeof(SceneTexture) + Materials.GetSize() * sizeof(SceneMaterial) +
                    Meshes.GetSize() * sizeof(SceneMesh) + Objects.GetSize() * sizeof(SceneObject) +
-                   Lights.GetSize() * sizeof(SceneLight) + Environment.Pixels.GetSize() * sizeof(math::Vector3);
+                   Lights.GetSize() * sizeof(SceneLight) + AnalyticSurfaces.GetSize() * sizeof(SceneAnalyticSurface) +
+                   Environment.Pixels.GetSize() * sizeof(math::Vector3);
     for (const SceneTexture& texture : Textures)
     {
         bytes += texture.Pixels.GetSize();
@@ -573,7 +629,7 @@ Status SceneDefinition::TryCopyTo(SceneDefinition& outScene) const noexcept
     SceneDefinition copy;
     if (copy.Textures.TryResize(Textures.GetSize()) == false || copy.Meshes.TryResize(Meshes.GetSize()) == false ||
         TryCopyArray(Materials, copy.Materials) == false || TryCopyArray(Objects, copy.Objects) == false ||
-        TryCopyArray(Lights, copy.Lights) == false ||
+        TryCopyArray(Lights, copy.Lights) == false || TryCopyArray(AnalyticSurfaces, copy.AnalyticSurfaces) == false ||
         TryCopyArray(Environment.Pixels, copy.Environment.Pixels) == false)
     {
         return Status::OutOfMemory;

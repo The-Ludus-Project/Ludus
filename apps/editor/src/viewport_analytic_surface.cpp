@@ -1,0 +1,161 @@
+#include "internal/viewport_analytic_surface.h"
+
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+
+#include <QChar>
+#include <QVector>
+
+namespace ludus::editor
+{
+using namespace foundation;
+namespace rr = graphics::renderer;
+namespace
+{
+constexpr usize CIRCLE_SEGMENTS = 48;
+constexpr usize PLANE_CORNERS = 4;
+constexpr StaticArray<math::Vector3, PLANE_CORNERS> PLANE_CORNERS_LOCAL{
+    {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}};
+constexpr int32 READOUT_DECIMALS = 3;
+constexpr int32 HEXADECIMAL = 16;
+constexpr int32 IDENTITY_DIGITS = 16;
+
+math::Vector3d Widen(math::Vector3 value) noexcept
+{
+    return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+}
+
+/// The camera position of a perspective view: clip (0, 0, 1, 0) is the one point every pixel's ray passes through.
+bool TryGetCameraPosition(const math::Matrix4& clipToWorld, math::Vector3d& outPositionWorld) noexcept
+{
+    const math::Vector4 position = clipToWorld * math::Vector4{0, 0, 1, 0};
+    const float32 magnitude = math::Length(math::Vector3{position.X, position.Y, position.Z});
+    constexpr float32 PARALLEL_VIEW_TOLERANCE = 1e-6F;
+    if (math::IsFinite(position) == false || math::Abs(position.W) <= PARALLEL_VIEW_TOLERANCE * magnitude ||
+        position.W == 0)
+    {
+        return false;
+    }
+    outPositionWorld = Widen({position.X, position.Y, position.Z}) * (1.0 / static_cast<float64>(position.W));
+    return true;
+}
+
+/// A component rounded for the readout, without the sign of a negative zero.
+QString FormatComponent(float64 value)
+{
+    const QString text = QString::number(value, 'f', READOUT_DECIMALS);
+    return text.toDouble() == 0 ? QString::number(0.0, 'f', READOUT_DECIMALS) : text;
+}
+} // namespace
+
+bool TryPickAnalyticSurface(const RenderScene& scene,
+                            const math::Ray3& rayWorld,
+                            float64 maximumParameter,
+                            const math::Matrix4& clipToWorld,
+                            AnalyticSurfacePick& outPick)
+{
+    const math::Vector3d originWorld = Widen(rayWorld.Origin);
+    const math::Vector3d direction = Widen(rayWorld.Direction);
+    const float64 length = math::Length(direction);
+    if (scene.AnalyticSurfaces.isEmpty() == true || length <= 0 || math::IsFinite(length) == false)
+    {
+        return false;
+    }
+    QVector<rr::AnalyticSurface> surfaces;
+    surfaces.reserve(scene.AnalyticSurfaces.size());
+    for (const PreviewAnalyticSurface& source : scene.AnalyticSurfaces)
+    {
+        rr::AnalyticSurface surface;
+        surface.SourceId = source.SourceId;
+        surface.Kind = source.Kind;
+        surface.ShapeToWorld = source.ShapeToWorld;
+        surfaces.append(surface);
+    }
+    rr::AnalyticSurfaceHit hit;
+    if (rr::TryTraceAnalyticSurfaces({surfaces.constData(), static_cast<usize>(surfaces.size())},
+                                     originWorld,
+                                     direction * (1.0 / length),
+                                     0,
+                                     maximumParameter * length,
+                                     hit) == false)
+    {
+        return false;
+    }
+    AnalyticSurfacePick pick;
+    pick.Id = scene.AnalyticSurfaces[static_cast<qsizetype>(hit.Index)].Id;
+    pick.SourceId = hit.SourceId;
+    pick.PositionWorld = hit.PositionWorld;
+    pick.NormalWorld = hit.NormalWorld;
+    pick.DistanceWorld = hit.DistanceWorld;
+    math::Vector3d cameraWorld;
+    if (TryGetCameraPosition(clipToWorld, cameraWorld) == true)
+    {
+        pick.DistanceWorld = math::Distance(hit.PositionWorld, cameraWorld);
+    }
+    outPick = pick;
+    return true;
+}
+
+QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick)
+{
+    return QStringLiteral("%1 m · normal (%2, %3, %4) · source %5")
+        .arg(FormatComponent(pick.DistanceWorld),
+             FormatComponent(pick.NormalWorld.X),
+             FormatComponent(pick.NormalWorld.Y),
+             FormatComponent(pick.NormalWorld.Z))
+        .arg(pick.SourceId, IDENTITY_DIGITS, HEXADECIMAL, QLatin1Char('0'));
+}
+
+bool AppendAnalyticSurfaceOutline(rr::AnalyticSurfaceKind kind,
+                                  const math::Affine3& shapeToWorld,
+                                  const math::Matrix4& worldToClip,
+                                  Array<SilhouetteSegment>& inoutSegments)
+{
+    const math::Matrix4 localToClip = worldToClip * math::ToMatrix4(shapeToWorld);
+    const auto append = [&](math::Vector3 firstLocal, math::Vector3 secondLocal) {
+        return inoutSegments.TryAdd({localToClip * math::Vector4{firstLocal.X, firstLocal.Y, firstLocal.Z, 1},
+                                     localToClip * math::Vector4{secondLocal.X, secondLocal.Y, secondLocal.Z, 1}});
+    };
+    if (kind == rr::AnalyticSurfaceKind::Plane)
+    {
+        for (usize corner = 0; corner < PLANE_CORNERS; ++corner)
+        {
+            if (append(PLANE_CORNERS_LOCAL[corner], PLANE_CORNERS_LOCAL[(corner + 1) % PLANE_CORNERS]) == false)
+            {
+                return false;
+            }
+        }
+        return append({0, 0, 0}, {0, 0, 1});
+    }
+    math::Vector2 first{1, 0};
+    for (usize segment = 1; segment <= CIRCLE_SEGMENTS; ++segment)
+    {
+        const float32 angle = 2 * math::kPiF * static_cast<float32>(segment) / static_cast<float32>(CIRCLE_SEGMENTS);
+        const math::Vector2 second{math::Cos(angle), math::Sin(angle)};
+        if (append({first.X, first.Y, 0}, {second.X, second.Y, 0}) == false ||
+            append({first.X, 0, first.Y}, {second.X, 0, second.Y}) == false ||
+            append({0, first.X, first.Y}, {0, second.X, second.Y}) == false)
+        {
+            return false;
+        }
+        first = second;
+    }
+    return true;
+}
+
+math::Aabb3 ComputePlaneOutlineBounds(const math::Affine3& shapeToWorld) noexcept
+{
+    math::Aabb3 bounds = math::EmptyAabb3();
+    for (const math::Vector3& corner : PLANE_CORNERS_LOCAL)
+    {
+        const math::Vector3 cornerWorld = math::TransformPoint(shapeToWorld, corner);
+        bounds.Min = {math::Min(bounds.Min.X, cornerWorld.X),
+                      math::Min(bounds.Min.Y, cornerWorld.Y),
+                      math::Min(bounds.Min.Z, cornerWorld.Z)};
+        bounds.Max = {math::Max(bounds.Max.X, cornerWorld.X),
+                      math::Max(bounds.Max.Y, cornerWorld.Y),
+                      math::Max(bounds.Max.Z, cornerWorld.Z)};
+    }
+    return bounds;
+}
+} // namespace ludus::editor

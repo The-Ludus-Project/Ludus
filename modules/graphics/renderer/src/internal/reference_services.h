@@ -63,6 +63,11 @@ constexpr usize FINGERPRINT_VECTOR_BYTES = 3 * sizeof(float32);
 // Panel luminaire: source ID, center/tangent/bitangent, half extent and the five beam scalars. A scene without
 // luminaires hashes no luminaire bytes, so its fingerprint is unchanged.
 constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float32);
+// Analytic surface: source ID, kind and surface index, and the four columns of its transform. A scene without analytic
+// surfaces hashes no bytes for them, so its fingerprint is unchanged.
+constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
+constexpr usize FINGERPRINT_ANALYTIC_BYTES =
+    sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
 constexpr uint32 FINGERPRINT_SURFACE_MAP_TAG = 0x53555246; // Numeric SURF tag; encoded little-endian.
 // A positive-distance skin instance appends a tag and its scattering distance; other instances hash no extra bytes.
 constexpr uint32 FINGERPRINT_SUBSURFACE_TAG = 0x53535342; // Numeric BSSS tag; encoded little-endian.
@@ -744,6 +749,9 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         GetLightCoherenceFingerprintBytes(inoutJob.Lights, inoutJob.Description.LightCount) +
         GetEnvironmentCoherenceFingerprintBytes(inoutJob.Description.EnvironmentCoherenceWidthMeters) +
         (inoutJob.LuminaireCount != 0 ? sizeof(uint32) + inoutJob.LuminaireCount * FINGERPRINT_LUMINAIRE_BYTES : 0) +
+        (inoutJob.AnalyticSurfaces.IsEmpty() == false
+             ? sizeof(uint32) + inoutJob.AnalyticSurfaces.GetSize() * FINGERPRINT_ANALYTIC_BYTES
+             : 0) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
         GetMediumFingerprintBytes(inoutJob.Medium) + GetReferenceSkyFingerprintBytes(inoutJob.Sky);
@@ -960,6 +968,22 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         scalar(luminaire.BeamSteering);
         scalar(luminaire.BeamSpread);
         scalar(luminaire.BeamTwist);
+    }
+    if (inoutJob.AnalyticSurfaces.IsEmpty() == false)
+    {
+        word(static_cast<uint32>(inoutJob.AnalyticSurfaces.GetSize()));
+    }
+    for (const internal::ReferenceAnalyticSurface& analytic : inoutJob.AnalyticSurfaces)
+    {
+        Put64(stream.GetData() + offset, analytic.Surface.SourceId);
+        offset += sizeof(uint64);
+        word(static_cast<uint32>(analytic.Surface.Kind));
+        word(analytic.SurfaceIndex);
+        for (const math::Vector3 column : analytic.Surface.ShapeToWorld.Columns)
+        {
+            vector(column);
+        }
+        vector(analytic.Surface.ShapeToWorld.Translation);
     }
     vector(inoutJob.Description.Environment);
     if (inoutJob.Description.EnvironmentCoherenceWidthMeters != 0)

@@ -1,0 +1,78 @@
+{
+  "id": "analyticSurface",
+  "label": "Analytic Surface",
+  "help": "Exact sphere or unbounded plane without a mesh. The Transform places it: a sphere's radius is its scale, and a plane faces its local +Z. Only render graphs that trace rays with the Analytic scene query provider draw it; raster graphs omit it, and it does not collide in Play.",
+  "required": false,
+  "properties": [
+    {
+      "id": "shape",
+      "label": "Shape",
+      "type": "enum",
+      "choices": [
+        "sphere",
+        "plane"
+      ],
+      "default": "sphere",
+      "help": "Sphere: scale is the radius. Plane: unbounded, through the Transform's origin.",
+      "unit": ""
+    },
+    {
+      "id": "enabled",
+      "label": "Enabled",
+      "type": "boolean",
+      "default": true,
+      "help": "Include this surface in render graphs.",
+      "unit": ""
+    },
+    {
+      "id": "r",
+      "label": "Red",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "g",
+      "label": "Green",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "b",
+      "label": "Blue",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "metallic",
+      "label": "Metallic",
+      "type": "number",
+      "default": 0,
+      "help": "Metallic fraction of the constant material.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "roughness",
+      "label": "Roughness",
+      "type": "number",
+      "default": 0.5,
+      "help": "Perceptual roughness of the constant material.",
+      "unit": "",
+      "min": 0.045,
+      "max": 1
+    }
+  ]
+}

@@ -468,7 +468,8 @@ def validate_manifest(value, *, check_ray_targets=True):
             if scene_interface is not None:
                 keys(scene_interface, ('version', 'surface_queries', 'visibility_queries'), 'scene interface',
                      ('payload', 'local_payload_bytes', 'visibility_buffer', 'line_queries', 'line_traversal',
-                      'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking'))
+                      'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking',
+                      'scene_query_providers'))
                 if 'visibility_buffer' in scene_interface:
                     require(type(scene_interface['visibility_buffer']) is bool, 'Schema', 'visibility_buffer', 'Boolean required')
                 # Optional and additive: stages the projected-solid-angle, LTC, reservoir and LTC-table helpers.
@@ -498,6 +499,9 @@ def validate_manifest(value, *, check_ray_targets=True):
                 # Optional: an absent kernel linking means one merged kernel per ray profile.
                 if 'kernel_linking' in scene_interface:
                     enum(scene_interface['kernel_linking'], ray.KERNEL_LINKINGS, 'kernel_linking')
+                # Optional: absent providers mean the packed triangle BVH alone.
+                if 'scene_query_providers' in scene_interface:
+                    ray.validate_query_providers(scene_interface['scene_query_providers'], sys.modules[__name__])
                 if 'payload' in scene_interface:
                     require(type(scene_interface['payload']) is str and
                             scene_interface['payload'].endswith(('.slang', '.lusl')),
@@ -1844,6 +1848,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                                               in sorted(profile['program_computes'].items())]
                             if profile['light_transformer_programs']:
                                 record['light_transformer_programs'] = profile['light_transformer_programs']
+                            if ray.has_analytic_queries(technique.get('scene_interface', {})):
+                                record['analytic_queries'] = True
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)
                             from . import render_graph_settings
                             record['capture_warmup_samples'] = [

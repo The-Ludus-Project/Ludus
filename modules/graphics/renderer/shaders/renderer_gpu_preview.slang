@@ -779,10 +779,13 @@ TraceVisibility(float3 originWorld, float3 directionWorld, float nearDistanceWor
 // https://developer.nvidia.com/blog/solving-self-intersection-artifacts-in-directx-raytracing/
 // Use the reference scene's conservative world-space error allowance, then the
 // representable-neighbor offset convention from FoundationMath, not RTX bounds.
-float3 OffsetPositionWorld(float3 positionWorld, uint t, float3 directionWorld)
+/// Move positionWorld off its surface toward the side of directionWorld by the projection of the conservative
+/// per-axis positionErrorWorld on the unit normal, then one ulp further, so a ray that leaves cannot hit the surface.
+float3 OffsetPositionByErrorWorld(float3 positionWorld,
+                                  float3 normalWorld,
+                                  float3 positionErrorWorld,
+                                  float3 directionWorld)
 {
-    float3 normalWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
-    float3 positionErrorWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 9).xyz;
     float3 offsetWorld =
         normalWorld * dot(abs(normalWorld), positionErrorWorld) * (dot(normalWorld, directionWorld) < 0 ? -1 : 1);
     float3 offsetPositionWorld = positionWorld + offsetWorld;
@@ -797,6 +800,13 @@ float3 OffsetPositionWorld(float3 positionWorld, uint t, float3 directionWorld)
             offsetPositionWorld[i] = asfloat(b);
         }
     return offsetPositionWorld;
+}
+float3 OffsetPositionWorld(float3 positionWorld, uint t, float3 directionWorld)
+{
+    return OffsetPositionByErrorWorld(positionWorld,
+                                      SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz,
+                                      SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 9).xyz,
+                                      directionWorld);
 }
 float PowerWeight(float a, float b)
 {

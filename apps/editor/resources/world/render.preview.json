@@ -67,5 +67,17 @@
       "beamSpread": "beamSpread",
       "beamTwist": "beamTwist"
     }
+  },
+  "analyticSurface": {
+    "component": "analyticSurface",
+    "properties": {
+      "shape": "shape",
+      "enabled": "enabled",
+      "r": "r",
+      "g": "g",
+      "b": "b",
+      "metallic": "metallic",
+      "roughness": "roughness"
+    }
   }
 }

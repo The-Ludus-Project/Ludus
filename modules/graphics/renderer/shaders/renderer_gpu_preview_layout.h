@@ -14,21 +14,31 @@
 // Strides count float4 words, not bytes. Update the version when changing layout.
 #define LUDUS_GPU_PREVIEW_SURFACE_WORDS 12
 #define LUDUS_GPU_PREVIEW_LIGHT_WORDS 4
-// Panel luminaires follow the light records: LUMINAIRE_HEADER_WORDS words whose first X holds the count bits and whose
-// first Y holds the environment's coherence width in metres (zero: none declared), then
+// Panel luminaires follow the light records: LUMINAIRE_HEADER_WORDS words whose first X holds the count bits, whose
+// first Y holds the environment's coherence width in metres (zero: none declared) and whose first Z and W hold the
+// analytic surface count and first record word as bits, then
 // LUMINAIRE_WORDS per luminaire: center/half extent, tangent/radiance scale, bitangent/beam width, then beam
 // steering/spread/twist and 0. The frame is orthonormal; the panel emits along cross(tangent, bitangent).
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_HEADER_WORDS 1
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_WORDS 4
 // Word of a luminaire record holding beam steering, spread and twist.
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_BEAM_WORD 3
-// 21: a directional light's coherence width in light word LIGHT_SOURCE_WORD X and the environment's in the luminaire
-// header's Y (render-graph-authoring.md, "Distant and environment emission"); 20: the coated-conductor model, whose
-// conductor alpha is scattering word X; 19: the Oren-Nayar closure-program lobe; 18: the camera matrix maps clip to
+// 22: analytic surfaces after the closure programs, addressed by the luminaire header's Z and W; 21: a directional
+// light's coherence width in light word LIGHT_SOURCE_WORD X and the environment's in the luminaire header's Y
+// (render-graph-authoring.md, "Distant and environment emission"); 20: the coated-conductor model, whose conductor
+// alpha is scattering word X; 19: the Oren-Nayar closure-program lobe; 18: the camera matrix maps clip to
 // eye-relative world (ClipToEye); 17: optional RT1 camera sky; 16: an RT1 reference medium
 // (renderer_reference_layout.h); 15: closure programs after the environment; 12: panel luminaires after the lights; 9:
 // emitter bounds after the emitter records; 8: BVH leaf order in order word Z, beside native opacity ranges in X.
-#define LUDUS_GPU_PREVIEW_KERNEL_VERSION 21
+#define LUDUS_GPU_PREVIEW_KERNEL_VERSION 22
+// Analytic surfaces (AnalyticSurface) follow the closure programs, spheres and planes in one list outside the BVH and
+// the finite scene bounds. ANALYTIC_WORDS per surface: three rows of the linear world-to-shape map (W zero); the
+// identity word (kind, instance index, source low and high bits); three rows of the shape-to-world map, whose W is the
+// world translation; the material word (surface index, scene material index, material kind bits, zero).
+#define LUDUS_GPU_PREVIEW_ANALYTIC_WORDS 8
+#define LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD 3
+#define LUDUS_GPU_PREVIEW_ANALYTIC_SHAPE_TO_WORLD_WORD 4
+#define LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD 7
 // Closure programs (material_program.h) follow the environment. Each has a header word (instruction, lobe and
 // constant counts in X, Y and Z bits), its constants, one word per instruction (opcode, destination and operand A
 // bits, then operands B | C << PROGRAM_OPERAND_SHIFT), then PROGRAM_LOBE_WORDS per lobe: (operation, weight and

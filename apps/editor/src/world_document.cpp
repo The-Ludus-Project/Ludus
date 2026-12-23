@@ -88,6 +88,8 @@ constexpr qsizetype MAX_MINTED_LABEL_CHARACTERS = 31;
 constexpr foundation::int64 BYTES_PER_KIBIBYTE = 1024;
 /// Longest UTF-8 schema, component, property, asset, enum choice, entity or scene label.
 constexpr foundation::int64 MAX_LABEL_BYTES = 128;
+/// Component definitions one schema may have, including those the default schema gains when it loads.
+constexpr qsizetype MAX_SCHEMA_COMPONENTS = 32;
 /// Longest UTF-8 component or property help text.
 constexpr foundation::int64 MAX_HELP_BYTES = 512;
 /// Longest UTF-8 property unit.
@@ -746,6 +748,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             components.append(apertureComponent);
+            QByteArray analyticBytes;
+            QJsonObject analyticComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("analytic_surface.component.json"), analyticBytes, error) ==
+                    false ||
+                Decode(analyticBytes, MAX_SCHEMA_BYTES, analyticComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(analyticComponent);
             QByteArray mediumBytes;
             QJsonObject mediumComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("absorbing_medium.component.json"), mediumBytes, error) == false ||
@@ -827,9 +838,11 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
             isBuiltInSchema = true;
         }
     }
-    if (components.size() > 16 || schema.value(QStringLiteral("assets")).toArray().size() > 4096)
+    if (components.size() > MAX_SCHEMA_COMPONENTS || schema.value(QStringLiteral("assets")).toArray().size() > 4096)
     {
-        return Fail(error, QStringLiteral("Schema supports 0–16 components and at most 4096 declared assets."));
+        return Fail(error,
+                    QStringLiteral("Schema supports 0–%1 components and at most 4096 declared assets.")
+                        .arg(MAX_SCHEMA_COMPONENTS));
     }
     QSet<QString> ids;
     for (const auto value : components)
@@ -1322,6 +1335,19 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             {
                 return false;
             }
+        }
+        if (HasBuiltInSchema() == true && components.contains(GetAnalyticSurfaceComponentId()) == true &&
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
+             components.contains(QStringLiteral("renderable")) == true ||
+             components.contains(terrainComponent) == true || components.contains(apertureComponent) == true ||
+             components.contains(mediumComponent) == true))
+        {
+            // One entity is one surface: its source identity, which hits and messages report, must name one shape.
+            return Fail(error,
+                        QStringLiteral("An Analytic Surface is a shape of its own: it needs a Transform on an entity "
+                                       "without Renderable, Terrain, Aperture, Absorbing Medium or imported geometry. "
+                                       "Use Add World Preset → Analytic Sphere or Analytic Plane, or remove those "
+                                       "components first."));
         }
         if (HasBuiltInSchema() == true && components.contains(mediumComponent) == true)
         {
