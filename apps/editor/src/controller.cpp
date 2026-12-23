@@ -472,6 +472,12 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
     mIsGameWindowLaunch = options.ShouldWaitForGameWindow;
     ScriptCookJob_ = operation == ToolOperation::CookScripts ? State_.ActiveJob : 0;
     ScriptCookOutput_.clear();
+    mRenderCallbackJob = operation == ToolOperation::BuildRenderCallbacks ? State_.ActiveJob : 0;
+    mRenderCallbackBuild = {};
+    if (mRenderCallbackJob != 0)
+    {
+        appendLogLine(CALLBACK_BUILD_BEGIN);
+    }
     SetupCheckJob_ = operation == ToolOperation::ProjectCheck || operation == ToolOperation::ProjectSetup ||
                              operation == ToolOperation::InspectSetup
                          ? State_.ActiveJob
@@ -819,6 +825,14 @@ void EditorController::ClearOutput()
     Publish();
 }
 
+void EditorController::appendLogLine(const char* line)
+{
+    const bool isLineStart =
+        Log_.Blocks().isEmpty() == true || Log_.Blocks().last().endsWith(QLatin1Char('\n')) == true;
+    Log_.Append(OutputStream::Stdout,
+                (isLineStart == true ? QString() : QStringLiteral("\n")) + QLatin1StringView(line) + QLatin1Char('\n'));
+}
+
 void EditorController::AppendNativeDebuggerOutput(const QString& text, bool isError)
 {
     if (text.isEmpty() == false)
@@ -888,6 +902,12 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             {
                 constexpr qsizetype MAX_SCRIPT_COOK_OUTPUT_UNITS = qsizetype{256} * 1024;
                 ScriptCookOutput_ += event.Text.left(MAX_SCRIPT_COOK_OUTPUT_UNITS - ScriptCookOutput_.size());
+            }
+            if (event.Job == mRenderCallbackJob)
+            {
+                constexpr qsizetype MAX_CALLBACK_OUTPUT_UNITS = qsizetype{512} * 1024;
+                mRenderCallbackBuild.Output +=
+                    event.Text.left(MAX_CALLBACK_OUTPUT_UNITS - mRenderCallbackBuild.Output.size());
             }
             Log_.Append(event.Stream == ProtocolEvent::OutputStreamTag::Stderr ? OutputStream::Stderr
                                                                                : OutputStream::Stdout,
@@ -960,6 +980,12 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
                 PublishedGeneration_ = event.GenerationPath;
             }
             break;
+        case ProtocolEvent::Type::RenderCallbacks:
+            if (event.Job == mRenderCallbackJob && State_.StopLatched == false)
+            {
+                mRenderCallbackBuild.Build = event.Callbacks;
+            }
+            break;
         case ProtocolEvent::Type::Result: {
             if (State_.ActiveAction == ActionKind::PlayWorld && mReadyRuntimeJob == event.Job)
             {
@@ -1023,6 +1049,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
                 Q_EMIT ScriptCookDiagnosticsReady(ScriptCookOutput_, result.Kind == Outcome::Success);
             }
             ScriptCookOutput_.clear();
+            if (event.Job == mRenderCallbackJob)
+            {
+                finishRenderCallbackBuild(result);
+            }
             if (GenerationJob_)
             {
                 GenerationJob_ = false;
@@ -1060,6 +1090,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             else
             {
                 State_.Result = foundation::Move(result);
+            }
+            if (mRenderCallbackJob != 0)
+            {
+                finishRenderCallbackBuild(State_.Result);
             }
             GenerationJob_ = false;
             if (Play_.Active() == false && PlayState_.Phase != PlayPhase::Stopped)

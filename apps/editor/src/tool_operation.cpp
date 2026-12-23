@@ -28,6 +28,8 @@ const char* ToolOperationName(ToolOperation op) noexcept
             return "package";
         case ToolOperation::BuildGeneration:
             return "build_generation";
+        case ToolOperation::BuildRenderCallbacks:
+            return "build_render_callbacks";
         case ToolOperation::CookScripts:
             return "cook_scripts";
         case ToolOperation::InspectSetup:

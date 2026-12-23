@@ -34,6 +34,20 @@ namespace ludus::editor
 // Where to find the trusted tooling adapter/interpreter (resolved by
 // scripts/editor and passed to the application). The controller never imports a
 // Python adapter named in the descriptor.
+/// One finished callback build.
+struct RenderCallbackBuildResult final
+{
+    bool IsSuccessful = false;
+    bool IsCancelled = false;
+    ResultCode Code = ResultCode::Ok;
+    /// Failure text for display.
+    QString Message;
+    /// Bounded compiler and CMake output of this build.
+    QString Output;
+    /// Published generation of a successful build.
+    RenderCallbackBuild Build;
+};
+
 struct ToolingPaths
 {
     QString PythonPath;  // absolute managed interpreter
@@ -227,6 +241,10 @@ public:
     [[nodiscard]] bool CanSetPlayFastForward() const;
     void TogglePlayFastForward();
     void CookScripts();
+    /// Build & Apply for project C++ render callbacks (the Logic window). RenderCallbackBuildFinished always follows.
+    void BuildRenderCallbacks(const RenderCallbackTarget& target);
+    /// Whether BuildRenderCallbacks can start now.
+    [[nodiscard]] bool CanBuildRenderCallbacks() const;
     void ScriptCommand(const QJsonObject& command);
     [[nodiscard]] QString AuthorizeNativeDebugger(qint64 pid);
     void RefreshProperties();
@@ -268,6 +286,8 @@ Q_SIGNALS:
     void WorldPlayTraceOutput(const QString& chunk);
     void WorldPlayTraceEnded();
     void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
+    /// A callback build ended, was cancelled or could not start.
+    void RenderCallbackBuildFinished(const ludus::editor::RenderCallbackBuildResult& result);
     void DebuggerSetupRequested();
     /// A PlayWorld job stopped before launch because the World cannot start with its bound render graph.
     /// @param world The project-relative World that Play prepared.
@@ -290,6 +310,10 @@ private Q_SLOTS:
 
 private:
     void StartJob(ActionKind kind, ToolOperation operation, const ToolLaunch& options = {});
+    /// Report the callback build that just ended with result.
+    void finishRenderCallbackBuild(const LastResult& result);
+    /// Append one whole line to the output log.
+    void appendLogLine(const char* line);
     void ScheduleSetupCheck();
     void RememberProject();
     void Publish();
@@ -372,6 +396,8 @@ private:
     bool mIsGameWindowLaunch = false;
     foundation::uint64 ScriptCookJob_ = 0;
     QString ScriptCookOutput_;
+    foundation::uint64 mRenderCallbackJob = 0;
+    RenderCallbackBuildResult mRenderCallbackBuild;
     QString PendingCreatedProject_;
     bool PendingDebuggerPrompt_ = false;
     bool mShouldPromptWorldGraph = false;

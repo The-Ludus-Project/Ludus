@@ -8693,8 +8693,10 @@ failed saves and stale sources. These are host checks with no GPU work.
 
 RV2 compiles when each host operation runs and which edits wake it. A source
 build or an installed project runs it on the presentation owner thread. The
-editor viewport and player do not drive it yet. Editor authoring and inspection
-are [RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
+editor viewport and player do not drive it yet. The
+[Logic window](#write-a-render-callback-in-c) runs portless C++ callbacks in a
+preview. Events and live inspection are
+[RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
 
 A portless attachment with variable bindings is an operation. Its `cadence`
 chooses when it runs.
@@ -8827,6 +8829,152 @@ The Luau replay is native-only. To run the browser suite:
 ./scripts/build web-emscripten-development --target ludus_web_render_variables_probe
 out/host-tools/venv/bin/ctest --preset web-emscripten-development -R '^ludus_web_render_variables_tests$'
 ```
+
+### Write a render callback in C++
+
+A C++ callback computes [render variables](#declare-project-render-variables)
+from other render variables. The desktop Editor creates, builds, runs and
+debugs it in the **Logic** window. A shipped player registers the same source
+statically. The Editor never loads project code.
+
+Before you start, set up the project with an installed SDK, select a native
+Debug or Development preset and
+[bind a render graph to a World](#declare-and-check-render-script-access).
+
+1. Choose **View > Logic** and select the **Target**: a World or scene, its
+   graph and a configuration.
+2. Choose **New C++ Callback**, enter a name such as `meter` and keep
+   **Add a worked example** checked. The Editor creates
+   `render/callbacks/meter.cpp` and `render/callbacks/meter_sampler.cpp`,
+   declares their variables and opens the source.
+3. Choose **Build & Apply**. The first build of a project asks whether you
+   trust it. The Editor saves open code, compiles the callbacks and starts them
+   in a separate process.
+4. Read the results. **Value** shows each published variable or the status of
+   each callback. The lower list shows trace output. Double-click a row to open
+   its source line.
+5. Edit the source and choose **Build & Apply** again. Only changed files
+   compile, and an unchanged build is reused.
+
+The example shows the parts of a callback. `meter_scale` is an editable input.
+`meter_sampler` turns it into `meter_samples`, a list of up to eight values.
+`meter` depends on that list and publishes the scalar `meter_average`, or a
+status that explains why it cannot.
+
+```cpp
+#include <ludus_render/meter.hpp>
+
+namespace ludus_render::meter
+{
+Status Evaluate(const Inputs& inputs, Outputs& outOutputs, const Event& event, Trace& inoutTrace) noexcept
+{
+    if (inputs.meter_samples.Count == 0)
+    {
+        return Fail(Outcome::Unresolved, "meter_samples is empty. Run its producer first.");
+    }
+    const ludus::foundation::float32 first = inputs.meter_samples.Elements[0];
+    inoutTrace.Report("first sample", first);
+    outOutputs.meter_average = first;
+    return Succeed();
+}
+} // namespace ludus_render::meter
+```
+
+**The callback contract**
+
+- `Inputs` and `Outputs` have one member per binding, named after the variable
+  ID. A list has `Count` active entries in `Elements`. `event` names the
+  reason for the run.
+- Return `Succeed()` to publish every output together. Return `Fail` with
+  `InvalidInput`, `Unresolved` or `Failed`, a cause and a repair to publish
+  nothing. The previous values stay visible, and callbacks that need the
+  output wait. A nonfinite or out-of-bounds output also fails the run.
+- `inoutTrace.Report` records a number and `inoutTrace.Print` a message with
+  the calling line. Text printed to standard output or standard error appears
+  in the same list.
+- Compute only from `inputs`. Static state, time and random numbers make the
+  player differ from the preview.
+
+**Change declarations**
+
+Each declaration has one owner, shown in the **Owner** column.
+
+| Owner | Create | Change |
+| --- | --- | --- |
+| Editor | **More > New Variable**, or an output in the callback dialog | **More > Edit** |
+| C++ file | A `ludus-variable-v1` comment, then **More > Read Declarations from C++** | Edit the file, then **Build & Apply** |
+
+Use **More > Edit** on a callback to choose which variables it reads, writes or
+reads from the previous run, and when it runs. The Editor checks each edit
+before it changes a file. It asks first when an edit removes a declaration or
+resets a value, and names both. If a C++ declaration changes its type, scope or
+unit, choose **Update Callbacks** to accept the new contract. These edits are
+not in the undo history. Source files are never deleted.
+
+Generated headers under `.ludus/render-callbacks/` are read-only views. **Go to
+Definition**, compiler errors and Error List rows that point into them open the
+owner instead: the callback source, the C++ declaration or the variable's row.
+Go to Definition needs clangd, a configured project and one callback build.
+
+**Build, run and repair**
+
+- A compile error, a crash, a timeout or an incompatible build leaves the last
+  accepted build and its values active. **Open Source** leads to the first
+  compile error.
+- A new build keeps computed values and evaluates again where needed. It resets
+  a value whose type, scope or unit changed, or that no longer exists, and names
+  it. Inputs always show their current default. **More > Reset State** resets
+  everything.
+- **Run** evaluates the selected callback and its consumers. **Cancel** stops a
+  build, a check or a run without changing published values. **More > Retry**
+  runs a failed callback again.
+- **More > Compare with Player** evaluates the callbacks from their defaults in
+  the preview process and in a program that registers them statically. It
+  compares every value bit for bit and names the first difference.
+
+The preview process has your user account's permissions. It protects the Editor
+from a crash or an endless loop, but it is **not a sandbox**. Build only
+projects you trust. The Editor stops an evaluation after five seconds.
+
+**Ship the callbacks**
+
+Add the registry to your player. The path selects the same World as the target
+in the Logic window.
+
+```cmake
+ludus_add_render_callbacks(game_render_callbacks WORLD assets/title.world.json)
+target_link_libraries(game PRIVATE game_render_callbacks)
+```
+
+Include `<ludus_render/callbacks.hpp>` and activate
+`ludus::runtime::render_callbacks::Session` with `ludus_render::GetPlan()` and
+a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
+`Advance` and `GetValue` on one thread.
+
+**Limits**
+
+- Callbacks compute on the CPU from variables. Graph ports, the live viewport
+  and player scheduling are
+  [RS5](https://github.com/The-Ludus-Project/Ludus/issues/3894) and
+  [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
+  uses one private target and view, and a presentation, render or completion
+  cadence runs only when you choose **Run**.
+- Luau attachments do not run in this preview.
+- Preview sources can include Ludus SDK and project headers. Other libraries of
+  the game are not linked.
+- Release, web and mobile presets show the declarations and disable
+  **Build & Apply** with the setting to change.
+
+On an Intel Core i5-8265U with Ubuntu 26.04 and the Development preset, the
+installed example took 1.5 s for a cold build (0.7 s configure, 0.8 s compile),
+0.6 s after a one-line change and 0.2 s when unchanged. Reproduce it with
+`tests/sdk_consumer/verify_render_callbacks.py --sdk <prefix> --output <folder>`.
+The same steps run inside the Editor window with
+`LUDUS_SETUP_TEST_SDK=<prefix> ludus_editor_tests "[.render-callback-journey]"`.
+`ludus_render_callbacks_tests`, `ludus_render_callback_worker_tests` and
+`ludus_editor_render_callback_tests` cover values, scheduling, crashes,
+timeouts, late replies, retention and the window itself. No GPU work is
+involved.
 
 ### Stage script writes and optional GPU work
 

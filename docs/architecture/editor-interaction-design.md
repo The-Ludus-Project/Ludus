@@ -131,6 +131,10 @@ a floated one. Restore off-screen panes to the primary display on disconnect.
 
 ### Author render logic in the editor
 
+**View > Logic** implements steps 1, 3 and 5 for
+[C++ callbacks](../development/render-graph-authoring.md#write-a-render-callback-in-c),
+including build, retention and repair. The remaining steps are proposed.
+
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the
 [project's variables and lifecycle](render-graph-authoring.md#user-defined-render-variables)

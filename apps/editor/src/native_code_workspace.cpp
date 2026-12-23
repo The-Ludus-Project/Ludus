@@ -43,6 +43,10 @@ constexpr qsizetype MAX_SETUP_BYTES = CODE_FILE_BYTES_PER_MIB;
 constexpr qsizetype DATABASE_PREFIX_BYTES = 4096;
 constexpr qsizetype MAX_VERSION_BYTES = 4096;
 #endif
+#if !defined(Q_OS_WASM)
+/// Below the preset folder of the callback preview.
+const QString CALLBACK_DATABASE = QStringLiteral("/build/compile_commands.json");
+#endif
 const QString SERVER_SETTING = QStringLiteral("codeEditor/clangd");
 const QString FORMATTER_SETTING = QStringLiteral("codeEditor/clangFormat");
 const QString SDK_EXPLANATION = QStringLiteral("Installed Ludus SDK header · Read-only. Edit your project sources.");
@@ -114,7 +118,13 @@ struct NativeBuildSetup final
     QStringList Inputs;
 };
 
-NativeBuildSetup InspectNativeBuild(const QString& root, const QString& descriptor, const QString& build)
+// Root, descriptor, active build and the callback preview's compilation database, each absolute.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+NativeBuildSetup InspectNativeBuild(const QString& root,
+                                    const QString& descriptor,
+                                    const QString& build,
+                                    const QString& callbackDatabase)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     NativeBuildSetup setup;
     if (build.isEmpty() == true)
@@ -133,7 +143,7 @@ NativeBuildSetup InspectNativeBuild(const QString& root, const QString& descript
                              source.filePath(QStringLiteral("CMakeUserPresets.json")),
                              project.filePath(QStringLiteral("ludus.lock.json")),
                              project.filePath(QStringLiteral(".ludus/local.json"))};
-    setup.Inputs = inputs + QStringList{database, cache, stamp, generated};
+    setup.Inputs = inputs + QStringList{database, cache, stamp, generated, callbackDatabase};
     const QFileInfo databaseInfo(database);
     QFile databaseFile(database);
     const QByteArray prefix = databaseInfo.isFile() == true && databaseFile.open(QIODevice::ReadOnly) == true
@@ -184,7 +194,7 @@ NativeBuildSetup InspectNativeBuild(const QString& root, const QString& descript
             return setup;
         }
     }
-    for (const QString& path : {database, cache, stamp, generated})
+    for (const QString& path : {database, cache, stamp, generated, callbackDatabase})
     {
         const QFileInfo info(path);
         setup.Identity +=
@@ -515,7 +525,7 @@ private:
                                QUrl::fromLocalFile(path).toString(),
                                {},
                                {},
-                               {QStringLiteral("--compile-commands-dir=") + mWorkspace.GetBuildDirectory(),
+                               {QStringLiteral("--compile-commands-dir=") + mWorkspace.FindBuildDirectory(path),
                                 QStringLiteral("--enable-config=false"),
                                 QStringLiteral("--pch-storage=memory")},
                                {},
@@ -570,7 +580,11 @@ void NativeCodeWorkspace::SetProject(const QString& root, const QString& descrip
 void NativeCodeWorkspace::RefreshSetup()
 {
 #if !defined(Q_OS_WASM)
-    const NativeBuildSetup setup = InspectNativeBuild(mRoot, mDescriptor, mBuild);
+    const NativeBuildSetup setup =
+        InspectNativeBuild(mRoot,
+                           mDescriptor,
+                           mBuild,
+                           QDir(getCallbackDirectory()).filePath(mPreset + CALLBACK_DATABASE));
     QSet<QString> paths;
     for (const QString& path : setup.Inputs)
     {
@@ -704,6 +718,28 @@ const QString& NativeCodeWorkspace::GetBuildDirectory() const noexcept
     return mBuild;
 }
 
+QString NativeCodeWorkspace::getCallbackDirectory() const
+{
+    return mDescriptor.isEmpty() == true
+               ? QString{}
+               : QFileInfo(mDescriptor).absoluteDir().filePath(QStringLiteral(".ludus/render-callbacks"));
+}
+
+QString NativeCodeWorkspace::FindBuildDirectory(const QString& path) const
+{
+#if !defined(Q_OS_WASM)
+    const QFileInfo database(QDir(getCallbackDirectory()).filePath(mPreset + CALLBACK_DATABASE));
+    const QByteArray commands = ReadNativeFile(database.filePath(), MAX_SETUP_BYTES);
+    if (commands.contains(QByteArrayLiteral("\"file\": \"") + path.toUtf8() + '"') == true)
+    {
+        return database.absolutePath();
+    }
+#else
+    static_cast<void>(path);
+#endif
+    return mBuild;
+}
+
 const QString& NativeCodeWorkspace::GetSetupProblem() const noexcept
 {
     return mSetupProblem;
@@ -713,7 +749,8 @@ bool NativeCodeWorkspace::CanEditSource(const QString& path) const
 {
     const QString build = QFileInfo(mBuild).canonicalFilePath();
     return IsWithinDirectory(path, mRoot) == true && IsWithinDirectory(path, mSdkHeaders) == false &&
-           IsWithinDirectory(path, build) == false;
+           IsWithinDirectory(path, build) == false &&
+           IsWithinDirectory(path, QFileInfo(getCallbackDirectory()).canonicalFilePath()) == false;
 }
 
 QString NativeCodeWorkspace::GetReadOnlyExplanation(const QString& path) const
@@ -754,6 +791,15 @@ CodeNavigationSource NativeCodeWorkspace::ResolveSource(const QString& uri, bool
         return {};
     }
     return {path, text, isSdk};
+}
+
+bool NativeCodeWorkspace::OpenAuthoredOwner(const CodeNavigationTarget& target)
+{
+    GeneratedSourceResolver* resolverOrNull = mArea.GetGeneratedSourceResolverOrNull();
+    return resolverOrNull != nullptr &&
+           resolverOrNull->OpenGeneratedReference(
+               target.File,
+               static_cast<int32>(target.Text.left(target.Start).count(QLatin1Char('\n'))) + 1) == true;
 }
 
 CodeNavigation* NativeCodeWorkspace::OpenNavigationTarget(const CodeNavigationTarget& target)
