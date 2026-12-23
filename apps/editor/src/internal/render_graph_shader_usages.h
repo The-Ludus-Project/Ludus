@@ -180,8 +180,8 @@ struct RenderGraphNodeStage final
 };
 
 /// The stages of node `node` in configuration `configuration` of graph `file`, in authored slot
-/// order (vertex before fragment for Raster). Empty for nodes without shaders, an unknown node or
-/// an unreadable graph. Reads only the draft; GUI thread, like the document.
+/// order (vertex before fragment for Raster). Empty for nodes without shaders, an unknown node,
+/// an unreadable graph or a document without a loaded package. Reads only the draft; GUI thread, like the document.
 [[nodiscard]] QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument& document,
                                                                     const QString& file,
                                                                     const QString& configuration,
