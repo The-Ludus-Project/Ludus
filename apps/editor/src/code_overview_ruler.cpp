@@ -92,20 +92,17 @@ void CodeOverviewRuler::SetBreakpointLines(const QList<foundation::int32>& lines
     }
 }
 
-void CodeOverviewRuler::SetViewportState(int32 caretLine,
-                                         int32 firstVisibleLine,
-                                         int32 lastVisibleLine,
-                                         int32 totalLines)
+void CodeOverviewRuler::SetViewportState(const CodeOverviewViewportState& state)
 {
-    const int32 safeTotal = qMax(1, totalLines);
-    if (mCaretLine == caretLine && mFirstVisibleLine == firstVisibleLine && mLastVisibleLine == lastVisibleLine &&
-        mTotalLines == safeTotal)
+    const int32 safeTotal = qMax(1, state.TotalLines);
+    if (mCaretLine == state.CaretLine && mFirstVisibleLine == state.FirstVisibleLine &&
+        mLastVisibleLine == state.LastVisibleLine && mTotalLines == safeTotal)
     {
         return;
     }
-    mCaretLine = caretLine;
-    mFirstVisibleLine = firstVisibleLine;
-    mLastVisibleLine = lastVisibleLine;
+    mCaretLine = state.CaretLine;
+    mFirstVisibleLine = state.FirstVisibleLine;
+    mLastVisibleLine = state.LastVisibleLine;
     mTotalLines = safeTotal;
     update();
 }

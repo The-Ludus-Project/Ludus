@@ -29,6 +29,15 @@ struct CodeOverviewDiagnostic final
     bool IsAnalysis = false;
 };
 
+/// Viewport line span and caret rendered in the overview ruler (0-based line indices).
+struct CodeOverviewViewportState final
+{
+    foundation::int32 CaretLine = 0;
+    foundation::int32 FirstVisibleLine = 0;
+    foundation::int32 LastVisibleLine = 0;
+    foundation::int32 TotalLines = 1;
+};
+
 /// Slim vertical overview ruler mounted beside the right edge of CodeEditor.
 /// Displays change markers, find matches, breakpoints, diagnostics, the caret
 /// line, and the visible viewport band at each marker's true document line
@@ -51,11 +60,8 @@ public:
     void SetChangeHunks(const QList<CodeChangeHunk>& hunks);
     /// Update the 0-based breakpoint line numbers shown in the ruler.
     void SetBreakpointLines(const QList<foundation::int32>& lines);
-    /// Update the 0-based caret line and visible viewport range [first, last].
-    void SetViewportState(foundation::int32 caretLine,
-                          foundation::int32 firstVisibleLine,
-                          foundation::int32 lastVisibleLine,
-                          foundation::int32 totalLines);
+    /// Update the 0-based caret line, visible viewport range and total line count.
+    void SetViewportState(const CodeOverviewViewportState& state);
 
     [[nodiscard]] foundation::int32 GetChangeHunkCount() const noexcept
     {

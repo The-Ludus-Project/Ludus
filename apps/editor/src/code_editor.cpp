@@ -1623,10 +1623,14 @@ void CodeEditor::updateOverviewViewport()
 {
     const QTextBlock first = firstVisibleBlock();
     const QTextBlock last = cursorForPosition(viewport()->rect().bottomLeft()).block();
-    mOverviewRuler->SetViewportState(textCursor().blockNumber(),
-                                     first.isValid() == true ? first.blockNumber() : 0,
-                                     last.isValid() == true ? last.blockNumber() : 0,
-                                     blockCount());
+    const CodeOverviewViewportState state =
+    {
+        .CaretLine = textCursor().blockNumber(),
+        .FirstVisibleLine = first.isValid() == true ? first.blockNumber() : 0,
+        .LastVisibleLine = last.isValid() == true ? last.blockNumber() : 0,
+        .TotalLines = blockCount(),
+    };
+    mOverviewRuler->SetViewportState(state);
 }
 
 void CodeEditor::SetDebugLocation(int32 line, const QString& values)

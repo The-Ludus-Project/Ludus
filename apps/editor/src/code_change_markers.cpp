@@ -74,11 +74,15 @@ void SplitLines(const QByteArray& bytes, Array<LineSlice>& outLines)
     }
 }
 
+struct LineDocument final
+{
+    const QByteArray& Bytes;
+    const Array<LineSlice>& Lines;
+};
+
 [[nodiscard]] CodeChangeHunk MakeHunk(const SequenceDiffHunk& diff,
-                                      const QByteArray& baselineUtf8,
-                                      const QByteArray& currentUtf8,
-                                      const Array<LineSlice>& beforeLines,
-                                      const Array<LineSlice>& afterLines)
+                                      const LineDocument& baseline, // NOLINT(bugprone-easily-swappable-parameters)
+                                      const LineDocument& current)
 {
     CodeChangeHunk result;
     result.OriginalStartLine = static_cast<int32>(diff.BeforeStart);
@@ -98,22 +102,23 @@ void SplitLines(const QByteArray& bytes, Array<LineSlice>& outLines)
 
     if (diff.BeforeCount > 0)
     {
-        const usize origStart = beforeLines[diff.BeforeStart].StartByte;
-        const usize origEnd = beforeLines[diff.BeforeStart + diff.BeforeCount - 1].EndByte;
-        result.OriginalBytes = baselineUtf8.mid(static_cast<isize>(origStart), static_cast<isize>(origEnd - origStart));
+        const usize origStart = baseline.Lines[diff.BeforeStart].StartByte;
+        const usize origEnd = baseline.Lines[diff.BeforeStart + diff.BeforeCount - 1].EndByte;
+        result.OriginalBytes =
+            baseline.Bytes.mid(static_cast<isize>(origStart), static_cast<isize>(origEnd - origStart));
     }
 
     if (diff.AfterCount > 0)
     {
         result.Line = static_cast<int32>(diff.AfterStart);
         result.LineCount = static_cast<int32>(diff.AfterCount);
-        result.CurrentStartByte = afterLines[diff.AfterStart].StartByte;
-        result.CurrentEndByte = afterLines[diff.AfterStart + diff.AfterCount - 1].EndByte;
+        result.CurrentStartByte = current.Lines[diff.AfterStart].StartByte;
+        result.CurrentEndByte = current.Lines[diff.AfterStart + diff.AfterCount - 1].EndByte;
     }
     else
     {
         // Deleted hunk: anchor on the surviving adjacent line, or after the final line.
-        const usize afterTotal = afterLines.GetSize();
+        const usize afterTotal = current.Lines.GetSize();
         if (afterTotal == 0)
         {
             result.Line = 0;
@@ -125,14 +130,14 @@ void SplitLines(const QByteArray& bytes, Array<LineSlice>& outLines)
         {
             result.Line = static_cast<int32>(afterTotal - 1);
             result.IsAfterLastLine = true;
-            result.CurrentStartByte = static_cast<usize>(currentUtf8.size());
+            result.CurrentStartByte = static_cast<usize>(current.Bytes.size());
             result.CurrentEndByte = result.CurrentStartByte;
         }
         else
         {
             result.Line = static_cast<int32>(diff.AfterStart);
             result.IsAfterLastLine = false;
-            result.CurrentStartByte = afterLines[diff.AfterStart].StartByte;
+            result.CurrentStartByte = current.Lines[diff.AfterStart].StartByte;
             result.CurrentEndByte = result.CurrentStartByte;
         }
     }
@@ -180,6 +185,8 @@ bool ComputeCodeChangeHunks(const QByteArray& baselineUtf8,
     const BorrowedView<const LineSlice> beforeView(beforeLines.GetData(), beforeLines.GetSize());
     const BorrowedView<const LineSlice> afterView(afterLines.GetData(), afterLines.GetSize());
     const SequenceDiffStatus status = ComputeSequenceDiff(beforeView, afterView, diffHunks, linesEqual);
+    const LineDocument baselineDocument{baselineUtf8, beforeLines};
+    const LineDocument currentDocument{currentUtf8, afterLines};
     if (status == SequenceDiffStatus::LimitExceeded)
     {
         // Large rewrite beyond Myers' edit bound: collapse differing middle into one hunk.
@@ -207,7 +214,7 @@ bool ComputeCodeChangeHunks(const QByteArray& baselineUtf8,
                 .AfterStart = prefix,
                 .AfterCount = afterEnd - prefix,
             };
-            outHunks.append(MakeHunk(summary, baselineUtf8, currentUtf8, beforeLines, afterLines));
+            outHunks.append(MakeHunk(summary, baselineDocument, currentDocument));
         }
         return true;
     }
@@ -218,7 +225,7 @@ bool ComputeCodeChangeHunks(const QByteArray& baselineUtf8,
     outHunks.reserve(static_cast<isize>(diffHunks.GetSize()));
     for (usize index = 0; index < diffHunks.GetSize(); ++index)
     {
-        outHunks.append(MakeHunk(diffHunks[index], baselineUtf8, currentUtf8, beforeLines, afterLines));
+        outHunks.append(MakeHunk(diffHunks[index], baselineDocument, currentDocument));
     }
     return true;
 }

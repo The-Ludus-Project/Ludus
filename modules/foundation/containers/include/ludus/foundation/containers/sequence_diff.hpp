@@ -90,11 +90,16 @@ struct SequenceDiffStep final
     return inoutReversed.TryAdd(hunk);
 }
 
-[[nodiscard]] inline usize GetParityTraceOffset(usize distance, isize diagonal) noexcept
+struct ParityTracePosition final
 {
-    const usize signedDistance = distance;
-    const usize diagonalIndex = static_cast<usize>(diagonal + static_cast<isize>(signedDistance)) / 2;
-    return distance * (distance + 1) / 2 + diagonalIndex;
+    usize Distance = 0;
+    isize Diagonal = 0;
+};
+
+[[nodiscard]] inline usize GetParityTraceOffset(const ParityTracePosition& position) noexcept
+{
+    const usize diagonalIndex = static_cast<usize>(position.Diagonal + static_cast<isize>(position.Distance)) / 2;
+    return position.Distance * (position.Distance + 1) / 2 + diagonalIndex;
 }
 } // namespace detail
 
@@ -231,7 +236,7 @@ template <typename T, typename Equal = SequenceDiffEqual>
                 ++y;
             }
             frontier[static_cast<usize>(diagonal + diagonalOffset)] = x;
-            trace[detail::GetParityTraceOffset(distance, diagonal)] = x;
+            trace[detail::GetParityTraceOffset({ .Distance = distance, .Diagonal = diagonal })] = x;
             if (x >= signedBefore && y >= signedAfter)
             {
                 isFound = true;
@@ -267,12 +272,15 @@ template <typename T, typename Equal = SequenceDiffEqual>
         }
         else
         {
-            const isize downValue = trace[detail::GetParityTraceOffset(previousDistance, diagonal + 1)];
-            const isize rightValue = trace[detail::GetParityTraceOffset(previousDistance, diagonal - 1)];
+            const isize downValue =
+                trace[detail::GetParityTraceOffset({ .Distance = previousDistance, .Diagonal = diagonal + 1 })];
+            const isize rightValue =
+                trace[detail::GetParityTraceOffset({ .Distance = previousDistance, .Diagonal = diagonal - 1 })];
             isInsert = rightValue < downValue;
         }
         const isize previousDiagonal = isInsert == true ? diagonal + 1 : diagonal - 1;
-        const isize previousX = trace[detail::GetParityTraceOffset(previousDistance, previousDiagonal)];
+        const isize previousX =
+            trace[detail::GetParityTraceOffset({ .Distance = previousDistance, .Diagonal = previousDiagonal })];
         const isize previousY = previousX - previousDiagonal;
         while (x > previousX && y > previousY)
         {
