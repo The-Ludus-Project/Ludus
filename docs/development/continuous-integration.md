@@ -493,7 +493,9 @@ A batch [stopped early](#stop-a-failed-batch-early) by **Cancel failed batch** i
 red. If GitHub marks a running job cancelled and annotates it with an execution
 timeout, Develop health counts that job as failed. A batch
 whose suites all passed is green even if its promotion then failed. If no
-validated batch appears within the scan bound, develop is treated as open.
+validated batch appears within the scan bound, develop is treated as open. If
+GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
+instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
 soon as it reaches `develop`.
 
