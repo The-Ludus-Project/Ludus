@@ -318,6 +318,8 @@ struct Document final
     /// False after a change that could not be applied: Text then differs from the client's text.
     bool IsTextCurrent = true;
     bool IsInsideRoot = false;
+    /// The last published check offered a receiver fix, which every request must prove again.
+    bool HasReceiverFix = false;
 };
 
 /// The front-end results of the last analyzed document.
@@ -998,6 +1000,7 @@ private:
         {
             return;
         }
+        mDocuments[index].HasReceiverFix = hasReceiverFix();
         parsing::JsonWriter writer = makeWriter();
         writer.Raw("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
         writer.String(GetView(mDocuments[index].Uri));
@@ -2264,8 +2267,8 @@ private:
         };
     }
 
-    /// True when the last analysis offers a receiver fix that touches `range` of `text`.
-    [[nodiscard]] bool hasReceiverFix(std::string_view text, const ByteSpan& range) const noexcept
+    /// True when the last analysis offers a receiver fix.
+    [[nodiscard]] bool hasReceiverFix() const noexcept
     {
         if (mAnalysis.HasTree == false)
         {
@@ -2273,13 +2276,7 @@ private:
         }
         for (const language::Diagnostic& diagnostic : mAnalysis.Model.Diagnostics)
         {
-            ByteSpan fixSpan;
-            if (isReceiverFix(diagnostic) == false || getFixSpan(diagnostic, text, fixSpan) == false)
-            {
-                continue;
-            }
-            const ByteSpan span = getActionSpan(diagnostic, text, fixSpan);
-            if (range.Last >= span.First && span.Last >= range.First)
+            if (isReceiverFix(diagnostic) == true)
             {
                 return true;
             }
@@ -2443,19 +2440,19 @@ private:
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, message.Id);
         writer.Raw("[");
-        const bool isCached = document != MAX_DOCUMENTS && mAnalysis.Document == document;
         if (document != MAX_DOCUMENTS && mDocuments[document].IsTextCurrent == true &&
             isQuickFixRequested(parameters.Get("context")) == true && readPosition(range.Get("start"), start) == true &&
-            readPosition(range.Get("end"), end) == true && ensureAnalysis(document) == true)
+            readPosition(range.Get("end"), end) == true)
         {
             const std::string_view text = GetView(mDocuments[document].Text);
             const usize first = GetOffset(text, start);
             const usize last = GetOffset(text, end);
             const ByteSpan requested{ .First = first, .Last = last < first ? first : last };
             // The receiver fix depends on declarations in headers, which can change on disk after the
-            // last check: prove it against the files as they are now.
+            // last check: prove it against the files as they are now. The published check decides, not
+            // the last analysis, so headers caught halfway through a rewrite do not withdraw it for good.
             const bool isFresh =
-                isCached == false || hasReceiverFix(text, requested) == false || analyze(document) == true;
+                mDocuments[document].HasReceiverFix == true ? analyze(document) : ensureAnalysis(document);
             bool isFirst = true;
             if (isFresh == true)
             {

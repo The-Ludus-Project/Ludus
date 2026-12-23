@@ -89,6 +89,17 @@ def _own_directory(directory, output):
             shutil.rmtree(previous, ignore_errors=True)
 
 
+def _stage(destination, files):
+    """Write `files` below the context directory `destination`, leaving files that already hold their
+    bytes alone: a running language server reads them, and rewriting would show it an empty file."""
+    for relative, data in files.items():
+        path = destination.path(relative)
+        if path.is_file() and path.read_bytes() == data:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
 def _resource_api(snapshot, value, source):
     """Describe active bindings and compatible connections awaiting a source upgrade."""
     result = []
@@ -206,10 +217,7 @@ def export_language_context(manifest, output, source, *, helper, context=None, r
                                                                      'files': {p: build.digest(d) for p, d in files.items() if p != source}}))
     _own_directory(directory, output)
     destination = build.Snapshot(directory)
-    for relative, data in files.items():
-        path = destination.path(relative)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    _stage(destination, files)
     arguments = ['lsp', '--root', str(directory),
                  *language.configuration_arguments(configuration)]
     if source != module:
@@ -355,12 +363,9 @@ def export_context(manifest, output, source, *, helper, context=None, root=None,
     directory.mkdir(parents=True, exist_ok=True)
     (directory / CONTEXT_OWNER_FILE).write_bytes(CONTEXT_OWNER)
     destination = build.Snapshot(directory)
-    for relative, data in compiled.items():
-        path = destination.path(relative)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    _stage(destination, compiled)
     unit_path = destination.path(unit_relative)
-    unit_path.write_text(unit, encoding='utf-8', newline='')
+    _stage(destination, {unit_relative: unit.encode('utf-8')})
     # Cleanup belongs to the background owner too. Never remove unrelated output
     # directories or follow symlinks; only marked contexts created by this helper.
     for previous in output.iterdir():
