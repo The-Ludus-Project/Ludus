@@ -35,6 +35,8 @@ struct ViewportPacingWindowSummary final
     /// first image and from its last image to the window end. A gap spanning a window boundary is
     /// therefore visible as a lower bound. The whole window when no image arrived.
     foundation::uint64 LongestGap = 0;
+    /// Start of that gap, from BeginTicks.
+    foundation::uint64 LongestGapOffset = 0;
 };
 /// Acceptance of sustained camera input against interleaved idle windows.
 struct ViewportPacingVerdict final

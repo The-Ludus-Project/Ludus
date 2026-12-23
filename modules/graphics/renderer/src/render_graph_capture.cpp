@@ -596,7 +596,10 @@ RenderGraphCapturePhase RenderGraphCapture::Service() noexcept
                 }
             }
             const uint32 submitted = state.Info.SubmittedSamples;
-            const bool isFinished = state.ShouldStop == true || submitted >= state.Info.TargetSamples;
+            // A capture stopped before its first band renders that band, so there is an accumulation to read back.
+            const bool hasSubmittedBand = state.TileStartTicks != 0;
+            const bool isFinished =
+                (state.ShouldStop == true && hasSubmittedBand == true) || submitted >= state.Info.TargetSamples;
             const uint32 interval = state.Settings.PreviewInterval;
             const bool isPreviewDue = interval != 0 && submitted != 0 && submitted != state.Info.ReadbackSamples &&
                                       (submitted == 1 || submitted % interval == 0);

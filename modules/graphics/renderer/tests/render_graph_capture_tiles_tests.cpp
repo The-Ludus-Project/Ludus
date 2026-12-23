@@ -31,10 +31,12 @@ struct Sample final
     uint32 MostCells = 0;
 };
 
-/// Run one sample of a plan over cells of known cost, checking that the bands are rectangles that cover the grid.
+/// Run one sample of a plan over cells of known cost, each band also waiting a fixed time, checking that the bands are
+/// rectangles that cover the grid.
 Sample RunSample(internal::CaptureTilePlan& inoutPlan,
                  const renderer::RenderGraphRayTileGrid& grid,
-                 const Array<uint64>& cellNanoseconds)
+                 const Array<uint64>& cellNanoseconds,
+                 uint64 waitNanoseconds = 0)
 {
     Sample sample;
     uint32 cell = 0;
@@ -46,7 +48,7 @@ Sample RunSample(internal::CaptureTilePlan& inoutPlan,
             internal::MakeGpuPreviewTileRegion(grid.Columns, grid.Rows, cell, cells);
         // The graph dispatches exactly the cells the plan chose, so their time is charged to the right cells.
         REQUIRE((region.ColumnEnd - region.ColumnOrigin) * (region.RowEnd - region.RowOrigin) == cells);
-        uint64 nanoseconds = 0;
+        uint64 nanoseconds = waitNanoseconds;
         for (uint32 i = 0; i < cells; ++i)
         {
             nanoseconds += cellNanoseconds[cell + i];
@@ -187,7 +189,34 @@ TEST_CASE("A capture bounds the first band that runs from a cheap region into a 
     CHECK(second.Bands <= grid.Rows / 2 + 2);
 }
 
-TEST_CASE("Capture bands collapse to one for a cheap sample and stop at one cell for a costly one",
+TEST_CASE("Waits behind other GPU work do not split capture bands without end", "[render-graph][render-graph-tiles]")
+{
+    // Every band waits longer than the target, for example behind another application's frames. No split can meet
+    // the target, so the layout must settle instead of falling to one cell per band.
+    constexpr uint64 WAIT_NANOSECONDS = 40 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 CELL_NANOSECONDS = NANOSECONDS_PER_MILLISECOND / 2;
+    constexpr uint32 SAMPLES = 8;
+    const renderer::RenderGraphRayTileGrid grid =
+        internal::MakeCaptureTileGrid(FULL_HD_WIDTH, FULL_HD_HEIGHT, ROW_WORKGROUP, 1);
+    Array<uint64> costs;
+    REQUIRE(costs.TryResize(usize{grid.Columns} * grid.Rows, CELL_NANOSECONDS) == true);
+    internal::CaptureTilePlan plan;
+    REQUIRE(plan.TryInitialize(grid, TARGET_NANOSECONDS) == true);
+    // Rows split no further than bands of 512 pixels.
+    const uint32 mostBands = grid.Rows * (grid.Columns / internal::MIN_CAPTURE_TILE_CELLS);
+    for (uint32 sample = 0; sample < SAMPLES; ++sample)
+    {
+        CHECK(RunSample(plan, grid, costs, WAIT_NANOSECONDS).Bands <= mostBands + grid.Rows);
+    }
+    // Once the waits end, the bands grow back to the target.
+    static_cast<void>(RunSample(plan, grid, costs));
+    static_cast<void>(RunSample(plan, grid, costs));
+    const Sample recovered = RunSample(plan, grid, costs);
+    CHECK(recovered.Bands <= grid.Rows);
+    CHECK(recovered.LongestNanoseconds <= TARGET_NANOSECONDS);
+}
+
+TEST_CASE("Capture bands collapse to one for a cheap sample and stop at 512 pixels for a costly one",
           "[render-graph][render-graph-tiles]")
 {
     constexpr renderer::RenderGraphRayTileGrid GRID{ .Columns = 3, .Rows = 40 };
@@ -204,10 +233,12 @@ TEST_CASE("Capture bands collapse to one for a cheap sample and stop at one cell
     }
     // One oversized band teaches the plan the new cost.
     CHECK(RunSample(plan, GRID, costs).Bands == 1);
-    CHECK(RunSample(plan, GRID, costs).Bands == CELLS);
+    // Bands of three narrow rows reach eight cells, the smallest band.
+    constexpr uint32 LEAST_ROWS = (internal::MIN_CAPTURE_TILE_CELLS - 1) / GRID.Columns + 1;
+    CHECK(RunSample(plan, GRID, costs).Bands == (GRID.Rows - 1) / LEAST_ROWS + 1);
     // A zero target is read as one nanosecond, and an unbounded time neither overflows nor stalls.
     REQUIRE(plan.TryInitialize(GRID, 0) == true);
     plan.RecordBand(0, 1, ~uint64{0});
-    CHECK(plan.ChooseCells(0) == 1);
-    CHECK(plan.ChooseCells(1) == 1);
+    CHECK(plan.ChooseCells(0) == LEAST_ROWS * GRID.Columns);
+    CHECK(plan.ChooseCells(1) == GRID.Columns - 1);
 }

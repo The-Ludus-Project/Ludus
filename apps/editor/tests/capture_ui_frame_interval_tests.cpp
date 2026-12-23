@@ -227,6 +227,7 @@ private:
         {QStringLiteral("medianMilliseconds"), ToMilliseconds(summary.MedianInterval)},
         {QStringLiteral("p95Milliseconds"), ToMilliseconds(summary.P95Interval)},
         {QStringLiteral("maximumMilliseconds"), ToMilliseconds(summary.LongestGap)},
+        {QStringLiteral("maximumOffsetMilliseconds"), ToMilliseconds(summary.LongestGapOffset)},
         {QStringLiteral("isWithinBudget"),
          isSummarized == true && summary.LongestGap <= UI_BUDGET_MILLISECONDS * NANOSECONDS_PER_MILLISECOND_INTEGER},
         {QStringLiteral("isComplete"), isComplete == true && isSummarized == true},
@@ -768,11 +769,17 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         };
     };
     QTest::qWait(SETTLE_MILLISECONDS);
+    const QList<int32> dragSizes = splitter->sizes();
 
     QJsonObject control{
         {QStringLiteral("drag"), measureDrag()},
         {QStringLiteral("typing"), measureTyping()},
     };
+    // The capture's drag travels the control's path. From wherever the control ended, the handle can reach the
+    // panel's minimum width and stay there for several events, which reads as a frame gap with nothing to repaint.
+    // Restored before the capture starts, so its window still opens on the first band.
+    splitter->setSizes(dragSizes);
+    QTest::qWait(SETTLE_MILLISECONDS);
 
     // The capture under test, created only now so the Reference window does not change the control.
     core::UniquePtr<CaptureDriver> driver;

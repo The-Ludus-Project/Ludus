@@ -58,21 +58,20 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     uint32 maximum = cellCount - firstCell;
     if (mCellNanoseconds[firstCell] < 0)
     {
-        const uint32 growth = mLastCells == 0
-                                  ? FIRST_CAPTURE_TILE_CELLS
-                                  : math::Min(mLastCells, MAX_UNMEASURED_CAPTURE_TILE_CELLS) * CAPTURE_TILE_GROWTH;
-        maximum = math::Min(maximum, math::Min(growth, MAX_UNMEASURED_CAPTURE_TILE_CELLS));
+        const uint32 growth =
+            math::Clamp(mLastCells * CAPTURE_TILE_GROWTH, MIN_CAPTURE_TILE_CELLS, MAX_UNMEASURED_CAPTURE_TILE_CELLS);
+        maximum = math::Min(maximum, growth);
     }
     float64 rowNanoseconds = 0;
     for (uint32 cell = 0; cell < rowCells; ++cell)
     {
         rowNanoseconds += predictCell(firstCell + cell);
     }
-    if (rowNanoseconds > mTargetNanoseconds || rowCells > maximum)
+    if (rowCells > maximum || (rowNanoseconds > mTargetNanoseconds && rowCells >= 2 * MIN_CAPTURE_TILE_CELLS))
     {
-        // Equal parts rather than full bands and a remainder: every band costs a submission. Parts beyond one per
-        // cell cannot help, which also bounds the conversion.
-        const float64 timeParts = math::Min(rowNanoseconds / mTargetNanoseconds, static_cast<float64>(rowCells));
+        // Equal parts rather than full bands and a remainder: every band costs a submission.
+        const uint32 mostParts = math::Max(rowCells / MIN_CAPTURE_TILE_CELLS, uint32{1});
+        const float64 timeParts = math::Min(rowNanoseconds / mTargetNanoseconds, static_cast<float64>(mostParts));
         uint32 parts = static_cast<uint32>(timeParts);
         parts += static_cast<float64>(parts) < timeParts ? 1 : 0;
         parts = math::Max(parts, (rowCells - 1) / maximum + 1);
@@ -83,7 +82,7 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
         while (cells < limit)
         {
             nanoseconds += predictCell(firstCell + cells);
-            if (nanoseconds > partNanoseconds)
+            if (nanoseconds > partNanoseconds && cells >= MIN_CAPTURE_TILE_CELLS)
             {
                 break;
             }
@@ -95,7 +94,7 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     {
         return rowCells;
     }
-    // Merge whole rows while they fit; a rectangle cannot end inside a later row.
+    // Merge whole rows while they fit or the band is too small; a rectangle cannot end inside a later row.
     uint32 cells = rowCells;
     float64 nanoseconds = rowNanoseconds;
     while (maximum - cells >= mGrid.Columns)
@@ -104,7 +103,7 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
         {
             nanoseconds += predictCell(firstCell + cells + cell);
         }
-        if (nanoseconds > mTargetNanoseconds)
+        if (nanoseconds > mTargetNanoseconds && cells >= MIN_CAPTURE_TILE_CELLS)
         {
             break;
         }

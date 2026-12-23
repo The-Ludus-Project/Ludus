@@ -13,8 +13,11 @@ using foundation::uint64;
 
 /// Smallest pixel area of one capture grid cell: a full 64 x 1 or 8 x 8 workgroup.
 inline constexpr uint32 MIN_CAPTURE_TILE_CELL_PIXELS = 64;
-/// Cells of the first band of a capture, before anything was measured.
-inline constexpr uint32 FIRST_CAPTURE_TILE_CELLS = 4;
+/// Fewest cells of a band, unless the rest of its row or image is shorter: 512 pixels. Splitting further did not
+/// shorten the observed time: in the band-size sweep of docs/architecture/render-graph-frame-capture.md, "Column
+/// tiles for costly rows", the median band took 12 ms at every size from 64 to 960 pixels. The floor also bounds the
+/// layout when every band waits behind other GPU work, which no split shortens.
+inline constexpr uint32 MIN_CAPTURE_TILE_CELLS = 8;
 /// Most cells of a band over cells no sample has measured: 2048 pixels, about one row of a full-HD image. It bounds
 /// the time of a band that runs from a cheap part of the image, such as a sky, into a costly one.
 inline constexpr uint32 MAX_UNMEASURED_CAPTURE_TILE_CELLS = 32;
@@ -30,8 +33,9 @@ MakeCaptureTileGrid(uint32 width, uint32 height, uint32 workgroupWidth, uint32 w
 /// Sizes a frame capture's bands (RenderGraph::SetRayTileCells) so each takes about a target time. It keeps the
 /// measured time of every grid cell. The first sample explores with short bands sized from the band before and the
 /// row above; later samples pack measured cells: a costly grid row is split into column tiles of equal predicted
-/// time, cheap rows are merged. Each band's time replaces its cells' previous one, so a band that waited behind
-/// other GPU work is split for one sample and then measured again.
+/// time, cheap rows are merged.
+/// Each band's time replaces its cells' previous one, so a band that waited behind other GPU work is split for one
+/// sample and then measured again.
 class CaptureTilePlan final
 {
 public:

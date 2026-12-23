@@ -69,9 +69,9 @@ struct RenderGraphCaptureSettings final
     foundation::uint32 TileCount = 0;
     /// Measured time each band targets when TileCount is zero, in nanoseconds, from a band's submission until
     /// Service observes its completion. That span includes waits behind other work on the queue and between
-    /// Service calls, so it errs toward more bands. A band is at least one kernel workgroup, or 64 pixels, however
-    /// long that takes. A capture that shares a queue with an interactive view should target less than the view's
-    /// frame budget; see docs/architecture/render-graph-frame-capture.md.
+    /// Service calls, so it errs toward more bands. No band is split below 512 pixels, however long
+    /// that takes, so waits cannot split bands without end. A capture that shares a queue with an interactive view
+    /// should target less than the view's frame budget; see docs/architecture/render-graph-frame-capture.md.
     foundation::uint64 TileNanoseconds = RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS;
     /// Identity of the runtime package, recorded in the file; zero when unknown.
     RenderGraphCaptureIdentity PackageIdentity{};

@@ -745,7 +745,8 @@ arrangement on screen:
   with a field, divided by a `QSplitter`.
 - Mouse events on the splitter handle move it 12 pixels per event; key clicks type
   into the field. Paint events of the panel and the field are the widget frames, and
-  `QQuickWindow::frameSwapped` gives the viewport frames.
+  `QQuickWindow::frameSwapped` gives the viewport frames. Both drags start from the
+  same splitter position ([why](#a-harness-artifact)).
 - A **graph** capture is serviced as the Reference window services one: a
   zero-interval GUI timer that yields to an open viewport submission, with the
   viewport's preparation paused (`RenderPreview::BeginGpuCapture`). Stop releases
@@ -852,9 +853,10 @@ Fixed band counts tried before the trial showed the trend:
   afterwards. That is 30 times below the two-second TDR default, where the estimated
   bands were 1.4 s.
 - **Remaining miss.** Every sample's longest band took about 57 ms, twice the mean of
-  25 ms, so some rows of this scene cost twice the others. One band per row is the
-  finest layout, so the maximum stays near 110 ms: 10% over budget on this stress
-  scene. Median and p95 match the control.
+  25 ms, so some rows of this scene cost twice the others. One band per row was the
+  finest layout, and the maximum stayed near 110 ms: 10% over budget on this stress
+  scene. Median and p95 match the control. #3829 found that costly rows were only
+  one of three causes; see [the next section](#column-tiles-for-costly-rows).
 
 ### Decision
 
@@ -865,10 +867,9 @@ package or a pass that bands cannot split renders whole samples when the estimat
 needs one band, and fails as before when it needs more.
 
 The misses that remain have their own causes:
-- **Rows costlier than the target.** A band cannot be smaller than a row, and on this
-  scene a row takes up to 57 ms. Splitting a costly row into column tiles, or keeping
-  the next band queued so the GPU does not wait between bands, is
-  [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
+- **Rows costlier than the target.** A band could not be smaller than a row, and on this
+  scene a row takes up to 57 ms. [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829)
+  splits them; see [Column tiles for costly rows](#column-tiles-for-costly-rows).
 - **RT1 display refresh.** RT1 copies and tone maps its whole image on the GUI
   thread. That is [#3830](https://github.com/The-Ludus-Project/Ludus/issues/3830).
 - **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
@@ -876,6 +877,71 @@ The misses that remain have their own causes:
   [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and
   [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) runs the harness
   there.
+
+### Column tiles for costly rows
+
+[#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829) set out to bring the
+graph scenario's drag maximum under 100 ms. Three separate causes set that maximum:
+rows costlier than the target, the first use of a compute pipeline, and the harness
+itself.
+
+**Layout.** `RenderGraph::SetRayTileGrid` lays a grid of cells over every ray pass's
+image. A cell is at least 64 pixels of whole workgroups: 64 × 1, or 8 × 8 for an
+8 × 8 kernel. A band is a run of cells in row-major order, either whole rows or part
+of one row, and every pass of a frame dispatches the same rectangle of its image.
+`SetRayTileCells` may change the size of each band, because the bands still cover
+every pixel once.
+
+**Sizing.** `CaptureTilePlan` (`render_graph_capture_tiles.h`) keeps the latest time
+per cell and sizes each band toward `TileNanoseconds`:
+
+- A row predicted to exceed the target is split into equal parts. Rows that fit are
+  merged.
+- Before a cell is measured, its prediction is the last band's time per cell or the
+  cell above, whichever is longer. Unmeasured bands start at 8 cells, at most double
+  and stop at 32 cells.
+- No band has fewer than 8 cells (512 pixels). The measured time includes waits behind
+  other GPU work, so without a floor a busy queue would shrink the bands without end.
+
+The floor comes from a sweep of the band size on the scene below. The median observed
+band time was 12 ms for every size from 64 to 960 pixels, then 23 ms at about 1,800
+pixels, 34 ms at 3,840 and 60 ms at 7,680. Smaller bands add submissions without
+shortening the observed time.
+
+**Why not queue a second band.** The issue's alternative keeps the next band queued so
+the GPU never waits for the GUI thread. A Qt frame would then wait behind two bands
+instead of one, which lengthens the interval this change is meant to shorten.
+
+#### First use of a pipeline
+
+The first command buffer that used the graph's path-tracing kernel waited in the Metal
+driver before its GPU work started, between `kernelStartTime` and `kernelEndTime`. The
+wait was 50 to 196 ms, even for a band of 512 pixels, and later dispatches of the same
+pipeline took about 5 ms. The commands behind it on the queue wait too, including Qt
+Quick's frame, so smaller bands cannot remove it.
+
+`MetalComputePreparation` now uses each compute pipeline once on a queue of its own
+when the pipeline is created, on the preparation worker. The dispatch has zero
+threadgroups, taken from an indirect buffer because Metal's API validation rejects a
+zero count passed directly. A zeroed placeholder fills every buffer binding. Encoding the
+pipeline without a dispatch was not enough. Pipelines that also bind textures,
+samplers, threadgroup memory or acceleration structures skip this step.
+
+@FIRSTUSE@
+
+#### A harness artifact
+
+Some gaps of 112 to 122 ms had nothing to do with the GPU. The capture's drag started
+where the control's drag had left the splitter. From there the handle could reach the
+panel's minimum width and stay there for six events, so nothing needed a repaint.
+The harness now restores the splitter before the capture, and the record's
+`maximumOffsetMilliseconds` tells where in the window the longest gap started. The
+112.3 ms of the #3214 table is the same length as this artifact, so that run may have
+overstated the miss.
+
+#### Measurements
+
+@MEASURE@
 
 ## Open questions
 
