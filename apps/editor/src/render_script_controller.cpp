@@ -269,7 +269,11 @@ void RenderScriptController::startCheck()
          staged != files.NewSources.constEnd();
          ++staged)
     {
-        sources.insert(staged.key(), QString::fromUtf8(staged.value()));
+        // The document keeps the starter text for Undo after Save; from then on the project file is the callback.
+        if (QFileInfo::exists(QDir(mContext.ProjectRoot).filePath(staged.key())) == false)
+        {
+            sources.insert(staged.key(), QString::fromUtf8(staged.value()));
+        }
     }
     const QMap<QString, QString> drafts = mSources.GetDrafts();
     for (QMap<QString, QString>::const_iterator draft = drafts.constBegin(); draft != drafts.constEnd(); ++draft)
@@ -810,10 +814,11 @@ QVector<RenderScriptRow> RenderScriptController::GetRows() const
             row.Report.Message =
                 row.IsInConfiguration == false
                     ? QStringLiteral("Runs in configuration %1.").arg(attachment.Configuration)
-                : mContext.IsDrawing == false ? QStringLiteral("The viewport does not draw this graph and configuration. Open a World "
-                                                             "or scene that uses them, with Live Preview on.")
-                : row.IsEligible == false     ? QStringLiteral("The open World or scene is not one of its targets.")
-                                              : QString();
+                : mContext.IsDrawing == false
+                    ? QStringLiteral("The viewport does not draw this graph and configuration. Open a World "
+                                     "or scene that uses them, with Live Preview on.")
+                : row.IsEligible == false ? QStringLiteral("The open World or scene is not one of its targets.")
+                                          : QString();
         }
         else if (const QString problem = describeValueProblem(attachment.Id);
                  problem.isEmpty() == false && row.Report.Message.isEmpty() == true)

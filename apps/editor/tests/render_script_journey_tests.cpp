@@ -9,6 +9,7 @@
 #include "internal/render_script_actions.h"
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
+#include "internal/world_graph_view.h"
 #include "internal/world_workspace.h"
 #include "render_script_fixture.h"
 
@@ -41,6 +42,8 @@ using namespace foundation;
 
 /// A cold shader build plus pipeline preparation on a loaded host.
 constexpr int64 JOURNEY_WAIT_MILLISECONDS = 300000;
+/// Longer than the live-build delay, so a queued build starts before the preview counts as settled.
+constexpr int64 QUIET_MILLISECONDS = 1000;
 constexpr int32 SAMPLE_STEP_PIXELS = 4;
 const QString ROOT = QStringLiteral("main.lurender.json");
 const QString SCRIPT = QStringLiteral("tonemap_exposure");
@@ -145,24 +148,34 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     REQUIRE(isDrawing == true);
     CHECK(scripts.GetContext().Target == GraphBindingScope{GraphBindingTarget::World, WORLD_A});
 
-    QQuickWindow* windowOrNull = nullptr;
-    REQUIRE(waitFor([&]() {
-                for (QWindow* window : QGuiApplication::allWindows())
-                {
-                    if (window->objectName() == QStringLiteral("LudusGpuViewport") && window->isExposed() == true)
-                    {
-                        windowOrNull = static_cast<QQuickWindow*>(window);
-                        return true;
-                    }
-                }
-                return false;
-            }) == true);
     PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
     REQUIRE(viewportOrNull != nullptr);
-    // Wait until the newest render is on screen, then measure it.
+    // Builds, compiling candidates, open renders and queued revisions have all stayed finished for a while.
+    const auto settle = [&]() {
+        QElapsedTimer quiet;
+        quiet.start();
+        return waitFor([&]() {
+            if (renderer.IsJobActive() == true || graph.HasPendingWork() == true ||
+                (graph.HasGpuFrame() == true &&
+                 viewportOrNull->GetPresentedGraphFrameSerial() < graph.GetDisplayFrames().GetLatestSerial()))
+            {
+                quiet.restart();
+            }
+            return quiet.elapsed() >= QUIET_MILLISECONDS;
+        });
+    };
+    // Measure the settled image. A World switch can recreate the window, so look it up every time.
     const auto capture = [&](const QString& name) {
-        const uint64 serial = graph.GetDisplayFrames().GetLatestSerial();
-        REQUIRE(waitFor([&]() { return viewportOrNull->GetPresentedGraphFrameSerial() >= serial; }) == true);
+        REQUIRE(settle() == true);
+        QQuickWindow* windowOrNull = nullptr;
+        for (QWindow* window : QGuiApplication::allWindows())
+        {
+            if (window->objectName() == QStringLiteral("LudusGpuViewport") && window->isExposed() == true)
+            {
+                windowOrNull = qobject_cast<QQuickWindow*>(window);
+            }
+        }
+        REQUIRE(windowOrNull != nullptr);
         const QImage image = windowOrNull->grabWindow();
         REQUIRE(image.isNull() == false);
         KeepEvidence(name, image);
@@ -209,14 +222,21 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     QApplication::sendEvent(canvas.viewport(), &menuEvent);
     REQUIRE(waitFor([&]() { return isLiveAt(1); }) == true);
     REQUIRE(renderer.Save() == true);
-    // Adding edits the graph's saved endpoints, so let any build it started finish before counting builds.
-    REQUIRE(waitFor([&]() {
-                return renderer.IsJobActive() == false &&
-                       graph.GetActivePackagePath() == renderer.GetRuntimePackagePath() && isLiveAt(1);
-            }) == true);
+    // Adding edits the graph's saved endpoints, so let the build it started finish before counting builds.
+    REQUIRE(settle() == true);
+    REQUIRE(isLiveAt(1) == true);
+    CHECK(renderer.GetLastResult().IsSuccessful == true);
 
     // 3. Live edit: the image follows the body while the package, generation and build count stay.
-    const QString package = graph.GetActivePackagePath();
+    QByteArray submittedPackage;
+    QObject::connect(&graph,
+                     &RenderGraphPreview::SubmissionRecorded,
+                     &renderer,
+                     [&submittedPackage](const QByteArray& identity) { submittedPackage = identity; });
+    world.GetRenderPreview().Orbit(-1, 0);
+    REQUIRE(waitFor([&]() { return submittedPackage.isEmpty() == false; }) == true);
+    REQUIRE(settle() == true);
+    const QByteArray package = submittedPackage;
     const uint64 generation = graph.GetPresentedGeneration();
     const uint64 revision = renderer.GetDocument().GetRevision();
     int32 jobCount = 0;
@@ -236,7 +256,7 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     std::fprintf(stdout, "Body edit to live value: %lld ms\n", static_cast<long long>(latency.elapsed()));
     const float64 bright = capture(QStringLiteral("2-live-edit"));
     CHECK(bright > authored);
-    CHECK(graph.GetActivePackagePath() == package);
+    CHECK(submittedPackage == package);
     CHECK(graph.GetPresentedGeneration() == generation);
     CHECK(renderer.GetDocument().GetRevision() == revision);
     CHECK(jobCount == 0);
@@ -260,7 +280,7 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     REQUIRE(renderer.BuildAndPreview() == true);
     REQUIRE(waitFor([&]() { return jobCount > 0 && renderer.IsJobActive() == false; }) == true);
     CHECK(renderer.GetLastResult().IsSuccessful == false);
-    CHECK(graph.GetActivePackagePath() == package);
+    CHECK(submittedPackage == package);
     CHECK(graph.GetPresentedGeneration() == generation);
     type(MakeExposureBody(2));
     REQUIRE(waitFor([&]() { return isLiveAt(2); }) == true);
@@ -287,7 +307,13 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     CHECK(capture(QStringLiteral("4-world-b")) < middle);
     REQUIRE(world.Open(project.filePath(WORLD_A)) == true);
     world.ResumePreview();
-    REQUIRE(waitFor([&]() { return isLiveAt(2); }) == true);
+    const bool isBack = waitFor([&]() { return isLiveAt(2); });
+    const RenderScriptRow returned = FindRow(scripts, SCRIPT);
+    INFO(DescribeRenderScriptState(returned.Report.State).toStdString()
+         << ": " << returned.Report.Message.toStdString());
+    INFO("value " << getValue() << ", runs " << returned.Report.Runs << ", target "
+                  << scripts.GetContext().Target.Path.toStdString() << ", drawing " << scripts.GetContext().IsDrawing);
+    REQUIRE(isBack == true);
 
     // 7. Hidden overlays and a hidden Scripts view leave the script running.
     world.GetRenderPreview().SetStatisticsVisible(false);
@@ -297,19 +323,24 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     REQUIRE(waitFor([&]() { return FindRow(scripts, SCRIPT).Report.Runs > hiddenRuns && isLiveAt(2); }) == true);
     capture(QStringLiteral("5-hidden-overlays"));
 
-    // 8. Two viewports of one World show one rendered graph: a move asks the script once, not once per viewport.
-    PreviewViewport second(&world.GetRenderPreview());
-    second.UseProjectGraph(renderer);
+    // 8. Two viewports show one rendered graph: a move asks the script once, not once per viewport. One GPU window owns
+    // the shared device, so views of one graph share its readback image.
+    graph.SetDirectPresentation(false);
+    WorldGraphView second(renderer, nullptr);
     second.resize(480, 320);
     second.show();
-    REQUIRE(waitFor([&]() { return second.PresentedFrames() > 0 && isLiveAt(2); }) == true);
+    world.GetRenderPreview().Orbit(5, 0);
+    REQUIRE(waitFor([&]() { return second.GetPresentedFrames() > 0 && isLiveAt(2); }) == true);
+    REQUIRE(settle() == true);
+    const uint64 firstFrames = viewportOrNull->PresentedFrames();
+    const uint64 secondFrames = second.GetPresentedFrames();
     const uint32 sharedRuns = FindRow(scripts, SCRIPT).Report.Runs;
-    const uint64 sharedRevision = graph.GetPresentedRevision();
     world.GetRenderPreview().Orbit(10, 0);
     REQUIRE(waitFor([&]() {
-                return graph.GetPresentedRevision() > sharedRevision &&
+                return viewportOrNull->PresentedFrames() > firstFrames && second.GetPresentedFrames() > secondFrames &&
                        FindRow(scripts, SCRIPT).Report.Runs > sharedRuns && isLiveAt(2);
             }) == true);
+    REQUIRE(settle() == true);
     CHECK(FindRow(scripts, SCRIPT).Report.Runs == sharedRuns + 1);
     second.hide();
     world.StopPreview();

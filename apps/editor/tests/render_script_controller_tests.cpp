@@ -60,8 +60,8 @@ struct LiveProject final
              const QByteArray& body)
     {
         inoutController.RequestCandidates();
-        const bool hasCandidates =
-            QTest::qWaitFor([&inoutController]() { return inoutController.HasCandidates(); }, CHECK_TIMEOUT_MILLISECONDS);
+        const bool hasCandidates = QTest::qWaitFor([&inoutController]() { return inoutController.HasCandidates(); },
+                                                   CHECK_TIMEOUT_MILLISECONDS);
         INFO(inoutController.GetProblem().toStdString());
         REQUIRE(hasCandidates == true);
         const RenderScriptCandidate candidate = FindCandidate(inoutController, port, isWrite);
@@ -162,6 +162,36 @@ TEST_CASE("A script body edit reruns the callback without a graph edit or shader
                 [&controller]() { return FindRow(controller, DRIVER).Report.Message.contains(QStringLiteral("1000")); },
                 CHECK_TIMEOUT_MILLISECONDS) == true);
     CHECK(GetValue(controller) == 0.0);
+}
+
+TEST_CASE("A saved script body runs from its file, not from the text it was added with", "[editor][render-scripts]")
+{
+    const StandInProvider provider;
+    LiveProject project;
+    RenderScriptController controller(provider.GetTooling(), project.Document, project.Preview);
+    controller.SetContext(project.Context);
+    project.Add(controller,
+                DRIVER,
+                QStringLiteral("exposure"),
+                true,
+                QStringLiteral("Activated"),
+                "--!strict\napi.WriteFloat32(1, 2)\n");
+    project.Type(controller, DRIVER, QStringLiteral("--!strict\napi.WriteFloat32(1, 3)\n"));
+    QStringList files;
+    REQUIRE(project.Document.Save(files) == RenderGraphDocumentStatus::Ok);
+    QString error;
+    REQUIRE(controller.GetSources().Save(error) == true);
+    REQUIRE(controller.GetSources().IsDirty() == false);
+
+    // A new activation checks the script again, now with nothing unsaved.
+    const uint32 checks = controller.GetCheckCount();
+    controller.RestartTarget();
+    REQUIRE(QTest::qWaitFor([&controller, checks]() { return controller.GetCheckCount() > checks; },
+                            CHECK_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(QTest::qWaitFor([&controller]() { return controller.IsChecking() == false; }, CHECK_TIMEOUT_MILLISECONDS) ==
+            true);
+    REQUIRE(WaitForState(controller, DRIVER, RenderScriptState::Live) == true);
+    CHECK(GetValue(controller) == 3.0);
 }
 
 TEST_CASE("World A to B to A starts a new activation and drops the results of the old one", "[editor][render-scripts]")

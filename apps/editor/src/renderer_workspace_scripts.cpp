@@ -97,8 +97,7 @@ QString RendererWorkspace::getScriptProducer(const QString& node) const
     const QVector<RenderGraphHistoryLocation> path = mCanvas->GetHistory().GetPath();
     QJsonObject root;
     if (node.isEmpty() == true || path.isEmpty() == true || path.first().File != mDocument.GetRootGraph() ||
-        path.first().Configuration != GetConfiguration() ||
-        mDocument.GetGraph(mDocument.GetRootGraph(), root) == false)
+        path.first().Configuration != GetConfiguration() || mDocument.GetGraph(mDocument.GetRootGraph(), root) == false)
     {
         return {};
     }
@@ -132,8 +131,8 @@ void RendererWorkspace::refreshScriptNotes()
             }
             // A script inside a Subgraph marks its caller on this canvas.
             const QString node = producer.mid(prefix.size()).section(QLatin1Char('/'), 0, 0);
-            const bool isProblem = row.Report.State == RenderScriptState::Problem ||
-                                   row.Report.State == RenderScriptState::Suspended;
+            const bool isProblem =
+                row.Report.State == RenderScriptState::Problem || row.Report.State == RenderScriptState::Suspended;
             const QString explanation =
                 QStringLiteral("%1: %2").arg(row.Attachment.Id, DescribeRenderScriptState(row.Report.State)) +
                 (row.Report.Message.isEmpty() == true ? QString() : QStringLiteral(". ") + row.Report.Message);
