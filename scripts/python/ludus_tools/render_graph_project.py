@@ -9,6 +9,17 @@ from .sdkstore import SdkStore
 from .shader_tools import REPAIR_MESSAGE, required_shader_tools, verify_translator
 
 
+def resolve_script_compiler(project, *, is_shipping, store=None):
+    """The Luau compiler paired with the player of the project's selected SDK, resolved when a script needs it."""
+    from . import render_script_compiler
+
+    def provide():
+        resolved = resolve_project(Path(project), store=store or SdkStore(), enforce_host_toolchain=False)
+        resource = resolved.resolution.prefix / "share/Ludus/behavior"
+        return render_script_compiler.make_provider(resource, is_shipping=is_shipping)()
+    return provide
+
+
 def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compiler=None,
                         validator=None, spirv_cross=None, dxc=None, store=None, assistance_only=False,
                         required_tools=()):

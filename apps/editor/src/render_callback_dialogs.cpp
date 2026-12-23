@@ -174,7 +174,7 @@ RenderCallbackDialog::RenderCallbackDialog(const QJsonObject& description,
       mId(MakeField(QStringLiteral("renderCallbackId"), callback, QStringLiteral("exposure_meter"), this)),
       mSource(
           MakeField(QStringLiteral("renderCallbackSource"), {}, QStringLiteral("render/callbacks/<name>.cpp"), this)),
-      mCadence(new QComboBox(this)),
+      mCadence(new QComboBox(this)), mBuilds(new QComboBox(this)),
       mAccess(MakeTable(QStringLiteral("renderCallbackAccess"),
                         {QStringLiteral("Variable"), QStringLiteral("Type"), QStringLiteral("Access")},
                         this)),
@@ -215,6 +215,14 @@ RenderCallbackDialog::RenderCallbackDialog(const QJsonObject& description,
     const int cadence = mCadence->findData(current.value(QStringLiteral("cadence")).toString());
     mCadence->setCurrentIndex(cadence < 0 ? 0 : cadence);
     getForm().addRow(QStringLiteral("&Runs"), mCadence);
+    mBuilds->setObjectName(QStringLiteral("renderCallbackBuilds"));
+    ConfigureChoice(*mBuilds, CHOICE_CHARACTERS);
+    mBuilds->addItem(QStringLiteral("Every build"), QStringLiteral("Required"));
+    mBuilds->addItem(QStringLiteral("Development builds only"), QStringLiteral("Development"));
+    mBuilds->setCurrentIndex(
+        mBuilds->findData(current.value(QStringLiteral("purpose")).toString(QStringLiteral("Required"))));
+    mBuilds->setToolTip(QStringLiteral("A shipping player leaves a development callback out."));
+    getForm().addRow(QStringLiteral("&Included in"), mBuilds);
     if (isNew == true)
     {
         mExampleOrNull = new QCheckBox(QStringLiteral("Add a &worked example"), this);
@@ -334,6 +342,7 @@ bool RenderCallbackDialog::makeEdit(QJsonObject& outEdit)
                    isNew == true ? QStringLiteral("create-callback") : QStringLiteral("set-callback"));
     outEdit.insert(QStringLiteral("id"), id);
     outEdit.insert(QStringLiteral("cadence"), mCadence->currentData().toString());
+    outEdit.insert(QStringLiteral("purpose"), mBuilds->currentData().toString());
     outEdit.insert(QStringLiteral("reads"), reads);
     outEdit.insert(QStringLiteral("previous"), previous);
     outEdit.insert(QStringLiteral("writes"), writes);

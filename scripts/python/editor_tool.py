@@ -1582,14 +1582,26 @@ class Operation:
             if report.exit_code != 0 or report.signal is not None:
                 raise _StageFailed(self._stage, "RuntimeFailed", report, message=(
                     f"Could not prepare {world}. See the preparation error in Output, repair the World and try Play again."))
-            graph_arguments = self._bound_graph_arguments(root, world, env)
+            graph_arguments = self._bound_graph_arguments(root, world, env, player)
             if graph_arguments:
                 # Explain an unavailable choice before launch: the player admits it without a window or device.
                 self._run_graph_check(player, Path(directory), [snapshot, spawn, *graph_arguments], env, world)
                 player_arguments += graph_arguments
             return self._run_runtime(player, Path(directory), player_arguments, env, is_builtin=True)
 
-    def _bound_graph_arguments(self, root: Path, world: str, env: dict[str, str]) -> list[str]:
+    @staticmethod
+    def _paired_script_tools(player: Path) -> Path | None:
+        """RS6: the Luau tools built with this player, in its SDK install or its build tree.
+
+        The player admits render script bytecode only from its own compiler. Without a pair the cook
+        uses the project's SDK, and the player reports a mismatch before it opens a window.
+        """
+        for directory in (player.parent.parent / "behavior", player.parent.parent.parent / "modules/runtime/behavior"):
+            if (directory / "profile.json").is_file() and (directory / "bin").is_dir():
+                return directory
+        return None
+
+    def _bound_graph_arguments(self, root: Path, world: str, env: dict[str, str], player: Path) -> list[str]:
         """WB5: the player arguments that draw the World with its bound render graph.
 
         A project without ludus.rendering.json keeps Engine Raster, as before bindings existed. Otherwise the
@@ -1597,6 +1609,7 @@ class Operation:
         project resolver; ludus.start.json's renderer field never overrides it. Engine Raster needs no cook.
         Another choice is cooked alone, for Metal, into the project's out/play cache, which reuses each root's
         graph build. The player then admits the cooked choice again against the table before drawing.
+        RS6: the cook keeps Development render scripts; their reports appear over the viewport.
         """
         from ludus_tools import render_graph_bindings as bindings
         from ludus_tools.errors import ToolingError
@@ -1631,6 +1644,9 @@ class Operation:
                 f"--project={root}", f"--world={world}", f"--graph={resolved['graph']}",
                 f"--configuration={resolved['configuration']}", "--profile=metal",
                 f"--tooling-root={self._context.tooling_root}"]
+        script_tools = self._paired_script_tools(player)
+        if script_tools is not None:
+            cook.append(f"--script-tools={script_tools}")
         cook_env = {**env, "PYTHONPATH": os.pathsep.join(
             item for item in (str(python_root), env.get("PYTHONPATH", "")) if item)}
         self._supervisor.capture_stdout = True
@@ -1662,8 +1678,8 @@ class Operation:
         except _StageFailed as error:
             raise _StageFailed("configuring", "GraphUnavailable", error.report, message=(
                 f"The first-person player cannot draw {world} with its bound render graph. Output names the "
-                "missing support. Choose another graph for this World in World > Render Graphs, or play once "
-                "with Engine Raster if the World allows it.")) from error
+                "missing support. Choose another graph for this World in World > Render Graphs, repair the render "
+                "script it names, or play once with Engine Raster if the World allows it.")) from error
 
     def _launch_runtime(self, plan: Plan, artifact: Path) -> OperationResult:
         try:

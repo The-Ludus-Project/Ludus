@@ -44,6 +44,28 @@ struct Guard
     }
 };
 
+bool AreInputsValid(const Event& event) noexcept
+{
+    if (event.InputCount > MAX_EVENT_INPUTS)
+    {
+        return false;
+    }
+    for (uint32 i = 0; i < event.InputCount; ++i)
+    {
+        if (math::IsFinite(event.Inputs[i]) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CopyInputs(const Event& source, Event& outEvent) noexcept
+{
+    outEvent.Inputs = source.Inputs;
+    outEvent.InputCount = source.InputCount;
+}
+
 bool IsSameRender(const Event& left, const Event& right) noexcept
 {
     return left.Frame == right.Frame && left.Render == right.Render && left.View == right.View;
@@ -140,7 +162,7 @@ struct Generation
             program.Bytecode.IsValid() == false || hasNative == hasBytecode ||
             (program.Ports.IsEmpty() == false && program.Trigger != Phase::Activated &&
              program.Trigger != Phase::InputsChanged && program.Trigger != Phase::HostFrame &&
-             program.Trigger != Phase::BeforeRender))
+             program.Trigger != Phase::BeforeRender && program.Trigger != Phase::ResultsReady))
         {
             return Status::InvalidPlan;
         }
@@ -224,9 +246,12 @@ struct Generation
         event.Render = input.Render;
         event.Sample = input.Sample;
         event.Epoch = input.Epoch;
+        CopyInputs(input, event);
         const Status status = Deliver(event, inoutView.Local, outBatch);
         if (status == Status::Committed)
         {
+            // Inputs belong to this evaluation only. Later events of the render carry their own.
+            event.InputCount = 0;
             inoutView.Prepared = event;
             inoutView.Frozen = outBatch;
             inoutView.IsSubmitted = false;
@@ -267,6 +292,7 @@ struct Generation
                 return Status::InvalidValue;
             }
             event.Results = input.Results;
+            CopyInputs(input, event);
             if (Owner.Capture == 0 && event.Revision != Revision)
             {
                 // Compare against the captured inputs only; never write it into live state.
@@ -331,6 +357,10 @@ struct Generation
 
     Status Dispatch(const Event& input, Batch& outBatch) noexcept
     {
+        if (AreInputsValid(input) == false)
+        {
+            return Status::InvalidValue;
+        }
         Event event{ .Owner = Owner, .Trigger = input.Trigger };
         if (input.Trigger == Phase::InputsChanged)
         {
@@ -338,20 +368,8 @@ struct Generation
             {
                 return Status::Ignored;
             }
-            if (input.InputCount > MAX_EVENT_INPUTS)
-            {
-                return Status::InvalidValue;
-            }
-            for (uint32 i = 0; i < input.InputCount; ++i)
-            {
-                if (math::IsFinite(input.Inputs[i]) == false)
-                {
-                    return Status::InvalidValue;
-                }
-            }
             event.Revision = input.Revision;
-            event.Inputs = input.Inputs;
-            event.InputCount = input.InputCount;
+            CopyInputs(input, event);
             const Status status = Deliver(event, Shared, outBatch);
             if (status == Status::Committed)
             {
@@ -373,9 +391,11 @@ struct Generation
             event.Revision = Revision;
             event.Delta = math::Clamp(input.Delta, 0.0, MAX_DELTA_SECONDS);
             event.SimulationDelta = Owner.Capture == 0 ? math::Clamp(input.SimulationDelta, 0.0, MAX_DELTA_SECONDS) : 0;
+            CopyInputs(input, event);
             const Status status = Deliver(event, Shared, outBatch);
             if (status == Status::Committed)
             {
+                event.InputCount = 0;
                 Frame = event;
             }
             return status;
@@ -412,7 +432,11 @@ struct Generation
 Host::Host() noexcept = default;
 Host::~Host() noexcept = default;
 
-Status Host::Apply(Instance owner, BorrowedView<const Program> programs, Limits limits, Batch& outBatch) noexcept
+Status Host::Apply(Instance owner,
+                   BorrowedView<const Program> programs,
+                   Limits limits,
+                   Batch& outBatch,
+                   BorrowedView<const float64> inputs) noexcept
 {
     if (mIsBusy == true)
     {
@@ -427,6 +451,19 @@ Status Host::Apply(Instance owner, BorrowedView<const Program> programs, Limits 
         limits.Instructions == 0)
     {
         return Status::InvalidPlan;
+    }
+    if (inputs.IsValid() == false || inputs.GetSize() > MAX_EVENT_INPUTS)
+    {
+        return Status::InvalidValue;
+    }
+    Event activation{ .Owner = owner, .InputCount = static_cast<uint32>(inputs.GetSize()) };
+    for (usize i = 0; i < inputs.GetSize(); ++i)
+    {
+        activation.Inputs[i] = inputs[i];
+    }
+    if (AreInputsValid(activation) == false)
+    {
+        return Status::InvalidValue;
     }
     mIsBusy = true;
     const Guard guard{mIsBusy};
@@ -446,7 +483,7 @@ Status Host::Apply(Instance owner, BorrowedView<const Program> programs, Limits 
             return status;
         }
     }
-    const Status status = candidate->Deliver({ .Owner = owner }, candidate->Shared, outBatch);
+    const Status status = candidate->Deliver(activation, candidate->Shared, outBatch);
     if (status == Status::Committed)
     {
         if (mLive.Get() != nullptr)

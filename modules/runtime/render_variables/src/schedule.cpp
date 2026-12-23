@@ -398,7 +398,7 @@ void Schedule::propagate() noexcept
     }
 }
 
-Progress Schedule::runPhase(Trigger trigger, Reason why, uint64 view, uint64 render) noexcept
+Progress Schedule::runPhase(Trigger trigger, Reason why, uint64 view, uint64 render, uint64 selection) noexcept
 {
     Progress result = Progress::Ready;
     const Mask& operations = mTriggers[static_cast<usize>(trigger)];
@@ -406,6 +406,10 @@ Progress Schedule::runPhase(Trigger trigger, Reason why, uint64 view, uint64 ren
          position = operations.FindNextSet(position + 1))
     {
         const uint32 operation = static_cast<uint32>(position);
+        if ((selection & (uint64{1} << operation)) == 0)
+        {
+            continue;
+        }
         const Progress inputs = getInputs(operation);
         if (inputs != Progress::Ready)
         {
@@ -579,7 +583,7 @@ Progress Schedule::CloseView(uint64 view) noexcept
     return Progress::Stale;
 }
 
-Progress Schedule::Finish(uint64 view, uint64 render) noexcept
+Progress Schedule::Finish(uint64 view, uint64 render, uint64 operations) noexcept
 {
     if (mIsBusy == true)
     {
@@ -600,7 +604,7 @@ Progress Schedule::Finish(uint64 view, uint64 render) noexcept
             mIsBusy = true;
             const Guard guard{mIsBusy};
             slot.Finished = render;
-            return runPhase(Trigger::Completion, Reason::Completion, view, render);
+            return runPhase(Trigger::Completion, Reason::Completion, view, render, operations);
         }
     }
     return Progress::Stale;

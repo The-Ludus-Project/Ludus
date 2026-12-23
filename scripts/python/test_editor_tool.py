@@ -627,6 +627,9 @@ class RealProcessTests(unittest.TestCase):
             f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if '--check-bound-graph' in sys.argv: sys.exit(int(os.environ.get('FAKE_CHECK_EXIT', '0')))\n"
             "print('World ready.', flush=True)\n")
+        # As in an SDK install, so that its paired tools stay inside this test's folder.
+        (self.root / "share/players").mkdir(parents=True)
+        player = player.rename(self.root / "share/players/player.py")
         context = self.context(player)
         context.editor_executable = editor
         context.builtin_player = player
@@ -642,11 +645,24 @@ class RealProcessTests(unittest.TestCase):
         self.assertIn("--graph=menu", cook)
         self.assertIn("--configuration=Night", cook)
         self.assertIn("--profile=metal", cook)
+        # RS6: Play keeps Development scripts. This player has no paired Luau tools, so the cook finds the SDK's.
+        self.assertNotIn("--shipping", cook)
+        self.assertFalse([item for item in cook if item.startswith("--script-tools")])
         check, launch = [json.loads(line) for line in calls.read_text().splitlines()]
         graph = ["--bound-graphs", str(package), "--graph", "menu", "--configuration", "Night",
                  "--binding-revision", "ab" * 32]
         self.assertEqual(check[1:], ["start", *graph, "--check-bound-graph"])
         self.assertEqual(launch[1:], ["start", *graph])
+
+        # Tools installed beside the player compile its render scripts.
+        paired = player.parent.parent / "behavior"
+        (paired / "bin").mkdir(parents=True)
+        (paired / "profile.json").write_text("{}")
+        calls.unlink()
+        client = self.client(context)
+        client.send({**self.request("play_world", digest, job="0000000000000006"), **play})
+        self.assertEqual(client.events()[-1]["code"], "Ok")
+        self.assertIn(f"--script-tools={paired}", json.loads(cooked.read_text()))
 
         # A graph that another World allows is denied for this one before anything is cooked or launched.
         calls.unlink()

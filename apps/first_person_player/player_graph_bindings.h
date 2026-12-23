@@ -17,6 +17,8 @@ namespace ludus::first_person
 {
 inline constexpr std::string_view BOUND_GRAPH_FORMAT = "LudusBoundGraphs";
 inline constexpr foundation::uint64 BOUND_GRAPH_VERSION = 1;
+/// The table version of a cook with render scripts or callbacks. It adds the flavor, logic and scripts sections.
+inline constexpr foundation::uint64 BOUND_GRAPH_LOGIC_VERSION = 2;
 inline constexpr std::string_view BOUND_GRAPH_TABLE = "bindings.json";
 inline constexpr std::string_view BOUND_GRAPH_ENGINE_RASTER = "engine:raster";
 inline constexpr std::string_view BOUND_GRAPH_ENGINE_RASTER_CONFIGURATION = "Default";
@@ -54,9 +56,17 @@ struct BoundGraphChoice final
     std::string_view Runtime;            ///< Package-relative runtime path; empty for Engine Raster.
     foundation::uint64 RuntimeBytes = 0; ///< Inventory size of the runtime; zero for Engine Raster.
     std::string_view InterfaceIdentity;  ///< Recorded CPU interface identity; empty for Engine Raster.
+    std::string_view Logic;              ///< SHA-256 of the render logic payload; empty without scripts.
+    std::string_view LogicPath;          ///< Package-relative render logic path; empty without scripts.
+    foundation::uint64 LogicBytes = 0;   ///< Inventory size of the render logic.
     [[nodiscard]] bool IsEngineRaster() const noexcept
     {
         return Artifact.empty() == true;
+    }
+    /// Whether render scripts or callbacks run with this choice.
+    [[nodiscard]] bool HasLogic() const noexcept
+    {
+        return Logic.empty() == false;
     }
 };
 
@@ -97,6 +107,11 @@ public:
     /// Damaged when either differs; failure preserves outBytes.
     [[nodiscard]] BoundGraphStatus ReadRuntime(const BoundGraphChoice& choice,
                                                foundation::Array<foundation::uint8>& outBytes) const noexcept;
+    /// Read a choice's render logic with the same checks. Unreadable when HasLogic is false.
+    [[nodiscard]] BoundGraphStatus ReadLogic(const BoundGraphChoice& choice,
+                                             foundation::Array<foundation::uint8>& outBytes) const noexcept;
+    /// Whether the table was cooked without development render logic. False for a table without render logic.
+    [[nodiscard]] bool IsShipping() const noexcept;
 
 private:
     [[nodiscard]] BoundGraphStatus validate() const noexcept;

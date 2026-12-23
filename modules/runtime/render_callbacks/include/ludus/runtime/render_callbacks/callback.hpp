@@ -124,6 +124,8 @@ class Trace final
 public:
     /// Report through an owner's sink for one evaluation.
     explicit Trace(TraceSink& inoutSink) noexcept;
+    /// Discard every record without formatting it, as a shipping player does.
+    Trace() noexcept = default;
     /// A writer belongs to one evaluation.
     Trace(const Trace&) = delete;
     /// A writer cannot be rebound.
@@ -147,7 +149,7 @@ public:
 private:
     void write(const TraceRecord& record) noexcept;
 
-    TraceSink& mSink;
+    TraceSink* mSinkOrNull = nullptr;
     uint32 mCount = 0;
     uint32 mDropped = 0;
 };

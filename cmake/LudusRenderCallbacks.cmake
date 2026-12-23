@@ -3,15 +3,17 @@
 include_guard(GLOBAL)
 
 # ludus_add_render_callbacks(<target> (WORLD <path> | SCENE <path>) [PROJECT <directory>]
-#     [GRAPH <key>] [CONFIGURATION <id>] [GENERATED <directory>] [PREVIEW])
+#     [GRAPH <key>] [CONFIGURATION <id>] [GENERATED <directory>] [PREVIEW] [SHIPPING])
 #
 # Create the static library <target> from the C++ callbacks that ludus.render-scripts.json attaches to
 # one World or scene. Link it into a player and pass ludus_render::GetRegistry() and
 # ludus_render::GetPlan() from <ludus_render/callbacks.hpp> to a StaticExecutor and a Session.
 # PREVIEW also creates <target>_worker and <target>_replay, the programs the Editor runs.
+# SHIPPING leaves out Development attachments. Use it for the player of a shipping package, whose cooked
+# logic otherwise names a different registry.
 # GENERATED names a directory that ludus_tools.render_callbacks already filled; the Editor uses it.
 function(ludus_add_render_callbacks target)
-    cmake_parse_arguments(PARSE_ARGV 1 CALLBACKS "PREVIEW" "PROJECT;WORLD;SCENE;GRAPH;CONFIGURATION;GENERATED" "")
+    cmake_parse_arguments(PARSE_ARGV 1 CALLBACKS "PREVIEW;SHIPPING" "PROJECT;WORLD;SCENE;GRAPH;CONFIGURATION;GENERATED" "")
     if(CALLBACKS_UNPARSED_ARGUMENTS OR TARGET "${target}")
         message(FATAL_ERROR "ludus_add_render_callbacks requires a new target name and named arguments. "
                             "Unexpected: ${target} ${CALLBACKS_UNPARSED_ARGUMENTS}")
@@ -34,6 +36,9 @@ function(ludus_add_render_callbacks target)
                 list(APPEND arguments ${name} "${CALLBACKS_${option}}")
             endif()
         endforeach()
+        if(CALLBACKS_SHIPPING)
+            list(APPEND arguments --shipping)
+        endif()
         ludus_require_python("Render callback generation")
         set(package "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/render_graph")
         if(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/python/ludus_tools/render_callbacks.py")

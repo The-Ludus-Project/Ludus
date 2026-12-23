@@ -7,42 +7,18 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
-import tempfile
 
 from ludus_tools import render_graph_scripts
 from ludus_tools.errors import ToolingError
+from ludus_tools.render_script_compiler import MAX_SOURCE_BYTES, compile_body
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_SOURCE_BYTES = 128 * 1024
-SIGNATURE = """--!strict
-return function(event: {Phase: number, Session: number, Target: number, Graph: number, Generation: number, Capture: number, Revision: number, Frame: number, Delta: number, SimulationDelta: number, View: number, Render: number, Sample: number, Epoch: number, Request: number, Result: number?, Results: {number}?, State: number, Inputs: {number}}, api: {WriteFloat32: (number, number) -> (), WriteUInt32: (number, number) -> (), SetState: (number) -> (), Report: (number) -> ()}): ()
-"""
 
 
 def paired_tools():
     tools = runpy.run_path(str(ROOT / "scripts/script-interaction"), run_name="render_tools")
     tools["check_host"]()
     return tools["ANALYZER"], tools["COMPILER"]
-
-
-def compile_body(source, tools):
-    """Wrap a fresh function body. Only explicit host state persists across calls."""
-    analyzer, compiler = tools
-    if not source.startswith("--!strict\n") or len(source.encode()) > MAX_SOURCE_BYTES:
-        raise ValueError("Start the callback with --!strict and keep it within 128 KiB.")
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "callback.luau"
-        path.write_text(SIGNATURE + source.removeprefix("--!strict\n") + "\nend\n", encoding="utf-8")
-        result = subprocess.run([analyzer, "--mode=strict", path.name], cwd=directory,
-                                capture_output=True, timeout=30)
-        if result.returncode:
-            reason = (result.stderr + result.stdout)[:4096].decode(errors="replace")
-            raise ValueError(f"Fix the callback type errors (subtract one wrapper line). {reason}")
-        code = subprocess.run([compiler, "--binary", "-O1", "-g2", path.name], cwd=directory,
-                              check=True, capture_output=True, timeout=30).stdout
-        if not code or code[0] == 0:
-            raise ValueError("Repair the callback and compile again with the paired tools.")
-        return code
 
 
 def cook(project, kind, target, *, tools=None, **selection):

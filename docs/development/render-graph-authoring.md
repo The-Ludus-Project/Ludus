@@ -8234,6 +8234,8 @@ ludus render-graph verify-bindings out/bound-graphs --world assets/gallery.world
    choice must be allowed and becomes the package's default for the target.
    With `--presented-generation`, the build the viewport shows must match the
    saved sources. Otherwise save, Build & Preview and cook again.
+   A graph with render scripts cooks them too. Add `--shipping` for the build
+   you give to players. See [what ships](#run-render-scripts-in-a-player).
 3. **Read the result.** The JSON result names the package `identity`,
    its `scope` (`project`, `targets` or `choice`) and the binding revision.
    `invalidated` lists each target whose choices, default or runtime
@@ -8266,7 +8268,9 @@ row records its policy source (`legacy`, `shared` or `target`).
 
 **Packaging boundary.** `bindings.json` records format `LudusBoundGraphs`
 version 1, the binding SHA-256, the targets and each graph's root, build
-manifest, generation and source digests. Runtimes are stored once under
+manifest, generation and source digests. A package with render scripts or
+callbacks uses version 2, which adds their payload and build flavor. Runtimes are
+stored once under
 `graphs/` by their SHA-256, each with its resource names. The table
 holds no editor state, absolute path or tool location. Play on Device checks
 its requested root and configuration through the same bindings and records
@@ -8399,7 +8403,10 @@ three. Everything here works with **Properties** hidden.
    endpoint in your own host. The Editor does not run that stub. For C++ that
    the Editor builds and runs, [compute render variables in **View > Logic**](#write-a-render-callback-in-c).
    Those callbacks have no graph endpoint, so Scripts leaves them to Logic.
-5. Pick the trigger and the Worlds or scenes it runs for, then **Add Script**.
+5. Pick the trigger, the Worlds or scenes it runs for and the builds that
+   include it, then **Add Script**. Choose **Development builds only** for a
+   script that measures or reports. A
+   [shipping player](#run-render-scripts-in-a-player) leaves it out.
 
 The node gets a badge below its card. Right-click the node to run, cancel,
 bypass, edit, rebind or remove the script.
@@ -8469,9 +8476,9 @@ samples (1–4096). It reads RGBA8 exports as one mean per channel and Buffers a
 up to 32 values, or as one sum per field beyond that. Buffer writes, other
 formats and render-variable operations are listed with a reason but do not run
 in the preview. Ray-path, capture-profile and library captures use the authored
-values. The [player](../architecture/render-graph-authoring.md#delivery-and-performance-checks)
-does not run render scripts yet. The browser Editor can edit attachments but
-cannot run them.
+values. **Play** and packaged Worlds
+[run the scripts in the player](#run-render-scripts-in-a-player). The browser
+Editor can edit attachments but cannot run them.
 
 **Stable identities.** `GetRenderScriptIdentity` returns the attachment ID, its
 endpoint IDs and its trigger as `<attachment>/<cadence>`. Rebinding, renaming a
@@ -8789,7 +8796,9 @@ of the same type and unit. The host explicitly selects the producer at
 the boundary and calls `Carry` with an increasing serial per destination.
 `Keep` retains the previous value on an unavailable result. `Reset` restores
 the default. No automatic reduction occurs. The schedule below decides when
-operations run; carrying a result stays an explicit host call.
+operations run; carrying a result stays an explicit host call. The
+[first-person player](#run-render-scripts-in-a-player) makes that call after
+each presented render.
 
 The native `ludus_render_variables_tests` fixture compiles a generated header.
 `InstalledToolsTests.test_relocated_render_variables` exercises the installed
@@ -9053,7 +9062,13 @@ ludus_add_render_callbacks(game_render_callbacks WORLD assets/title.world.json)
 target_link_libraries(game PRIVATE game_render_callbacks)
 ```
 
-Include `<ludus_render/callbacks.hpp>` and activate
+Add `SHIPPING` to leave out callbacks that the Logic window includes in
+**Development builds only**. A required callback that needs a value from a
+removed one stops the build and names both.
+
+The first-person player links this registry for you when it is
+[built with your project's callbacks](#run-render-scripts-in-a-player). In
+your own player, include `<ludus_render/callbacks.hpp>` and activate
 `ludus::runtime::render_callbacks::Session` with `ludus_render::GetPlan()` and
 a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
 `Advance` and `GetValue` on one thread.
@@ -9062,10 +9077,10 @@ a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
 
 - Callbacks compute on the CPU from variables. Graph ports in the live viewport
   belong to [Luau render scripts](#author-render-scripts-in-the-rendering-workspace),
-  and player scheduling to
-  [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
-  uses one private target and view, and a presentation, render or completion
-  cadence runs only when you choose **Run**.
+  and scheduling with rendered frames to
+  [the player](#run-render-scripts-in-a-player). The preview uses one private
+  target and view, and a presentation, render or completion cadence runs only
+  when you choose **Run**.
 - Luau attachments do not run in this preview.
 - Preview sources can include Ludus SDK and project headers. Other libraries of
   the game are not linked.
@@ -9088,9 +9103,10 @@ involved.
 RS4 supplies the native pieces that turn committed script values into graph
 work. The Editor's live preview changes
 [pass inputs](#author-render-scripts-in-the-rendering-workspace) directly and
-does not call them, and neither does the player. RS6 connects them to packaged
-games. Until then, declare branches and feedback edges in C++ as shown here. The sidecar schema
-for them is not final.
+does not call them, and neither does the
+[first-person player](#run-render-scripts-in-a-player), which drives pass
+inputs the same way. Use these pieces in your own C++ player and declare
+branches and feedback edges as shown here. The sidecar has no schema for them.
 
 **Stage a render on the owner thread**
 
@@ -9167,6 +9183,166 @@ stale renders, feedback eligibility, resets and 1,000 clean renders. The
 Metal test renders per-view exposure, a table update and a 5,003-element
 sum in one submission. It checks the dependencies and culled passes, and
 compares with a static control both bitwise and by CPU and GPU timings.
+
+### Run render scripts in a player
+
+**Play** and packaged Worlds run the scripts of the bound graph. Each World
+that you enter starts its scripts from their declared defaults. Nothing needs
+to be connected by hand.
+
+**Choose what ships**
+
+1. In **Scripts**, choose **Edit Trigger, Targets, Source and Builds…** from
+   the script's menu on the canvas, or **Edit…** in the Scripts view.
+2. Set **Included in**:
+   - **Every build** for a script that the picture or the game needs.
+   - **Development builds only** for a script that measures, watches or reports.
+3. For a C++ callback, select it in **View > Logic**, choose **Edit…** and set
+   the same field.
+
+The sidecar stores the choice as `"purpose": "Development"`. A script without
+the field is required.
+
+| | Play in the Editor, `cook-bindings` | World Release, `cook-bindings --shipping` |
+| --- | --- | --- |
+| Required scripts | Run | Run, with the same values |
+| Development scripts | Run | Removed, with their variables and source digests |
+| Exports that only a removed script reads | Drawn and copied | Removed, with the passes, targets and copies that only they needed |
+| `api.Report` and C++ `Trace` text | Shown over the viewport | Not formatted or shown |
+| Script IDs and paths in the package | IDs of all scripts | IDs of required scripts, for error messages. No development names |
+| Captures, watches and Luau or shader tools | Never packaged | Never packaged |
+
+Shipping never removes the presented image. That is the first color export that
+follows the view size, or the first color export if none does. A shipping cook
+stops when a required script needs a value that only a development script
+produces. The message names both scripts and the variable. Set the producer to
+**Every build**, or give the consumer a default from another source.
+
+A merged ray kernel holds all of its programs. If shipping removes one of
+them, its pass, bindings and dispatches are gone, but its instructions can
+remain in the kernel.
+
+**Measure the picture**
+
+A script can read a small copy of the finished image, for example to adapt the
+exposure of the next frame:
+
+1. On the canvas, add **Upscale — Bilinear** and connect the finished color to
+   its `color`.
+2. Give its `destination` a color Target with a fixed extent, such as 4 × 2.
+3. Connect the Upscale output to a new **Export**.
+4. Read that export with an **EveryRender** script. Write the result to a
+   variable that a **BeforeRender** script reads.
+
+The pass takes one filtered sample per target texel. It does not average the
+whole image. Clustered deferred graphs, such as the default one, accept Upscale
+passes but still draw exactly one scene color pass.
+
+**Cook and play from the command line**
+
+```bash
+ludus render-graph cook-bindings out/play --project . --script-tools "$SDK/share/Ludus/behavior"
+ludus render-graph cook-bindings out/ship --project . --script-tools "$SDK/share/Ludus/behavior" --shipping
+```
+
+`--script-tools` is needed only when a cooked graph has Luau scripts. An
+installed SDK with the Behavior component finds its own tools. The cook compiles
+each script once and writes one logic payload per distinct selection. Worlds
+that share a graph and its scripts share the payload. The table records the
+SHA-256 of every source, the graph artifact and the script compiler.
+
+Pass `--trace-render-logic` to the player to log one `[render-trace]` line for
+each required script when a World starts, before each render and after its
+results arrive. The line holds the activation, the capture identity, the render
+number, the state and the exact output bytes. A development player also logs
+`[render-text]` lines. Traced runs wait for every result, so two runs of the same
+route produce the same lines.
+
+**When scripts run**
+
+| Trigger | In the player |
+| --- | --- |
+| `Activated`, `InputsChanged` | Before the first render of a World, then when a value they read changes |
+| `HostFrame`, `BeforeRender` | Once before each presented render |
+| `EveryRender`, every N renders | After the present, once the copied values arrive |
+| `AfterAccumulation` | Once when the graph has all its samples |
+| `OnDemand`, `RunOnce` | Only from the Editor's **Run**. A development cook keeps them idle. A shipping cook rejects a required one |
+
+The player waits at most 50 ms for the results of the last render. After that
+it drops the read, reports it once and keeps the last values. An output that a
+script does not write also keeps its value. A failed script keeps its accepted
+values and logs its message once. If a required script fails while a World is
+being entered, the current World stays on screen.
+
+Render- and Target-scoped values belong to one activation. A second visit to a
+World starts from the defaults and never sees a result of the first visit.
+Project-scoped values continue when the next World declares the same variable.
+A `--capture-next-frame` launch has its own identity, so its results never mix
+with an ordinary run.
+
+**Use C++ callbacks in the first-person player**
+
+The prebuilt player contains no project code. Build it from source with the
+callbacks of the World that uses them:
+
+```bash
+./scripts/configure macos-clang-development \
+  -DLUDUS_PLAYER_CALLBACKS_PROJECT=/path/to/project \
+  -DLUDUS_PLAYER_CALLBACKS_WORLD=assets/title.world.json
+./scripts/build macos-clang-development
+```
+
+`LUDUS_PLAYER_CALLBACKS_GRAPH`, `LUDUS_PLAYER_CALLBACKS_CONFIGURATION` and
+`LUDUS_PLAYER_CALLBACKS_SHIPPING` select another choice or the shipping flavor.
+The payload names the exact registry that it needs, and one player holds one
+registry. World Release uses the prebuilt player, so it asks you to write the
+required callbacks in Luau.
+
+**Repair a rejected World**
+
+The player checks all logic before it enters a World. A message starts with
+`[render-logic:Status]`.
+
+| Status | Cause | Repair |
+| --- | --- | --- |
+| `Damaged`, `UnsupportedVersion` | The payload is incomplete or from another player version | Cook the bound graphs again |
+| `Stale` | The logic was cooked for another graph artifact or build flavor | Cook the bound graphs again |
+| `MissingProvider` | The player has no Luau provider, or no C++ callbacks | Use a player built with Behavior, or build the callbacks in |
+| `StaleProvider` | The compiler or registry differs from the player's | Cook with the SDK that built the player, or rebuild it |
+| `Capacity` | Not enough memory | Close other apps and play again |
+| `Failed` | A required script failed on its first run | Fix the script named in the log and cook again |
+
+A development script that the player cannot run is skipped with a warning. The
+other scripts still run.
+
+**Platforms**
+
+| Player | Luau scripts | C++ callbacks | Rendered results |
+| --- | --- | --- | --- |
+| macOS first-person player, hosted in the Editor or standalone (Metal) | Yes, with Behavior | Built from source | Yes |
+| macOS World Release (Metal) | Yes, from an SDK that lists `PlayableWorldRenderLogic` | No. Rejected before packaging | Yes |
+| Windows and Linux (D3D12, Vulkan) | No first-person player | In your own player | In your own player, with `ResultReadback` |
+| Browser (WebGPU) | No first-person player | In your own player | In your own player, with `ResultReadback` |
+
+**Limits.** A script drives ToneMap exposure and Accumulate samples. Buffer
+writes and [staged GPU branches](#stage-script-writes-and-optional-gpu-work)
+need your own C++ player. Exports must be `RGBA8Unorm` and arrive as one mean
+per channel. A script receives at most 16 inputs. One World's selection holds
+at most 64 values, counting each written graph input.
+
+**Check the evidence**
+
+```bash
+cmake --build --preset macos-clang-development --target ludus_first_person_player ludus_player_render_logic_tests ludus_editor_tests
+ctest --preset macos-clang-development -R '^ludus_(first_person_world_render_logic|player_render_logic_tests)$' --output-on-failure
+```
+
+The first test shares one graph between two Worlds. It plays the same route in
+an Editor viewport, a relocated app and a moved World Release app, with
+development and shipping cooks. It requires equal values and equal pixels,
+no text and one pass fewer in shipping, and a rejection for damaged, stale and
+unsupported logic. The second runs the same schedule with native callbacks and
+Luau without a GPU.
 
 ### World viewport output selector
 
