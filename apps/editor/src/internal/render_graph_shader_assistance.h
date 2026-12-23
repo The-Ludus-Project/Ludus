@@ -151,6 +151,13 @@ private:
     /// Write `context` below mTemporary and describe it in mResult as the project tooling's payload does. False when
     /// a file cannot be written.
     [[nodiscard]] bool stageInProcess(const RenderGraphLuslContext& context);
+    /// Prepare again when an edit elsewhere in the draft, such as a graph port or a manifest setting, changed what the
+    /// in-process context generates, or to say why the draft no longer supplies it. A source edit that cannot be
+    /// described for now keeps the last context.
+    void refreshInProcess();
+    /// Build the in-process context of program `identity`, or of the first program that fits when it is empty.
+    [[nodiscard]] bool
+    makeInProcessContext(const QString& identity, RenderGraphLuslContext& outContext, QString& outError) const;
     void cancelPreparation();
     void updateDependencies();
     void accept(const RenderGraphJobResult& result);
@@ -173,10 +180,21 @@ private:
     RenderGraphJob mJob;
     QTimer mDeadline;
     QTimer mDependencyDelay;
+    /// Runs refreshInProcess once edits pause.
+    QTimer mContextCheckDelay;
     /// Authored inputs of this tab's compiler snapshot, shared with the draft until edited.
     QMap<QString, QByteArray> mDependencies;
     QByteArray mSourceDraft;
     QStringList mDirectIncludes;
+    /// Generated headers and service arguments of the staged in-process context; empty without one.
+    QMap<QString, QByteArray> mGeneratedHeaders;
+    QStringList mContextArguments;
+    /// The edited source's text when the in-process context was last built or checked.
+    QByteArray mContextSource;
+    /// Draft revision the in-process context was last built or checked for.
+    foundation::uint64 mContextRevision = 0;
+    /// An in-process context was requested for this source, whether or not it could be built.
+    bool mHasInProcessRequest = false;
     /// This preparation must publish even without a live completion or navigation request.
     bool mShouldStartAnalysis = false;
     RenderGraphJob mTargetJob;

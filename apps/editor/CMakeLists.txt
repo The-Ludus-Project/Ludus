@@ -770,6 +770,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_entry_assignment.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
     src/internal/render_graph_lusl_context.h src/render_graph_lusl_context.cpp
+    src/internal/render_graph_lusl_headers.h src/render_graph_lusl_headers.cpp
+    src/internal/render_graph_lusl_record.h src/render_graph_lusl_record.cpp
     src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
     src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
@@ -785,7 +787,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
     Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings
-    PRIVATE ludus_editor_file_write)
+    # LUSL shader contexts read Buffer records with the LUSL front end.
+    PRIVATE ludus_editor_file_write Ludus::ShaderLanguage)
 
 # Editor-private curve/surface authoring adapters (curves and surfaces G5):
 # a Qt-free document/undo, async prepare job, transactional preview and cursor
@@ -1567,6 +1570,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # shader helpers without bin/luslc, so name this tree's luslc (render_graph_language.find_luslc).
     if(TARGET luslc)
         list(APPEND editor_test_environment "LUDUS_LUSLC=$<TARGET_FILE:luslc>")
+    endif()
+    # The in-process LUSL contexts are compared with the Buffer records this compiler reflects.
+    if(LUDUS_SLANG_COMPILER)
+        list(APPEND editor_test_environment "LUDUS_TEST_SLANG=${LUDUS_SLANG_COMPILER}")
     endif()
     if(LUDUS_BUILD_RENDER_SCRIPTS)
         list(APPEND editor_test_environment

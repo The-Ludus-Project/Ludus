@@ -284,10 +284,17 @@ signature help, Go to Definition and code actions in the browser too. They work 
 in the [native editor](code-editor.md#lusl-parameters-and-arguments); nothing is
 installed or sent to a server. Press Ctrl+Space in a source to start.
 
-A program that includes `graph_resources.luslh` or `graph_payload.luslh` needs the
-native editor for these features, because only its build can generate those headers.
-The status line under the source says so. Editing, syntax colors and Format Document
-still work. Slang sources and target code also need the native editor.
+Programs that include `graph_resources.luslh` or `graph_payload.luslh` work too: the
+Editor generates both headers from the graph and its sources, and again after you edit
+a port, a record or a setting. Two kinds of Buffer record still need the native editor:
+
+- a record declared in a `.slang` source. Declare it in a `.luslh` header to use it here;
+- a record that a Buffer brings in from another graph, through a Subgraph.
+
+The status line under the source names the Buffer. Editing, syntax colors and Format
+Document still work. Slang sources and target code also need the native editor. See the
+[language service reference](../modules/tooling/shader-language.md#language-server) for how the headers
+are generated.
 
 ## Preview the complete website
 
