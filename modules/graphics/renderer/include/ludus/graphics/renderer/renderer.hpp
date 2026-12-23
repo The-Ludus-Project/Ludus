@@ -1172,9 +1172,12 @@ private:
     void discardGpuPreviewCamera(GpuPreview handle) noexcept;
     // Band `tile` of `count` of a tiled capture (RenderGraph::SetRayTileCount): create, or keep, its uniform copy
     // and binding set from the committed camera, replacing another band's. Count one releases them. Ready once
-    // the band is bound.
-    [[nodiscard]] rhi::RasterStatus
-    prepareGpuPreviewTiles(GpuPreview handle, foundation::uint32 count, foundation::uint32 tile) noexcept;
+    // the band is bound. Pass the visibility producer that prepareGpuPreviewGraphSequence will receive: a job
+    // that reads one has no bindings to copy until its views are attached, which this does for the first band.
+    [[nodiscard]] rhi::RasterStatus prepareGpuPreviewTiles(GpuPreview handle,
+                                                           foundation::uint32 count,
+                                                           foundation::uint32 tile,
+                                                           const VisibilityRasterPass* visibilityOrNull) noexcept;
     // Emissive triangles plus analytic lights of a ready job's scene.
     [[nodiscard]] foundation::uint32 getGpuPreviewLightCount(GpuPreview handle) const noexcept;
     // Borrow a job's failure summary of its current camera history; Unsupported when its kernel declares none.
