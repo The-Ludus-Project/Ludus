@@ -899,9 +899,11 @@ the GUI thread for a whole image:
 rows and the saved PNG share one conversion, `EncodeDisplayRows`, so the refresh does
 not change saved images.
 
-Stop shares the cause. The old refresh could run while the window handled the click, so
-the click waited for a whole conversion. The window's own work on Stop takes about 5 ms.
-Native ray queries submit one small tile at a time and leave little GPU work to wait for.
+The first measurement's slow Stop with native queries probably had the same cause: the
+old refresh could run while the window handled the click. The comparison below did not
+reproduce it with either refresh. The window's own work on Stop takes about 5 ms, and
+native ray queries submit one small tile at a time, so they leave little GPU work to
+wait for.
 
 **Results.** Machine load changes these maxima, so one build held both refreshes and
 alternated them, five runs each, on the same Apple M5 (Metal, macOS 26.6). GPU compute
@@ -918,17 +920,22 @@ Each cell gives the lowest and highest of the five run maxima, in milliseconds.
 ¹ Without one 2.4 s outlier. Some control windows, which have no capture, had gaps of
 0.5 to 37 s too, so something outside the capture interrupted the display.
 
-- **Typing and Stop** are within the 100 ms budget in all ten sliced runs. A sliced
-  native-query run at the original 256 samples took 56 ms for typing and 30 ms for Stop,
-  against 73 and 110 ms before. Its longest viewport response to Stop was 15 ms, against
-  168 ms.
+- **Typing and Stop** are within the 100 ms budget in all ten sliced runs, taken at a load
+  average of 9 to 24. A sliced native-query run at the original 256 samples took 56 ms for
+  typing, 30 ms for the field after Stop and 15 ms for the viewport after Stop. The first
+  measurement took 73, 110 and 168 ms.
+- **On an overloaded machine the budget does not hold.** Ten more sliced runs at a load
+  average of 30 to 80 took two to three times as long to capture. Typing stayed below
+  100 ms in eight of them, with maxima of 122 and 465 ms in the other two. The field
+  answered Stop within 100 ms in nine, and the viewport in six.
 - **Drag** improved but still exceeds 100 ms in four of the ten sliced runs: two of five
   for each traversal. Its viewport p95 fell from 53–187 ms to 30–43 ms. For GPU
   compute, RT1's row bands have a [250 ms target](renderer-systems.md#gpu-compute-reference)
   per dispatch, and every drag maximum was below it.
 - **Capture time** did not change measurably. Five alternating pairs of five-sample
-  native captures averaged 29.4 s with the old refresh and 29.3 s with the sliced one,
-  leaving out one sliced run whose viewport was interrupted before the record was written.
+  native captures averaged 29.4 s with the old refresh and 29.3 s with the sliced one.
+  One sliced run is missing: the harness had dragged the panel to zero width, so its field
+  could not repaint. Each drag now restores the splitter; the table predates that fix.
 - **The harness now uses the Editor's own style.** It had drawn the Reference window with
   the platform style. On macOS 26 that style renders each control through SwiftUI, and
   sampling the GUI thread showed those repaints taking most of the time after Stop. The

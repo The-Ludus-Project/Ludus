@@ -737,6 +737,7 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         QTest::keyClick(field, static_cast<char>('a' + typed % ALPHABET_LETTERS));
         ++typed;
     });
+    const QList<int32> initialSizes = splitter->sizes();
     const auto measureDrag = [&]() {
         pressGlobal = handle->mapToGlobal(handle->rect().center());
         dragOffset = 0;
@@ -756,6 +757,9 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
                             Qt::NoButton,
                             Qt::NoModifier);
         QApplication::sendEvent(handle, &release);
+        // A drag ends wherever the window ran out. Successive drags would otherwise shrink the panel, up to hiding the
+        // field, and change the viewport extent that the capture takes.
+        splitter->setSizes(initialSizes);
         return QJsonObject{
             {QStringLiteral("widget"), SummarizeTimeline(panelPaints, window)},
             {QStringLiteral("viewport"), SummarizeTimeline(viewportFrames, window)},
