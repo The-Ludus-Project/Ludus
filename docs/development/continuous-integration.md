@@ -357,7 +357,9 @@ each stage:
    `sdk-<commit>` release is already published.
 2. **build**: one job per platform. The job installs the official LLVM archive
    that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
-   wins; the trusted copy covers older commits that lack it. The job then builds,
+   wins; the trusted copy covers older commits that lack it. The macOS job also
+   installs the pinned Slang and SPIRV-Cross, because its SDKs include compiled
+   renderer shaders. The job then builds,
    installs and archives every published flavor from a second checkout of the
    commit. It rejects an installed SDK whose manifest names another commit,
    target, flavor or compiler.

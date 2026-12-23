@@ -51,11 +51,12 @@ const std::string_view USAGE =
     "       luslc format [--root DIR] [--check | --write] FILE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
+    "                    [--translation-unit SOURCE]\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). --argument-bindings directional requires calls with an out or inout parameter to\n"
     "name every argument: 'name = input', 'name => output', 'name <=> state'; compatible (default) also\n"
-    "accepts positional and marked arguments. --max-specializations is the specialization budget, 1 to 256 (default "
-    "256).\n"
+    "accepts positional and marked arguments. --max-specializations is the specialization budget, 1 to 256\n"
+    "(default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
     "bounds-check sites. --byte-address-record names a struct whose StructuredBuffer and\n"
     "RWStructuredBuffer are lowered to byte-address storage, for records larger than Direct3D 12's\n"
@@ -66,6 +67,7 @@ struct Options final
 {
     std::string_view Command;
     std::string_view Root = ".";
+    std::string_view TranslationUnit;
     bool HasRoot = false;
     std::string_view Output;
     std::string_view Report;
@@ -175,6 +177,16 @@ struct Options final
             ++i;
             outOptions.Root = arguments[i];
             outOptions.HasRoot = true;
+        }
+        else if (argument == "--translation-unit" && outOptions.Command == "lsp" && hasValue == true)
+        {
+            ++i;
+            outOptions.TranslationUnit = arguments[i];
+            if (filesystem::ValidPath(outOptions.TranslationUnit) == false ||
+                outOptions.TranslationUnit.ends_with(".lusl") == false)
+            {
+                return false;
+            }
         }
         else if (argument == "--output" && hasValue == true)
         {
@@ -618,6 +630,7 @@ int main(int argc, char** argv)
 #endif
         LanguageServerOptions server;
         server.Root = options.HasRoot == true ? options.Root : std::string_view{};
+        server.TranslationUnit = options.TranslationUnit;
         server.IncludeDirectories = BorrowedView<const BorrowedView<const char>>(options.IncludeDirectories.GetData(),
                                                                                  options.IncludeDirectoryCount);
         server.Configuration =
