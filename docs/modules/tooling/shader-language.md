@@ -496,7 +496,12 @@ The [directional argument bindings proposal](../../architecture/shading-language
 describes a future change. The compiler does not yet accept `=>` or `<=>` here.
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
-  binds once, and unbound parameters need defaults.
+  binds once. Only inputs with constant defaults may be omitted. The compiler
+  rejects `=` initializers on `out` and `inout` parameters. To give an output
+  a fallback, assign it at the start of the body. The proposed
+  [output parameter initializers](../../architecture/shading-language.md#output-parameter-initializers)
+  would move that assignment into the signature while keeping the destination
+  required.
 - **Overload choice:** among the overloads that accept the arguments, the one
   needing the fewest constant adaptations wins. A tie is an ambiguity error.
   Overloads must differ in parameter types: two that differ only in
@@ -1679,8 +1684,8 @@ void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQue
 implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
-query entry. LUSL has no default arguments, so a provider passes the
-`excludedTriangles` argument explicitly.
+query entry. Neither query declares a default for `excludedTriangles`, so a
+provider passes that argument explicitly.
 
 **How the headers are generated.** Each header has a template beside it,
 `<name>.luslh.in`: the header with its `extern slang` blocks written as

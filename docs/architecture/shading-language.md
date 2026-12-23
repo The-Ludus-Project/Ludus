@@ -430,8 +430,8 @@ the whole value.
   - floats become `+0.0`;
   - `bool` becomes `false`;
   - vectors, matrices, arrays and structs are filled recursively.
-- **Forms:** `T value = 0;`, `value = 0;`, struct member defaults and `out`
-  parameters.
+- **Forms:** `T value = 0;`, `value = 0;` (including assignment to an `out`
+  parameter) and struct member defaults.
 - **Only the literal token `0` triggers it.** `0.0`, or a named constant equal
   to zero, does not.
 - **Rejected targets:** resources, interface-typed values and other opaque
@@ -488,9 +488,8 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   therefore always matches what a reference would have done.
 - **Named arguments** follow Python's call rules:
   - positional arguments come first, then named ones;
-  - each parameter is bound once, and every parameter without a default is
-    bound;
-  - defaults are constant expressions and may appear on any parameter.
+  - bind each supplied argument once and supply every writable destination;
+  - only an input with a constant default can be omitted.
 - **Evaluation order** is the order written, left to right. When that differs
   from parameter order, the emitter introduces temporaries, so the emitted Slang
   never relies on named-argument support.
@@ -498,6 +497,74 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   named callers, and the diagnostic names the old and new spelling.
 - **Overload resolution** considers names as well as types. Named arguments
   work for interface methods and constructors too.
+
+#### Output parameter initializers
+
+**Proposed in [#4014](https://github.com/The-Ludus-Project/Ludus/issues/4014).**
+The [current compiler](../modules/tooling/shader-language.md#calls) requires
+the first assignment in the body. The proposal lets a LUSL function or method
+with a body declare a constant entry value for an `out` parameter. The caller
+still supplies a destination.
+
+For example, given a finite density, a diffraction sampler can reject a
+candidate before publishing either result. This example keeps today's
+parameter naming convention.
+
+```c
+bool TryAcceptSample(in Ray candidate, in float32 density,
+                     out Ray outRay = 0, out float32 outAzimuthDensity = 0)
+{
+    if (density <= 0)
+    {
+        return false;
+    }
+    outRay = candidate;
+    outAzimuthDensity = density;
+    return true;
+}
+```
+
+| Declaration | At the call | On entry to the body |
+| --- | --- | --- |
+| `in float32 scale = 1` | May omit the input | Use the supplied value or the default |
+| `out Ray outRay = 0` | Supply a writable destination | Zero every field before the first statement |
+| `out Ray outRay` | Supply a writable destination | Require a write before any read and on every normal exit |
+| `inout RayQueryContext inoutQueries` | Supply initialized writable state | Read the caller's value and reject a declaration initializer |
+
+**Failure behavior.** The early return above copies out two zero values.
+If the function instead writes `outAzimuthDensity` and then returns `false`,
+the caller receives that write. The Boolean result never rolls back a write
+or resets `inout` state. When failure must preserve the declared values,
+validate local candidates first and assign the outputs together after the
+last possible failure. Callers still check success before using the sample.
+
+**When to use it.** Prefer a declaration initializer when a fallible helper
+starts every call with the same fallback, such as `NO_TRIANGLE` and zero
+probability in `TrySelectEmissiveTriangle`. Leave the output bare when a
+missing assignment should be a compile error. Keep input-dependent values
+such as the original position in `TryOffsetOrigin` in the body.
+
+**Compiler rules** ([#4015](https://github.com/The-Ludus-Project/Ludus/issues/4015))
+
+- Check the expression against the output type using the existing constant
+  expression and literal-zero rules. Reject `= void`, run-time values and
+  initializers on bodyless declarations, including interface requirements
+  and `extern slang`. Point to the initializer and suggest moving a run-time
+  assignment into the body or removing an invalid initializer.
+- Lower each initializer once, in declaration order, as a whole-value
+  assignment before the first statement. Map it to the declaration. Start
+  definite-assignment tracking for that output with this write. Preserve
+  the existing checks for every other output.
+- Keep entry values separate from optional arguments in overload resolution
+  and binding. Preserve evaluation order, writable destination and overlap
+  checks, copy-out and reflection. For the example, pass `out ray` today
+  or bind `ray => ray` under the [directional proposal](#directional-argument-bindings)
+  after renaming the parameter to `ray`. Both forms require the destination.
+
+Compare early failure, success and failure after a write with equivalent
+body assignments in generated Slang and an installed SDK shader. Check
+[Editor signature help](code-editor.md#lusl-output-initializers) and the
+missing-destination diagnostic in [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016).
 
 #### Directional argument bindings
 
@@ -1848,6 +1915,14 @@ is implemented.
 - ECMA-334 C# Language Specification, "Definite assignment" and output
   parameters. The definite-assignment analysis and the `out` marker at call
   sites.
+- Modelica Association, [Modelica Language Specification 3.6, §§12.1 and 12.4.4](https://specification.modelica.org/maint/3.6/functions.html).
+  The [output initializer proposal](#output-parameter-initializers) follows
+  Modelica's distinction between input defaults and output initialization
+  on entry. LUSL initially restricts the latter to constant expressions.
+- Open Shading Language 1.15.7, [§4.2, Shader parameters](https://open-shading-language.readthedocs.io/en/v1.15.7.0/grosssyntax.html)
+  and [§6.5, Functions](https://open-shading-language.readthedocs.io/en/v1.15.7.0/syntax.html).
+  OSL uses this syntax for shader outputs. The LUSL proposal extends it to
+  ordinary helper functions.
 - Alan Baker, Mehmet Oguz Derin and David Neto (editors), *WebGPU Shading
   Language*, W3C, ["Uniformity Analysis"](https://www.w3.org/TR/WGSL/#uniformity).
   The rules for uniform control flow, derivative operations and `discard` as
