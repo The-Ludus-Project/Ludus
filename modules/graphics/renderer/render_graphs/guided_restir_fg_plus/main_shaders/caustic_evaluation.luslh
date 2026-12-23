@@ -42,17 +42,23 @@ void StoreFgCaustic(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredB
 [noinline] float32x3 EvaluateFgCaustic(in SceneContext scene, in RayLaunch launch, in FgPhoton photon, inout RayQueryContext inoutQueries)
 {
     if (photon.Triangle == FG_INVALID || (photon.Flags & FG_CAUSTIC_FLAG) == 0)
+    {
         return float32x3(0);
+    }
     SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
     FgPoint point = 0;
     float32x3 directionWorld = normalize(launch.CameraPositionWorld - hit.PositionWorld);
     if (TryMakeFgPoint(scene, hit, directionWorld, inout inoutQueries, out point) == false)
+    {
         return float32x3(0);
+    }
     uint32 pixel = 0;
     float32 jacobian = 0.0;
     if (TryProjectFgPhoton(launch, hit.PositionWorld, point.Material.ShadingNormalWorld, out pixel, out jacobian) == false ||
         pixel != GetFgPixel(launch))
+    {
         return float32x3(0);
+    }
     // Visibility was tested by the photon pass. Geometry, camera and material changes
     // reset the generation; a static temporal sample retains that visibility result.
     return EvaluateFgBsdf(point, photon.IncomingWorld) * photon.Flux * jacobian;

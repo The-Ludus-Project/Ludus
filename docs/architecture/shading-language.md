@@ -243,9 +243,11 @@ LUSL keeps a C preprocessor, run before parsing:
 
 #### Control flow blocks
 
-**Planned syntax.** The current parser still accepts unbraced statements.
-[Migrate existing shaders and fixtures](https://github.com/The-Ludus-Project/Ludus/issues/4004)
-before [enforcing blocks in the compiler and Editor](https://github.com/The-Ludus-Project/Ludus/issues/4005).
+**Planned syntax.** The current parser still accepts unbraced statements. The
+shaders, templates and fixtures in this repository already use blocks. The
+[compiler and Editor change](https://github.com/The-Ludus-Project/Ludus/issues/4005)
+will reject unbraced bodies. For shaders in your own project, see
+[Brace copied shaders](../modules/tooling/shader-language.md#brace-copied-shaders).
 
 Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
 requires a braced body. This makes the extent of a branch explicit even when

@@ -8,7 +8,9 @@ void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContex
 {
     SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
     if (chain.IsSurface == false)
+    {
         return;
+    }
     SurfaceHit receiver = chain.Hit;
     Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false);
     Reservoir history = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true);

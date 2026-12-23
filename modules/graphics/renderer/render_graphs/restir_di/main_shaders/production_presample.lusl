@@ -42,13 +42,19 @@ float32x3 PresampleProductionLights(in SceneContext scene, in RayLaunch launch, 
                 const float32x2 barycentric = float32x2(root * (1 - v), root * v);
                 float32 inversePdfArea = float32(emitterCount) * float32(triangleCount) * triangle.AreaWorld;
                 if (triangle.IsValid == false || IsFiniteBits(inversePdfArea) == false || inversePdfArea <= 0)
+                {
                     FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                }
                 else
+                {
                     encoded = uint32x4(triangle.TriangleIndex, asuint(barycentric), asuint(inversePdfArea));
+                }
             }
         }
         if (inoutQueries.HasFailed == true)
+        {
             encoded = uint32x4(SCENE_INVALID_INDEX, 0, 0, asuint(-1.0));
+        }
         resources.LightPools.Words[record] = encoded;
     }
     return float32x3(0);

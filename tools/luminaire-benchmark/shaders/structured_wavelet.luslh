@@ -51,9 +51,13 @@ float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 sele
     {
         uint32 middle = low + (high - low) / 2;
         if (selectSample < LoadStructuredGuideCdf(middle))
+        {
             high = middle;
+        }
         else
+        {
             low = middle + 1;
+        }
     }
     float32 previous = low == 0 ? 0 : LoadStructuredGuideCdf(low - 1);
     float32 cellWidth = LUMINAIRE_PANEL_WIDTH / float32(STRUCTURED_GUIDE_SIZE);
@@ -66,7 +70,9 @@ float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 sele
 float32x3 EvaluateStructuredAnalytic(in Luminaire luminaire, in LuminaireLightSample light)
 {
     if (light.SlopePanel.x < STRUCTURED_DARK_SLOPE)
+    {
         return float32x3(0);
+    }
     LuminaireTile tile = GetLuminaireTile(luminaire, light.Tile);
     float32 density =
         EvaluateEmissionDensity(tile, ComputeStandardSeed(tile, light.PositionPanelTangent, light.SlopePanel));
@@ -89,10 +95,14 @@ LuminaireLightSample SampleStructuredLuminaire(in Luminaire luminaire,
 
     float32x2 selectedSample = areaSample;
     if (isGuided == true)
+    {
         selectedSample = SampleStructuredWaveletArea(areaSample, guideSample, out areaDensity);
+    }
     LuminaireLightSample light = SampleLuminaireArea(luminaire, receiver, selectedSample);
     if (light.HasSample == false)
+    {
         return light;
+    }
     float32x3 radiance = isReference == true
         ? EvaluateStructuredAnalytic(luminaire, light)
         : EvaluateStructuredWavelet(light.Tile, light.PositionPanelTangent, light.SlopePanel);

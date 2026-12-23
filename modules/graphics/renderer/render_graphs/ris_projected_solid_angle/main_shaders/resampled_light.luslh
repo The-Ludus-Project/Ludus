@@ -61,14 +61,20 @@ bool TryLoadEmissiveTriangle(in SceneContext scene,
     outEmissionLuminance = 0;
     outTriangle = GetTriangle(scene, triangleIndex);
     if (outTriangle.IsValid == false)
+    {
         return false;
+    }
     MaterialSample material = GetMaterial(scene, outTriangle.MaterialIndex);
     if (material.IsValid == false)
+    {
         return false;
+    }
     // A planar triangle faces the receiver from every point on it, as EvaluateEmission tests at one point.
     if (material.IsEmissionTwoSided == true ||
         dot(outTriangle.GeometricNormalWorld, frame.PositionWorld - outTriangle.Position0World) > 0)
+    {
         outEmissionLuminance = ComputeSceneLinearLuminance(max(material.Emission, float32x3(0)));
+    }
     return true;
 }
 
@@ -85,7 +91,9 @@ bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
                                              triangle.Position1World,
                                              triangle.Position2World,
                                              out integrals) == false)
+    {
         return false;
+    }
     float32x2 coefficients = ComputeLightTechniqueCoefficientsFromIntegrals(frame, integrals, emissionLuminance);
     outTarget = coefficients.x + coefficients.y;
     return IsFiniteBits(outTarget);
@@ -108,15 +116,21 @@ bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
     outTarget.Polygons.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
     outTarget.Polygons.Specular.Distribution = frame.Specular;
     if (TryLoadEmissiveTriangle(scene, frame, triangleIndex, out outTarget.Triangle, out outTarget.EmissionLuminance) == false)
+    {
         return false;
+    }
     if ((outTarget.EmissionLuminance > 0) == false)
+    {
         return true;
+    }
     if (TryPrepareTriangleLightPolygons(frame,
                                         outTarget.Triangle.Position0World,
                                         outTarget.Triangle.Position1World,
                                         outTarget.Triangle.Position2World,
                                         out outTarget.Polygons) == false)
+    {
         return false;
+    }
     outTarget.Coefficients = ComputeLightTechniqueCoefficients(frame, outTarget.Polygons, outTarget.EmissionLuminance);
     if (RisTarget(RIS_TARGET) == RisTarget::Exact)
     {
@@ -163,9 +177,13 @@ TargetTotalEstimate MakeTargetTotalEstimate()
     TriangleData triangle;
     float32 emissionLuminance;
     if (TryLoadEmissiveTriangle(scene, frame, triangleIndex, out triangle, out emissionLuminance) == false)
+    {
         return false;
+    }
     if ((emissionLuminance > 0) == false)
+    {
         return true;
+    }
     return TryApproximateEmissiveTriangleTarget(frame, triangle, emissionLuminance, out outTarget);
 }
 
@@ -178,22 +196,30 @@ bool TryEnsureTargetTotalEstimate(in SceneContext scene,
                                   inout TargetTotalEstimate inoutEstimate)
 {
     if (inoutEstimate.IsReady == true)
+    {
         return true;
+    }
     float32 sum = 0;
     for (uint32 k = 0; k < RIS_ACTIVE_NORMALIZATION_CANDIDATE_COUNT; ++k)
     {
         EmissiveTriangleSelection candidate =
             SelectEmissiveTriangle(scene, launch, RIS_NORMALIZATION_DIMENSION_FIRST + k);
         if (candidate.HasSample == false)
+        {
             continue;
+        }
         float32 target = 0.0;
         if (TryEvaluateResamplingTarget(scene, frame, candidate.TriangleIndex, out target) == false)
+        {
             return false;
+        }
         sum += target / candidate.SelectionPmf;
     }
     float32 estimate = sum / float32(RIS_ACTIVE_NORMALIZATION_CANDIDATE_COUNT);
     if (IsFiniteBits(estimate) == false)
+    {
         return false;
+    }
     inoutEstimate.Value = estimate;
     inoutEstimate.IsReady = true;
     return true;
@@ -226,16 +252,22 @@ bool TryResampleEmissiveTriangle(in SceneContext scene,
         uint32 dimension = RIS_CANDIDATE_DIMENSION_FIRST + i * RIS_DIMENSIONS_PER_CANDIDATE;
         EmissiveTriangleSelection candidate = SelectEmissiveTriangle(scene, launch, dimension);
         if (candidate.HasSample == false)
+        {
             return true;
+        }
         float32 target = 0.0;
         if (TryEvaluateResamplingTarget(scene, frame, candidate.TriangleIndex, out target) == false)
+        {
             return false;
+        }
         bool isSelected = false;
         if (TryAddReservoirCandidate(inout reservoir,
                                      target / candidate.SelectionPmf,
                                      SampleUniformFloat01(launch, dimension + 1),
                                      out isSelected) == false)
+        {
             return false;
+        }
         if (isSelected == true)
         {
             outSelection.TriangleIndex = candidate.TriangleIndex;
@@ -244,9 +276,13 @@ bool TryResampleEmissiveTriangle(in SceneContext scene,
         }
     }
     if (HasReservoirSelection(reservoir) == false)
+    {
         return true;
+    }
     if (TryComputeReservoirContributionWeight(reservoir, outSelection.Target, out outSelection.ContributionWeight) == false)
+    {
         return false;
+    }
     outSelection.HasSelection = true;
     return true;
 }

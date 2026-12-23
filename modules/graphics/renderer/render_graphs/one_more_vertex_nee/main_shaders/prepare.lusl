@@ -9,7 +9,9 @@
 float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in PrepareGeometrySamplingResources resources)
 {
     if (any(launch.PositionPixel != uint32x2(0)) == true)
+    {
         return float32x3(0.0);
+    }
     uint32 wordCount = resources.Hierarchy.Words.GetDimensions();
     uint32 count = GetGeometryHierarchyNodeCount(scene);
     if (wordCount < OMV_HEADER_WORDS || count > (wordCount - OMV_HEADER_WORDS) / OMV_STATISTIC_WORDS ||
@@ -19,7 +21,9 @@ float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, in
         return float32x3(0);
     }
     if (HasGeometryStatistics(resources.Hierarchy.Words, scene) == true)
+    {
         return float32x3(0);
+    }
     resources.Hierarchy.Words[0] = uint32x4(0);
     GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
     float32x3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
