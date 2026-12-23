@@ -318,6 +318,11 @@ Parsing enforces LUSL's syntactic rules:
 - positional arguments before named ones;
 - only calls, assignments and `++`/`--` as statements.
 
+The parser currently accepts unbraced branch and loop bodies. Use
+[braced blocks](../../architecture/shading-language.md#control-flow-blocks)
+now to prepare for the planned grammar change. Formatting a file preserves
+its tokens, so it cannot add missing braces.
+
 `dynamic` dispatch and generic structs are reported as later-phase constructs.
 After an error the parser skips to the next statement or declaration and
 continues, so one request reports several independent errors. A Failed tree is
@@ -483,6 +488,12 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
   A positional list such as `{ a, b }` is LUSL0312.
 
 ### Calls
+
+The compiler currently accepts both `TraceRadiance(scene, ray, out radiance)`
+and `TraceRadiance(scene = scene, ray = ray, outRadiance = out radiance)`
+for the example in [Functions, parameters and calls](../../architecture/shading-language.md#functions-parameters-and-calls).
+The [directional argument bindings proposal](../../architecture/shading-language.md#directional-argument-bindings)
+describes a future change. The compiler does not yet accept `=>` or `<=>` here.
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once, and unbound parameters need defaults.
@@ -714,6 +725,12 @@ blocks are exempt, because they mirror Slang names.
 | `out` and `inout` parameters | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
 | `static const` constants | UPPER_CASE |
 | `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
+
+The table describes the current compiler. The
+[LUSL proposal](../../architecture/shading-language.md#directional-argument-bindings)
+would remove direction prefixes from parameter names and add
+[Editor highlighting](../../architecture/code-editor.md#lusl-parameter-highlighting)
+for their uses. Keep the current prefixes until the migration ships.
 
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
