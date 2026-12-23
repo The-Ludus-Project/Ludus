@@ -156,6 +156,7 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `compute-storage` | Passed | physical | Apple M5, RIS projected solid angle with compute BVH traversal | Metal (25G72) | macOS 26.6 | manual | `d0c0cfeb0` + #4053 traversal isolation | 2026-12-23 | [Five repeated image and per-pass comparisons](https://github.com/The-Ludus-Project/Ludus/pull/4053) | — |
 | Metal | `portable-raster` | Passed | physical | Apple M5, shared vertex and fragment helper in LUSL and Slang | Metal (25G72) | macOS 26.6 | manual | `6e8742ad5` | 2026-12-23 | [Composite fixture, source edit and read-only SDK edits](https://github.com/The-Ludus-Project/Ludus/pull/4053) | — |
 | Metal | `compute-storage` | Passed | physical | Apple M5, installed MultiplyWide pair, full random corpus, point neighbors and reference fiber | Metal (25G72) | macOS 26.6 | manual | `6e8742ad5` | 2026-12-23 | [Paired products, 173,440 parity cases, geometry and fiber compute](https://github.com/The-Ludus-Project/Ludus/pull/4053) | — |
 | Metal | `portable-raster` | Passed | physical | Apple M5, default-graph antialiasing | Metal (25G72) | macOS 26.6 | manual | `1209d8ef6` + #3716 branch | 2026-12-22 | [Default-graph antialiasing](../architecture/renderer-systems.md#antialiasing-in-the-default-world-graph): Off is identical to the built-in raster viewport, and Fast and Balanced stay within one 8-bit code of it | |

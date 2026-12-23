@@ -320,6 +320,10 @@ bool IsBvhCandidateAccepted(uint triangle, float2 barycentric)
 #ifdef LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL
 /// Trace the renderer's packed BVH in ordinary compute. A miss retains farDistanceWorld and the
 /// invalid-triangle sentinel; a traversal stack overflow reports the failed-triangle sentinel.
+// Keep the traversal stack out of the caller. Inlining this walk in the merged
+// RIS projected-solid-angle kernel on Apple M5 reported stack exhaustion on
+// different pixels across identical runs of the bounded Cornell box fixture.
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
 Hit TraceComputeBvh(float3 originWorld,
                     float3 directionWorld,
                     float nearDistanceWorld,
