@@ -37,7 +37,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     source_root = args.output / 'source'
     shutil.copytree(args.graph / 'main_shaders', source_root)
-    for path in (ROOT / 'modules/foundation/math/shaders/math.luslh', ROOT / 'modules/foundation/math/shaders/math.slang',
+    for path in (ROOT / 'modules/foundation/math/shaders/foundation_math.luslh', ROOT / 'modules/foundation/math/shaders/math.slang',
                  ROOT / 'modules/foundation/math/shaders/complex.slang',
                  ROOT / 'modules/foundation/math/shaders/double_float.slang',
                  SHADERS / 'luminaire_flow.luslh', SHADERS / 'validate_flow.lusl'):

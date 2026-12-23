@@ -860,6 +860,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         renderer_reference_permuted)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_flat)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_composite)
+    foreach(language lusl slang)
+        ludus_compile_shader(TARGET ludus_renderer_render_tests NAME shared_${language} RASTER
+            SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/composite_recipe/shared_stages.${language}"
+            VERTEX VertexMain FRAGMENT FragmentMain
+            INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
+    endforeach()
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_overlay)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_selection_mask renderer_selection_outline)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_grid)

@@ -1658,7 +1658,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # The LUSL signature help case serves the SDK scene header and the math header it includes.
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
-        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh\"")
+        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/foundation_math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE

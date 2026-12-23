@@ -1,0 +1,229 @@
+#include "wave_connection_layout.luslh"
+#include "renderer_gpu_preview_layout.luslh"
+#include "renderer_reference_layout.luslh"
+static const uint32 WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS = LUDUS_WAVE_CONNECTION_LEGS;
+struct SceneContext
+{
+    uint32 Reserved;
+};
+extern slang
+{
+    struct BvhNode
+    {
+        float32x3 MinimumWorld;
+        float32x3 MaximumWorld;
+        uint32 Left;
+        uint32 Right;
+        uint32 First;
+        uint32 Count;
+        uint32 SplitAxis;
+    };
+    uint32x4 Counts;
+    static const uint32 NO_TRIANGLE;
+    struct WaveConnectionChain
+    {
+        float32x3 BeginWorld[WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS];
+        float32x3 EndWorld[WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS];
+        float32x3 DirectionWorld[WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS];
+        float32 LengthWorld[WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS];
+        float32 RefractiveIndex[WAVE_REFERENCE_SCENE_WAVE_CONNECTION_LEGS];
+        uint32 ReflectedEntryMask;
+        uint32 LegCount;
+        bool IsDistantSource;
+    };
+    enum class WaveConnectionOperator : uint32
+    {
+        AngularSpectrum = 0,
+        UtdEdgeDiffraction = 1,
+        FraunhoferEdgeDiffraction = 2,
+        UtdMultipleEdgeDiffraction = 3,
+    };
+    struct WaveJonesAnisotropy
+    {
+        float32x2 Linear;
+        float32x2 Diagonal;
+        float32x2 Rotation;
+    };
+    enum class WaveQuery : uint32
+    {
+        Ready = 0,
+        Invalid = 1,
+        Capacity = 2,
+        PropagationCapacity = 3,
+        EscapeCapacity = 4,
+        Unsupported = 5,
+    };
+    WaveQuery EvaluateWaveBoundaryChain(SceneContext scene, WaveConnectionChain chain, float32 wavelengthWorld, WaveConnectionOperator connectionOperator, bool isConducting, inout WaveJonesAnisotropy inoutAnisotropy, inout float32x2 inoutField);
+    uint32 GetBvhLeafTriangle(uint32 slot);
+    bool IsBvhCandidateAccepted(uint32 triangle, float32x2 barycentric);
+    BvhNode LoadBvhNode(uint32 index);
+    WaveConnectionChain MakeStraightWaveConnection(float32x3 sourceWorld, float32x3 receiverWorld, float32x3 directionWorld, float32 distanceWorld);
+    float32x3 MakeWaveConnectionAxis(float32x3 directionWorld);
+    enum class MaterialModel : uint32
+    {
+        MetallicRoughness = 0,
+        Diffuse = 1,
+        Conductor = 2,
+        CoatedDiffuse = 3,
+        Dielectric = 4,
+        ThinDielectric = 5,
+        DiffuseConductorMix = 6,
+        ProjectBrdf = 8,
+        Program = 9,
+        HairCard = 11,
+        Skin = 12,
+        CoatedConductor = 13,
+        Eye = 14,
+        AnisotropicMetal = 15,
+    };
+    uint32x4 Offsets;
+    uint32x4 Sampling;
+    float32x4 SceneValue(uint32 index);
+    uint32x4 SurfaceLayout;
+    bool TryMakeDistantWaveConnection(SceneContext scene, float32x3 receiverWorld, float32x3 towardLightWorld, float32 wavelengthWorld, out WaveConnectionChain outChain);
+};
+
+#pragma once
+// Reference-compute adapter for the same immutable scene API used by authored optical graphs.
+
+struct GeometryHierarchyNode
+{
+    float32x3 MinimumWorld;
+    float32x3 MaximumWorld;
+    uint32 Left;
+    uint32 Right;
+    uint32 FirstTriangle;
+    uint32 TriangleCount;
+    bool IsValid;
+};
+struct TriangleData
+{
+    float32x3 Position0World;
+    float32x3 Position1World;
+    float32x3 Position2World;
+    bool IsValid;
+};
+uint32 GetGeometryHierarchyNodeCount(SceneContext scene)
+{
+    return Counts.y;
+}
+GeometryHierarchyNode GetGeometryHierarchyNode(SceneContext scene, uint32 index)
+{
+    GeometryHierarchyNode result = 0;
+    result.IsValid = index < Counts.y;
+    if (result.IsValid == true)
+    {
+        BvhNode node = LoadBvhNode(index);
+        result.MinimumWorld = node.MinimumWorld;
+        result.MaximumWorld = node.MaximumWorld;
+        result.Left = node.Left;
+        result.Right = node.Right;
+        result.FirstTriangle = node.First;
+        result.TriangleCount = node.Count;
+    }
+    return result;
+}
+uint32 GetGeometryHierarchyTriangle(SceneContext scene, uint32 slot)
+{
+    return slot < Counts.x ? GetBvhLeafTriangle(slot) : NO_TRIANGLE;
+}
+TriangleData GetTriangle(SceneContext scene, uint32 index)
+{
+    TriangleData result = 0;
+    result.IsValid = index < Counts.x;
+    if (result.IsValid == true)
+    {
+        uint32 base = index * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+        result.Position0World = SceneValue(base).xyz;
+        result.Position1World = SceneValue(base + 1).xyz;
+        result.Position2World = SceneValue(base + 2).xyz;
+    }
+    return result;
+}
+bool IsWaveTriangleCovered(SceneContext scene, uint32 triangleIndex, float32x2 barycentric)
+{
+    return IsBvhCandidateAccepted(triangleIndex, barycentric);
+}
+bool IsWaveTriangleConducting(SceneContext scene, uint32 triangleIndex)
+{
+    if (triangleIndex >= Counts.x)
+        return false;
+    // The triangle's first word names its instance's surface record (GetInstance in the reference kernels).
+    uint32 instance = asuint(SceneValue(triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w);
+    MaterialModel model = MaterialModel(
+        asuint(SceneValue(Offsets.w + instance * SurfaceLayout.x + LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD).w));
+    return model == MaterialModel::Conductor || model == MaterialModel::AnisotropicMetal;
+}
+extern slang "wave_connection.slang"
+{
+};
+
+// Keep one optical dispatch per kernel to limit Metal compiler memory. A separate output lets Slang retain
+// this call boundary; the wave queries' inout field would force inlining. With isConducting, a UTD connection's
+// conducting edges set outAnisotropy in the frame of outAxisXWorld across the connection's light end
+// (ReferenceOpticalEdgeBoundary::Conducting).
+[noinline] WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint,
+                                                             float32x3 sourceWorld,
+                                                             float32x3 receiverWorld,
+                                                             float32x3 towardLightWorld,
+                                                             float32 distanceWorld,
+                                                             float32 wavelengthWorld,
+                                                             WaveConnectionOperator distantOperator,
+                                                             bool isConducting,
+                                                             out float32x2 outField,
+                                                             out WaveJonesAnisotropy outAnisotropy,
+                                                             out float32x3 outAxisXWorld)
+{
+    outField = float32x2(0);
+    outAnisotropy = 0;
+    outAxisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
+    SceneContext scene = 0;
+    WaveConnectionChain chain;
+    WaveConnectionOperator connectionOperator = distantOperator;
+    if (hasFiniteEndpoint == true)
+    {
+        chain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
+        if ((Sampling.z & LUDUS_REFERENCE_UTD_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction;
+        else if ((Sampling.z & LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+        else if ((Sampling.z & LUDUS_REFERENCE_FRAUNHOFER_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::FraunhoferEdgeDiffraction;
+        else
+            connectionOperator = WaveConnectionOperator::AngularSpectrum;
+    }
+    else if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, out chain) == false)
+        return WaveQuery::Invalid;
+    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    return EvaluateWaveBoundaryChain(scene,
+                                     chain,
+                                     wavelengthWorld,
+                                     connectionOperator,
+                                     isConducting,
+                                     inout outAnisotropy,
+                                     inout outField);
+}
+/// The absorbing EvaluateReferenceWaveBoundaryConnection, whose connection is scalar.
+WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
+                                          float32x3 sourceWorld,
+                                          float32x3 receiverWorld,
+                                          float32x3 towardLightWorld,
+                                          float32 distanceWorld,
+                                          float32 wavelengthWorld,
+                                          WaveConnectionOperator distantOperator,
+                                          out float32x2 outField)
+{
+    WaveJonesAnisotropy ignoredAnisotropy;
+    float32x3 ignoredAxisXWorld;
+    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint,
+                                                   sourceWorld,
+                                                   receiverWorld,
+                                                   towardLightWorld,
+                                                   distanceWorld,
+                                                   wavelengthWorld,
+                                                   distantOperator,
+                                                   false,
+                                                   out outField,
+                                                   out ignoredAnisotropy,
+                                                   out ignoredAxisXWorld);
+}

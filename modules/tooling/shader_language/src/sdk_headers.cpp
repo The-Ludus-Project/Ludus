@@ -1,6 +1,6 @@
 // Recognition of engine SDK headers by exact content
 // (docs/architecture/shading-language.md#visibility-origin-warning). The expected digests come from
-// the checked-in generated headers at configure time, so ShaderLanguage needs no Renderer link.
+// the checked-in public headers at configure time, so ShaderLanguage needs no Renderer link.
 
 #include "internal/sdk_headers.hpp"
 

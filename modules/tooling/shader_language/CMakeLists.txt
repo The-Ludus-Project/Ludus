@@ -22,7 +22,7 @@ target_sources(ludus_shader_language PUBLIC FILE_SET public_headers TYPE HEADERS
     include/ludus/tooling/shader_language/token.hpp)
 target_include_directories(ludus_shader_language PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # The SDK headers the front end recognizes by exact content (src/sdk_headers.cpp), digested from the
-# checked-in generated header without linking the renderer. A regenerated header reconfigures.
+# checked-in public header without linking the renderer. A regenerated header reconfigures.
 set(ludus_scene_shader_header "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh")
 file(SHA256 "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_SHA256)
 file(SIZE "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_BYTES)

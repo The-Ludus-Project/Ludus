@@ -1,0 +1,20 @@
+#pragma once
+#include "shared_material.luslh"
+extern slang "dielectric.slang"
+{
+    struct DielectricSample
+    {
+        float32x3 DirectionWorld;
+        float32x3 Weight;
+        bool HasSample;
+    };
+    bool IsDielectricModel(MaterialModel model);
+    float32 ComputeDielectricIndex(float32 indexD, float32 abbeNumber, float32 wavelengthNanometers);
+    float32 ComputeDielectricFresnel(float32 cosine, float32 eta);
+    DielectricSample SampleDielectric(MaterialModel model,
+                                      float32 eta,
+                                      bool isViewerInside,
+                                      float32x3 normalWorld,
+                                      float32x3 viewWorld,
+                                      float32 lobeSample);
+};

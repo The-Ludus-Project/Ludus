@@ -1849,12 +1849,11 @@ so the annotation is a type, not a comment.
 - **LUSL: a coordinate space.** LUSL has no user type aliases, but it has
   [coordinate-space types](shading-language.md#matrices-and-coordinate-spaces).
   A linear RGB color is a value in a space in exactly that sense, so
-  `math.luslh` declares `space LinearRgb;`. Colors are written
+  `foundation_math.luslh` declares `space LinearRgb;`. Colors are written
   `float32x3<LinearRgb>` or `float32x4<LinearRgb>`. The compiler rejects a
   color meeting a value in another space (`LUSL0555 space-mismatch` for a
-  color plus a `World` position), and lowering erases the tag. No compiler
-  change: the declaration is a hand-written line of `math.luslh.in`, which the
-  generator copies.
+  color plus a `World` position), and lowering erases the tag. The declaration lives in the public
+  `foundation_math.luslh` header and needs no compiler changes.
 - **Slang: an alias.** Slang has no spaces, so `math.slang` declares
   `typealias ColorRgb = float3;` and `ColorRgba = float4;`. Slang does not
   check them, but they name the value for the reader and the editor. LUSL

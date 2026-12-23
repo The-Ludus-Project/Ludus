@@ -1,5 +1,6 @@
+// Generated from multiple_importance.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
-
+// clang-format off
 // Multiple importance sampling (MIS) weights: a port of FoundationMath's
 // ludus/foundation/math/multiple_importance.hpp with the same heuristics, input contracts and
 // arithmetic order. tests/sdk_consumer/random_parity_corpus.h compares it with the CPU reference.
@@ -9,153 +10,175 @@
 // University 1997, section 9.2.4, for their form with any number of strategies.
 // Metal compiles render stages with fast math and GPUs may flush subnormals, so densities are
 // classified on their bits, never through isfinite or NaN compares.
-
-/// Version of the shared MIS weights and input contracts, matching the C++ API.
-static const uint MULTIPLE_IMPORTANCE_VERSION = 1;
-/// Exponent beta of the power heuristic that Veach and Guibas recommend.
-static const float MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT = 2;
-static const uint MULTIPLE_IMPORTANCE_FLOAT_EXPONENT_MASK = 0x7f800000u;
-
-/// Heuristic that turns strategy densities into weights. The values match the C++ enum, so a
-/// uint Graph setting converts with MultipleImportanceHeuristic(setting).
-enum MultipleImportanceHeuristic : uint
+#line 14 "multiple_importance.lusl"
+static const uint MULTIPLE_IMPORTANCE_VERSION = 1u;
+#line 16 "multiple_importance.lusl"
+static const float MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT = 2.0f;
+static const uint MULTIPLE_IMPORTANCE_FLOAT_EXPONENT_MASK = 2139095040u;
+#line 21 "multiple_importance.lusl"
+enum class MultipleImportanceHeuristic : uint
 {
-    Balance = 0, ///< w_i = p_i / sum_k p_k.
-    Power = 1,   ///< w_i = p_i^beta / sum_k p_k^beta.
-    Cutoff = 2,  ///< Balance among the strategies whose density is at least alpha times the largest.
-    Maximum = 3, ///< All weight to the largest density; equal largest densities share it evenly.
+    Balance = 0u,
+    Power = 1u,
+    Cutoff = 2u,
+    Maximum = 3u,
 };
-
-/// A heuristic and its parameter. Exponent is read only by Power, CutoffThreshold only by Cutoff.
+#line 30 "multiple_importance.lusl"
 struct MultipleImportanceRule
 {
     MultipleImportanceHeuristic Heuristic;
-    float Exponent;        ///< Power heuristic beta; finite and positive.
-    float CutoffThreshold; ///< Cutoff heuristic alpha, in [0, 1].
+    float Exponent;
+    float CutoffThreshold;
 };
-
-/// A rule for heuristic with the default power exponent and no cutoff.
+#line 38 "multiple_importance.lusl"
 MultipleImportanceRule MakeMultipleImportanceRule(MultipleImportanceHeuristic heuristic)
 {
     MultipleImportanceRule rule;
     rule.Heuristic = heuristic;
     rule.Exponent = MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT;
-    rule.CutoffThreshold = 0;
+    rule.CutoffThreshold = 0.0f;
     return rule;
 }
-
-/// A rule with explicit parameters, for example from validated Graph settings.
-MultipleImportanceRule
-MakeMultipleImportanceRule(MultipleImportanceHeuristic heuristic, float exponent, float cutoffThreshold)
+#line 48 "multiple_importance.lusl"
+MultipleImportanceRule MakeMultipleImportanceRule(MultipleImportanceHeuristic heuristic, float exponent, float cutoffThreshold)
 {
+#line 51 "multiple_importance.lusl"
     MultipleImportanceRule rule;
     rule.Heuristic = heuristic;
     rule.Exponent = exponent;
     rule.CutoffThreshold = cutoffThreshold;
     return rule;
 }
-
+#line 58 "multiple_importance.lusl"
 bool IsMultipleImportanceFinite(float value)
 {
     return (asuint(value) & MULTIPLE_IMPORTANCE_FLOAT_EXPONENT_MASK) != MULTIPLE_IMPORTANCE_FLOAT_EXPONENT_MASK;
 }
-
-/// True for a known heuristic whose parameter is in range: a finite positive exponent for Power, a
-/// cutoff threshold in [0, 1] for Cutoff.
+#line 65 "multiple_importance.lusl"
 bool IsMultipleImportanceRuleValid(MultipleImportanceRule rule)
 {
     switch (rule.Heuristic)
     {
-        case MultipleImportanceHeuristic::Balance:
-        case MultipleImportanceHeuristic::Maximum:
+    case MultipleImportanceHeuristic::Balance:
+        {
+#line 70 "multiple_importance.lusl"
             return true;
-        case MultipleImportanceHeuristic::Power:
-            return IsMultipleImportanceFinite(rule.Exponent) == true && rule.Exponent > 0;
-        case MultipleImportanceHeuristic::Cutoff:
-            return rule.CutoffThreshold >= 0 && rule.CutoffThreshold <= 1;
-        default:
+        }
+#line 71 "multiple_importance.lusl"
+    case MultipleImportanceHeuristic::Maximum:
+        {
+#line 72 "multiple_importance.lusl"
+            return true;
+        }
+#line 73 "multiple_importance.lusl"
+    case MultipleImportanceHeuristic::Power:
+        {
+#line 74 "multiple_importance.lusl"
+            return (IsMultipleImportanceFinite(rule.Exponent) == true) && (rule.Exponent > 0.0f);
+        }
+#line 75 "multiple_importance.lusl"
+    case MultipleImportanceHeuristic::Cutoff:
+        {
+#line 76 "multiple_importance.lusl"
+            return (rule.CutoffThreshold >= 0.0f) && (rule.CutoffThreshold <= 1.0f);
+        }
+#line 77 "multiple_importance.lusl"
+    default:
+        {
+#line 78 "multiple_importance.lusl"
             return false;
+        }
     }
 }
-
 float RaiseMultipleImportanceTerm(float value, float exponent)
 {
-    // A dropped strategy stays dropped without pow(0, beta), which fast math need not keep exact,
-    // and beta = 2 squares exactly on every backend.
-    if (value <= 0)
-        return 0;
+#line 86 "multiple_importance.lusl"
+    if (value <= 0.0f)
+    {
+#line 87 "multiple_importance.lusl"
+        return 0.0f;
+    }
+#line 88 "multiple_importance.lusl"
     if (exponent == MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT)
+    {
+#line 89 "multiple_importance.lusl"
         return value * value;
+    }
+#line 90 "multiple_importance.lusl"
     return pow(value, exponent);
 }
-
+#line 93 "multiple_importance.lusl"
 float KeepMultipleImportanceAboveCutoff(float value, float threshold)
 {
-    return value < threshold ? 0 : value;
+    return (value < threshold) ? 0.0f : value;
 }
-
-/// Weight of the strategy that drew a sample against two other strategies that could have drawn it.
-/// Densities are effective sample densities n_i p_i in one common measure. A nonfinite or nonpositive
-/// sampled density, a nonfinite other density or an invalid rule returns 0. A zero or negative other
-/// density drops that strategy: pass 0 for a strategy a pass does not have, or one that never proposes the
-/// sample (a delta light for BSDF sampling). The weights of one sample sum to 1 within FP32 rounding,
-/// so the summed weighted estimates stay unbiased.
-float ComputeMultipleImportanceWeight(MultipleImportanceRule rule,
-                                      float sampledDensity,
-                                      float otherDensity0,
-                                      float otherDensity1)
+#line 104 "multiple_importance.lusl"
+float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampledDensity, float otherDensity0, float otherDensity1)
 {
-    if (IsMultipleImportanceRuleValid(rule) == false || IsMultipleImportanceFinite(sampledDensity) == false ||
-        sampledDensity <= 0 || IsMultipleImportanceFinite(otherDensity0) == false ||
-        IsMultipleImportanceFinite(otherDensity1) == false)
-        return 0;
-    float other0Density = max(otherDensity0, 0);
-    float other1Density = max(otherDensity1, 0);
-    // Scale every density by the largest, so the heuristic neither overflows nor flushes every term to zero.
+#line 109 "multiple_importance.lusl"
+    if (((((IsMultipleImportanceRuleValid(rule) == false) || (IsMultipleImportanceFinite(sampledDensity) == false)) || (sampledDensity <= 0.0f)) || (IsMultipleImportanceFinite(otherDensity0) == false)) || (IsMultipleImportanceFinite(otherDensity1) == false))
+    {
+#line 112 "multiple_importance.lusl"
+        return 0.0f;
+    }
+#line 113 "multiple_importance.lusl"
+    float other0Density = max(otherDensity0, 0.0f);
+    float other1Density = max(otherDensity1, 0.0f);
+#line 116 "multiple_importance.lusl"
     float largestDensity = max(sampledDensity, max(other0Density, other1Density));
     float sampled = sampledDensity / largestDensity;
     float other0 = other0Density / largestDensity;
     float other1 = other1Density / largestDensity;
     switch (rule.Heuristic)
     {
-        case MultipleImportanceHeuristic::Power:
+    case MultipleImportanceHeuristic::Power:
+        {
+#line 123 "multiple_importance.lusl"
             sampled = RaiseMultipleImportanceTerm(sampled, rule.Exponent);
             other0 = RaiseMultipleImportanceTerm(other0, rule.Exponent);
             other1 = RaiseMultipleImportanceTerm(other1, rule.Exponent);
             break;
-        case MultipleImportanceHeuristic::Cutoff:
-            // The largest scaled density is 1, so at least one strategy always remains.
+        }
+#line 127 "multiple_importance.lusl"
+    case MultipleImportanceHeuristic::Cutoff:
+        {
             sampled = KeepMultipleImportanceAboveCutoff(sampled, rule.CutoffThreshold);
             other0 = KeepMultipleImportanceAboveCutoff(other0, rule.CutoffThreshold);
             other1 = KeepMultipleImportanceAboveCutoff(other1, rule.CutoffThreshold);
             break;
-        case MultipleImportanceHeuristic::Maximum:
-            // Equal largest densities split the sample evenly, which keeps the weights summing to one.
-            sampled = sampled == 1 ? 1 : 0;
-            other0 = other0 == 1 ? 1 : 0;
-            other1 = other1 == 1 ? 1 : 0;
+        }
+#line 133 "multiple_importance.lusl"
+    case MultipleImportanceHeuristic::Maximum:
+        {
+            sampled = (sampled == 1.0f) ? 1.0f : 0.0f;
+            other0 = (other0 == 1.0f) ? 1.0f : 0.0f;
+            other1 = (other1 == 1.0f) ? 1.0f : 0.0f;
             break;
-        default:
+        }
+#line 139 "multiple_importance.lusl"
+    default:
+        {
+#line 140 "multiple_importance.lusl"
             break;
+        }
     }
-    if (sampled <= 0)
-        return 0;
-    return sampled / (sampled + other0 + other1);
+#line 142 "multiple_importance.lusl"
+    if (sampled <= 0.0f)
+    {
+#line 143 "multiple_importance.lusl"
+        return 0.0f;
+    }
+#line 144 "multiple_importance.lusl"
+    return sampled / ((sampled + other0) + other1);
 }
-
-/// Weight of the strategy that drew a sample against one other strategy that could have drawn it, with
-/// the contracts of the three-strategy overload. A zero other density, for a delta light or a direction
-/// the other strategy never proposes, returns 1; a nonfinite one returns 0.
+#line 150 "multiple_importance.lusl"
 float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampledDensity, float otherDensity)
 {
-    return ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity, 0);
+    return ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity, 0.0f);
 }
-
-/// Weight under the power heuristic with beta = 2, the heuristic most estimators use: shorthand for
-/// ComputeMultipleImportanceWeight(MakeMultipleImportanceRule(MultipleImportanceHeuristic::Power), ...).
+#line 157 "multiple_importance.lusl"
 float ComputeMultipleImportancePowerWeight(float sampledDensity, float otherDensity)
 {
-    return ComputeMultipleImportanceWeight(MakeMultipleImportanceRule(MultipleImportanceHeuristic::Power),
-                                           sampledDensity,
-                                           otherDensity);
+    return ComputeMultipleImportanceWeight(MakeMultipleImportanceRule(MultipleImportanceHeuristic::Power), sampledDensity, otherDensity);
 }
+// clang-format on

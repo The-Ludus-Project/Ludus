@@ -4226,7 +4226,7 @@ TEST_CASE("LUSL scene-interface callbacks report the same query outcomes as thei
           "[render-graph][gpu][ray-traversal]")
 {
     // rg2_traversal_parity_lusl ports the traversal parity callbacks to LUSL against the scene
-    // declarations generated from Slang reflection (scene_shader.luslh, scene_payload.luslh). Both
+    // public imports checked against Slang reflection (scene_shader.luslh, scene_payload.luslh). Both
     // packages use the triangle loop, so every encoded hit and visibility outcome must agree.
     GraphGpuFixture fixture(false, false);
     const core::UniquePtr<renderer::RenderGraphPackage> slangPackage =

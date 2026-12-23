@@ -1,7 +1,7 @@
 // Read the GPU preview's colour buffer in one fullscreen pass, independent of the pixel count. Port of
 // renderer_gpu_preview_image.slang (LUSL L5d wave 2). The renderer's GPU preview and the render-graph ray profile
 // (render_graph_ray.py) draw it; the parameters and colours keep slots 0 and 1, in declaration order.
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 extern slang "display_tone_mapping.slang"
 {

@@ -10,6 +10,7 @@
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
+#include "multiply_wide.h"
 #include "random_parity.h"
 #include "random_parity_corpus.h"
 
@@ -54,6 +55,8 @@ rhi::SurfaceHandle gSurface;
 rhi::BufferHandle gCaseBuffer;
 rhi::BufferHandle gResultBuffer;
 rhi::RasterShaderHandle gShader;
+rhi::RasterShaderHandle gProductShader;
+rhi::ComputePipelineHandle gProductPipeline;
 rhi::BindingLayoutHandle gLayout;
 rhi::BindingSetHandle gSet;
 rhi::ComputePipelineHandle gPipeline;
@@ -150,6 +153,8 @@ bool CreateResources() noexcept
                                         resultSource,
                                         gResultBuffer)) == true &&
            IsAccepted(rhi::CreateRasterShader(gDevice, shader, gShader)) == true &&
+           IsAccepted(rhi::CreateRasterShader(gDevice, ludus::shaders::multiply_wide::Compute(), gProductShader)) ==
+               true &&
            IsAccepted(rhi::CreateBindingLayout(gDevice, shader.Bindings, gLayout)) == true;
 }
 bool CreateDispatch() noexcept
@@ -160,6 +165,12 @@ bool CreateDispatch() noexcept
     }};
     const BorrowedView<const rhi::RasterBindingResource> bindings{resources.GetData(), resources.GetSize()};
     return IsAccepted(rhi::CreateBindingSet(gDevice, gLayout, bindings, gSet)) == true &&
+           IsAccepted(rhi::CreateComputePipeline(gDevice,
+                                                 {
+                                                     .Shader = gProductShader,
+                                                     .Layout = gLayout,
+                                                 },
+                                                 gProductPipeline)) == true &&
            IsAccepted(rhi::CreateComputePipeline(gDevice, { .Shader = gShader, .Layout = gLayout }, gPipeline)) == true;
 }
 bool CompileGraph() noexcept
@@ -174,17 +185,17 @@ bool CompileGraph() noexcept
     {
         return false;
     }
-    const StaticArray<rhi::GraphUse, BINDING_COUNT> uses = {{
+    StaticArray<rhi::GraphUse, BINDING_COUNT> uses = {{
         {caseVersion, rhi::GraphAccessMode::StorageRead, 0, gCorpus.GetCaseBytes(), rhi::RasterVisibility::Compute},
         {results, rhi::GraphAccessMode::StorageReadWrite, 0, gCorpus.GetResultBytes(), rhi::RasterVisibility::Compute},
     }};
-    const rhi::ComputeDispatch dispatch
+    rhi::ComputeDispatch dispatch
     {
         .Pipeline = gPipeline,
         .Bindings = gSet,
         .Groups = {gCorpus.GetGroupCount(), 1, 1},
     };
-    const rhi::GraphPassDescription pass
+    rhi::GraphPassDescription pass
     {
         .Name = "addressed random parity",
         .Attachment = {},
@@ -193,6 +204,15 @@ bool CompileGraph() noexcept
         .SideEffect = true,
         .Dispatch = &dispatch,
     };
+    rhi::GraphVersion pairedResults;
+    if (rhi::AddGraphPass(gDevice, gGraph, pass) != rhi::RasterStatus::Ready ||
+        rhi::NextGraphVersion(gDevice, gGraph, results, pairedResults) != rhi::RasterStatus::Ready)
+    {
+        return false;
+    }
+    uses[1].Resource = pairedResults;
+    dispatch.Pipeline = gProductPipeline;
+    pass.Name = "LUSL wide product";
     rhi::GraphReport report;
     const rhi::RasterStatus added = rhi::AddGraphPass(gDevice, gGraph, pass);
     const rhi::RasterStatus compiled =
@@ -218,8 +238,58 @@ bool RequestReadbackChunk() noexcept
     return rhi::RequestBufferReadback(gDevice, gResultBuffer, gReadbackOffset, GetReadbackChunkBytes(), gReadback) ==
            rhi::RasterStatus::Pending;
 }
-void CompareAndStop() noexcept
+// The second dispatch writes only the reserved lanes of three edge cases.
+// Check both orders against a native unsigned product before the full corpus check.
+bool CheckWideProducts(rhi::Backend backend) noexcept
 {
+    constexpr usize EXPECTED_PAIRS = 3;
+    constexpr usize HIGH_WORD = 3;
+    constexpr uint32 WORD_BITS = 32;
+    usize checked = 0;
+    bool hasDistinctWords = false;
+    for (usize i = 0; i < gCorpus.GetCases().GetSize(); ++i)
+    {
+        const ParityCase& item = gCorpus.GetCases()[i];
+        const uint32 left = item.Operand.Values[0];
+        const uint32 right = item.Operand.Values[1];
+        if (item.Header.Values[0] != LUDUS_RANDOM_PARITY_CASE_MULTIPLY || left != LUDUS_RANDOM_PARITY_PAIR_LEFT ||
+            right < LUDUS_RANDOM_PARITY_PAIR_MIN_RIGHT)
+        {
+            continue;
+        }
+        const uint64 product = static_cast<uint64>(left) * right;
+        const uint32 low = static_cast<uint32>(product);
+        const uint32 high = static_cast<uint32>(product >> WORD_BITS);
+        math::RandomBlock& readback = gActual[i];
+        LUDUS_LOG_INFO(
+            LOG_RANDOM_PARITY,
+            "Backend {} MultiplyWide({}, {}) multiply_wide.lusl ({}, {}) random_parity.slang reversed ({}, {})",
+            static_cast<uint32>(backend),
+            left,
+            right,
+            readback.Values[2],
+            readback.Values[HIGH_WORD],
+            readback.Values[0],
+            readback.Values[1]);
+        if (readback.Values[0] != low || readback.Values[1] != high || readback.Values[2] != low ||
+            readback.Values[HIGH_WORD] != high)
+        {
+            return false;
+        }
+        hasDistinctWords = hasDistinctWords == true || (low != high && low != 0 && high != 0);
+        ++checked;
+        readback.Values[2] = 0;
+        readback.Values[HIGH_WORD] = 0;
+    }
+    return checked == EXPECTED_PAIRS && hasDistinctWords == true;
+}
+void CompareAndStop(rhi::Backend backend) noexcept
+{
+    if (CheckWideProducts(backend) == false)
+    {
+        Stop(true);
+        return;
+    }
     ParityComparison comparison;
     if (TryCompareResults(gCorpus,
                           BorrowedView<const math::RandomBlock>{gActual.GetData(), gActual.GetSize()},
@@ -276,7 +346,7 @@ void Tick() noexcept
     if (gStage == Stage::CreateDispatch)
     {
         if (IsReady(gCaseBuffer) == false || IsReady(gResultBuffer) == false || IsReady(gShader) == false ||
-            IsReady(gLayout) == false)
+            IsReady(gProductShader) == false || IsReady(gLayout) == false)
         {
             return;
         }
@@ -289,7 +359,7 @@ void Tick() noexcept
     }
     if (gStage == Stage::CompileGraph)
     {
-        if (IsReady(gSet) == false || IsReady(gPipeline) == false)
+        if (IsReady(gSet) == false || IsReady(gPipeline) == false || IsReady(gProductPipeline) == false)
         {
             return;
         }
@@ -339,7 +409,7 @@ void Tick() noexcept
             }
             return;
         }
-        CompareAndStop();
+        CompareAndStop(info.Startup.SelectedBackend);
     }
 }
 } // namespace

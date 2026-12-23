@@ -9,6 +9,10 @@ See the specification in `.kiro/specs/math/` (requirements, design, tasks), the
 decision record `docs/decisions/0010-foundation-math-module.md`, and the
 accuracy/benchmark ledger in `docs/architecture/math-evidence/`.
 
+For shaders, use LUSL and include `foundation_math.luslh`. Slang projects keep using
+`math.slang`. The [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper)
+explains where to edit the implementation and how to test both languages.
+
 ## Conventions (frozen)
 
 - Right-handed world/local; **+X right, +Y up, camera looks toward −Z**.
@@ -44,7 +48,7 @@ inputs leave the output unchanged.
 ## Complex numbers
 
 Use `<ludus/foundation/math/complex.hpp>` with `Ludus::FoundationMath`. Include
-`math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
+`foundation_math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
 imports these functions. Each value represents **Real + i Imaginary**. The
 suffix gives the precision of **each component**.
 
@@ -126,7 +130,7 @@ for the browser command. See the
 ## Double-float (binary32 pair)
 
 Use `<ludus/foundation/math/double_float.hpp>` with `Ludus::FoundationMath`.
-Include `math.luslh` from LUSL or `double_float.slang` from Slang. A
+Include `foundation_math.luslh` from LUSL or `double_float.slang` from Slang. A
 `DoubleFloat` stores an unevaluated sum `High + Low` of two IEEE binary32 values
 (8 bytes on CPU and GPU) in canonical non-overlapping form
 (`|Low| <= 0.5 ulp(High)`). It gives about 48 significant bits (relative unit
@@ -890,7 +894,7 @@ slice sampling with uniform area sampling.
 ## Shader color types
 
 `math.slang` declares `ColorRgb` and `ColorRgba`, aliases of `float3` and
-`float4` that name a linear RGB color. `math.luslh` declares the LUSL space
+`float4` that name a linear RGB color. `foundation_math.luslh` declares the LUSL space
 `LinearRgb`, which tags the same values (`float32x3<LinearRgb>`) and is
 checked by the compiler. They have no C++ counterpart: they describe shader
 values only. See [Colors](../tooling/shader-language.md#colors) for their use.

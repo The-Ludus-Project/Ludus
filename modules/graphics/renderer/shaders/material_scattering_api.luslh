@@ -1,0 +1,45 @@
+#pragma once
+#include "shared_material.luslh"
+extern slang "material_scattering.slang"
+{
+    float32 ComputeGgxNormalDistribution(float32x3 normalWorld, float32x3 halfWorld, float32 alphaSquared);
+    float32x3 ComputeDirectionalGgx(float32x2 widths, float32x3 viewTangent, float32x3 lightTangent, float32x3 halfTangent);
+    float32x3 ComputeDirectionalGgxTangent(float32x3 normalWorld, float32x4 authoredWorld, float32 rotation);
+    float32x3
+        ProjectDirectionalGgxDirection(float32x3 directionWorld, float32x3 normalWorld, float32x3 tangentWorld, float32x3 bitangentWorld);
+    float32x3 ComputeDirectionalGgxWorld(float32x2 widths,
+                                         float32x3 normalWorld,
+                                         float32x4 tangentWorld,
+                                         float32 rotation,
+                                         float32x3 viewWorld,
+                                         float32x3 lightWorld,
+                                         float32x3 halfWorld);
+    float32x3 SampleDirectionalGgxReflection(float32x2 widths,
+                                             float32x3 normalWorld,
+                                             float32x4 tangentWorld,
+                                             float32 rotation,
+                                             float32x3 viewWorld,
+                                             float32x2 disk);
+    float32 ComputeConductorFresnel(float32 cosine, float32 eta, float32 extinction);
+    float32x3 ComputeConductorFresnelRgb(float32 cosine, float32x3 eta, float32x3 extinction);
+    bool IsSmoothConductorModel(MaterialModel model, float32 alphaU, float32 alphaV);
+    struct SmoothConductorSample
+    {
+        float32x3 DirectionWorld;
+        float32x3 Weight;
+        bool HasSample;
+    };
+    SmoothConductorSample SampleSmoothConductor(float32x3 eta, float32x3 extinction, float32x3 normalWorld, float32x3 viewWorld);
+    float32 ComputeMaterialSpecularProbability(MaterialModel model, float32 metallic);
+    bool HasRoughConductorLobe(MaterialModel model);
+    bool IsCoatedModel(MaterialModel model);
+    float32 ComputeMaterialAlpha(MaterialModel model, float32 roughness, float32 conductorAlpha);
+    float32x4
+        EvaluateProjectBrdf(float32x3 color, float32 roughness, float32x3 weights, float32x3 powers, float32 viewCosine, float32 lightCosine);
+    float32x3 SampleProjectBrdfDirection(float32 roughness,
+                                         float32x3 weights,
+                                         float32x3 powers,
+                                         float32x3 normalWorld,
+                                         float32x3 viewWorld,
+                                         float32x3 samples);
+};

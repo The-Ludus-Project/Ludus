@@ -161,8 +161,8 @@ class GeneratedSourceCheckTests(unittest.TestCase):
 
     def test_generator_freshness_tests_carry_the_label(self):
         freshness = {name: properties for name, (command, properties) in self.cmake_tests().items()
-                     if "--check" in command and re.search(r"generate_\w+\.py", command)}
-        self.assertIn("tools/lusl-declarations/CMakeLists.txt: lusl_declarations_tests", freshness)
+                     if "--check" in command and re.search(r"generate_\w+\.py|shared_shader_generator", command)}
+        self.assertIn("tools/luslc/CMakeLists.txt: ludus_shared_shader_modules", freshness)
         unlabelled = [name for name, properties in freshness.items() if self.LABEL not in self.labels(properties)]
         self.assertEqual(unlabelled, [], f"label generator --check tests {self.LABEL} so pull requests run them")
 

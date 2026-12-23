@@ -1204,7 +1204,7 @@ struct LoopTriangleQueries : TriangleQueries
 
 The header declares `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE`,
 `TraceTriangleLoop` (reads `Triangles`) and `TraceComputeBvh` (reads `Triangles`
-and `BvhNodes`). It is generated from the renderer's Slang reflection like the
+and `BvhNodes`). Its signatures are checked against compiler reflection with the
 other [SDK declarations](../modules/tooling/shader-language.md#sdk-declarations).
 `Closest` returns the nearest accepted triangle in the interval; `Opaque` returns
 any accepted triangle, or a miss when the segment is unoccluded. A provider can
@@ -6240,6 +6240,11 @@ the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
 ### Reuse engine shader functions
+
+Use LUSL by default. For a new helper, find the
+[owner and SDK compatibility check](../architecture/shading-language.md#changing-a-shared-helper)
+before changing an implementation. LUSL projects include `foundation_math.luslh`.
+The generated `math.slang` remains available for Slang projects.
 
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface

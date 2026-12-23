@@ -497,7 +497,7 @@ public:
         const QDir helper(mTemporary.filePath(QStringLiteral("helper")));
         for (const QString& header :
              {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/scene_shader.luslh"),
-              QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/math.luslh")})
+              QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/foundation_math.luslh")})
         {
             REQUIRE(QFile::copy(header, helper.filePath(QFileInfo(header).fileName())) == true);
         }
