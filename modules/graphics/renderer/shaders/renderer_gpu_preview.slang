@@ -1435,7 +1435,10 @@ float3 Integrate(uint pixel, uint sample)
         if (depth + 1 >= Dimensions.w)
         {
             float keep = clamp(max(throughput.x, max(throughput.y, throughput.z)), .05, .95);
-            if (Random01(pixel, sample, dimension + 6) >= keep)
+            // Same address as the reference paths, which draw roulette for the next event (depth + 1).
+            uint rouletteDimension =
+                dimension + LUDUS_PATH_RANDOM_DIMENSIONS_PER_BOUNCE + LUDUS_PATH_RANDOM_ROULETTE_SLOT;
+            if (Random01(pixel, sample, rouletteDimension) >= keep)
                 break;
             throughput /= keep;
         }
