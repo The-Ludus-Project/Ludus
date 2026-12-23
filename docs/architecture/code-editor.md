@@ -329,6 +329,22 @@ shader context. Fall back to syntax highlighting when semantic information
 is stale or unavailable. Neither the theme nor the language service changes
 the saved text.
 
+#### LUSL output initializers
+
+Under the [output parameter initializer proposal](shading-language.md#output-parameter-initializers),
+show the initializer in signature help and hover. For `out Ray outRay = 0`,
+explain “Required destination. The function initializes the ray to zero on
+entry.” For `in float32 scale = 1`, explain “Optional input. Omit it to use 1.”
+Use the resolved parameter direction to decide which bindings completion
+must include. An initialized output still needs a binding, even when both
+parameters show `=`.
+
+In [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016), check
+both native and web Editors. Remove the destination, show which argument
+to supply, then restore it and verify the diagnostic clears. Edit the
+initializer in an included header and verify that signature help refreshes
+without changing the call.
+
 ### Language services
 
 **Generic client.** Turn `SlangLanguageService` into a `LanguageClient` that
