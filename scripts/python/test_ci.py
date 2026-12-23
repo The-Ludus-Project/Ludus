@@ -61,6 +61,26 @@ class WindowsClosureTests(unittest.TestCase):
             self.assertEqual(targets - defined, set(),
                              f"{module} links targets the Windows configure does not add")
 
+    def test_windows_sdk_installs_every_file_its_config_always_includes(self):
+        config = (self.ROOT / "cmake/LudusConfig.cmake.in").read_text(encoding="utf-8")
+        installer = (self.ROOT / "cmake/EngineWindowsSdk.cmake").read_text(encoding="utf-8")
+        # Includes outside any condition, or only under the one that every Windows SDK meets.
+        always, conditions = [], []
+        for line in config.splitlines():
+            statement = line.strip()
+            if re.match(r"(function|macro|foreach|if)\(", statement):
+                conditions.append(statement)
+            elif re.match(r"end(function|macro|foreach|if)\(", statement):
+                conditions.pop()
+            included = re.match(r'include\("\$\{CMAKE_CURRENT_LIST_DIR\}/([\w.]+)"\)', statement)
+            if included and set(conditions) <= {'if("@CMAKE_SYSTEM_NAME@" STREQUAL "Windows")'}:
+                always.append(included[1])
+        self.assertEqual(conditions, [])
+        self.assertIn("LudusWindowsSdk.cmake", always)
+        self.assertIn("install(EXPORT LudusTargets", installer)
+        missing = [name for name in always if name != "LudusTargets.cmake" and f'/{name}"' not in installer]
+        self.assertEqual(missing, [], "ludus_install_windows_sdk does not install these files")
+
     def test_windows_closure_includes_the_direct3d12_backends(self):
         modules = self.windows_modules()
         for module in ("modules/input", "modules/platform", "modules/graphics/rhi"):
