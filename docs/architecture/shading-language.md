@@ -1521,8 +1521,11 @@ with the arguments in [the macOS check plan](../../scripts/ci/macos_native.py)
 (`composite-recipe-sdk`). It inspects the install and both stage dependency
 files, compares the [Slang caller](../../tests/sdk_consumer/composite_recipe/shared_stages.slang)
 with the [LUSL caller](../../tests/sdk_consumer/composite_recipe/shared_stages.lusl)
-and the existing composite image, then tests edits to a game helper and to the
-owner in isolation. Red checks the vertex result and green the fragment result.
+and the existing composite image. Both callers include the same
+[game helper](../../tests/sdk_consumer/composite_recipe/game_product.luslh).
+The fixture edits the helper and the owner in isolation. Red checks the vertex
+result and green the fragment result. If the carry expression changes, update
+the fixture's owner edit to keep the one-unit high-word change.
 The [random parity consumer](../../tests/sdk_consumer/random_parity.cpp)
 also compares both product words against host arithmetic with the operands
 reversed in Slang. Keep the full Slang corpus when changing the paired cases.

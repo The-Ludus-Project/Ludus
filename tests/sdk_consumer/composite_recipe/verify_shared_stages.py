@@ -39,6 +39,17 @@ def checked(command):
     subprocess.run(command, check=True)
 
 
+def edit_once(path, before, after):
+    """Fail at the edit site if a source change invalidates the fixture."""
+    original = path.read_text(encoding='utf-8')
+    count = original.count(before)
+    if count != 1:
+        raise RuntimeError(f'{path.name}: expected one occurrence of {before!r}, found {count}. '
+                           'Update the shared-stage fixture edit to match the current helper.')
+    path.write_text(original.replace(before, after), encoding='utf-8')
+    return original
+
+
 def draw(build, module, edited, *, is_source=False):
     command = [build / TARGET]
     if edited:
@@ -82,6 +93,7 @@ def qualify(args, work):
     shutil.copyfile(PROJECT.parent / 'composite_recipe_fixture.h', work / 'composite_recipe_fixture.h')
     sdk = work / 'sdk'
     shutil.copytree(installed, sdk, symlinks=True)
+
     def configure(build, sdk, *options):
         checked([args.cmake, '-S', source, '-B', build, '-G', 'Ninja',
                  f'-DCMAKE_PREFIX_PATH={sdk};{args.conan}', *args.options, *options])
@@ -95,8 +107,7 @@ def qualify(args, work):
         checked(compile_game(build))
         original, layout = draw(build, sdk / MODULE, False)
         helper = source / 'game_product.luslh'
-        authored = helper.read_text()
-        helper.write_text(authored.replace('#define GAME_HIGH_BIAS 0', '#define GAME_HIGH_BIAS 1'))
+        authored = edit_once(helper, '#define GAME_HIGH_BIAS 0', '#define GAME_HIGH_BIAS 1')
         checked(compile_game(build))
         changed, edited_layout = draw(build, sdk / MODULE, True)
         if original == changed or layout != edited_layout:
@@ -117,7 +128,7 @@ def qualify(args, work):
     if lower(compiler, library, 'math') != (sdk / MODULE).read_text():
         raise RuntimeError('the SDK did not ship the source build of math.lusl')
     owner = library / 'math.lusl'
-    owner.write_text(owner.read_text().replace('outHigh = partial >> 16;', 'outHigh = (partial >> 16) + 1;'))
+    edit_once(owner, 'outHigh = partial >> 16;', 'outHigh = (partial >> 16) + 1;')
     updated = lower(compiler, library, 'math')
     # Link the change directly from the scratch source tree first. The second
     # build gets no source include path and must find the installed copy.
