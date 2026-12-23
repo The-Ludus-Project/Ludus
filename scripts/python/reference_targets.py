@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 from statistics import NormalDist, fmean, median, variance
 import subprocess
 import sys
@@ -370,7 +371,10 @@ def main(arguments=None):
         return 1
     print_summary(evidence)
     if options.evidence is not None:
-        options.evidence.write_text(json.dumps(evidence, indent=1) + '\n', encoding='utf-8')
+        # One line per list of numbers, so that a changed batch is one changed line.
+        text = re.sub(r'\[\s+([^\[\]{}]*?)\s+\]', lambda match: '[' + re.sub(r'\s+', ' ', match[1]) + ']',
+                      json.dumps(evidence, indent=1))
+        options.evidence.write_text(text + '\n', encoding='utf-8')
     return 0
 
 
