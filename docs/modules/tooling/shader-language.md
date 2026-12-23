@@ -1525,7 +1525,11 @@ was compiling, and the render-graph Error List shows it there. Ray programs
 that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
 run on these devices. Converting `float32` inputs to `float64` adds no
-precision. Keep `float64` arithmetic in CPU oracles.
+precision. For native binary64 on Vulkan or Direct3D 12, see
+[device admission and shader build options](../graphics/rhi.md#native-float64-shaders).
+Use [Complex64](../foundation/math.md#ownership-and-precision) for binary64 complex
+operations. Direct Slang transcendental calls can emit invalid SPIR-V or narrow in DXIL.
+
 When a compute or ray shader on Metal or WebGPU needs extended precision (for
 example propagation phase over thousands of wavelengths from `float32`
 positions), use FoundationMath's explicit
