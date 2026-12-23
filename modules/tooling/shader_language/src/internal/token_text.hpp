@@ -5,6 +5,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/tooling/shader_compiler/compiler.hpp>
+#include <ludus/tooling/shader_language/preprocessor.hpp>
 #include <ludus/tooling/shader_language/token.hpp>
 
 #include <string_view>
@@ -49,6 +50,11 @@ private:
     foundation::BorrowedView<const shader_compiler::SourceFile> mFiles;
     foundation::Array<char>& mSynthesized;
 };
+
+/// @brief Bytes from the start of token `first` to the end of token `last`, when both are spelled
+/// together in one file; zero otherwise, such as across a macro expansion.
+[[nodiscard]] foundation::uint32
+GetTokenRangeBytes(const PreprocessResult& preprocessed, foundation::uint32 first, foundation::uint32 last) noexcept;
 
 /// Spelling of a token in a file or synthesized buffer, checked against both extents.
 [[nodiscard]] std::string_view SpellToken(foundation::BorrowedView<const shader_compiler::SourceFile> files,

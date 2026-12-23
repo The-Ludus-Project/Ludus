@@ -71,7 +71,8 @@ public:
     explicit VisibilityCheck(const std::string& main,
                              const std::string& sceneHeader = GetSceneHeader(),
                              StyleSetting style = StyleSetting::Strict,
-                             const std::string& sharedHeader = {})
+                             const std::string& sharedHeader = {},
+                             ArgumentRule arguments = ArgumentRule::Compatible)
     {
         mSnapshot.AddFile("main.lusl", main);
         mSnapshot.AddFile("shared.luslh", sharedHeader);
@@ -81,6 +82,7 @@ public:
         REQUIRE(Parse(mSnapshot.GetRequest(), mSnapshot.GetResult(), mTree) == Status::Ready);
         CheckOptions options;
         options.Style = style;
+        options.Arguments = arguments;
         mStatus = Check(mSnapshot.GetRequest(), mSnapshot.GetResult(), mTree, options, mModel);
     }
 
@@ -772,6 +774,27 @@ TEST_CASE("The visibility origin fix passes the hit as the receiver and keeps th
                                    declaration),
                      INCIDENT);
     }
+}
+
+TEST_CASE("The visibility origin fix keeps a directional call valid",
+          "[shader-language][visibility-origin][visibility-fix]")
+{
+    // Every call with a writable parameter is named under this rule, so the hit comes from a loader without one.
+    const std::string load = "    SurfaceHit hit = GetSurfaceHit(scene, 0, float32x2(0.0));\n";
+    const std::string source = MakeSource(load + "    TestVisibility(scene = scene, queries <=> inoutQueries, "
+                                                 "originWorld = hit.PositionWorld, light = light);\n");
+    const std::string expected = MakeSource(load + "    TestVisibility(scene = scene, queries <=> inoutQueries, "
+                                                   "receiver = hit, light = light);\n");
+    const VisibilityCheck check(source, GetSceneHeader(), StyleSetting::Off, {}, ArgumentRule::Directional);
+    INFO(check.Describe());
+    REQUIRE(check.GetStatus() == Status::Ready);
+    REQUIRE(check.CountWarnings() == 1);
+    CHECK(ApplyFixEdits(source, check.GetWarning(0).Fix) == expected);
+    const VisibilityCheck repaired(expected, GetSceneHeader(), StyleSetting::Off, {}, ArgumentRule::Directional);
+    INFO(repaired.Describe());
+    REQUIRE(repaired.GetStatus() == Status::Ready);
+    CHECK(repaired.CountWarnings() == 0);
+    CHECK(repaired.CountReceiverCalls(INCIDENT) == 1);
 }
 
 TEST_CASE("The visibility origin fix keeps CRLF line endings", "[shader-language][visibility-origin][visibility-fix]")

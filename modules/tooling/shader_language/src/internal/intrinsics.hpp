@@ -172,6 +172,32 @@ enum class AtomicOriginal : foundation::uint8
     }
 }
 
+/// Most arguments of an atomic family: destination, compare value, value and original.
+inline constexpr foundation::usize MAX_ATOMIC_ARGUMENTS = 4;
+
+/// Arguments an atomic family takes, with the original value when `hasOriginal` is true.
+[[nodiscard]] constexpr foundation::uint32 GetAtomicArgumentCount(IntrinsicFamily family, bool hasOriginal) noexcept
+{
+    return 1U + GetAtomicOperandCount(family) + (hasOriginal == true ? 1U : 0U);
+}
+
+/// @brief The label of argument `position` of an atomic family: `destination`, `compare` where the
+/// family compares, `value`, then `original`. Labels are part of the language: named calls spell them.
+[[nodiscard]] constexpr std::string_view GetAtomicArgumentName(IntrinsicFamily family,
+                                                               foundation::uint32 position) noexcept
+{
+    const foundation::uint32 operandCount = GetAtomicOperandCount(family);
+    if (position == 0)
+    {
+        return "destination";
+    }
+    if (position <= operandCount)
+    {
+        return position < operandCount ? "compare" : "value";
+    }
+    return "original";
+}
+
 /// @brief The Slang `Atomic<T>` method that performs an `Interlocked` intrinsic: `add` for
 /// `InterlockedAdd`, `compareExchange` for both compare forms.
 /// @return An empty view for a name that is not an atomic intrinsic.

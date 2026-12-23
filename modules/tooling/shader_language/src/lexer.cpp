@@ -19,14 +19,16 @@ struct PunctuatorSpelling final
 };
 
 /// Number of punctuator spellings; every Punctuator except None.
-constexpr usize PUNCTUATOR_COUNT = 49;
+constexpr usize PUNCTUATOR_COUNT = 51;
 
 // Longest spellings first so the first match is the longest match.
 constexpr foundation::StaticArray<PunctuatorSpelling, PUNCTUATOR_COUNT> PUNCTUATORS = {{
     {"...", Punctuator::Ellipsis},
     {"<<=", Punctuator::LessLessEqual},
     {">>=", Punctuator::GreaterGreaterEqual},
+    {"<=>", Punctuator::LessEqualGreater},
     {"::", Punctuator::ColonColon},
+    {"=>", Punctuator::EqualGreater},
     {"==", Punctuator::EqualEqual},
     {"!=", Punctuator::ExclamationEqual},
     {"<=", Punctuator::LessEqual},

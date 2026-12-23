@@ -5,6 +5,24 @@
 
 namespace ludus::tooling::shader_language::internal
 {
+using foundation::uint32;
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first token of a range, then the last.
+uint32 GetTokenRangeBytes(const PreprocessResult& preprocessed, uint32 first, uint32 last) noexcept
+{
+    const foundation::Array<Token>& tokens = preprocessed.Tokens;
+    if (first >= tokens.GetSize() || last >= tokens.GetSize())
+    {
+        return 0;
+    }
+    const Token& start = tokens[first];
+    const Token& end = tokens[last];
+    const bool isContiguous =
+        start.IsSynthesized == false && end.IsSynthesized == false && start.ExpansionIndex == end.ExpansionIndex &&
+        start.Location.FileIndex == end.Location.FileIndex && end.Location.ByteOffset >= start.Location.ByteOffset;
+    return isContiguous == true ? end.Location.ByteOffset + end.SpellingSize - start.Location.ByteOffset : 0;
+}
+
 std::string_view SpellToken(foundation::BorrowedView<const shader_compiler::SourceFile> files,
                             std::string_view synthesized,
                             const Token& token) noexcept
