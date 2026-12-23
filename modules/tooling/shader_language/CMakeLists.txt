@@ -43,7 +43,7 @@ install(TARGETS ludus_shader_language EXPORT LudusTargets ARCHIVE DESTINATION "$
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_shader_language_tests
-        tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/directional_argument_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/parameter_binding_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
+        tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/directional_argument_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/output_initializer_tests.cpp tests/parameter_binding_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
         tests/preprocessor_randomized_tests.cpp tests/shared_memory_tests.cpp tests/space_tests.cpp tests/uniformity_tests.cpp
         tests/visibility_origin_tests.cpp)
     # Lexer tests reach the internal lexer directly.

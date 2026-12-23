@@ -32,6 +32,8 @@ public:
     /// Remove tokens `first` to `last` and the whitespace between them. The fix is withdrawn when
     /// anything else, such as a comment, lies between them.
     void RemoveRange(foundation::uint32 first, foundation::uint32 last) noexcept;
+    /// RemoveRange, and the spaces and tabs before `first` too: ` = 0` leaves nothing behind.
+    void RemoveRangeAndLeadingSpace(foundation::uint32 first, foundation::uint32 last) noexcept;
     /// Replace the spelling of token `token` with `text`.
     void Replace(foundation::uint32 token, std::string_view text) noexcept;
 

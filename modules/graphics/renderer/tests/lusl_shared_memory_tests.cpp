@@ -1,5 +1,6 @@
 // GPU evidence for LUSL L5a (docs/modules/tooling/shader-language.md#resources-and-bindings):
-// texture and buffer size queries, every Interlocked operation and both group barriers. Each LUSL
+// texture and buffer size queries, every Interlocked operation and both group barriers; and for
+// output initializers (docs/modules/tooling/shader-language.md#output-initializers). Each LUSL
 // kernel in tests/lusl_shared_memory runs beside its Slang equivalent with the same inputs; the
 // results must match word for word and match the values the host computes.
 
@@ -9,11 +10,14 @@
 #include "lusl_barriers_slots.h"
 #include "lusl_buffer_queries.h"
 #include "lusl_buffer_queries_slots.h"
+#include "lusl_outputs.h"
+#include "lusl_outputs_slots.h"
 #include "lusl_queries.h"
 #include "lusl_queries_slots.h"
 #include "slang_atomics.h"
 #include "slang_barriers.h"
 #include "slang_buffer_queries.h"
+#include "slang_outputs.h"
 #include "slang_queries.h"
 
 #include <ludus/foundation/containers/array.hpp>
@@ -26,6 +30,8 @@
 #include <ludus/graphics/rhi/lifetime.h>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <bit>
 
 namespace
 {
@@ -466,5 +472,46 @@ TEST_CASE("LUSL barriers match Slang on the GPU", "[renderer][gpu][lusl]")
     {
         CAPTURE(thread);
         CHECK(results[2].Words[thread] == (thread ^ 1U) * SCALE);
+    }
+}
+
+TEST_CASE("LUSL output initializers match explicit Slang assignments on the GPU", "[renderer][gpu][lusl]")
+{
+    Device device;
+    if (device.IsAvailable() == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    namespace slots = shaders::lusl_outputs::slots;
+    static_assert(slots::RESULTS == 0);
+    RequireSameSlots(shaders::lusl_outputs::Compute(), shaders::slang_outputs::Compute());
+    // The layout and constants of outputs.lusl.
+    constexpr uint32 RESULT_WORDS = 8;
+    constexpr uint32 OUTCOME_COUNT = 3;
+    constexpr uint32 SUCCESS = 1;
+    constexpr uint32 NO_TRIANGLE = ALL_BITS;
+    constexpr float32 INITIAL_DENSITY = 0.25F;
+    constexpr float32 HIT_RANGE = 2.0F;
+    KernelBuffers buffers;
+    REQUIRE(buffers.TryAdd(MakeBuffer(slots::RESULTS, usize{GROUP_SIZE} * RESULT_WORDS, ALL_BITS)) == true);
+    const KernelBuffers results =
+        RunBoth(device, shaders::lusl_outputs::Compute(), shaders::slang_outputs::Compute(), buffers, nullptr, 1);
+    for (uint32 thread = 0; thread < GROUP_SIZE; ++thread)
+    {
+        CAPTURE(thread);
+        const uint32* words = results[0].Words.GetData() + usize{thread} * RESULT_WORDS;
+        const uint32 outcome = thread % OUTCOME_COUNT;
+        const bool isSuccess = outcome == SUCCESS;
+        // An early failure keeps every entry value; a later failure keeps what it wrote.
+        CHECK(words[0] == (isSuccess == true ? 1U : 0U));
+        CHECK(std::bit_cast<float32>(words[1]) == 0.0F);
+        CHECK(std::bit_cast<float32>(words[2]) == (outcome == 0 ? 0.0F : static_cast<float32>(thread)));
+        CHECK(std::bit_cast<float32>(words[3]) == (isSuccess == true ? HIT_RANGE : 0.0F));
+        CHECK(std::bit_cast<float32>(words[4]) ==
+              (isSuccess == true ? INITIAL_DENSITY * static_cast<float32>(thread) : INITIAL_DENSITY));
+        CHECK(words[5] == (outcome == 0 ? NO_TRIANGLE : thread));
+        CHECK(words[6] == 1);
+        // The indexed destination is evaluated once.
+        CHECK(words[7] == thread + 1);
     }
 }
