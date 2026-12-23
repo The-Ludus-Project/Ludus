@@ -110,12 +110,16 @@ class ScriptSessionTests(unittest.TestCase):
 
     def test_type_errors_name_the_authored_line(self):
         def fail(text, tools):
-            raise ValueError("Fix the callback type errors. callback.luau(4,24): TypeError: Expected number")
+            raise ValueError("Fix the callback type errors. callback.luau(4,24): TypeError: Expected number\n"
+                             "callback.luau(5,1): SyntaxError: Expected 'end'")
         tools = types.SimpleNamespace(paired_tools=lambda: "tools", compile_body=fail)
         with mock.patch.dict(sys.modules, {"render_script_cook": tools}):
-            problem = self.describe(compile=True)["attachments"][0]["problem"]
+            source = self.sidecar["attachments"][0]["source"]
+            problem = self.describe(sources={source: "--!strict\n\nlocal x"}, compile=True)["attachments"][0]["problem"]
         self.assertEqual(problem["action"], "GoToCode")
-        self.assertEqual(problem["sites"], [{"line": 3, "column": 24, "message": "TypeError: Expected number"}])
+        # The compiler's second line is the wrapper's end, one past the author's last line.
+        self.assertEqual(problem["sites"], [{"line": 3, "column": 24, "message": "TypeError: Expected number"},
+                                            {"line": 3, "column": 1, "message": "SyntaxError: Expected 'end'"}])
 
     def test_missing_provider_lists_setup_commands(self):
         def missing():

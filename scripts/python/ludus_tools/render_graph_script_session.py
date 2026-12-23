@@ -149,7 +149,9 @@ def _compile(row, text, provider):
     try:
         row["bytecode"] = base64.b64encode(compile_body(text.replace("\r\n", "\n"), tools)).decode("ascii")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        sites = [{"line": max(1, int(line) - WRAPPER_LINES), "column": int(column), "message": message.strip()}
+        # An unfinished statement is reported at the wrapper's closing line; keep it inside the author's text.
+        last = text.count("\n") + 1
+        sites = [{"line": min(last, max(1, int(line) - WRAPPER_LINES)), "column": int(column), "message": message.strip()}
                  for line, column, message in SITE.findall(str(error))]
         first = sites[0] if sites else None
         row["problem"] = {"field": "source", "action": "GoToCode", "sites": sites, "message":
