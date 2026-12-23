@@ -27,6 +27,8 @@ FROZEN = re.compile(rf"Validate frozen develop commit ({SHA}) above main ({SHA})
 NO_CAPTURE_REASON = re.compile(
     rf"main advanced before this scheduler started; .+|develop has no unpromoted changes\."
     rf"|develop {SHA} was already attempted; .+"
+    # batch_ci.describe_awaited_run(): a tick that held back for a runner retry.
+    rf"|Batch run \d+ lost jobs for lack of a runner .+"
 )
 UNKNOWN = "unknown"
 
@@ -113,9 +115,9 @@ def launch_source(run: dict, attempt: int) -> str:
     if run.get("event") == "workflow_dispatch":
         actor = run.get("actor") or {}
         if actor.get("login") == "github-actions[bot]":
-            # Both retired automatic dispatchers used this same token. A stale
-            # outcome cannot identify which dispatcher submitted the request.
-            return "automatic dispatch (protected-develop wake or stale-request handoff unknown)"
+            # The runner retry, the stale-tick replacement and the retired develop
+            # wake use this same token, so the run cannot say which one started it.
+            return "automatic dispatch (runner retry or stale-tick replacement; before 2026-11-14, a develop wake)"
         if actor.get("type") == "User":
             return "maintainer dispatch (user account)"
     return UNKNOWN

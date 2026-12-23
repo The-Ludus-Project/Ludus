@@ -58,10 +58,32 @@ class CaptureTests(unittest.TestCase):
                 self.heads.update(main=main, develop=develop)
                 result = self.capture()
                 self.assertEqual(result["should_run"], "false")
-                # A stale tick waits for the next scheduled tick; it never dispatches another run.
-                self.assertNotIn("should_redispatch", result)
+                self.assertNotIn("should_replace", result)
                 self.client.request.assert_not_called()
                 self.git.assert_not_called()
+
+    def test_only_a_stale_scheduled_run_with_new_changes_is_replaced(self):
+        # Scheduled run 51217724962 waited out a promotion, then captured nothing.
+        self.heads["main"] = LATER
+        result = self.capture(is_scheduled=True)
+        self.assertEqual((result["should_run"], result["should_replace"]), ("false", "true"))
+        # A replacement is a dispatched run, so it cannot ask for another.
+        dispatched = self.capture()
+        self.assertNotIn("should_replace", dispatched)
+        self.assertIn("dispatch the batch again", dispatched["reason"])
+        for develop, attempted in ((LATER, None), (CANDIDATE, CANDIDATE)):
+            with self.subTest(develop=develop, attempted=attempted):
+                self.heads.update({"develop": develop, batch_ci.ATTEMPT_BRANCH: attempted})
+                result = self.capture(is_scheduled=True)
+                self.assertNotIn("should_replace", result)
+                self.assertIn("nothing new to validate", result["reason"])
+        # An explicit retry of the attempted candidate still needs a person's dispatch.
+        self.assertIn("dispatch the batch again", self.capture(retry=True)["reason"])
+        # A current tick is never replaced, and a stale one leaves the marker alone.
+        self.heads.update({"main": BASE, "develop": CANDIDATE, batch_ci.ATTEMPT_BRANCH: CANDIDATE})
+        self.assertNotIn("should_replace", self.capture(is_scheduled=True))
+        self.client.request.assert_not_called()
+        self.git.assert_not_called()
 
     def test_same_failed_or_cancelled_candidate_waits_for_fix_or_explicit_retry(self):
         self.heads[batch_ci.ATTEMPT_BRANCH] = CANDIDATE
@@ -75,6 +97,7 @@ class CaptureTests(unittest.TestCase):
         result = self.capture(awaited_retry=lambda: 42)
         self.assertEqual(result["should_run"], "false")
         self.assertIn("Batch run 42 lost jobs for lack of a runner", result["reason"])
+        self.assertIn(batch_ci.describe_awaited_run(42), batch_ci.describe_snapshot(result)[0])
         self.client.request.assert_not_called()
         self.git.assert_not_called()
         # Ticks with nothing to capture never ask.
@@ -119,10 +142,18 @@ class SnapshotReportTests(unittest.TestCase):
                            "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
             with mock.patch.dict("os.environ", environment), \
                     mock.patch("sys.argv", ["batch_ci.py", "snapshot"]), \
-                    mock.patch("batch_ci.snapshot", return_value=outputs), \
+                    mock.patch("batch_ci.snapshot", return_value=outputs) as self.captured, \
                     mock.patch("builtins.print") as printed:
                 self.assertEqual(batch_ci.main(), 0)
             return output.read_text(), summary.read_text(), printed.call_args.args[0]
+
+    def test_only_a_scheduled_event_captures_as_scheduled(self):
+        for event, expected in (("schedule", True), ("workflow_dispatch", False)):
+            with self.subTest(event=event), mock.patch.dict("os.environ", {"GITHUB_EVENT_NAME": event}):
+                result = {"should_run": "false", "should_replace": "true", "reason": "main advanced"}
+                output, _, _ = self.run_snapshot(result)
+                self.assertEqual(output, "should_run=false\nshould_replace=true\n")
+                self.assertIs(self.captured.call_args.kwargs["is_scheduled"], expected)
 
     def test_skipped_capture_annotates_run_and_summary_with_reason(self):
         reason = f"develop {CANDIDATE} was already attempted; fix develop or dispatch with retry."
@@ -373,6 +404,18 @@ class GitHubTests(unittest.TestCase):
                     client.request("actions/jobs/1/rerun", method="POST")
                 self.assertEqual(request.call_count, 1)
         self.assertEqual(delays, [])
+
+    def test_only_a_no_content_answer_may_be_empty(self):
+        client = batch_ci.GitHub("example/engine", "test-token")
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b""
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            response.__enter__.return_value.status = 204
+            self.assertIsNone(client.request("actions/workflows/batch-ci.yml/dispatches", "POST", {"ref": "main"}))
+            response.__enter__.return_value.status = 200
+            for method in ("GET", "POST"):
+                with self.subTest(method=method), self.assertRaises(ValueError):
+                    client.request("actions/runs/1", method)
 
     def test_api_metadata_and_response_boundaries(self):
         client = batch_ci.GitHub("example/engine", "test-token")
@@ -750,13 +793,25 @@ class WorkflowContractTests(unittest.TestCase):
         promote = workflow.split("\n  promote:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn("unvalidated", promote)
 
-    def test_no_workflow_dispatches_the_batch_coordinator(self):
-        # The schedule alone starts batches. A dispatch per develop merge or per
-        # stale tick floods the run list with replaced and cancelled requests.
+    def test_only_a_stale_scheduled_run_dispatches_the_batch_coordinator(self):
+        # The schedule starts batches. The runner retry replaces a tick that held back
+        # for it (HeldBatchTests), and a tick that waited out a promotion replaces
+        # itself once. A dispatch per develop merge, or one that a dispatched run can
+        # repeat, floods the run list with replaced and cancelled requests.
+        dispatch = r"gh workflow run [\"']?batch-ci\.yml"
         for path in (self.ROOT / ".github/workflows").glob("*.yml"):
             with self.subTest(workflow=path.name):
-                self.assertNotRegex(path.read_text(), r"gh workflow run [\"']?batch-ci\.yml")
-                self.assertNotIn("should_redispatch", path.read_text())
+                expected = 1 if path.name == "batch-ci.yml" else 0
+                self.assertEqual(len(re.findall(dispatch, path.read_text())), expected)
+        workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
+        self.assertIn("      should_replace: ${{ steps.capture.outputs.should_replace }}\n",
+                      split_jobs(workflow)["snapshot"])
+        replace, cancel = split_jobs(workflow)["unvalidated"].split("      - name: Cancel this run", 1)
+        self.assertRegex(replace, dispatch + r' --repo "\$GITHUB_REPOSITORY" --ref main\n')
+        self.assertIn("        if: github.event_name == 'schedule' && "
+                      "needs.snapshot.outputs.should_replace == 'true'\n", replace)
+        # The request precedes the cancellation that ends this run.
+        self.assertIn("gh run cancel", cancel)
 
     def test_failed_batch_is_stopped_by_trusted_code_outside_promotion(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
@@ -1316,6 +1371,116 @@ class AwaitedRetryTests(unittest.TestCase):
         job = split_jobs(workflow)["snapshot"]
         self.assertEqual(read_permissions(job, "    "), {"contents": "read", "actions": "read", "checks": "read"})
         self.assertIn("          ACTIONS_TOKEN: ${{ github.token }}\n", job)
+
+
+class HeldBatchTests(unittest.TestCase):
+    """The retry replaces a scheduled tick that held back for it with one batch."""
+
+    LOST = "native / macOS ASan and UBSan"
+    HELD = ("Batch run 42 lost jobs for lack of a runner and is about to retry them; "
+            "the retry starts the next batch when it ends.")
+
+    def client(self, *ticks, notices=None, run_status="completed", refuse=False):
+        """Serve batch run 42 and newer runs given as (id, status, jobs)."""
+        requests = []
+        notices = {61: [self.HELD]} if notices is None else notices
+        jobs = {42: [batch_job(8, self.LOST)], **{run_id: listed for run_id, _, listed in ticks}}
+
+        def request(path, method="GET", data=None):
+            requests.append((method, path, data))
+            if method == "POST":
+                if refuse:
+                    raise batch_ci.BatchError("GitHub POST failed with HTTP 403.")
+                return None
+            if path.startswith("actions/workflows/batch-ci.yml/runs"):
+                return {"workflow_runs": [*({"id": run_id, "status": status} for run_id, status, _ in ticks),
+                                          {"id": 42, "status": run_status}]}
+            if path == "actions/runs/42":
+                return {"id": 42, "status": run_status, "run_attempt": 2}
+            match = re.fullmatch(r"actions/runs/(\d+)/jobs.*", path)
+            if match is not None:
+                listed = jobs[int(match.group(1))]
+                return {"total_count": len(listed), "jobs": listed}
+            match = re.fullmatch(r"check-runs/(\d+)/annotations.*", path)
+            self.assertIsNotNone(match, path)
+            return [{"message": message} for message in notices.get(int(match.group(1)), [])]
+
+        return mock.Mock(request=request, requests=requests)
+
+    def tick(self, run_id=60, status="completed", capture="completed"):
+        return run_id, status, [batch_job(run_id + 1, batch_ci.CAPTURE_JOB, status=capture)]
+
+    def start(self, client, **options):
+        now = [START]
+
+        def sleep(seconds):
+            now[0] += timedelta(seconds=seconds)
+
+        return batch_ci.start_held_batch(client, 42, clock=lambda: now[0], sleep=sleep, **options)
+
+    def dispatches(self, client):
+        return [(path, data) for method, path, data in client.requests if method == "POST"]
+
+    ONE_BATCH = [("actions/workflows/batch-ci.yml/dispatches", {"ref": "main"})]
+
+    def test_a_held_tick_is_replaced_by_one_batch(self):
+        # Several held ticks, or one still cancelling itself, still start one batch.
+        for ticks in ([self.tick()], [self.tick(status="in_progress")], [self.tick(70), self.tick()]):
+            with self.subTest(ticks=len(ticks)):
+                client = self.client(*ticks, notices={61: [self.HELD], 71: [self.HELD]})
+                needs_attention, lines = self.start(client)
+                self.assertFalse(needs_attention)
+                self.assertEqual(self.dispatches(client), self.ONE_BATCH)
+                self.assertIn("started the next batch", lines[-1])
+
+    def test_nothing_starts_without_a_tick_that_held_back_for_this_run(self):
+        # Other idle ticks (no changes, already attempted, main advanced) stay idle.
+        other = self.HELD.replace("run 42", "run 142")
+        for ticks, notices in (([], {}), ([self.tick()], {}), ([self.tick()], {61: [other]}),
+                               ([self.tick()], {61: ["main advanced before this scheduler started"]}),
+                               ([self.tick(30)], {31: [self.HELD]})):
+            with self.subTest(ticks=ticks, notices=notices):
+                client = self.client(*ticks, notices=notices)
+                self.assertEqual(self.start(client), (False, []))
+                self.assertEqual(self.dispatches(client), [])
+
+    def test_a_newer_batch_or_waiting_tick_replaces_the_dispatch(self):
+        started = (70, "in_progress", [batch_job(71, batch_ci.CAPTURE_JOB), batch_job(72, "native / changes")])
+        client = self.client(started, self.tick())
+        self.assertEqual(self.start(client), (False, []))
+        self.assertEqual(self.dispatches(client), [])
+        client = self.client((70, "queued", []), self.tick())
+        needs_attention, lines = self.start(client)
+        self.assertFalse(needs_attention)
+        self.assertIn("still waiting to capture", lines[-1])
+        self.assertEqual(self.dispatches(client), [])
+
+    def test_a_batch_that_cannot_start_asks_for_a_person(self):
+        client = self.client(self.tick(), run_status="in_progress")
+        needs_attention, lines = self.start(client)
+        self.assertTrue(needs_attention)
+        self.assertIn("still running", lines[-1])
+        self.assertEqual(self.dispatches(client), [])
+        client = self.client(self.tick(), refuse=True)
+        needs_attention, lines = self.start(client)
+        self.assertTrue(needs_attention)
+        self.assertIn("HTTP 403", lines[-1])
+        # A dispatch is never repeated: an unanswered one may still have started a batch.
+        self.assertEqual(self.dispatches(client), self.ONE_BATCH)
+
+    def test_the_held_batch_starts_whatever_the_retry_reports(self):
+        client = self.client(self.tick())
+        outcomes = (((False, ["passed"]), False), ((True, ["no runner"]), True),
+                    (batch_ci.BatchError("HTTP 502"), True))
+        for outcome, expected in outcomes:
+            client.requests.clear()
+            with self.subTest(outcome=outcome), mock.patch("batch_ci.retry_unacquired", side_effect=[outcome]):
+                needs_attention, lines = batch_ci.retry_and_start_held_batch(client, 42)
+                self.assertEqual((needs_attention, len(lines)), (expected, 2))
+                self.assertEqual(self.dispatches(client), self.ONE_BATCH)
+
+    def test_waiting_fits_the_retry_job_limit(self):
+        self.assertLess(batch_ci.RETRY_LIMIT_SECONDS + batch_ci.HELD_BATCH_LIMIT_SECONDS, 360 * 60)
 
 
 class RunnerRetryWorkflowTests(unittest.TestCase):

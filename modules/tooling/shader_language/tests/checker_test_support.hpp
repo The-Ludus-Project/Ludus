@@ -97,6 +97,11 @@ public:
         return mTree;
     }
 
+    [[nodiscard]] const Snapshot& GetSnapshot() const
+    {
+        return mSnapshot;
+    }
+
     [[nodiscard]] const SemanticModel& GetModel() const
     {
         return mModel;

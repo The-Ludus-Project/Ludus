@@ -1953,6 +1953,13 @@ private:
             case IrKind::Evaluate:
                 writeExpression(node.FirstChild, true);
                 return;
+            case IrKind::DeclareTemporary:
+                writeType(node.Type);
+                write(" _luslArgument");
+                writeUnsigned(statement);
+                write(" = ");
+                writeExpression(node.FirstChild, true);
+                return;
             case IrKind::AtomicStore: {
                 const uint32 target = node.FirstChild;
                 writeExpression(target, false);
@@ -1979,6 +1986,7 @@ private:
             case IrKind::Increment:
             case IrKind::WrappedUpdate:
             case IrKind::Evaluate:
+            case IrKind::DeclareTemporary:
             case IrKind::AtomicStore:
                 mapLine(node.Location);
                 if (isBufferExchange(statement) == true)
@@ -2315,6 +2323,10 @@ private:
                 return;
             case IrKind::HelperParameter:
                 write("_luslParameter");
+                writeUnsigned(node.Index);
+                return;
+            case IrKind::TemporaryReference:
+                write("_luslArgument");
                 writeUnsigned(node.Index);
                 return;
             case IrKind::ThisField:

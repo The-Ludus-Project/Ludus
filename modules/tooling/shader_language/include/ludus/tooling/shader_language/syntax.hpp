@@ -149,7 +149,9 @@ enum class SyntaxKind : foundation::uint8
     /// A call or construction. Children: the callee expression, Argument*.
     CallExpression,
     /// One call argument. Token: the parameter name of a named argument, otherwise NO_TOKEN.
-    /// Children: the value. SyntaxNode::Direction records an `out` or `inout` mark.
+    /// Children: the value. SyntaxNode::Binding records how the argument is bound, and
+    /// SyntaxNode::Direction what it states: `out` for `name => value` or an `out` mark, `inout` for
+    /// `name <=> value` or an `inout` mark.
     Argument,
     /// `object.member`. Token: the member name. Children: the object.
     MemberExpression,
@@ -187,6 +189,20 @@ enum class ParameterDirection : foundation::uint8
     Inout,
 };
 
+/// How the source binds an Argument to its parameter.
+enum class ArgumentBinding : foundation::uint8
+{
+    /// `value`, `out value` or `inout value`: bound by position.
+    Positional,
+    /// `name = value`: a value to read. `name = out value` and `name = inout value` are the marked
+    /// form that ArgumentRule::Directional rejects.
+    Equal,
+    /// `name => destination`: written by an `out` parameter.
+    Output,
+    /// `name <=> state`: read and written by an `inout` parameter.
+    Update,
+};
+
 /// @brief One node of a syntax tree.
 ///
 /// Token indices refer to the PreprocessResult the tree was parsed from. Children form a list from
@@ -197,6 +213,8 @@ struct SyntaxNode final
     SyntaxKind Kind = SyntaxKind::Error;
     /// `in`, `out` or `inout` on a Parameter or Argument.
     ParameterDirection Direction = ParameterDirection::Unmarked;
+    /// How an Argument is bound.
+    ArgumentBinding Binding = ArgumentBinding::Positional;
     /// `static` on a VariableDeclaration.
     bool IsStatic = false;
     /// `const` on a VariableDeclaration or Parameter.
@@ -240,6 +258,7 @@ struct SyntaxTree final
 ///
 /// The grammar enforces LUSL's syntactic rules: one declarator per declaration, assignment and
 /// `++`/`--` only as statements, no unary `!`, no C casts, positional arguments before named ones,
+/// `=>` and `<=>` only after the parameter name of an argument, both sides of every named argument,
 /// and only calls as expression statements. Constructs of later phases (`dynamic` dispatch,
 /// generic structs) are reported as such. After an error the parser skips to the next statement or
 /// declaration and continues, so one request reports several independent errors.

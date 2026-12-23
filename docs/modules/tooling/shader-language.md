@@ -224,6 +224,7 @@ the name.
 | LUSL0310 | `syntax-node-limit` | `MAX_SYNTAX_NODES` exceeded |
 | LUSL0311 | `syntax-depth-limit` | `MAX_SYNTAX_DEPTH` exceeded |
 | LUSL0312 | `positional-initializer` | A positional element in an initializer list, such as `{ a, b }`; build a struct with `{ .Name = value }`, or declare an array `= 0` and assign each element |
+| LUSL0313 | `incomplete-argument-binding` | A named argument without its parameter name or its value, such as `queries <=>` |
 | LUSL0401 | `formatted-source-limit` | The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES` |
 | LUSL0501 | `unknown-name` | No visible declaration of the name; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
 | LUSL0502 | `unknown-type` | Not a built-in or declared type; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
@@ -239,7 +240,7 @@ the name.
 | LUSL0512 | `unknown-named-argument` | A named argument that matches no parameter |
 | LUSL0513 | `duplicate-argument` | A parameter bound twice |
 | LUSL0514 | `missing-argument` | A parameter without default and without argument |
-| LUSL0515 | `direction-mismatch` | An `out`/`inout` mark that does not match its parameter, or `const` on an `out` or `inout` parameter |
+| LUSL0515 | `direction-mismatch` | An `out`/`inout` mark or a `=>`/`<=>` operator that does not match its parameter, or `const` on an `out` or `inout` parameter |
 | LUSL0516 | `aliased-arguments` | Writable arguments that may overlap |
 | LUSL0517 | `array-size-literal` | An array size written as a literal |
 | LUSL0518 | `not-constant` | A constant expression is required |
@@ -281,6 +282,8 @@ the name.
 | LUSL0559 | `non-uniform-barrier` | A `barrier` statement, or a call of a function that reaches one, in non-uniform control flow; the message names the deciding line and the varying value |
 | LUSL0560 | `invalid-barrier` | A vertex or fragment entry point that reaches a `barrier` statement |
 | LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. A [fix](#fixes) makes that change where it is proven safe. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
+| LUSL0562 | `unnamed-argument` | A positional argument of a call with an `out` or `inout` parameter, under the [directional rule](#argument-rules) |
+| LUSL0563 | `legacy-argument-mark` | `name = out value` or `name = inout value` under the [directional rule](#argument-rules) |
 | LUSL0601 | `naming-style` | A name that breaks the naming rules (style) |
 | LUSL0602 | `bare-bool-operand` | A `bool` used directly as a condition or `&&`/`||` operand (style) |
 | LUSL0701 | `extern-slang-not-found` | The file an `extern slang` block names is not in the snapshot |
@@ -311,7 +314,7 @@ The grammar covers L1 LUSL:
 | Declarations | Variables with `static`, `const` or `groupshared`, arrays and `= void`; functions with `in`, `out` and `inout` parameters, `const` input parameters, semantics and defaults; `struct` with fields, `static const` members, methods and a base list (`struct Paint : Material`); `interface` with method and constant requirements; `extension Type : Interface { ... }`; `template <Interface T>`, `template <Concept T>` and `template <typename T> requires constraint` functions; `concept Name<T> = constraint;`; `if constexpr`; conformance tests `(T : Interface)` and concept applications `Concept<T>`; `enum class` with an underlying type; `extern slang "path" { ... }`; `static_assert`; attribute lists such as `[stage(compute), threads(8, 8, 1)]` |
 | Types | Names, scoped names (`A::B`) and type arguments (`Texture2D<float32x4>`, `Outer<Inner<T>>`) |
 | Statements | Blocks, assignments and compound assignments, `++` and `--`, call statements, `if`/`else`, `for`, `while`, `do`/`while`, `switch` with `case`, `default` and `[[fallthrough]]`, `break`, `continue`, `return`, `discard` |
-| Expressions | C precedence, `?:`, unary `+ - ~`, calls, member access, indexing, scoped names, named arguments (`ray = r`), call-site marks (`out radiance`), designated initializers (`{ .A = a, .B = b }`) |
+| Expressions | C precedence, `?:`, unary `+ - ~`, calls, member access, indexing, scoped names, named arguments (`ray = r`, `radiance => result`, `queries <=> state`), call-site marks (`out radiance`), designated initializers (`{ .A = a, .B = b }`) |
 
 Parsing enforces LUSL's syntactic rules:
 
@@ -320,6 +323,8 @@ Parsing enforces LUSL's syntactic rules:
 - no unary `!`;
 - no C casts;
 - positional arguments before named ones;
+- `=>` and `<=>` only after an argument's parameter name, and both sides of
+  every named argument, also when they have the same name;
 - only calls, assignments and `++`/`--` as statements.
 
 The parser currently accepts unbraced branch and loop bodies. Use
@@ -493,11 +498,19 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
 
 ### Calls
 
-The compiler currently accepts both `TraceRadiance(scene, ray, out radiance)`
-and `TraceRadiance(scene = scene, ray = ray, outRadiance = out radiance)`
-for the example in [Functions, parameters and calls](../../architecture/shading-language.md#functions-parameters-and-calls).
-The [directional argument bindings proposal](../../architecture/shading-language.md#directional-argument-bindings)
-describes a future change. The compiler does not yet accept `=>` or `<=>` here.
+A named argument states its parameter's direction with its operator
+([design](../../architecture/shading-language.md#directional-argument-bindings)):
+
+```c
+bool hasHit = TraceRadiance(scene = scene, ray = ray, radiance => radiance);
+FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+```
+
+| Parameter | Named argument | Marked forms, until projects migrate |
+| --- | --- | --- |
+| `in` | `name = value` | |
+| `out` | `name => destination` | `out destination`, `name = out destination` |
+| `inout` | `name <=> state` | `inout state`, `name = inout state` |
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once. Only inputs with constant defaults may be omitted. The compiler
@@ -512,14 +525,38 @@ describes a future change. The compiler does not yet accept `=>` or `<=>` here.
   directions are a redeclaration, because call-site marks do not take part in
   the choice. Two that differ only in parameter `const` are a redeclaration
   too.
-- **Writable arguments:** an `out` or `inout` parameter needs the matching mark
-  on its argument (`out radiance`), and an input parameter takes no mark. A
-  marked argument must be assignable.
+- **Writable arguments:** an `out` or `inout` parameter needs the matching
+  operator or mark on its argument, and an input parameter takes `=` or no
+  mark. The direction is checked after the overload is chosen. The argument
+  must be assignable.
+- **Evaluation order:** arguments are evaluated once each, in the order
+  written, whichever order the parameters have. This includes the indices of a
+  destination.
 - **Aliasing:** two writable arguments of one call may not overlap. Distinct
   fields, distinct constant indices and disjoint swizzles are separate;
   run-time indices are assumed to overlap.
 
-Built-in functions take positional arguments. Most lower to the Slang intrinsic of the same name.
+#### Argument rules
+
+`CheckOptions::Arguments` (`luslc --argument-bindings`) selects how calls with
+writable parameters are written. It is a language rule, so its errors do not
+depend on the style setting.
+
+- **`ArgumentRule::Compatible`** (the default) accepts every form in the table
+  and requires the [`out` and `inout` name prefixes](#style-rules).
+- **`ArgumentRule::Directional`** is the target rule. When the selected function
+  has an `out` or `inout` parameter, every argument the call supplies is named
+  (`unnamed-argument`) and the operator alone states its direction
+  (`legacy-argument-mark`). Parameter names drop their prefixes. Calls with
+  inputs only stay positional or named.
+
+Every shipped source and project still uses the default. Try the target rule on
+a source with `luslc check --argument-bindings directional`;
+[#4001](https://github.com/The-Ludus-Project/Ludus/issues/4001) switches
+existing projects together.
+
+Built-in functions take positional arguments, except that the
+[atomic operations](#resources-and-bindings) also have labels. Most lower to the Slang intrinsic of the same name.
 
 | Signature | Functions |
 | --- | --- |
@@ -758,15 +795,16 @@ blocks are exempt, because they mirror Slang names.
 | --- | --- |
 | Structs, enums, enumerators, functions, methods, fields | PascalCase |
 | Parameters, locals, `groupshared` variables | lowerCamelCase |
-| `out` and `inout` parameters | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
+| `out` and `inout` parameters, `ArgumentRule::Compatible` | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
+| `out` and `inout` parameters, `ArgumentRule::Directional` | As every parameter: `radiance`, `seed`, `isVisible` |
 | `static const` constants | UPPER_CASE |
 | `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
 
-The table describes the current compiler. The
-[LUSL proposal](../../architecture/shading-language.md#directional-argument-bindings)
-would remove direction prefixes from parameter names and add
-[Editor highlighting](../../architecture/code-editor.md#lusl-parameter-highlighting)
-for their uses. Keep the current prefixes until the migration ships.
+The [argument rule](#argument-rules) decides how writable parameters are named.
+Keep the prefixes until your project switches to the directional rule. A `bool`
+then has to start with its question, so `outIsVisible` becomes `isVisible`; a
+prefix left on another name is still lowerCamelCase and is not reported. C, C++
+and Slang keep their prefixes in either case.
 
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
@@ -790,7 +828,9 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `logical-not` | `!x` becomes `x == false`, parenthesized where the context binds tighter than `==` |
 | `type-mismatch` with an explicit conversion available | Wrap the value: `float32(i)`, `float32x3(1.0)` |
 | `non-bool-condition` on a numeric scalar | Append ` != 0` when the condition binds tighter than `!=` |
-| `direction-mismatch` | Insert, change or remove the `out`/`inout` mark |
+| `direction-mismatch` | Insert, change or remove the `out`/`inout` mark, or change the operator |
+| `unnamed-argument` | Name the call's last positional argument, `name => value`; apply it again for the one before |
+| `legacy-argument-mark` | `name = out value` becomes `name => value`, and `name = inout value` becomes `name <=> value` |
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
@@ -800,6 +840,25 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 
 Capability-gated types (`float16`, `int16`, 64-bit types) are accepted here;
 target profiles gate them when LUSL lowers to Slang.
+
+### Parameter bindings
+
+`CollectParameterBindings` (in `parameter_bindings.hpp`) reports what a checked
+model resolved about parameters, for editors and migration tools:
+
+- **Occurrences:** every declaration of a parameter, every use in its function's
+  body and every label in a call, with the parameter's symbol and the name's
+  span. A local that shadows a parameter, a member with the same name and the
+  caller's value beside a label are not occurrences of it.
+- **Arguments:** each argument of a resolved call with its parameter, declared
+  direction, how it is written, and the spans of the label, operator, mark and
+  value.
+
+`SourceSpan::IsEditable` is false for text a macro produced, which a tool cannot
+rewrite at one use. A model with errors reports the calls that resolved. The body
+of a specialized template is reported once, against the template's own parameters.
+`GetBuiltInParameter` gives the labels and directions of the `Interlocked`
+arguments, which have no declaration.
 
 ## Resources and bindings
 
@@ -902,6 +961,11 @@ InterlockedMax(bins[groupIndex % BIN_COUNT], value);
   (`counters[i]`) or a `groupshared` scalar or array element (`total`, `bins[i]`). The
   destination is updated in place, so it takes no mark. Locals, fields, vector components and
   textures are `invalid-atomic`.
+- **Labels.** The arguments may be named, in any order: `destination`, `compare` (compare
+  operations), `value` and `original`, as in
+  `InterlockedAdd(destination = counters[0], value = 1, original => ticket);`. The destination
+  takes `=`. Under the [directional rule](#argument-rules) a call that binds `original` names every
+  argument; a call without it may stay positional.
 - **Atomic storage.** A variable an `Interlocked` call updates is atomic storage: lowering
   declares it `RWStructuredBuffer<Atomic<uint>>` or `groupshared Atomic<uint>`, which every target,
   WGSL included, accepts. Reads and `=` stores of its elements stay ordinary syntax and lower to
@@ -1187,6 +1251,7 @@ The IR is internal. It is the seam for direct backends later.
 | `[[fallthrough]]` | The next case's statements are copied into the case, each case's statements in their own block, so no target needs switch fallthrough |
 | `image.GetDimensions()` | A generated `_luslDimensionsN(image)` per resource type that calls Slang's `GetDimensions(out ...)` and returns the size |
 | `InterlockedAdd(counters[i], 1, out original)` | `original = counters[i].add(1u)` on `Atomic<T>` storage; Slang's `InterlockedAdd(...)` for `extern slang` storage |
+| An `Interlocked` call with a call inside an argument, when the arguments are reordered, the operation is an exchange, or the original's target contains the call | A block that first evaluates the values and the indices of both targets into `_luslArgumentN` locals, in written order. A `for` header has no room for the block, so reordered arguments with calls are `invalid-atomic` there |
 | `InterlockedExchange(counters[i], value, out original)` | A `__target_switch`: SPIR-V, whose compare-exchange is strong, exchanges through a compare-exchange loop, because the pinned Slang (2026.1.2) crashes emitting SPIR-V 1.3 for a buffer-element exchange whose original is used; other targets call `exchange`. `groupshared` exchanges lower directly |
 | `barrier groupshared;`, `barrier all;` | `GroupMemoryBarrierWithGroupSync();`, `AllMemoryBarrierWithGroupSync();` |
 | `groupshared T name = 0;` | Every compute entry point that reaches the variable, through any calls, clears it first: each thread zeroes a strided slice of its elements, then `GroupMemoryBarrierWithGroupSync()`. The entry point reuses its `GroupIndex` parameter, or gains a hidden `SV_GroupIndex` one. `= void` variables are not cleared |
@@ -1376,6 +1441,8 @@ luslc format --root shaders --check main/shade.lusl main/common.luslh
     repeat it for more.
   - `--define NAME=VALUE` passes a configuration value; repeat it for more.
   - `--style strict|warn|off` selects the [style setting](#style-rules).
+  - `--argument-bindings compatible|directional` selects the
+    [argument rule](#argument-rules); `compatible` is the default.
   - `--bounds-checks` emits [development bounds checks](#development-bounds-checks).
   - `--byte-address-record STRUCT` makes `lower` spell the structured buffers of
     that struct as [byte-address records](#byte-address-records); repeat it for
@@ -1412,8 +1479,8 @@ luslc lsp --root shaders --include-directory _ludus_ray
 ```
 
 - **Workspace.** `--root` names the workspace; without it the server takes the
-  client's `rootUri` from `initialize`. `--include-directory` and `--style`
-  work as for `luslc check`. For an open `.luslh` header, use
+  client's `rootUri` from `initialize`. `--include-directory`, `--style` and
+  `--argument-bindings` work as for `luslc check`. For an open `.luslh` header, use
   `--translation-unit main/shade.lusl` to preprocess the including module
   relative to the workspace root. The header keeps its own URI and edit
   positions. Open `.lusl` documents still use their own module.
@@ -1427,8 +1494,8 @@ luslc lsp --root shaders --include-directory _ludus_ray
 
   | Request | Result |
   | --- | --- |
-  | `textDocument/definition` | The declaration of the name under the cursor, also in included files |
-  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`, `const Light light` for a `const` parameter) or the expression's type |
+  | `textDocument/definition` | The declaration of the name under the cursor, also in included files; on an argument label, the called function's parameter |
+  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`, `const Light light` for a `const` parameter, `out float32 areaWorld` for a writable parameter and its labels) or the expression's type |
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
@@ -2181,6 +2248,11 @@ skip or inspection of the Metal intermediate leaves that gap open.
   bindings and constants;
 - each flow and style rule, the style setting, and every fix applied to the
   source and checked again;
+- directional argument bindings under both argument rules: each operator and
+  repair, naming at every style setting, atomic labels, evaluation order, and
+  the same generated Slang as the marked calls (`directional_argument_tests.cpp`);
+- the parameter occurrences and resolved arguments published to tools
+  (`parameter_binding_tests.cpp`);
 - the formatter's golden layout, token preservation and idempotence;
 - every lowering rule as generated Slang text, the source map and bounds-check
   sites, `extern slang` includes, and lowering failures;

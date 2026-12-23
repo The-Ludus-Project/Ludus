@@ -61,6 +61,9 @@ RETRY_DELAY_SECONDS = 5 * 60
 RETRY_DEFERRAL_SECONDS = 30 * 60
 # Below the retry job's 360-minute limit, so it reports instead of timing out.
 RETRY_LIMIT_SECONDS = 330 * 60
+# How long the retry job waits for a newer tick to finish capturing before it leaves
+# develop to that tick. RETRY_LIMIT_SECONDS plus this stays below the job limit.
+HELD_BATCH_LIMIT_SECONDS = 15 * 60
 # GitHub's API occasionally answers a read with a server error or drops the
 # connection; one such answer must not end a watcher or runner retry (batch
 # 46701580536's retry stopped on a single 502). Only reads are repeated, because
@@ -133,8 +136,9 @@ class GitHub:
             self.sleep(READ_RETRY_DELAY_SECONDS * attempt)
         if len(payload) > 2 * 1024 * 1024:
             raise BatchError("GitHub response exceeded the bounded metadata limit.")
-        # DELETE answers 204 No Content; any other empty body is malformed and fails closed.
-        if method == "DELETE" and not payload:
+        # DELETE and a workflow dispatch answer 204 No Content; any other empty body is
+        # malformed and fails closed.
+        if not payload and (method == "DELETE" or response.status == 204):
             return None
         return json.loads(payload)
 
@@ -173,12 +177,37 @@ def git(root: Path, arguments: list[str], token: str = "") -> str:
     return result.stdout
 
 
-def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False,
+def describe_awaited_run(run_id: int) -> str:
+    """Return the notice text that names the batch run a held tick waits for.
+
+    held_tick() finds held ticks by this text, so both sides build it here.
+    """
+    return f"Batch run {run_id} lost jobs for lack of a runner"
+
+
+def stale_capture(client: GitHub, base: str, candidate: str, *, retry: bool, is_scheduled: bool) -> dict:
+    """Return the capture decision for a run whose workflow revision main has moved past.
+
+    A run waiting for the promotion slot keeps the revision it was created from, so
+    a promotion leaves it with outdated workflow definitions. A scheduled run that
+    still has something to validate asks for one replacement from current main. A
+    dispatched run, which every replacement is, never asks for another.
+    """
+    stale = "main advanced before this scheduler started"
+    if candidate == base or (candidate == client.head(ATTEMPT_BRANCH) and not retry):
+        return {"should_run": "false", "reason": f"{stale}; develop has nothing new to validate."}
+    if not is_scheduled:
+        return {"should_run": "false", "reason": f"{stale}; dispatch the batch again."}
+    return {"should_run": "false", "should_replace": "true",
+            "reason": f"{stale}; a new run from current main replaces this one."}
+
+
+def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
              awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
     base = client.head("main")
     candidate = client.head("develop")
     if base != validate_sha(expected_main):
-        return {"should_run": "false", "reason": "main advanced before this scheduler started; next tick will retry."}
+        return stale_capture(client, base, candidate, retry=retry, is_scheduled=is_scheduled)
     if base == candidate:
         return {"should_run": "false", "reason": "develop has no unpromoted changes."}
     if not client.is_ancestor(base, candidate):
@@ -190,8 +219,8 @@ def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = Fa
     awaited = awaited_retry()
     if awaited is not None:
         return {"should_run": "false",
-                "reason": f"Batch run {awaited} lost jobs for lack of a runner and is about to retry them; "
-                          "a later tick captures develop."}
+                "reason": f"{describe_awaited_run(awaited)} and is about to retry them; "
+                          "the retry starts the next batch when it ends."}
     remote = f"https://github.com/{client.repository}.git"
     git(root, ["fetch", "--no-tags", remote, base, candidate], client.token)
     paths = git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}..{candidate}", "--"]).split("\0")
@@ -545,6 +574,15 @@ def retry_candidates(client: GitHub, jobs: list[dict],
     return sorted(unacquired, key=lambda job: job["id"]), ""
 
 
+def list_batch_runs(client: GitHub) -> list[dict]:
+    """Return the most recent coordinator runs on main."""
+    listing = client.request(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=20")
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise BatchError("The batch run listing is unavailable.")
+    return [run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)]
+
+
 def newer_batch_state(client: GitHub, run_id: int) -> str:
     """Return "none", "started" or "pending" for batch runs created after run_id.
 
@@ -552,13 +590,9 @@ def newer_batch_state(client: GitHub, run_id: int) -> str:
     itself. A newer run with suite jobs validates a later develop commit, which
     contains this candidate, so retrying this run would only delay it.
     """
-    listing = client.request(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=20")
-    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-    if not isinstance(runs, list):
-        raise BatchError("The batch run listing is unavailable.")
     state = "none"
-    for run in runs:
-        if not isinstance(run, dict) or not isinstance(run.get("id"), int) or run["id"] <= run_id:
+    for run in list_batch_runs(client):
+        if run["id"] <= run_id:
             continue
         jobs = list_run_jobs(client, run["id"])
         if any(is_suite_job(job.get("name")) for job in jobs):
@@ -574,16 +608,11 @@ def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | N
 
     A batch that loses a job for lack of a runner releases the promotion slot when
     it completes, and a waiting tick takes the slot before the retry can. Only a run
-    that completed within RETRY_DEFERRAL_SECONDS and has a retry left qualifies, so
-    a retry that never happens delays the schedule by a bounded time.
+    that completed within RETRY_DEFERRAL_SECONDS and has a retry left qualifies. The
+    retry starts the next batch when it ends (start_held_batch()).
     """
     now = now or datetime.now(timezone.utc)
-    listing = client.request(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=20")
-    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-    if not isinstance(runs, list):
-        raise BatchError("The batch run listing is unavailable.")
-    earlier = [run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)
-               and run["id"] < current_run_id]
+    earlier = [run for run in list_batch_runs(client) if run["id"] < current_run_id]
     for run in sorted(earlier, key=lambda run: run["id"], reverse=True):
         jobs = list_run_jobs(client, run["id"])
         if not any(is_suite_job(job.get("name")) for job in jobs):
@@ -698,6 +727,71 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
         lines.append(f"Retry {rounds} of {retries}: re-running {names} and the jobs that depend on them.")
 
 
+def held_tick(client: GitHub, run_id: int) -> int | None:
+    """Return the scheduled run that captured nothing because run_id awaited its retry, if any."""
+    for run in list_batch_runs(client):
+        if run["id"] <= run_id:
+            continue
+        for job in list_run_jobs(client, run["id"]):
+            if (job.get("name") != CAPTURE_JOB or job.get("status") != "completed"
+                    or not isinstance(job.get("id"), int)):
+                continue
+            annotations = client.request(f"check-runs/{job['id']}/annotations?per_page=50")
+            if not isinstance(annotations, list):
+                raise BatchError(f"Job {job['id']} returned no annotation listing.")
+            if any(isinstance(entry, dict) and describe_awaited_run(run_id) in str(entry.get("message", ""))
+                   for entry in annotations):
+                return run["id"]
+    return None
+
+
+def start_held_batch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
+                     interval_seconds: float = WATCH_INTERVAL_SECONDS,
+                     limit_seconds: float = HELD_BATCH_LIMIT_SECONDS) -> tuple[bool, list[str]]:
+    """Dispatch one batch if a scheduled tick held back for run_id's retry.
+
+    GitHub starts far fewer ticks than the schedule asks for, so a held tick is not
+    soon followed by another. Only a tick whose notice names run_id qualifies, and a
+    dispatched batch never holds back, so one retry starts at most one batch. That
+    batch captures develop as a tick would, and captures nothing if develop has not
+    changed since the last attempt. Return whether a person must start the batch and
+    the lines that report what happened.
+    """
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    deadline = clock() + timedelta(seconds=limit_seconds)
+    try:
+        # A tick still capturing may start a batch or hold back itself; let it decide first.
+        while (state := newer_batch_state(client, run_id)) == "pending":
+            if clock() >= deadline:
+                return False, ["A newer tick is still waiting to capture develop; not starting another batch."]
+            sleep(interval_seconds)
+        tick = held_tick(client, run_id) if state == "none" else None
+        if tick is None:
+            return False, []
+        held = f"Scheduled run {tick} held back for this retry"
+        if client.request(f"actions/runs/{int(run_id)}").get("status") != "completed":
+            return True, [f"{held}, but this batch is still running; dispatch the next batch when it ends."]
+        # Thanks to GitHub, "REST API endpoints for workflows", Create a workflow dispatch
+        # event, and "Triggering a workflow": GITHUB_TOKEN may start a workflow this way.
+        # https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event
+        # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow
+        client.request(f"actions/workflows/{BATCH_WORKFLOW}/dispatches", "POST", {"ref": "main"})
+    except BatchError as error:
+        return True, [f"Could not start a batch that may have held back for this retry: {error} "
+                      "Check the batch run list and dispatch one if none is running."]
+    return False, [f"{held}; started the next batch in its place."]
+
+
+def retry_and_start_held_batch(client: GitHub, run_id: int) -> tuple[bool, list[str]]:
+    """Retry the run's lost jobs, then start the batch that waited, whatever the retry's outcome."""
+    try:
+        needs_attention, lines = retry_unacquired(client, run_id)
+    except BatchError as error:
+        needs_attention, lines = True, [f"The retry stopped: {error}"]
+    held_needs_attention, held_lines = start_held_batch(client, run_id)
+    return needs_attention or held_needs_attention, [*lines, *held_lines]
+
+
 def describe_retry(needs_attention: bool, lines: list[str]) -> str:
     title = "### Runner retry needs attention" if needs_attention else "### Runner retry"
     return "\n".join([title, "", *(f"- {line}" for line in lines)]) + "\n"
@@ -737,6 +831,7 @@ def main() -> int:
         client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
         if arguments.command == "snapshot":
             outputs = snapshot(client, Path.cwd(), os.environ["GITHUB_SHA"], retry=arguments.retry,
+                               is_scheduled=os.environ.get("GITHUB_EVENT_NAME") == "schedule",
                                awaited_retry=scheduled_retry_check)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                 for name, value in outputs.items():
@@ -751,11 +846,11 @@ def main() -> int:
             summary = describe_watch(should_stop, failed)
             print(summary, end="")
         elif arguments.command == "retry-runners":
-            needs_attention, lines = retry_unacquired(client, int(os.environ["BATCH_RUN_ID"]))
+            needs_attention, lines = retry_and_start_held_batch(client, int(os.environ["BATCH_RUN_ID"]))
             summary = describe_retry(needs_attention, lines)
             print(summary, end="")
             if needs_attention:
-                escaped = " ".join(lines[-1:]).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                escaped = " ".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                 print(f"::error title=Batch runner retry::{escaped}")
                 if os.environ.get("GITHUB_STEP_SUMMARY"):
                     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
