@@ -1,0 +1,25 @@
+#include "foundation_math.luslh"
+#pragma once
+// Thanks to Google/Filament, Physically Based Rendering in Filament, section 5.7,
+// https://google.github.io/filament/main/filament.html: tangent-space surface detail.
+// Ludus reconstructs positive Z from RG and uses a UV-derived frame rather than
+// baked mesh tangents. This is a declared RGB preview profile, not MikkTSpace.
+struct SurfaceParameters
+{
+    float32x3 NormalTangent;
+    float32 Metallic;
+    float32 Roughness;
+};
+SurfaceParameters DecodeSurfaceParameters(float32x4 texel, float32 metallic, float32 roughness, float32 normalScale)
+{
+    float32x2 xy = texel.xy * 2 - 1;
+    float32 square = dot(xy, xy);
+    if (square > 1)
+        xy /= sqrt(square);
+    SurfaceParameters result = void;
+    result.NormalTangent =
+        normalScale == 0 ? float32x3(0, 0, 1) : NormalizeOrZero(float32x3(xy * normalScale, sqrt(max(0, 1 - square))));
+    result.Metallic = metallic * texel.w;
+    result.Roughness = max(0.045, roughness * texel.z);
+    return result;
+}

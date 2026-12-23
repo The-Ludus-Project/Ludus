@@ -1,0 +1,42 @@
+// Thanks to Foley and Hanrahan, Spark, SIGGRAPH 2011, sections 2 and 4, for composing
+// one feature across stages. https://graphics.stanford.edu/papers/spark/
+#define GAME_LUSL 1
+#include "game_product.luslh"
+
+Texture2D<float32x4> image;
+SamplerState imageSampler;
+
+struct CompositeInput
+{
+    float32x4 PositionUv;
+};
+
+struct CompositeVarying
+{
+    float32x4 Position : ClipPosition;
+    float32x2 Uv;
+    float32 VertexDelta;
+};
+
+// k * (2^32 - 1) gives low = 2^32 - k, high = k - 1. Red checks the vertex
+// result, green the fragment result. One extra high word changes one byte.
+[stage(vertex)]
+CompositeVarying VertexMain(in CompositeInput input)
+{
+    uint32x2 product = GetGameProduct(3);
+    CompositeVarying output =
+    {
+        .Position = float32x4(input.PositionUv.xy, 0, 1),
+        .Uv = input.PositionUv.zw,
+        .VertexDelta = product.x == 0xfffffffd ? float32(product.y) - 2 : -1,
+    };
+    return output;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in CompositeVarying input)
+{
+    uint32x2 product = GetGameProduct(7);
+    float32 fragmentDelta = product.x == 0xfffffff9 ? float32(product.y) - 6 : -1;
+    return image.Sample(imageSampler, input.Uv) + float32x4(input.VertexDelta, fragmentDelta, 0, 0) / 255;
+}

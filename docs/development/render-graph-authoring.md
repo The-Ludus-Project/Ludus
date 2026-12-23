@@ -109,6 +109,37 @@ releases the pin.
 To browse every stage without the canvas, use
 [Shader Explorer](code-editor.md#shader-explorer).
 
+## Follow a pass binding
+
+1. With **Properties** hidden, add a **ComputePipeline** on the canvas. Double-click
+   it and add a **Read Input** and a **Writable Resource**. Connect the two inputs
+   from compatible producers. Use the writable output for the next pass. For an
+   executable [scene compute pass](#author-scene-compute-passes), add the Scene
+   and View inputs and use a package with a scene interface.
+2. In **Details → Shaders**, add a compute stage. Keep the generated program or
+   enter a compatible program ID from the package manifest. Open the stage at
+   its entry point.
+3. Right-click an input or output on a compute or ray-generation pass and choose
+   **Reveal Binding**. **Shader API** selects that direction of the pair. The
+   binding list shows the pass instance, program and draft revision. When shader
+   analysis resolves a named member, its row also shows `resources.Member`.
+   A returned color target can have a port without a named member.
+4. Pick a binding and choose **Show Port** to return to that caller and highlight
+   its connections. Unpin before revealing a different pass. If the assignment or
+   context changed, reopen the stage from its port. The list describes the draft.
+   Only reflection from a specific compiled artifact verifies its bindings.
+   After a graph or include edit, wait for analysis to refresh before using
+   completion. If preparation fails, fix the reported input and retry assistance.
+5. To change a returned texture to named access, choose **Shader read/write**
+   under **Writable Resources**. If a legacy scene callback needs a resource
+   parameter, expand **Details** in the confirmation to review the source diff,
+   users and links. **Cancel** keeps the accepted draft. **Repair and apply**
+   changes the port and callback together. One **Undo** restores both. An
+   ambiguous signature needs a manual edit at the named function.
+6. Choose **Build & Preview**. Check the presented generation below World.
+   After an error, correct the draft and rebuild. Save with Graph or Code active
+   and reopen the package to see the accepted files together.
+
 ## Author pipeline nodes
 
 The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
@@ -116,7 +147,8 @@ The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
 Present remain supporting nodes; OutputSize is the final-resolution provider. A new pipeline has no inputs, outputs or shader
 assignments. It is an editable draft, not a ready rendering pass.
 
-Select the node in Properties. **Read Inputs** declares resources and values the
+Double-click the pass to open **Details** or select it in Properties.
+**Read Inputs** declares resources and values the
 pass consumes. **Writable Resources** declares paired input/output ports: each
 row owns the input receiving the texture or buffer and the output exposing its
 updated contents. Add one row instead of declaring those ports separately. New
@@ -133,8 +165,8 @@ port types and selects its corresponding format.
 
 **Shaders**, **Pipeline State** and **Invocation** edit the rest of the node.
 Completed edits enter the undoable draft directly in Properties or the canvas node editor.
-There is no **Apply Pipeline** button. **Save** publishes the draft and updates Live Preview;
-unsaved edits do not build shaders. Removing a
+There is no **Apply Pipeline** button. **Build & Preview** builds the accepted
+graph and shader drafts together. **Save** publishes the package. Removing a
 writable row removes both ports. Disconnect affected links before removing,
 renaming or changing the type of a connected port. A rejected edit preserves
 the draft and identifies the affected endpoint and repair. Duplicate or invalid
@@ -1204,7 +1236,7 @@ struct LoopTriangleQueries : TriangleQueries
 
 The header declares `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE`,
 `TraceTriangleLoop` (reads `Triangles`) and `TraceComputeBvh` (reads `Triangles`
-and `BvhNodes`). It is generated from the renderer's Slang reflection like the
+and `BvhNodes`). Its signatures are checked against compiler reflection with the
 other [SDK declarations](../modules/tooling/shader-language.md#sdk-declarations).
 `Closest` returns the nearest accepted triangle in the interval; `Opaque` returns
 any accepted triangle, or a miss when the segment is unoccluded. A provider can
@@ -6271,6 +6303,11 @@ the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
 ### Reuse engine shader functions
+
+Use LUSL by default. For a new helper, find the
+[owner and SDK compatibility check](../architecture/shading-language.md#changing-a-shared-helper)
+before changing an implementation. LUSL projects include `foundation_math.luslh`.
+The generated `math.slang` remains available for Slang projects.
 
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface

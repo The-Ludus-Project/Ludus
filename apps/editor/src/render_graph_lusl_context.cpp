@@ -323,7 +323,7 @@ MakeSchemaHeader(const QJsonObject& manifest, const QString& module, QByteArray&
 /// Add the SDK's LUSL headers, which the Editor embeds, below SDK_DIRECTORY.
 void AddSdkHeaders(QMap<QString, QByteArray>& inoutFiles)
 {
-    for (const QString& name : {QStringLiteral("math.luslh"),
+    for (const QString& name : {QStringLiteral("foundation_math.luslh"),
                                 QStringLiteral("ray_shader.luslh"),
                                 QStringLiteral("scene_payload.luslh"),
                                 QStringLiteral("scene_shader.luslh"),

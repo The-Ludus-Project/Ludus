@@ -1,8 +1,6 @@
-// Generated from math.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
-// LUSL declarations of FoundationMath's shader library (math.slang), for LUSL modules. Each
-// declaration mirrors the Slang one; names and parameter names are unchanged, so named arguments
-// use the Slang parameter names. docs/modules/tooling/shader-language.md lists the SDK headers.
+// Public imports of the separately compiled FoundationMath libraries. Implementations live
+// in math.lusl, complex.lusl and double_float.lusl. Keep the selected API compatible with
+// both languages. The SDK import test reflects the published modules independently.
 #pragma once
 
 extern slang "math.slang"
@@ -72,6 +70,8 @@ extern slang "math.slang"
 
     float32 ComputeErrorFunction(in float32 value);
     bool IsFiniteBits(in float32 value);
+    bool IsFiniteBits(in float32x2 value);
+    bool IsFiniteBits(in float32x4 value);
     bool IsFiniteBits(in float32x3 value);
     bool IsNanBits(in float32 value);
     bool IsInfBits(in float32 value);

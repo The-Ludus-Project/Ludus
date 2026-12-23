@@ -321,7 +321,7 @@ QString DescribeRayInterface(const QJsonObject& program,
         return lines.join(QStringLiteral("\n\n"));
     }
     const QRegularExpression structures(
-        QStringLiteral("\\b(?:struct|interface|enum)\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s*\\{[^}]*\\};"));
+        QStringLiteral("\\b(?:struct|interface|enum(?:\\s+class)?)\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s*\\{[^}]*\\};"));
     QRegularExpressionMatchIterator structureMatches = structures.globalMatch(api);
     while (structureMatches.hasNext() == true)
     {
@@ -432,7 +432,8 @@ QString DescribeSchema(const QJsonArray& schemas, const QString& identity)
 QString DescribeShaderInterface(const QByteArray& manifest,
                                 const QString& sourceFile,
                                 const QMap<QString, QByteArray>& sources,
-                                const QJsonArray& resources)
+                                const QJsonArray& resources,
+                                const QString& selectedProgram)
 {
     const QJsonDocument document = QJsonDocument::fromJson(manifest);
     if (document.isObject() == false)
@@ -446,7 +447,8 @@ QString DescribeShaderInterface(const QByteArray& manifest,
     for (const QJsonValueConstRef entry : programs)
     {
         const QJsonObject program = entry.toObject();
-        if (QDir::cleanPath(program.value(QStringLiteral("source")).toString()) != QDir::cleanPath(sourceFile))
+        if ((selectedProgram.isEmpty() == false && program.value(QStringLiteral("id")) != selectedProgram) ||
+            QDir::cleanPath(program.value(QStringLiteral("source")).toString()) != QDir::cleanPath(sourceFile))
         {
             continue;
         }
@@ -463,7 +465,7 @@ QString DescribeShaderInterface(const QByteArray& manifest,
         if (stage != QStringLiteral("vertex") && stage != QStringLiteral("fragment"))
         {
             descriptions.append(QStringLiteral("%1 — %2 (%3)\n"
-                                               "Edit the stage interface in Slang source.\n"
+                                               "Edit the stage interface in the shader source.\n"
                                                "This stage is an authoring draft; the current graph build profile "
                                                "does not execute it.")
                                     .arg(program.value(QStringLiteral("id")).toString(),
@@ -519,7 +521,9 @@ QWidget* CreateShaderInterfaceView(QPlainTextEdit* textView, QWidget* parent)
     QWidget* page = new QWidget(parent);
     QVBoxLayout* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(new QLabel(QStringLiteral("Shader API"), page));
+    layout->addWidget(new QLabel(QStringLiteral("Shader API · Draft declarations"), page));
+    page->setToolTip(QStringLiteral(
+        "Declarations come from the package draft. Compiled reflection belongs to a specific build artifact."));
     QHBoxLayout* searchRow = new QHBoxLayout;
     QLineEdit* search = new QLineEdit(page);
     search->setObjectName(QStringLiteral("shaderApiSearch"));

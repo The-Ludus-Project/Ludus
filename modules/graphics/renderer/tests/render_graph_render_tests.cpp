@@ -15,6 +15,8 @@
 #include "rg2_masked_depth.h"
 #include "rg2_offscreen.h"
 #include "rg2_surface.h"
+#include "shared_lusl.h"
+#include "shared_slang.h"
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
@@ -677,6 +679,16 @@ TEST_CASE("The composite recipe fixture shows the authored crop through the gene
                 static_cast<unsigned long long>(fixture::HashPixels(luslPixels)));
     CHECK(fixture::CountDifferingPixels(luslPixels, expected) == 0);
     CHECK(fixture::CountDifferingPixels(slangPixels, luslPixels) == 0);
+    fixture::CompositeStages game = lusl;
+    fixture::Pixels gamePixels{};
+    game.Vertex = shaders::shared_lusl::Vertex();
+    game.Fragment = shaders::shared_lusl::Fragment();
+    render(game, rhi::RasterFilter::Nearest, gamePixels);
+    CHECK(fixture::CountDifferingPixels(gamePixels, expected) == 0);
+    game.Vertex = shaders::shared_slang::Vertex();
+    game.Fragment = shaders::shared_slang::Fragment();
+    render(game, rhi::RasterFilter::Nearest, gamePixels);
+    CHECK(fixture::CountDifferingPixels(gamePixels, expected) == 0);
     // Every covered pixel next to an inner texel edge blends with its neighbour under linear filtering.
     CHECK(fixture::CountDifferingPixels(linearPixels, expected) > 0);
     const usize edge =

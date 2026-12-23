@@ -1,59 +1,59 @@
+// Generated from ray_triangle.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
-#include "math.slang"
-
+// clang-format off
 // Where a ray from a point meets a triangle, and how far a point lies from one: a port of FoundationMath's
 // ludus/foundation/math/ray_triangle.hpp with the same operations and arithmetic order.
 // tests/sdk_consumer/random_parity_corpus.h compares it with the CPU reference. Finiteness is read from the bits
 // (IsFiniteBits), which Metal fast math keeps.
-
-/// Find where the ray origin + t direction, t > 0, meets the triangle (position0, position1, position2). Points on an
-/// edge or vertex count as inside. outDistance is the ray parameter t, in units of direction's length;
-/// outBarycentric holds the weights of position1 (x) and position2 (y), as GetSurfaceHit takes them. Returns false,
-/// with zero outputs, for a degenerate triangle, a direction parallel to the plane or not finite, a plane at or behind
-/// the origin, a nonfinite intermediate or a point outside the triangle.
-bool TryIntersectRayTriangle(float3 origin,
-                             float3 direction,
-                             float3 position0,
-                             float3 position1,
-                             float3 position2,
-                             out float outDistance,
-                             out float2 outBarycentric)
+#include "math.slang"
+#include "complex.slang"
+#include "double_float.slang"
+#line 14 "ray_triangle.lusl"
+bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, float3 position1, float3 position2, out float outDistance, out float2 outBarycentric)
 {
-    outDistance = 0;
-    outBarycentric = float2(0);
+#line 22 "ray_triangle.lusl"
+    outDistance = 0.0f;
+    outBarycentric = float2(0.0f);
     float3 edge1 = position1 - position0;
     float3 edge2 = position2 - position0;
     float3 normal = cross(edge1, edge2);
     float normalLengthSquared = dot(normal, normal);
     float denominator = dot(normal, direction);
-    // Both comparisons are false for NaN, so a nonfinite normal or direction is rejected here.
-    if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
+#line 30 "ray_triangle.lusl"
+    if (((normalLengthSquared > 0.0f) == false) || (((denominator > 0.0f) || (denominator < 0.0f)) == false))
+    {
+#line 31 "ray_triangle.lusl"
         return false;
+    }
+#line 32 "ray_triangle.lusl"
     float distance = dot(normal, position0 - origin) / denominator;
-    if (IsFiniteBits(distance) == false || (distance > 0) == false)
+    if ((IsFiniteBits(distance) == false) || ((distance > 0.0f) == false))
+    {
+#line 34 "ray_triangle.lusl"
         return false;
-    float3 offset = origin + direction * distance - position0;
-    float2 barycentric =
-        float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
-    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false || any(barycentric < 0) == true ||
-        barycentric.x + barycentric.y > 1)
+    }
+#line 35 "ray_triangle.lusl"
+    float3 offset = (origin + (direction * distance)) - position0;
+    float2 barycentric = float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
+#line 38 "ray_triangle.lusl"
+    if ((((IsFiniteBits(barycentric.x) == false) || (IsFiniteBits(barycentric.y) == false)) || (any(barycentric < float2(0.0f)) == true)) || ((barycentric.x + barycentric.y) > 1.0f))
+    {
         return false;
+    }
+#line 41 "ray_triangle.lusl"
     outDistance = distance;
     outBarycentric = barycentric;
     return true;
 }
-/// The offset from the origin to the nearest point of the segment from begin to end. A zero-length segment is its begin
-/// point.
+#line 47 "ray_triangle.lusl"
 float3 ComputeSegmentOffset(float3 begin, float3 end)
 {
     float3 edge = end - begin;
     float lengthSquared = dot(edge, edge);
-    float along = lengthSquared > 0 ? saturate(-dot(begin, edge) / lengthSquared) : 0;
-    return begin + edge * along;
+    float along = (lengthSquared > 0.0f) ? saturate((-dot(begin, edge)) / lengthSquared) : 0.0f;
+    return begin + (edge * along);
 }
-/// The offset from point to the nearest point of the triangle (position0, position1, position2), so that its length is
-/// their distance. Evaluated relative to point: the rounding error grows with the triangle's extent around point, not
-/// with point's distance from the world origin. A degenerate triangle is its three segments. The inputs must be finite.
+#line 57 "ray_triangle.lusl"
 float3 ComputeTriangleOffset(float3 point, float3 position0, float3 position1, float3 position2)
 {
     float3 offset0 = position0 - point;
@@ -62,19 +62,30 @@ float3 ComputeTriangleOffset(float3 point, float3 position0, float3 position1, f
     float3 nearest = ComputeSegmentOffset(offset0, offset1);
     float3 candidate = ComputeSegmentOffset(offset1, offset2);
     if (dot(candidate, candidate) < dot(nearest, nearest))
+    {
+#line 65 "ray_triangle.lusl"
         nearest = candidate;
+    }
+#line 66 "ray_triangle.lusl"
     candidate = ComputeSegmentOffset(offset2, offset0);
     if (dot(candidate, candidate) < dot(nearest, nearest))
+    {
+#line 68 "ray_triangle.lusl"
         nearest = candidate;
-    // The projection of point onto the plane is nearer still when it lies inside every edge.
+    }
     float3 normal = cross(offset1 - offset0, offset2 - offset0);
     float normalLengthSquared = dot(normal, normal);
-    if (normalLengthSquared > 0 && dot(normal, cross(offset0, offset1)) >= 0 &&
-        dot(normal, cross(offset1, offset2)) >= 0 && dot(normal, cross(offset2, offset0)) >= 0)
+    if ((((normalLengthSquared > 0.0f) && (dot(normal, cross(offset0, offset1)) >= 0.0f)) && (dot(normal, cross(offset1, offset2)) >= 0.0f)) && (dot(normal, cross(offset2, offset0)) >= 0.0f))
     {
+#line 75 "ray_triangle.lusl"
         candidate = normal * (dot(normal, offset0) / normalLengthSquared);
         if (dot(candidate, candidate) < dot(nearest, nearest))
+        {
+#line 77 "ray_triangle.lusl"
             nearest = candidate;
+        }
     }
+#line 79 "ray_triangle.lusl"
     return nearest;
 }
+// clang-format on

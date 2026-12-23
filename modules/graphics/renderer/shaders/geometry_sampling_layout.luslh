@@ -1,0 +1,8 @@
+// Generated from geometry_sampling_layout.h by generate_lusl_layouts.py. Edit the owner.
+#pragma once
+
+#define LUDUS_SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS 20
+#define LUDUS_SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY 21
+#define LUDUS_GEOMETRY_SAMPLING_STATISTIC_WORDS 8
+#define LUDUS_GEOMETRY_SAMPLING_HEADER_WORDS 1
+#define LUDUS_GEOMETRY_COMPARISON_WORDS 4

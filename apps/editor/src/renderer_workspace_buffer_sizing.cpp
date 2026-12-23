@@ -3,6 +3,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
 #include "internal/render_graph_node_details.h"
+#include "internal/render_graph_resource_repair.h"
 #include "internal/render_graph_shader_edits.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/renderer_workspace.h"
@@ -515,6 +516,7 @@ QString RendererWorkspace::insertSharedShaderInclude(QWidget& inoutParent, const
 
 void RendererWorkspace::addShaderBufferAccess()
 {
+    const RenderGraphShaderTarget target = getBindingTarget();
     const QString file = GetSourceFile();
     const QString manifest = manifestFile();
     const QByteArray source = mDocument.GetDraft(file);
@@ -526,7 +528,8 @@ void RendererWorkspace::addShaderBufferAccess()
     {
         const QJsonObject program = entry.toObject();
         const QString function = program.value(QStringLiteral("function")).toString();
-        if (functions.contains(function) == false)
+        if ((target.Program.isEmpty() == true || program.value(QStringLiteral("id")) == target.Program) &&
+            functions.contains(function) == false)
         {
             functions.append(function);
         }
@@ -573,6 +576,7 @@ void RendererWorkspace::addShaderBufferAccess()
         }
     }
     confirm.setInformativeText(description + QStringLiteral(" Save publishes the change."));
+    confirm.setDetailedText(DescribeResourceRepair(mDocument, file, updated));
     QPushButton* apply = confirm.addButton(QStringLiteral("Add Resource Access"), QMessageBox::AcceptRole);
     confirm.setDefaultButton(QMessageBox::Cancel);
     confirm.exec();
@@ -580,7 +584,7 @@ void RendererWorkspace::addShaderBufferAccess()
     {
         return;
     }
-    if (revision != mDocument.GetRevision() || file != GetSourceFile())
+    if (revision != mDocument.GetRevision() || file != GetSourceFile() || target != getBindingTarget())
     {
         mSourceStatus->setText(QStringLiteral("The shader draft changed. Review the current source and try again."));
         return;

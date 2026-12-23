@@ -237,7 +237,7 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
         case LUDUS_RANDOM_PARITY_CASE_MULTIPLY: {
             uint productLow;
             uint productHigh;
-            MultiplyWide(operand.x, operand.y, productLow, productHigh);
+            MultiplyWide(operand.y, operand.x, productLow, productHigh);
             return uint4(productLow, productHigh, 0, 0);
         }
         case LUDUS_RANDOM_PARITY_CASE_CONSTANTS:

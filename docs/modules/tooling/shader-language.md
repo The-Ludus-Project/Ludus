@@ -692,7 +692,7 @@ fragment shader, `clip(x)` discards the fragment if any component is negative.
 These lower through helpers accepted by the pinned Slang on Metal and WGSL.
 
 Metal fast math can fold `isfinite`, `isnan`, and `isinf`. Include
-FoundationMath's `math.luslh` and use the scalar bit tests `IsFiniteBits`,
+FoundationMath's `foundation_math.luslh` and use the scalar bit tests `IsFiniteBits`,
 `IsNanBits`, and `IsInfBits`. The checker diagnoses the Slang spelling and
 offers a rename for a `float32` argument. For a vector, apply the scalar test
 per component to preserve the component mask. Use `IsFiniteBits(float32x3)`
@@ -1530,7 +1530,7 @@ When a compute or ray shader on Metal or WebGPU needs extended precision (for
 example propagation phase over thousands of wavelengths from `float32`
 positions), use FoundationMath's explicit
 [`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
-(`double_float.slang` / `math.luslh`). It stores a canonical pair of `float32`
+(`double_float.slang` / `foundation_math.luslh`). It stores a canonical pair of `float32`
 values (~48 significant bits) and never substitutes implicitly for `float64`.
 Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
 error-free transforms; Metal vertex and fragment stages compile with fast math
@@ -1916,10 +1916,14 @@ anything. The native worker does the same for requests it receives.
 
 ## SDK declarations
 
-The SDK's `.luslh` headers are generated from Slang reflection, so they cannot
-drift from the Slang they declare.
+LUSL is the default for game shaders and shared libraries. Include
+`foundation_math.luslh` in place of the retired `math.luslh`. A standalone
+installed CMake project can pass `INCLUDES "${Ludus_DIR}/shaders"` to
+`ludus_compile_shader`. Slang projects keep including `math.slang`, which the
+SDK ships at the same public path. Both languages call the implementation in
+[math.lusl](../../../modules/foundation/math/shaders/math.lusl).
 
-`math.luslh` declares FoundationMath's `math.slang` for LUSL:
+`foundation_math.luslh` declares FoundationMath's `math.slang` for LUSL:
 - its [shader math and numeric constants](#shader-math-and-numeric-constants), plus constants such as
   `RANDOM_MAX_DIMENSION`;
 - `RandomAddress`;
@@ -1939,7 +1943,7 @@ unit-based threshold. The three-argument `NearlyEqual` overload compares
 reject non-finite operands and negative or non-finite tolerances.
 
 ```c
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 bool AreEdgeEndpointsNear(in float32x3 firstWorld,
                           in float32x3 secondWorld,
@@ -1953,14 +1957,14 @@ Slang shaders call the same overloads via `#include "math.slang"`.
 
 #### Colors
 
-`math.luslh` declares `space LinearRgb;`, the linear RGB space of shading
+`foundation_math.luslh` declares `space LinearRgb;`, the linear RGB space of shading
 colors. Tag a color `float32x3<LinearRgb>`, or `float32x4<LinearRgb>` with
 alpha. Like any [coordinate space](../../architecture/shading-language.md#matrices-and-coordinate-spaces),
 the tag is erased when LUSL lowers to Slang. The compiler rejects a color that
 meets a value in another space, such as a position in `World`.
 
 ```c
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 float32x3 Glow(in float32x3 radiance)
 {
@@ -1980,7 +1984,7 @@ include it by name, because includes resolve beside the including file.
 
 #### Shader math and numeric constants
 
-Include `math.luslh` in LUSL or `math.slang` in Slang. The headers expose the
+Include `foundation_math.luslh` in LUSL or `math.slang` in Slang. The headers expose the
 same typed constants for their shared scalar types.
 
 | Group | Constants |
@@ -2009,8 +2013,7 @@ specific target with Slang. Slang also exposes `INT8_MIN`, `INT8_MAX`, and
 
 `renderer_reference_bindings.luslh` declares the renderer reference kernels' bindings and Slang libraries
 (`renderer_reference_bindings.slang`) for `renderer_reference_transport.luslh`: the `Parameters` fields and
-buffers as `extern slang` variables, then the libraries' types, constants and functions. Its template reflects the
-bindings file with a `@prelude` prototype of `SceneValue`, the kernel callback the libraries call.
+buffers as `extern slang` variables, then the libraries' types, constants and functions. The import test supplies the `SceneValue` prototype that the kernel provides.
 `renderer_reference_optical_bindings.luslh` adds the wave scene queries of the optical kernel.
 
 `ray_shader.luslh` declares the ray callback types `Ray`, `RayLaunch` and
@@ -2040,7 +2043,7 @@ wrapper includes `scene_shader.slang` before any callback:
 See [Migrate existing shader draws](../../development/render-graph-authoring.md#migrate-existing-shader-draws)
 for the call replacements in existing Slang and LUSL projects.
 
-It includes `math.luslh`. A scene-interface program includes
+It includes `foundation_math.luslh`. A scene-interface program includes
 `scene_payload.luslh`, which adds the default `ScenePayload` and
 `TraceAndShade`; a graph with an authored payload source declares its own
 `ScenePayload` and `TraceAndShade` in a path-less block instead:
@@ -2062,62 +2065,14 @@ The scene ray wrapper defines them before it includes the build's generated
 query entry. Neither query declares a default for `excludedTriangles`, so a
 provider passes that argument explicitly.
 
-**How the headers are generated.** Each header has a template beside it,
-`<name>.luslh.in`: the header with its `extern slang` blocks written as
-directives.
-
-```c
-// LUSL declarations of FoundationMath's shader library (math.slang) ...
-#pragma once
-
-@extern "math.slang"
-@declare PI FLOAT_EXPONENT_BITS RANDOM_MAX_DIMENSION
-
-/// One addressed draw of the counter-based random generator.
-@declare RandomAddress
-@declare ComputeErrorFunction IsFiniteBits MultiplyWide
-@end
-```
-
-- `@extern "file.slang"` opens a block that names the file; `@extern from
-  "file.slang"` opens a path-less block and only reflects the file.
-- `@declare` names functions (every overload), structs, enums and
-  `static const` constants of that file, in the order to declare them.
-  Comments, blank lines and hand-written declarations, such as `TraceAndShade`
-  which the scene wrapper defines, are copied. `@end` closes the block.
-- `@search "directory"` adds a directory that includes resolve in, by file
-  name, as the render-graph build stages its flat helper directory.
-- `@prelude <Slang text>` places text before the reflected file, reproducing
-  what a wrapper declares first: `scene_shader.slang` reads uniforms that the
-  ray wrapper's `renderer_gpu_preview.slang` declares.
-- `@macro uint32 NAME = MACRO from "file"` emits a LUSL constant with the
-  value of a C macro, reflected through a probe module. The LUSL name must
-  differ from the macro's, which the generated Slang would expand.
-- `tools/lusl-declarations` loads the Slang file through
-  `shader_compiler::Compiler::ReflectDeclarations`, which walks Slang's
-  declaration reflection: return and parameter types with `in`/`out`/`inout`,
-  struct fields, and constant types, spelled as LUSL. Generic declarations are
-  skipped. One call reports at most `MAX_REFLECTED_DECLARATIONS` declarations
-  (4096; `scene_shader.slang` and its includes hold about 1030) and
-  `MAX_REFLECTED_MEMBERS` parameters and fields; a larger module fails with a
-  diagnostic that names the limit to raise.
-- `cmake/shaders/generate_luslh.py` expands the templates and wraps long
-  signatures one parameter per line. A name the file does not declare, a
-  resource or other type LUSL cannot spell, or an array (LUSL needs a named
-  size) is an error that names the template line.
-- The generated headers are checked in and installed as before. A change to
-  any Slang file or C header a template reflects, such as a new `RayLaunch`
-  field in `scene_shader.slang`, must regenerate them in the same commit. In a
-  shader-worker build (which links Slang), one command rewrites them:
-
-  ```bash
-  cmake --build out/build/<preset> --target ludus_generate_luslh
-  ```
-
-  The CTest `lusl_declarations_tests` regenerates them in memory and fails when
-  one is stale, naming that command. It carries the `generated-source` label,
-  which every pull request's Editor build runs
-  ([generated sources](../../development/continuous-integration.md#generated-sources)).
+**Maintaining an import.** Edit the LUSL owner and regenerate the Slang
+module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).
+A compatible implementation edit leaves the public header alone. For a new
+public symbol, add its import to the corresponding `.luslh` and list the
+symbol in [public_imports.json](../../../tools/lusl-declarations/public_imports.json).
+The `lusl_declarations_tests` check independently reflects each published
+module with its wrapper prelude and compares every listed overload, type
+and layout value. Reflection never writes the SDK headers.
 
 ## Interfaces and templates
 

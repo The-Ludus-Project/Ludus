@@ -1,0 +1,5 @@
+// Generated from wave_polarization_layout.h by generate_lusl_layouts.py. Edit the owner.
+#pragma once
+
+#define LUDUS_WAVE_PHASE_MODEL_DEPOLARIZING 0
+#define LUDUS_WAVE_PHASE_MODEL_RAYLEIGH 1

@@ -26,3 +26,18 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(luslc_package_migration_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 60
         ENVIRONMENT "LUDUS_LUSLC=$<TARGET_FILE:luslc>")
 endif()
+
+# Slang consumers keep the original include paths. Recompile the owned libraries
+# explicitly so building a shader never edits the checkout or an installed SDK.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(shared_shader_generator "${PROJECT_SOURCE_DIR}/cmake/shaders/generate_shared_shaders.py")
+add_custom_target(ludus_generate_shared_shaders
+    COMMAND "${Python3_EXECUTABLE}" "${shared_shader_generator}" --luslc "$<TARGET_FILE:luslc>"
+    DEPENDS luslc
+    COMMENT "Publishing shared LUSL libraries for Slang projects"
+    VERBATIM)
+if(LUDUS_BUILD_TESTS)
+    add_test(NAME ludus_shared_shader_modules COMMAND "${Python3_EXECUTABLE}"
+        "${shared_shader_generator}" --check --luslc "$<TARGET_FILE:luslc>")
+    set_tests_properties(ludus_shared_shader_modules PROPERTIES LABELS "unit;shader;tooling;generated-source" TIMEOUT 120)
+endif()

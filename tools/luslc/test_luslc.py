@@ -41,7 +41,7 @@ def stage_sdk_scene_headers(root):
     repository = pathlib.Path(REPOSITORY)
     math = repository / "modules/foundation/math/shaders"
     for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
-                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
+                   math / "foundation_math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
         (root / source.name).write_bytes(source.read_bytes())
 
 
@@ -75,11 +75,11 @@ class LuslcTests(unittest.TestCase):
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+        for name in ("foundation_math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
         for width, scalar in ((32, "float"), (64, "double")):
             with self.subTest(width=width):
-                self.write("probe.lusl", f'''#include "math.luslh"
+                self.write("probe.lusl", f'''#include "foundation_math.luslh"
 struct Complex
 {{
     float32 Real;
@@ -109,9 +109,9 @@ void ComputeMain()
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+        for name in ("foundation_math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
-        self.write("probe.lusl", '''#include "math.luslh"
+        self.write("probe.lusl", '''#include "foundation_math.luslh"
 RWStructuredBuffer<float32x4> values;
 [stage(compute), threads(1, 1, 1)]
 void ComputeMain()
@@ -986,7 +986,7 @@ class LanguageServerTests(unittest.TestCase):
 
 
 CARET = "\u2038"
-SCENE_HEADERS = ("modules/graphics/renderer/shaders/scene_shader.luslh", "modules/foundation/math/shaders/math.luslh")
+SCENE_HEADERS = ("modules/graphics/renderer/shaders/scene_shader.luslh", "modules/foundation/math/shaders/foundation_math.luslh")
 SHADE_HEAD = ('#include "scene_shader.luslh"\n'
               "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
               "                in LightSample legacy, inout RayQueryContext inoutQueries)\n{\n")
