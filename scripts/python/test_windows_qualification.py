@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 RUNNER = Path(__file__).resolve().parents[2] / "tests/build_contract/windows_qualification.py"
 SPEC = importlib.util.spec_from_file_location("windows_qualification", RUNNER)
@@ -36,6 +37,41 @@ class WindowsQualificationTests(unittest.TestCase):
                              ("unnamed shard", [{"name": "suite_0", "command": ["suite.exe"]}])):
             with self.subTest(name), self.assertRaisesRegex(RuntimeError, "shard|inventory"):
                 qualification.find_shards("suite", broken)
+
+    def test_editor_lane_runs_every_registered_shard(self):
+        def shard(target, index, count):
+            return {"name": f"{target}_{index}",
+                    "command": ["suite.exe", "--shard-count", str(count), "--shard-index", str(index)]}
+
+        editor, configuration = qualification.EDITOR_SHARDED_TARGET_TESTS
+        listed = [{"name": name, "command": ["test.exe"]} for name in qualification.EDITOR_TESTS]
+        listed += [shard(editor, index, 6) for index in range(6)] + [shard(configuration, 0, 1)]
+        commands = []
+
+        def run_ctest(tests, *command, capture=False, **options):
+            commands.append(command)
+            if capture is True:
+                return json.dumps({"tests": tests})
+            cases = "".join(f'<testcase name="{test["name"]}" status="run"/>' for test in tests)
+            report.write_text(f"<testsuite>{cases}</testsuite>", encoding="utf-8")
+            return None
+
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "editor.xml"
+            with mock.patch.object(qualification, "run", lambda *command, **options:
+                                   run_ctest(listed, *command, **options)):
+                qualification.run_editor_tests("preset", report)
+            self.assertEqual(len(commands), 2)
+            for test in listed:
+                self.assertRegex(test["name"], commands[1][commands[1].index("--tests-regex") + 1])
+            for name, broken in (("missing test", listed[1:]),
+                                 ("missing shard", [test for test in listed if test["name"] != f"{editor}_5"])):
+                commands.clear()
+                with self.subTest(name), mock.patch.object(
+                        qualification, "run", lambda *command, **options: run_ctest(broken, *command, **options)):
+                    with self.assertRaisesRegex(RuntimeError, "inventory mismatch"):
+                        qualification.run_editor_tests("preset", report)
+                    self.assertEqual(len(commands), 1, "the tests must not run with an incomplete inventory")
 
     def test_both_lanes_require_the_dxil_frame_suites(self):
         self.assertIn("ludus_render_graph_dxil_tests", qualification.SHARDED_TARGET_TESTS)
