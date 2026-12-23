@@ -32,11 +32,13 @@ struct Sample final
 };
 
 /// Run one sample of a plan over cells of known cost, each band also waiting a fixed time, checking that the bands are
-/// rectangles that cover the grid.
+/// rectangles that cover the grid. The plan learns of a completion at the next multiple of lookNanoseconds after the
+/// band starts, or at once when that is zero. The sample's longest band is the time the band really took.
 Sample RunSample(internal::CaptureTilePlan& inoutPlan,
                  const renderer::RenderGraphRayTileGrid& grid,
                  const Array<uint64>& cellNanoseconds,
-                 uint64 waitNanoseconds = 0)
+                 uint64 waitNanoseconds = 0,
+                 uint64 lookNanoseconds = 0)
 {
     Sample sample;
     uint32 cell = 0;
@@ -53,7 +55,14 @@ Sample RunSample(internal::CaptureTilePlan& inoutPlan,
         {
             nanoseconds += cellNanoseconds[cell + i];
         }
-        inoutPlan.RecordBand(cell, cells, nanoseconds);
+        uint64 leastNanoseconds = nanoseconds;
+        uint64 mostNanoseconds = nanoseconds;
+        if (lookNanoseconds != 0)
+        {
+            leastNanoseconds = (nanoseconds - 1) / lookNanoseconds * lookNanoseconds;
+            mostNanoseconds = leastNanoseconds + lookNanoseconds;
+        }
+        inoutPlan.RecordBand(cell, cells, leastNanoseconds, mostNanoseconds);
         ++sample.Bands;
         sample.LongestNanoseconds = math::Max(sample.LongestNanoseconds, nanoseconds);
         sample.MostCells = math::Max(sample.MostCells, cells);
@@ -216,6 +225,58 @@ TEST_CASE("Waits behind other GPU work do not split capture bands without end", 
     CHECK(recovered.LongestNanoseconds <= TARGET_NANOSECONDS);
 }
 
+TEST_CASE("Rows split behind other GPU work merge again when completion is seen late",
+          "[render-graph][render-graph-tiles]")
+{
+    // An Editor looks at the band in flight every 12 ms or so. A 28 ms row is then seen complete after 36 ms, and each
+    // of its halves after 24 ms: judged by those times, a row split once never fits the 33 ms target again.
+    constexpr uint64 LOOK_NANOSECONDS = 12 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 WAIT_NANOSECONDS = 100 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 ROW_NANOSECONDS = 28 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 COSTLY_ROW_NANOSECONDS = 57 * NANOSECONDS_PER_MILLISECOND;
+    const renderer::RenderGraphRayTileGrid grid =
+        internal::MakeCaptureTileGrid(FULL_HD_WIDTH, FULL_HD_HEIGHT, ROW_WORKGROUP, 1);
+    const uint32 costlyRows = grid.Rows / 2;
+    Array<uint64> costs;
+    REQUIRE(costs.TryResize(usize{grid.Columns} * grid.Rows, ROW_NANOSECONDS / grid.Columns) == true);
+    for (uint32 cell = 0; cell < costlyRows * grid.Columns; ++cell)
+    {
+        costs[cell] = COSTLY_ROW_NANOSECONDS / grid.Columns;
+    }
+    internal::CaptureTilePlan plan;
+    REQUIRE(plan.TryInitialize(grid, TARGET_NANOSECONDS) == true);
+    CHECK(RunSample(plan, grid, costs, WAIT_NANOSECONDS, LOOK_NANOSECONDS).Bands > 2 * grid.Rows);
+    // Parts at most double from sample to sample, so a row split into four parts needs two samples to become one.
+    static_cast<void>(RunSample(plan, grid, costs, 0, LOOK_NANOSECONDS));
+    static_cast<void>(RunSample(plan, grid, costs, 0, LOOK_NANOSECONDS));
+    const Sample recovered = RunSample(plan, grid, costs, 0, LOOK_NANOSECONDS);
+    // One band per ordinary row, two per costly one, and no band past the target by more than one look.
+    CHECK(recovered.Bands == grid.Rows + costlyRows);
+    CHECK(recovered.LongestNanoseconds <= TARGET_NANOSECONDS + LOOK_NANOSECONDS);
+}
+
+TEST_CASE("Costly rows stay split when every part finishes between two looks", "[render-graph][render-graph-tiles]")
+{
+    // A 100 ms row against looks every 40 ms: a part within the target is never seen running, so its time has no lower
+    // bound. Taken alone, that would merge the whole row again in every other sample.
+    constexpr uint64 LOOK_NANOSECONDS = 40 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 ROW_NANOSECONDS = 100 * NANOSECONDS_PER_MILLISECOND;
+    constexpr uint64 TOLERANCE_NANOSECONDS = NANOSECONDS_PER_MILLISECOND;
+    constexpr uint32 SAMPLES = 8;
+    const renderer::RenderGraphRayTileGrid grid =
+        internal::MakeCaptureTileGrid(FULL_HD_WIDTH, FULL_HD_HEIGHT, ROW_WORKGROUP, 1);
+    Array<uint64> costs;
+    REQUIRE(costs.TryResize(usize{grid.Columns} * grid.Rows, ROW_NANOSECONDS / grid.Columns) == true);
+    internal::CaptureTilePlan plan;
+    REQUIRE(plan.TryInitialize(grid, TARGET_NANOSECONDS) == true);
+    for (uint32 sample = 0; sample < SAMPLES; ++sample)
+    {
+        CAPTURE(sample);
+        CHECK(RunSample(plan, grid, costs, 0, LOOK_NANOSECONDS).LongestNanoseconds <=
+              2 * TARGET_NANOSECONDS + TOLERANCE_NANOSECONDS);
+    }
+}
+
 TEST_CASE("Capture bands collapse to one for a cheap sample and stop at 512 pixels for a costly one",
           "[render-graph][render-graph-tiles]")
 {
@@ -238,7 +299,7 @@ TEST_CASE("Capture bands collapse to one for a cheap sample and stop at 512 pixe
     CHECK(RunSample(plan, GRID, costs).Bands == (GRID.Rows - 1) / LEAST_ROWS + 1);
     // A zero target is read as one nanosecond, and an unbounded time neither overflows nor stalls.
     REQUIRE(plan.TryInitialize(GRID, 0) == true);
-    plan.RecordBand(0, 1, ~uint64{0});
+    plan.RecordBand(0, 1, ~uint64{0}, ~uint64{0});
     CHECK(plan.ChooseCells(0) == LEAST_ROWS * GRID.Columns);
     CHECK(plan.ChooseCells(1) == GRID.Columns - 1);
 }

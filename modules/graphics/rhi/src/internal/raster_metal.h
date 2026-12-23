@@ -508,7 +508,7 @@ struct MetalRasterPreparation final : NativePreparationTask
     }
 };
 /// Use a new compute pipeline once, over no threadgroups, on a queue of its own. The first command buffer to use a
-/// pipeline waits in the driver before its GPU work starts: 56 to 197 ms for a render graph's path-tracing kernel on
+/// pipeline waits in the driver before its GPU work starts: 50 to 196 ms for a render graph's path-tracing kernel on
 /// an Apple M5, whatever the dispatch size. On the frame queue that wait holds every frame behind it, including Qt
 /// Quick's in the Editor. See docs/architecture/render-graph-frame-capture.md, "First use of a pipeline".
 /// Pipelines that bind anything but buffers are left to their first frame. Only later timing depends on this, so no

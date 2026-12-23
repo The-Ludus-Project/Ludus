@@ -877,9 +877,9 @@ The refresh itself is now [spread over service ticks](#rt1-display-refresh).
 
 The trial changed how automatic bands are chosen. The first sample renders one band
 per row, up to `MAX_RENDER_GRAPH_RAY_TILES`, now 1024. The capture times each band
-from recording to observed completion. At every sample boundary
-`ComputeRenderGraphCaptureMeasuredTileCount` scales the band count so the longest
-band would take `RenderGraphCaptureSettings::TileNanoseconds`. A viewport graph
+from recording to observed completion. At every sample boundary it scaled the band
+count so the longest band would take `RenderGraphCaptureSettings::TileNanoseconds`;
+[column tiles](#column-tiles-for-costly-rows) have since replaced that. A viewport graph
 capture targets `VIEWPORT_GRAPH_CAPTURE_TILE_NANOSECONDS`, 33 ms, a third of the
 budget. Other captures keep the quarter second, now measured rather than estimated.
 Fixed band counts tried before the trial showed the trend:
@@ -1062,15 +1062,26 @@ of one row, and every pass of a frame dispatches the same rectangle of its image
 every pixel once.
 
 **Sizing.** `CaptureTilePlan` (`render_graph_capture_tiles.h`) keeps the latest time
-per cell and sizes each band toward `TileNanoseconds`:
+per cell and sizes each band toward `TileNanoseconds`. The capture only learns that a
+band has completed when the Editor next calls `Service`, so it keeps two bounds: when
+the band was last seen running, and when it was first seen complete.
 
-- A row predicted to exceed the target is split into equal parts. Rows that fit are
-  merged.
-- Before a cell is measured, its prediction is the last band's time per cell or the
-  cell above, whichever is longer. Unmeasured bands start at 8 cells, at most double
-  and stop at 32 cells.
-- No band has fewer than 8 cells (512 pixels). The measured time includes waits behind
-  other GPU work, so without a floor a busy queue would shrink the bands without end.
+- A row whose lower bound exceeds the target is split into equal parts. Rows whose
+  upper bounds fit the target together are merged. Between the two, a row is one band.
+- Before a cell is measured, its prediction is the upper bound of the last band's time
+  per cell or of the cell above, whichever is longer. Unmeasured bands start at 8 cells,
+  at most double and stop at 32 cells.
+- Unless the row's upper bound fits the target, its parts at most double from one sample
+  to the next. A part that finishes before the first look has a lower bound of zero, so
+  without this limit a costly row would merge back into one band in every other sample.
+- No band has fewer than 8 cells (512 pixels). The time includes waits behind other GPU
+  work, so without a floor a busy queue would shrink the bands without end.
+
+An earlier version of this change judged both decisions by the upper bound. Bands of 10
+and of 30 cells were then both seen complete after about 23 ms, so a row that had once
+been split behind other work looked too costly to merge again. A 16-sample capture on a
+loaded machine used 1,708 to 2,286 bands per sample instead of about 1,024 and took
+680 s, against 412 s with one band per row.
 
 The floor comes from a sweep of the band size on the scene below. The median observed
 band time was 12 ms for every size from 64 to 960 pixels, then 23 ms at about 1,800

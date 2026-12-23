@@ -188,6 +188,8 @@ struct RenderGraphCapture::State final
     uint32 SubmittedTiles = 0;
     /// NowTicks before the band in flight was recorded and submitted.
     uint64 TileStartTicks = 0;
+    /// NowTicks when the band in flight was last seen running; TileStartTicks until a Service call has looked.
+    uint64 TilePendingTicks = 0;
     /// Longest completed band of the sample being submitted, in nanoseconds.
     uint64 LongestTileNanoseconds = 0;
     bool HasReadback = false;
@@ -220,9 +222,11 @@ struct RenderGraphCapture::State final
         {
             return true;
         }
+        const uint64 lookTicks = foundation::time::NowTicks();
         const Status status = rhi::GetStatus(Device, Producer);
         if (status == Status::Pending)
         {
+            TilePendingTicks = lookTicks;
             return false;
         }
         Producer = {};
@@ -236,7 +240,7 @@ struct RenderGraphCapture::State final
         LongestTileNanoseconds = math::Max(LongestTileNanoseconds, nanoseconds);
         if (IsMeasuringTiles == true)
         {
-            TilePlan.RecordBand(TileFirstCell, TileCells, nanoseconds);
+            TilePlan.RecordBand(TileFirstCell, TileCells, TilePendingTicks - TileStartTicks, nanoseconds);
         }
         return true;
     }
@@ -633,6 +637,7 @@ RenderGraphCapturePhase RenderGraphCapture::Service() noexcept
             }
             state.Producer = completion;
             state.TileStartTicks = startTicks;
+            state.TilePendingTicks = startTicks;
             // A sample counts once its last band was submitted.
             const uint32 samples = state.Graph.GetSubmittedRaySamples();
             state.IsSampleSubmitted = samples != state.Info.SubmittedSamples;

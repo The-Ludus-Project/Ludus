@@ -8,7 +8,7 @@ namespace ludus::graphics::renderer::internal
 namespace
 {
 namespace math = foundation::math;
-/// Marks a cell no band has measured.
+/// CaptureTilePlan::Cell::AtMost of a cell no band has measured.
 constexpr float32 UNMEASURED = -1;
 /// Relative slack when a row is split into equal parts, so rounding cannot push the last cell of a part out.
 constexpr float64 SPLIT_TOLERANCE = 1e-6;
@@ -36,19 +36,33 @@ bool CaptureTilePlan::TryInitialize(const RenderGraphRayTileGrid& grid, uint64 t
     mTargetNanoseconds = static_cast<float64>(math::Max(targetNanoseconds, uint64{1}));
     mLastCellNanoseconds = 0;
     mLastCells = 0;
-    mCellNanoseconds.Clear();
-    return mCellNanoseconds.TryResize(foundation::usize{grid.Columns} * grid.Rows, UNMEASURED);
+    mCells.Clear();
+    return mCells.TryResize(foundation::usize{grid.Columns} * grid.Rows,
+                            Cell{ .AtLeast = 0, .AtMost = UNMEASURED, .BandCells = 0 });
 }
 
-float64 CaptureTilePlan::predictCell(uint32 cell) const noexcept
+CaptureTileTime CaptureTilePlan::predictCell(uint32 cell) const noexcept
 {
-    const float32 measured = mCellNanoseconds[cell];
-    if (measured >= 0)
+    const Cell& measured = mCells[cell];
+    if (measured.AtMost >= 0)
     {
-        return static_cast<float64>(measured);
+        return { .AtLeast = static_cast<float64>(measured.AtLeast), .AtMost = static_cast<float64>(measured.AtMost) };
     }
-    const float32 above = cell >= mGrid.Columns ? mCellNanoseconds[cell - mGrid.Columns] : UNMEASURED;
-    return math::Max(mLastCellNanoseconds, static_cast<float64>(above));
+    const float32 above = cell >= mGrid.Columns ? mCells[cell - mGrid.Columns].AtMost : UNMEASURED;
+    const float64 nanoseconds = math::Max(mLastCellNanoseconds, static_cast<float64>(above));
+    return { .AtLeast = nanoseconds, .AtMost = nanoseconds };
+}
+
+CaptureTileTime CaptureTilePlan::predictCells(uint32 firstCell, uint32 cells) const noexcept
+{
+    CaptureTileTime sum;
+    for (uint32 cell = 0; cell < cells; ++cell)
+    {
+        const CaptureTileTime time = predictCell(firstCell + cell);
+        sum.AtLeast += time.AtLeast;
+        sum.AtMost += time.AtMost;
+    }
+    return sum;
 }
 
 uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
@@ -56,17 +70,20 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     const uint32 cellCount = mGrid.Columns * mGrid.Rows;
     const uint32 rowCells = mGrid.Columns - firstCell % mGrid.Columns;
     uint32 maximum = cellCount - firstCell;
-    if (mCellNanoseconds[firstCell] < 0)
+    const CaptureTileTime row = predictCells(firstCell, rowCells);
+    if (mCells[firstCell].AtMost < 0)
     {
         const uint32 growth =
             math::Clamp(mLastCells * CAPTURE_TILE_GROWTH, MIN_CAPTURE_TILE_CELLS, MAX_UNMEASURED_CAPTURE_TILE_CELLS);
         maximum = math::Min(maximum, growth);
     }
-    float64 rowNanoseconds = 0;
-    for (uint32 cell = 0; cell < rowCells; ++cell)
+    else if (const uint32 growth = math::Max(mCells[firstCell].BandCells * CAPTURE_TILE_GROWTH, MIN_CAPTURE_TILE_CELLS);
+             growth < rowCells && row.AtMost > mTargetNanoseconds)
     {
-        rowNanoseconds += predictCell(firstCell + cell);
+        // Nothing shows that the whole row fits the target, so its parts merge step by step.
+        maximum = growth;
     }
+    const float64 rowNanoseconds = row.AtLeast;
     if (rowCells > maximum || (rowNanoseconds > mTargetNanoseconds && rowCells >= 2 * MIN_CAPTURE_TILE_CELLS))
     {
         // Equal parts rather than full bands and a remainder: every band costs a submission.
@@ -77,11 +94,11 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
         parts = math::Max(parts, (rowCells - 1) / maximum + 1);
         const float64 partNanoseconds = rowNanoseconds / static_cast<float64>(parts) * (1 + SPLIT_TOLERANCE);
         const uint32 limit = math::Min(rowCells, maximum);
-        float64 nanoseconds = predictCell(firstCell);
+        float64 nanoseconds = predictCell(firstCell).AtLeast;
         uint32 cells = 1;
         while (cells < limit)
         {
-            nanoseconds += predictCell(firstCell + cells);
+            nanoseconds += predictCell(firstCell + cells).AtLeast;
             if (nanoseconds > partNanoseconds && cells >= MIN_CAPTURE_TILE_CELLS)
             {
                 break;
@@ -96,13 +113,10 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     }
     // Merge whole rows while they fit or the band is too small; a rectangle cannot end inside a later row.
     uint32 cells = rowCells;
-    float64 nanoseconds = rowNanoseconds;
+    float64 nanoseconds = row.AtMost;
     while (maximum - cells >= mGrid.Columns)
     {
-        for (uint32 cell = 0; cell < mGrid.Columns; ++cell)
-        {
-            nanoseconds += predictCell(firstCell + cells + cell);
-        }
+        nanoseconds += predictCells(firstCell + cells, mGrid.Columns).AtMost;
         if (nanoseconds > mTargetNanoseconds && cells >= MIN_CAPTURE_TILE_CELLS)
         {
             break;
@@ -112,13 +126,22 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     return cells;
 }
 
-void CaptureTilePlan::RecordBand(uint32 firstCell, uint32 cells, uint64 nanoseconds) noexcept
+void CaptureTilePlan::RecordBand(uint32 firstCell,
+                                 uint32 cells,
+                                 uint64 leastNanoseconds,
+                                 uint64 mostNanoseconds) noexcept
 {
     mLastCells = cells;
-    mLastCellNanoseconds = static_cast<float64>(nanoseconds) / static_cast<float64>(cells);
+    mLastCellNanoseconds = static_cast<float64>(mostNanoseconds) / static_cast<float64>(cells);
+    const Cell measured
+    {
+        .AtLeast = static_cast<float32>(static_cast<float64>(leastNanoseconds) / static_cast<float64>(cells)),
+        .AtMost = static_cast<float32>(mLastCellNanoseconds),
+        .BandCells = cells,
+    };
     for (uint32 cell = 0; cell < cells; ++cell)
     {
-        mCellNanoseconds[firstCell + cell] = static_cast<float32>(mLastCellNanoseconds);
+        mCells[firstCell + cell] = measured;
     }
 }
 } // namespace ludus::graphics::renderer::internal

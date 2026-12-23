@@ -67,10 +67,11 @@ struct RenderGraphCaptureSettings final
     /// changes neither the means nor the counts. A graph whose samples cannot be split renders whole samples when
     /// ComputeRenderGraphCaptureTileCount estimates one band.
     foundation::uint32 TileCount = 0;
-    /// Measured time each band targets when TileCount is zero, in nanoseconds, from a band's submission until
-    /// Service observes its completion. That span includes waits behind other work on the queue and between
-    /// Service calls, so it errs toward more bands. No band is split below 512 pixels, however long
-    /// that takes, so waits cannot split bands without end. A capture that shares a queue with an interactive view
+    /// Measured time each band targets when TileCount is zero, in nanoseconds, from a band's submission to its
+    /// completion, including waits behind other work on the queue. Completion falls between two Service calls: a row
+    /// is split once a call finds its band still running after this time, so a band can exceed the target by the
+    /// time between calls. No band is split below 512 pixels, however long that takes, so waits cannot split bands
+    /// without end. A capture that shares a queue with an interactive view
     /// should target less than the view's frame budget; see docs/architecture/render-graph-frame-capture.md.
     foundation::uint64 TileNanoseconds = RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS;
     /// Identity of the runtime package, recorded in the file; zero when unknown.
