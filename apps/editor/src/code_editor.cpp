@@ -4,17 +4,20 @@
 
 #include <ludus/foundation/profiling/profiling.hpp>
 
+#include "design_tokens.h"
 #include "internal/code_edit_scope.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_literal_adjustment.h"
 #include "internal/code_literal_values.h"
 #include "internal/code_navigation.h"
+#include "internal/code_overview_ruler.h"
 #include "internal/code_snippet_session.h"
 #include "internal/code_structure_view.h"
 #include "internal/code_syntax_highlighter.h"
 #include "internal/code_syntax_service.h"
 #include "internal/editor_commands.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QBrush>
@@ -30,6 +33,7 @@
 #include <QFontInfo>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QInputDialog>
 #include <QInputMethodEvent>
@@ -48,11 +52,14 @@
 #include <QPen>
 #include <QPoint>
 #include <QPointF>
+#include <QPolygonF>
+#include <QPushButton>
 #include <QRect>
 #include <QRectF>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSettings>
+#include <QShortcut>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStringList>
@@ -62,6 +69,7 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QToolTip>
+#include <QVBoxLayout>
 #include <QVector>
 
 // Thanks to The Qt Company, "Code Editor Example", Qt Widgets documentation,
@@ -91,6 +99,9 @@ constexpr int32 HOVER_DELAY_MILLISECONDS = 300;
 constexpr const char* UNAVAILABLE_REASON_PROPERTY = "ludusUnavailableReason";
 constexpr int32 INDENT_GUIDE_ALPHA = 48;
 constexpr int32 GUTTER_MARGIN = 6;
+constexpr int32 CHANGE_MARKER_LANE_WIDTH = 6;
+constexpr int32 CHANGE_BAR_WIDTH = 3;
+constexpr int32 CHANGE_DELETED_HALF_HEIGHT = 4;
 constexpr int32 FOLD_CONTROL_WIDTH = 17;
 constexpr int32 FOLD_PLACEHOLDER_GAP = 4;
 constexpr int32 DECIMAL_RADIX = 10;
@@ -235,6 +246,7 @@ private:
         if (event->button() == Qt::LeftButton &&
             (mEditor->toggleGutterBreakpoint(event->position().toPoint()) == true ||
              mEditor->toggleGutterFold(event->position().toPoint()) == true ||
+             mEditor->openGutterChangeMarker(event->position().toPoint()) == true ||
              mEditor->openGutterLightBulb(event->position().toPoint()) == true))
         {
             event->accept();
@@ -294,8 +306,9 @@ QString GetCodeCommandUnavailableReason(const QAction& action)
 }
 
 CodeEditor::CodeEditor(QWidget* parentOrNull)
-    : QPlainTextEdit(parentOrNull), mGutter(new CodeEditorGutter(this)), mSyntax(new CodeSyntaxService(document())),
-      mHighlighter(new CodeSyntaxHighlighter(document(), *mSyntax)), mStructure(new CodeStructureView(this, *mSyntax)),
+    : QPlainTextEdit(parentOrNull), mGutter(new CodeEditorGutter(this)), mOverviewRuler(new CodeOverviewRuler(this)),
+      mSyntax(new CodeSyntaxService(document())), mHighlighter(new CodeSyntaxHighlighter(document(), *mSyntax)),
+      mStructure(new CodeStructureView(this, *mSyntax)),
       mFormatAction(new QAction(QStringLiteral("Format Document"), this)),
       mChooseFormatterAction(new QAction(QStringLiteral("Choose Formatter..."), this)), mMultiCursor(*this)
 {
@@ -341,6 +354,12 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
         if (row >= 0)
         {
             showCompletionDocumentation();
+            const QListWidgetItem* itemOrNull = mCompletionList->item(row);
+            if (itemOrNull != nullptr && mCompletionList->isVisible() == true)
+            {
+                AnnounceAccessible(
+                    QStringLiteral("%1, %2 of %3").arg(itemOrNull->text()).arg(row + 1).arg(mCompletionList->count()));
+            }
             Q_EMIT CompletionHighlighted(row);
         }
     });
@@ -452,11 +471,15 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     connect(&mVisibleSyntaxUpdate, &QTimer::timeout, this, &CodeEditor::refreshVisibleSyntax);
     mSelectionUpdate.setSingleShot(true);
     connect(&mSelectionUpdate, &QTimer::timeout, this, &CodeEditor::updateSelections);
-    connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this]() { mSelectionUpdate.start(0); });
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this]() {
+        mSelectionUpdate.start(0);
+        updateOverviewViewport();
+    });
     connect(document(), &QTextDocument::contentsChanged, this, [this]() { mSelectionUpdate.start(0); });
     connect(document(), &QTextDocument::contentsChange, this, &CodeEditor::markDiagnosticsOutOfDate);
     connect(this, &QPlainTextEdit::blockCountChanged, this, [this]() {
         updateGutterWidth();
+        updateOverviewViewport();
         if (mHighlighter->UsesVisibleFallback() == true)
         {
             mVisibleSyntaxUpdate.start(0);
@@ -468,6 +491,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
         if (verticalDelta != 0)
         {
             mGutter->scroll(0, verticalDelta);
+            updateOverviewViewport();
             if (mHighlighter->UsesVisibleFallback() == true)
             {
                 mVisibleSyntaxUpdate.start(0);
@@ -666,9 +690,17 @@ void CodeEditor::GoToDiagnostic(bool shouldGoBackward)
         }
     }
     mNavigation->RememberCurrent();
-    RevealTextCursor(mDiagnostics.at(selected < 0 ? boundary : selected).Range);
+    const DiagnosticMarker& target = mDiagnostics.at(selected < 0 ? boundary : selected);
+    RevealTextCursor(target.Range);
     ensureCursorVisible();
     setFocus();
+    const QString severityLabel =
+        target.Severity == CodeDiagnosticSeverity::Error ? QStringLiteral("Error") : QStringLiteral("Warning");
+    const QString staleSuffix = mAreDiagnosticsCurrent == true ? QString() : QStringLiteral(" (out of date)");
+    AnnounceAccessible(QStringLiteral("%1 on line %2%3: %4")
+                           .arg(severityLabel)
+                           .arg(target.Range.blockNumber() + 1)
+                           .arg(staleSuffix, target.Message));
 }
 
 void CodeEditor::paintEvent(QPaintEvent* event)
@@ -1391,11 +1423,210 @@ void CodeEditor::SetBreakpointMarkers(const QList<CodeBreakpointMarker>& markers
     const bool hasWidthChange = mIsBreakpointLaneEnabled != isEnabled;
     mBreakpointMarkers = markers;
     mIsBreakpointLaneEnabled = isEnabled;
+    QList<int32> lines;
+    lines.reserve(markers.size());
+    for (const CodeBreakpointMarker& marker : markers)
+    {
+        if (marker.Line > 0)
+        {
+            lines.append(marker.Line - 1);
+        }
+    }
+    mOverviewRuler->SetBreakpointLines(lines);
     if (hasWidthChange == true)
     {
         updateGutterWidth();
     }
     mGutter->update();
+}
+
+void CodeEditor::SetChangeMarkers(const QList<CodeChangeHunk>& hunks)
+{
+    mChangeHunks = hunks;
+    mOverviewRuler->SetChangeHunks(hunks);
+    mGutter->update();
+}
+
+void CodeEditor::SetFindMatchLines(const QList<int32>& lines)
+{
+    mOverviewRuler->SetFindMatchLines(lines);
+}
+
+void CodeEditor::AnnounceAccessible(const QString& message)
+{
+    if (message.isEmpty() == true)
+    {
+        return;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QAccessibleAnnouncementEvent announcement(this, message);
+    QAccessible::updateAccessibility(&announcement);
+#else
+    setAccessibleDescription(message);
+#endif
+}
+
+int32 CodeEditor::findChangeHunkAtLine(int32 line, int32 lastLine) const
+{
+    for (int32 index = 0; index < mChangeHunks.size(); ++index)
+    {
+        const CodeChangeHunk& hunk = mChangeHunks.at(index);
+        const int32 hunkStart = hunk.Line;
+        const int32 hunkEnd =
+            hunk.Kind == CodeChangeKind::Deleted ? hunk.Line : hunk.Line + qMax(1, hunk.LineCount) - 1;
+        if (hunkEnd >= line && hunkStart <= lastLine)
+        {
+            return index;
+        }
+    }
+    return -1;
+}
+
+bool CodeEditor::openGutterChangeMarker(const QPoint& position)
+{
+    const int32 foldStart = getGutterWidth() - FOLD_CONTROL_WIDTH;
+    const int32 changeStart = foldStart - CHANGE_MARKER_LANE_WIDTH;
+    if (position.x() < changeStart || position.x() >= foldStart || mChangeHunks.isEmpty() == true)
+    {
+        return false;
+    }
+    const QTextBlock block = cursorForPosition(QPoint(0, position.y())).block();
+    return block.isValid() == true && PeekChangeAtLine(block.blockNumber());
+}
+
+bool CodeEditor::PeekChangeAtLine(int32 zeroBasedLine)
+{
+    const int32 lastFoldLine = mStructure->GetLastCollapsedLine(zeroBasedLine);
+    const int32 hunkIndex = findChangeHunkAtLine(zeroBasedLine, lastFoldLine);
+    if (hunkIndex < 0)
+    {
+        return false;
+    }
+    if (mChangePopupOrNull != nullptr)
+    {
+        mChangePopupOrNull->close();
+        mChangePopupOrNull->deleteLater();
+        mChangePopupOrNull = nullptr;
+    }
+    const CodeChangeHunk& hunk = mChangeHunks.at(hunkIndex);
+    QWidget* popup = new QWidget(this, Qt::Popup | Qt::FramelessWindowHint);
+    popup->setObjectName(QStringLiteral("codeChangePeekPopup"));
+    popup->setAccessibleName(QStringLiteral("Git change details"));
+    QVBoxLayout* layout = new QVBoxLayout(popup);
+    layout->setContentsMargins(GUTTER_MARGIN, GUTTER_MARGIN, GUTTER_MARGIN, GUTTER_MARGIN);
+
+    QString summary;
+    if (hunk.Kind == CodeChangeKind::Added)
+    {
+        summary = QStringLiteral("Added — %1 line(s) not in HEAD").arg(hunk.LineCount);
+    }
+    else if (hunk.Kind == CodeChangeKind::Deleted)
+    {
+        summary = QStringLiteral("Deleted — %1 line(s) removed from HEAD").arg(hunk.OriginalLineCount);
+    }
+    else
+    {
+        summary = QStringLiteral("Modified — %1 line(s) in HEAD replaced by %2 line(s)")
+                      .arg(hunk.OriginalLineCount)
+                      .arg(hunk.LineCount);
+    }
+    QLabel* heading = new QLabel(summary, popup);
+    heading->setObjectName(QStringLiteral("codeChangePeekHeading"));
+    layout->addWidget(heading);
+
+    if (hunk.OriginalBytes.isEmpty() == false)
+    {
+        QPlainTextEdit* original = new QPlainTextEdit(popup);
+        original->setObjectName(QStringLiteral("codeChangePeekOriginal"));
+        original->setAccessibleName(QStringLiteral("Original lines from HEAD"));
+        original->setReadOnly(true);
+        original->setFont(font());
+        original->setPlainText(QString::fromUtf8(hunk.OriginalBytes));
+        constexpr int32 PEEK_MIN_WIDTH = 360;
+        constexpr int32 PEEK_MAX_HEIGHT = 180;
+        original->setMinimumWidth(PEEK_MIN_WIDTH);
+        original->setMaximumHeight(PEEK_MAX_HEIGHT);
+        layout->addWidget(original);
+    }
+
+    QHBoxLayout* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    QPushButton* revert = new QPushButton(QStringLiteral("Revert Change"), popup);
+    revert->setObjectName(QStringLiteral("codeEditorRevertChange"));
+    revert->setEnabled(isReadOnly() == false);
+    connect(revert, &QPushButton::clicked, this, [this, popup, hunkIndex]() {
+        popup->close();
+        setFocus();
+        Q_EMIT RevertChangeRequested(hunkIndex);
+    });
+    QPushButton* closeButton = new QPushButton(QStringLiteral("Close"), popup);
+    closeButton->setObjectName(QStringLiteral("codeEditorChangeClose"));
+    connect(closeButton, &QPushButton::clicked, this, [this, popup]() {
+        popup->close();
+        setFocus();
+    });
+    buttons->addWidget(revert);
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+
+    QShortcut* escape = new QShortcut(QKeySequence(Qt::Key_Escape), popup);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escape, &QShortcut::activated, closeButton, &QPushButton::click);
+
+    const QTextBlock block = document()->findBlockByNumber(hunk.Line);
+    const QRect anchor = block.isValid() == true ? cursorRect(QTextCursor(block)) : viewport()->rect();
+    const QPoint globalPos = viewport()->mapToGlobal(QPoint(anchor.left(), anchor.bottom() + 2));
+    popup->adjustSize();
+    popup->move(globalPos);
+    mChangePopupOrNull = popup;
+    popup->show();
+    if (revert->isEnabled() == true)
+    {
+        revert->setFocus();
+    }
+    else
+    {
+        closeButton->setFocus();
+    }
+    AnnounceAccessible(summary);
+    return true;
+}
+
+void CodeEditor::updateOverviewDiagnostics()
+{
+    QList<CodeOverviewDiagnostic> entries;
+    entries.reserve(mDiagnostics.size() + mAnalysis.size());
+    for (const DiagnosticMarker& marker : mDiagnostics)
+    {
+        entries.append(CodeOverviewDiagnostic
+        {
+            .Line = marker.Range.blockNumber(),
+            .IsError = marker.Severity == CodeDiagnosticSeverity::Error,
+            .IsCurrent = mAreDiagnosticsCurrent,
+            .IsAnalysis = false,
+        });
+    }
+    for (const DiagnosticMarker& marker : mAnalysis)
+    {
+        entries.append(CodeOverviewDiagnostic
+        {
+            .Line = marker.Range.blockNumber(),
+            .IsError = marker.Severity == CodeDiagnosticSeverity::Error,
+            .IsCurrent = true,
+            .IsAnalysis = true,
+        });
+    }
+    mOverviewRuler->SetDiagnostics(entries);
+}
+
+void CodeEditor::updateOverviewViewport()
+{
+    const QTextBlock first = firstVisibleBlock();
+    const QTextBlock last = cursorForPosition(viewport()->rect().bottomLeft()).block();
+    mOverviewRuler->SetViewportState(textCursor().blockNumber(),
+                                     first.isValid() == true ? first.blockNumber() : 0,
+                                     last.isValid() == true ? last.blockNumber() : 0,
+                                     blockCount());
 }
 
 void CodeEditor::SetDebugLocation(int32 line, const QString& values)
@@ -1699,6 +1930,7 @@ void CodeEditor::SetDiagnostics(const QList<CodeDiagnostic>& diagnostics, bool i
     }
     mAreDiagnosticsCurrent = isCurrent;
     mHasEditedSinceReport = false;
+    updateOverviewDiagnostics();
     Q_EMIT DiagnosticsChanged();
     // Snapshot for telling highlighter reformatting apart from same-length edits.
     mDiagnosticText = mDiagnostics.isEmpty() == false ? document()->toRawText() : QString();
@@ -1727,6 +1959,7 @@ void CodeEditor::SetAnalysisDiagnostics(const QList<CodeAnalysisDiagnostic>& dia
         marker.Range.setPosition(diagnostic.End, QTextCursor::KeepAnchor);
         mAnalysis.append(marker);
     }
+    updateOverviewDiagnostics();
     mGutter->update();
     mSelectionUpdate.start(0);
     Q_EMIT AnalysisDiagnosticsChanged();
@@ -1909,6 +2142,7 @@ void CodeEditor::markDiagnosticsOutOfDate(int32 position, int32 removed, int32 a
         mAreDiagnosticsCurrent = false;
         if (wasCurrent == true)
         {
+            updateOverviewDiagnostics();
             Q_EMIT DiagnosticsChanged();
         }
         mDiagnosticText.clear();
@@ -2008,14 +2242,32 @@ bool CodeEditor::showGutterToolTip(const QHelpEvent& help)
         const int32 height = static_cast<int32>(blockBoundingRect(block).height());
         if (block.isVisible() == true && position.y() < top + height)
         {
-            QString text = position.x() >= getGutterWidth() - FOLD_CONTROL_WIDTH
-                               ? mStructure->DescribeFold(block.blockNumber())
-                               : DescribeLineDiagnostics(block.blockNumber());
-            if (position.x() < getGutterWidth() - FOLD_CONTROL_WIDTH && block == textCursor().block() &&
-                HasCodeActions() == true)
+            const int32 foldStart = getGutterWidth() - FOLD_CONTROL_WIDTH;
+            const int32 changeStart = foldStart - CHANGE_MARKER_LANE_WIDTH;
+            QString text;
+            if (position.x() >= foldStart)
             {
-                const QString actions = QStringLiteral("Show code actions (Ctrl+.)");
-                text = text.isEmpty() == true ? actions : text + QStringLiteral("\n\n") + actions;
+                text = mStructure->DescribeFold(block.blockNumber());
+            }
+            else if (position.x() >= changeStart && mChangeHunks.isEmpty() == false)
+            {
+                const int32 lastFold = mStructure->GetLastCollapsedLine(block.blockNumber());
+                const int32 hunkIndex = findChangeHunkAtLine(block.blockNumber(), lastFold);
+                if (hunkIndex >= 0)
+                {
+                    const CodeChangeHunk& hunk = mChangeHunks.at(hunkIndex);
+                    text =
+                        QStringLiteral("%1 change (click to inspect or revert)").arg(DescribeCodeChangeKind(hunk.Kind));
+                }
+            }
+            else
+            {
+                text = DescribeLineDiagnostics(block.blockNumber());
+                if (block == textCursor().block() && HasCodeActions() == true)
+                {
+                    const QString actions = QStringLiteral("Show code actions (Ctrl+.)");
+                    text = text.isEmpty() == true ? actions : text + QStringLiteral("\n\n") + actions;
+                }
             }
             if (text.isEmpty() == true)
             {
@@ -2077,16 +2329,20 @@ int32 CodeEditor::getGutterWidth() const
     const int32 marker = fontMetrics().height() / DIAGNOSTIC_MARKER_DIVISOR + GUTTER_MARGIN;
     const int32 breakpointLane = mIsBreakpointLaneEnabled == true ? fontMetrics().height() : 0;
     return breakpointLane + GUTTER_MARGIN * 2 + marker + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits +
-           FOLD_CONTROL_WIDTH;
+           CHANGE_MARKER_LANE_WIDTH + FOLD_CONTROL_WIDTH;
 }
 
 void CodeEditor::updateGutterWidth()
 {
     const int32 width = getGutterWidth();
     const int32 header = mStructure->GetHeaderHeight();
-    setViewportMargins(width, header, 0, 0);
+    setViewportMargins(width, header, CodeOverviewRuler::RULER_WIDTH, 0);
     const QRect rectangle = contentsRect();
     mGutter->setGeometry(rectangle.left(), rectangle.top() + header, width, qMax(0, rectangle.height() - header));
+    mOverviewRuler->setGeometry(rectangle.right() - CodeOverviewRuler::RULER_WIDTH + 1,
+                                rectangle.top() + header,
+                                CodeOverviewRuler::RULER_WIDTH,
+                                qMax(0, rectangle.height() - header));
     mStructure->LayoutHeader(rectangle, width);
 }
 
@@ -2103,6 +2359,7 @@ void CodeEditor::resizeEvent(QResizeEvent* event)
     QPlainTextEdit::resizeEvent(event);
     updateGutterWidth();
     updateDiagnosticCalloutSpace();
+    updateOverviewViewport();
     mVisibleSyntaxUpdate.start(0);
 }
 
@@ -2170,12 +2427,24 @@ void CodeEditor::paintGutter(QPaintEvent* event)
             }
             if (hasMarker == true)
             {
+                // Distinct shapes per severity (CE19): Error = circle, Warning = upward triangle.
                 // Out-of-date reports draw hollow, matching their dotted underline.
                 const QColor color = getDiagnosticColor(severity);
                 painter.setPen(mAreDiagnosticsCurrent == true ? QPen(Qt::NoPen) : QPen(color));
                 painter.setBrush(mAreDiagnosticsCurrent == true ? QBrush(color) : QBrush(Qt::NoBrush));
-                painter.drawEllipse(
-                    QRectF(lane + GUTTER_MARGIN, top + (fontMetrics().height() - diameter) / 2.0, diameter, diameter));
+                const float64 markerTop = top + (fontMetrics().height() - diameter) / 2.0;
+                if (severity == CodeDiagnosticSeverity::Error)
+                {
+                    painter.drawEllipse(QRectF(lane + GUTTER_MARGIN, markerTop, diameter, diameter));
+                }
+                else
+                {
+                    QPolygonF warning;
+                    warning << QPointF(lane + GUTTER_MARGIN + diameter * 0.5, markerTop)
+                            << QPointF(lane + GUTTER_MARGIN + diameter, markerTop + diameter)
+                            << QPointF(lane + GUTTER_MARGIN, markerTop + diameter);
+                    painter.drawPolygon(warning);
+                }
             }
             if (block == textCursor().block() && HasCodeActions() == true)
             {
@@ -2194,10 +2463,43 @@ void CodeEditor::paintGutter(QPaintEvent* event)
             painter.setPen(palette().color(QPalette::Text));
             painter.drawText(0,
                              top,
-                             mGutter->width() - GUTTER_MARGIN - FOLD_CONTROL_WIDTH,
+                             mGutter->width() - GUTTER_MARGIN - CHANGE_MARKER_LANE_WIDTH - FOLD_CONTROL_WIDTH,
                              fontMetrics().height(),
                              Qt::AlignRight,
                              QString::number(block.blockNumber() + 1));
+            // Git change marker lane (CE18, CE19): Added = solid bar, Modified = outlined bar,
+            // Deleted = right-pointing triangle anchored at the adjacent surviving line.
+            if (mChangeHunks.isEmpty() == false)
+            {
+                const int32 hunkIndex = findChangeHunkAtLine(block.blockNumber(), lastFoldLine);
+                if (hunkIndex >= 0)
+                {
+                    const CodeChangeHunk& hunk = mChangeHunks.at(hunkIndex);
+                    const int32 changeX = mGutter->width() - FOLD_CONTROL_WIDTH - CHANGE_MARKER_LANE_WIDTH + 1;
+                    if (hunk.Kind == CodeChangeKind::Deleted)
+                    {
+                        const int32 anchorY = hunk.IsAfterLastLine == true ? top + height : top;
+                        QPolygonF triangle;
+                        triangle << QPointF(changeX, anchorY - CHANGE_DELETED_HALF_HEIGHT)
+                                 << QPointF(changeX + CHANGE_BAR_WIDTH + 1, anchorY)
+                                 << QPointF(changeX, anchorY + CHANGE_DELETED_HALF_HEIGHT);
+                        painter.setPen(Qt::NoPen);
+                        painter.setBrush(ResolveCodeThemeColour(palette(), design::ThemeColour::DiffDeleted));
+                        painter.drawPolygon(triangle);
+                    }
+                    else if (hunk.Kind == CodeChangeKind::Added)
+                    {
+                        painter.fillRect(QRect(changeX, top, CHANGE_BAR_WIDTH, height),
+                                         ResolveCodeThemeColour(palette(), design::ThemeColour::DiffAdded));
+                    }
+                    else
+                    {
+                        painter.setBrush(Qt::NoBrush);
+                        painter.setPen(QPen(ResolveCodeThemeColour(palette(), design::ThemeColour::DiffModified), 1));
+                        painter.drawRect(QRect(changeX, top, CHANGE_BAR_WIDTH - 1, qMax(1, height - 1)));
+                    }
+                }
+            }
             if (mStructure->HasFold(block.blockNumber()) == true)
             {
                 const bool isCollapsed = lastFoldLine > block.blockNumber();

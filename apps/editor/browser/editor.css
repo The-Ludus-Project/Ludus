@@ -66,6 +66,9 @@
   --ludus-syntax-operator: #c6dce4;
   --ludus-syntax-punctuation: #b5c5c9;
   --ludus-syntax-invalid: #ff9ca9;
+  --ludus-diff-added: #65c98c;
+  --ludus-diff-modified: #68a8f0;
+  --ludus-diff-deleted: #e56b6f;
   --ludus-space-extra-small: 4px;
   --ludus-space-small: 8px;
   --ludus-space-medium: 12px;
@@ -152,6 +155,9 @@
     --ludus-syntax-operator: #42575f;
     --ludus-syntax-punctuation: #4c6267;
     --ludus-syntax-invalid: #9f2945;
+    --ludus-diff-added: #1a7535;
+    --ludus-diff-modified: #1d5fa7;
+    --ludus-diff-deleted: #b42318;
   }
 }
 @media (prefers-contrast: more) {
@@ -211,6 +217,9 @@
     --ludus-syntax-operator: #c6dce4;
     --ludus-syntax-punctuation: #b5c5c9;
     --ludus-syntax-invalid: #ff9ca9;
+    --ludus-diff-added: #8ef0a8;
+    --ludus-diff-modified: #94c8ff;
+    --ludus-diff-deleted: #ffb3aa;
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: light) {
@@ -270,6 +279,9 @@
     --ludus-syntax-operator: #42575f;
     --ludus-syntax-punctuation: #475b60;
     --ludus-syntax-invalid: #9f2945;
+    --ludus-diff-added: #0a5520;
+    --ludus-diff-modified: #0d4482;
+    --ludus-diff-deleted: #85170e;
   }
 }
 /* END generated design tokens */

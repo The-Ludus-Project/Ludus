@@ -1,14 +1,18 @@
 # Code editor architecture: shaders, scripts and project text
 
-Status: proposed target design, 2026-11-03, against `develop` at `eebc2f20`.
-The foundation it extends is implemented and documented in
+Status: M0–M8 delivered; M9 implementation complete (change markers, overview
+ruler, design tokens, shape-independent severity and change indicators,
+accessible announcements, browser-unavailable reporting and docs). Target design
+originally drafted 2026-11-03 against `develop` at `eebc2f20`.
+The foundation it extends is documented in
 [Source editing direction](editor-gui-systems.md#source-editing-direction):
 the document seam, compiler diagnostics, the `slangd` adapter and the formatter
 bounds. That section remains the owner of those implemented contracts; this page
-owns the target product, the remaining architecture and the delivery order. The
-implementation specification and prompts are in the
-[Kiro handoff](code-editor-kiro-handoff.md). Nothing below is implemented unless
-the [baseline](#baseline) says so.
+owns the product design, budgets and delivery order. The implementation
+specification and prompts are in the
+[Kiro handoff](code-editor-kiro-handoff.md). See the
+[task ledger](../../.kiro/specs/code-editor/tasks.md) for milestone evidence
+and remaining cross-platform reference runs.
 
 ## Goal
 
@@ -61,18 +65,20 @@ add one.
 
 ## Baseline
 
-What `develop` at `eebc2f20` already has, so that no milestone rebuilds it:
+Current implementation status through M9 (originally baselined against `develop` at `eebc2f20`):
 
 | Area | Implemented | Missing |
 | --- | --- | --- |
-| Surface | `CodeEditor` over `QPlainTextEdit`: line gutter, current-line and bracket highlight, indent guides, word wrap, font zoom, bracket pairing, auto-indent | Multi-cursor, column selection, folding, sticky scroll, overview ruler, inlay text, minimap |
-| Commands | Indent/outdent, toggle comment, duplicate/move/delete lines, go to line, bottom find/replace bar (case only) | Regex/whole-word/in-selection find, find in files, snippets, surround, expand selection |
-| Documents | `CodeDocumentHost` seam with UTF-8 edits, revisions and one owner history; render-graph package host | A host for ordinary project files; a tab per file; the Scripts work area still uses a bare `QPlainTextEdit`; standalone shaders and scripts open in an external editor |
-| Syntax | Single-line Slang lexer with multi-line state in `CodeSyntaxHighlighter` | Luau, C/C++, JSON, CMake and Markdown; structure for folding, outline or breadcrumbs |
-| Semantics | Lazy `slangd`: completion, signature help, symbols, definition, references, a Back/Forward history, and Quick Open over package files | Hover, live diagnostics, semantic tokens, inlay hints, rename, code actions, completion resolve, snippets; any non-Slang server |
-| Formatting | Explicit Format Document with pinned clang-format for shaders | Format selection, format on save, Luau and C++ profiles |
-| Diagnostics | Compiler/build markers anchored through edits, out-of-date marking, Error List navigation | Live analysis kept apart from build results; quick fixes |
-| Debugging | Scripts work area for Luau, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | Target qualification and author workflows tracked in M8 |
+| Surface | `CodeEditor` over `QPlainTextEdit`: line gutter, change markers, diagnostic shapes, overview ruler, multi-cursor, column selection, folding, sticky scroll, inlay text, current-line and bracket highlight, indent guides, word wrap, font zoom, bracket pairing, auto-indent | Minimap (deferred Tier 3) |
+| Commands | Indent/outdent, toggle comment, duplicate/move/delete lines, go to line, find/replace overlay (regex, whole word, in selection, preserve case), Find/Replace in Files, snippets, surround, expand/shrink selection | — |
+| Documents | `CodeDocumentHost` seam with UTF-8 edits, `CodeEditSet`, revisions and one owner history; file, script and render-graph package hosts; preview tabs and split groups; recovery journal and EditorConfig | — |
+| Syntax | Tree-sitter syntax service (8 languages) with async packed UTF-16 tokens, lexical fallback, folding, outline, breadcrumbs and sticky scroll | — |
+| Semantics | Generic `LanguageClient` LSP 3.17 client with `slangd`, `luslc lsp`, `luau-lsp` and `clangd` profiles: completion, resolve, snippets, signature help, hover, live analysis diagnostics, semantic tokens, inlay hints, rename, code actions, references | Luau asset/entity references ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)) |
+| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting | Format on save / format selection |
+| Diagnostics | Compiler/build markers anchored through edits, live analysis layer, distinct gutter/ruler shapes, accessible announcements, out-of-date marking, Error List navigation | — |
+| Debugging | Scripts work area for Luau over GameHost, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | — |
+| Change markers | Myers diff in `FoundationContainers` (`sequence_diff.hpp`), async `git show HEAD:<path>`, gutter/overview markers, keyboard-accessible peek and single-undo Revert Change | — |
+| Themes and accessibility | 20 `syntax.*` and 3 `diff.*` tokens in `config/design-tokens.json` (dark, light, high-contrast); shape-independent severity and change marks; accessible names, summaries and announcements; instant scroll (reduced-motion safe) | Cross-platform reference-machine qualification |
 
 The [developer tools](developer-tools.md) baseline from 2026-10-01 rejected an
 embedded code editor. The 2026-10-21 decision recorded in
