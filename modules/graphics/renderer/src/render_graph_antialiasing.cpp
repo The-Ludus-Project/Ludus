@@ -23,10 +23,10 @@ namespace
 /// Matches AntialiasingSettings in renderer_antialiasing.lusl.
 struct AntialiasingSettings final
 {
-    int32 Mode = 0;
-    int32 IsDisplayEncoded = 0;
-    int32 Reserved0 = 0;
-    int32 Reserved1 = 0;
+    float32 Mode = 0;
+    float32 IsDisplayEncoded = 0;
+    float32 Reserved0 = 0;
+    float32 Reserved1 = 0;
 };
 static_assert(sizeof(AntialiasingSettings) == sizeof(math::Vector4));
 constexpr uint32 FULLSCREEN_INDEX_COUNT = 6;
@@ -57,8 +57,8 @@ Status RenderGraphAntialiasing::create(const AntialiasingDescription& descriptio
         description.IsBalanced == true ? format::SpatialAntialiasing::Balanced : format::SpatialAntialiasing::Fast;
     const AntialiasingSettings settings
     {
-        .Mode = static_cast<int32>(mode),
-        .IsDisplayEncoded = description.IsDisplayEncoded == true ? 1 : 0,
+        .Mode = static_cast<float32>(mode),
+        .IsDisplayEncoded = description.IsDisplayEncoded == true ? 1.F : 0.F,
     };
     Status status = rhi::CreateRasterShader(mDevice, shader::Vertex(), mVertex);
     if (IsAccepted(status) == true)

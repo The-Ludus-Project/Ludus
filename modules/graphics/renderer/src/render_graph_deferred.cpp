@@ -1689,14 +1689,14 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     }
     if (mShouldFilter == false)
     {
-        return drawImage(inoutRenderer, view, description, description);
+        return drawImage(inoutRenderer, view, description, description.DepthLoad);
     }
     RenderGraphAntialiasing& antialiasing = mTargetsOrNull->mAntialiasing;
     rhi::RasterPassDescription image = description;
     image.Color = antialiasing.GetImage();
     image.ColorLoad = rhi::RasterLoad::Clear;
     image.DepthLoad = rhi::RasterLoad::Clear;
-    const Status status = drawImage(inoutRenderer, view, description, image);
+    const Status status = drawImage(inoutRenderer, view, image, description.DepthLoad);
     if (status != Status::Ready)
     {
         return status;
@@ -1707,8 +1707,8 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
 }
 Status RenderGraphDeferredPass::drawImage(Renderer& inoutRenderer,
                                           PreparedView view,
-                                          const rhi::RasterPassDescription& description,
-                                          const rhi::RasterPassDescription& image) noexcept
+                                          const rhi::RasterPassDescription& image,
+                                          rhi::RasterLoad depthLoad) noexcept
 {
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
     RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
@@ -1760,7 +1760,7 @@ Status RenderGraphDeferredPass::drawImage(Renderer& inoutRenderer,
             return status;
         }
     }
-    if (description.DepthLoad == rhi::RasterLoad::Load)
+    if (depthLoad == rhi::RasterLoad::Load)
     {
         const rhi::GpuScope scope(program.mDevice, program.mDepthScope);
         rhi::RasterPassDescription copy;
@@ -1787,7 +1787,7 @@ Status RenderGraphDeferredPass::drawImage(Renderer& inoutRenderer,
     rhi::RasterPassDescription geometry;
     geometry.Colors = colors.GetData();
     geometry.ColorCount = colors.GetSize();
-    geometry.DepthLoad = description.DepthLoad;
+    geometry.DepthLoad = depthLoad;
     geometry.DepthStore = rhi::RasterStore::Store;
     Status status = Status::NotReady;
     {

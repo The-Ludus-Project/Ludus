@@ -255,12 +255,12 @@ private:
     [[nodiscard]] rhi::RasterStatus pollSkin() noexcept;
     [[nodiscard]] rhi::RasterStatus pollScreenSpaceGi() noexcept;
     /// Draw the view, overlays included, into image.
-    /// @param description The operation's authored attachments, whose depth holds an optional prepass.
-    /// @param image Where the finished color and depth go: description itself, or the image a filter reads.
+    /// @param image Where the finished color and depth go: the operation's attachments, or the image a filter reads.
+    /// @param depthLoad The operation's authored depth load; Load means its depth holds a prepass.
     [[nodiscard]] rhi::RasterStatus drawImage(Renderer& inoutRenderer,
                                               PreparedView view,
-                                              const rhi::RasterPassDescription& description,
-                                              const rhi::RasterPassDescription& image) noexcept;
+                                              const rhi::RasterPassDescription& image,
+                                              rhi::RasterLoad depthLoad) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkin(const rhi::RasterPassDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
     /// Hold the view's shared lighting environment and bind its pass (and, in test builds, its probe) once ready.

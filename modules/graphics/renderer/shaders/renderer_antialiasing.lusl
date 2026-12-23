@@ -5,14 +5,15 @@
 #include "renderer_deferred_fullscreen.luslh"
 #include "spatial_antialiasing.luslh"
 
+// Floats hold the small integer codes: browser raster uniforms admit no integer fields.
 struct AntialiasingSettings
 {
     /// SpatialAntialiasing code, ANTIALIASING_FAST or ANTIALIASING_BALANCED.
-    int32 Mode;
+    float32 Mode;
     /// Nonzero when the colour holds sRGB codes.
-    int32 IsDisplayEncoded;
-    int32 Reserved0;
-    int32 Reserved1;
+    float32 IsDisplayEncoded;
+    float32 Reserved0;
+    float32 Reserved1;
 };
 
 ConstantBuffer<AntialiasingSettings> settings;
@@ -33,7 +34,7 @@ float32x3 ApproximateSrgbDecoding(in float32x3 code)
 // passes find the same edges and blend them by the same weights, without a power per load.
 float32 ComputeLuma(in float32x3 color)
 {
-    float32x3 linearColor = settings.IsDisplayEncoded != 0 ? ApproximateSrgbDecoding(color) : color;
+    float32x3 linearColor = settings.IsDisplayEncoded > 0.5 ? ApproximateSrgbDecoding(color) : color;
     return sqrt(max(dot(linearColor, LUMA_WEIGHTS), 0.0));
 }
 
@@ -59,7 +60,7 @@ AntialiasingOutput AntialiasingMain(in DeferredVarying input)
     uint32x2 dimensions = sceneColor.GetDimensions();
     StoredPixels pixels = { .Size = int32x2(int32(dimensions.x), int32(dimensions.y)) };
     float32x4 centre = sceneColor.Load(int32x3(pixel, 0));
-    AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, ComputeLuma(centre.rgb), settings.Mode);
+    AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, ComputeLuma(centre.rgb), int32(settings.Mode));
     float32x4 across = sceneColor.Load(int32x3(ClampPixel(pixel + blend.OffsetPixel, pixels.Size), 0));
     AntialiasingOutput output =
     {
