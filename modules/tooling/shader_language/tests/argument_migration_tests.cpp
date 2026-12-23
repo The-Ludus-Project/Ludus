@@ -36,6 +36,7 @@ using ludus::foundation::usize;
 class Project final
 {
 public:
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a path, then the text of its file.
     Project& AddFile(std::string_view path, std::string_view text, SourceOwner owner = SourceOwner::Author)
     {
         mPaths.Add(std::string(path));
@@ -182,7 +183,7 @@ void RequireMigrated(std::string_view input, std::string_view expected, std::str
     CHECK(project.DescribeNotes() == notes);
     if (notes.empty() == true)
     {
-        CHECK(project.CheckDirectional() == "");
+        CHECK(project.CheckDirectional().empty() == true);
     }
     project.Migrate();
     CHECK(project.GetPlan().Edits.IsEmpty() == true);
@@ -455,6 +456,54 @@ TEST_CASE("LUSL migration leaves macro text and inactive code alone", "[shader-l
               "void G()\n{\n    float32 sink = 0.0;\n    F(value => sink);\n#if WIDE\n    F(value => "
               "sink);\n#endif\n}\n");
     }
+}
+
+TEST_CASE("LUSL migration keeps every configuration of a call split by directives", "[shader-language][migration]")
+{
+    constexpr std::string_view FUNCTION =
+        "void F(in float32 v, out float32 outArea)\n{\n    outArea = v;\n}\nvoid G()\n{\n    float32 s = 0.0;\n";
+    constexpr std::string_view MARKED = "    F(1.0,\n#if WIDE\n    out s\n#else\n    out s\n#endif\n    );\n}\n";
+    constexpr std::string_view LABELLED =
+        "    F(v = 1.0,\n#if WIDE\n    outArea => s\n#else\n    outArea => s\n#endif\n    );\n}\n";
+    for (const std::string_view value : {"0", "1"})
+    {
+        // Either branch may be the one this configuration compiles.
+        Project marked;
+        marked.AddFile("main.lusl", std::string(FUNCTION) + std::string(MARKED))
+            .AddProgram("main.lusl")
+            .Define("WIDE", value);
+        marked.Migrate();
+        INFO(marked.DescribeMessages());
+        CHECK(marked.DescribeNotes().find("inactive-code 8") != std::string::npos);
+        CHECK(marked.GetText().ends_with(MARKED) == true);
+
+        // A label in the other branch keeps the parameter's name everywhere.
+        Project labelled;
+        labelled.AddFile("main.lusl", std::string(FUNCTION) + std::string(LABELLED))
+            .AddProgram("main.lusl")
+            .Define("WIDE", value);
+        labelled.Migrate();
+        INFO(labelled.DescribeMessages());
+        CHECK(labelled.DescribeNotes().starts_with("unavailable-caller ") == true);
+        CHECK(labelled.GetText() == std::string(FUNCTION) + std::string(LABELLED));
+    }
+    // The label may also stand in a macro that this configuration does not use.
+    Project macro;
+    macro
+        .AddFile("main.lusl",
+                 "#define TARGET outArea => s\n" + std::string(FUNCTION) +
+                     "#if WIDE\n    F(v = 1.0, TARGET);\n#endif\n}\n")
+        .AddProgram("main.lusl")
+        .Define("WIDE", "0");
+    macro.Migrate();
+    CHECK(macro.DescribeNotes() == "unavailable-caller 1");
+    CHECK(macro.GetText().find("out float32 outArea") != std::string::npos);
+}
+
+TEST_CASE("LUSL migration drops a repeated prefix at once", "[shader-language][migration]")
+{
+    RequireMigrated("void F(out float32 outOutArea)\n{\n    outOutArea = 1.0;\n}\n",
+                    "void F(out float32 area)\n{\n    area = 1.0;\n}\n");
 }
 
 TEST_CASE("LUSL migration covers headers shared by programs", "[shader-language][migration]")

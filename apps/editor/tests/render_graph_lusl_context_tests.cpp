@@ -275,21 +275,51 @@ TEST_CASE("An in-process LUSL context names the repair for a source it cannot se
                                                      SOURCE});
 
     const auto fails = [&](const QString& source, const QString& identity, const QString& repair) {
-        const RenderGraphLuslContext before = context;
         error.clear();
         CHECK(MakeRenderGraphLuslContext(files, MANIFEST, source, identity, context, error) == false);
         INFO(error.toStdString());
         CHECK(error.contains(repair) == true);
-        CHECK(context.Selected == before.Selected);
-        CHECK(context.Files == before.Files);
+        CHECK(context.Files.isEmpty() == true);
+        CHECK(context.Arguments.isEmpty() == true);
     };
     fails(SOURCE, QStringLiteral("Removed"), QStringLiteral("Choose another shader context"));
+    // The programs that do compile the source stay available to choose.
+    CHECK(context.Contexts.size() == 2);
     files.insert(QStringLiteral("main_shaders/unused.luslh"), "#pragma once\n");
     fails(QStringLiteral("main_shaders/unused.luslh"), {}, QStringLiteral("Include it from a .lusl program source"));
     files.insert(HEADER, "#include \"graph_resources.luslh\"\n");
     fails(SOURCE, {}, QStringLiteral("native Editor"));
     files.insert(MANIFEST, "{");
     fails(SOURCE, {}, QStringLiteral("not valid JSON"));
+    CHECK(context.Contexts.isEmpty() == true);
+}
+
+TEST_CASE("A header opens in a program the browser can describe", "[editor][render-graph][assistance][lusl-context]")
+{
+    // `Early` sorts first and reads the same header, but needs a header only the build generates.
+    const QString early = QStringLiteral("main_shaders/early.lusl");
+    QMap<QString, QByteArray> files = MakePackage();
+    files.insert(early, "#include \"graph_resources.luslh\"\n" + files.value(SOURCE));
+    QJsonObject manifest = QJsonDocument::fromJson(files.value(MANIFEST)).object();
+    QJsonArray programs = manifest.value(QStringLiteral("programs")).toArray();
+    QJsonObject program = programs.at(0).toObject();
+    program.insert(QStringLiteral("id"), QStringLiteral("Early"));
+    program.insert(QStringLiteral("source"), early);
+    programs.append(program);
+    manifest.insert(QStringLiteral("programs"), programs);
+    files.insert(MANIFEST, QJsonDocument(manifest).toJson());
+
+    RenderGraphLuslContext context;
+    QString error;
+    REQUIRE(MakeRenderGraphLuslContext(files, MANIFEST, HEADER, {}, context, error) == true);
+    CHECK(context.Selected == QStringLiteral("Reads"));
+    CHECK(context.Contexts.size() == 3);
+    // Choosing it by name explains why it has no assistance, and the others stay in the list.
+    CHECK(MakeRenderGraphLuslContext(files, MANIFEST, HEADER, QStringLiteral("Early"), context, error) == false);
+    CHECK(error.contains(QStringLiteral("graph_resources.luslh")) == true);
+    CHECK(context.Selected == QStringLiteral("Early"));
+    CHECK(context.Contexts.size() == 3);
+    CHECK(context.Files.isEmpty() == true);
 }
 
 TEST_CASE("The browser's assistance completes, colors and follows program contexts without a process",
@@ -368,4 +398,5 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
     REQUIRE(QTest::qWaitFor(hasReason, REPLY_WAIT_MILLISECONDS) == true);
     CHECK(editor.GetAnalysisDiagnosticCount() == 0);
     CHECK(graph.GetDraft(SOURCE) == original);
+    CHECK(editor.GetShaderContextState().Contexts.size() == 2);
 }

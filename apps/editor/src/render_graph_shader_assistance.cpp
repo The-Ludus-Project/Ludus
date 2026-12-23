@@ -480,6 +480,9 @@ bool RenderGraphShaderAssistance::stageInProcess(const RenderGraphLuslContext& c
             if (QDir().mkpath(QFileInfo(path).absolutePath()) == false || output.open(QIODevice::WriteOnly) == false ||
                 output.write(file.value()) != file.value().size() || output.flush() == false)
             {
+                // A later attempt would otherwise take the truncated file for the whole one.
+                output.close();
+                static_cast<void>(QDir(directory).removeRecursively());
                 return false;
             }
         }
@@ -519,7 +522,7 @@ void RenderGraphShaderAssistance::prepareInProcess()
     RenderGraphLuslContext context;
     QString error;
     bool isPrepared = MakeRenderGraphLuslContext(files, mManifest, mFile, mSelectedContext, context, error);
-    if (isPrepared == true && mPreferredContext.isEmpty() == false)
+    if (context.Contexts.isEmpty() == false && mPreferredContext.isEmpty() == false)
     {
         const QString preferred = findPreferredContext(QJsonObject{{QStringLiteral("contexts"), context.Contexts}});
         mPreferredContext.clear();
@@ -538,6 +541,14 @@ void RenderGraphShaderAssistance::prepareInProcess()
         // Results of the last context may no longer hold; the syntax colors stay.
         mShouldStartAnalysis = false;
         mAssistance.ClearContext();
+        if (context.Contexts.isEmpty() == false)
+        {
+            // Another program may still be described; let the author choose it.
+            setContexts(QJsonObject{
+                {QStringLiteral("contexts"), context.Contexts},
+                {QStringLiteral("context"), context.Selected},
+            });
+        }
         setStatus(error);
         return;
     }

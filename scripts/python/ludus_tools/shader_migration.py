@@ -8,6 +8,7 @@ import difflib
 import os
 from pathlib import Path
 import posixpath
+import re
 import subprocess
 import tempfile
 
@@ -15,6 +16,8 @@ from . import render_graph_build as build
 from . import render_graph_language as language
 
 EXIT_CODE_USAGE = 2
+# The last line luslc writes when it read every program and wrote every edited file.
+SUMMARY = re.compile(r'luslc: \d+ calls and \d+ parameter names in \d+ files changed')
 
 
 def _package_sources(root):
@@ -119,6 +122,12 @@ def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None,
             build.fail('Tools', str(manifest), f'luslc could not run: {error}')
         build.require(result.returncode != EXIT_CODE_USAGE and result.returncode >= 0, 'Tools', str(tool),
                       'this luslc has no argument migration; select the SDK that matches these tools')
+        # luslc also exits with 1 for notes about programs with errors, which the author reads below.
+        problems = [line for line in result.stderr.splitlines() if ': note ' not in line]
+        build.require(len(problems) == 1 and SUMMARY.match(problems[0]), 'Source', str(manifest),
+                      'luslc did not finish the migration; nothing was changed: ' +
+                      ('; '.join(line for line in problems if not SUMMARY.match(line)) or
+                       f'exit code {result.returncode}'))
         changes = {}
         for relative, data in sorted(staged.items()):
             edited = stage.path(relative).read_bytes()

@@ -906,8 +906,8 @@ the place, the reason and the owner or manual fix:
 | --- | --- |
 | `program-errors` | Everything in a program that does not check. Repair it first |
 | `name-collision`, `name-capture`, `reserved-name` | A parameter whose shorter name is taken, would mean something else in the body, or is a keyword or macro |
-| `macro-text`, `inactive-code` | Text a macro writes, or that no given program compiles |
-| `unavailable-caller` | A header's parameter while other callers may exist |
+| `macro-text`, `inactive-code` | Text a macro writes, text that no given program compiles, or a call whose argument list contains a directive such as `#if` |
+| `unavailable-caller` | A header's parameter while other callers may exist, or a parameter that a call this migration cannot edit names |
 | `ambiguous-text` | Text the programs resolve differently |
 | `generated-file`, `external-file` | Files a generator or another package, such as the SDK, owns |
 | `verification-failed` | All edits, when the edited programs would not check the same way |
@@ -1693,7 +1693,9 @@ generated `.lusl.slang` module stays Slang):
   as the build generates them; a test compares both generators over every shipped
   package. `graph_resources.luslh` and `graph_payload.luslh` need the shader
   compilers. A program that includes either gets syntax colors and formatting
-  only, and the status line names the header and the native Editor.
+  only, and the status line names the header and the native Editor. For a header that
+  several programs include, the Editor starts with the first program it can
+  describe; the others stay in the **Shader context** list.
 
 ### Signature help
 

@@ -24,11 +24,13 @@ struct RenderGraphLuslContext final
 
 /// Build the context of LUSL `source` in a package draft without the project tooling, for the browser Editor, which can
 /// run neither Python nor Slang. `files` maps package-relative paths to bytes, `manifest` names the shader build
-/// manifest among them and `context` one of its programs, or is empty for the first that compiles `source`.
+/// manifest among them and `context` one of its programs, or is empty for the first that compiles `source` and can be
+/// described.
 ///
-/// The schema and setting headers match the ones the build generates from the same manifest. False, preserving
-/// outContext and naming the repair in outError, when no program compiles the source, the manifest cannot be read, or
+/// The schema and setting headers match the ones the build generates from the same manifest. False, naming the repair
+/// in outError, when no program compiles the source, the manifest cannot be read, or
 /// the program includes a header that only the build can generate (graph_resources.luslh, graph_payload.luslh).
+/// outContext then holds only the Contexts found and the Selected one that failed, so that another can be chosen.
 [[nodiscard]] bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
                                               const QString& manifest,
                                               const QString& source,

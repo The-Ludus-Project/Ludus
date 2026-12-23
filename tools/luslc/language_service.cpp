@@ -2617,6 +2617,11 @@ private:
             {
                 return nullptr;
             }
+            // An action edits the open document only, so a rename that a header would have to follow is withheld.
+            for (usize i = 1; i < owners.GetSize(); ++i)
+            {
+                owners[i] = owners[i] == language::SourceOwner::Author ? language::SourceOwner::External : owners[i];
+            }
             language::MigrationOptions options;
             options.ShouldRenameParameters = shouldRename;
             options.AreHeaderCallersKnown = false;
@@ -2648,8 +2653,9 @@ private:
     }
 
     /// The innermost call around `range` that has a writable parameter and an argument written
-    /// positionally or with an `out` or `inout` mark.
-    [[nodiscard]] bool findLegacyCall(const ByteSpan& range, ByteSpan& outCall) const noexcept
+    /// positionally or with an `out` or `inout` mark. `outCallee` receives the place of the function's name.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the call, then the name in it.
+    [[nodiscard]] bool findLegacyCall(const ByteSpan& range, ByteSpan& outCall, ByteSpan& outCallee) const noexcept
     {
         language::ParameterBindings bindings;
         if (mAnalysis.HasModel == false || language::CollectParameterBindings(mAnalysis.Request,
@@ -2680,6 +2686,9 @@ private:
                 range.Last <= span.Last && (isFound == false || span.Last - span.First < outCall.Last - outCall.First))
             {
                 outCall = span;
+                const uint32 name = mAnalysis.Tree.Nodes[mAnalysis.Tree.Nodes[call].FirstChild].Token;
+                const usize place = mAnalysis.Preprocessed.Tokens[name].Location.ByteOffset;
+                outCallee = { .First = place, .Last = place };
                 isFound = true;
             }
             first = last;
@@ -2716,9 +2725,9 @@ private:
     /// Write one migration action for the edits of `plan` in `span` of the analyzed document; nothing
     /// when there are none. `isPreviewed` asks the user to confirm the edits first.
     void writeMigrationAction(parsing::JsonWriter& inoutWriter,
+                              std::string_view title,
                               const language::MigrationPlan& plan,
                               const ByteSpan& span,
-                              std::string_view title,
                               std::string_view descriptionOrEmpty,
                               bool& inoutIsFirst) noexcept
     {
@@ -2820,6 +2829,20 @@ private:
         return false;
     }
 
+    /// True when the migration left something at `span` of the analyzed document alone.
+    [[nodiscard]] static bool hasNoteIn(const language::MigrationPlan& plan, const ByteSpan& span) noexcept
+    {
+        for (const language::MigrationNote& note : plan.Notes)
+        {
+            if (note.Issue != language::MigrationIssue::ProgramErrors && note.Location.FileIndex == 0 &&
+                span.First <= note.Location.ByteOffset && note.Location.ByteOffset <= span.Last)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Offer the argument migration of the call and the parameters `range` touches, and of the whole
     /// file on an explicit request. Edits are versioned and stay in the analyzed document; a place the
     /// migration leaves alone gets a disabled action with the reason and the manual fix.
@@ -2836,14 +2859,20 @@ private:
         }
         const ByteSpan whole{ .First = 0, .Last = document.Text.GetSize() };
         ByteSpan call;
-        const bool isAtCall = findLegacyCall(range, call);
+        ByteSpan callee;
+        const bool isAtCall = findLegacyCall(range, call, callee);
         const language::MigrationPlan* bindingsOrNull =
             isAtCall == true || isAutomatic == false ? getPlan(false) : nullptr;
         if (bindingsOrNull != nullptr && isAtCall == true)
         {
-            if (hasEditIn(*bindingsOrNull, call, language::MigrationEditKind::ArgumentBinding) == true)
+            if (hasNoteIn(*bindingsOrNull, callee) == true)
             {
-                writeMigrationAction(inoutWriter, *bindingsOrNull, call, MIGRATE_CALL_TITLE, {}, inoutIsFirst);
+                // Only calls nested in this one can be rewritten.
+                writeBlockedMigration(inoutWriter, *bindingsOrNull, callee, MIGRATE_CALL_TITLE, inoutIsFirst);
+            }
+            else if (hasEditIn(*bindingsOrNull, call, language::MigrationEditKind::ArgumentBinding) == true)
+            {
+                writeMigrationAction(inoutWriter, MIGRATE_CALL_TITLE, *bindingsOrNull, call, {}, inoutIsFirst);
             }
             else
             {
@@ -2853,9 +2882,9 @@ private:
         if (bindingsOrNull != nullptr && isAutomatic == false)
         {
             writeMigrationAction(inoutWriter,
+                                 MIGRATE_FILE_TITLE,
                                  *bindingsOrNull,
                                  whole,
-                                 MIGRATE_FILE_TITLE,
                                  "Names every argument of each call with an out or inout parameter and writes =, => or "
                                  "<=> from the declared direction. Expressions, their order and comments stay.",
                                  inoutIsFirst);
@@ -2875,9 +2904,9 @@ private:
         if (hasEditIn(*renamesOrNull, whole, language::MigrationEditKind::ParameterName) == true)
         {
             writeMigrationAction(inoutWriter,
+                                 RENAME_PARAMETERS_TITLE,
                                  *renamesOrNull,
                                  whole,
-                                 RENAME_PARAMETERS_TITLE,
                                  "Renames each parameter with its uses in the function body and its callers' labels, "
                                  "and writes the callers' arguments with direction operators. Callers' variables keep "
                                  "their names.",

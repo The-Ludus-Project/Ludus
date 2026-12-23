@@ -515,7 +515,7 @@ void Set(in uint32 value, out uint32 result)
 TEST_CASE("An unfinished call may leave out required arguments", "[shader-language][directional]")
 {
     // `|` marks the function name of the call the author is still writing.
-    const auto check = [](std::string body) {
+    const auto check = [](const std::string& body) {
         std::string text = std::string(PRELUDE) + "void Overload(in uint32 count, in uint32 size)\n{\n}\n" +
                            "void Overload(in uint32 count, in float32 weight)\n{\n}\n" +
                            "void Caller(in Ray ray, inout Queries queries)\n{\n    " + body + "\n}\n";

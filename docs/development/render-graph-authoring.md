@@ -6061,7 +6061,8 @@ today, so migrating is optional.
     and what to do, such as text a macro writes or a file a generator owns.
 
 3. Run it again with `--write` to replace the sources. If a file changed since it
-   was read, nothing is written; run the command again.
+   was read, or `luslc` could not read the whole package, nothing is written and
+   the command says why.
 4. Align the new operators with **Format Document** or `luslc format --write`,
    then build the graph.
 

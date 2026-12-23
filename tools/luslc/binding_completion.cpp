@@ -220,17 +220,42 @@ private:
                : std::string_view{};
 }
 
-/// True when a variable, or a parameter of a function other than the callee, is named `name`.
+/// The function whose name is the last one before the caret, which holds the call, or NO_SYMBOL.
+[[nodiscard]] uint32 FindEnclosingFunction(const BindingQuery& query) noexcept
+{
+    const language::SemanticModel& model = query.Model;
+    uint32 function = language::NO_SYMBOL;
+    usize last = 0;
+    for (uint32 i = 0; i < model.Symbols.GetSize(); ++i)
+    {
+        const uint32 name = model.Symbols[i].NameToken;
+        if (model.Symbols[i].Kind != language::SymbolKind::Function || name >= query.Preprocessed.Tokens.GetSize())
+        {
+            continue;
+        }
+        const language::SourceLocation& location = query.Preprocessed.Tokens[name].Location;
+        if (location.FileIndex == 0 && location.ByteOffset < query.Caret && location.ByteOffset >= last)
+        {
+            function = i;
+            last = location.ByteOffset;
+        }
+    }
+    return function;
+}
+
+/// True when a variable, or a parameter other than those the call would bind, is named `name`. The function
+/// around the call may be an overload of the callee; its own parameters are variables there.
 [[nodiscard]] bool HasVariable(const BindingQuery& query, std::string_view name) noexcept
 {
     const language::SemanticModel& model = query.Model;
+    const uint32 enclosing = FindEnclosingFunction(query);
     for (uint32 i = 0; i < model.Symbols.GetSize(); ++i)
     {
         const language::Symbol& declared = model.Symbols[i];
-        const bool isValue =
-            declared.Kind == language::SymbolKind::Variable ||
-            (declared.Kind == language::SymbolKind::Parameter &&
-             (declared.Parent == language::NO_SYMBOL || SpellSymbol(query, declared.Parent) != query.Site.Callee));
+        const bool isValue = declared.Kind == language::SymbolKind::Variable ||
+                             (declared.Kind == language::SymbolKind::Parameter &&
+                              (declared.Parent == language::NO_SYMBOL || declared.Parent == enclosing ||
+                               SpellSymbol(query, declared.Parent) != query.Site.Callee));
         if (isValue == true && SpellSymbol(query, i) == name)
         {
             return true;

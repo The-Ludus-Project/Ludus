@@ -90,7 +90,7 @@ constexpr qsizetype VISIBILITY_STATIC_FIELDS = 8;
 /// How the generated wrapper of `program` declares `binding`.
 [[nodiscard]] QString GetBindingType(const QJsonObject& program, const QJsonObject& binding)
 {
-    const QString schema = ReadText(binding, QLatin1StringView("schema"));
+    QString schema = ReadText(binding, QLatin1StringView("schema"));
     if (IsRayStage(ReadText(program, QLatin1StringView("stage"))) == false)
     {
         return schema;
@@ -102,6 +102,7 @@ constexpr qsizetype VISIBILITY_STATIC_FIELDS = 8;
 }
 
 /// The programs a forward or deferred scene interface of the manifest's techniques calls.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the programs, then the techniques.
 [[nodiscard]] QSet<QString> FindForwardPrograms(const QMap<QString, QJsonObject>& programs,
                                                 const QMap<QString, QJsonObject>& techniques)
 {
@@ -363,6 +364,19 @@ void AddSdkHeaders(QMap<QString, QByteArray>& inoutFiles)
         }
     }
 }
+
+/// The first of `provided` that only the build can generate, or empty.
+[[nodiscard]] QString FindBuildHeader(const QSet<QString>& provided)
+{
+    for (const QString& name : {QStringLiteral("graph_resources.luslh"), QStringLiteral("graph_payload.luslh")})
+    {
+        if (provided.contains(name) == true)
+        {
+            return name;
+        }
+    }
+    return {};
+}
 } // namespace
 
 bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
@@ -372,6 +386,7 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
                                 RenderGraphLuslContext& outContext,
                                 QString& outError)
 {
+    outContext = {};
     const QJsonDocument document = QJsonDocument::fromJson(files.value(manifest));
     if (document.isObject() == false)
     {
@@ -401,7 +416,9 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
             {QStringLiteral("stage"), ReadText(entry.value(), QLatin1StringView("stage"))},
             {QStringLiteral("programs"), QJsonArray{entry.key()}},
         });
-        if (selected.isEmpty() == true || entry.key() == context)
+        const bool isBetterDefault = context.isEmpty() == true && FindBuildHeader(provided).isEmpty() == false &&
+                                     FindBuildHeader(candidateProvided).isEmpty() == true;
+        if (selected.isEmpty() == true || entry.key() == context || isBetterDefault == true)
         {
             selected = entry.value();
             closure = candidate;
@@ -417,22 +434,22 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
                                         "Retry assistance.");
         return false;
     }
+    outContext.Contexts = result.Contexts;
+    outContext.Selected = context.isEmpty() == true ? GetId(selected) : context;
     if (context.isEmpty() == false && GetId(selected) != context)
     {
         outError =
             QStringLiteral("Program '%1' no longer compiles this source. Choose another shader context.").arg(context);
         return false;
     }
-    for (const QString& name : {QStringLiteral("graph_resources.luslh"), QStringLiteral("graph_payload.luslh")})
+    const QString buildHeader = FindBuildHeader(provided);
+    if (buildHeader.isEmpty() == false)
     {
-        if (provided.contains(name) == true)
-        {
-            outError = QStringLiteral("Program '%1' includes %2, which only the native Editor's build generates. Open "
-                                      "this project there for LUSL assistance; editing, syntax colors and formatting "
-                                      "keep working here.")
-                           .arg(GetId(selected), name);
-            return false;
-        }
+        outError = QStringLiteral("Program '%1' includes %2, which only the native Editor's build generates. Open "
+                                  "this project there for LUSL assistance; editing, syntax colors and formatting "
+                                  "keep working here.")
+                       .arg(GetId(selected), buildHeader);
+        return false;
     }
     const QString module = ReadText(selected, QLatin1StringView("source"));
     QByteArray schemas;

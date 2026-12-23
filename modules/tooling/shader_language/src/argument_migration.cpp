@@ -221,8 +221,48 @@ private:
             }
             total += static_cast<uint32>(mFiles[i].Text.GetSize()) + 1;
         }
-        return mIsCompiled.TryResize(total, 0) == true && mParameterAt.TryResize(total, NO_RECORD) == true &&
-               mCallAt.TryResize(total, NO_RECORD) == true;
+        return mIsCompiled.TryResize(total, 0) == true && mIsDirective.TryResize(total, 0) == true &&
+               mParameterAt.TryResize(total, NO_RECORD) == true && mCallAt.TryResize(total, NO_RECORD) == true &&
+               lexFiles() == true;
+    }
+
+    /// Lex the raw text of every LUSL file and mark where its directives start.
+    [[nodiscard]] bool lexFiles() noexcept
+    {
+        if (mRawTokens.TryResize(mFiles.GetSize()) == false)
+        {
+            return false;
+        }
+        for (usize file = 0; file < mFiles.GetSize(); ++file)
+        {
+            if (IsLanguageFile(getPath(file)) == false)
+            {
+                continue;
+            }
+            Array<Diagnostic> diagnostics;
+            usize droppedCount = 0;
+            internal::DiagnosticSink sink(diagnostics, droppedCount);
+            internal::LexInput input;
+            input.Text = getText(file);
+            input.FileIndex = static_cast<uint16>(file);
+            if (internal::LexText(input, mRawTokens[file], sink) == internal::LexOutcome::OutOfMemory)
+            {
+                return false;
+            }
+            for (const Token& token : mRawTokens[file])
+            {
+                if (isDirectiveStart(token) == true)
+                {
+                    mIsDirective[getPlace(token.Location)] = 1;
+                }
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] static bool isDirectiveStart(const Token& token) noexcept
+    {
+        return token.IsAtLineStart == true && token.Symbol == Punctuator::Hash;
     }
 
     [[nodiscard]] std::string_view getText(usize file) const noexcept
@@ -469,7 +509,13 @@ private:
         {
             return result;
         }
-        const std::string_view rest = name.substr(prefix.size());
+        // A repeated prefix goes too, so migrating the result again changes nothing.
+        const std::string_view repeated = parameter.Direction == ParameterDirection::Out ? "Out" : "Inout";
+        std::string_view rest = name.substr(prefix.size());
+        while (internal::HasWordPrefix(rest, repeated) == true)
+        {
+            rest.remove_prefix(repeated.size());
+        }
         const char first = internal::ToLower(rest[0]);
         bool isOk = true;
         if (isBool == true && internal::IsQuestion(rest, true) == false)
@@ -632,12 +678,12 @@ private:
             {
                 block(record,
                       MigrationIssue::UnavailableCaller,
-                      location,
+                      mParameters[record].Location,
                       ComposeMessage("'",
                                      getPath(location.FileIndex),
                                      "' names parameter '",
                                      mParameters[record].Name,
-                                     "' and cannot be edited; its owner must change first"));
+                                     "' and is not edited here; migrate it first, or rename both by hand"));
                 continue;
             }
             const usize place = getPlace(location);
@@ -859,6 +905,16 @@ private:
             addOwnerNote(location);
             return;
         }
+        if (hasDirective(location, getUseLocation(getNode(call).LastToken)) == true)
+        {
+            // Another configuration may give the call other arguments, which would keep the old form.
+            addNote(MigrationIssue::InactiveCode,
+                    location,
+                    ComposeMessage("a preprocessor directive splits the arguments of '",
+                                   spell(callee),
+                                   "'; name them by hand in every branch"));
+            return;
+        }
         MigratedCall record;
         record.Location = location;
         record.FirstArgument = static_cast<uint32>(mArguments.GetSize());
@@ -903,6 +959,24 @@ private:
         {
             mIsOutOfMemory = true;
         }
+    }
+
+    /// True when a directive stands between two places, or an included file holds the second.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first place, then the last.
+    [[nodiscard]] bool hasDirective(const SourceLocation& first, const SourceLocation& last) const noexcept
+    {
+        if (first.FileIndex != last.FileIndex || isInFile(last) == false)
+        {
+            return true;
+        }
+        for (usize place = getPlace(first); place < getPlace(last); ++place)
+        {
+            if (mIsDirective[place] != 0)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Remember marked arguments the checker did not bind, as in a template that no program uses.
@@ -1028,18 +1102,9 @@ private:
     {
         for (usize file = 0; file < mFiles.GetSize() && mIsOutOfMemory == false; ++file)
         {
-            if (IsLanguageFile(getPath(file)) == false)
-            {
-                continue;
-            }
-            Array<Token> tokens;
-            Array<Diagnostic> diagnostics;
-            usize droppedCount = 0;
-            internal::DiagnosticSink sink(diagnostics, droppedCount);
-            internal::LexInput input;
-            input.Text = getText(file);
-            input.FileIndex = static_cast<uint16>(file);
-            if (internal::LexText(input, tokens, sink) == internal::LexOutcome::OutOfMemory)
+            const Array<Token>& tokens = mRawTokens[file];
+            Array<Punctuator> before;
+            if (findPrecedingSymbols(tokens, before) == false)
             {
                 mIsOutOfMemory = true;
                 return;
@@ -1051,7 +1116,7 @@ private:
                 {
                     continue;
                 }
-                if (hasMarkNote == false && isMarkedArgument(tokens, i) == true)
+                if (hasMarkNote == false && isMarkedArgument(tokens, i, before[i]) == true)
                 {
                     hasMarkNote = true;
                     addNote(MigrationIssue::InactiveCode,
@@ -1059,9 +1124,51 @@ private:
                             ComposeMessage("no given program compiles this call; migrate with a program and "
                                            "configuration that do, or name its arguments by hand"));
                 }
-                blockUncompiledName(tokens, i);
+                blockUncompiledName(tokens, i, before[i]);
             }
         }
+    }
+
+    /// For each raw token, the symbol before it in its own configuration: a branch of `#if` continues
+    /// the text before the `#if`, not the branch above it. A name in a macro's body may begin an argument,
+    /// so it counts as following a comma. False when out of memory.
+    [[nodiscard]] bool findPrecedingSymbols(const Array<Token>& tokens, Array<Punctuator>& outBefore) const noexcept
+    {
+        Array<Punctuator> branches;
+        Punctuator previous = Punctuator::None;
+        bool isStored = outBefore.TryResize(tokens.GetSize(), Punctuator::None);
+        for (usize i = 0; isStored == true && i < tokens.GetSize(); ++i)
+        {
+            if (isDirectiveStart(tokens[i]) == false)
+            {
+                outBefore[i] = previous;
+                previous = tokens[i].Symbol;
+                continue;
+            }
+            const usize directive = i;
+            while (i + 1 < tokens.GetSize() && tokens[i + 1].IsAtLineStart == false)
+            {
+                const Punctuator written = tokens[i].Symbol;
+                ++i;
+                outBefore[i] = written == Punctuator::None || written == Punctuator::RightParenthesis
+                                   ? Punctuator::Comma
+                                   : written;
+            }
+            const std::string_view name = i > directive ? spellRaw(tokens[directive + 1]) : std::string_view{};
+            if (name.starts_with("if") == true)
+            {
+                isStored = branches.TryAdd(previous);
+            }
+            else if (name.starts_with("el") == true && branches.IsEmpty() == false)
+            {
+                previous = branches[branches.GetSize() - 1];
+            }
+            else if (name == "endif" && branches.IsEmpty() == false)
+            {
+                branches.Resize(branches.GetSize() - 1);
+            }
+        }
+        return isStored;
     }
 
     [[nodiscard]] std::string_view spellRaw(const Token& token) const noexcept
@@ -1069,27 +1176,27 @@ private:
         return getText(token.Location.FileIndex).substr(token.SpellingOffset, token.SpellingSize);
     }
 
-    /// True when `out` or `inout` at `index` marks an argument rather than declaring a parameter.
-    [[nodiscard]] bool isMarkedArgument(const Array<Token>& tokens, usize index) const noexcept
+    /// True when `out` or `inout` at `index`, after `before`, marks an argument rather than declaring a parameter.
+    [[nodiscard]] bool isMarkedArgument(const Array<Token>& tokens, usize index, Punctuator before) const noexcept
     {
         const std::string_view word = spellRaw(tokens[index]);
         if ((word != "out" && word != "inout") || index == 0 || index + 2 >= tokens.GetSize())
         {
             return false;
         }
-        const Punctuator before = tokens[index - 1].Symbol;
         const Token& after = tokens[index + 2];
         return (before == Punctuator::Equal || before == Punctuator::Comma || before == Punctuator::LeftParenthesis) &&
                tokens[index + 1].Kind == TokenKind::Identifier &&
                (after.Symbol == Punctuator::Comma || after.Symbol == Punctuator::RightParenthesis ||
-                after.Symbol == Punctuator::Period || after.Symbol == Punctuator::LeftBracket);
+                after.Symbol == Punctuator::Period || after.Symbol == Punctuator::LeftBracket ||
+                isDirectiveStart(after) == true);
     }
 
-    void blockUncompiledName(const Array<Token>& tokens, usize index) noexcept
+    /// `before` is the symbol before `tokens[index]`; see findPrecedingSymbols.
+    void blockUncompiledName(const Array<Token>& tokens, usize index, Punctuator before) noexcept
     {
         const Token& token = tokens[index];
         const std::string_view word = spellRaw(token);
-        const Punctuator before = index == 0 ? Punctuator::None : tokens[index - 1].Symbol;
         const Punctuator after = index + 1 < tokens.GetSize() ? tokens[index + 1].Symbol : Punctuator::None;
         const bool isLabel =
             (before == Punctuator::Comma || before == Punctuator::LeftParenthesis) &&
@@ -1302,6 +1409,10 @@ private:
     /// First place of each file; see getPlace.
     Array<uint32> mFileStarts;
     Array<uint8> mHasOwnerNote;
+    /// Tokens of each LUSL file as written, with the directives and every branch.
+    Array<Array<Token>> mRawTokens;
+    /// Per place: whether a directive's `#` is there.
+    Array<uint8> mIsDirective;
     /// Per place: whether some program compiled a token that starts there.
     Array<uint8> mIsCompiled;
     /// Per place: the renamed parameter whose name starts there.

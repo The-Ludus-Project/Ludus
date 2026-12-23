@@ -86,6 +86,23 @@ class ShaderMigrationTests(unittest.TestCase):
             if path != victim:
                 self.assertEqual(self.read(path), text)
 
+    def test_a_package_luslc_cannot_read_is_an_error(self):
+        names = [f'part{index}.luslh' for index in range(270)]
+        for name in names:
+            (self.package / 'main_shaders' / name).write_text('#pragma once\n', encoding='utf-8')
+        (self.package / 'main_shaders/shared.luslh').write_text(
+            HEADER + ''.join(f'#include "{name}"\n' for name in names), encoding='utf-8')
+        with self.assertRaisesRegex(ToolingError, 'did not finish the migration; nothing was changed: luslc: .*limits'):
+            self.migrate()
+
+    def test_a_program_with_errors_is_reported_and_the_others_migrate(self):
+        broken = sorted(path for path in self.sources if path.endswith('.lusl'))[0]
+        (self.package / broken).write_text('float32 Broken(\n', encoding='utf-8')
+        result = self.migrate()
+        self.assertTrue(any('note program-errors: ' in note for note in result['notes']))
+        self.assertNotIn(broken, result['files'])
+        self.assertTrue(result['files'])
+
     def test_command_line_previews_and_reports(self):
         command = [sys.executable, '-c', 'import sys; from ludus_tools.cli import main; sys.exit(main())',
                    'render-graph', 'migrate-arguments', str(self.manifest), '--helper', str(self.helper),

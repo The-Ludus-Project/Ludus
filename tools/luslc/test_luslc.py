@@ -1546,6 +1546,42 @@ class DirectionalServiceTests(unittest.TestCase):
         # The header's parameter keeps its name: its other callers are not in this program.
         self.assertIn("Load(outValue => value)", text)
 
+    def test_withholds_a_rename_that_an_included_header_names(self):
+        (self.root / "caller.luslh").write_text(
+            "void Call(inout float32 total)\n{\n    Forward(outArea => total);\n}\n", encoding="utf-8")
+        self.start()
+        rename = "Drop the out and inout prefixes of this file's parameters"
+        self.assertEqual(self.show("void Forward(out float32 outArea)\n{\n    outArea = 1;\n}\n"
+                                   '#include "caller.luslh"\n'), [])
+        blocked = self.actions("out float32 outArea")[rename]
+        self.assertNotIn("edit", blocked)
+        self.assertIn("caller.luslh", blocked["disabled"]["reason"])
+
+    def test_explains_a_blocked_call_around_one_that_migrates(self):
+        self.start("compatible")
+        call = "Write this call's arguments with direction operators"
+        self.show("#define TARGETS 1.0, out sink\n"
+                  "float32 Inner(in float32 value, inout float32 inoutTotal)\n{\n    return value;\n}\n"
+                  "void Outer(in float32 first, in float32 second, out float32 outValue)\n"
+                  "{\n    outValue = first + second;\n}\n"
+                  "void Use()\n{\n    float32 total = 0;\n    float32 sink;\n"
+                  "    Outer(Inner(1.0, inout total), TARGETS);\n}\n")
+        blocked = self.actions("Outer(Inner")[call]
+        self.assertNotIn("edit", blocked)
+        self.assertIn("macro", blocked["disabled"]["reason"])
+        nested = self.actions("inout total)")[call]["edit"]["documentChanges"][0]["edits"]
+        self.assertIn("Inner(value = 1.0, inoutTotal <=> total), TARGETS", self.apply(nested))
+
+    def test_completes_a_binding_when_forwarding_to_an_overload(self):
+        self.start()
+        mix = ("void Mix(inout uint32 queries, in uint32 launch)\n{\n    queries = queries + launch;\n}\n"
+               "void Mix(%s)\n{\n    Mix(quer|%s);\n}\n")
+        forwarded = self.complete(mix % ("inout uint32 queries", ", launch = 1"))[1]
+        self.assertEqual([item["label"] for item in forwarded], ["queries <=> queries"])
+        # Alone, the binding would select the enclosing overload, and LUSL has no recursion.
+        self.assertEqual(self.complete(mix % ("inout uint32 queries", ""))[1], [])
+        self.assertEqual(self.complete(mix % ("inout uint32 total", ", launch = 1"))[1], [])
+
 
 if __name__ == "__main__":
     main()
