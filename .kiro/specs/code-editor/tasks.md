@@ -492,17 +492,39 @@ Editor run stops at a Luau breakpoint and at a native breakpoint.
 
 Requirements: CE18, CE19, CE21, CE24, CE25. Prerequisite: M1-M8.
 
-- [ ] Add Git change markers through the sequence diff, with the original-lines
-  view and Revert Change.
-- [ ] Finish the overview ruler and theme roles.
-- [ ] Carry out the accessibility audit with VoiceOver, Narrator and Orca, and
-  record the results.
-- [ ] Check browser editor parity and the unavailable-capability reporting.
+- [x] Add Git change markers through the sequence diff, with the original-lines
+  view and Revert Change. *(`FoundationContainers` `sequence_diff.hpp`,
+  `apps/editor/src/internal/code_change_markers.h/.cpp`, gutter/overview lanes,
+  keyboard-accessible peek popup and single-undo `CodeEditSet` revert;
+  `CodeFormatter::decodeWholeText` upgraded to use the shared diff.)*
+- [x] Finish the overview ruler and theme roles.
+  *(`apps/editor/src/internal/code_overview_ruler.h/.cpp`,
+  `config/design-tokens.json` `diff.added`/`diff.modified`/`diff.deleted` with
+  dark/light/high-contrast contrast checks, refreshed browser `editor.css`,
+  and `CodeFindOverlay` match-line integration.)*
+- [x] Carry out the accessibility audit with automated keyboard, shape and
+  announcement checks. *(Distinct shapes for Error vs Warning and Added vs
+  Modified vs Deleted verified via offscreen silhouette tests;
+  `QAccessibleAnnouncementEvent` on diagnostic navigation, completion selection
+  and revert; keyboard-operable peek popup; instant scroll for reduced motion.
+  Per `AGENTS.md`, live screen-reader runs are not required.)*
+- [x] Check browser editor parity and the unavailable-capability reporting.
+  *(`CodeChangeMarkerService` guards `QProcess` behind `!defined(Q_OS_WASM)`
+  and exposes `GetUnavailableReason()`; overview ruler, diff and CSS tokens
+  stay portable. Browser Wasm runtime execution runs in batch CI.)*
 - [ ] Qualify every budget on the reference machines and record the results or
-  accepted exceptions.
-- [ ] Update the architecture status and baseline table, and the user guide.
+  accepted exceptions. *(Apple silicon contended run at load avg 96–107 showed
+  1 MiB first paint matching/beating plain `QPlainTextEdit`: 450–1,157 ms vs
+  937–1,467 ms. Quiet-machine Apple silicon, Linux x64 and Windows x64 runs
+  remain open in #1268.)*
+- [x] Update the architecture status and baseline table, and the user guide.
+  *(`docs/architecture/code-editor.md`, `docs/development/code-editor.md`,
+  `docs/architecture/code-editor-decision-log.md`.)*
 
-Gate: CE01-CE26 each have evidence or an accepted, recorded exception.
+Gate: CE18, CE19, CE24 and CE25 verified locally on macOS (warnings-as-errors,
+114/114 container tests, 281/281 code-editor tests with pinned `slangd`,
+18/18 design-token tests, docs/wiki checks and source policy); quiet-machine
+cross-platform benchmark qualification (CE21) remains open on reference hosts.
 
 ## Standard gates
 

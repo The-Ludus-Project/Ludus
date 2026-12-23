@@ -40,7 +40,9 @@ float32 ComputeNormalConcentration(in float32 meanLength)
 float32 EvaluateVmfDensity(in float32 cosine, in float32 concentration)
 {
     if (concentration < OMV_DIRECTION_TOLERANCE)
+    {
         return 1 / OMV_NORMAL_SPHERE_SOLID_ANGLE;
+    }
     return concentration * exp(concentration * (cosine - 1)) / (2 * PI * (1 - exp(-2 * concentration)));
 }
 float32 EvaluateDiffuseNormalIntegral(in float32x3 normalAxisWorld,
@@ -92,9 +94,11 @@ float32x3
     float32x3 specularAlbedo = ((1 - fresnel) * reflectance + fresnel) * OMV_SPECULAR_GEOMETRY_FACTOR;
     // A purely diffuse node has no specular component, even at grazing angles.
     if (statistics.SpecularitySum > 0 || metallic > 0)
+    {
         result += specularAlbedo * EvaluateProxyMasking(dot(normalAxisWorld, directionSensorWorld), alphaSquared) *
-        EvaluateProxyMasking(dot(normalAxisWorld, directionEmitterWorld), alphaSquared) *
-        EvaluateVmfDensity(dot(normalAxisWorld, halfWorld), convolvedConcentration);
+            EvaluateProxyMasking(dot(normalAxisWorld, directionEmitterWorld), alphaSquared) *
+            EvaluateVmfDensity(dot(normalAxisWorld, halfWorld), convolvedConcentration);
+    }
     return result;
 }
 float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 positionWorld, in GeometrySamplingContext context)
@@ -104,7 +108,9 @@ float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 po
     float32 sensorDistanceSquaredWorld = dot(offsetSensorWorld, offsetSensorWorld);
     float32 emitterDistanceSquaredWorld = dot(offsetEmitterWorld, offsetEmitterWorld);
     if (sensorDistanceSquaredWorld <= 0 || emitterDistanceSquaredWorld <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionSensorWorld = offsetSensorWorld * rsqrt(sensorDistanceSquaredWorld);
     float32x3 directionEmitterWorld = offsetEmitterWorld * rsqrt(emitterDistanceSquaredWorld);
     float32x3 sensorValue = float32x3(0.0);
@@ -169,7 +175,9 @@ GeometrySample SampleGeometry(in RWStructuredBuffer<uint32x4> inputWords, in Sce
 {
     GeometrySample result = 0;
     if (GetGeometryHierarchyNodeCount(scene) == 0)
+    {
         return result;
+    }
     uint32 index = 0;
     float32 probability = 1;
     GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, index);
@@ -190,7 +198,9 @@ GeometrySample SampleGeometry(in RWStructuredBuffer<uint32x4> inputWords, in Sce
         triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + primitive);
         targetArea -= GetTriangle(scene, triangleIndex).AreaWorld;
         if (targetArea <= 0)
+        {
             break;
+        }
     }
     float32 root = sqrt(random.y);
     result.Hit = GetSurfaceHit(scene, triangleIndex, float32x2(root * (1 - random.z), root * random.z));

@@ -14,7 +14,9 @@ float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout R
         return float32x3(0);
     }
     if (any(launch.PositionPixel % uint32x2(PAIRWISE_TILE_WIDTH) != uint32x2(0)) == true)
+    {
         return float32x3(0);
+    }
     uint32x2 extentPixel = GetPairwiseTileExtent(launch);
     uint32 count = extentPixel.x * extentPixel.y;
     float32 prefix = 0;

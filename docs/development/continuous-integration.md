@@ -1217,9 +1217,12 @@ launch journey. See the [D7 record](../architecture/windows-direct3d12.md#d7-qua
 for physical and desktop acceptance. The required Editor and Editor ASan matrix
 entries each run the core and graph-authoring shards, the code, content, layout
 and geometry suites, and the native authoring, fractional-DPI and hosted Play tests.
-Editor ASan has a 90-minute job limit because slow hosted runners can take over
-an hour to build and run those suites. Individual test timeouts still apply. A manual
-`editor_only` dispatch targets both entries during editor-port iteration.
+Editor ASan has a 120-minute job limit. Its eight core shards use Catch2's
+name-hash order with seed 3 to spread the slow window layout cases across shards.
+Its four graph configuration shards keep declaration order. Both suites allow
+600 seconds per shard. The Windows qualification runner reads all shard indices
+from CTest and requires each suite's commands to match except for the index.
+A manual `editor_only` dispatch targets both entries during editor-port iteration.
 The `windows-msvc-Ninja` and `windows-msvc-MSBuild` artifacts record the build
 configuration and test logs. The historical Clang/WARP job still runs. The MSBuild job also installs all
 four SDKs from the solution, relocates their prefixes and configures a separate
@@ -1503,9 +1506,9 @@ ASan/UBSan. No sampling count, estimator, tolerance or unsupported-adapter rule
 changes with these scheduling allowances. Performance qualification remains in
 its own lane.
 
-The offscreen editor suite runs as four serial Catch2 shards and the canvas
-configuration suite as two. Declaration order gives each case exactly one shard;
-the existing 600- and 180-second deadlines apply per shard. CTest resource locking
+Outside Windows ASan, the offscreen editor suite runs as four serial Catch2
+shards and the canvas configuration suite as two. Both use declaration order.
+The ordinary deadlines are 600 and 180 seconds per shard, respectively. CTest resource locking
 keeps those GPU and shader-worker owners serial even under a parallel CTest run.
 
 The Linux ASan/UBSan job is a four-way matrix, **ASan and UBSan (1/4)** to

@@ -11,6 +11,9 @@ from . import render_graph_templates as templates
 # rather than a filename or callback-name heuristic, establish an unedited template.
 RESTIR_INITIAL_V1_SHA256 = '9e731a473fb2ff1a140b44b10c857732237040a1a67000b577204c42bc5a8d87'
 RESTIR_INITIAL_V2_SHA256 = 'c97c82bf0242b341fae9438e843b109cbb17b263b26a3fd3d3695a252a940ae6'
+# The LUSL callback shipped before its branch body gained braces.
+RESTIR_INITIAL_V3_SHA256 = 'feaf8f7677bb18451a0df6802612655e960a22d7b96784e5ad4b14fad1465ef4'
+RESTIR_SHIPPED_INITIAL_SHA256 = (RESTIR_INITIAL_V1_SHA256, RESTIR_INITIAL_V2_SHA256, RESTIR_INITIAL_V3_SHA256)
 RESTIR_ALIAS_HELPER = 'initial_emitter_sampling.luslh'
 # Exact alias helper revisions before and after the scene sampling API rename.
 RESTIR_ALIAS_HELPER_SHA256 = (
@@ -74,7 +77,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
         visited.add(source)
         previous = snapshot.load(source)
         is_current = previous == initial
-        if not is_current and hashlib.sha256(previous).hexdigest() not in (RESTIR_INITIAL_V1_SHA256, RESTIR_INITIAL_V2_SHA256):
+        if not is_current and hashlib.sha256(previous).hexdigest() not in RESTIR_SHIPPED_INITIAL_SHA256:
             if program['id'].endswith('InitialClosest'):
                 custom.append(source)
             continue
@@ -103,7 +106,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
     lock = snapshot.root / '.ludus-editor-render-graph.lock'
     build.require(not lock.exists(), 'Conflict', str(lock), 'editor Save is active; retry after closing the graph')
     snapshot.verify()
-    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v5')
+    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v6')
     # Prepare every backup before changing any authored bytes. Never replace another backup.
     for relative, (previous, _) in changes.items():
         if previous is None:

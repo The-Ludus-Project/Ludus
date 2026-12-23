@@ -117,9 +117,15 @@ TEST_CASE("LUSL formatter aligns continued lines and keeps author line breaks", 
                      "float32 Mix(in float32 a,\n            in float32 b);\n");
     RequireFormatted("float32 Mix(\nin float32 a, in float32 b);\n",
                      "float32 Mix(\n    in float32 a, in float32 b);\n");
-    RequireFormatted("void F()\n{\nx = a +\nb;\nif (x)\nreturn;\n}\n",
-                     "void F()\n{\n    x = a +\n        b;\n    if (x)\n        return;\n}\n");
+    RequireFormatted("void F()\n{\nx = a +\nb;\nif (x)\n{\nreturn;\n}\n}\n",
+                     "void F()\n{\n    x = a +\n        b;\n    if (x)\n    {\n        return;\n    }\n}\n");
     RequireFormatted("void F() { a = 1; b = 2; }", "void F()\n{\n    a = 1;\n    b = 2;\n}\n");
+}
+
+TEST_CASE("LUSL formatter indents an unbraced body without adding braces", "[shader-language][formatter]")
+{
+    // Deliberately unbraced: formatting changes whitespace only, so the missing block stays the author's fix.
+    RequireFormatted("void F()\n{\nif (x)\nreturn;\n}\n", "void F()\n{\n    if (x)\n        return;\n}\n");
 }
 
 TEST_CASE("LUSL formatter keeps const parameter qualifiers", "[shader-language][formatter]")
