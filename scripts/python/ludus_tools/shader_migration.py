@@ -1,0 +1,143 @@
+"""Directional argument migration of a render graph package's LUSL sources.
+
+`luslc migrate` owns the rewrite (docs/modules/tooling/shader-language.md#argument-migration). This
+module gives it every program of the package with the SDK and generated headers its build uses, and
+publishes the edited sources only when the project still holds the captured bytes.
+"""
+import difflib
+import os
+from pathlib import Path
+import posixpath
+import subprocess
+import tempfile
+
+from . import render_graph_build as build
+from . import render_graph_language as language
+
+EXIT_CODE_USAGE = 2
+
+
+def _package_sources(root):
+    """LUSL files below `root`, without build output and hidden directories."""
+    for directory, names, files in os.walk(root):
+        names[:] = sorted(name for name in names if name != 'out' and not name.startswith('.'))
+        for name in sorted(files):
+            if name.endswith(language.LANGUAGE_FILES):
+                yield (Path(directory) / name).relative_to(root).as_posix()
+
+
+def _unchecked_users(snapshot, manifest, modules):
+    """Files whose calls this migration cannot check, so header parameters must keep their names."""
+    manifests = [path.relative_to(snapshot.root).as_posix() for path in snapshot.root.rglob('*.lushader.json')
+                 if path != manifest and 'out' not in path.relative_to(snapshot.root).parts]
+    return sorted(manifests) + [path for path in _package_sources(snapshot.root)
+                                if path.endswith(language.LANGUAGE_SUFFIX) and path not in modules]
+
+
+def _publish(snapshot, changes):
+    """Replace every file of `changes`, or restore the ones already replaced and fail."""
+    published = []
+    try:
+        for relative, data in changes.items():
+            path = snapshot.path(relative)
+            build.require(build.read(path) == snapshot.files[relative], 'Stale', relative,
+                          'the file changed during the migration; nothing was written. Migrate again')
+            descriptor, temporary = tempfile.mkstemp(prefix='.argument-migration-', dir=path.parent)
+            try:
+                with os.fdopen(descriptor, 'wb') as stream:
+                    stream.write(data)
+                os.chmod(temporary, path.stat().st_mode)
+                os.replace(temporary, path)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+            published.append(relative)
+    except (OSError, build.ToolingError) as error:
+        for relative in published:
+            snapshot.path(relative).write_bytes(snapshot.files[relative])
+        if isinstance(error, build.ToolingError):
+            raise
+        build.fail('Source', str(error.filename or ''), f'{error}; the package keeps its previous sources')
+
+
+def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None, should_rename=False, should_write=False):
+    """Preview, or with `should_write` publish, the directional arguments of a package's LUSL programs.
+
+    Returns {'files', 'diff', 'notes', 'unchecked', 'written'}: the edited package paths, their unified
+    diff, luslc's explanations of what stays unchanged, the files whose calls it did not check, and
+    whether the package was changed.
+    """
+    manifest = Path(manifest).resolve()
+    helper = Path(helper).resolve()
+    tool = language.find_luslc(helper, luslc)
+    build.require(tool is not None, 'Tools', str(manifest),
+                  'the argument migration needs luslc: use an SDK that installs bin/luslc, or set LUDUS_LUSLC to its path')
+    snapshot, value, schemas, programs, techniques, *_ = build.capture_graph_shader_inputs(
+        manifest, helper=helper, root=root, compiler=compiler, luslc=luslc, allow_resource_upgrades=True)
+    authored = {program['id']: program for program in value['programs']}
+    units = {}
+    for program in programs.values():
+        source = program.get('language_source', program['source'])
+        if language.is_language_source(source) and source not in snapshot.generated:
+            configuration = language.configuration_values(program, build)
+            units[(source, tuple(configuration.items()))] = configuration
+    # The scene interface names its payload module itself; it reads no graph headers.
+    payloads = {interface['payload'] for interface in (technique.get('scene_interface') for technique in techniques.values())
+                if isinstance(interface, dict) and language.is_language_source(interface.get('payload') or '')}
+    units.update({(source, ()): {} for source in payloads})
+    build.require(units, 'Source', str(manifest), 'the package has no LUSL program to migrate')
+    unchecked = _unchecked_users(snapshot, manifest, {source for source, _ in units})
+    staged = {}
+    arguments = []
+    for index, ((source, _), configuration) in enumerate(sorted(units.items())):
+        staged.update(language._collect(snapshot, helper, build, source))
+        generated, include_directories = {}, [language.SDK_DIRECTORY]
+        if source not in payloads:
+            language.stage_generated_headers(snapshot, generated, include_directories, source, authored, schemas, build,
+                                             techniques=techniques, settings=value.get('settings', []))
+        # Modules read different generated headers by the same name, so each group has its own directory.
+        directory = f'{language.GRAPH_DIRECTORY}/{index}'
+        staged.update({f'{directory}/{posixpath.basename(path)}': data for path, data in generated.items()})
+        arguments += (['--group'] if arguments else []) + language.configuration_arguments(configuration)
+        for include in include_directories:
+            arguments += ['--include-directory', directory if include == language.GRAPH_DIRECTORY else include]
+        arguments.append(source)
+    command = [str(tool), 'migrate', '--write']
+    if should_rename:
+        command += ['--argument-bindings', 'directional']
+    if not unchecked:
+        command.append('--all-callers')
+    with tempfile.TemporaryDirectory(prefix='ludus-argument-migration-') as temporary:
+        stage = build.Snapshot(temporary)
+        for relative, data in staged.items():
+            path = stage.path(relative)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        try:
+            result = subprocess.run([*command, '--root', temporary, *arguments], capture_output=True, text=True,
+                                    timeout=language.TIMEOUT_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            build.fail('Tools', str(manifest), f'luslc could not run: {error}')
+        build.require(result.returncode != EXIT_CODE_USAGE and result.returncode >= 0, 'Tools', str(tool),
+                      'this luslc has no argument migration; select the SDK that matches these tools')
+        changes = {}
+        for relative, data in sorted(staged.items()):
+            edited = stage.path(relative).read_bytes()
+            if edited != data:
+                build.require(relative in snapshot.files and relative not in snapshot.external and
+                              relative not in snapshot.generated, 'Source', relative,
+                              'the migration may only edit sources of this package')
+                changes[relative] = edited
+    diff = ''.join(line for relative, edited in changes.items() for line in _describe_change(
+        relative, staged[relative].decode('utf-8'), edited.decode('utf-8')))
+    snapshot.verify()
+    if should_write:
+        _publish(snapshot, changes)
+    return {'files': sorted(changes), 'diff': diff, 'unchecked': unchecked, 'written': should_write and bool(changes),
+            'notes': [line for line in result.stderr.splitlines() if ': note ' in line]}
+
+
+def _describe_change(relative, before, after):
+    """Unified diff lines of one file; line endings and a missing final line feed stay visible."""
+    for line in difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                                     fromfile=relative, tofile=relative):
+        yield line if line.endswith('\n') else line + '\n\\ No newline at end of file\n'
