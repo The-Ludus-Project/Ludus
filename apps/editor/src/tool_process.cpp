@@ -234,6 +234,13 @@ void ToolProcess::SendRequest()
         request.insert(QStringLiteral("platform"), Launch_.ReleasePlatform);
         request.insert(QStringLiteral("itch_target"), Launch_.ItchTarget);
     }
+    if (Launch_.Operation == ToolOperation::BuildRenderCallbacks)
+    {
+        request.insert(QStringLiteral("kind"), Launch_.Callbacks.Kind);
+        request.insert(QStringLiteral("target"), Launch_.Callbacks.Path);
+        request.insert(QStringLiteral("graph"), Launch_.Callbacks.Graph);
+        request.insert(QStringLiteral("configuration"), Launch_.Callbacks.Configuration);
+    }
     if (Launch_.Operation == ToolOperation::PlayWorld)
     {
         request.insert(QStringLiteral("world"), Launch_.WorldPath);
@@ -245,6 +252,14 @@ void ToolProcess::SendRequest()
         if (Launch_.CaptureNextFrameDirectory.isEmpty() == false && Launch_.HostedWindowAddress.isEmpty() == true)
         {
             request.insert(QStringLiteral("capture_next_frame"), Launch_.CaptureNextFrameDirectory);
+        }
+        if (Launch_.WorldGraph.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("graph"), Launch_.WorldGraph);
+        }
+        if (Launch_.WorldGraphConfiguration.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("configuration"), Launch_.WorldGraphConfiguration);
         }
     }
     if (Launch_.ShouldWaitForGameWindow == true)
@@ -571,6 +586,25 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
         if (Launch_.Operation != ToolOperation::BuildGeneration || event.GenerationPath.isEmpty())
         {
             FailProtocol(QStringLiteral("unexpected generation publication"));
+            return false;
+        }
+        Q_EMIT Event(event);
+        return true;
+    }
+    if (type == QStringLiteral("render_callbacks"))
+    {
+        event.Kind = ProtocolEvent::Type::RenderCallbacks;
+        event.Callbacks =
+        {
+            .Directory = object.value(QStringLiteral("path")).toString(),
+            .IsReused = object.value(QStringLiteral("reused")).toBool(),
+            .IsCold = object.value(QStringLiteral("cold")).toBool(),
+            .ConfigureMilliseconds = object.value(QStringLiteral("configure_ms")).toInt(),
+            .BuildMilliseconds = object.value(QStringLiteral("build_ms")).toInt(),
+        };
+        if (Launch_.Operation != ToolOperation::BuildRenderCallbacks || event.Callbacks.Directory.isEmpty() == true)
+        {
+            FailProtocol(QStringLiteral("unexpected callback build publication"));
             return false;
         }
         Q_EMIT Event(event);

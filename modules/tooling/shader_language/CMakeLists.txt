@@ -3,8 +3,8 @@
 add_library(ludus_shader_language STATIC
     src/access_path.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
     src/hide_set.cpp src/include_path.cpp src/intrinsics.cpp src/lexer.cpp
-    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
-    src/type_table.cpp)
+    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
+    src/type_table.cpp src/visibility_origin.cpp src/visibility_receiver_fix.cpp)
 add_library(Ludus::ShaderLanguage ALIAS ludus_shader_language)
 set_target_properties(ludus_shader_language PROPERTIES EXPORT_NAME ShaderLanguage)
 target_compile_features(ludus_shader_language PUBLIC cxx_std_23)
@@ -19,10 +19,17 @@ target_sources(ludus_shader_language PUBLIC FILE_SET public_headers TYPE HEADERS
     include/ludus/tooling/shader_language/status.hpp
     include/ludus/tooling/shader_language/syntax.hpp
     include/ludus/tooling/shader_language/token.hpp)
-target_include_directories(ludus_shader_language PRIVATE src)
+target_include_directories(ludus_shader_language PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
+# The SDK headers the front end recognizes by exact content (src/sdk_headers.cpp), digested from the
+# checked-in generated header without linking the renderer. A regenerated header reconfigures.
+set(ludus_scene_shader_header "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh")
+file(SHA256 "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_SHA256)
+file(SIZE "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_BYTES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ludus_scene_shader_header}")
+configure_file(src/sdk_header_digests.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/sdk_header_digests.inc" @ONLY)
 target_link_libraries(ludus_shader_language
     PUBLIC Ludus::FoundationContainers Ludus::FoundationStrings Ludus::ShaderCompilerClient
-    PRIVATE Ludus::FoundationMemory)
+    PRIVATE Ludus::FoundationHash Ludus::FoundationMemory)
 ludus_apply_project_defaults(ludus_shader_language)
 # The optional native compiler library lowers LUSL in process; as a shared library it needs its
 # static closure position-independent (Windows links it statically).
@@ -36,11 +43,16 @@ if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_shader_language_tests
         tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
-        tests/preprocessor_randomized_tests.cpp tests/shared_memory_tests.cpp tests/space_tests.cpp tests/uniformity_tests.cpp)
+        tests/preprocessor_randomized_tests.cpp tests/shared_memory_tests.cpp tests/space_tests.cpp tests/uniformity_tests.cpp
+        tests/visibility_origin_tests.cpp)
     # Lexer tests reach the internal lexer directly.
     target_include_directories(ludus_shader_language_tests PRIVATE src)
     target_link_libraries(ludus_shader_language_tests PRIVATE
-        Ludus::ShaderLanguage Ludus::FoundationMath Catch2::Catch2WithMain)
+        Ludus::ShaderLanguage Ludus::FoundationFilesystem Ludus::FoundationMath Catch2::Catch2WithMain)
+    # The visibility-origin tests check the renderer's real scene header, read from the source tree.
+    target_compile_definitions(ludus_shader_language_tests PRIVATE
+        LUDUS_RENDERER_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders"
+        LUDUS_MATH_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
     ludus_apply_project_defaults(ludus_shader_language_tests)
     ludus_enable_test_exceptions(ludus_shader_language_tests)
     add_test(NAME ludus_shader_language_tests COMMAND ludus_shader_language_tests)
@@ -69,7 +81,8 @@ if(LUDUS_BUILD_TESTS AND TARGET ludus_shader_compiler)
         Ludus::ShaderLanguage Ludus::ShaderCompiler Ludus::FoundationFilesystem Catch2::Catch2WithMain)
     # The SDK's LUSL declarations are compiled against the Slang files they declare.
     target_compile_definitions(ludus_shader_language_target_tests PRIVATE
-        LUDUS_MATH_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
+        LUDUS_MATH_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        LUDUS_RENDERER_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders")
     ludus_apply_project_defaults(ludus_shader_language_target_tests)
     ludus_enable_test_exceptions(ludus_shader_language_target_tests)
     if(WIN32)

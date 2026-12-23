@@ -2585,6 +2585,8 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
            (material.Model == MaterialModel::Conductor || material.Model == MaterialModel::AnisotropicMetal);
 }
 #include "wave_connection.slang"
+// Checked diffraction points on mesh edges, built on the UTD edge helpers above.
+#include "scene_edge_hit.slang"
 // Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
 /// The normal reflectance of the metallic-roughness model's dielectric specular.

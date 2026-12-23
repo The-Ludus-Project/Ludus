@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
+#include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/foundation/strings/utf8.hpp>
 
 #include <cstring>
@@ -611,6 +613,117 @@ constexpr usize RESERVED_CAPTURE_REQUEST_BYTES = 7;
            IsValidHostedCaptureReport(report) == true;
 }
 
+namespace diagnostics = foundation::logging;
+
+template <usize Capacity>
+bool IsPlainText(const foundation::StaticString<Capacity>& field) noexcept
+{
+    foundation::Utf8View validated;
+    usize error = 0;
+    for (const char character : field.GetView())
+    {
+        if (static_cast<uint8>(character) < ' ')
+        {
+            return false;
+        }
+    }
+    return foundation::ValidateUtf8(field.GetView(), validated, error) == foundation::StringStatus::Ok;
+}
+
+bool IsValidDebugUpdate(const diagnostics::DebugUpdate& update) noexcept
+{
+    using diagnostics::DebugAction;
+    using diagnostics::DebugValueKind;
+    if (update.Scope.Session == 0 || update.Scope.View == 0 || update.Scope.Owner == 0 ||
+        update.Scope.Generation == 0 || update.Count == 0 || update.Kind > DebugValueKind::Text ||
+        update.Source.Freshness > diagnostics::DebugFreshness::Pending || IsPlainText(update.Key) == false ||
+        IsPlainText(update.Label) == false || IsPlainText(update.Unit) == false || IsPlainText(update.Text) == false)
+    {
+        return false;
+    }
+    switch (update.Action)
+    {
+        case DebugAction::Print:
+            return update.Kind == DebugValueKind::Text && update.Text.IsEmpty() == false;
+        case DebugAction::Watch:
+            return update.Key.IsEmpty() == false && update.Label.IsEmpty() == false &&
+                   (update.Kind != DebugValueKind::Boolean || update.Number == 0 || update.Number == 1);
+        case DebugAction::Clear:
+            return update.Key.IsEmpty() == false;
+        case DebugAction::Retire:
+            return true;
+        case DebugAction::Loss:
+            return update.Dropped != 0;
+    }
+    return false;
+}
+
+template <usize Capacity>
+void WriteField(const foundation::StaticString<Capacity>& field, MessageWriter& inoutWriter) noexcept
+{
+    inoutWriter.Write<uint8>(static_cast<uint8>(field.GetSize()));
+    inoutWriter.WriteBytes(reinterpret_cast<const uint8*>(field.GetData()), field.GetSize());
+    WriteReserved(Capacity - field.GetSize(), inoutWriter);
+}
+
+template <usize Capacity>
+bool ReadField(MessageReader& inoutReader, foundation::StaticString<Capacity>& outField) noexcept
+{
+    const usize length = inoutReader.Read<uint8>();
+    const uint8* bytesOrNull = inoutReader.ReadBytesOrNull(length);
+    return length <= Capacity && bytesOrNull != nullptr && IsReservedZero(Capacity - length, inoutReader) == true &&
+           outField.TryAssign({reinterpret_cast<const char*>(bytesOrNull), length}) == foundation::StringStatus::Ok;
+}
+
+bool TryEncodeDebugText(const diagnostics::DebugUpdate& update, MessageWriter& inoutWriter) noexcept
+{
+    if (IsValidDebugUpdate(update) == false)
+    {
+        return false;
+    }
+    inoutWriter.Write(update.Scope.Session);
+    inoutWriter.Write(update.Scope.View);
+    inoutWriter.Write(update.Scope.Owner);
+    inoutWriter.Write(update.Scope.Generation);
+    inoutWriter.Write(update.Source.Asset);
+    inoutWriter.Write(update.Source.Serial);
+    inoutWriter.Write(update.Source.Line);
+    inoutWriter.Write(static_cast<uint8>(update.Source.Freshness));
+    inoutWriter.Write(static_cast<uint8>(update.Action));
+    inoutWriter.Write(static_cast<uint8>(update.Kind));
+    uint64 bits = 0;
+    std::memcpy(&bits, &update.Number, sizeof(bits));
+    inoutWriter.Write(bits);
+    inoutWriter.Write(update.Count);
+    inoutWriter.Write(update.Dropped);
+    WriteField(update.Key, inoutWriter);
+    WriteField(update.Label, inoutWriter);
+    WriteField(update.Unit, inoutWriter);
+    WriteField(update.Text, inoutWriter);
+    return true;
+}
+
+bool TryDecodeDebugText(MessageReader& inoutReader, diagnostics::DebugUpdate& outUpdate) noexcept
+{
+    outUpdate.Scope.Session = inoutReader.Read<uint64>();
+    outUpdate.Scope.View = inoutReader.Read<uint64>();
+    outUpdate.Scope.Owner = inoutReader.Read<uint64>();
+    outUpdate.Scope.Generation = inoutReader.Read<uint64>();
+    outUpdate.Source.Asset = inoutReader.Read<uint64>();
+    outUpdate.Source.Serial = inoutReader.Read<uint64>();
+    outUpdate.Source.Line = inoutReader.Read<uint32>();
+    outUpdate.Source.Freshness = static_cast<diagnostics::DebugFreshness>(inoutReader.Read<uint8>());
+    outUpdate.Action = static_cast<diagnostics::DebugAction>(inoutReader.Read<uint8>());
+    outUpdate.Kind = static_cast<diagnostics::DebugValueKind>(inoutReader.Read<uint8>());
+    const uint64 bits = inoutReader.Read<uint64>();
+    std::memcpy(&outUpdate.Number, &bits, sizeof(bits));
+    outUpdate.Count = inoutReader.Read<uint32>();
+    outUpdate.Dropped = inoutReader.Read<uint32>();
+    return ReadField(inoutReader, outUpdate.Key) == true && ReadField(inoutReader, outUpdate.Label) == true &&
+           ReadField(inoutReader, outUpdate.Unit) == true && ReadField(inoutReader, outUpdate.Text) == true &&
+           IsValidDebugUpdate(outUpdate) == true;
+}
+
 bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexcept
 {
     switch (message.Kind)
@@ -753,6 +866,8 @@ bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexce
         case MessageKind::CaptureRequest:
         case MessageKind::CaptureReport:
             return TryEncodeCaptureMessage(message, inoutWriter);
+        case MessageKind::DebugText:
+            return TryEncodeDebugText(message.DebugText, inoutWriter);
     }
     return false;
 }
@@ -799,13 +914,15 @@ usize GetPayloadBytes(MessageKind kind) noexcept
             return CAPTURE_REQUEST_PAYLOAD_BYTES;
         case MessageKind::CaptureReport:
             return CAPTURE_REPORT_PAYLOAD_BYTES;
+        case MessageKind::DebugText:
+            return DEBUG_PAYLOAD_BYTES;
     }
     return 0;
 }
 
 bool IsKnownKind(uint16 value) noexcept
 {
-    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::Presented);
+    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::DebugText);
 }
 
 bool TryDecodeHello(MessageReader& inoutReader, usize payloadSize, Message& inoutMessage) noexcept
@@ -956,6 +1073,8 @@ bool TryDecodePayload(MessageReader& inoutReader, usize payloadSize, Message& in
         case MessageKind::CaptureRequest:
         case MessageKind::CaptureReport:
             return TryDecodeCaptureMessage(inoutReader, inoutMessage);
+        case MessageKind::DebugText:
+            return TryDecodeDebugText(inoutReader, inoutMessage.DebugText);
     }
     return false;
 }

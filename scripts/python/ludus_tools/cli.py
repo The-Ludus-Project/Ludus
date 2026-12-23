@@ -88,7 +88,7 @@ def _store(args) -> SdkStore:
 
 
 def _exit_for_code(code: str) -> int:
-    if code in (INSTALL_CANCELLED, "DeviceDemoCancelled"):
+    if code in (INSTALL_CANCELLED, "DeviceDemoCancelled", "RenderGraphBindingCookCancelled"):
         return EXIT_CANCELLED
     if code in (SDK_NOT_FOUND, UNRESOLVED_LOCK, "MissingTools", "DeviceDemoTools"):
         return EXIT_UNAVAILABLE
@@ -566,7 +566,8 @@ def cmd_scripts_cook(args) -> int:
     import subprocess
     try:
         result = behavior_cook.cook(*(Path(getattr(args, name)) for name in
-            ("contract", "package", "output", "profile", "compiler", "analyzer")))
+            ("contract", "package", "output", "profile", "compiler", "analyzer")),
+            catalog_path=None if args.catalog is None else Path(args.catalog))
     except (KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
         detail = getattr(error, "stderr", b"") or b""
         raise ToolingError("BehaviorCookFailed", str(error) + "\n" + detail[-8192:].decode(errors="replace")) from error
@@ -586,21 +587,59 @@ def cmd_install_butler(args) -> int:
     return EXIT_OK
 
 
+def _render_callbacks(args) -> int:
+    if args.graph_action == "compile-callbacks":
+        from .render_callbacks import write
+        kind = "world" if args.world is not None else "scene"
+        plan = write(args.project, args.output, kind, getattr(args, kind), graph=args.graph,
+                     configuration=args.configuration)
+        result = {"digest": plan["digest"], "operations": [row["id"] for row in plan["operations"]]}
+    else:
+        from . import render_callback_edit as editing
+        if args.graph_action == "describe-callbacks":
+            result = editing.describe(args.project)
+        else:
+            result = editing.edit(args.project, sys.stdin.buffer.read(editing.MAX_REQUEST_BYTES + 1), apply=args.apply)
+    print(_json.dumps({"schema": 1, "callbacks": result} if args.json else result, indent=None if args.json else 2))
+    return EXIT_OK
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
-    if args.graph_action in ("resolve", "resolve-scripts", "save-bindings"):
+    if args.graph_action == "save-scripts":
+        from . import render_graph_scripts as scripts
+        document = scripts.save(args.project, sys.stdin.buffer.read(scripts.MAX_BYTES + 1), apply=args.apply)
+        print(_json.dumps({"schema": 1, "document": document} if args.json else document, indent=2))
+        return EXIT_OK
+    if args.graph_action in ("describe-callbacks", "edit-callbacks", "compile-callbacks"):
+        return _render_callbacks(args)
+    if args.graph_action in ("cook-bindings", "verify-bindings"):
+        return _bound_graphs(args)
+    if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
         from . import render_graph_bindings as bindings
         if args.graph_action == "save-bindings":
             result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
+        elif args.graph_action == "describe-bindings":
+            result = bindings.describe(args.project)
         else:
             kind = "world" if args.world is not None else "scene"
-            if args.graph_action == "resolve-scripts":
+            options = {}
+            if args.graph_action in ("resolve-scripts", "compile-variables"):
+                options["check_sources"] = args.graph_action == "compile-variables"
                 from .render_graph_scripts import resolve
             else:
                 resolve = bindings.resolve
             result = resolve(args.project, kind, getattr(args, kind),
-                             graph=args.graph, configuration=args.configuration)
+                             graph=args.graph, configuration=args.configuration, **options)
+        if args.graph_action == "compile-variables":
+            from .render_variable_header import generate
+            header = generate(result["scripts"])
+            if args.json:
+                print(_json.dumps({"schema": 1, "header": header, "bindings": result}))
+            else:
+                print(header, end="")
+            return EXIT_OK
         # Escape Unicode paths in the response so a redirected legacy console
         # cannot report failure after the file has already been replaced.
         payload = {"schema": 1, "bindings": result} if args.json else result
@@ -820,6 +859,60 @@ def _read_json_argument(path, flag):
         raise ToolingError("RenderGraphMigration", f"{flag}: {error}") from error
 
 
+def _bound_graphs(args) -> int:
+    """WB4: cook each included target's admitted graph choices into a portable table, or verify one."""
+    from . import render_graph_binding_cook as bound
+
+    if args.graph_action == "verify-bindings":
+        path = Path(args.package)
+        manifest = bound.current_package(path) if (path / bound.POINTER).is_file() else bound.verify_package(path)
+        payload = {"identity": manifest["identity"], "scope": manifest["scope"], "binding": manifest["binding"],
+                   "targets": len(manifest["targets"]), "artifacts": len(manifest["artifacts"])}
+        if args.world is not None or args.scene is not None:
+            kind = "world" if args.world is not None else "scene"
+            payload["selection"] = bound.select_choice(manifest, kind, getattr(args, kind), graph=args.graph,
+                                                       configuration=args.configuration)
+        _emit(args, {"bound_graphs": payload})
+        if not args.json:
+            print(f"Verified bound graph package {manifest['identity']}: {payload['targets']} targets, "
+                  f"{payload['artifacts']} artifacts.")
+            if "selection" in payload:
+                selection = payload["selection"]
+                print(f"{selection['path']} selects {selection['graph']}#{selection['configuration']}.")
+        return EXIT_OK
+    import signal
+
+    cancelled = []
+    def stop(signum, frame):
+        cancelled.append(signum)
+
+    def resolve_tools(manifest):
+        tools = {name: value for name, value in (("helper", args.helper), ("compiler", args.compiler),
+                                                 ("validator", args.validator), ("spirv_cross", args.spirv_cross),
+                                                 ("worker_socket", args.worker_socket), ("dxc", args.dxc_path))
+                 if value}
+        if not args.helper or not args.compiler:
+            from .render_graph_project import resolve_build_tools
+            detected, _ = resolve_build_tools(args.project, args.tooling_root, manifest, helper=args.helper,
+                                              compiler=args.compiler, validator=args.validator,
+                                              spirv_cross=args.spirv_cross, dxc=args.dxc_path, store=_store(args))
+            tools.update(detected)
+        return tools
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        result = bound.cook(project=args.project, output=args.output, worlds=args.world or (),
+                            scenes=args.scene or (), graph=args.graph, configuration=args.configuration,
+                            profile=args.profile, presented_generation=args.presented_generation,
+                            tool_resolver=resolve_tools, cancel=lambda: bool(cancelled))
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    _emit(args, {"bound_graphs": result})
+    if not args.json:
+        print(f"Cooked {result['choices']} choices for {result['targets']} targets into {result['package']} "
+              f"({result['artifacts']} artifacts).")
+    return EXIT_OK
+
+
 def cmd_device(args) -> int:
     """Play on Device: prepare a demo package from a World view and a project graph, or verify one."""
     from . import device_package
@@ -1035,9 +1128,28 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.set_defaults(func=cmd_render_graph)
     graphs.add_parser("resolve", parents=[resolve], help="resolve project graph choices for a World or standalone scene")
     graphs.add_parser("resolve-scripts", parents=[resolve], help="check render script grants without running scripts")
+    graphs.add_parser("compile-variables", parents=[resolve], help="emit a native header for the selected variable grants")
+    scripts = graphs.add_parser("save-scripts", help="preview render declarations and extract literal C++ metadata from a stdin draft")
+    scripts.add_argument("--project", required=True)
+    scripts.add_argument("--apply", action="store_true", help="atomically replace ludus.render-scripts.json")
+    scripts.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
+                                  help="write typed C++ views and the static registry of the selected render callbacks")
+    callbacks.add_argument("--output", required=True, help="directory that receives only generated files")
+    callbacks = graphs.add_parser("describe-callbacks", help="list render callbacks, variables and their owners")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("edit-callbacks", help="preview one render callback edit from JSON on stdin")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.add_argument("--apply", action="store_true", help="save the edit and create its new source files")
+    callbacks.set_defaults(func=cmd_render_graph)
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)
+    describe = graphs.add_parser("describe-bindings",
+                                 help="report saved bindings, root configurations, Worlds, scenes and a first-setup proposal")
+    describe.add_argument("--project", required=True, help="project root directory")
+    describe.set_defaults(func=cmd_render_graph)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")
     layout.add_argument("--root", required=True)
@@ -1117,6 +1229,37 @@ def build_parser() -> argparse.ArgumentParser:
             graph.add_argument("--resource-uses", action="store_true",
                                help="include the logical resource-use summary in JSON output (always shown in text)")
         graph.set_defaults(func=cmd_render_graph)
+    cook_bindings = graphs.add_parser("cook-bindings", help="cook each World or direct scene's admitted graph "
+                                      "choices into a portable versioned table (WB4); never changes project files")
+    cook_bindings.add_argument("output", help="owned output tree: graph build trees, generations and current.json")
+    cook_bindings.add_argument("--project", required=True, help="project root directory")
+    cook_bindings.add_argument("--world", action="append", help="include this project-relative World (repeatable); "
+                               "default: every saved World and bound scene")
+    cook_bindings.add_argument("--scene", action="append", help="include this project-relative direct scene (repeatable)")
+    cook_bindings.add_argument("--graph", help="cook only this allowed graph key for the one named target")
+    cook_bindings.add_argument("--configuration", help="cook only this root configuration for the one named target")
+    cook_bindings.add_argument("--presented-generation",
+                               help="graph generation or build tree the viewport presented; cooks that single choice")
+    cook_bindings.add_argument("--profile", choices=("spirv", "wgsl", "metal", "glsl", "dxil"),
+                               help="require every cooked artifact to carry this shader profile")
+    cook_bindings.add_argument("--helper", help="installed SDK shader helper override")
+    cook_bindings.add_argument("--compiler", help="pinned Slang executable override")
+    cook_bindings.add_argument("--validator", help="pinned spirv-val")
+    cook_bindings.add_argument("--spirv-cross", help="verified SPIRV-Cross")
+    cook_bindings.add_argument("--dxc-path", help="directory of the pinned dxcompiler.dll and dxil.dll")
+    cook_bindings.add_argument("--worker-socket", help="existing headless native shader worker endpoint")
+    cook_bindings.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
+    cook_bindings.add_argument("--store", help="SDK store (default: LUDUS_SDK_STORE or user data directory)")
+    cook_bindings.set_defaults(func=cmd_render_graph)
+    verify_bindings = graphs.add_parser("verify-bindings", help="verify a bound graph generation or the current one "
+                                        "of an output tree, and optionally admit one request")
+    verify_bindings.add_argument("package")
+    selected = verify_bindings.add_mutually_exclusive_group()
+    selected.add_argument("--world", help="project-relative World to admit a choice for")
+    selected.add_argument("--scene", help="project-relative direct scene to admit a choice for")
+    verify_bindings.add_argument("--graph", help="requested graph key (default: the target's default)")
+    verify_bindings.add_argument("--configuration", help="requested configuration")
+    verify_bindings.set_defaults(func=cmd_render_graph)
     new_build = graphs.add_parser("new-build", help="save explicit RG1 build sources next to a root graph")
     new_build.add_argument("graph")
     new_build.add_argument("--profiles", nargs="+", choices=("spirv", "wgsl", "metal", "glsl", "dxil"), required=True)
@@ -1260,6 +1403,7 @@ def build_parser() -> argparse.ArgumentParser:
     cook = scripts.add_parser("cook", help="explicit paired-tool cook; never downloads tools")
     for flag in ("contract", "package", "output", "profile", "compiler", "analyzer"):
         cook.add_argument("--" + flag, required=True)
+    cook.add_argument("--catalog", help="content catalog that asset references are checked against")
     cook.set_defaults(func=cmd_scripts_cook)
 
     sdk = sub.add_parser("sdk", help="manage installed SDKs").add_subparsers(dest="cmd", required=True)

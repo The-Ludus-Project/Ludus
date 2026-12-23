@@ -74,6 +74,72 @@ struct ReferenceComparison final
     foundation::float64 VisiblyDifferentFraction = 0;
 };
 
+/// One comparison in progress, a group of rows at a time from the top. Begin it with BeginRasterComparison or
+/// BeginGraphComparison, compare every row in order, then call FinishComparison. The sums run in pixel order, so the
+/// result does not depend on how many rows each group holds. Callers read only NextRow.
+struct ReferenceComparisonRows final
+{
+    /// Extent, space and running counts; the averages stay zero until FinishComparison.
+    ReferenceComparison Comparison;
+    ViewportDisplayTransform Display;
+    /// Difference image, valid above NextRow.
+    QImage Difference;
+    foundation::float64 AbsoluteSum = 0;
+    foundation::float64 SquaredSum = 0;
+    foundation::float64 RelativeSum = 0;
+    foundation::float64 SignedLuminanceSum = 0;
+    foundation::uint64 VisiblyDifferent = 0;
+    foundation::uint32 MinimumSamples = ~foundation::uint32{0};
+    /// First row not compared yet; the image height once every row is.
+    foundation::uint32 NextRow = 0;
+};
+
+/// Begin CompareRasterWithReference in rows.
+/// @return False with outError (outRows unchanged) for mismatched extents, an invalid or depth raster, or when the
+/// difference image cannot be allocated.
+[[nodiscard]] bool BeginRasterComparison(const graphics::renderer::ReferenceCaptureInfo& information,
+                                         bool hasReferenceFailed,
+                                         const InspectedTexture& raster,
+                                         const ViewportDisplayTransform& display,
+                                         ReferenceComparisonRows& outRows,
+                                         QString& outError);
+
+/// Begin CompareGraphCaptureWithReference in rows.
+/// @return False with outError (outRows unchanged) for mismatched extents or when the difference image cannot be
+/// allocated.
+[[nodiscard]] bool
+BeginGraphComparison(const graphics::renderer::ReferenceCaptureInfo& information,
+                     bool hasReferenceFailed,
+                     foundation::BorrowedView<const graphics::renderer::RenderGraphCapturePixel> capture,
+                     foundation::uint32 captureWidth,
+                     foundation::uint32 captureHeight,
+                     const ViewportDisplayTransform& display,
+                     ReferenceComparisonRows& outRows,
+                     QString& outError);
+
+/// Compare the next rows with a raster output.
+/// @param referenceRows Whole rows of reference means starting at NextRow, borrowed for the call.
+/// @param raster The complete raster that BeginRasterComparison accepted.
+/// @return False (inoutRows unchanged) for partial, missing or surplus rows, or a raster of another extent.
+[[nodiscard]] bool CompareRasterRows(foundation::BorrowedView<const graphics::renderer::ReferencePixel> referenceRows,
+                                     const InspectedTexture& raster,
+                                     ReferenceComparisonRows& inoutRows);
+
+/// Compare the next rows with a render graph capture's linear means.
+/// @param referenceRows Whole rows of reference means starting at NextRow, borrowed for the call.
+/// @param capture The complete Width * Height capture, borrowed for the call.
+/// @return False (inoutRows unchanged) for partial, missing or surplus rows, or a capture of another extent.
+[[nodiscard]] bool CompareGraphRows(foundation::BorrowedView<const graphics::renderer::ReferencePixel> referenceRows,
+                                    foundation::BorrowedView<const graphics::renderer::RenderGraphCapturePixel> capture,
+                                    ReferenceComparisonRows& inoutRows);
+
+/// Turn the sums of a fully compared image into its statistics and hand over the difference image.
+/// @return False with outError (outputs unchanged) while rows remain or when no pixel was compared.
+[[nodiscard]] bool FinishComparison(ReferenceComparisonRows& inoutRows,
+                                    ReferenceComparison& outComparison,
+                                    QImage& outDifference,
+                                    QString& outError);
+
 /// Compare one raster output with reference means of the same extent and camera.
 /// @param reference Width * Height top-left pixels, borrowed for the call.
 /// @param information Capture dimensions and requested sample count, matching reference.

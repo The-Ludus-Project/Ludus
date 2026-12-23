@@ -257,6 +257,21 @@ class GateTests(unittest.TestCase):
         self.add_evidence("webgpu-probe.yml", [job("Packaged browser tests (software GPU)", "success")])
         self.assertTrue(self.evaluate(body=body, health=red)[0])
 
+    def test_a_step_moved_to_another_job_names_both_dispatches(self):
+        # Until promotion, main's Development and SDK job still runs the Vulkan pixel programs.
+        red = develop_health.Health(25, "u", ("native / Development and SDK",))
+        body = "Batch-Fix: native / Development and SDK"
+        self.add_evidence("ci.yml", [])
+        with mock.patch.dict(develop_health.PENDING_PROMOTION_SUCCESSORS,
+                             {("native", "Development and SDK"): "Vulkan pixels with validation layers"}), \
+                mock.patch.object(Path, "cwd", return_value=Path(__file__).resolve().parents[2]):
+            is_open, lines = self.evaluate(body=body, health=red)
+            self.assertFalse(is_open)
+            for job_id in ("development", "vulkan-pixels"):
+                self.assertIn(f"-f evidence_job={job_id}`", "\n".join(lines))
+            self.add_evidence("ci.yml", [job("Vulkan pixels with validation layers", "success")])
+            self.assertTrue(self.evaluate(body=body, health=red)[0])
+
     def test_declarations_are_line_anchored_unique_and_bounded(self):
         body = ("Batch-Fix: native / ASan and UBSan\n  Batch-Fix:  native / ASan and UBSan  \n"
                 "Not a Batch-Fix: native / Ubuntu Clang\nBatch-Fix:\n")
@@ -346,6 +361,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(command("browser", "compile-and-package"),
                          "gh workflow run webgpu-probe.yml --ref codex/fix -f compile_and_package_only=true")
         self.assertEqual(command("browser", "Packaged browser tests (software GPU)"),
+                         "gh workflow run webgpu-probe.yml --ref codex/fix -f browser_tests_only=true")
+        self.assertEqual(command("browser", "L0 ICU backend probe (wasm)"),
                          "gh workflow run webgpu-probe.yml --ref codex/fix")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")

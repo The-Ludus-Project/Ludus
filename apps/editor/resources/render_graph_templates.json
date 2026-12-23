@@ -693,11 +693,25 @@
     },
     {
       "kind": "node",
+      "identity": "Antialias",
+      "category": "post-processing",
+      "keywords": ["antialiasing", "anti-aliasing", "aa", "fxaa", "smooth", "edges"],
+      "description": "Smooths visible edges of a clustered deferred raster image, after ToneMap, with FXAA."
+    },
+    {
+      "kind": "node",
       "identity": "Denoise",
       "category": "post-processing",
       "requirements": ["denoiser"],
       "keywords": ["oidn", "noise", "denoiser"],
       "description": "Removes ray-tracing noise from color with the OIDN denoiser."
+    },
+    {
+      "kind": "node",
+      "identity": "Switch",
+      "category": "structure",
+      "keywords": ["select", "branch", "compare", "toggle", "color"],
+      "description": "Chooses one of two to eight color inputs. Branches used only by other choices are skipped."
     },
     {
       "kind": "node",

@@ -67,6 +67,12 @@ struct CodeWorkspaceEditContext final
                                          QList<CodeWorkspaceFileChange>& outChanges,
                                          QString& outMessage);
 
+/// Whether the server asks for the user's confirmation before `edit` applies: one of its text edits
+/// names a change annotation with `needsConfirmation`, or an annotation the edit does not define.
+/// outReason receives the annotation's description, or its label; it is preserved when no
+/// confirmation is needed.
+[[nodiscard]] bool NeedsCodeWorkspaceEditConfirmation(const QJsonObject& edit, QString& outReason);
+
 /// `text` with `edits` (ascending, non-overlapping) applied.
 [[nodiscard]] QString ApplyCodeWorkspaceTextEdits(const QString& text, const QList<CodeWorkspaceTextEdit>& edits);
 

@@ -42,6 +42,13 @@ struct RenderGraphShaderInclude final
 [[nodiscard]] QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files,
                                                                             const QString& file);
 
+/// Rewrite the quoted names of package shader `file`'s directives, given in ListRenderGraphShaderIncludes order.
+/// An empty or unchanged entry, a computed directive and directives past the end of `names` keep their text;
+/// every other byte, the newline style and a leading byte order mark are preserved. Returns `source` when nothing
+/// changes. The caller checks that each new name still resolves where it should.
+[[nodiscard]] QByteArray
+ReplaceRenderGraphShaderIncludeNames(const QByteArray& source, const QString& file, const QStringList& names);
+
 /// Resolve the include directives of package shader `file` into outIncludes: literal quoted
 /// includes (and LUSL `extern slang` imports), relative to file as render_graph_build.py resolves
 /// them, limited to paths present in `files` (package-relative path to bytes). Returns false when

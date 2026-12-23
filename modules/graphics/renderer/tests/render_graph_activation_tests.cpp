@@ -56,6 +56,8 @@ constexpr std::string_view PARTIAL_WORD = "\x03\x02\x23\x07\x01\x03";
 struct PackageWriter final
 {
     Array<uint8> Bytes;
+    /// Whether stage records name their program, from format::PROGRAM_NAME_PACKAGE_VERSION.
+    bool HasProgramNames = false;
     void WriteWord(uint32 value)
     {
         for (usize i = 0; i < sizeof(uint32); ++i)
@@ -134,6 +136,8 @@ struct PackageOptions final
     uint32 SourceColor = format::ABSENT;
     float32 ToneMappingExposure = 0;
     uint32 DenoisingQuality = 0;
+    /// Raw pass word, written from format::SPATIAL_ANTIALIASING_PACKAGE_VERSION.
+    uint32 Antialiasing = 0;
     format::RayTraversal Traversal = format::RayTraversal::NativeQuery;
     format::DisplayCurve ToneMappingCurve = format::DisplayCurve::Reinhard;
     format::Technique Program = format::Technique::ColorAndDepth;
@@ -146,6 +150,7 @@ constexpr uint32 MATERIAL_VALUE_COUNT = 4;
 constexpr uint32 WGSL_MATERIAL_BYTES = 16;
 constexpr uint32 METAL_MATERIAL_BYTES = 32;
 constexpr std::string_view BLOCK_NAME = "material_block";
+constexpr std::string_view PROGRAM_NAME = "fixture/program";
 /// Write one stage record; artifact holds the raw bytes for any target, including SPIR-V words.
 void WriteStage(PackageWriter& inoutWriter,
                 format::StageRole role,
@@ -161,6 +166,11 @@ void WriteStage(PackageWriter& inoutWriter,
     inoutWriter.WriteWord(static_cast<uint32>(entry.size()));
     inoutWriter.WriteWord(static_cast<uint32>(artifact.size()));
     inoutWriter.WriteWord(block.empty() == true ? 0 : 1);
+    if (inoutWriter.HasProgramNames == true)
+    {
+        inoutWriter.WriteWord(static_cast<uint32>(PROGRAM_NAME.size()));
+        inoutWriter.WritePadded(PROGRAM_NAME);
+    }
     for (uint32 i = 0; isVertex == true && i < format::STATIC_INPUT_COUNT; ++i)
     {
         inoutWriter.WriteWord(i);
@@ -182,6 +192,7 @@ void WriteStage(PackageWriter& inoutWriter, format::StageRole role, std::string_
 /// One exported RGBA8 color plus its private depth, one camera and one ColorAndDepth pass.
 void WritePlan(PackageWriter& inoutWriter, const PackageOptions& options, uint32 stageCount)
 {
+    inoutWriter.HasProgramNames = options.Version >= format::PROGRAM_NAME_PACKAGE_VERSION;
     inoutWriter.WriteWord(format::PACKAGE_MAGIC);
     inoutWriter.WriteWord(options.Version);
     inoutWriter.WriteWord(2);
@@ -358,6 +369,24 @@ Array<uint8> MakePackageBytes(const PackageOptions& options)
     if (options.Version >= format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION)
     {
         writer.WriteWord(0);
+    }
+    if (options.Version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION)
+    {
+        writer.WriteWord(0);
+    }
+    if (options.Version >= format::COLOR_ENCODING_PACKAGE_VERSION)
+    {
+        // Both resources keep their default encoding.
+        writer.WriteWord(0);
+        writer.WriteWord(0);
+    }
+    if (options.Version >= format::DRAW_SELECTION_PACKAGE_VERSION)
+    {
+        writer.WriteWord(0);
+    }
+    if (options.Version >= format::SPATIAL_ANTIALIASING_PACKAGE_VERSION)
+    {
+        writer.WriteWord(options.Antialiasing);
     }
     return Move(writer.Bytes);
 }
@@ -716,6 +745,44 @@ TEST_CASE("RG3 runtime packages decode SPIR-V words little-endian beside every t
     CHECK(programs.DepthVertex.Artifact.Spirv.IsEmpty() == true);
     CHECK(programs.DepthVertex.Inputs.IsEmpty() == true);
     CHECK(programs.DepthFragment.Artifact.Stage == rhi::ShaderStage::Vertex);
+}
+
+TEST_CASE("Offline Metal libraries replace every Metal stage or none", "[render-graph][activation]")
+{
+    const Array<uint8> spirv = MakeSpirvBytes();
+    const Array<uint8> bytes = MakeMultiTargetPackageBytes(AsText(spirv), true);
+    renderer::RenderGraphPackage package;
+    const Sha256Digest source = ComputeSha256({reinterpret_cast<const uint8*>(METAL_TEXT.data()), METAL_TEXT.size()});
+    constexpr StaticArray<uint8, 2> VERTEX_LIBRARY{{1, 2}};
+    constexpr StaticArray<uint8, 2> FRAGMENT_LIBRARY{{3, 4}};
+    StaticArray<renderer::RenderGraphMetalLibrary, 2> libraries{{
+        {source, "fragmentMain", {FRAGMENT_LIBRARY.GetData(), FRAGMENT_LIBRARY.GetSize()}},
+        {source, "vertexMain", {VERTEX_LIBRARY.GetData(), VERTEX_LIBRARY.GetSize()}},
+    }};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+
+    // Each rejected table leaves every stage compiling its source.
+    CHECK(package.UseMetalLibraries({}) == false);
+    CHECK(package.UseMetalLibraries({libraries.GetData(), 1}) == false);
+    libraries[1].SourceSha256 = {};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    libraries[1].SourceSha256 = source;
+    libraries[1].EntryName = "otherMain";
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    libraries[1].EntryName = "vertexMain";
+    libraries[1].Bytes = {};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    const renderer::RenderGraphPrograms compiled = package.GetPrograms({}, {});
+    CHECK(compiled.ColorVertex.Artifact.MetalLibrary.IsEmpty() == true);
+    CHECK(compiled.ColorFragment.Artifact.MetalLibrary.IsEmpty() == true);
+
+    libraries[1].Bytes = {VERTEX_LIBRARY.GetData(), VERTEX_LIBRARY.GetSize()};
+    REQUIRE(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == true);
+    const renderer::RenderGraphPrograms loaded = package.GetPrograms({}, {});
+    CHECK(loaded.ColorVertex.Artifact.MetalLibrary.GetDataOrNull() == VERTEX_LIBRARY.GetData());
+    CHECK(loaded.ColorFragment.Artifact.MetalLibrary.GetDataOrNull() == FRAGMENT_LIBRARY.GetData());
+    CHECK(loaded.ColorVertex.Artifact.MslEntry == "vertexMain");
 }
 
 TEST_CASE("RG3 runtime packages carry DXIL containers as bytes for Direct3D 12", "[render-graph][activation]")
@@ -1503,6 +1570,51 @@ TEST_CASE("runtime packages preserve relative policies and decode fixed legacy v
     invalid.ViewNumerator = 1;
     invalid.ViewDenominator = 0;
     CHECK(DecodeBytes(MakePackageBytes(invalid)) == renderer::RenderGraphPackageStatus::Malformed);
+}
+
+TEST_CASE("runtime packages carry each pass's antialiasing and reject modes a pass cannot apply",
+          "[render-graph][activation][antialiasing]")
+{
+    PackageOptions options;
+    options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
+    constexpr uint32 BALANCED = static_cast<uint32>(format::SpatialAntialiasing::Balanced);
+    for (uint32 mode = 0; mode <= BALANCED; ++mode)
+    {
+        options.Antialiasing = mode;
+        CHECK(static_cast<uint32>(MakePackage(options)->GetPlan().Passes[0].Antialiasing) == mode);
+    }
+    options.Antialiasing = BALANCED + 1;
+    CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
+    // Earlier versions have no filter, and the word is part of the version's fixed layout.
+    options.Version = format::POINT_SHADOW_FACE_PACKAGE_VERSION;
+    options.Antialiasing = BALANCED;
+    CHECK(MakePackage(options)->GetPlan().Passes[0].Antialiasing == format::SpatialAntialiasing::Off);
+    options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
+    Array<uint8> truncated = MakePackageBytes(options);
+    renderer::RenderGraphPackage rejected;
+    CHECK(rejected.Decode({truncated.GetData(), truncated.GetSize() - sizeof(uint32)}) ==
+          renderer::RenderGraphPackageStatus::Malformed);
+
+    format::Pass pass = MakePackage(options)->GetPlan().Passes[0];
+    CHECK(format::IsAntialiasingAdmitted(pass) == true);
+    // Repeated draws would filter an already filtered image.
+    pass.ColorLoad = format::Load::Load;
+    CHECK(format::IsAntialiasingAdmitted(pass) == false);
+    pass.ColorLoad = format::Load::Clear;
+    pass.Program = format::Technique::DepthOnly;
+    CHECK(format::IsAntialiasingAdmitted(pass) == false);
+}
+
+TEST_CASE("a graph without clustered deferred programs rejects an antialiased pass",
+          "[render-graph][activation][antialiasing]")
+{
+    ActivationFixture fixture;
+    PackageOptions options;
+    options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
+    options.Antialiasing = static_cast<uint32>(format::SpatialAntialiasing::Fast);
+    static_cast<void>(fixture.Activation.Stage(MakePackage(options)));
+    static_cast<void>(fixture.Activation.Poll());
+    CHECK(fixture.Activation.GetReport().ActiveGeneration == 0);
 }
 
 TEST_CASE("activation resizes a relative generation without staging another shader generation",

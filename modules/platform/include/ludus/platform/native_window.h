@@ -28,6 +28,11 @@ enum class WindowSystem : ludus::foundation::uint8
     ///
     /// NativeWindowInfo::Win32WindowOrNull carries its HWND; Width/Height are client-area pixels.
     Win32,
+    /// @brief Metal layer of a UIKit view, owned by an iOS or iPadOS application.
+    ///
+    /// UIKit owns the run loop and the window, so no WindowManager creates this system. The application fills
+    /// NativeWindowInfo::MetalLayerOrNull and the drawable extent itself.
+    UIKit,
 };
 
 /// Borrowed handles. The platform window must outlive its RHI connection.
@@ -54,6 +59,11 @@ struct NativeWindowInfo final
     /// Use it only on the thread that created and pumps the owning Ludus window, while that
     /// window remains alive. No GPU object is created here.
     void* Win32WindowOrNull = nullptr;
+    /// @brief UIKit only: borrowed CAMetalLayer that backs a UIView; nullptr for other systems.
+    ///
+    /// Keep its view alive until the RHI surface is destroyed, and use it only on the main thread. RHI configures
+    /// the layer's device, format and drawable size; UIKit keeps laying it out. Width/Height are drawable pixels.
+    void* MetalLayerOrNull = nullptr;
     /// @brief Backing pixels per logical point.
     ///
     /// Hosted windows publish the scale their host sent with each resize. Win32 windows
@@ -61,8 +71,8 @@ struct NativeWindowInfo final
     /// on the main thread, including while minimized, and return to 1 on close.
     /// Wayland publishes the preferred fractional scale with viewporter, otherwise the integer
     /// buffer scale. Width and Height are the resulting backing pixels after pumping events.
-    /// Headless and WebCanvas publish 1 here. For WebCanvas, use
-    /// `Window::GetBrowserState` to read the browser device pixel ratio and framebuffer extent.
+    /// Headless and WebCanvas publish 1 here, and a UIKit application publishes its layer's contents scale. For
+    /// WebCanvas, use `Window::GetBrowserState` to read the browser device pixel ratio and framebuffer extent.
     ludus::foundation::float32 Scale = 1.0F;
     /// @brief Hosted only: the window's surface channel, borrowed from the hosted window.
     ///

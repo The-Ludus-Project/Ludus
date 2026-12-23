@@ -10,6 +10,55 @@ from ludus_tools.errors import ToolingError
 import test_render_graph_ray as fixtures
 
 
+class DeclaredResourcePortTests(unittest.TestCase):
+    RECORD = {'source': 'edges.luslh', 'type': 'EdgesData', 'count': 1, 'access': 'Structured'}
+
+    def make_pass(self, name, *, program='Edges', kind='ComputePipeline', extra_inputs=(), extra_outputs=()):
+        return {'id': name, 'kind': kind, 'shaders': [{'id': 'compute', 'stage': 'compute', 'program': program}],
+                'inputs': [{'id': 'edges', 'type': 'Buffer'}, *extra_inputs],
+                'outputs': [{'id': 'written', 'type': 'Buffer', 'target': 'edges'}, *extra_outputs]}
+
+    def declare(self, nodes, edges, *, typed=('Edges', 'Reader'), sources=()):
+        configuration = {'nodes': nodes, 'edges': [{'from': start, 'to': end} for start, end in edges]}
+        return buffers.declared_resource_ports([{'configurations': [configuration]}], set(typed), set(sources))
+
+    def storage(self):
+        return {'id': 'storage', 'kind': 'Buffer', 'shader_struct': self.RECORD}
+
+    def test_a_record_follows_the_connection_through_passes_that_write_in_place(self):
+        nodes = [self.storage(), self.make_pass('writer'), self.make_pass('reader', program='Reader')]
+        edges = [('storage.buffer', 'writer.edges'), ('writer.written', 'reader.edges')]
+        expected = [{'field': 'Edges', 'slot': 0, 'record': self.RECORD, 'writable': True, 'word_view': False}]
+        self.assertEqual({'Edges': expected, 'Reader': expected}, self.declare(nodes, edges))
+
+    def test_unresolved_records_and_untyped_programs_keep_the_word_view(self):
+        words = [{'field': 'Edges', 'slot': 0, 'record': None, 'writable': True, 'word_view': True}]
+        connected = [('storage.buffer', 'writer.edges')]
+        nodes = [self.storage(), self.make_pass('writer')]
+        self.assertEqual({'Edges': words}, self.declare(nodes, [('input.edges', 'writer.edges')]))
+        self.assertEqual({'Edges': words}, self.declare(nodes, [('writer.written', 'writer.edges')]))
+        self.assertEqual({'Edges': words}, self.declare(nodes, connected, typed=()))
+        self.assertEqual({'Edges': words}, self.declare(nodes, connected, sources=('edges.luslh',)))
+
+    def test_one_resolved_use_types_a_program_and_conflicting_records_declare_nothing(self):
+        other = {'id': 'other', 'kind': 'Buffer', 'shader_struct': {**self.RECORD, 'type': 'OtherData'}}
+        nodes = [self.storage(), other, self.make_pass('first'), self.make_pass('second')]
+        typed = self.declare(nodes, [('input.edges', 'first.edges'), ('storage.buffer', 'second.edges')])
+        self.assertEqual(self.RECORD, typed['Edges'][0]['record'])
+        conflict = self.declare(nodes, [('other.buffer', 'first.edges'), ('storage.buffer', 'second.edges')])
+        self.assertEqual({'Edges': []}, conflict)
+
+    def test_named_textures_keep_their_access(self):
+        inputs = [{'id': name, 'type': 'ColorTexture'} for name in ('color', 'extent', 'history')]
+        outputs = [{'id': 'color', 'type': 'ColorTexture', 'target': 'color'},
+                   {'id': 'extent', 'type': 'ColorTexture', 'target': 'extent', 'access': 'ShaderReadWrite'}]
+        for kind, expected in (('ComputePipeline', [('Extent', True), ('History', False)]),
+                               ('RayTracingPipeline', [('Extent', True)])):
+            node = self.make_pass('writer', kind=kind, extra_inputs=inputs, extra_outputs=outputs)
+            fields = self.declare([self.storage(), node], [('storage.buffer', 'writer.edges')])['Edges']
+            self.assertEqual(expected, [(field['field'], field['writable']) for field in fields if field.get('texture')])
+
+
 class StructuredBufferTests(unittest.TestCase):
     setUp = fixtures.RayPipelineTests.setUp
     compile = fixtures.RayPipelineTests.compile

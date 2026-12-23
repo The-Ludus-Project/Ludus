@@ -344,7 +344,7 @@ def verify_routes(installed_player, hitch_output=None, fade=False, pickup=False)
         make_fixture(green, world="green", spawn="from-blue", renderer="reference")
         verify_rejected(player, route, unrelated, "prepared for the reference renderer")
         make_fixture(green, world="green", spawn="from-blue", exceed_raster_materials=True)
-        verify_rejected(player, route, unrelated, "Raster rejected World green")
+        verify_rejected(player, route, unrelated, "Raster graph rejected World green")
         green.write_bytes(accepted_green)
         manifest["doorways"][0]["spawn"] = "missing-spawn"
         publish()

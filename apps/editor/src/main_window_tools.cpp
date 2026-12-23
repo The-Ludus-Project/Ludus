@@ -16,9 +16,11 @@
 #include "internal/editor_commands.h"
 #include "internal/error_list.h"
 #include "internal/external_code_editor.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/main_window.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
+#include "internal/render_callback_panel.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_job.h"
@@ -189,6 +191,14 @@ void MainWindow::openCodeFile(const QString& path, bool isPreview, foundation::i
     {
         return;
     }
+#if !defined(Q_OS_WASM)
+    // Edits to a generated callback file are lost, so a location in one opens its owner.
+    if (line > 0 && mRenderCallbacksOrNull != nullptr &&
+        mRenderCallbacksOrNull->OpenGeneratedReference(path, line) == true)
+    {
+        return;
+    }
+#endif
     // Opening the tab brings the Code document forward. A load failure is
     // reported by the area's OpenFailed handler, which leaves Open Externally
     // available on native hosts (the Project Explorer context menu and the
@@ -351,6 +361,13 @@ void MainWindow::activateErrorEntry(const ErrorListEntry& entry)
         showToolWindow(mRenderPreviewDock);
         return;
     }
+#if !defined(Q_OS_WASM)
+    if (entry.Producer == ErrorListProducer::RenderCallback)
+    {
+        mRenderCallbacksOrNull->ActivateEntry(entry.SourceIndex);
+        return;
+    }
+#endif
     if (entry.Producer == ErrorListProducer::ScriptCook)
     {
         static_cast<void>(mDocuments->OpenDocument(Scripts_));
@@ -520,7 +537,8 @@ void MainWindow::renderDocumentTitles()
     render(Scripts_, QStringLiteral("Scripts"), Scripts_->Dirty());
     render(ProjectSettings_,
            QStringLiteral("Project Settings"),
-           Controller_->State().Dirty() == true || Renderer_->IsDirty() == true);
+           Controller_->State().Dirty() == true || Renderer_->IsDirty() == true ||
+               (mGraphBindingsOrNull != nullptr && mGraphBindingsOrNull->IsDirty() == true));
     render(Configuration_, QStringLiteral("Configuration"), Configuration_->Dirty());
 }
 

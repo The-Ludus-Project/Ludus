@@ -87,8 +87,8 @@ or `ns_per_operation` are nanoseconds. Every scenario also reports
 scope's `count`, `median_ns`, `p95_ns` and `max_ns`, plus `frames/count`
 and the median, p95 and maximum interval between consecutive
 `LUDUS_PROFILE_FRAME()` markers. The marker placement defines the observation
-point. Percentiles use the nearest-rank convention
-shared with `scripts/benchmark-rhi`.
+point. Each other instant marker reports its `mark=<name>/count`. Percentiles
+use the nearest-rank convention shared with `scripts/benchmark-rhi`.
 
 An interval counts as long when it exceeds 1.5 times the run's median interval.
 Read the two shares together to distinguish frequent delays from rare stalls.
@@ -1147,7 +1147,7 @@ p95 metric is the median across repetitions of their individual p95 values.
 | Workflow | Scenario and metric | Use |
 | --- | --- | --- |
 | Editor camera navigation | `editor-viewport-navigation`, `EDVIEW/workload=<workload>/latency_p95_ns` | Review analytic-light and mesh-light workloads individually. Inspect `cpu_p95_ns`, `gpu_p95_ns`, the log's `EDVIEWPASS` rows and the trace to attribute a change. The latency metric reaches the test's new-presentation and GPU-sample observation, so it moves in display-refresh steps: a frame whose GPU work no longer fits before the next refresh adds a whole interval. |
-| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/long_interval_time_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Compare how often intervals run long with how much time they occupy. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
+| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/long_interval_time_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Compare how often intervals run long with how much time they occupy. The frame marker follows presented frames only. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work, `scope=WorldPresent/p95_ns` for surface acquisition and presentation, and `mark=WorldUnpresentedFrame/count` for frames the renderer refused. |
 | Engine simulation | `world-headless`, `scope=WorldTick/p95_ns` | Track the fixed simulation fixture. Inspect tick phase scopes when the total moves. |
 
 Use `renderer-view-preparation`, `editor-texture-display`, and the other module
@@ -1557,7 +1557,7 @@ it builds anything.
 | Id | Owner | Measures | Requires |
 | --- | --- | --- | --- |
 | `world-headless` | `apps/world_demo` | 2000 simulation ticks with a trace of the world tick phases | `shader-tools` |
-| `world-presented` | `apps/world_demo` | 240 presented frames with a trace of frame, tick and extraction scopes | `shader-tools`, `presentation` |
+| `world-presented` | `apps/world_demo` | 240 presented frames with a trace of frame, tick, extraction and presentation scopes. One frame marker follows each presented frame. `WorldFrame` covers events, simulation, extraction and the renderer update, and `WorldPresent` covers surface acquisition and presentation. A frame that runs but presents nothing, for example while earlier frames are still in flight, emits a `WorldUnpresentedFrame` instant instead of a frame marker. | `shader-tools`, `presentation` |
 | `rhi-ordered-graph` | GraphicsRhi | Merged and unmerged ordered raster graph at 1/8/16/31 layers: CPU setup, execute and readback wait, with every image checked against the unmerged oracle | `shader-tools`, `gpu` |
 | `rhi-ordered-graph-gpu-timing` | GraphicsRhi | The same workload with GPU timestamp probes armed: device-clock GPU duration of each available sample, plus instrumented CPU timings | `shader-tools`, `gpu` |
 | `renderer-clustered-lighting` | Renderer | L5 640×360 clustered, direct-reference and direct-optimized lighting: view preparation, recording and completion/readback CPU latency, with paired image checks | `shader-tools`, `gpu` |

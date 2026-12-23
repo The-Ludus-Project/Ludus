@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
@@ -25,7 +26,7 @@ namespace math = ludus::foundation::math;
 namespace rhi = ludus::graphics::rhi;
 using S = rhi::RasterStatus;
 
-constexpr uint64 TIMEOUT_NANOSECONDS = 10 * time::NANOSECONDS_PER_SECOND;
+constexpr uint64 TIMEOUT_NANOSECONDS = LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
 // Per-request readback limit; well below the default 256 KiB transfer profile.
 constexpr usize READBACK_CHUNK_BYTES = usize{64} * 1024;
 
@@ -36,6 +37,7 @@ void WaitReady(rhi::DeviceHandle device, Handle handle)
     S status = rhi::GetStatus(device, handle);
     while (status == S::Pending && time::NowTicks() - start < TIMEOUT_NANOSECONDS)
     {
+        threading::YieldThread();
         REQUIRE(rhi::PollLifetime(device) == S::Ready);
         status = rhi::GetStatus(device, handle);
     }
@@ -49,7 +51,8 @@ bool IsAccepted(S status) noexcept
 
 } // namespace
 
-TEST_CASE("GPU addressed random matches the CPU v1 reference and Random123 known answers", "[renderer][gpu][random]")
+TEST_CASE("GPU addressed random matches the CPU v1 reference and Random123 known answers",
+          "[renderer][gpu][reference-compute][random][complex][double-float]")
 {
     rhi::Shutdown();
     struct Guard
@@ -152,6 +155,7 @@ TEST_CASE("GPU addressed random matches the CPU v1 reference and Random123 known
     S executed = rhi::ExecuteOrderedGraph(device, surface, graph, completion);
     while (executed == S::NotReady && time::NowTicks() - start < TIMEOUT_NANOSECONDS)
     {
+        threading::YieldThread();
         executed = rhi::ExecuteOrderedGraph(device, surface, graph, completion);
     }
     REQUIRE(executed == S::Ready);
@@ -167,6 +171,7 @@ TEST_CASE("GPU addressed random matches the CPU v1 reference and Random123 known
         const uint64 readbackStart = time::NowTicks();
         while (readback == S::Pending && time::NowTicks() - readbackStart < TIMEOUT_NANOSECONDS)
         {
+            threading::YieldThread();
             REQUIRE(rhi::PollLifetime(device) == S::Ready);
             readback = rhi::GetStatus(device, ticket);
         }

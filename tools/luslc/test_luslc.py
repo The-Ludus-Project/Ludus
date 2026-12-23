@@ -3,6 +3,7 @@
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,31 @@ MAX_BYTE_ADDRESS_RECORDS = 64
 
 def run(*arguments, root):
     return subprocess.run([LUSLC, *arguments, "--root", str(root)], capture_output=True, text=True, check=False)
+
+
+# A shader that starts visibility at the raw position of the hit the SDK loads (LUSL0561).
+VISIBILITY_ORIGIN_SOURCE = (
+    '#include "scene_shader.luslh"\n'
+    "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+    "              in IncidentLightSample light)\n"
+    "{\n"
+    "    SurfaceHit hit = void;\n"
+    "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+    "    {\n"
+    "        return 0.0;\n"
+    "    }\n"
+    "    return TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light) == SceneQuery::Miss ? 1.0 : 0.0;\n"
+    "}\n")
+
+
+def stage_sdk_scene_headers(root):
+    """Copy the SDK scene and math declarations, byte for byte, into `root`, with the Slang files
+    the math declarations name."""
+    repository = pathlib.Path(REPOSITORY)
+    math = repository / "modules/foundation/math/shaders"
+    for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
+                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
+        (root / source.name).write_bytes(source.read_bytes())
 
 
 class LuslcTests(unittest.TestCase):
@@ -45,6 +71,85 @@ class LuslcTests(unittest.TestCase):
         self.assertIn('#line 2 "main/shade.lusl"', result.stdout)
         self.assertIn("static const uint COUNT = 4u;", result.stdout)
         self.assertIn("float Scale(float value, float factor)", result.stdout)
+
+    def test_complex_widths_lower_from_sdk_without_colliding_with_copied_graphs(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK math declarations")
+        shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+            self.write(name, (shaders / name).read_text(encoding="utf-8"))
+        for width, scalar in ((32, "float"), (64, "double")):
+            with self.subTest(width=width):
+                self.write("probe.lusl", f'''#include "math.luslh"
+struct Complex
+{{
+    float32 Real;
+    float32 Imaginary;
+}};
+Complex MakeComplex(in Complex value)
+{{
+    return value;
+}}
+RWStructuredBuffer<float{width}x2> values;
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{{
+    Complex{width} value = MakeComplex{width}(values[0].x, values[0].y);
+    Complex{width} root = ComputeComplexSquareRoot{width}(value);
+    Complex{width} result = DivideComplex{width}(ComputeComplexExponential{width}(value), root);
+    values[0] = float{width}x2(result.Real + ComputeComplexPhase{width}(value), result.Imaginary);
+}}
+''')
+                result = run("lower", "probe.lusl", root=self.root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('#include "complex.slang"', result.stdout)
+                self.assertIn(f"RWStructuredBuffer<{scalar}2>", result.stdout)
+                self.assertIn(f"ComputeComplexExponential{width}(value)", result.stdout)
+
+    def test_double_float_lowers_from_sdk_math_header(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK math declarations")
+        shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+            self.write(name, (shaders / name).read_text(encoding="utf-8"))
+        self.write("probe.lusl", '''#include "math.luslh"
+RWStructuredBuffer<float32x4> values;
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{
+    DoubleFloat distance = ComputeDoubleFloatDistance(values[0].xyz, values[1].xyz);
+    DoubleFloat cycles = ComputeDoubleFloatFractionalCycles(distance, MakeDoubleFloat(values[0].w));
+    Complex32 phase = EvaluateDoubleFloatPhase(NegateDoubleFloat(cycles));
+    values[2] = float32x4(RoundDoubleFloatToFloat32(distance), cycles.High, phase.Real, phase.Imaginary);
+}
+''')
+        result = run("lower", "probe.lusl", root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('#include "double_float.slang"', result.stdout)
+        self.assertIn("ComputeDoubleFloatDistance(", result.stdout)
+        self.assertIn("EvaluateDoubleFloatPhase(", result.stdout)
+
+    def test_raw_surface_origin_warns_without_changing_the_result(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        self.write("shade.lusl", VISIBILITY_ORIGIN_SOURCE)
+        for style in ("strict", "warn", "off"):
+            with self.subTest(style=style):
+                checked = run("check", "shade.lusl", "--style", style, root=self.root)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(checked.stderr.count("warning LUSL0561"), 1, checked.stderr)
+                self.assertIn("shade.lusl:10:54: warning LUSL0561 surface-visibility-origin:", checked.stderr)
+                self.assertIn("'receiver = hit'", checked.stderr)
+        warned = run("lower", "shade.lusl", root=self.root)
+        self.assertEqual(warned.returncode, 0, warned.stderr)
+        self.assertIn("warning LUSL0561", warned.stderr)
+        # A project copy of the header is not the SDK's: no advisory, the same lowered text.
+        (self.root / "scene_shader.luslh").write_bytes(
+            (self.root / "scene_shader.luslh").read_bytes() + b"// A project copy.\n")
+        copied = run("lower", "shade.lusl", root=self.root)
+        self.assertEqual((copied.returncode, copied.stderr), (0, ""))
+        self.assertEqual(copied.stdout, warned.stdout)
 
     def test_output_file_and_check(self):
         self.write("shade.lusl", "static const uint32 COUNT = 4;\n")
@@ -301,12 +406,16 @@ class LanguageServerTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
 
     def tearDown(self):
-        if self.server.process.poll() is None:
-            self.server.process.kill()
-            self.server.process.wait()
-        self.server.process.stdin.close()
-        self.server.process.stdout.close()
-        self.server.process.stderr.close()
+        self.stop(self.server)
+
+    @staticmethod
+    def stop(server):
+        if server.process.poll() is None:
+            server.process.kill()
+            server.process.wait()
+        server.process.stdin.close()
+        server.process.stdout.close()
+        server.process.stderr.close()
 
     def test_preprocesses_documents_with_selected_configuration(self):
         server = LanguageServer(self.root, "--define", "MODE=2")
@@ -320,6 +429,37 @@ class LanguageServerTests(unittest.TestCase):
                 server.notify("textDocument/didOpen", {"textDocument": {
                     "uri": uri, "languageId": "lusl", "version": 1, "text": text}})
                 self.assertEqual(server.diagnostics()["diagnostics"], [])
+                self.assertEqual(server.close(), 0)
+            finally:
+                if server.process.poll() is None:
+                    server.process.kill()
+
+    def test_header_navigation_uses_the_including_module_and_unsaved_header_offsets(self):
+        (self.root / "main.lusl").write_text('#include "common.luslh"\n#include "bridge.luslh"\n')
+        (self.root / "bridge.luslh").write_text('#include "draft.luslh"\n')
+        (self.root / "draft.luslh").write_text('#error The overlay must replace this file\n')
+        uri = (self.root / "draft.luslh").as_uri()
+        text = ("float32 Local(in float32 value) { return Scale(value); }\n"
+                "float32 Shade(in Light light) { return Local(light.Power); }\n")
+        server = LanguageServer(self.root, "--translation-unit", "main.lusl")
+        with server.process:
+            try:
+                server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+                server.notify("initialized", {})
+                server.notify("textDocument/didOpen", {"textDocument": {
+                    "uri": uri, "languageId": "lusl", "version": 1, "text": text}})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                start = {"line": 0, "character": 0}
+                server.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"range": {"start": start, "end": start}, "text": "// draft\n"}]})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                for line, name, target, target_line in ((1, "Scale", "common.luslh", 6), (2, "Local", "draft.luslh", 1)):
+                    definition = server.request("textDocument/definition", {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": line, "character": text.splitlines()[line - 1].index(name)}})["result"]
+                    self.assertEqual(definition["uri"], (self.root / target).as_uri())
+                    self.assertEqual(definition["range"]["start"], {"line": target_line, "character": 8})
                 self.assertEqual(server.close(), 0)
             finally:
                 if server.process.poll() is None:
@@ -424,6 +564,27 @@ class LanguageServerTests(unittest.TestCase):
         self.assertNotIn("scaled", labels)
         self.assertEqual(server.close(), 0)
 
+    def test_describes_const_parameters(self):
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "main.lusl").as_uri()
+        text = ('#include "common.luslh"\n'
+                "float32 Shade(const in Light light, in float32 gain)\n{\n"
+                "    return Scale(light.Power) * gain;\n}\n")
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": text}})
+        self.assertEqual(server.diagnostics()["diagnostics"], [])
+
+        read_only = server.request("textDocument/hover", {"textDocument": {"uri": uri},
+                                                           "position": {"line": 3, "character": 18}})
+        self.assertIn("const Light light", read_only["result"]["contents"]["value"])
+        writable = server.request("textDocument/hover", {"textDocument": {"uri": uri},
+                                                          "position": {"line": 3, "character": 33}})
+        self.assertIn("float32 gain", writable["result"]["contents"]["value"])
+        self.assertNotIn("const", writable["result"]["contents"]["value"])
+        self.assertEqual(server.close(), 0)
+
     def test_offers_diagnostic_fixes_as_code_actions(self):
         server = self.server
         initialized = server.request("initialize", {
@@ -511,9 +672,384 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(reply["result"], [])
         self.assertEqual(server.close(), 0)
 
+    def test_reports_the_raw_surface_origin_span(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "shade.lusl").as_uri()
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": VISIBILITY_ORIGIN_SOURCE}})
+        diagnostics = server.diagnostics()["diagnostics"]
+        self.assertEqual([item["code"] for item in diagnostics], ["LUSL0561"])
+        warning = diagnostics[0]
+        self.assertEqual(warning["severity"], 2)
+        # The whole authored `hit.PositionWorld`, not only its first word.
+        self.assertEqual(warning["range"], {"start": {"line": 9, "character": 53},
+                                            "end": {"line": 9, "character": 70}})
+        self.assertIn("'receiver = hit'", warning["message"])
+        self.assertEqual(server.close(), 0)
+
+    def open_visibility_source(self, text, *, version=1, capabilities=None):
+        """Open `text` as shade.lusl beside the SDK headers; the client confirms versioned edits by default."""
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        if capabilities is None:
+            capabilities = {"documentChanges": True, "changeAnnotationSupport": {}}
+        self.server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                           "capabilities": {"workspace": {"workspaceEdit": capabilities}}})
+        self.server.notify("initialized", {})
+        uri = (self.root / "shade.lusl").as_uri()
+        document = {"uri": uri, "languageId": "lusl", "text": text}
+        if version is not None:
+            document["version"] = version
+        self.server.notify("textDocument/didOpen", {"textDocument": document})
+        return uri
+
+    def request_actions(self, uri, span=None):
+        everything = {"start": {"line": 0, "character": 0}, "end": {"line": 1000, "character": 0}}
+        return self.server.request("textDocument/codeAction", {
+            "textDocument": {"uri": uri}, "range": span or everything, "context": {"diagnostics": []}})["result"]
+
+    def test_receiver_fix_matches_a_handwritten_surface_call(self):
+        """Both light types, positional and named over CRLF lines, after text whose UTF-16 and UTF-8 widths differ."""
+        call = "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)"
+        named = ("TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+                 "        /* \u00e9\U0001F600 */ originWorld = hit.PositionWorld, // keep\n        light = light)")
+        cases = [
+            (call, "TestVisibility(scene, inout inoutQueries, hit, light)", "Change `hit.PositionWorld` to `hit`. "),
+            (named, named.replace("originWorld = hit.PositionWorld", "receiver = hit"),
+             "Change `originWorld = hit.PositionWorld` to `receiver = hit`. "),
+        ]
+        uri = self.open_visibility_source("static const uint32 COUNT = 4;\n")
+        self.assertEqual(self.server.diagnostics()["diagnostics"], [])
+        version = 1
+        for light in ("IncidentLightSample", "LightSample"):
+            for written, handwritten, change_text in cases:
+                with self.subTest(light=light, call=written):
+                    template = VISIBILITY_ORIGIN_SOURCE.replace("in IncidentLightSample light", f"in {light} light")
+                    # The call follows the emoji on its own line too.
+                    template = template.replace("return TestVisibility", "/* \U0001F600 */ return TestVisibility")
+                    text = template.replace(call, written).replace("\n", "\r\n")
+                    expected = template.replace(call, handwritten).replace("\n", "\r\n")
+                    version += 1
+                    self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                                  "contentChanges": [{"text": text}]})
+                    [warning] = self.server.diagnostics()["diagnostics"]
+                    self.assertEqual(warning["code"], "LUSL0561")
+                    [action] = self.request_actions(uri, warning["range"])
+                    self.assertEqual(action["title"], "Use surface hit as visibility receiver")
+                    self.assertEqual((action["kind"], action["isPreferred"]), ("quickfix", True))
+                    self.assertEqual(action["diagnostics"], [warning])
+                    [change] = action["edit"]["documentChanges"]
+                    self.assertEqual(change["textDocument"], {"uri": uri, "version": version})
+                    [(identifier, annotation)] = action["edit"]["changeAnnotations"].items()
+                    self.assertEqual({edit["annotationId"] for edit in change["edits"]}, {identifier})
+                    self.assertTrue(annotation["needsConfirmation"])
+                    self.assertEqual(annotation["label"], action["title"])
+                    self.assertTrue(annotation["description"].startswith(change_text), annotation["description"])
+                    applied = apply_text_edits(text, change["edits"])
+                    self.assertEqual(applied, expected)
+                    version += 1
+                    self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                                  "contentChanges": [{"text": applied}]})
+                    self.assertEqual(self.server.diagnostics()["diagnostics"], [])
+                    self.assertEqual(self.request_actions(uri), [])
+                    # The command line agrees: the applied call lowers like the handwritten one, to the receiver.
+                    lowered = []
+                    for source in (applied, expected):
+                        (self.root / "shade.lusl").write_bytes(source.encode("utf-8"))
+                        result = run("lower", "shade.lusl", root=self.root)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        lowered.append(result.stdout)
+                    self.assertEqual(lowered[0], lowered[1])
+                    self.assertNotIn("hit.PositionWorld", lowered[0])
+        self.assertEqual(self.server.close(), 0)
+
+    def test_receiver_fix_needs_a_client_that_checks_versions(self):
+        for capabilities, version, count in (({}, 1, 0), ({"documentChanges": True}, None, 0),
+                                             ({"documentChanges": True}, 1, 1)):
+            with self.subTest(capabilities=capabilities, version=version):
+                self.stop(self.server)
+                self.server = LanguageServer(self.root)
+                uri = self.open_visibility_source(VISIBILITY_ORIGIN_SOURCE, version=version, capabilities=capabilities)
+                self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+                actions = self.request_actions(uri)
+                self.assertEqual(len(actions), count)
+                for action in actions:
+                    self.assertNotIn("changeAnnotations", action["edit"])
+                    self.assertNotIn("annotationId", action["edit"]["documentChanges"][0]["edits"][0])
+
+    def test_receiver_fix_rejects_changed_headers_and_unsafe_calls(self):
+        uri = self.open_visibility_source(VISIBILITY_ORIGIN_SOURCE)
+        self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+        self.assertEqual(len(self.request_actions(uri)), 1)
+        # The header the fix relies on changes on disk after the check, with no edit of the source.
+        header = self.root / "scene_shader.luslh"
+        original = header.read_bytes()
+        header.write_bytes(original + b"// Another SDK.\n")
+        self.assertEqual(self.request_actions(uri), [])
+        header.write_bytes(original)
+        # Each source keeps its warning and offers nothing.
+        shared = VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#pragma once\nfloat32 Shade")
+        (self.root / "shared.luslh").write_text(shared, encoding="utf-8")
+        sources = {
+            "macro": VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#define ORIGIN hit.PositionWorld\nfloat32 Shade")
+                                             .replace("inoutQueries, hit.PositionWorld", "inoutQueries, ORIGIN"),
+            "comment": VISIBILITY_ORIGIN_SOURCE.replace("hit.PositionWorld", "hit./* keep */PositionWorld"),
+            "included": '#include "shared.luslh"\n',
+        }
+        for version, (name, text) in enumerate(sources.items(), start=2):
+            with self.subTest(source=name):
+                self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                              "contentChanges": [{"text": text}]})
+                self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+                self.assertEqual(self.request_actions(uri), [])
+        self.assertEqual(self.server.close(), 0)
+
     def test_exit_without_shutdown_fails(self):
         self.server.notify("exit", None)
         self.assertEqual(self.server.process.wait(timeout=10), 1)
+
+
+CARET = "\u2038"
+SCENE_HEADERS = ("modules/graphics/renderer/shaders/scene_shader.luslh", "modules/foundation/math/shaders/math.luslh")
+SHADE_HEAD = ('#include "scene_shader.luslh"\n'
+              "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
+              "                in LightSample legacy, inout RayQueryContext inoutQueries)\n{\n")
+SHADE_TAIL = "    return float32x3(0.0);\n}\n"
+# A checked edge receiver, as the diffraction work (#3941, #3942) adds it after the surface overloads.
+EDGE_STRUCT = "    struct EdgeHit\n    {\n        float32x3 PositionWorld;\n    };\n"
+EDGE_OVERLOAD = ("    /// Trace visibility from a checked diffraction point on a mesh edge toward a sampled light.\n"
+                 "    /// @param receiver An EdgeHit whose incident faces the ray leaves.\n"
+                 "    SceneQuery TestVisibility(in SceneContext scene, inout RayQueryContext queries, in EdgeHit receiver,\n"
+                 "                              in IncidentLightSample light);\n")
+
+
+def split_caret(text):
+    """`text` without its caret marker, and the marker's LSP position (UTF-16 columns)."""
+    before, _, after = text.partition(CARET)
+    return before + after, position_after(before)
+
+
+def position_after(text):
+    return {"line": text.count("\n"), "character": len(text.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2}
+
+
+def parameter_label(signature, index):
+    """The text a parameter's label offsets (or string) name in the signature label."""
+    label = signature["parameters"][index]["label"]
+    if isinstance(label, str):
+        return label
+    units = signature["label"].encode("utf-16-le")
+    return units[label[0] * 2:label[1] * 2].decode("utf-16-le")
+
+
+class SignatureHelpTests(unittest.TestCase):
+    """Signature help over the SDK scene header: which receiver to pass to TestVisibility."""
+
+    def setUp(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = pathlib.Path(self.directory.name).resolve()
+        self.header = (pathlib.Path(REPOSITORY) / SCENE_HEADERS[0]).read_text(encoding="utf-8")
+        for path in SCENE_HEADERS:
+            source = pathlib.Path(REPOSITORY) / path
+            (self.root / source.name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        self.version = 0
+
+    def start(self, can_use_offsets=True):
+        server = LanguageServer(self.root)
+        self.addCleanup(self.stop, server)
+        capabilities = {}
+        if can_use_offsets:
+            capabilities = {"textDocument": {"signatureHelp": {"signatureInformation": {
+                "parameterInformation": {"labelOffsetSupport": True}}}}}
+        initialized = server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                                    "capabilities": capabilities})
+        server.notify("initialized", {})
+        return server, initialized["result"]["capabilities"]
+
+    @staticmethod
+    def stop(server):
+        if server.process.poll() is None:
+            server.process.kill()
+            server.process.wait()
+        for stream in (server.process.stdin, server.process.stdout, server.process.stderr):
+            stream.close()
+
+    def ask(self, server, text, name="shade.lusl"):
+        """Open or replace document `name` with `text` and ask for signature help at its caret."""
+        source, position = split_caret(text)
+        uri = (self.root / name).as_uri()
+        self.version += 1
+        if self.version == 1:
+            server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl",
+                                                                    "version": self.version, "text": source}})
+        else:
+            server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": self.version},
+                                                     "contentChanges": [{"text": source}]})
+        return server.request("textDocument/signatureHelp", {"textDocument": {"uri": uri}, "position": position,
+                                                             "context": {"triggerKind": 1, "isRetrigger": False}})
+
+    def active(self, result):
+        """The active signature, its active parameter's label and that parameter's documentation."""
+        signature = result["signatures"][result["activeSignature"]]
+        index = signature["activeParameter"]
+        self.assertEqual(index, result["activeParameter"])
+        return signature, parameter_label(signature, index), signature["parameters"][index].get("documentation", "")
+
+    def test_advertises_signature_help_triggers(self):
+        _, capabilities = self.start()
+        self.assertEqual(capabilities["signatureHelpProvider"],
+                         {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "="]})
+
+    def test_shows_declared_coordinate_spaces_in_hover_and_signatures(self):
+        server, _ = self.start()
+        source = ("space Pixel;\nuint32<Pixel> Column(in uint32x2<Pixel> positionPixel)\n"
+                  "{\n    return positionPixel.x;\n}\nuint32 Read(in uint32x2<Pixel> inputPixel)\n"
+                  "{\n    return Column(in" + CARET + "putPixel);\n}\n")
+        signature, parameter, _ = self.active(self.ask(server, source)["result"])
+        self.assertEqual(signature["label"], "uint32<Pixel> Column(in uint32x2<Pixel> positionPixel)")
+        self.assertEqual(parameter, "in uint32x2<Pixel> positionPixel")
+        _, position = split_caret(source)
+        hover = server.request("textDocument/hover", {"textDocument": {"uri": (self.root / "shade.lusl").as_uri()},
+                                                       "position": position})
+        self.assertIn("uint32x2<Pixel> inputPixel", hover["result"]["contents"]["value"])
+
+    def test_explains_surface_and_point_origins_for_complete_calls(self):
+        server, _ = self.start()
+        # Positional: the checker resolved the surface overload; the point overload stays listed.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, h"
+                          + CARET + "it, incident);\n" + SHADE_TAIL)["result"]
+        labels = [signature["label"] for signature in result["signatures"]]
+        self.assertEqual(len(labels), 2, labels)
+        self.assertTrue(all("in IncidentLightSample light" in label for label in labels), labels)
+        signature, parameter, documentation = self.active(result)
+        self.assertEqual(parameter, "in SurfaceHit receiver")
+        self.assertIn("offset from its triangle by SpawnSurfaceRay", documentation)
+        self.assertIn("cannot shadow itself", signature["documentation"])
+        self.assertIn("A raw hit.PositionWorld lies on that triangle", signature["documentation"])
+        point = next(item for item in result["signatures"] if "in float32x3 originWorld" in item["label"])
+        self.assertEqual(parameter_label(point, point["activeParameter"]), "in float32x3 originWorld")
+        self.assertIn("no offset is applied", point["parameters"][2]["documentation"])
+        self.assertIn("legacy LightSample", point["parameters"][3]["documentation"])
+
+        # Named and reordered: the binding names the parameter; only the legacy surface overload binds.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(light = legacy, receiver = h"
+                          + CARET + "it, queries = inout inoutQueries, scene = scene);\n" + SHADE_TAIL)["result"]
+        self.assertEqual(len(result["signatures"]), 1, result)
+        signature, parameter, _ = self.active(result)
+        self.assertIn("in LightSample light", signature["label"])
+        self.assertEqual(parameter, "in SurfaceHit receiver")
+
+        # A deliberate point origin resolves the point overload, with the surface alternative beside it.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          "hit.Position" + CARET + "World, incident);\n" + SHADE_TAIL)["result"]
+        signature, parameter, _ = self.active(result)
+        self.assertEqual(parameter, "in float32x3 originWorld")
+        self.assertTrue(any("in SurfaceHit receiver" in item["label"] for item in result["signatures"]))
+
+    def test_lists_viable_overloads_while_the_call_is_unfinished(self):
+        server, _ = self.start()
+        # At the receiver every form fits: both origins, both light types.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          + CARET)["result"]
+        self.assertEqual(len(result["signatures"]), 4, result)
+        self.assertEqual({parameter_label(item, item["activeParameter"]) for item in result["signatures"]},
+                         {"in SurfaceHit receiver", "in float32x3 originWorld"})
+        self.assertEqual({item["label"].rsplit(", ", 1)[1] for item in result["signatures"]},
+                         {"in IncidentLightSample light)", "in LightSample light)"})
+        # The current header has no edge receiver, so nothing advertises one.
+        self.assertNotIn("EdgeHit", json.dumps(result))
+        self.assertNotIn("diffraction", json.dumps(result))
+
+        # Mixed: a named light of a known type and a named point origin keep one overload.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          "light = incident, originWorld = " + CARET + "\n" + SHADE_TAIL)["result"]
+        self.assertEqual(len(result["signatures"]), 1, result)
+        signature, parameter, _ = self.active(result)
+        self.assertIn("in IncidentLightSample light", signature["label"])
+        self.assertEqual(parameter, "in float32x3 originWorld")
+
+        # A surface receiver written before the caret drops the point overloads.
+        result = self.ask(server, SHADE_HEAD + "    if (TestVisibility(scene, inout inoutQueries, hit, " + CARET)["result"]
+        self.assertEqual(len(result["signatures"]), 2, result)
+        self.assertTrue(all("in SurfaceHit receiver" in item["label"] for item in result["signatures"]))
+        self.assertEqual(result["activeParameter"], 3)
+
+        # The innermost call holds the caret; outer arguments do not move its parameter.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          "SpawnSurfaceRay(hit, " + CARET + ")")["result"]
+        signature, parameter, _ = self.active(result)
+        self.assertTrue(signature["label"].startswith("Ray SpawnSurfaceRay("), signature)
+        self.assertEqual(parameter, "in float32x3 directionWorld")
+
+        # UTF-16 positions: a comment with é (one unit) and an emoji (two units) precedes the call.
+        result = self.ask(server, SHADE_HEAD + "    /* é\U0001F600 */ SceneQuery query = TestVisibility(scene, "
+                          "inout inoutQueries, hit, incident" + CARET + ");\n" + SHADE_TAIL)["result"]
+        signature, parameter, _ = self.active(result)
+        self.assertEqual(parameter, "in IncidentLightSample light")
+
+        # No call, a closed call and a comment have no signature.
+        for text in (SHADE_HEAD + "    " + CARET + "\n" + SHADE_TAIL,
+                     SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, hit, incident)"
+                     + CARET + ";\n" + SHADE_TAIL,
+                     SHADE_HEAD + "    // TestVisibility(scene, " + CARET + "\n" + SHADE_TAIL):
+            self.assertIsNone(self.ask(server, text)["result"], text)
+
+    def test_parameter_labels_are_strings_without_offset_support(self):
+        server, _ = self.start(can_use_offsets=False)
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          + CARET)["result"]
+        for signature in result["signatures"]:
+            self.assertEqual(signature["parameters"][0]["label"], "in SceneContext scene")
+
+    def test_extended_header_explains_checked_edge_receivers(self):
+        first = self.header.index("    /// Trace visibility toward a sampled light")
+        last = list(re.finditer(r"    SceneQuery TestVisibility\([^;]*;\n", self.header))[-1].end()
+        extended = self.header[:first] + EDGE_STRUCT + self.header[first:last] + EDGE_OVERLOAD + self.header[last:]
+        (self.root / "scene_shader.luslh").write_text(extended, encoding="utf-8")
+        server, _ = self.start()
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+                          + CARET)["result"]
+        self.assertEqual(len(result["signatures"]), 5, result)
+        edge = next(item for item in result["signatures"] if "in EdgeHit receiver" in item["label"])
+        self.assertIn("checked diffraction point", edge["documentation"])
+        self.assertEqual(edge["parameters"][2]["documentation"], "An EdgeHit whose incident faces the ray leaves.")
+        surface = next(item for item in result["signatures"] if "in SurfaceHit receiver" in item["label"])
+        self.assertIn("cannot shadow itself", surface["documentation"])
+
+    def test_lookalike_declarations_keep_their_own_documentation(self):
+        (self.root / "lookalike.luslh").write_text(
+            "#pragma once\nstruct SurfaceHit\n{\n    float32x3 PositionWorld;\n};\n"
+            "/// Project-local visibility test.\n"
+            "uint32 TestVisibility(in float32x3 originWorld, in float32 light)\n{\n    return 0;\n}\n"
+            "uint32 TestVisibility(in SurfaceHit receiver, in float32 light)\n{\n    return 1;\n}\n", encoding="utf-8")
+        server, _ = self.start()
+        result = self.ask(server, '#include "lookalike.luslh"\nuint32 Shade(in SurfaceHit hit)\n{\n'
+                          "    return TestVisibility(" + CARET + "\n}\n", name="lookalike.lusl")["result"]
+        self.assertEqual(len(result["signatures"]), 2, result)
+        for signature in result["signatures"]:
+            self.assertEqual(signature["documentation"], "Project-local visibility test.")
+            self.assertNotIn("documentation", signature["parameters"][0])
+        self.assertNotIn("SpawnSurfaceRay", json.dumps(result))
+
+    def test_cancellation_and_changes_answer_for_the_current_text(self):
+        server, _ = self.start()
+        first = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(" + CARET)
+        # Cancelling an answered request is a notification the server accepts silently.
+        server.notify("$/cancelRequest", {"id": first["id"]})
+        # The next request answers for the changed text, not the earlier call.
+        result = self.ask(server, SHADE_HEAD + "    Ray ray = SpawnSurfaceRay(" + CARET)["result"]
+        self.assertTrue(result["signatures"][0]["label"].startswith("Ray SpawnSurfaceRay("), result)
+        self.assertEqual(self.ask(server, SHADE_HEAD + "    " + CARET + "\n" + SHADE_TAIL)["result"], None)
+        self.assertEqual(server.close(), 0)
 
 
 def main():

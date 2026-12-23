@@ -104,6 +104,57 @@ RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
     return request;
 }
 
+// Each parameter maps to its own CLI flag, as in the cook-bindings command line, so a swap changes the request
+// text that the tools validate and reject.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): mirrors the CLI's positional output and repeated target flags.
+RenderGraphJobRequest MakeGraphBindingCookRequest(const QString& projectRoot,
+                                                  const QString& outputDirectory,
+                                                  const QStringList& worlds,
+                                                  const QStringList& scenes,
+                                                  const QString& graph,
+                                                  const QString& configuration)
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("cook-bindings");
+    request.Arguments.append(outputDirectory);
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    for (const QString& world : worlds)
+    {
+        request.Arguments.append(QStringLiteral("--world=") + world);
+    }
+    for (const QString& scene : scenes)
+    {
+        request.Arguments.append(QStringLiteral("--scene=") + scene);
+    }
+    if (graph.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--graph=") + graph);
+    }
+    if (configuration.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--configuration=") + configuration);
+    }
+    return request;
+}
+
+RenderGraphJobRequest MakeGraphBindingDescriptionRequest(const QString& projectRoot)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("describe-bindings");
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    return request;
+}
+
+RenderGraphJobRequest MakeGraphBindingSaveRequest(const QString& projectRoot, const QByteArray& document)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("save-bindings");
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    request.StandardInput = document;
+    return request;
+}
+
 RenderGraphJob::RenderGraphJob(QObject* parentOrNull) : QObject(parentOrNull) {}
 
 #if defined(Q_OS_WASM)
@@ -115,6 +166,11 @@ bool RenderGraphJob::Start(const ToolingPaths&, const RenderGraphJobRequest&)
 }
 
 void RenderGraphJob::Cancel() {}
+
+bool RenderGraphJob::WaitForFinished(int32)
+{
+    return true;
+}
 
 void RenderGraphJob::finish(int32, bool) {}
 #else
@@ -277,6 +333,17 @@ void RenderGraphJob::Cancel()
         mIsCancelled = true;
         mProcessOrNull->kill();
     }
+}
+
+bool RenderGraphJob::WaitForFinished(int32 milliseconds)
+{
+    if (mProcessOrNull != nullptr)
+    {
+        // QProcess emits started, readyRead and finished from inside its wait functions, so stdin is written
+        // and finish() publishes before this returns.
+        static_cast<void>(mProcessOrNull->waitForFinished(milliseconds));
+    }
+    return mProcessOrNull == nullptr;
 }
 
 void RenderGraphJob::finish(int32 exitCode, bool isCrashed)

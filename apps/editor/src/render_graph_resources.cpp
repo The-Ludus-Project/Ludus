@@ -3,6 +3,7 @@
 
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_node_ports.h"
 #include "internal/render_graph_pipeline_node.h"
 
 #include <QJsonArray>
@@ -247,10 +248,15 @@ ResolveResource(const ResourceContext& context, const QString& endpoint, int32& 
     }
     QString target;
     if ((kind == QStringLiteral("Raster") || kind == QStringLiteral("Accumulate") ||
-         kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Denoise")) &&
+         kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Denoise") ||
+         kind == QStringLiteral("Antialias")) &&
         (port == QStringLiteral("color") || port == QStringLiteral("depth")))
     {
         target = port;
+    }
+    else if (kind == QStringLiteral("Switch"))
+    {
+        target = GetSelectedSwitchInput(node);
     }
     else if (kind == QStringLiteral("Upscale") && port == QStringLiteral("color"))
     {

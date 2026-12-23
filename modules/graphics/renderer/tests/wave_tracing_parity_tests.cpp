@@ -73,11 +73,24 @@ struct ParityDispatch final
     uint32 Groups = 1;
 };
 
-bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, const ParityDispatch& parameters = {})
+/// A parity kernel on its own device, ready for repeated dispatches until rhi::Shutdown. Preparing the kernel takes one
+/// to two minutes on lavapipe under ASan and a dispatch well under a second, so a case with several inputs prepares it
+/// once.
+struct PreparedParityKernel final
 {
-    const usize caseBytes = caseWords.GetSize() * sizeof(uint32);
-    const usize resultBytes = parameters.ResultWords * sizeof(uint32);
-    const usize storageBytes = math::Max(caseBytes, resultBytes);
+    rhi::DeviceHandle Device;
+    rhi::SurfaceHandle Surface;
+    rhi::BindingLayoutHandle Layout;
+    rhi::ComputePipelineHandle Pipeline;
+    usize ResultWords = 0;
+    uint32 Groups = 1;
+};
+
+/// Create the device and compile the kernel for inputs of up to `caseWordCount` words. Returns false when no GPU
+/// adapter is available.
+bool PrepareParityKernel(usize caseWordCount, PreparedParityKernel& outKernel, const ParityDispatch& parameters = {})
+{
+    const usize storageBytes = math::Max(caseWordCount, parameters.ResultWords) * sizeof(uint32);
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     rhi::DeviceDescription description;
@@ -90,7 +103,40 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
         return false;
     }
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    REQUIRE(outResults.TryResize(parameters.ResultWords, uint32{0}) == true);
+    rhi::RasterShaderHandle shaderHandle;
+    rhi::BindingLayoutHandle layout;
+    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, parameters.Shader, shaderHandle)) == true);
+    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, parameters.Shader.Bindings, layout)) == true);
+    WaitReady(device, shaderHandle, "wave parity shader", COLD_GPU_TIMEOUT_NANOSECONDS);
+    WaitReady(device, layout);
+    rhi::ComputePipelineHandle pipeline;
+    REQUIRE(IsAccepted(rhi::CreateComputePipeline(device, { .Shader = shaderHandle, .Layout = layout }, pipeline)) ==
+            true);
+    WaitReady(device, pipeline, "wave parity pipeline", COLD_GPU_TIMEOUT_NANOSECONDS);
+    outKernel =
+    {
+        .Device = device,
+        .Surface = surface,
+        .Layout = layout,
+        .Pipeline = pipeline,
+        .ResultWords = parameters.ResultWords,
+        .Groups = parameters.Groups,
+    };
+    return true;
+}
+
+/// Run the prepared kernel over `caseWords` and read its results back.
+void DispatchParityKernel(const PreparedParityKernel& kernel, const Array<uint32>& caseWords, Array<uint32>& outResults)
+{
+    const rhi::DeviceHandle device = kernel.Device;
+    const rhi::SurfaceHandle surface = kernel.Surface;
+    const usize caseBytes = caseWords.GetSize() * sizeof(uint32);
+    const usize resultBytes = kernel.ResultWords * sizeof(uint32);
+    REQUIRE(outResults.TryResize(kernel.ResultWords) == true);
+    for (uint32& word : outResults)
+    {
+        word = 0;
+    }
     rhi::BufferHandle cases;
     rhi::BufferHandle results;
     REQUIRE(IsAccepted(rhi::CreateBuffer(device,
@@ -101,26 +147,17 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
                                          { .Role = rhi::BufferRole::Storage, .Size = resultBytes },
                                          {reinterpret_cast<const uint8*>(outResults.GetData()), resultBytes},
                                          results)) == true);
-    rhi::RasterShaderHandle shaderHandle;
-    rhi::BindingLayoutHandle layout;
-    REQUIRE(IsAccepted(rhi::CreateRasterShader(device, parameters.Shader, shaderHandle)) == true);
-    REQUIRE(IsAccepted(rhi::CreateBindingLayout(device, parameters.Shader.Bindings, layout)) == true);
     WaitReady(device, cases);
     WaitReady(device, results);
-    WaitReady(device, shaderHandle, "wave parity shader", COLD_GPU_TIMEOUT_NANOSECONDS);
-    WaitReady(device, layout);
     constexpr usize BINDING_COUNT = 2;
     const StaticArray<rhi::RasterBindingResource, BINDING_COUNT> resources{{
         { .Binding = 0, .Buffer = cases, .Size = caseBytes },
         { .Binding = 1, .Buffer = results, .Size = resultBytes },
     }};
     rhi::BindingSetHandle set;
-    rhi::ComputePipelineHandle pipeline;
-    REQUIRE(IsAccepted(rhi::CreateBindingSet(device, layout, {resources.GetData(), resources.GetSize()}, set)) == true);
-    REQUIRE(IsAccepted(rhi::CreateComputePipeline(device, { .Shader = shaderHandle, .Layout = layout }, pipeline)) ==
+    REQUIRE(IsAccepted(rhi::CreateBindingSet(device, kernel.Layout, {resources.GetData(), resources.GetSize()}, set)) ==
             true);
     WaitReady(device, set);
-    WaitReady(device, pipeline, "wave parity pipeline", COLD_GPU_TIMEOUT_NANOSECONDS);
     rhi::OrderedGraph graph;
     REQUIRE(rhi::CreateOrderedGraph(device, graph) == RasterStatus::Ready);
     rhi::GraphVersion casesOriginal;
@@ -137,9 +174,9 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
     }};
     const rhi::ComputeDispatch dispatch
     {
-        .Pipeline = pipeline,
+        .Pipeline = kernel.Pipeline,
         .Bindings = set,
-        .Groups = {parameters.Groups, 1, 1},
+        .Groups = {kernel.Groups, 1, 1},
     };
     rhi::GraphPassDescription pass;
     pass.Name = "wave tracing parity";
@@ -160,12 +197,14 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
         executed = rhi::ExecuteOrderedGraph(device, surface, graph, completion);
     }
     REQUIRE(executed == RasterStatus::Ready);
-    // Report the cold submission time so software-adapter runs show their headroom against the budget.
+    // Report each submission's time, cold for the first, so software-adapter runs show their headroom against the
+    // budget.
     const uint64 submitted = time::NowTicks();
-    WaitReady(device, completion, "wave parity first submission", COLD_GPU_TIMEOUT_NANOSECONDS);
-    WARN("wave parity first submission took "
-         << static_cast<float64>(time::NowTicks() - submitted) / static_cast<float64>(time::NANOSECONDS_PER_SECOND)
-         << " s of " << COLD_GPU_TIMEOUT_NANOSECONDS / time::NANOSECONDS_PER_SECOND << " s");
+    WaitReady(device, completion, "wave parity submission", COLD_GPU_TIMEOUT_NANOSECONDS);
+    WARN("wave parity submission took " << static_cast<float64>(time::NowTicks() - submitted) /
+                                               static_cast<float64>(time::NANOSECONDS_PER_SECOND)
+                                        << " s of " << COLD_GPU_TIMEOUT_NANOSECONDS / time::NANOSECONDS_PER_SECOND
+                                        << " s");
     rhi::ReadbackTicket ticket;
     RasterStatus status = rhi::RequestBufferReadback(device, results, 0, resultBytes, ticket);
     const uint64 start = time::NowTicks();
@@ -180,6 +219,17 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
             RasterStatus::Ready);
     REQUIRE(rhi::Release(device, ticket) == RasterStatus::Ready);
     UNSCOPED_INFO("Validation readback, including copy and polling: " << time::NowTicks() - start << " ns");
+}
+
+/// Prepare the kernel and run it once over `caseWords`. Returns false when no GPU adapter is available.
+bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, const ParityDispatch& parameters = {})
+{
+    PreparedParityKernel kernel;
+    if (PrepareParityKernel(caseWords.GetSize(), kernel, parameters) == false)
+    {
+        return false;
+    }
+    DispatchParityKernel(kernel, caseWords, outResults);
     return true;
 }
 
@@ -298,11 +348,15 @@ TEST_CASE("Elliptical cone GPU extrema match the independent float64 oracle",
     } guard;
     Array<uint32> words;
     REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
+    PreparedParityKernel kernel;
+    if (PrepareParityKernel(CASE_WORDS, kernel) == false)
+    {
+        SKIP("GPU adapter unavailable");
+    }
     // Rotate an oblique triangle through the beam footprint, exercising plane and edge extrema,
     // cylindrical and opening envelopes, nonzero origins, clipping and misses.
     for (usize batch = 0; batch < 8; ++batch)
     {
-        rhi::Shutdown();
         for (usize index = 0; index < CASE_COUNT; ++index)
         {
             const usize base = index * LUDUS_WAVE_PARITY_CASE_RECORDS * WORDS_PER_RECORD;
@@ -334,10 +388,7 @@ TEST_CASE("Elliptical cone GPU extrema match the independent float64 oracle",
             WriteFloat(base + 26, words, 3);
         }
         Array<uint32> results;
-        if (RunParityKernel(words, results) == false)
-        {
-            SKIP("GPU adapter unavailable");
-        }
+        DispatchParityKernel(kernel, words, results);
         for (usize index = 0; index < CASE_COUNT; ++index)
         {
             INFO("batch " << batch << " case " << index);
@@ -376,164 +427,6 @@ TEST_CASE("Elliptical cone GPU extrema match the independent float64 oracle",
                                 intersection.NearWorld) < 2e-4);
             }
         }
-    }
-}
-
-TEST_CASE("Wave region GPU traversal matches the CPU scene BVH",
-          "[renderer][gpu][reference-compute][wave-region][parity]")
-{
-    namespace internal = ludus::graphics::renderer::internal;
-    rhi::Shutdown();
-    struct Guard
-    {
-        ~Guard()
-        {
-            rhi::Shutdown();
-        }
-    } guard;
-    internal::ReferenceSceneData scene;
-    for (uint32 layer = 0; layer < 10; ++layer)
-    {
-        for (uint32 column = 0; column < 10; ++column)
-        {
-            internal::ReferenceTriangle triangle;
-            const float32 x = static_cast<float32>(column) * 0.3F - 1;
-            const float32 z = static_cast<float32>(layer) * 0.2F + 2;
-            triangle.Positions[0] = {x, -1, z};
-            triangle.Positions[1] = {x + 1, -1, z};
-            triangle.Positions[2] = {x, 1, z};
-            triangle.Area = 1;
-            triangle.GeometricNormal = {0, 0, 1};
-            REQUIRE(scene.Triangles.TryAdd(triangle) == true);
-        }
-    }
-    SECTION("Layered aperture regions") {}
-    SECTION("Grazing near-field wall")
-    {
-        internal::ReferenceTriangle wall;
-        wall.Positions[0] = {-0.001F, -1, 0};
-        wall.Positions[1] = {-0.001F, 1, 0};
-        wall.Positions[2] = {-0.001F, -1, 10};
-        wall.Area = 10;
-        wall.GeometricNormal = {1, 0, 0};
-        REQUIRE(scene.Triangles.TryAdd(wall) == true);
-        wall.Positions[0] = {-0.001F, 1, 0};
-        wall.Positions[1] = {-0.001F, 1, 10};
-        REQUIRE(scene.Triangles.TryAdd(wall) == true);
-    }
-    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-    Array<uint32> words;
-    REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
-    const usize nodeFirst = LUDUS_WAVE_PARITY_REGION_CONE_FIRST + CASE_COUNT * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS;
-    const usize triangleFirst = nodeFirst + scene.Nodes.GetSize() * 3;
-    const usize orderFirst = triangleFirst + scene.Triangles.GetSize() * 3;
-    REQUIRE(orderFirst * WORDS_PER_RECORD + scene.Order.GetSize() < CASE_WORDS);
-    words[0] = static_cast<uint32>(nodeFirst);
-    words[1] = static_cast<uint32>(scene.Nodes.GetSize());
-    words[2] = static_cast<uint32>(triangleFirst);
-    words[3] = LUDUS_WAVE_PARITY_REGION_TAG;
-    words[4] = static_cast<uint32>(orderFirst);
-    words[5] = static_cast<uint32>(scene.Triangles.GetSize());
-    const auto writeVector = [&](usize position, math::Vector3 value) {
-        WriteFloat(position, words, static_cast<float64>(value.X));
-        WriteFloat(position + 1, words, static_cast<float64>(value.Y));
-        WriteFloat(position + 2, words, static_cast<float64>(value.Z));
-    };
-    for (usize index = 0; index < scene.Nodes.GetSize(); ++index)
-    {
-        const internal::ReferenceBvhNode& node = scene.Nodes[index];
-        const usize base = (nodeFirst + index * 3) * WORDS_PER_RECORD;
-        writeVector(base, node.Bounds.Min);
-        writeVector(base + WORDS_PER_RECORD, node.Bounds.Max);
-        words[base + 3] = node.Left;
-        words[base + 7] = node.Right;
-        words[base + 8] = node.First;
-        words[base + 9] = node.Count;
-    }
-    for (usize index = 0; index < scene.Triangles.GetSize(); ++index)
-    {
-        for (usize corner = 0; corner < 3; ++corner)
-        {
-            writeVector((triangleFirst + index * 3 + corner) * WORDS_PER_RECORD,
-                        scene.Triangles[index].Positions[corner]);
-        }
-        words[orderFirst * WORDS_PER_RECORD + index] = scene.Order[index];
-    }
-    StaticArray<math::EllipticalCone, CASE_COUNT> cones;
-    for (usize index = 0; index < CASE_COUNT; ++index)
-    {
-        const usize base =
-            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
-        WriteFloat(base, words, static_cast<float64>(index) * 0.17);
-        WriteFloat(base + 3, words, 0.2);
-        WriteFloat(base + 6, words, 1);
-        WriteFloat(base + 7, words, 0.02);
-        WriteFloat(base + 8, words, 1);
-        WriteFloat(base + 12, words, 0.3);
-        WriteFloat(base + 14, words, 10);
-        math::EllipticalCone& cone = cones[index];
-        cone.OriginWorld.X = ReadFloat(words, base);
-        cone.RadiusWorld = ReadFloat(words, base + 3);
-        cone.Slope = ReadFloat(words, base + 7);
-        cone.MinorToMajor = ReadFloat(words, base + 12);
-        cone.FarWorld = ReadFloat(words, base + 14);
-    }
-    Array<uint32> results;
-    if (RunParityKernel(words, results) == false)
-    {
-        SKIP("GPU adapter unavailable");
-    }
-    for (usize index = 0; index < CASE_COUNT; ++index)
-    {
-        INFO("region " << index);
-        internal::WaveInteractionRegion region;
-        REQUIRE(internal::FindWaveInteractionRegion(scene, cones[index], region) == RasterStatus::Ready);
-        const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
-        REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
-        CHECK(results[destination + 2] == region.TriangleCount);
-        CHECK(math::Abs(ReadFloat(results, destination) - region.Frustum.NearWorld) < 2e-5);
-        CHECK(math::Abs(ReadFloat(results, destination + 1) - region.Frustum.FarWorld) < 2e-5);
-        uint32 hash = 0;
-        for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
-        {
-            hash = hash * LUDUS_WAVE_PARITY_REGION_HASH_FACTOR + region.Triangles[slot];
-        }
-        CHECK(results[destination + 4] == hash);
-    }
-    // Run the same production connection propagator through these scene regions, including successive masks.
-    rhi::Shutdown();
-    words[3] = LUDUS_WAVE_PARITY_CONNECTION_TAG;
-    float64 wavelengthWorld = 0.01;
-    SECTION("Macroscopic diffraction lattice") {}
-    SECTION("Visible wavelength diffraction lattice")
-    {
-        wavelengthWorld = 550e-9;
-    }
-    for (usize index = 0; index < CASE_COUNT; ++index)
-    {
-        const usize base =
-            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
-        WriteFloat(base + 15, words, wavelengthWorld);
-    }
-    REQUIRE(RunParityKernel(words, results) == true);
-    for (usize index = 0; index < CASE_COUNT; ++index)
-    {
-        INFO("connection " << index);
-        WaveField field;
-        const usize base =
-            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
-        REQUIRE(internal::EvaluateWaveConnection(scene,
-                                                 cones[index].OriginWorld,
-                                                 cones[index].DirectionWorld,
-                                                 cones[index].FarWorld,
-                                                 ReadFloat(words, base + 15),
-                                                 field) == RasterStatus::Ready);
-        const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
-        REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
-        CHECK(math::Abs(ReadFloat(results, destination) - field.Real) < 3e-4);
-        CHECK(math::Abs(ReadFloat(results, destination + 1) - field.Imaginary) < 3e-4);
-        CHECK(math::Abs(ReadFloat(results, destination + 2) - field.Real * field.Real -
-                        field.Imaginary * field.Imaginary) < 3e-4);
     }
 }
 
@@ -577,6 +470,148 @@ void PackParityScene(const ludus::graphics::renderer::internal::ReferenceSceneDa
         inoutWords[orderFirst * WORDS_PER_RECORD + index] = scene.Order[index];
     }
 }
+/// Compare the interaction regions and connection fields of cones through ten triangle layers with the CPU scene BVH,
+/// optionally with a wall grazing the cones' near field.
+/// @param wavelengthsWorld Wavelengths of the connections evaluated through those regions.
+template <usize WAVELENGTH_COUNT>
+void CheckWaveRegionParity(const PreparedParityKernel& kernel,
+                           bool hasGrazingWall,
+                           const StaticArray<float64, WAVELENGTH_COUNT>& wavelengthsWorld)
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    CAPTURE(hasGrazingWall);
+    internal::ReferenceSceneData scene;
+    for (uint32 layer = 0; layer < 10; ++layer)
+    {
+        for (uint32 column = 0; column < 10; ++column)
+        {
+            internal::ReferenceTriangle triangle;
+            const float32 x = static_cast<float32>(column) * 0.3F - 1;
+            const float32 z = static_cast<float32>(layer) * 0.2F + 2;
+            triangle.Positions[0] = {x, -1, z};
+            triangle.Positions[1] = {x + 1, -1, z};
+            triangle.Positions[2] = {x, 1, z};
+            triangle.Area = 1;
+            triangle.GeometricNormal = {0, 0, 1};
+            REQUIRE(scene.Triangles.TryAdd(triangle) == true);
+        }
+    }
+    if (hasGrazingWall == true)
+    {
+        internal::ReferenceTriangle wall;
+        wall.Positions[0] = {-0.001F, -1, 0};
+        wall.Positions[1] = {-0.001F, 1, 0};
+        wall.Positions[2] = {-0.001F, -1, 10};
+        wall.Area = 10;
+        wall.GeometricNormal = {1, 0, 0};
+        REQUIRE(scene.Triangles.TryAdd(wall) == true);
+        wall.Positions[0] = {-0.001F, 1, 0};
+        wall.Positions[1] = {-0.001F, 1, 10};
+        REQUIRE(scene.Triangles.TryAdd(wall) == true);
+    }
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    Array<uint32> words;
+    REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
+    PackParityScene(scene, words);
+    words[3] = LUDUS_WAVE_PARITY_REGION_TAG;
+    StaticArray<math::EllipticalCone, CASE_COUNT> cones;
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        const usize base =
+            (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) * WORDS_PER_RECORD;
+        WriteFloat(base, words, static_cast<float64>(index) * 0.17);
+        WriteFloat(base + 3, words, 0.2);
+        WriteFloat(base + 6, words, 1);
+        WriteFloat(base + 7, words, 0.02);
+        WriteFloat(base + 8, words, 1);
+        WriteFloat(base + 12, words, 0.3);
+        WriteFloat(base + 14, words, 10);
+        math::EllipticalCone& cone = cones[index];
+        cone.OriginWorld.X = ReadFloat(words, base);
+        cone.RadiusWorld = ReadFloat(words, base + 3);
+        cone.Slope = ReadFloat(words, base + 7);
+        cone.MinorToMajor = ReadFloat(words, base + 12);
+        cone.FarWorld = ReadFloat(words, base + 14);
+    }
+    Array<uint32> results;
+    DispatchParityKernel(kernel, words, results);
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        INFO("region " << index);
+        internal::WaveInteractionRegion region;
+        REQUIRE(internal::FindWaveInteractionRegion(scene, cones[index], region) == RasterStatus::Ready);
+        const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
+        REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
+        CHECK(results[destination + 2] == region.TriangleCount);
+        CHECK(math::Abs(ReadFloat(results, destination) - region.Frustum.NearWorld) < 2e-5);
+        CHECK(math::Abs(ReadFloat(results, destination + 1) - region.Frustum.FarWorld) < 2e-5);
+        uint32 hash = 0;
+        for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
+        {
+            hash = hash * LUDUS_WAVE_PARITY_REGION_HASH_FACTOR + region.Triangles[slot];
+        }
+        CHECK(results[destination + 4] == hash);
+    }
+    // Run the same production connection propagator through these scene regions, including successive masks.
+    words[3] = LUDUS_WAVE_PARITY_CONNECTION_TAG;
+    for (const float64 wavelengthWorld : wavelengthsWorld)
+    {
+        CAPTURE(wavelengthWorld);
+        for (usize index = 0; index < CASE_COUNT; ++index)
+        {
+            const usize base = (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) *
+                               WORDS_PER_RECORD;
+            WriteFloat(base + 15, words, wavelengthWorld);
+        }
+        DispatchParityKernel(kernel, words, results);
+        for (usize index = 0; index < CASE_COUNT; ++index)
+        {
+            INFO("connection " << index);
+            WaveField field;
+            const usize base = (LUDUS_WAVE_PARITY_REGION_CONE_FIRST + index * LUDUS_WAVE_PARITY_REGION_CONE_RECORDS) *
+                               WORDS_PER_RECORD;
+            REQUIRE(internal::EvaluateWaveConnection(scene,
+                                                     cones[index].OriginWorld,
+                                                     cones[index].DirectionWorld,
+                                                     cones[index].FarWorld,
+                                                     ReadFloat(words, base + 15),
+                                                     field) == RasterStatus::Ready);
+            const usize destination = index * LUDUS_WAVE_PARITY_RESULT_RECORDS * WORDS_PER_RECORD;
+            REQUIRE(results[destination + 3] == LUDUS_WAVE_QUERY_READY);
+            CHECK(math::Abs(ReadFloat(results, destination) - field.Real) < 3e-4);
+            CHECK(math::Abs(ReadFloat(results, destination + 1) - field.Imaginary) < 3e-4);
+            CHECK(math::Abs(ReadFloat(results, destination + 2) - field.Real * field.Real -
+                            field.Imaginary * field.Imaginary) < 3e-4);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("Wave region GPU traversal matches the CPU scene BVH",
+          "[renderer][gpu][reference-compute][wave-region][parity]")
+{
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    // One kernel serves both scenes. Catch2 sections would prepare it again for each (batch 50995707165 reached 900 s).
+    PreparedParityKernel kernel;
+    if (PrepareParityKernel(CASE_WORDS, kernel) == false)
+    {
+        SKIP("GPU adapter unavailable");
+    }
+    constexpr float64 LATTICE_WAVELENGTH_WORLD = 0.01;
+    constexpr float64 VISIBLE_WAVELENGTH_WORLD = 550e-9;
+    CheckWaveRegionParity(kernel, false, StaticArray<float64, 2>{{LATTICE_WAVELENGTH_WORLD, VISIBLE_WAVELENGTH_WORLD}});
+    CheckWaveRegionParity(kernel, true, StaticArray<float64, 1>{{LATTICE_WAVELENGTH_WORLD}});
+}
+
+namespace
+{
 } // namespace
 
 namespace
@@ -601,21 +636,14 @@ struct EdgeConnectionFields final
     StaticArray<math::Vector3d, CASE_COUNT> ReceiversWorld{};
 };
 /// Run `sweep` through the GPU fixture in the mode `tag` names (UTD or Fraunhofer connections) and evaluate the CPU
-/// oracle of the same operator on the same float32 inputs. Returns false when no GPU adapter is available.
-bool RunEdgeConnectionSweep(const ludus::graphics::renderer::internal::ReferenceSceneData& scene,
+/// oracle of the same operator on the same float32 inputs.
+void RunEdgeConnectionSweep(const PreparedParityKernel& kernel,
+                            const ludus::graphics::renderer::internal::ReferenceSceneData& scene,
                             uint32 tag,
                             const EdgeConnectionSweep& sweep,
                             EdgeConnectionFields& outFields)
 {
     namespace internal = ludus::graphics::renderer::internal;
-    rhi::Shutdown();
-    struct Guard
-    {
-        ~Guard()
-        {
-            rhi::Shutdown();
-        }
-    } guard;
     Array<uint32> words;
     REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
     PackParityScene(scene, words);
@@ -646,10 +674,7 @@ bool RunEdgeConnectionSweep(const ludus::graphics::renderer::internal::Reference
                        : sweep.WavelengthWorld);
     }
     Array<uint32> results;
-    if (RunParityKernel(words, results) == false)
-    {
-        return false;
-    }
+    DispatchParityKernel(kernel, words, results);
     for (usize index = 0; index < CASE_COUNT; ++index)
     {
         const usize base =
@@ -681,13 +706,22 @@ bool RunEdgeConnectionSweep(const ludus::graphics::renderer::internal::Reference
         outFields.Gpu[index] = {ReadFloat(results, destination), ReadFloat(results, destination + 1)};
         outFields.ReceiversWorld[index] = receiverWorld;
     }
-    return true;
 }
-/// Run the edge-connection sweeps through the GPU fixture in the mode `tag` names and compare each with the CPU
+enum class EdgeConnectionScene : uint8
+{
+    DesignWavelengthDoubleSlit,
+    VisibleWavelengthKnifeEdge,
+    SlitAcrossVisibleSpectrum,
+    EdgesEitherSideOfEnvelopeCone,
+    DesignWavelengthWedge,
+    Count,
+};
+/// Run one scene's edge-connection sweep through the GPU fixture in the mode `tag` names and compare it with the CPU
 /// oracle of the same operator.
-void CheckEdgeConnectionParity(uint32 tag)
+void CheckEdgeConnectionScene(const PreparedParityKernel& kernel, uint32 tag, EdgeConnectionScene fixture)
 {
     namespace internal = ludus::graphics::renderer::internal;
+    CAPTURE(static_cast<uint32>(fixture));
     // The double-slit scene's screen (two 4 cm openings 20 cm apart) and a right-angle wedge beside it. Receivers
     // sweep the wall at z = -1 through the slit fringes, a lit slit image and the wedge's shadow boundary.
     internal::ReferenceSceneData scene;
@@ -713,13 +747,13 @@ void CheckEdgeConnectionParity(uint32 tag)
     float64 receiverFirstX = -0.35;
     float64 receiverStepX = 0.7 / static_cast<float64>(CASE_COUNT - 1);
     bool isSpectralSweep = false;
-    SECTION("Design wavelength double slit")
+    if (fixture == EdgeConnectionScene::DesignWavelengthDoubleSlit)
     {
         addRectangle(-2, -0.12F);
         addRectangle(-0.08F, 0.08F);
         addRectangle(0.12F, 2);
     }
-    SECTION("Visible wavelength knife edge")
+    if (fixture == EdgeConnectionScene::VisibleWavelengthKnifeEdge)
     {
         // At 550 nm the envelope spans about a millimetre, so receivers straddle the edge's shadow boundary.
         addRectangle(-2, 0);
@@ -727,7 +761,7 @@ void CheckEdgeConnectionParity(uint32 tag)
         receiverFirstX = -0.002;
         receiverStepX = 0.004 / static_cast<float64>(CASE_COUNT - 1);
     }
-    SECTION("Design wavelength slit across the visible spectrum")
+    if (fixture == EdgeConnectionScene::SlitAcrossVisibleSpectrum)
     {
         addRectangle(-2, -0.05F);
         addRectangle(0.05F, 2);
@@ -735,7 +769,7 @@ void CheckEdgeConnectionParity(uint32 tag)
         receiverFirstX = 0.12;
         receiverStepX = 0;
     }
-    SECTION("Design wavelength edges either side of the growing envelope cone")
+    if (fixture == EdgeConnectionScene::EdgesEitherSideOfEnvelopeCone)
     {
         // The envelope cone grows from 10.4 cm at the source to 20.7 cm at the receiver (wave_edge_diffraction_tests,
         // [wave-cone]). The edge 0.165 m off the axis near the receiver is inside it and diffracts; the edge 0.135 m
@@ -745,7 +779,7 @@ void CheckEdgeConnectionParity(uint32 tag)
         receiverFirstX = -0.02;
         receiverStepX = 0.04 / static_cast<float64>(CASE_COUNT - 1);
     }
-    SECTION("Design wavelength wedge")
+    if (fixture == EdgeConnectionScene::DesignWavelengthWedge)
     {
         // Faces along -z and -x from the +y edge; the source at (-0.5, 0, 0.5) puts the shadow boundary at x = 1.
         addTriangle({0, -HALF_HEIGHT_WORLD, 0}, {0, HALF_HEIGHT_WORLD, 0}, {0, -HALF_HEIGHT_WORLD, -1});
@@ -756,19 +790,17 @@ void CheckEdgeConnectionParity(uint32 tag)
     }
     REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
     EdgeConnectionFields fields;
-    if (RunEdgeConnectionSweep(scene,
-                               tag,
-                               {
-                                   .SourceWorld = sourceWorld,
-                                   .FirstReceiverX = receiverFirstX,
-                                   .StepX = receiverStepX,
-                                   .WavelengthWorld = wavelengthWorld,
-                                   .IsSpectral = isSpectralSweep,
-                               },
-                               fields) == false)
-    {
-        SKIP("GPU adapter unavailable");
-    }
+    RunEdgeConnectionSweep(kernel,
+                           scene,
+                           tag,
+                           {
+                               .SourceWorld = sourceWorld,
+                               .FirstReceiverX = receiverFirstX,
+                               .StepX = receiverStepX,
+                               .WavelengthWorld = wavelengthWorld,
+                               .IsSpectral = isSpectralSweep,
+                           },
+                           fields);
     // float32 GPU geometry and phases against the float64 oracle on the same float32 inputs. On an Apple M5 the
     // largest component differences were 2.3e-6 at 5 mm and 6.7e-5 at 550 nm, where phases span more cycles.
     constexpr float64 FIELD_TOLERANCE = 5e-4;
@@ -788,6 +820,27 @@ void CheckEdgeConnectionParity(uint32 tag)
         }
     }
     CHECK(diffractingCount > CASE_COUNT / 2);
+}
+/// Check every edge-connection scene with one prepared kernel. Catch2 sections would prepare it again for each scene.
+void CheckEdgeConnectionParity(uint32 tag)
+{
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    PreparedParityKernel kernel;
+    if (PrepareParityKernel(CASE_WORDS, kernel) == false)
+    {
+        SKIP("GPU adapter unavailable");
+    }
+    for (uint8 index = 0; index < static_cast<uint8>(EdgeConnectionScene::Count); ++index)
+    {
+        CheckEdgeConnectionScene(kernel, tag, static_cast<EdgeConnectionScene>(index));
+    }
 }
 } // namespace
 
@@ -1584,11 +1637,16 @@ bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep,
             const usize freeSpaceDestination = destination + 2 * WORDS_PER_RECORD;
             const WaveField gpuFreeSpace{ReadFloat(results, freeSpaceDestination),
                                          ReadFloat(results, freeSpaceDestination + 1)};
+            const WaveField gpuFreeSpaceDoubleFloat{ReadFloat(results, freeSpaceDestination + 2),
+                                                    ReadFloat(results, freeSpaceDestination + 3)};
             const math::Vector3d offsetWorld = receiverWorld - outIncidenceWorld;
             const float64 distanceWorld = math::Sqrt(math::Dot(offsetWorld, offsetWorld));
             const float64 tolerance =
                 FREE_SPACE_DISTANCE_ROUNDOFF * (1 + 2 * math::kPi * distanceWorld / wavelengthWorld);
             CHECK(MeasureParityFieldDistance(freeSpace, gpuFreeSpace) * distanceWorld < tolerance);
+            constexpr float64 DOUBLE_FLOAT_FREE_SPACE_TOLERANCE = 1e-6;
+            CHECK(MeasureParityFieldDistance(freeSpace, gpuFreeSpaceDoubleFloat) * distanceWorld <
+                  DOUBLE_FLOAT_FREE_SPACE_TOLERANCE);
         }
         outConnections.Cpu[index] = connection.Field;
         outConnections.Gpu[index] = gpuConnection;
@@ -1906,19 +1964,30 @@ TEST_CASE("UTD scene connections match analytic diffraction references on GPU",
         REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
         constexpr float64 HALF_WIDTH_WORLD = 0.05;
         EdgeConnectionFields fields;
-        if (RunEdgeConnectionSweep(scene,
-                                   LUDUS_WAVE_PARITY_UTD_CONNECTION_TAG,
-                                   {
-                                       .SourceWorld = {0, 0, 0.5},
-                                       .FirstReceiverX = -HALF_WIDTH_WORLD,
-                                       .StepX = 2 * HALF_WIDTH_WORLD / static_cast<float64>(CASE_COUNT - 1),
-                                       .WavelengthWorld = DESIGN_WAVELENGTH_WORLD,
-                                       .IsSpectral = false,
-                                   },
-                                   fields) == false)
+        rhi::Shutdown();
+        struct Guard
+        {
+            ~Guard()
+            {
+                rhi::Shutdown();
+            }
+        } guard;
+        PreparedParityKernel kernel;
+        if (PrepareParityKernel(CASE_WORDS, kernel) == false)
         {
             SKIP("GPU adapter unavailable");
         }
+        RunEdgeConnectionSweep(kernel,
+                               scene,
+                               LUDUS_WAVE_PARITY_UTD_CONNECTION_TAG,
+                               {
+                                   .SourceWorld = {0, 0, 0.5},
+                                   .FirstReceiverX = -HALF_WIDTH_WORLD,
+                                   .StepX = 2 * HALF_WIDTH_WORLD / static_cast<float64>(CASE_COUNT - 1),
+                                   .WavelengthWorld = DESIGN_WAVELENGTH_WORLD,
+                                   .IsSpectral = false,
+                               },
+                               fields);
         constexpr float64 SOURCE_TO_SCREEN_WORLD = 0.5;
         constexpr float64 SCREEN_TO_RECEIVER_WORLD = 1;
         constexpr float64 PATTERN_TOLERANCE = 0.01;

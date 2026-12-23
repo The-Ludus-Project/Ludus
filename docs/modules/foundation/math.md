@@ -41,6 +41,199 @@ value maps to 0.5, even though the width overflows the input type. Finite values
 outside the interval clamp to 0 or 1. Reversed or equal edges and non-finite
 inputs leave the output unchanged.
 
+## Complex numbers
+
+Use `<ludus/foundation/math/complex.hpp>` with `Ludus::FoundationMath`. Include
+`math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
+imports these functions. Each value represents **Real + i Imaginary**. The
+suffix gives the precision of **each component**.
+
+| Type | Components | C++ size | Shader use |
+| --- | --- | --- | --- |
+| `Complex32` | two binary32 | 8 bytes | Portable compute path |
+| `Complex64` | two binary64 | 16 bytes | Offline compilation for native FP64 targets only |
+
+```cpp
+namespace math = ludus::foundation::math;
+const math::Complex64 incident{3, 4};
+const math::Complex64 reference{1, -2};
+math::Complex64 relative{};
+if (math::TryDivideComplex(incident, reference, relative) == math::MathStatus::Success)
+{
+    // relative is -1 + 2i
+    const math::Complex64 delayed = math::MultiplyComplex(relative, math::MakeComplexPolar(1.0, -0.5));
+}
+```
+
+The shader names carry the width to coexist with older project copies of
+`Complex`, `MakeComplex` and `DivideComplex`. For example, in LUSL or Slang
+use `Complex32 z = MakeComplex32(3, 4);` and
+`Complex32 root = ComputeComplexSquareRoot32(z);`. Append `32` or `64` to
+these C++ operations to obtain their shader names.
+
+| Operations | Contract |
+| --- | --- |
+| `AddComplex`, `SubtractComplex`, `MultiplyComplex`, `ScaleComplex`, `ConjugateComplex` | Cartesian arithmetic. Scale takes a real factor. Conjugation negates the imaginary component. |
+| `DivideComplex` | Requires a nonzero divisor. Scale by its largest absolute component before squaring. Divide the numerator first when the scale is at least one, otherwise divide the result last. |
+| `ComputeComplexMagnitude`, `ComputeComplexSquaredMagnitude` | Scaled Euclidean length and direct sum of squares respectively. Only the latter requires representable squares. |
+| `ComputeComplexPhase`, `MakeComplexPolar` | Radians in (−π, π], zero at the origin, +π for negative real with either imaginary zero. Polar takes a nonnegative radius and a phase in radians. |
+| `ComputeComplexExponential` | exp(real) times the unit phasor at the imaginary argument. |
+| `ComputeComplexSquareRoot` | Principal root with nonnegative real part, positive imaginary on the negative axis for either zero sign. Zero maps to zero. Solve the larger component first and recover the smaller from the imaginary part of the square. |
+
+Use finite inputs and representable intermediate and output components. An
+unchecked operation outside its domain has no portable result. C++
+`TryDivideComplex` preserves its output on nonfinite input, a zero divisor or a
+nonfinite result. Tiny components may round away during normalization. GPU
+targets may flush subnormals to zero. Validate denominators on the target.
+The polarization adapter maps a zero index to no transmitted wave. Gaussian
+normalization rejects a singular field and preserves its prior output.
+
+### Ownership and precision
+
+FoundationMath owns algebra, phase and branch choices. Renderer adapters keep
+the public `WaveField` aggregate and the shader `float2(real, imaginary)` ABI.
+The wave operators still choose the propagation sign exp(−i k r), irradiance
+normalization, Jones conventions and wavelength units. The Steinberg graph
+uses `Complex32` for the refractive index. Its independent CPU oracle, the
+frozen Slang comparison graph and FFT references remain separate. Real
+reflectance formulas parameterized by index and extinction stay in materials.
+For [scoped render variables](../../architecture/render-graph-authoring.md#user-defined-render-variables)
+describe the two components explicitly. These types introduce no persistent
+wire format, variable lifetime or automatic host-to-shader layout conversion.
+
+LUSL lowers `float64` to Slang `double`. Slang 2026.1.2 can emit invalid
+binary64 GLSL.std.450 transcendental instructions. The FP64 implementation
+uses half-angle reduction for phase, a reduced sine/cosine series for polar
+construction and binary exponent scaling for exp. Supply a phase reduced to
+one turn and a real exponent whose exponential is normal and finite.
+The native RHI has no FP64 admission contract yet. Keep graph programs on
+`Complex32` until [device support is qualified](https://github.com/The-Ludus-Project/Ludus/issues/3932).
+Metal and WebGPU do not support these double operations. There is no automatic
+narrowing or CPU dispatch.
+
+The installed random parity consumer and native renderer exercise the same
+binary32 cases. Each component must be finite and within
+`1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
+fused operations and transcendental approximations. WGSL and Vulkan bound f32
+`sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹. The real and imaginary
+parts of polar and exponential results therefore also accept that error times
+`abs(real) + abs(imaginary)`. The comparison separately counts components outside
+the bound without that allowance. Physical qualification requires that count to
+be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
+for the browser command. See the
+[GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
+
+## Double-float (binary32 pair)
+
+Use `<ludus/foundation/math/double_float.hpp>` with `Ludus::FoundationMath`.
+Include `math.luslh` from LUSL or `double_float.slang` from Slang. A
+`DoubleFloat` stores an unevaluated sum `High + Low` of two IEEE binary32 values
+(8 bytes on CPU and GPU) in canonical non-overlapping form
+(`|Low| <= 0.5 ulp(High)`). It gives about 48 significant bits (relative unit
+roundoff `u^2 = 2^-48`, where `u = 2^-24`) within the binary32 exponent range
+without requiring native `float64`.
+
+`DoubleFloat` is a distinct explicit type. It never substitutes implicitly for
+`float64` or `Complex64`. Metal and WebGPU remain on explicit types; see
+[shader language targets](../tooling/shader-language.md#targets).
+
+```cpp
+namespace math = ludus::foundation::math;
+const math::DoubleFloat distance = math::ComputeDoubleFloatDistance(1.25F, -2.5F, 0.75F, 5001.25F, 0.625F, -0.625F);
+const math::DoubleFloat cycles = math::ComputeDoubleFloatFractionalCycles(distance, math::MakeDoubleFloat(0.005F));
+const math::Complex32 phasor = math::EvaluateDoubleFloatPhase(math::NegateDoubleFloat(cycles));
+```
+
+### Error bounds and relative cost
+
+Error bounds are stated in `u^2 = 2^-48` units (`u = 2^-24`, one binary32 unit
+roundoff) from Joldes, Muller, and Popescu (2017) for finite canonical inputs
+with normal operands and results in `2^-102 <= |x| <= 2^126`. Operation counts
+are scalar floating-point instructions (counting `fma` as one instruction)
+compared with a single `float32` operation:
+
+| Operation | Algorithm | Relative error bound | Approximate cost vs `float32` |
+| --- | --- | --- | --- |
+| `MakeDoubleFloat(float32)` | Store `{value, 0}` | 0 (exact) | 1× (zero arithmetic) |
+| `MakeDoubleFloat(high, low)` | Knuth `TwoSum` (skips when `low == 0`) | 0 (exact) | 6 FLOPs |
+| `SubtractFloat32Exact(a, b)` | Knuth `TwoSum(a, -b)` | 0 (exact) | 6 FLOPs |
+| `RoundDoubleFloatToFloat32` | `High + Low` | 0.5 binary32 ulp | 1 FLOP |
+| `NegateDoubleFloat`, `ComputeDoubleFloatAbs` | Sign flip on both parts | 0 (exact) | 2 ops |
+| `AddDoubleFloat(df, f32)`, `SubtractDoubleFloat(df, f32)` | JMP17 Alg. 4 (`DWPlusFP`) | ≤ 2 `u^2` | 10 FLOPs (~10×) |
+| `AddDoubleFloat(df, df)`, `SubtractDoubleFloat(df, df)` | JMP17 Alg. 6 (`AccurateDWPlusDW`) | ≤ 3 `u^2` + 13 `u^3` | 20 FLOPs (~20×) |
+| `MultiplyDoubleFloat(df, f32)` | JMP17 Alg. 8 (`DWTimesFP1`, FMA) | ≤ 2 `u^2` | 6 FLOPs (~6×) |
+| `MultiplyDoubleFloat(df, df)` | JMP17 Alg. 12 (`DWTimesDW3`, FMA) | ≤ 4 `u^2` | 9 FLOPs (~9×) |
+| `DivideDoubleFloat(df, f32)` | JMP17 Alg. 15 (`DWDivFP`, FMA) | ≤ 3 `u^2` | 1 div + 7 FLOPs (~8×) |
+| `DivideDoubleFloat(df, df)` | JMP17 Alg. 17 (`DWDivDW2`, exact residual) | ≤ 10 `u^2` | 2 div + ~27 FLOPs (~30×) |
+| `ComputeDoubleFloatSquareRoot(df)` | One Newton step from `sqrt(High)` | ≤ 2 `u^2` (with IEEE `sqrt`) | 1 sqrt + 1 div + ~24 FLOPs (~26×) |
+| `ComputeDoubleFloatDistance` | Exact `float32` deltas, 3 squarings, 2 adds, `sqrt` | ~16 `u^2` | ~100 FLOPs |
+| `ComputeDoubleFloatFractionalCycles` | Divide + exact `DoubleFloat` `floor` | ~(48 − log₂(d/λ)) fractional bits | ~60 FLOPs |
+| `EvaluateDoubleFloatPhase` | Quadrant reduction to [−0.125, 0.125] cycles, `DOUBLE_FLOAT_TAU`, degree 10/11 Horner to `Complex32` | ≤ 1e-6 absolute (~1–2 binary32 ulps) | ~80 FLOPs |
+| `IsDoubleFloat*`, `CompareDoubleFloat` | Lexicographical compare on `(High, Low)` | Exact for canonical values | 2–4 comparisons |
+
+### Non-finite, overflow, and subnormal behavior
+
+- **NaN inputs:** propagate NaN in `High`; `Low` is unspecified or NaN. Predicate
+  comparisons return `false`; `CompareDoubleFloat` returns `0` for unordered
+  operands.
+- **Infinity and overflow:** when `High` overflows binary32 (`±3.4028235e38`),
+  `TwoSum` and `TwoProduct` compute `Inf - Inf = NaN` in the residual term, and
+  the final `QuickTwoSum` adds that NaN back into `High`, yielding `{NaN, NaN}`.
+  Intermediate overflow can occur before the final value overflows (for example,
+  `dx^2 > FLT_MAX` in `ComputeDoubleFloatDistance`). `MakeDoubleFloat(Inf, 0)`
+  preserves `{Inf, 0}` because it skips `TwoSum` when `low == 0`.
+- **Subnormals:** `TwoSum` remains exact without flush-to-zero (FTZ).
+  `TwoProduct` loses `Low` precision when `|a * b|` falls below `2^-126`.
+  On GPUs with FTZ, values with `|High| < 2^-102` lose their `Low` term when it
+  flushes to zero.
+- **Negative square root:** returns `{NaN, NaN}`, including `{0, negative}`.
+  Zero returns `{0, 0}`.
+- **Phase range:** `ComputeDoubleFloatFractionalCycles` retains fractional bits
+  while `|distance / wavelength| < 2^48`; at `10^6` wavelengths, error stays
+  below `1e-7` cycles (compared with more than `1e-2` cycles in `float32`).
+
+### Fast math and compiler output
+
+The error-free transformations require IEEE round-to-nearest without
+reassociation and correctly rounded fused multiply-add (`fma`).
+
+- **C++ (`double_float.cpp`):** compiled with `-ffp-contract=off` so only
+  explicit `std::fma` calls fuse. `scalar.hpp` rejects `-ffast-math` and
+  `-ffinite-math-only`.
+- **Metal compute and ray passes:** compiled with `MTLMathModeSafe`
+  (`ConfigureMetalComputeLibrary`). Verified on Apple M5 with both direct
+  Slang→MSL and Slang→SPIR-V→SPIRV-Cross→MSL: `fma` stays fused and error terms
+  stay intact. In the 173,440-case installed parity corpus on Apple M5, all
+  `Add`, `Subtract`, `Multiply`, `Abs`, `Compare`, and `EvaluateDoubleFloatPhase`
+  results matched the C++ mirror bit for bit; `sqrt(pi)` and the
+  1,000,000-wavelength fractional-cycle `Low` word differed by 1 ulp (`3.6e-15`
+  and `2.3e-10` cycles respectively) because hardware `float32` division allows
+  up to 2.5 ulps even in `MTLMathModeSafe`.
+- **Metal raster stages:** vertex and fragment libraries compile with default
+  fast math, which folds error terms and destroys long-distance phases (7 of 7
+  probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
+  to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
+  rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
+- **SPIR-V and WGSL:** Slang 2026.1.2 emits explicit `GLSL.std.450 Fma` (33
+  instructions in the full probe) and un-reassociated `OpFAdd`/`OpFSub`/`OpFMul`
+  with no `NoContraction` or `RelaxedPrecision` decorations. WGSL preserves
+  `fma(...)`, parenthesized error terms, and exact `f32` literals for
+  `DOUBLE_FLOAT_TAU`.
+
+### References
+
+- T. J. Dekker, "A floating-point technique for extending the available
+  precision", *Numerische Mathematik* 18(3), 224–242, 1971.
+  https://doi.org/10.1007/BF01397083
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, 3rd ed., §4.2.2
+  (Theorem B, TwoSum), 1998.
+- Y. Hida, X. S. Li, D. H. Bailey, "Algorithms for quad-double precision
+  floating point arithmetic", ARITH-15, pp. 155–162, 2001.
+  https://doi.org/10.1109/ARITH.2001.930115
+- M. Joldes, J.-M. Muller, V. Popescu, "Tight and rigorous error bounds for
+  basic building blocks of double-word arithmetic", *ACM TOMS* 44(2), Art. 15,
+  2017. https://doi.org/10.1145/3121432
+
 ## Quick examples
 
 ### 2D affine transform

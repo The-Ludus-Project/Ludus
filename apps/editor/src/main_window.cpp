@@ -21,6 +21,8 @@
 #include "internal/editor_icons.h"
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
+#include "internal/graph_bindings_document.h"
+#include "internal/graph_bindings_settings.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/biome_workflow.h"
 #    include "internal/localization_workflow.h"
@@ -190,6 +192,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         static_cast<void>(mDocuments->OpenDocument(mCodeArea));
     });
 #endif
+#if !defined(Q_OS_WASM)
+    setupRenderCallbacks();
+#endif
     BuildMenus();
     // Apply the active keymap profile over the catalogue defaults now that every
     // shell action exists (CE07/CE17). The first-use profile choice runs once the
@@ -342,8 +347,8 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     connect(Controller_, &EditorController::WorldPlayTraceStarted, World_, &WorldWorkspace::BeginSwitchTrace);
     connect(Controller_, &EditorController::WorldPlayTraceOutput, World_, &WorldWorkspace::AppendSwitchTrace);
     connect(Controller_, &EditorController::WorldPlayTraceEnded, World_, &WorldWorkspace::EndSwitchTrace);
-    connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset) {
-        if (Scripts_->OpenAsset(asset) == true)
+    connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset, int line) {
+        if (Scripts_->OpenAsset(asset, line) == true)
         {
             static_cast<void>(mDocuments->OpenDocument(Scripts_));
         }
@@ -626,6 +631,7 @@ void MainWindow::BuildMenus()
     BuildDebugAction_->setShortcut(QKeySequence(Qt::Key_F5));
     connect(BuildDebugAction_, &QAction::triggered, this, [this]() { launchAfterPreview(LaunchAction::Debug); });
     connect(Controller_, &EditorController::DebuggerSetupRequested, this, &MainWindow::OnDebuggerSetupRequested);
+    connect(Controller_, &EditorController::WorldGraphUnavailable, this, &MainWindow::onWorldGraphUnavailable);
     connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
     connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
     StopAction_ = buildMenu->addAction(QStringLiteral("&Stop"));
@@ -955,6 +961,9 @@ void MainWindow::BuildMenus()
     {
         addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
     }
+    QAction* logicAction = CreateEditorCommand(VIEW_LOGIC_COMMAND, this);
+    connect(logicAction, &QAction::triggered, this, &MainWindow::showRenderCallbacks);
+    viewMenu->addAction(logicAction);
 #endif
     addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
     viewMenu->addAction(mHistoryActionOrNull);
@@ -1468,6 +1477,12 @@ bool MainWindow::SaveProjectSettings()
         StatusLabel_->setText(QStringLiteral("The renderer could not be saved. Resolution edits remain in its draft."));
         return false;
     }
+    // Bindings save through the project tools, which validate the whole draft first. A failure stays in the
+    // Render graph bindings section with its field and repair; the descriptor still saves.
+    if (mGraphBindingsOrNull->IsDirty() == true && mGraphBindingsOrNull->GetDraft().IsPresent == true)
+    {
+        static_cast<void>(mGraphBindingsOrNull->Save());
+    }
     const ResultCode result = Controller_->Save();
     if (result == ResultCode::Conflict)
     {
@@ -1549,6 +1564,9 @@ void MainWindow::OnStateChanged()
 #endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
+#if !defined(Q_OS_WASM)
+    renderRenderCallbacks();
+#endif
     RenderFields();
     RenderRecentProjects();
     RenderCapabilities();
@@ -1609,6 +1627,9 @@ void MainWindow::OnStateChanged()
         }
         if (restore)
         {
+            // The bindings file sits beside ludus.project.json; a reload restarts its draft from disk.
+            mGraphBindingsOrNull->SetProject(
+                QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
             SetProjectWorkspace(root, true);
             // After the saved tab layout is restored, reopen any unsaved buffer
             // the journal held and re-anchor its draft to the current baseline.
@@ -1630,6 +1651,7 @@ void MainWindow::OnStateChanged()
     else
     {
         SetProjectWorkspace({}, false);
+        mGraphBindingsOrNull->SetProject({});
         World_->SetProject({}, state.ProjectEpoch);
         Scripts_->SetProject({}, {}, {});
         Renderer_->SetProject({}, state.ProjectEpoch);
@@ -2100,9 +2122,11 @@ void MainWindow::RenderCapabilities()
     mUseEditorEngineButtonOrNull->setVisible(shouldOfferEditorEngine);
     mUseEditorEngineButtonOrNull->setEnabled(shouldOfferEditorEngine && SetupProjectAction_->isEnabled());
     const bool canSaveRendering = caps.CanEdit == true && Renderer_->IsDirty() == true && Renderer_->CanSave() == true;
-    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true) &&
+    const bool canSaveBindings = caps.CanEdit == true && mGraphBindingsOrNull->IsDirty() == true;
+    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true || canSaveBindings == true) &&
                                    Content_->Importing() == false);
     mRenderingSettingsOrNull->SetProjectEditable(caps.CanEdit);
+    mGraphBindingsSettingsOrNull->SetProjectEditable(caps.CanEdit);
 #if defined(Q_OS_WASM)
     ProjectSaveButton_->setText(QStringLiteral("Save and download"));
 #endif
@@ -2726,7 +2750,9 @@ void MainWindow::OnSetupProject()
 bool MainWindow::ConfirmProjectChange(const QString& action)
 {
     CommitProjectFields();
-    if (Controller_->State().Document != DocumentState::ProjectLoaded || Controller_->State().Dirty() == false)
+    const bool areBindingsDirty = mGraphBindingsOrNull->IsDirty() == true;
+    if (Controller_->State().Document != DocumentState::ProjectLoaded ||
+        (Controller_->State().Dirty() == false && areBindingsDirty == false))
     {
         return true;
     }
@@ -2738,7 +2764,19 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
                               QMessageBox::Cancel);
     if (choice == QMessageBox::Save)
     {
-        return SaveProjectSettings();
+        if (areBindingsDirty == true && mGraphBindingsOrNull->SaveAndWait() == false)
+        {
+            // Keep the draft and the project open: the section shows the failing field and its repair.
+            showGraphBindings(mGraphBindingsSettingsOrNull->GetSelectedScope());
+            QMessageBox::warning(this,
+                                 QStringLiteral("Graph bindings not saved"),
+                                 mGraphBindingsOrNull->GetMessage().isEmpty() == true
+                                     ? QStringLiteral("The graph bindings could not be saved. Repair them in Project "
+                                                      "Settings, then try again.")
+                                     : mGraphBindingsOrNull->GetMessage());
+            return false;
+        }
+        return Controller_->State().Dirty() == false || SaveProjectSettings();
     }
     return choice == QMessageBox::Discard;
 }

@@ -133,3 +133,47 @@ TEST_CASE("Workspace edits that touch generated, read-only or other files are re
                  context,
                  QStringLiteral("earlier version"));
 }
+
+TEST_CASE("An annotated workspace edit asks for confirmation with the server's reason",
+          "[editor][code-editor][assistance]")
+{
+    // LSP 3.17 AnnotatedTextEdit: the edit names an entry of changeAnnotations.
+    const auto annotate = [](const QString& identifier, const QJsonObject& annotations) -> QJsonObject {
+        QJsonObject textEdit = Edit(1, 6, 11, QStringLiteral("amount"));
+        textEdit.insert(QStringLiteral("annotationId"), identifier);
+        return {{QStringLiteral("documentChanges"),
+                 QJsonArray{QJsonObject{
+                     {QStringLiteral("textDocument"),
+                      QJsonObject{{QStringLiteral("uri"), SOURCE_URI}, {QStringLiteral("version"), 4}}},
+                     {QStringLiteral("edits"), QJsonArray{Edit(1, 0, 5, QStringLiteral("half")), textEdit}}}}},
+                {QStringLiteral("changeAnnotations"), annotations}};
+    };
+    const QJsonObject confirmed{
+        {QStringLiteral("move"),
+         QJsonObject{{QStringLiteral("label"), QStringLiteral("Move the origin")},
+                     {QStringLiteral("description"), QStringLiteral("The ray starts elsewhere.")},
+                     {QStringLiteral("needsConfirmation"), true}}},
+        {QStringLiteral("short"),
+         QJsonObject{{QStringLiteral("label"), QStringLiteral("Only a label")},
+                     {QStringLiteral("needsConfirmation"), true}}},
+        {QStringLiteral("safe"), QJsonObject{{QStringLiteral("label"), QStringLiteral("Safe")}}},
+    };
+    QString reason = QStringLiteral("kept");
+    CHECK(NeedsCodeWorkspaceEditConfirmation(annotate(QStringLiteral("safe"), confirmed), reason) == false);
+    CHECK(NeedsCodeWorkspaceEditConfirmation(Changes(SOURCE_URI, QJsonArray{Edit(1, 0, 5, QStringLiteral("half"))}),
+                                             reason) == false);
+    CHECK(reason == QStringLiteral("kept"));
+    const QJsonObject edit = annotate(QStringLiteral("move"), confirmed);
+    CHECK(NeedsCodeWorkspaceEditConfirmation(edit, reason) == true);
+    CHECK(reason == QStringLiteral("The ray starts elsewhere."));
+    CHECK(NeedsCodeWorkspaceEditConfirmation(annotate(QStringLiteral("short"), confirmed), reason) == true);
+    CHECK(reason == QStringLiteral("Only a label"));
+    // An annotation the edit does not define may have asked for it.
+    CHECK(NeedsCodeWorkspaceEditConfirmation(annotate(QStringLiteral("missing"), confirmed), reason) == true);
+    // The annotation changes nothing about how the edits themselves are read.
+    QList<CodeWorkspaceFileChange> changes;
+    QString message;
+    REQUIRE(ReadCodeWorkspaceEdit(edit, MakeContext(false), changes, message) == true);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes.constFirst().Edits.size() == 2);
+}

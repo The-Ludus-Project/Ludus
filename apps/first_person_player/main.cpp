@@ -1,6 +1,7 @@
 #include "input_trial.h"
 #include "player_capture.h"
 #include "player_device.h"
+#include "player_graph_selection.h"
 #include "player_pickup.h"
 #include "player_prompt.h"
 #include "player_renderer.h"
@@ -55,6 +56,15 @@ bool shouldReadRouteDrawable = false;
 #endif
 constexpr std::string_view SKY_CONTROL_OPTION = "--sky-control";
 std::string_view gSkyControlDirectory;
+// World graph bindings (WB5): the cooked table, an explicit starting choice and the expected binding revision.
+constexpr std::string_view BOUND_GRAPHS_OPTION = "--bound-graphs";
+constexpr std::string_view GRAPH_OPTION = "--graph";
+constexpr std::string_view CONFIGURATION_OPTION = "--configuration";
+constexpr std::string_view BINDING_REVISION_OPTION = "--binding-revision";
+constexpr std::string_view CHECK_BOUND_GRAPH_OPTION = "--check-bound-graph";
+constexpr std::string_view PACKAGED_BOUND_GRAPHS = "/bound-graphs";
+PlayerGraphSelection gGraphs;
+bool shouldCheckBoundGraph = false;
 
 // The supervisor requests a normal main-thread shutdown. The handler only latches it.
 void RequestStop(int) noexcept
@@ -375,7 +385,8 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
                                                         bool shouldVerifyFixture) noexcept
 {
     core::UniquePtr<PlayerWorld> candidate = PrepareDestination(inoutRoute, destination, shouldRunProjectBehavior);
-    if (candidate.Get() == nullptr)
+    // The destination starts with its own authored default graph; a rejection keeps the current World and graph.
+    if (candidate.Get() == nullptr || gGraphs.Apply(*candidate, false) == false)
     {
         return {};
     }
@@ -393,7 +404,9 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
     if (candidate->Renderer.Update(candidate->Scene, view, candidate->Fluids.GetRevision()) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
-                        "Raster rejected World {}. Check its materials, lights, and GPU budget, then prepare it again.",
+                        "The {} graph rejected World {}. Check its materials, lights, graph coverage and GPU budget, "
+                        "then prepare it again.",
+                        candidate->Renderer.HasCookedGraph() == true ? "bound" : "Raster",
                         destination.World);
         return {};
     }
@@ -437,6 +450,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     }
 #endif
     NameCapturedWorld(inoutHostedCapture, *inoutActive);
+    uint64 worldGeneration = 1;
+    inoutActive->Behavior.SetDebugTarget(inoutWindow.GetNativeWindowInfo().HostedSurfaceOrNull, worldGeneration);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
         controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
@@ -778,6 +793,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 {
                     // The replacement has presented on the same surface. Only now retire the previous World.
                     transition.OnPresented();
+                    world.Behavior.SetDebugTarget(nullptr, worldGeneration);
+                    ++worldGeneration;
+                    candidate->Behavior.SetDebugTarget(native.HostedSurfaceOrNull, worldGeneration);
                     inoutActive = Move(candidate);
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
                     simulationSeconds = 0;
@@ -1210,7 +1228,15 @@ bool Run(std::string_view path,
         LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot allocate the player World. Close other apps and restart Play.");
         return false;
     }
-    return world->Prepare(path, spawnKey, shouldRunProjectBehavior) == true &&
+    if (world->Prepare(path, spawnKey, shouldRunProjectBehavior) == false)
+    {
+        return false;
+    }
+    if (shouldCheckBoundGraph == true)
+    {
+        return gGraphs.Check(*world);
+    }
+    return gGraphs.Apply(*world, true) == true &&
            RunSession(world, nullptr, shouldVerifyFixture, shouldRunProjectBehavior);
 }
 
@@ -1229,7 +1255,15 @@ bool RunRoute(std::string_view manifest,
         return false;
     }
     core::UniquePtr<PlayerWorld> world = PrepareDestination(route, route.GetStart(), shouldRunProjectBehavior);
-    return world.Get() != nullptr &&
+    if (world.Get() == nullptr)
+    {
+        return false;
+    }
+    if (shouldCheckBoundGraph == true)
+    {
+        return gGraphs.Check(*world);
+    }
+    return gGraphs.Apply(*world, true) == true &&
            RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior, hitchTrialOrNull);
 }
 
@@ -1297,7 +1331,59 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
         return false;
     }
     const std::string_view spawnKey(reinterpret_cast<const char*>(spawnBytes), spawnSize);
-    return Run(resources.GetView(), spawnKey, shouldVerifyFixture, true);
+    // A project with graph bindings ships its cooked choices in Resources/bound-graphs; others play Engine Raster.
+    static StaticString<MAX_BUNDLE_PATH_BYTES> boundGraphs;
+    filesystem::Directory graphs;
+    const std::string_view resourceDirectory =
+        resources.GetView().substr(0, resources.GetView().size() - std::string_view{"/world.luplay"}.size());
+    if (boundGraphs.TryAssign(resourceDirectory) != StringStatus::Ok ||
+        boundGraphs.TryAppend(PACKAGED_BOUND_GRAPHS) != StringStatus::Ok)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "Move the extracted app to a shorter path and open it again.");
+        return false;
+    }
+    PlayerGraphRequest request;
+    if (graphs.Open(boundGraphs.GetView()).Succeeded() == true)
+    {
+        request.Directory = boundGraphs.GetView();
+    }
+    return gGraphs.Open(request) == true && Run(resources.GetView(), spawnKey, shouldVerifyFixture, true);
+}
+/// Remove the graph options from the arguments, keeping the others in order. False for an option without a value.
+[[nodiscard]] bool TakeGraphOptions(int& inoutCount, char** arguments, PlayerGraphRequest& outRequest) noexcept
+{
+    PlayerGraphRequest request;
+    int kept = 1;
+    for (int i = 1; i < inoutCount; ++i)
+    {
+        const std::string_view argument(arguments[i]);
+        if (argument == CHECK_BOUND_GRAPH_OPTION)
+        {
+            shouldCheckBoundGraph = true;
+            continue;
+        }
+        std::string_view* valueOrNull = argument == BOUND_GRAPHS_OPTION       ? &request.Directory
+                                        : argument == GRAPH_OPTION            ? &request.Graph
+                                        : argument == CONFIGURATION_OPTION    ? &request.Configuration
+                                        : argument == BINDING_REVISION_OPTION ? &request.Revision
+                                                                              : nullptr;
+        if (valueOrNull == nullptr)
+        {
+            arguments[kept] = arguments[i];
+            ++kept;
+            continue;
+        }
+        if (i + 1 >= inoutCount || std::string_view(arguments[i + 1]).empty() == true)
+        {
+            return false;
+        }
+        ++i;
+        *valueOrNull = arguments[i];
+    }
+    arguments[kept] = nullptr;
+    inoutCount = kept;
+    outRequest = request;
+    return true;
 }
 } // namespace
 int main(int argc, char** argv)
@@ -1312,6 +1398,18 @@ int main(int argc, char** argv)
     config.EnableConsole = true;
     config.EnableFile = false;
     logging::LogSystem::Initialize(config);
+    PlayerGraphRequest graphRequest;
+    if (TakeGraphOptions(argc, argv, graphRequest) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Pass a value after {}, {}, {} and {}.",
+                        BOUND_GRAPHS_OPTION,
+                        GRAPH_OPTION,
+                        CONFIGURATION_OPTION,
+                        BINDING_REVISION_OPTION);
+        logging::LogSystem::Shutdown();
+        return 1;
+    }
     // A capture request follows the player's own arguments, as for capture-aware SDK applications.
     const int originalCount = argc;
     constexpr int TRIAL_ARGUMENTS = 2;
@@ -1386,16 +1484,20 @@ int main(int argc, char** argv)
     }
     else if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--verify-fixture"))
     {
-        isSuccessful = RunPackagedWorld(argc == 2);
+        // The packaged app reads its own Resources/bound-graphs; explicit graph options do not apply.
+        isSuccessful = graphRequest.Directory.empty() == true && graphRequest.Graph.empty() == true &&
+                       graphRequest.Configuration.empty() == true && RunPackagedWorld(argc == 2);
     }
     else if ((argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true) &&
              std::string_view(argv[1]) == "--world-route")
     {
-        isSuccessful = RunRoute(argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
+        isSuccessful =
+            gGraphs.Open(graphRequest) == true && RunRoute(argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
     }
     else if (argc == REQUIRED_ARGUMENTS || shouldRunProjectBehavior == true)
     {
-        isSuccessful = Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
+        isSuccessful =
+            gGraphs.Open(graphRequest) == true && Run(argv[1], argv[2], shouldVerifyFixture, shouldRunProjectBehavior);
     }
     else
     {
@@ -1403,7 +1505,10 @@ int main(int argc, char** argv)
                         "Usage: ludus_first_person_player <world.luplay> <spawn-entity> or --world-route <route.json> "
                         "[--project-behavior]. For a route trace use --world-route <route.json> "
                         "--verify-route-hitch <control|idle|doorway> <trace.json>. Add --capture-next-frame "
-                        "<directory> to capture one frame and exit.");
+                        "<directory> to capture one frame and exit. Add --bound-graphs <cooked generation> "
+                        "[--graph <key>] [--configuration <id>] [--binding-revision <sha256|legacy>] to draw each "
+                        "World with its bound render graph, and --check-bound-graph to check the starting World's "
+                        "choice and exit.");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

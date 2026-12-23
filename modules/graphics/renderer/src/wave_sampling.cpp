@@ -1,4 +1,5 @@
 #include "internal/wave_sampling.h"
+#include "internal/wave_field.h"
 
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -27,31 +28,6 @@ constexpr float64 TWO_PI = 2 * math::kPi;
 constexpr float64 CENTROID_WEIGHT = 1.0 / 3;
 /// The simplex's mean doubles its integral, whose area is one half.
 constexpr float64 SIMPLEX_MEAN_SCALE = 2;
-WaveField AddFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real + second.Real, first.Imaginary + second.Imaginary};
-}
-WaveField SubtractFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real - second.Real, first.Imaginary - second.Imaginary};
-}
-WaveField MultiplyFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-WaveField ScaleField(WaveField field, float64 scale) noexcept
-{
-    return {field.Real * scale, field.Imaginary * scale};
-}
-WaveField MakePhase(float64 phase) noexcept
-{
-    return {math::Cos(phase), math::Sin(phase)};
-}
-float64 GetPower(WaveField field) noexcept
-{
-    return field.Real * field.Real + field.Imaginary * field.Imaginary;
-}
 /// (exp(i x) - 1) / (i x): the first divided difference of exp(i t) over [0, x] in i t.
 WaveField EvaluateFirstDifference(float64 x) noexcept
 {
@@ -77,7 +53,7 @@ WaveField EvaluateFirstDividedDifference(float64 first, float64 second) noexcept
 } // namespace
 void AddWaveSamplingTerm(WaveSamplingTerms& inoutTerms, WaveField field, math::Vector3d pointWorld) noexcept
 {
-    const float64 power = GetPower(field);
+    const float64 power = GetFieldPower(field);
     if ((power > 0) == false || math::IsFinite(power) == false || math::IsFinite(pointWorld) == false)
     {
         return;
@@ -90,12 +66,12 @@ void AddWaveSamplingTerm(WaveSamplingTerms& inoutTerms, WaveField field, math::V
     uint32 weakest = 0;
     for (uint32 index = 1; index < WAVE_SAMPLING_TERMS; ++index)
     {
-        if (GetPower(inoutTerms.Terms[index].Field) < GetPower(inoutTerms.Terms[weakest].Field))
+        if (GetFieldPower(inoutTerms.Terms[index].Field) < GetFieldPower(inoutTerms.Terms[weakest].Field))
         {
             weakest = index;
         }
     }
-    if (power > GetPower(inoutTerms.Terms[weakest].Field))
+    if (power > GetFieldPower(inoutTerms.Terms[weakest].Field))
     {
         inoutTerms.Terms[weakest] = { .Field = field, .PointWorld = pointWorld };
     }
@@ -185,7 +161,7 @@ WaveSamplingModel MakeWaveSamplingModel(const WaveSamplingTerms& terms,
             MultiplyFields(terms.Terms[index].Field, MakePhase(math::Dot(wavevector, cornerOffsetWorld)));
         model.Alpha[slot] = math::Dot(wavevector, firstEdgeWorld);
         model.Beta[slot] = math::Dot(wavevector, secondEdgeWorld);
-        magnitudeSum += math::Sqrt(GetPower(terms.Terms[index].Field));
+        magnitudeSum += math::ComputeComplexMagnitude(ToComplex(terms.Terms[index].Field));
     }
     model.Bound = magnitudeSum * magnitudeSum;
     if (model.Count < 2 || (model.Bound > 0) == false || math::IsFinite(model.Bound) == false)
@@ -196,10 +172,10 @@ WaveSamplingModel MakeWaveSamplingModel(const WaveSamplingTerms& terms,
     float64 mean = 0;
     for (uint32 first = 0; first < model.Count; ++first)
     {
-        mean += GetPower(model.Amplitudes[first]);
+        mean += GetFieldPower(model.Amplitudes[first]);
         for (uint32 second = first + 1; second < model.Count; ++second)
         {
-            const WaveField conjugate{model.Amplitudes[second].Real, -model.Amplitudes[second].Imaginary};
+            const WaveField conjugate = ToWaveField(math::ConjugateComplex(ToComplex(model.Amplitudes[second])));
             const WaveField pair = MultiplyFields(model.Amplitudes[first], conjugate);
             const WaveField characteristic =
                 EvaluateWaveTriangleCharacteristic(model.Alpha[first] - model.Alpha[second],
@@ -230,7 +206,7 @@ float64 EvaluateWaveSamplingAcceptance(const WaveSamplingModel& model, float64 b
             field,
             MultiplyFields(model.Amplitudes[index], MakePhase(model.Alpha[index] * b1 + model.Beta[index] * b2)));
     }
-    return math::Min(GetPower(field) / model.Bound, 1.0);
+    return math::Min(GetFieldPower(field) / model.Bound, 1.0);
 }
 float64 EvaluateWaveSamplingDensityRatio(const WaveSamplingModel& model, float64 b1, float64 b2) noexcept
 {

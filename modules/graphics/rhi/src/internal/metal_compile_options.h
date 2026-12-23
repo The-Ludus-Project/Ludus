@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ludus/foundation/base/config.h>
+
 #import <Metal/Metal.h>
 
 namespace ludus::graphics::rhi::internal
@@ -16,15 +18,20 @@ namespace ludus::graphics::rhi::internal
 /// See docs/architecture/renderer-systems.md#metal-compute-floating-point.
 inline void ConfigureMetalComputeMath(MTLCompileOptions* options) noexcept
 {
+#if defined(LUDUS_PLATFORM_MACOS)
     if (@available(macOS 15.0, *)) // ludus-style: magic-number Metal mathMode availability version
     {
         options.mathMode = MTLMathModeSafe;
     }
-#if __MAC_OS_X_VERSION_MIN_REQUIRED < 150000
+#    if __MAC_OS_X_VERSION_MIN_REQUIRED < 150000
     else
     {
         options.fastMathEnabled = NO;
     }
+#    endif
+#else
+    // A run-time version check needs Clang's iOS runtime library, which the pinned toolchain does not ship.
+    options.fastMathEnabled = NO;
 #endif
 }
 

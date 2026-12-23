@@ -75,6 +75,12 @@ public:
                                               const MacroDefinition& definition,
                                               const foundation::Array<BodyToken>& body) noexcept;
 
+    /// Number of macros, whose indices are zero up to it.
+    [[nodiscard]] foundation::uint32 GetCount() const noexcept
+    {
+        return static_cast<foundation::uint32>(mMacros.GetSize());
+    }
+
     /// The macro at `index`, which must be valid.
     [[nodiscard]] const MacroDefinition& Get(foundation::uint32 index) const noexcept
     {

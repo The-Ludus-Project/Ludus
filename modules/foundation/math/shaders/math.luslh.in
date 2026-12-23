@@ -31,3 +31,20 @@
 /// (`float32x3<LinearRgb> tint = float32x3(1.0, 0.5, 0.25);`). Slang names the same values with
 /// the ColorRgb and ColorRgba aliases (math.slang).
 space LinearRgb;
+
+@extern "complex.slang"
+@declare Complex32 MakeComplex32 AddComplex32 SubtractComplex32 ScaleComplex32
+@declare MultiplyComplex32 DivideComplex32 ConjugateComplex32 ComputeComplexSquaredMagnitude32
+@declare ComputeComplexMagnitude32 ComputeComplexPhase32 MakeComplexPolar32 ComputeComplexExponential32 ComputeComplexSquareRoot32
+@declare Complex64 MakeComplex64 AddComplex64 SubtractComplex64 ScaleComplex64
+@declare MultiplyComplex64 DivideComplex64 ConjugateComplex64 ComputeComplexSquaredMagnitude64
+@declare ComputeComplexMagnitude64 ComputeComplexPhase64 MakeComplexPolar64 ComputeComplexExponential64 ComputeComplexSquareRoot64
+@end
+
+@extern "double_float.slang"
+@declare DoubleFloat DOUBLE_FLOAT_PI DOUBLE_FLOAT_TAU DOUBLE_FLOAT_HALF_PI
+@declare MakeDoubleFloat SubtractFloat32Exact RoundDoubleFloatToFloat32 NegateDoubleFloat ComputeDoubleFloatAbs
+@declare AddDoubleFloat SubtractDoubleFloat MultiplyDoubleFloat DivideDoubleFloat
+@declare ComputeDoubleFloatSquareRoot ComputeDoubleFloatDistance ComputeDoubleFloatFractionalCycles EvaluateDoubleFloatPhase
+@declare IsDoubleFloatEqual IsDoubleFloatLess IsDoubleFloatLessOrEqual IsDoubleFloatGreater IsDoubleFloatGreaterOrEqual CompareDoubleFloat
+@end

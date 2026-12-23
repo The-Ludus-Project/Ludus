@@ -5,6 +5,8 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/math/complex.hpp>
+#include <ludus/foundation/math/double_float.hpp>
 #include <ludus/foundation/math/multiple_importance.hpp>
 #include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -28,6 +30,7 @@ namespace math = ludus::foundation::math;
 using foundation::Array;
 using foundation::BorrowedView;
 using foundation::float32;
+using foundation::float64;
 using foundation::StaticArray;
 using foundation::uint16;
 using foundation::uint32;
@@ -36,6 +39,10 @@ using foundation::usize;
 
 /// Mismatches recorded in detail by CompareResults; the total count is unbounded.
 inline constexpr usize MAX_REPORTED_MISMATCHES = 16;
+/// Floating-point lanes pass within this multiple of max(1, |CPU result|), and multiple importance
+/// weights within this multiple of the weight. Complex lanes also report against it alone, without the
+/// sine/cosine allowance, in ComplexPrecision.
+inline constexpr float32 PARITY_RELATIVE_TOLERANCE = 1e-5F;
 
 /// One kernel input: (kind, key low, key high, bound) then a kind-specific operand.
 struct ParityCase final
@@ -631,6 +638,247 @@ inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
         .Expected = {},
     });
 }
+inline void AddComplexCases(ParityCorpus& inoutCorpus, math::Complex32 first, math::Complex32 second) noexcept
+{
+    const auto add = [&](uint32 kind, math::Complex32 left, math::Complex32 right) noexcept {
+        inoutCorpus.Add(
+        {
+            .Kind = kind,
+            .Key = {},
+            .Bound = 0,
+            .Operand = {{GetPairwiseBits(first.Real),
+                         GetPairwiseBits(first.Imaginary),
+                         GetPairwiseBits(second.Real),
+                         GetPairwiseBits(second.Imaginary)}},
+            .Expected = {{GetPairwiseBits(left.Real),
+                          GetPairwiseBits(left.Imaginary),
+                          GetPairwiseBits(right.Real),
+                          GetPairwiseBits(right.Imaginary)}},
+        });
+    };
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM, math::AddComplex(first, second), math::SubtractComplex(first, second));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_PRODUCT,
+        math::MultiplyComplex(first, second),
+        math::DivideComplex(first, second));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR,
+        math::MakeComplexPolar(second.Real, first.Imaginary),
+        math::Complex32(math::ComputeComplexMagnitude(first), math::ComputeComplexPhase(first)));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS,
+        math::ComputeComplexExponential(first),
+        math::ComputeComplexSquareRoot(first));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE,
+        math::ScaleComplex(first, second.Real),
+        math::Complex32(math::ComputeComplexSquaredMagnitude(first), math::ConjugateComplex(first).Imaginary));
+}
+
+inline void
+AddDoubleFloatPairCases(ParityCorpus& inoutCorpus, math::DoubleFloat first, math::DoubleFloat second) noexcept
+{
+    const math::RandomBlock operand{{GetPairwiseBits(first.High),
+                                     GetPairwiseBits(first.Low),
+                                     GetPairwiseBits(second.High),
+                                     GetPairwiseBits(second.Low)}};
+    const math::DoubleFloat sum = math::AddDoubleFloat(first, second);
+    const math::DoubleFloat difference = math::SubtractDoubleFloat(first, second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected = {{GetPairwiseBits(sum.High),
+                      GetPairwiseBits(sum.Low),
+                      GetPairwiseBits(difference.High),
+                      GetPairwiseBits(difference.Low)}},
+    });
+    const math::DoubleFloat product = math::MultiplyDoubleFloat(first, second);
+    const math::DoubleFloat quotient = math::DivideDoubleFloat(first, second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected = {{GetPairwiseBits(product.High),
+                      GetPairwiseBits(product.Low),
+                      GetPairwiseBits(quotient.High),
+                      GetPairwiseBits(quotient.Low)}},
+    });
+    const math::DoubleFloat root = math::ComputeDoubleFloatSquareRoot(math::ComputeDoubleFloatAbs(first));
+    const uint32 compared = static_cast<uint32>(math::CompareDoubleFloat(first, second));
+    const math::DoubleFloat magnitude = math::ComputeDoubleFloatAbs(second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected =
+            {{GetPairwiseBits(root.High), GetPairwiseBits(root.Low), compared, GetPairwiseBits(magnitude.High)}},
+    });
+}
+
+inline void AddDoubleFloatPhaseCase(ParityCorpus& inoutCorpus,
+                                    float32 sourceX,
+                                    float32 sourceY,
+                                    float32 sourceZ,
+                                    float32 receiverX,
+                                    float32 receiverY,
+                                    float32 receiverZ,
+                                    float32 wavelength) noexcept
+{
+    const math::DoubleFloat distance =
+        math::ComputeDoubleFloatDistance(sourceX, sourceY, sourceZ, receiverX, receiverY, receiverZ);
+    const math::DoubleFloat fractional =
+        math::ComputeDoubleFloatFractionalCycles(distance, math::MakeDoubleFloat(wavelength));
+    const math::Complex32 phase = math::EvaluateDoubleFloatPhase(math::NegateDoubleFloat(fractional));
+    const uint64 encodedKey =
+        static_cast<uint64>(GetPairwiseBits(receiverX)) | (static_cast<uint64>(GetPairwiseBits(receiverY)) << 32U);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE,
+        .Key = {encodedKey},
+        .Bound = GetPairwiseBits(receiverZ),
+        .Operand = {{GetPairwiseBits(sourceX),
+                     GetPairwiseBits(sourceY),
+                     GetPairwiseBits(sourceZ),
+                     GetPairwiseBits(wavelength)}},
+        .Expected = {{GetPairwiseBits(fractional.High),
+                      GetPairwiseBits(fractional.Low),
+                      GetPairwiseBits(phase.Real),
+                      GetPairwiseBits(phase.Imaginary)}},
+    });
+}
+
+/// Twins of the installed wave_polarization.slang functions the wave cases call, written from their documented
+/// formulas with FoundationMath's complex operations so the corpus evaluates them in float64. They are independent of
+/// the renderer's float32 CPU twin (src/internal/wave_polarization.h), which the SDK does not install.
+namespace wave_reference
+{
+template <class Scalar>
+using Complex = math::ComplexValue<Scalar>;
+
+/// numerator / denominator, or zero for a zero denominator (DivideWavePolarizationField).
+template <class Scalar>
+[[nodiscard]] Complex<Scalar> DivideField(Complex<Scalar> numerator, Complex<Scalar> denominator) noexcept
+{
+    if (denominator.Real == 0 && denominator.Imaginary == 0)
+    {
+        return {};
+    }
+    return math::DivideComplex(numerator, denominator);
+}
+
+/// Principal sqrt(1 - (1 - cosine^2) / eta^2) (ComputeWaveTransmittedCosine).
+template <class Scalar>
+[[nodiscard]] Complex<Scalar> ComputeTransmittedCosine(Scalar cosine, Complex<Scalar> eta) noexcept
+{
+    const Complex<Scalar> ratio = DivideField(Complex<Scalar>{1 - cosine * cosine, 0}, math::MultiplyComplex(eta, eta));
+    return math::ComputeComplexSquareRoot(math::SubtractComplex(Complex<Scalar>{1, 0}, ratio));
+}
+
+/// (T_s, T_p) divided by four times the cosine (ComputeWaveReducedTransmittances).
+template <class Scalar>
+[[nodiscard]] Complex<Scalar> ComputeReducedTransmittances(Scalar cosine, Complex<Scalar> eta) noexcept
+{
+    const Complex<Scalar> transmitted = ComputeTransmittedCosine(cosine, eta);
+    const Complex<Scalar> etaTransmitted = math::MultiplyComplex(eta, transmitted);
+    const Complex<Scalar> perpendicularSum{cosine + etaTransmitted.Real, etaTransmitted.Imaginary};
+    const Complex<Scalar> parallelSum = math::AddComplex(math::ScaleComplex(eta, cosine), transmitted);
+    const Scalar perpendicularDenominator = math::ComputeComplexSquaredMagnitude(perpendicularSum);
+    const Scalar parallelDenominator = math::ComputeComplexSquaredMagnitude(parallelSum);
+    const Scalar perpendicular = perpendicularDenominator > 0 ? etaTransmitted.Real / perpendicularDenominator : 0;
+    const Scalar parallel =
+        parallelDenominator > 0
+            ? (eta.Real * transmitted.Real + eta.Imaginary * transmitted.Imaginary) / parallelDenominator
+            : 0;
+    return {math::Max(perpendicular, Scalar{0}), math::Max(parallel, Scalar{0})};
+}
+
+/// Amplitude reflection coefficients of an interface.
+template <class Scalar>
+struct FresnelCoefficients final
+{
+    Complex<Scalar> Perpendicular; ///< f_ss.
+    Complex<Scalar> Parallel;      ///< f_pp.
+};
+
+/// f_ss and f_pp of an interface at a cosine clamped to [0, 1] (ComputeWaveFresnelCoefficients).
+template <class Scalar>
+[[nodiscard]] FresnelCoefficients<Scalar> ComputeFresnelCoefficients(Scalar cosine, Complex<Scalar> eta) noexcept
+{
+    const Scalar clamped = math::Min(math::Max(cosine, Scalar{0}), Scalar{1});
+    const Complex<Scalar> incident{clamped, 0};
+    const Complex<Scalar> transmitted = ComputeTransmittedCosine(clamped, eta);
+    const Complex<Scalar> etaTransmitted = math::MultiplyComplex(eta, transmitted);
+    const Complex<Scalar> etaIncident = math::MultiplyComplex(eta, incident);
+    return
+    {
+        .Perpendicular =
+            DivideField(math::SubtractComplex(incident, etaTransmitted), math::AddComplex(incident, etaTransmitted)),
+        .Parallel =
+            DivideField(math::SubtractComplex(etaIncident, transmitted), math::AddComplex(etaIncident, transmitted)),
+    };
+}
+
+/// Normalized conductor Mueller matrix (1, m01 / m00, m22 / m00, m23 / m00), or the identity (1, 0, 1, 0) when m00
+/// is not positive (MakeWaveConductorMueller).
+template <class Scalar>
+void ComputeConductorMueller(Scalar cosine, Complex<Scalar> eta, StaticArray<Scalar, 4>& outMueller) noexcept
+{
+    const FresnelCoefficients<Scalar> fresnel = ComputeFresnelCoefficients(cosine, eta);
+    const Complex<Scalar> perpendicular = fresnel.Perpendicular;
+    const Complex<Scalar> parallel = fresnel.Parallel;
+    const Scalar perpendicularSquared = math::ComputeComplexSquaredMagnitude(perpendicular);
+    const Scalar parallelSquared = math::ComputeComplexSquaredMagnitude(parallel);
+    const Scalar diagonal = (parallelSquared + perpendicularSquared) / 2;
+    const Complex<Scalar> cross = math::MultiplyComplex(perpendicular, math::ConjugateComplex(parallel));
+    if ((diagonal > 0) == false || math::IsFinite(diagonal) == false)
+    {
+        outMueller = {{1, 0, 1, 0}};
+        return;
+    }
+    outMueller = {{1,
+                   (parallelSquared - perpendicularSquared) / 2 / diagonal,
+                   cross.Real / diagonal,
+                   cross.Imaginary / diagonal}};
+}
+} // namespace wave_reference
+
+inline void AddWaveCases(ParityCorpus& inoutCorpus, float32 cosine, math::Complex32 eta) noexcept
+{
+    using wave_reference::Complex;
+    const float64 cosine64 = static_cast<float64>(cosine);
+    const Complex<float64> eta64{static_cast<float64>(eta.Real), static_cast<float64>(eta.Imaginary)};
+    const auto add = [&](uint32 kind, StaticArray<float64, 4> expected) noexcept {
+        inoutCorpus.Add(
+        {
+            .Kind = kind,
+            .Key = math::RandomKey{uint64{GetPairwiseBits(cosine)}},
+            .Bound = 0,
+            .Operand = {{GetPairwiseBits(eta.Real), GetPairwiseBits(eta.Imaginary), 0, 0}},
+            .Expected = {{GetPairwiseBits(static_cast<float32>(expected[0])),
+                          GetPairwiseBits(static_cast<float32>(expected[1])),
+                          GetPairwiseBits(static_cast<float32>(expected[2])),
+                          GetPairwiseBits(static_cast<float32>(expected[3]))}},
+        });
+    };
+    const Complex<float64> transmitted = wave_reference::ComputeTransmittedCosine(cosine64, eta64);
+    const Complex<float64> transmittances = wave_reference::ComputeReducedTransmittances(cosine64, eta64);
+    add(LUDUS_RANDOM_PARITY_CASE_WAVE_TRANSMISSION,
+        {{transmitted.Real, transmitted.Imaginary, transmittances.Real, transmittances.Imaginary}});
+    const wave_reference::FresnelCoefficients<float64> fresnel =
+        wave_reference::ComputeFresnelCoefficients(cosine64, eta64);
+    add(LUDUS_RANDOM_PARITY_CASE_WAVE_FRESNEL,
+        {{fresnel.Perpendicular.Real,
+          fresnel.Perpendicular.Imaginary,
+          fresnel.Parallel.Real,
+          fresnel.Parallel.Imaginary}});
+    StaticArray<float64, 4> mueller{};
+    wave_reference::ComputeConductorMueller(cosine64, eta64, mueller);
+    add(LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR, mueller);
+}
+
 // A slanted triangle seen from a grid of origins, every miss class, and hits on an edge and a vertex with exactly
 // representable intermediates. Inside or outside is decided away from the boundary, or exactly on it, so a GPU's
 // fused multiply-adds cannot move a sample across it; distances and barycentrics compare within a tolerance.
@@ -873,6 +1121,40 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
     AddPairwiseCases(outCorpus);
     AddMultipleImportanceCases(outCorpus);
     AddRayTriangleCases(outCorpus);
+    AddComplexCases(outCorpus, {0, 0}, {1, 0});
+    AddComplexCases(outCorpus, {-2, -0.0F}, {2, -1});
+    AddComplexCases(outCorpus, {-1, -2}, {1, 1});
+    AddComplexCases(outCorpus, {0, 1}, {0, -1});
+    AddComplexCases(outCorpus, {1, -1}, {1e-25F, 1e-25F});
+    AddComplexCases(outCorpus, {1, 2}, {1e25F, -1e25F});
+    // Incident cosines from normal to grazing, away from the critical cosine sqrt(1 - 1 / 1.5^2) ~ 0.745 of the
+    // inverse glass index, where float32 rounding of 1 - sin^2 / eta^2 decides between transmission and reflection.
+    constexpr usize WAVE_COSINE_COUNT = 6;
+    const StaticArray<float32, WAVE_COSINE_COUNT> waveCosines{{1, .9F, .5F, .2F, .05F, 0}};
+    // Glass seen from outside and from inside (total internal reflection below the critical cosine), a weakly
+    // absorbing dielectric, two conductors with moderate and large extinction, and the zero index that has no
+    // transmitted wave.
+    constexpr usize WAVE_INDEX_COUNT = 6;
+    const StaticArray<math::Complex32, WAVE_INDEX_COUNT> waveIndices{
+        {{1.5F, 0}, {1 / 1.5F, 0}, {1.5F, .01F}, {.27F, 3.41F}, {.96F, 6.69F}, {0, 0}}};
+    for (const math::Complex32 eta : waveIndices)
+    {
+        for (const float32 cosine : waveCosines)
+        {
+            AddWaveCases(outCorpus, cosine, eta);
+        }
+    }
+    AddDoubleFloatPairCases(outCorpus, math::DOUBLE_FLOAT_PI, math::MakeDoubleFloat(1.0F, 0x1.0p-30F));
+    AddDoubleFloatPairCases(outCorpus,
+                            math::MakeDoubleFloat(12345.6787F, 0x1.23456p-10F),
+                            math::MakeDoubleFloat(-0.375F, 0x1.0p-28F));
+    AddDoubleFloatPairCases(outCorpus,
+                            math::MakeDoubleFloat(1.0F, 0x1.0p-25F),
+                            math::MakeDoubleFloat(1.0F, -0x1.0p-26F));
+    // Long-distance phase cases (10k, 100k, and 1M wavelengths at 5 mm wavelength).
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 51.25F, 0.625F, -0.625F, 0.005F);
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 501.25F, 0.625F, -0.625F, 0.005F);
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 5001.25F, 0.625F, -0.625F, 0.005F);
     outCorpus.PadToGroup();
     return outCorpus.HasFailedAllocation() == false;
 }
@@ -887,12 +1169,27 @@ struct ParityMismatch final
     uint32 Expected = 0;
 };
 
+/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|) alone.
+/// Acceptance also allows the API sine/cosine error on the polar and exponential lanes; this records
+/// whether an adapter needed it, for qualifying physical adapters.
+struct ComplexPrecision final
+{
+    /// Complex result components compared.
+    usize ComponentCount = 0;
+    /// Components outside the strict bound: both results finite and further apart than the bound, or
+    /// either result not finite and the bits differ.
+    usize StrictExcessCount = 0;
+    /// Largest |GPU - CPU| / max(1, |CPU|) over components whose CPU and GPU results are both finite.
+    float32 MaximumNormalizedError = 0;
+};
+
 /// Outcome of CompareResults: every mismatching word is counted, the first
 /// MAX_REPORTED_MISMATCHES are recorded.
 struct ParityComparison final
 {
     usize MismatchCount = 0;
     StaticArray<ParityMismatch, MAX_REPORTED_MISMATCHES> Reported{};
+    ComplexPrecision Complex{};
 };
 
 /// Compares GPU results with the corpus expectations word by word.
@@ -922,16 +1219,94 @@ struct ParityComparison final
                                          lane < (kind == LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT ? 2 : 3);
             // A GPU may fuse the cross and dot products; the hit flag in lane 3 still compares exactly.
             const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
-            if (isPairwiseFloat == true || isRayTriangleFloat == true)
+            const bool isComplex =
+                kind >= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM && kind <= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE;
+            // Wave results are float32 evaluations of float64 references: no exact word is expected.
+            const bool isWave =
+                kind >= LUDUS_RANDOM_PARITY_CASE_WAVE_TRANSMISSION && kind <= LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR;
+            // The two weights divide twice. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) bounds
+            // f32 division by 2.5 ULP, and Dawn's Metal backend on an Apple M5 rounds three-strategy weights one
+            // ULP from C++. Weights lie in [0, 1], so the bound scales with the weight itself: zero weights still
+            // compare exactly. The version and rule-valid lanes always do.
+            const bool isMultipleImportanceWeight = kind == LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE && lane < 2;
+            if (isPairwiseFloat == true || isRayTriangleFloat == true || isComplex == true ||
+                isMultipleImportanceWeight == true || isWave == true)
             {
                 float32 value = 0;
                 float32 reference = 0;
                 std::memcpy(&value, &actual[index].Values[lane], sizeof(value));
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
-                constexpr float32 RELATIVE_TOLERANCE = 1e-5F;
-                if (math::IsFinite(value) == true &&
-                    math::Abs(value - reference) <= RELATIVE_TOLERANCE * math::Max(1.0F, math::Abs(reference)))
+                const float32 scale =
+                    isMultipleImportanceWeight == true ? math::Abs(reference) : math::Max(1.0F, math::Abs(reference));
+                float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
+                if (isComplex == true)
+                {
+                    ComplexPrecision& precision = comparison.Complex;
+                    ++precision.ComponentCount;
+                    const bool isFinite = math::IsFinite(value) == true && math::IsFinite(reference) == true;
+                    const bool isWithinStrictBound = isFinite == true
+                                                         ? math::Abs(value - reference) <= tolerance
+                                                         : actual[index].Values[lane] == expected[index].Values[lane];
+                    if (isWithinStrictBound == false)
+                    {
+                        ++precision.StrictExcessCount;
+                    }
+                    if (isFinite == true)
+                    {
+                        precision.MaximumNormalizedError =
+                            math::Max(precision.MaximumNormalizedError, math::Abs(value - reference) / scale);
+                    }
+                }
+                // Lanes 0 and 1 of the polar and exponential cases are radius * cos and radius * sin of an
+                // angle in [-pi, pi]. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) and
+                // Vulkan ("Precision and Operation of SPIR-V Instructions") bound f32 sin and cos there
+                // only by an absolute error of 2^-11, which SwiftShader's WebGPU reaches; scale it by the
+                // radius, which is at most |real| + |imaginary| of the expected pair.
+                const bool isSineCosine = (kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR ||
+                                           kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS) &&
+                                          lane < 2;
+                if (isSineCosine == true)
+                {
+                    constexpr float32 SINE_COSINE_ABSOLUTE_ERROR = 1.0F / 2048.0F;
+                    float32 real = 0;
+                    float32 imaginary = 0;
+                    std::memcpy(&real, &expected[index].Values[0], sizeof(real));
+                    std::memcpy(&imaginary, &expected[index].Values[1], sizeof(imaginary));
+                    tolerance += SINE_COSINE_ABSOLUTE_ERROR * (math::Abs(real) + math::Abs(imaginary));
+                }
+                if (math::IsFinite(value) == true && math::Abs(value - reference) <= tolerance)
                     continue;
+            }
+            // DoubleFloat +, -, *, Abs, Compare and Phase compare bit for bit. Operations whose Low word
+            // depends on hardware float32 / or sqrt (allowed up to 2.5 binary32 ulps even in Metal safe math)
+            // compare the combined DoubleFloat value against the C++ mirror within a tight double-float bound.
+            const bool isDoubleFloatQuotientOrRoot =
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV && (lane == 2 || lane == 3)) ||
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE && (lane == 0 || lane == 1)) ||
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE && (lane == 0 || lane == 1));
+            if (isDoubleFloatQuotientOrRoot == true)
+            {
+                const usize highLane = lane & ~usize{1};
+                float32 actualHigh = 0;
+                float32 actualLow = 0;
+                float32 expectedHigh = 0;
+                float32 expectedLow = 0;
+                std::memcpy(&actualHigh, &actual[index].Values[highLane], sizeof(actualHigh));
+                std::memcpy(&actualLow, &actual[index].Values[highLane + 1], sizeof(actualLow));
+                std::memcpy(&expectedHigh, &expected[index].Values[highLane], sizeof(expectedHigh));
+                std::memcpy(&expectedLow, &expected[index].Values[highLane + 1], sizeof(expectedLow));
+                const foundation::float64 actualValue =
+                    static_cast<foundation::float64>(actualHigh) + static_cast<foundation::float64>(actualLow);
+                const foundation::float64 expectedValue =
+                    static_cast<foundation::float64>(expectedHigh) + static_cast<foundation::float64>(expectedLow);
+                const foundation::float64 tolerance = kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE
+                                                          ? 1e-8
+                                                          : 1e-13 * math::Max(1.0, math::Abs(expectedValue));
+                if (actualHigh == expectedHigh && math::IsFinite(actualLow) == true &&
+                    math::Abs(actualValue - expectedValue) <= tolerance)
+                {
+                    continue;
+                }
             }
             if (actual[index].Values[lane] == expected[index].Values[lane])
             {

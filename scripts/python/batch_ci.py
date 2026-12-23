@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -32,6 +33,11 @@ STOP_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 # its own, so they neither stop the batch nor block a runner retry.
 AGGREGATE_JOBS = frozenset({"native / Ubuntu Clang"})
 STOP_GRACE_SECONDS = 30 * 60
+# A first failure this long after the suites started leaves only the longest jobs
+# running. Cancelling those saves little and discards results that took hours, so a
+# batch whose first failure is this late runs to its end and reports every job. Of 55
+# batches that failed after 2026-12-09, 16 had their first failure this late.
+LATE_FAILURE_SECONDS = 75 * 60
 WATCH_INTERVAL_SECONDS = 60
 # Below the watcher's 360-minute job limit, so it reports instead of timing out.
 WATCH_LIMIT_SECONDS = 330 * 60
@@ -49,6 +55,10 @@ MAX_JOB_PAGES = 5
 ACQUISITION_FAILURE = "was not acquired by Runner"
 MAX_ACQUISITION_RETRIES = 2
 RETRY_DELAY_SECONDS = 5 * 60
+# A scheduled tick that starts this soon after a batch lost jobs for lack of a runner
+# captures nothing, so the retry can finish that candidate. Longer than the delay
+# plus the retry job's own queueing; past it, the retry is taken to have failed.
+RETRY_DEFERRAL_SECONDS = 30 * 60
 # Below the retry job's 360-minute limit, so it reports instead of timing out.
 RETRY_LIMIT_SECONDS = 330 * 60
 # GitHub's API occasionally answers a read with a server error or drops the
@@ -163,7 +173,8 @@ def git(root: Path, arguments: list[str], token: str = "") -> str:
     return result.stdout
 
 
-def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False) -> dict:
+def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False,
+             awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
     base = client.head("main")
     candidate = client.head("develop")
     if base != validate_sha(expected_main):
@@ -175,6 +186,12 @@ def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = Fa
     previous = client.head(ATTEMPT_BRANCH)
     if previous == candidate and not retry:
         return {"should_run": "false", "reason": f"develop {candidate} was already attempted; fix develop or dispatch with retry."}
+    # Asked last, and before the marker moves: a deferred candidate stays unattempted.
+    awaited = awaited_retry()
+    if awaited is not None:
+        return {"should_run": "false",
+                "reason": f"Batch run {awaited} lost jobs for lack of a runner and is about to retry them; "
+                          "a later tick captures develop."}
     remote = f"https://github.com/{client.repository}.git"
     git(root, ["fetch", "--no-tags", remote, base, candidate], client.token)
     paths = git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}..{candidate}", "--"]).split("\0")
@@ -359,13 +376,21 @@ def stopping_suite_jobs(jobs: list[dict]) -> list[dict]:
     return [job for job in failed_suite_jobs(jobs) if job.get("name") not in AGGREGATE_JOBS]
 
 
+def suites_started_at(jobs: list[dict]) -> datetime | None:
+    """When the first suite job started, or None if no suite job reports a start time."""
+    started = [when for job in jobs if is_suite_job(job.get("name"))
+               and (when := parse_time(job.get("started_at"))) is not None]
+    return min(started, default=None)
+
+
 def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_GRACE_SECONDS) -> str:
     """Return "done", "stop" or "wait" for one listing of the batch's jobs.
 
     "done": every suite has completed, so there is nothing left to stop.
     "stop": a suite job failed at least grace_seconds ago; the jobs still running
     have had their chance to report and the run should be cancelled.
-    "wait": no suite job has failed yet, or the grace period is still running.
+    "wait": no suite job has failed yet, the grace period is still running, or the
+    first failure came LATE_FAILURE_SECONDS or more after the suites started.
     """
     if any(job.get("name") == COMPLETION_JOB for job in jobs):
         return "done"
@@ -374,6 +399,9 @@ def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_
         return "wait"
     # A failed job without a completion time counts from now: never stop early.
     first = min(parse_time(job.get("completed_at")) or now for job in failed)
+    started = suites_started_at(jobs)
+    if started is not None and (first - started).total_seconds() >= LATE_FAILURE_SECONDS:
+        return "wait"
     return "stop" if (now - first).total_seconds() >= grace_seconds else "wait"
 
 
@@ -447,7 +475,9 @@ def describe_watch(should_stop: bool, failed: list[str]) -> str:
                  f"Jobs still running {STOP_GRACE_SECONDS // 60} minutes after the first failure are cancelled "
                  "so the next candidate can start. Develop health treats this run as red.\n"]
     elif failed:
-        lines = ["### Batch finished with failures\n\nEvery job reported before the stop deadline.\n"]
+        lines = ["### Batch finished with failures\n\nThe batch was not stopped early: its jobs reported within "
+                 f"{STOP_GRACE_SECONDS // 60} minutes of the first failure, that failure came at least "
+                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, or the watcher stopped watching.\n"]
     else:
         return "### No suite failed while watching\n"
     return "\n".join([*lines, *(f"- {name}" for name in failed)]) + "\n"
@@ -488,6 +518,13 @@ def is_unacquired(client: GitHub, job: dict, known: frozenset[tuple[str, str]] =
         raise BatchError(f"Job {job['id']} returned no annotation listing.")
     return any(isinstance(entry, dict) and ACQUISITION_FAILURE in str(entry.get("message", ""))
                for entry in annotations)
+
+
+def unacquired_identities(client: GitHub, jobs: list[dict],
+                          known: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+    """Return the attempt identities of the jobs that found no runner."""
+    return frozenset(identity for job in jobs if is_unacquired(client, job, known)
+                     and (identity := attempt_identity(job)) is not None)
 
 
 def retry_candidates(client: GitHub, jobs: list[dict],
@@ -532,6 +569,39 @@ def newer_batch_state(client: GitHub, run_id: int) -> str:
     return state
 
 
+def run_awaiting_retry(client: GitHub, current_run_id: int, *, now: datetime | None = None) -> int | None:
+    """Return the previous batch run if the runner retry is about to re-run its jobs, else None.
+
+    A batch that loses a job for lack of a runner releases the promotion slot when
+    it completes, and a waiting tick takes the slot before the retry can. Only a run
+    that completed within RETRY_DEFERRAL_SECONDS and has a retry left qualifies, so
+    a retry that never happens delays the schedule by a bounded time.
+    """
+    now = now or datetime.now(timezone.utc)
+    listing = client.request(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=20")
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise BatchError("The batch run listing is unavailable.")
+    earlier = [run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)
+               and run["id"] < current_run_id]
+    for run in sorted(earlier, key=lambda run: run["id"], reverse=True):
+        jobs = list_run_jobs(client, run["id"])
+        if not any(is_suite_job(job.get("name")) for job in jobs):
+            continue
+        attempt = run.get("run_attempt")
+        completed_at = parse_time(run.get("updated_at"))
+        if (run.get("status") != "completed" or run.get("conclusion") == "success"
+                or not isinstance(attempt, int) or attempt > MAX_ACQUISITION_RETRIES
+                or completed_at is None or (now - completed_at).total_seconds() >= RETRY_DEFERRAL_SECONDS):
+            return None
+        known: frozenset[tuple[str, str]] = frozenset()
+        for earlier_attempt in range(1, attempt):
+            known |= unacquired_identities(client, list_run_jobs(client, run["id"], attempt=earlier_attempt), known)
+        candidates, _ = retry_candidates(client, jobs, known)
+        return run["id"] if candidates else None
+    return None
+
+
 def wait_for_run(client: GitHub, run_id: int, *, clock, sleep, deadline: datetime,
                  interval_seconds: float, after_attempt: int = 0) -> dict | None:
     """Poll until the run has an attempt above after_attempt and that attempt completed."""
@@ -546,25 +616,51 @@ def wait_for_run(client: GitHub, run_id: int, *, clock, sleep, deadline: datetim
     return None
 
 
+def request_rerun(client: GitHub, run_id: int, candidates: list[dict], *, together: bool) -> bool:
+    """Re-run candidates and their dependents; return whether all were asked for at once.
+
+    GitHub has no request for a chosen set of jobs, and a run accepts no second
+    request until the first attempt completes. Re-running the run's failed jobs
+    covers several at once: retry_candidates() has already rejected a run in which
+    anything but an aggregate gate failed. One job, or a run that refuses that
+    request, is re-run by itself.
+    """
+    # Thanks to GitHub, "REST API endpoints for workflow runs", Re-run failed jobs
+    # from a workflow run and Re-run a job from a workflow run:
+    # https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run
+    if together and len(candidates) > 1:
+        try:
+            client.request(f"actions/runs/{int(run_id)}/rerun-failed-jobs", "POST", {})
+            return True
+        except BatchError as error:
+            print(f"Batch CI: re-running one job instead: {error}", file=sys.stderr)
+    client.request(f"actions/jobs/{candidates[0]['id']}/rerun", "POST", {})
+    return False
+
+
 def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
                      retries: int = MAX_ACQUISITION_RETRIES, delay_seconds: float = RETRY_DELAY_SECONDS,
                      interval_seconds: float = WATCH_INTERVAL_SECONDS,
                      limit_seconds: float = RETRY_LIMIT_SECONDS) -> tuple[bool, list[str]]:
     """Re-run batch jobs GitHub cancelled before a hosted runner accepted them.
 
-    GitHub re-runs jobs only in a completed run, so a retried job starts after
-    every other job has finished and asks for one runner alone: the serialized
-    admission the batch used before its macOS jobs ran in parallel. Each round
-    re-runs one job and its dependents, at most retries rounds in all. Return
-    whether the run still needs a person (capacity exhausted or time ran out)
-    and the lines that report what happened.
+    GitHub re-runs jobs only in a completed run, so retried jobs start after every
+    other job has finished. Each round re-runs every such job with its dependents,
+    at most retries rounds in all. GitHub does not document whether re-running
+    failed jobs includes cancelled ones: if an attempt re-ran none of them, that
+    round is not counted and later rounds re-run one job each. Return whether the
+    run still needs a person (capacity exhausted or time ran out) and the lines
+    that report what happened.
     """
     clock = clock or (lambda: datetime.now(timezone.utc))
     deadline = clock() + timedelta(seconds=limit_seconds)
     lines: list[str] = []
     attempt = 0
+    rounds = 0
+    together = True
+    requested: frozenset[tuple[str, str]] = frozenset()
     known: frozenset[tuple[str, str]] = frozenset()
-    for round_number in range(retries + 1):
+    while True:
         run = wait_for_run(client, run_id, clock=clock, sleep=sleep, deadline=deadline,
                            interval_seconds=interval_seconds, after_attempt=attempt)
         if run is None:
@@ -573,29 +669,55 @@ def retry_unacquired(client: GitHub, run_id: int, *, clock=None, sleep=time.slee
         candidates, reason = retry_candidates(client, list_run_jobs(client, run_id), known)
         if not candidates:
             return False, [*lines, reason]
-        known = known | {identity for job in candidates if (identity := attempt_identity(job)) is not None}
+        identities = frozenset(identity for job in candidates if (identity := attempt_identity(job)) is not None)
+        if requested and requested <= identities:
+            together = False
+            rounds -= 1
+            lines.append("GitHub re-ran none of those jobs; re-running one job per round instead.")
+        requested = frozenset()
+        known = known | identities
         names = ", ".join(job.get("name", "?") for job in candidates)
-        if round_number == retries:
+        if rounds == retries:
             return True, [*lines, f"GitHub could not supply a runner after {retries} retries: {names}. "
                                   "This is runner capacity, not a code failure; dispatch the batch with "
                                   "retry once capacity returns."]
+        # Look for a newer batch after the delay: one that started meanwhile holds the
+        # promotion slot, and a re-run would only queue behind it.
+        sleep(delay_seconds)
         while (state := newer_batch_state(client, run_id)) == "pending":
             if clock() >= deadline:
                 return True, [*lines, "A newer tick did not finish capturing within the retry time limit."]
             sleep(interval_seconds)
         if state == "started":
             return False, [*lines, "A newer batch already validates a later develop commit; not retrying."]
-        sleep(delay_seconds)
-        job = candidates[0]
-        client.request(f"actions/jobs/{job['id']}/rerun", "POST", {})
-        lines.append(f"Retry {round_number + 1} of {retries}: re-running {job.get('name', '?')} "
-                     "and the jobs that depend on it.")
-    return True, lines
+        rounds += 1
+        if request_rerun(client, run_id, candidates, together=together):
+            requested = identities
+        else:
+            names = candidates[0].get("name", "?")
+        lines.append(f"Retry {rounds} of {retries}: re-running {names} and the jobs that depend on them.")
 
 
 def describe_retry(needs_attention: bool, lines: list[str]) -> str:
     title = "### Runner retry needs attention" if needs_attention else "### Runner retry"
     return "\n".join([title, "", *(f"- {line}" for line in lines)]) + "\n"
+
+
+def scheduled_retry_check() -> int | None:
+    """Return the batch run a scheduled capture must leave to the runner retry, if any.
+
+    A dispatched batch is a person's decision and never waits. The check fails open:
+    without an answer from GitHub the tick captures develop as usual.
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return None
+    try:
+        # The capture credential may write the marker but not read workflow runs.
+        client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["ACTIONS_TOKEN"])
+        return run_awaiting_retry(client, int(os.environ["GITHUB_RUN_ID"]))
+    except (BatchError, KeyError, ValueError) as error:
+        print(f"Batch CI: cannot tell whether a batch awaits a runner retry: {error}", file=sys.stderr)
+        return None
 
 
 def main() -> int:
@@ -614,7 +736,8 @@ def main() -> int:
                              else "Cache pruning may run only from main or develop.")
         client = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
         if arguments.command == "snapshot":
-            outputs = snapshot(client, Path.cwd(), os.environ["GITHUB_SHA"], retry=arguments.retry)
+            outputs = snapshot(client, Path.cwd(), os.environ["GITHUB_SHA"], retry=arguments.retry,
+                               awaited_retry=scheduled_retry_check)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                 for name, value in outputs.items():
                     if name != "reason":

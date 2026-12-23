@@ -15,6 +15,8 @@ PRESET = "windows-msvc-runtime"
 COMMAND_TIMEOUT_SECONDS = 45 * 60
 # Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
+# On a slow hosted runner the sanitized tests reached 45 minutes with 19 of 88 left (run 51152724642).
+MSVC_ASAN_TEST_TIMEOUT_SECONDS = 60 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -37,6 +39,7 @@ TARGET_TESTS = (
     "ludus_game_host_protocol_tests", "ludus_game_host_timing_tests", "ludus_game_host_session_tests",
     "ludus_scene_cook_tests", "ludus_scene_assets_tests", "ludus_best_effort_import_tests",
     "ludus_scene_import_tests",
+    "ludus_render_variables_tests", "ludus_render_callbacks_tests", "ludus_render_script_tests",
 )
 # Targets whose CTest tests are Catch2 shards named <target>_<index>; each shard's command names
 # --shard-count and --shard-index, and the inventory must cover every index (find_shards).
@@ -116,6 +119,16 @@ def find_shards(target, tests):
         raise RuntimeError(f"Required CTest inventory mismatch: {target} shards {sorted(shards)} "
                            f"do not cover --shard-count {count}")
     return [shards[index] for index in range(count)]
+
+
+def select_tests(is_sanitized):
+    """Return the CTest names the lane requires besides the SHARDED_TARGET_TESTS shards."""
+    sanitizer_tests = SANITIZER_TARGET_TESTS if is_sanitized else ()
+    allocation_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS
+    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
+    if is_sanitized:
+        expected += ("ludus_asan_control",)
+    return expected
 
 
 def require_inventory(expected, actual):
@@ -251,9 +264,7 @@ def qualify(args):
     build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
     run("cmake", "--build", "--preset", args.preset, "--target", *targets,
         "--", "-k", "0", environment=environment, timeout=build_timeout)
-    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
-    if sanitizer_tests:
-        expected += ("ludus_asan_control",)
+    expected = select_tests(len(sanitizer_tests) != 0)
     ctest = ("ctest", "--preset", args.preset, "--tests-regex",
              test_inventory(expected, shard_inventory(SHARDED_TARGET_TESTS)))
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
@@ -262,7 +273,9 @@ def qualify(args):
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])
     report = args.output / "ctest.xml"
-    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment)
+    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment,
+        timeout=test_timeout)
     results = check_results(report, expected)
     packed_world = results["ludus_world_packed_room_d3d12"]
     if args.adapter == "warp" and "Direct3D 12 software adapter" not in packed_world:

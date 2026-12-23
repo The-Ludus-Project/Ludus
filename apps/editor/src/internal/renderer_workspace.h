@@ -78,6 +78,7 @@ class CodeEditorArea;
 class CodeReferencesWindow;
 class CodeDocumentTab;
 class CodeDocumentController;
+class GraphBindingsDocument;
 class CodeFormatter;
 class RenderGraphShaderAssistance;
 struct ErrorListEntry;
@@ -229,6 +230,11 @@ public:
     }
     /// Open an exact package-relative source in Code, retaining the current canvas location.
     [[nodiscard]] bool OpenGraphSource(const QString& file, bool isPreview = false);
+    /// Ask for a new package-relative path for shader file `file` of the loaded package and rename or move it as one
+    /// undoable edit (RenderGraphDocument::MoveShaderSource). The dialog keeps a rejected path and its repair visible.
+    /// An open Code tab of the file follows it. False when the file is not a shader of the package or the author
+    /// cancels. GUI thread only.
+    bool RequestMoveShaderSource(const QString& file);
     [[nodiscard]] bool IsGraphCodeActive() const;
     void SetCodeFocused(bool isFocused);
     /// Open a root .lurender.json inside the project; its directory is the package root.
@@ -357,6 +363,11 @@ public:
     /// Reopen the saved package after Project Explorer removes files from it, or load the
     /// current project default when the root was removed. The caller has saved any edits.
     void ReloadAfterGraphRemoval();
+    /// Stop watching the authored package before Project Explorer moves its whole folder: Windows cannot rename a
+    /// directory while a file-system watcher holds it. RestoreSourceWatch watches the current document again.
+    void ReleaseSourceWatch();
+    /// Watch the current document's sources again after ReleaseSourceWatch; never writes files.
+    void RestoreSourceWatch();
     /// True while the engine default is shown and Save has not created a project copy yet.
     [[nodiscard]] bool IsBuiltIn() const;
     /// Explicitly copy the shown engine default, with any draft edits, into graphs/Main/ in
@@ -483,6 +494,15 @@ public:
     /// unedited default is shown (when this build has one), otherwise GetRuntimePackagePath().
     [[nodiscard]] QString GetPreviewPackagePath() const;
     [[nodiscard]] QString GetStatusText() const;
+    /// Report the outcome of a command that started on this graph (for example binding it to Worlds) in the
+    /// Renderer's own status line.
+    void ShowStatus(const QString& message);
+    /// The project's graph bindings draft, borrowed for the window's lifetime: configuration renames and
+    /// deletions it names as a starting choice are refused here with their repair. Null disables the check.
+    void SetGraphBindings(const GraphBindingsDocument* bindingsOrNull);
+    /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
+    /// built-in graph, a library file or a graph outside the project.
+    [[nodiscard]] QString GetProjectRootGraphPath() const;
     /// Current source, activation, build or extraction diagnostic, even while another graph keeps rendering.
     [[nodiscard]] QString GetRenderProblem() const;
     /// Whether GetRenderProblem is the activation failure the shell's Error List shows, so the workspace's own status
@@ -649,6 +669,9 @@ Q_SIGNALS:
     void RenderingWorkspaceVisibilityChanged(bool isVisible);
     void ShaderCodeWorkspaceRequested();
     void GraphWorkspaceRequested();
+    /// The canvas's Bind to World or Scene… asks to bind rootPath (project-relative main.lurender.json), starting
+    /// from the displayed configuration.
+    void BindToTargetsRequested(const QString& rootPath, const QString& configuration);
     /// Ask the shell to show this Source editor beside the existing World document.
     void CodeViewportRequested();
     /// Request that the shell toggle its reversible focus layout for this document.
@@ -676,6 +699,9 @@ Q_SIGNALS:
     void RenderProblemChanged();
 
 private:
+    /// Why renaming or deleting configuration of the root graph would leave ludus.rendering.json naming a
+    /// configuration that no longer exists, with the repair; empty when no binding starts with it.
+    [[nodiscard]] QString getConfigurationBindingBlock(const QString& configuration) const;
     [[nodiscard]] bool startJob(const QString& action,
                                 const QStringList& arguments,
                                 bool shouldCaptureSnapshot,
@@ -807,6 +833,10 @@ private:
     [[nodiscard]] QString
     stageSharedShaderSource(QWidget& inoutParent, const QString& nearbyFile, SharedShaderFilePurpose purpose);
     void openNewSharedShaderSource(QWidget& inoutParent, const QString& nearbyFile);
+    /// The rename or move dialog behind RequestMoveShaderSource, parented to the surface that asked.
+    bool openMoveShaderSource(QWidget& inoutParent, const QString& file);
+    /// Package folders that hold shader files, sorted; the root is not listed.
+    [[nodiscard]] QStringList getShaderFolders() const;
     [[nodiscard]] QString insertSharedShaderInclude(QWidget& inoutParent, const QString& target);
     void addShaderBufferAccess();
     void populateBufferSizing(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
@@ -853,10 +883,19 @@ private:
     void promptRenameConfiguration();
     void promptDuplicateGraph();
     void promptConfigurationTemplate(const QString& templateIdentity = {});
-    /// Ask in a message box over parent whether to apply the repair a failed template attempt
-    /// requested: a program-budget increase or removal of unused settings. Returns true and records
-    /// the approval in inoutBudget when accepted; false when declined or nothing new was requested.
-    [[nodiscard]] bool confirmTemplateRepair(RenderGraphTemplateBudgetIncrease& inoutBudget, QWidget* parent);
+    /// The edit whose capacity repair confirmTemplateRepair offers.
+    enum class RepairOrigin : foundation::uint8
+    {
+        Template,
+        Paste,
+    };
+    /// Ask in a message box over parent whether to apply the repair a failed template or
+    /// cross-package paste attempt requested: a program-budget increase or removal of unused
+    /// settings. Returns true and records the approval in inoutBudget when accepted; false when
+    /// declined or nothing new was requested.
+    [[nodiscard]] bool confirmTemplateRepair(RenderGraphTemplateBudgetIncrease& inoutBudget,
+                                             QWidget* parent,
+                                             RepairOrigin origin = RepairOrigin::Template);
     /// Add one catalog node to the canvas configuration, optionally at a layout position.
     /// With from and input, the node's input is connected from `from` in the same edit, and
     /// positionOrNull is where that input's connector goes instead of the node's corner.
@@ -896,6 +935,7 @@ private:
     static constexpr foundation::int32 NODE_ROLE = Qt::UserRole + 2;
     ToolingPaths mTooling;
     QString mProjectRoot;
+    const GraphBindingsDocument* mGraphBindingsOrNull = nullptr;
     foundation::uint64 mEpoch = 0;
     foundation::uint64 mNextRequest = 0;
     foundation::uint64 mActiveRequest = 0;

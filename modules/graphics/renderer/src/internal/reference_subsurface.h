@@ -67,6 +67,21 @@ struct ReferenceSubsurfaceHit final
 /// channel without a positive distance, at a nonpositive radius and beyond the truncation.
 [[nodiscard]] foundation::math::Vector3 EvaluateReferenceSubsurfaceProfile(foundation::math::Vector3 distanceWorld,
                                                                            foundation::float32 radiusWorld) noexcept;
+/// How a locally plane-parallel slab splits its diffuse light, in units of the base colour: a half-space reflects 1 and
+/// transmits 0.
+struct ReferenceSubsurfaceSlabFractions final
+{
+    /// Diffuse light leaving through the entry face, in [0, 1] and nondecreasing with thickness.
+    foundation::float32 Reflected = 1;
+    /// Diffuse light leaving through the opposite face, without the unscattered beam. It can make the sum exceed one,
+    /// because a half-space would have absorbed part of it, but albedo * (Reflected + Transmitted) never exceeds one.
+    foundation::float32 Transmitted = 0;
+};
+/// Evaluate the finite-slab fit of one channel. `albedo` is the base colour, the diffuse albedo of a half-space,
+/// clamped to [0, 1]. `scaledThickness` is the positive slab thickness over the largest channel's scattering distance;
+/// from LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE on, the slab is a half-space.
+[[nodiscard]] ReferenceSubsurfaceSlabFractions
+EvaluateReferenceSubsurfaceSlab(foundation::float32 albedo, foundation::float32 scaledThickness) noexcept;
 /// The entry point of a subsurface event: its scene triangle, position, oriented geometric normal (the probe frame's
 /// normal), the instance's scattering distance and the albedo (the base colour at the entry point).
 struct ReferenceSubsurfaceEntry final

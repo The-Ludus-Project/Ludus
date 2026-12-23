@@ -122,6 +122,16 @@ TEST_CASE("LUSL formatter aligns continued lines and keeps author line breaks", 
     RequireFormatted("void F() { a = 1; b = 2; }", "void F()\n{\n    a = 1;\n    b = 2;\n}\n");
 }
 
+TEST_CASE("LUSL formatter keeps const parameter qualifiers", "[shader-language][formatter]")
+{
+    RequireFormatted(
+        "float32x3 Shade(const   float32x3 normalWorld,const in  uniform uint32 mode){return normalWorld;}",
+        "float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode)\n{\n"
+        "    return normalWorld;\n}\n");
+    RequireFormatted("float32 Mix(const in float32 a,\nconst float32 b);\n",
+                     "float32 Mix(const in float32 a,\n            const float32 b);\n");
+}
+
 TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatter]")
 {
     RequireFormatted("x=-y*~z-(+w);", "x = -y * ~z - (+w);\n");

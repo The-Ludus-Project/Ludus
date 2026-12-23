@@ -1,0 +1,181 @@
+// Spatial antialiasing of a finished image: the FXAA 3.11 edge search shared by the viewport output pass
+// (renderer_output.lusl) and the render graph's Antialias node (renderer_antialiasing.lusl). An including shader
+// supplies the brightness of its pixels through AntialiasingSource and blends its own colours, so the source image
+// can hold scene radiance that the shader tone maps or colours that are already encoded for display.
+//
+// Thanks to Timothy Lottes, NVIDIA, "FXAA 3.11": the contrast test, edge walk, sub-pixel blend and tuning below.
+// The taps here are exact texel loads, not the half-pixel bilinear taps of the original.
+// Thanks to Johan Andersson, "DirectX 11 Rendering in Battlefield 3", GDC 2011, slides 39-49
+// (https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3), for running post-process antialiasing
+// as a selectable stage of a deferred frame.
+#pragma once
+
+/// SpatialAntialiasing codes (lighting.hpp and render_graph_format/plan.h): 0 off, 1 Fast, 2 Balanced.
+static const int32 ANTIALIASING_FAST = 1;
+static const int32 ANTIALIASING_BALANCED = 2;
+static const float32x3 LUMA_WEIGHTS = float32x3(0.299, 0.587, 0.114);
+// Edge search distances along the edge, in pixels, nearest first. Fast walks the first FAST_SEARCH_STEPS of them.
+static const int32 SEARCH_STEP_COUNT = 8;
+static const int32 FAST_SEARCH_STEPS = 4;
+
+// The search distance of step `index`: 1, 2, 3, 4, 6, 8, 12 and 16 pixels. LUSL has no constant array initializer,
+// so the table is a switch.
+int32 GetSearchOffset(in int32 index)
+{
+    switch (index)
+    {
+        case 0:
+            return 1;
+        case 1:
+            return 2;
+        case 2:
+            return 3;
+        case 3:
+            return 4;
+        case 4:
+            return 6;
+        case 5:
+            return 8;
+        case 6:
+            return 12;
+        default:
+            return 16;
+    }
+}
+// FXAA 3.11 tuning: a pixel is an edge when its local contrast exceeds
+// max(MINIMUM, THRESHOLD * brightest neighbour); SUBPIXEL scales how far isolated bright pixels blend away.
+static const float32 FAST_EDGE_THRESHOLD = 1.0 / 6.0;
+static const float32 FAST_EDGE_MINIMUM = 1.0 / 12.0;
+static const float32 FAST_SUBPIXEL = 0.5;
+static const float32 BALANCED_EDGE_THRESHOLD = 1.0 / 8.0;
+static const float32 BALANCED_EDGE_MINIMUM = 1.0 / 32.0;
+static const float32 BALANCED_SUBPIXEL = 0.75;
+static const float32 SUBPIXEL_AVERAGE_WEIGHT = 1.0 / 12.0;
+static const float32 GRADIENT_SCALE = 0.25;
+
+int32x2 ClampPixel(in int32x2 pixel, in int32x2 size)
+{
+    return clamp(pixel, int32x2(0), size - 1);
+}
+
+/// The image one filtered pixel reads.
+interface AntialiasingSource
+{
+    /// Perceptual brightness of a pixel, in [0, 1] for a display image. The search leaves the image at its borders,
+    /// so clamp `pixel` with ClampPixel.
+    float32 LoadLuma(in int32x2 pixel);
+};
+
+/// How a filtered pixel mixes with the neighbour across its edge.
+struct AntialiasingBlend
+{
+    /// Pixel offset of that neighbour.
+    int32x2 OffsetPixel;
+    /// Weight of that neighbour in [0, 1]. Zero leaves the pixel unchanged.
+    float32 Weight;
+};
+
+/// FXAA 3.11 edge detection on the centre and its four neighbours, then the corners for the edge's orientation, a walk
+/// along the edge to both ends, and the weight of the neighbour across the edge. A flat pixel costs four loads and
+/// returns a zero weight. The pair average that FXAA reads with a half-pixel bilinear tap is two loads.
+/// @param source Brightness of the image.
+/// @param pixel The pixel to filter, inside the image.
+/// @param lumaCentre The source's brightness at pixel, which the caller usually has from the colour it loaded.
+/// @param mode ANTIALIASING_BALANCED, or ANTIALIASING_FAST for any other value.
+template <AntialiasingSource Source>
+AntialiasingBlend FindAntialiasingBlend(in Source source, in int32x2 pixel, in float32 lumaCentre, in int32 mode)
+{
+    bool isBalanced = mode == ANTIALIASING_BALANCED;
+    float32 edgeThreshold = isBalanced == true ? BALANCED_EDGE_THRESHOLD : FAST_EDGE_THRESHOLD;
+    float32 edgeMinimum = isBalanced == true ? BALANCED_EDGE_MINIMUM : FAST_EDGE_MINIMUM;
+    float32 subpixel = isBalanced == true ? BALANCED_SUBPIXEL : FAST_SUBPIXEL;
+    int32 stepCount = isBalanced == true ? SEARCH_STEP_COUNT : FAST_SEARCH_STEPS;
+    float32 lumaNorth = source.LoadLuma(pixel + int32x2(0, -1));
+    float32 lumaSouth = source.LoadLuma(pixel + int32x2(0, 1));
+    float32 lumaWest = source.LoadLuma(pixel + int32x2(-1, 0));
+    float32 lumaEast = source.LoadLuma(pixel + int32x2(1, 0));
+    float32 lumaMinimum = min(lumaCentre, min(min(lumaNorth, lumaSouth), min(lumaWest, lumaEast)));
+    float32 lumaMaximum = max(lumaCentre, max(max(lumaNorth, lumaSouth), max(lumaWest, lumaEast)));
+    float32 lumaRange = lumaMaximum - lumaMinimum;
+    if (lumaRange < max(edgeMinimum, lumaMaximum * edgeThreshold))
+    {
+        AntialiasingBlend flat = { .OffsetPixel = int32x2(0), .Weight = 0.0 };
+        return flat;
+    }
+    float32 lumaNorthWest = source.LoadLuma(pixel + int32x2(-1, -1));
+    float32 lumaNorthEast = source.LoadLuma(pixel + int32x2(1, -1));
+    float32 lumaSouthWest = source.LoadLuma(pixel + int32x2(-1, 1));
+    float32 lumaSouthEast = source.LoadLuma(pixel + int32x2(1, 1));
+    float32 lumaNorthSouth = lumaNorth + lumaSouth;
+    float32 lumaWestEast = lumaWest + lumaEast;
+    float32 lumaWestCorners = lumaNorthWest + lumaSouthWest;
+    float32 lumaEastCorners = lumaNorthEast + lumaSouthEast;
+    float32 lumaNorthCorners = lumaNorthWest + lumaNorthEast;
+    float32 lumaSouthCorners = lumaSouthWest + lumaSouthEast;
+    float32 edgeHorizontal = abs(lumaWestCorners - 2.0 * lumaWest) + abs(lumaNorthSouth - 2.0 * lumaCentre) * 2.0 +
+        abs(lumaEastCorners - 2.0 * lumaEast);
+    float32 edgeVertical = abs(lumaNorthCorners - 2.0 * lumaNorth) + abs(lumaWestEast - 2.0 * lumaCentre) * 2.0 +
+        abs(lumaSouthCorners - 2.0 * lumaSouth);
+    bool isHorizontal = edgeHorizontal >= edgeVertical;
+    // The two neighbours across the edge, and the direction that walks along it.
+    float32 lumaBefore = isHorizontal == true ? lumaNorth : lumaWest;
+    float32 lumaAfter = isHorizontal == true ? lumaSouth : lumaEast;
+    int32x2 alongEdge = isHorizontal == true ? int32x2(1, 0) : int32x2(0, 1);
+    float32 gradientBefore = lumaBefore - lumaCentre;
+    float32 gradientAfter = lumaAfter - lumaCentre;
+    bool isBeforeSteeper = abs(gradientBefore) >= abs(gradientAfter);
+    float32 gradientScaled = max(abs(gradientBefore), abs(gradientAfter)) * GRADIENT_SCALE;
+    float32 lumaAcross = isBeforeSteeper == true ? lumaBefore : lumaAfter;
+    int32 acrossSign = isBeforeSteeper == true ? -1 : 1;
+    int32x2 acrossEdge = isHorizontal == true ? int32x2(0, acrossSign) : int32x2(acrossSign, 0);
+    float32 lumaPairAverage = 0.5 * (lumaAcross + lumaCentre);
+    bool isCentreBelowAverage = lumaCentre - lumaPairAverage < 0.0;
+    // Walk both ways along the edge until the pair's average departs from the first pair's by a quarter gradient.
+    float32 distanceBefore = float32(GetSearchOffset(stepCount - 1));
+    float32 distanceAfter = distanceBefore;
+    float32 lumaEndBefore = 0.0;
+    float32 lumaEndAfter = 0.0;
+    bool isBeforeDone = false;
+    bool isAfterDone = false;
+    for (int32 searchIndex = 0; searchIndex < stepCount; ++searchIndex)
+    {
+        int32x2 offset = alongEdge * GetSearchOffset(searchIndex);
+        if (isBeforeDone == false)
+        {
+            int32x2 pixelBefore = pixel - offset;
+            lumaEndBefore = 0.5 * (source.LoadLuma(pixelBefore) +
+                                   source.LoadLuma(pixelBefore + acrossEdge)) -
+                lumaPairAverage;
+            isBeforeDone = abs(lumaEndBefore) >= gradientScaled;
+            distanceBefore = isBeforeDone == true ? float32(GetSearchOffset(searchIndex)) : distanceBefore;
+        }
+        if (isAfterDone == false)
+        {
+            int32x2 pixelAfter = pixel + offset;
+            lumaEndAfter = 0.5 * (source.LoadLuma(pixelAfter) +
+                                  source.LoadLuma(pixelAfter + acrossEdge)) -
+                lumaPairAverage;
+            isAfterDone = abs(lumaEndAfter) >= gradientScaled;
+            distanceAfter = isAfterDone == true ? float32(GetSearchOffset(searchIndex)) : distanceAfter;
+        }
+        if (isBeforeDone == true && isAfterDone == true)
+        {
+            break;
+        }
+    }
+    bool isBeforeNearer = distanceBefore < distanceAfter;
+    float32 lumaEnd = isBeforeNearer == true ? lumaEndBefore : lumaEndAfter;
+    float32 nearerDistance = isBeforeNearer == true ? distanceBefore : distanceAfter;
+    float32 spanLength = distanceBefore + distanceAfter;
+    // A span whose nearer end does not step to the other side of the pair average is not a real edge end.
+    bool isEndValid = (isCentreBelowAverage == (lumaEnd < 0.0)) == false;
+    float32 edgeBlend = isEndValid == true ? 0.5 - nearerDistance / spanLength : 0.0;
+    // Isolated bright or dark pixels have no edge to walk and blend by how far they depart from their ring.
+    float32 lumaRing = (lumaNorthSouth + lumaWestEast) * 2.0 + lumaWestCorners + lumaEastCorners;
+    float32 subpixelContrast = saturate(abs(lumaRing * SUBPIXEL_AVERAGE_WEIGHT - lumaCentre) / lumaRange);
+    float32 subpixelBlend = (3.0 - 2.0 * subpixelContrast) * subpixelContrast * subpixelContrast;
+    subpixelBlend = subpixelBlend * subpixelBlend * subpixel;
+    float32 blend = saturate(max(edgeBlend, subpixelBlend));
+    AntialiasingBlend result = { .OffsetPixel = acrossEdge, .Weight = blend };
+    return result;
+}

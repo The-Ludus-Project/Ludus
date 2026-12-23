@@ -64,17 +64,19 @@ struct BindingResult final
 };
 
 /// Match an external input array's inferred length using the concrete argument shape.
-[[nodiscard]] bool
-MatchesInferredArrayLength(const TypeTable& types, foundation::uint32 from, foundation::uint32 to) noexcept;
+[[nodiscard]] bool MatchesInferredArrayLength(foundation::BorrowedView<const SemanticType> types,
+                                              foundation::uint32 from,
+                                              foundation::uint32 to) noexcept;
 
 /// True when a value of `from` may initialize `to` without an explicit conversion.
-[[nodiscard]] bool
-IsImplicitlyConvertible(const TypeTable& types, foundation::uint32 from, foundation::uint32 to) noexcept;
+[[nodiscard]] bool IsImplicitlyConvertible(foundation::BorrowedView<const SemanticType> types,
+                                           foundation::uint32 from,
+                                           foundation::uint32 to) noexcept;
 
 /// @brief Bind arguments to a candidate's parameters: positional first, then by name.
 /// @pre At most MAX_FUNCTION_PARAMETERS arguments and parameters.
 [[nodiscard]] bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
                                  foundation::BorrowedView<const ParameterFacts> parameters,
-                                 const TypeTable& types,
+                                 foundation::BorrowedView<const SemanticType> types,
                                  BindingResult& outResult) noexcept;
 } // namespace ludus::tooling::shader_language::internal

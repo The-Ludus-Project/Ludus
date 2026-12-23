@@ -178,13 +178,49 @@ instances copy the source languages used by the template. For a scene ray
 pipeline with a custom payload, declare its layout in LUSL as described in the
 [shader language guide](../modules/tooling/shader-language.md#render-graph-programs).
 The initial `Program` value
-receives a unique name from the node and shader IDs. Program IDs belong to the root
+receives a unique name from the node and shader IDs, such as `Shader_edges_trace`;
+a row whose ID repeats the node's ID gets `Shader_edges`. The new file takes that
+name without the `Shader_` prefix (`edges_trace.lusl`). To put new files in a
+folder, type or pick a package-relative folder such as `passes/edges` in the
+folder box beside the language before clicking **Add**; an empty box (shown as
+*Package root*) keeps them beside the manifest. The box lists the
+folders that already hold shaders and starts at the folder of the node's first
+shader. **Save** creates a new folder. Program IDs belong to the root
 shader manifest and are shared across all imported graphs and configurations;
 graph-local node names do not create separate program namespaces. Generated names
 choose an available suffix on creation and shader-row rename, including when a
-source file already occupies the suggested name. Select a shader row to inspect
-and copy its full program ID above the table; shader cards also show it in their
-tooltip. Rejected edits show their cause and repair instruction above the fields
+source file already occupies the suggested name.
+
+In **Properties** or the node’s **Details** dialog, select a row in **Shaders**.
+The fields above the table show the **Program ID**, **Entry point** and **Source file**
+for that stage, including any active program override. You can copy each value.
+Choose **Open Entry Point** to jump to the function this pass uses, even when
+several programs share one file.
+
+- Choose **Entry point** to assign a compatible function from the current shader
+  draft. The list matches top-level definitions by return type, parameter types
+  and directions, and stage attributes. It skips prototypes and overloaded names.
+  The editor reuses a matching program or registers a new one for this row.
+  Other rows keep their assignments. If an option selects the program, change it
+  under **Options** first.
+- Choose **Add Entry Point…** to name a function. The editor appends a starter
+  implementation with this stage’s interface to the same file and assigns it.
+  Use **Open Entry Point** to edit its body. A normal build checks the result.
+  For macro-generated or conditional definitions, move the macros to an include
+  and keep the entry definition in the selected file.
+- **Unassign** removes the selected shader row and keeps its program and source.
+  **Remove + Clean Up** can also reclaim unused, untouched generated drafts.
+- **Delete Entry Point…** lets you pick a compatible function in this file.
+  Review the function, file and manifest before choosing **Delete Function**.
+  Deleting the current function also removes this row. If another pass, option,
+  technique or manifest still uses it, inspect **Used By** and reassign those
+  references first. Other possible calls or ambiguous definitions also block
+  deletion. The file and its other functions stay in place.
+
+Each accepted action is one **Undo** or **Redo** step. **Save** publishes the
+edited shader, manifest and graph together.
+
+Rejected edits show their cause and repair instruction above the fields
 in **Details**, preserving the accepted draft. To share a shader, enter an existing
 program name with a matching stage. New sources appear immediately in **Source**;
 **Save** writes them beside the manifest. Creation, manifest registration and node
@@ -194,10 +230,9 @@ in that same undo step, including pipelines in imported subgraphs. Recipe edits
 retain existing recipes. Graphics passes in the same package can select different
 vertex/fragment programs, including separate functions in one `.slang` source.
 The editor registers an independent technique within the material/mode family
-when a pair differs; legacy Raster assignments remain unchanged. In Shaders,
-select the desired program IDs. To share one source with different entry points,
-register separate programs in the manifest with the same `source` and different
-`function` values, then select those programs on the nodes. The compiler preserves
+when a pair differs. Legacy Raster assignments remain unchanged. To share a file,
+assign the same program ID on both rows, then pick a different **Entry point**
+on one row. The compiler preserves
 these choices in both compiled headers and runtime packages. Adding a new shader
 program automatically grows `budgets.programs` to the required count. You do not
 need to edit the manifest first. A larger authored budget is retained. Budget changes, source
@@ -1608,6 +1643,12 @@ Pass a writable raw port's `.Words` to helpers taking an
 `RWStructuredBuffer<uint4>`. Read-only views omit that handle and `Store`.
 Hit and miss callbacks can declare their own final Resources parameter to
 access the same named ports as their ray generator.
+
+A build compiles every program in the manifest, including programs whose passes the
+selected route skips. For a pass outside every selected plan, the build takes the
+record of a structured Buffer port and the type of a named texture port from the
+graph document. The callback therefore compiles against the same Resources fields
+whichever route is selected.
 
 For spatial reuse, read neighbours from one allocation and write the other, then
 swap their input order in the next pass. Separate passes establish GPU visibility;
@@ -5957,7 +5998,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
 | EvaluateEnvironment | Background radiance along a world direction: the Atmosphere's sky when the World has one that lights the scene, otherwise the World environment. See [World features](#world-features) |
 | ApplyAerialPerspective | Haze between a ray origin and a visible surface point: the surface radiance attenuated by the air plus the sky light it scatters. See [World features](#world-features) |
-| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
+| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
@@ -5974,6 +6015,31 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
 | ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
+
+#### Choose a visibility receiver
+
+`TestVisibility` starts its shadow ray from one of two kinds of origin:
+
+| Origin | Argument | Ray start |
+| --- | --- | --- |
+| A point on a scene surface, such as a hit from `TraceClosest`, `GetSurfaceHit` or `LoadVisibilitySurface` | `receiver = hit` | `SpawnSurfaceRay`'s offset from the hit's triangle, so the surface cannot shadow itself |
+| A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
+
+Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
+triangle, which can then occlude it. LUSL warns about this
+([`surface-visibility-origin`](../modules/tooling/shader-language.md#diagnostic-codes)).
+Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
+visibility receiver** to pass the hit instead. The Editor shows the change first;
+**Cancel** keeps the explicit origin, and one undo restores the original call.
+When the menu offers no fix, for example in a header or a macro, change the
+argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
+(`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
+editor, signature help for a LUSL program shows these choices while you type the
+call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
+arguments written so far, the active parameter's meaning, and the overload the
+call resolves to. The explanation is the scene header's own documentation; see
+the [scene shader contract](../architecture/shared-scene-shader-contract.md)
+for the full rules.
 
 #### Name results and kinds with the scene enumerations
 
@@ -6178,6 +6244,8 @@ requiring hardware ray queries.
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
+[complex arithmetic](../modules/foundation/math.md#complex-numbers),
+[double-float extended precision](../modules/foundation/math.md#double-float-binary32-pair),
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
@@ -6198,6 +6266,20 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
+search that the [Antialias node](#antialias-raster-output) and the viewport share.
+Implement `AntialiasingSource::LoadLuma` for your image, clamping the pixel with
+`ClampPixel`. `FindAntialiasingBlend` returns the neighbour across the edge and its
+weight, and your shader mixes its own colors:
+
+```lusl
+#include "spatial_antialiasing.luslh"
+
+AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, pixels.LoadLuma(pixel), ANTIALIASING_BALANCED);
+float32x3 across = LoadDisplayColor(ClampPixel(pixel + blend.OffsetPixel, size));
+color = lerp(color, across, blend.Weight);
+```
 
 When you write a template or engine shader:
 
@@ -7321,6 +7403,70 @@ allocate another texture or GPU pass. Route other consumers through its output;
 simultaneous raw and mapped images require separate ray targets. Editing exposure
 recooks the graph and restarts its sample history through normal graph activation.
 
+### Antialias raster output
+
+Add **Antialias** from the canvas's **Add Node** menu or Properties, after the
+ToneMap of a clustered deferred raster pass. It smooths the visible edges of the
+finished display image with FXAA 3.11. The
+[engine default](#default-clustered-deferred-lighting) includes the node in
+**Fast**, so the Editor's **Final output**, **Play This World** and a packaged
+game that cooks the default graph show the same filtered image:
+
+```text
+RasterizeGraph (ClusteredDeferred) → ToneMap → Antialias → Export / Present
+```
+
+```json
+{"id": "antialias", "kind": "Antialias", "mode": "Fast"}
+```
+
+| Mode | Effect |
+| --- | --- |
+| `Off` | Shows the raster image unfiltered. Adds no pass and no image. |
+| `Fast` | Searches up to 4 pixels along each visible edge. The default. |
+| `Balanced` | Searches up to 16 pixels, accepts weaker edges and blends more. Nearly horizontal and vertical edges look smoother; fine detail and acute corners soften more. |
+
+Change **Mode** in Properties or through the canvas's **Edit Node** action. Both
+use the same validation, undo, redo and Save. The edit rebuilds the graph, and the
+viewport keeps its last image until the new one is ready. To compare modes, switch
+between them, or [disable the node](#disable-a-node), which has the same result as
+`Off`.
+
+The filter works on the display-encoded image, so connect it after ToneMap. With
+ToneMap disabled it filters the clamped linear image instead. It includes what the
+renderer draws after the lighting resolve: transparent and glass surfaces, the
+World grid and diagnostic markers. The Editor's selection outline is drawn later
+and stays sharp. A feature thinner than a pixel can still vanish between samples
+as the camera moves; the filter only sees edges that the raster image contains.
+See the [measured coverage](../architecture/renderer-systems.md#measured-coverage-of-spatial-antialiasing).
+
+The input must be the color output of a `ClusteredDeferred` ColorAndDepth raster
+pass, optionally through one ToneMap. Images from ray pipelines and scene compute
+passes go through unchanged, and the node adds no pass for them, so you can replace
+the raster node with a ray subgraph without editing Antialias. Accumulate jittered
+samples to antialias those images. Other raster profiles, a second Antialias and a
+ToneMap after Antialias are rejected. Like ToneMap, the node is fused into its producing raster pass: the
+pass draws into a private RGBA8 image with depth, then one fullscreen draw writes
+the graph's output and copies the depth. The private image costs 8 bytes per pixel,
+16.6 MB at 1920 × 1080, reported as
+`RenderGraphAllocationReport::AntialiasingAttachmentBytes`.
+
+These views stay unfiltered whatever the node selects:
+
+- the World viewport's lighting views and built-in debug views;
+- the raster image of a [reference comparison](editor-workspace.md#compare-several-render-graphs),
+  which measures shading against converged samples;
+- any view whose `ViewDescription::ShouldSkipAntialiasing` is set. SDK code that
+  exports or compares raw output uses this flag.
+
+A package whose graph filters its image uses runtime package version 55. Update
+the SDK and recook such a graph together.
+
+Thanks to Timothy Lottes, NVIDIA, for FXAA 3.11, and to Johan Andersson,
+[*DirectX 11 Rendering in Battlefield 3*](https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3),
+GDC 2011, slides 39–49, for presenting post-process antialiasing as a selectable
+stage of a deferred frame.
+
 ### Accumulate ray samples explicitly
 
 Add **Accumulate** from the canvas's Add Node menu or Properties. Connect the ray
@@ -7371,34 +7517,78 @@ and its [raygen source](../../tests/sdk_consumer/rg2/scene_ray/main_shaders/gene
 That acceptance shader exercises scene data and queries without implementing NEE
 or bounce transport, so it is also a minimal place to start authoring.
 
+### Switch between color inputs
+
+Use **Switch** to compare two or more renderers with the same downstream
+processing. Wire the branches once, then change the selection on the canvas.
+
+1. Add **Switch** from Quick Add. Leave both transport Subgraphs enabled.
+2. Connect the first transport's `color` output to `switch.input1` and the
+   second to `switch.input2`. Connect `switch.color` to `accumulate.color`,
+   replacing the previous wire once.
+3. Right-click **Switch** and choose **Select Input**. The menu shows the
+   source of each input. **Selected input** in Properties and node Details
+   makes the same undoable edit. Save to keep the choice when reopening.
+4. For more branches, increase **Input count** in Properties or Details.
+   A Switch accepts two to eight inputs. To remove a trailing port, disconnect
+   it and select a different port first.
+
+```json
+{"id": "switch", "kind": "Switch", "input_count": 3, "selected": 2}
+```
+
+This selects `input2`. Each input and the `color` output carry a ColorTexture.
+The graph compiler follows the selection when it rebuilds the plan. It adds
+no shader pass or copy. A branch used only by another choice contributes no
+passes. Independent exports, presentation and active camera requirements
+still apply, so check for other consumers if both branches remain active.
+All wires must be well typed and acyclic. Unselected inputs may be empty.
+If the selected input is disconnected or uninitialized, choose another input
+or connect a rendered color. Switch never falls back to a different branch.
+
 ### Disable a node
 
-Accumulate, Denoise, ToneMap and Export can be disabled without deleting them or
-their wires. Right-click the node and choose **Disable Node**, or clear **Enabled** in
-Properties or **Edit Node...**. Choose the same action again to re-enable it.
-Each toggle is one undoable edit, saved with the graph:
+Right-click any node, including a **Subgraph**, and choose **Disable Node**.
+Choose it again to re-enable the node. You can also change **Enabled** in
+Properties or **Show Details / Edit Node...**. Each toggle is one undoable edit.
+Save and reopen the graph to keep the choice, settings, overrides and wires.
+The canvas dims disabled nodes. The optional Boolean `enabled` defaults to
+`true` and the editor removes the field when you re-enable the node.
 
 ```json
 {"id": "tonemap", "kind": "ToneMap", "exposure": 1, "enabled": false}
 ```
 
-The compiler treats a disabled Accumulate, Denoise or ToneMap node as a wire: every consumer of its `color`
-output reads the source connected to its `color` input instead, and the plan
-contains no operation for it. Disabling both nodes in
-`RayTracingPipeline → Accumulate → ToneMap → Export` therefore cooks the same
-passes as connecting the ray output straight to Export: individual samples,
-clamped to RGBA8. Chains of disabled nodes collapse to the first enabled source.
-A disabled Denoise needs no OIDN support, so a graph that keeps one can still be
-built and previewed where OIDN is unavailable.
+To compare two transports sharing an empty color target, use a
+[Switch](#switch-between-color-inputs). Disabling one keeps its original
+wire and cannot turn empty storage into rendered color. For independent
+outputs, you can also [switch between exported routes](#switch-between-exported-routes).
 
-`enabled` is optional and defaults to `true`; the editor writes it only when the
-node is disabled. Settings such as the sample limit and exposure are kept and
-still validated, including Denoise quality. A disabled node whose output is used must have its input
-connected, otherwise validation reports `RenderGraphUnboundInput`. Export is
-the one sink that admits the field ([below](#switch-between-exported-routes)). Other node
-kinds reject the field: a pipeline, Upscale or Subgraph has no single input of
-the same type and size that it could pass through. The canvas dims disabled
-nodes and labels them **Disabled · bypassed**.
+**What runs.** Disabled nodes contribute no passes. Disabling a Subgraph
+skips that instance's entire contents, including nested exports, presentation
+and camera obligations. Other instances of the same library keep their own
+settings. Imports, declarations, settings and wire types still undergo validation.
+Unused outputs need no bypass. For each output the active route needs, the
+compiler follows the connected input according to these rules.
+
+| Disabled node | Source used by its consumers |
+| --- | --- |
+| Switch | No automatic bypass. Keep Switch enabled and use **Select Input** to change branches. |
+| Subgraph | An input with the same ID and type as the output, otherwise the only declared input of that type. Multiple candidates without an exact match are ambiguous even if only one is connected. |
+| GraphicsPipeline, ComputePipeline, RayTracingPipeline | The input paired by the output's `target` field. |
+| Raster | The corresponding `color` or `depth` input. |
+| Accumulate, Denoise, ToneMap, Antialias, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
+| RenderSize derived from OutputSize | The unscaled `output` input. |
+| Scene, Camera, Target, Buffer, StructuredBuffer, OutputSize, other RenderSize modes | No replacement value. Reconnect any active consumers or re-enable the node. |
+| Export, Present | No root. A disabled Camera also loses its active route requirement. |
+
+Chains follow the first enabled producer. For example, disabling both filters
+in `RayTracingPipeline → Accumulate → ToneMap → Export` exports individual
+samples clamped to RGBA8. The compiler checks the forwarded resource version.
+If validation reports `RenderGraphUnboundInput`, connect the paired input.
+For `RenderGraphUnboundOutput` or `RenderGraphInitialization`, re-enable the
+producer or connect the named consumer to a compatible output with initialized
+data. The original graph remains editable while you repair the route.
 
 #### Switch between exported routes
 
@@ -7421,9 +7611,9 @@ are enabled. Disable one of them to build the other route:
 Likewise, disable an unconnected depth Export instead of deleting it when the
 selected route produces no depth. The editor preview shows an exported color
 texture, so leaving one color Export enabled selects the route it displays.
-Two limits still apply: an active camera needs an enabled route
-to its target (`RenderGraphCameraRouteMissing`), and a graph whose Exports are
-all disabled and that has no Present fails with `RenderGraphUnboundOutput`.
+An enabled active camera needs a rendered route to its target
+(`RenderGraphCameraRouteMissing`). A graph without an enabled Export, Present
+or exported configuration output fails with `RenderGraphUnboundOutput`.
 
 ### Create structured reservoir buffers
 
@@ -7825,8 +8015,11 @@ its `main.lurender.json` as the execution root while editing the library.
 
 Use the installed `ludus` CLI or replace `ludus` with `./scripts/ludus` in a
 checkout. These commands work without a GPU, shader compiler or saved Editor
-session. The native Editor uses this result for [viewport selection](#choose-a-bound-viewport-graph).
-Play and export still use their existing selection paths.
+session. The Editor edits the same file
+([Bind a graph to Worlds and scenes](#bind-a-graph-to-worlds-and-scenes)) and uses
+the result for [viewport selection](#choose-a-bound-viewport-graph).
+[Cooking](#cook-bound-graph-choices) packages the same choices. Play still
+uses its existing selection path.
 
 Start in the directory containing `ludus.project.json`. For a project with
 `assets/title.world.json` and a Menu package exposing `Flat`, put this example
@@ -7894,6 +8087,100 @@ shows both outcomes.
 | References | Up to 1,024 UTF-8 bytes. Match spelling and case on disk. Use regular files with `/` separators, without links, empty components or dot segments. |
 | Choices | One to 65 distinct keys including any built-in choice. Every default belongs to its list. Root configurations use the graph's exact IDs and have no unbound inputs. Library files cannot be selected. |
 
+### Bind a graph to Worlds and scenes
+
+The Editor edits `ludus.rendering.json` as one **Project Settings** draft with
+its own Undo history. Three routes change the same draft. They work with
+Properties hidden. Nothing is written until you save Project Settings. Saving
+uses the same validation as `save-bindings`. The draft never changes a World,
+scene or graph package. Opening or editing a graph never binds it.
+
+1. **First setup.** Open **Project → Project Settings → Render graph bindings**
+   and choose **Set Up Bindings**. The proposal declares every package
+   discovery finds today as a shared choice and keeps today's starting graph.
+   The [resolve](#resolve-a-world-or-scene-graph) and `describe-bindings`
+   commands report the same proposal. Engine Raster is offered under
+   **Add**. Before setup, the project keeps legacy discovery.
+2. **Choose a target.** **Targets** lists the shared choices, every World or
+   scene with its own row and the Worlds and scenes that inherit. Each entry
+   names its starting graph. **Customize** gives the selected target its own
+   list, copied from the shared choices. **Use Shared Choices** removes the
+   row so the target inherits again. Return moves from Targets to the graph
+   list.
+3. **Edit the list.** **Add** a declared graph, a package found in the project
+   or Engine Raster. Select a graph and choose **Make Default** with its
+   starting configuration. Press **Remove** or Delete to remove a graph.
+   The list's default and its last graph cannot be removed. The message
+   names the repair. Below the lists, the panel shows every target that can
+   select the graph, including through inheritance. It also lists packages
+   that are not yet bound.
+4. **Save or back out.** Use **Edit → Undo/Redo** with focus in the section,
+   or the History panel. **Save Bindings** or the project Save button writes
+   the file. **Discard Changes** returns to the saved file in one undoable step.
+   Closing the project with unsaved bindings asks before discarding them.
+
+From a World, choose **World → Render Graphs → Customize for this World**.
+Without a file, this command also sets bindings up in the same Undo step.
+**Use Shared Choices** returns the World to inheritance. **Show Graph Bindings**
+opens its row. Save the World inside the project first.
+
+From a project root graph, right-click the canvas background and choose
+**Bind to World or Scene…**. Check the shared choices, Worlds and scenes
+that should be able to select the graph. Then choose its options:
+
+- **Only selected targets** removes the graph from the shared choices and from every
+  other list.
+- **Start selected targets with this graph** sets the starting configuration.
+
+The preview lists every target that gains or loses the graph or changes its
+starting graph before anything changes. It includes targets that inherit.
+A list that would lose its starting graph or become empty needs a
+replacement. **Bind** stays unavailable until you choose one. **Cancel** is the
+default button. A refused request stays in the dialog with its reason.
+**Bind** makes one Project Settings edit. Undo it there before saving.
+
+Common setups:
+
+| Goal | Steps |
+| --- | --- |
+| A menu-only graph | Open `graphs/Menu/main.lurender.json`. Choose **Bind to World or Scene…**, check the title World, then check **Only selected targets** and **Start selected targets with this graph**. Other Worlds cannot select Menu. |
+| One graph for two Worlds | Check both Worlds and leave **Only selected targets** clear. Each World gets its own list with the graph added. Its starting graph is unchanged. The shared choices and other targets are unchanged. |
+| Make a project-wide graph exclusive | Bind it with **Only selected targets**. The preview lists every target that loses it, including inheriting ones. If the shared choices started with it, choose a replacement for them. Other targets keep their own starting graphs. |
+
+The Editor stops a change that would leave the saved file or draft naming a
+missing file or configuration:
+
+- Removing a bound World, scene or graph package from **Project Explorer**
+  stops before anything moves. **Open Graph Bindings** opens the binding to
+  repair.
+- Renaming or deleting a root configuration that a list starts with is
+  refused in the graph's status line, with the affected targets.
+
+After an external move, the missing World, scene or graph stays listed and
+is marked missing:
+
+- **Rebind Target…** moves a row to the World or scene at its new path.
+- **Rebind Graph…** points a key at the package's new root.
+- **Remove Graph** removes a graph that no list starts with.
+
+A failed save keeps the file and the draft. It names the field to repair.
+
+New graph packages and copied packages start unbound. New and duplicated Worlds
+inherit the shared choices. An external edit to `ludus.rendering.json` replaces
+a draft without unsaved changes. A draft with unsaved changes is kept. Choose
+**Reload** to use the file, or **Replace File** to save your draft over it.
+An unreadable file is shown with its error, **Open as Text** and Reload. It is
+never replaced by discovery.
+
+```bash
+ludus --json render-graph describe-bindings --project .
+```
+
+`describe-bindings` writes nothing. It returns the saved document, or its
+first error and the field. It also returns each root's configurations, the
+project's Worlds and scene sources, and the first-setup proposal. The Editor
+reads this answer, and other tools can use it.
+
 ### Choose a bound viewport graph
 
 Open a saved World in the native Editor. In a project with `ludus.rendering.json`,
@@ -7921,11 +8208,78 @@ fixture switches between the engine renderer and a customized project graph,
 changes the camera and viewport size, and retries a failed shader edit.
 See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
 
+### Cook bound graph choices
+
+`cook-bindings` turns the saved bindings into a portable package. It
+holds one table of the Worlds and direct scenes it includes, each with only
+its admitted graph and configuration choices and its default, and the cooked
+runtime of every choice. The command needs the project's shader tools for
+project graphs. Engine Raster choices cook without them. It never changes
+project files. Run it from the project root:
+
+```bash
+ludus render-graph cook-bindings out/bound-graphs --project .
+ludus render-graph cook-bindings out/title-only --project . --world assets/title.world.json
+ludus render-graph cook-bindings out/title-ink --project . --world assets/title.world.json --graph ink --configuration Outline
+ludus render-graph verify-bindings out/bound-graphs --world assets/gallery.world.json --graph menu
+```
+
+1. **Pick the targets.** Without `--world` or `--scene` the package includes
+   every saved World and every scene with its own row. Name targets, repeating
+   the options, to cook only those. A package carries only the roots its
+   targets can select. Imported libraries, nested graphs and shader sources
+   stay part of each root's build.
+2. **Cook one choice.** `--graph`, `--configuration` or
+   `--presented-generation` cooks one choice for the one named target. That
+   choice must be allowed and becomes the package's default for the target.
+   With `--presented-generation`, the build the viewport shows must match the
+   saved sources. Otherwise save, Build & Preview and cook again.
+3. **Read the result.** The JSON result names the package `identity`,
+   its `scope` (`project`, `targets` or `choice`) and the binding revision.
+   `invalidated` lists each target whose choices, default or runtime
+   bytes differ from the previous package. `graph_cache_hits` and
+   `graph_cache_misses` count reused and rebuilt shader stages.
+4. **Check a request.** `verify-bindings` checks every file of a moved
+   package without the project, caches or tools. With a target, it admits
+   that request as a player does: the default, or a named graph and
+   configuration from that target's own list. A choice allowed only for
+   another target is denied, even when the package carries its bytes.
+
+The output directory keeps one build tree per root, so a repeated cook
+reuses unchanged shader stages. A clean output tree cooks identical table
+bytes. Each published generation is named by its table identity.
+`current.json`, written last, names it and the previous good generation.
+These requests stop before publication and keep both:
+
+| Rejected request | Repair |
+| --- | --- |
+| A missing, misspelled or outside target, or a malformed or unreadable bindings file | Fix the reference or the file. Errors name the field, as for [resolve](#resolve-a-world-or-scene-graph). |
+| A graph or configuration the target may not select | Choose an allowed one or bind the graph to the target. |
+| One choice for several targets, a repeated target, or a presented generation for Engine Raster (`Mixed`) | Name one target, or cook every admitted choice. |
+| A root without `main.lushader.json`, or a profile its manifest or runtime lacks (`Unsupported`) | Build & Preview the root, or add the profile. |
+| Graph sources, bindings or a presented build that changed during the cook (`Stale`) | Save, wait for the viewport, and cook again. |
+| Cancelling, or an output inside a graph package | Cook again into an output outside the project's packages. |
+
+Without `ludus.rendering.json` the package follows legacy discovery. Keys
+are root paths and Engine Raster projects need no shader tools. Each table
+row records its policy source (`legacy`, `shared` or `target`).
+
+**Packaging boundary.** `bindings.json` records format `LudusBoundGraphs`
+version 1, the binding SHA-256, the targets and each graph's root, build
+manifest, generation and source digests. Runtimes are stored once under
+`graphs/` by their SHA-256, each with its resource names. The table
+holds no editor state, absolute path or tool location. Play on Device checks
+its requested root and configuration through the same bindings and records
+the revision in its demo. The Editor submits `MakeGraphBindingCookRequest`
+through `RenderGraphJob`. The macOS first-person player reads the table
+itself: see [Play a World with its bound render graph](../architecture/playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
+
 ### Declare and check render script access
 
 RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
-provider, submits GPU work or changes graph eligibility. Runtime callbacks,
-readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+provider, submits GPU work or changes graph eligibility. See [Run a scalar callback](#run-a-scalar-callback-in-a-source-build) for the opt-in host.
+[Read GPU results](#read-gpu-results-with-a-render-script) covers the source-build readback service.
+Uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
 An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
 works independently of this sidecar.
 
@@ -7991,7 +8345,8 @@ Inspect the reported field, correct the reference or rebind it and run again.
 - Use one cadence per attachment. Stage writes at `Activated`, `HostFrame` or
   `BeforeRender` on version 0. Read a named writer's positive version with
   `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every":4}` (2–65,535).
-  Reads cannot drive writes in the same invocation. RS1 has no feedback edges.
+  Reads cannot drive writes in the same invocation. The sidecar has no feedback
+  edges. [RS4 staging](#stage-script-writes-and-optional-gpu-work) declares them in C++.
   A second active writer to any part of the same input or buffer range fails,
   including through another endpoint ID or cadence.
 
@@ -8018,6 +8373,692 @@ The second reads an entire final texture.
 | Export | Final offscreen export with fixed width and height, in RGBA8Unorm, RGBA16Float or Depth32Float. Export the result before requesting it. Presentation and transient images are unavailable. |
 | Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
 | Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
+
+### Run a scalar callback in a source build
+
+The opt-in RS2 host runs on the presentation owner thread. Its headless
+test graph consumes the `gain` input above. The project editor and player
+do not yet run these callbacks. This stage covers scalar commands and
+CPU-supplied completion events. [Device reads](#read-gpu-results-with-a-render-script)
+supply those events from completed renders. The RV2
+[dependency schedule](#schedule-operations-from-changes-and-render-events)
+can run `InputsChanged` programs as its operations. Uploads and installed
+player packaging have
+[separate milestones](../architecture/render-graph-authoring.md#delivery-and-performance-checks).
+
+After normal checkout setup, prepare the paired compiler and analyzer.
+Use your native development preset in place of the Linux one below.
+The feature adds no dependencies to an ordinary build with scripting off.
+
+```bash
+./scripts/script-provider bootstrap
+cmake --preset linux-clang-development -DLUDUS_BUILD_RENDER_SCRIPTS=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build --preset linux-clang-development --target ludus_render_script_tests
+ctest --preset linux-clang-development -V -R '^ludus_render_script_tests$'
+```
+
+For the Menu example, save this complete callback body in
+`scripts/meter.luau`. The cooker supplies the function signature.
+The first port is `gain`. Each view has its own counter.
+
+```lua
+--!strict
+api.WriteFloat32(1, 1 + event.State * 0.01)
+api.SetState(event.State + 1)
+```
+
+From the engine checkout, run
+`python3 scripts/python/render_script_cook.py --project /path/to/project --world assets/title.world.json`.
+The command resolves the same grants as `resolve-scripts`, checks strict
+types and emits JSON with base64 bytecode on each selected invocation.
+Use a trusted project and send only the paired cooker's output to the host.
+Never load downloaded bytecode. An empty selection needs no provider.
+A missing directive, source over 128 KiB, incompatible type or unsupported
+transfer fails the cook. Repair the named source or rebind the port before
+applying. A script-only edit repeats this cook without compiling shaders.
+
+#### Drive the host
+
+Link the source target `Ludus::RenderScripts` and include
+`<ludus/runtime/render_scripts/host.hpp>`. Use the
+`ludus::runtime::render_scripts` namespace. See
+`modules/runtime/render_scripts/tests/host_tests.cpp` for the presentation
+loop and native adapter. It supplies synthetic presentation deltas in
+[the presentation phase](../architecture/frame-update.md#presentation-and-rendering).
+A real host supplies elapsed seconds after gameplay ticks and before view
+preparation. Call only on that owner thread, outside encoding.
+
+1. Keep the resolved target, root, configuration, digest and ordered grants
+   together. For each invocation in order, build one `Program` with the
+   resolved `Trigger`, ordered `Ports` layouts and decoded `Bytecode`.
+   Alternatively register a trusted static `NativeOrNull` function with the
+   same grants. Never grant ports by display name. Use a separate portless
+   `Observe` subscription for lifecycle diagnostics.
+2. Call `Host::Apply` with nonzero session, target activation, graph instance
+   and increasing script generation IDs. Use a separate host and nonzero
+   capture ID for a private run. A new generation starts with zero state.
+   Apply prepares VMs and runs activation before retiring the old generation.
+   Keep the previous plan on failure. On success discard its outstanding
+   work and consume the new activation batch.
+3. Dispatch committed `InputsChanged` revisions, then one `HostFrame` per
+   presentation. Frame serials start at one. Supply zero simulation delta
+   on pause. Both deltas are clamped to 0–250 ms. A capture accepts one
+   frozen presentation and forces zero simulation delta.
+4. Dispatch `BeforeRender` only for scheduled views, with a nonzero view
+   ID and increasing logical render serial per view. Include the sample
+   index and optional epoch. On `Committed`, consume all commands in
+   attachment order and writes in declared port order. Resolve each
+   zero-based attachment and one-based port against the saved grants.
+   Repeated bands of the current execution return `Reused`. Use its
+   frozen inputs without replaying effects. Other statuses leave the
+   caller's batch unchanged.
+5. Dispatch `Submitted` on accepted enqueue. Include a new increasing
+   request ID if a CPU summary will follow. Send `AccumulationComplete`
+   for the final submitted sample of each increasing epoch before replacing
+   that execution. Deliver `ResultsReady` only after completion, using the
+   original owner, frame, view, render and request IDs. This can be later
+   than another presentation. It never advances time. Call `Retire` to
+   cancel a capture or end an activation. Stale deliveries cannot publish.
+
+The read-only Luau event mirrors the C++ numeric fields, with instance
+fields directly on `event` and `Phase` numbered from zero in declaration
+order. `Result` and the read-only `Results` array are absent until results
+are ready. `Result` is the first value. Use `api.WriteFloat32`
+or `api.WriteUInt32` once per granted input, `api.Report` for a finite
+numeric diagnostic and `api.SetState` for a finite callback-local scalar.
+State is shared across host phases and separate per view for view events.
+Validation failure discards all commands and state changes for the event.
+A VM fault requires a fresh Apply. Native adapters must bound their own
+work and stage all effects through `Commands`. They have no plugin loader.
+
+Each generation supports 64 programs, eight view IDs and one outstanding
+CPU request per view. Deliver or cancel the request before reserving another.
+The default per-program VM heap is 1 MiB, with a separate bytecode copy
+bounded by the same size. Initialization and each call allow 10,000 Luau
+interpreter steps by default, plus the runtime safepoint guard. The event
+budget is 64 commands including diagnostics. Reduce work, live data or
+message volume on rejection. The test reports cook and replacement
+latency separately and measures 1,000 disabled and enabled presentations.
+
+### Read GPU results with a render script
+
+RS3 copies selected results of a completed render without waiting for the GPU
+and reduces them on the CPU. The renderer-owned `ResultReadback` service in
+`<ludus/graphics/renderer/result_readback.hpp>` orders the copies. The RS2 host
+delivers each result once to the `ResultsReady` callback. No GPU work happens
+until a stream asks for a read. The project editor and player do not yet
+schedule reads; a native host drives the loop below.
+
+1. Call `ResultReadback::Initialize` once per device. Give each attachment a
+   `ReadbackSchedule` per view with the grant's cadence. Use `OnDemand`,
+   `AfterAccumulation`, `EveryRender` or `EveryNRenders` with 2–65,535.
+   Call `Demand` for a manual run. A second click while a read is armed or in
+   flight returns `Busy`.
+2. After each service turn, call `ShouldRead` with whether a render was
+   submitted, the epoch, whether its final sample was submitted and
+   `HasOutstanding` for that attachment and view. True means request one set
+   now. Periodic reads that fall due while a set is in flight are coalesced
+   to the newest render and counted by `GetSkippedReads`.
+3. Between frames, after the producing render completed and before the next
+   `Render`, resolve each granted source with `ResolveGraphReadback`. Use a
+   persistent buffer range, a ray pass's accumulation buffer or a final
+   RGBA8 export rectangle. `Pending` means the producer has not completed.
+   Describe the typed fields: `Float32`, `Int32`, `UInt32` or `Unorm8`, as one
+   `Value` or a compensated `Sum` over a stride. Call `Request` with the
+   render's identity and the request serial sent with `Submitted`.
+4. Keep rendering. On later service turns call `Poll`. A `Ready` result
+   carries values in field order with its original view, frame, render,
+   revision, epoch, sample and request. Pass them to `Host::Dispatch` as a
+   `ResultsReady` event with `Results`. On `Failed` or `DeviceLost`, call
+   `Host::Cancel` with the same identity so the view can request again.
+5. On resize, input edits that invalidate a read, retirement or device
+   teardown, call `Cancel` with the owner and optional view, or `Reset`.
+   Released copies are never delivered.
+
+| Outcome | Meaning and repair |
+| --- | --- |
+| `Busy` | This attachment and view already have a set in flight. Wait for it; the request counts as skipped. |
+| `Capacity` | Bytes, set slots or RHI readback slices are exhausted. Use `Measure` for the required bytes, then read a smaller range or reduce on the GPU. |
+| `Unsupported` | Only RGBA8Unorm and RGBA8Srgb 2D textures are copied. Depth, RGBA16Float and transient attachments need an RGBA8 export or a buffer summary. |
+| `InvalidRequest` | A range, alignment, stride or field lies outside its source, or the request serial is reused. Repair the selection. |
+| `Previous` | The host's revision changed after the render was prepared. The callback compares against the captured revision; its state change is discarded. Label it Previous. |
+
+A set holds 1–4 sources and up to 32 fields. Each source uses one RHI readback
+slice, at most `TransferBytes`, 256 KiB by default. A texture rectangle counts
+each row at the RHI's 256-byte staging pitch. The device has four slices
+shared with other readbacks. The default service budget is all four slices.
+One set per attachment and view is in flight, and at most eight sets per
+service. Texture copies are tightly packed top-down rows, so only the
+requested rectangle is copied. Each copy is submitted when requested. The
+RHI orders it before later writes to the source and keeps the copied version
+alive after the graph resizes or destroys it. `Unorm8` reads stored codes;
+an sRGB export reports encoded values, not linear light.
+
+`GetReport` counts requested, delivered, failed, cancelled and skipped sets,
+copied bytes, pending polls and the longest request-to-delivery latency.
+The `[readback]` cases of `ludus_renderer_tests` drive completion order,
+queue pressure, cancellation, source retirement and device loss on the
+reference backend. `ludus_result_readback_render_tests` reads a 64 KiB buffer
+and a 32×16 rectangle on a device adapter and compares a scalar and three sums
+with the CPU. The `ludus_render_script_tests` loop checks typed delivery, a
+frame completing after the next one, an edit between submission and copy, and
+cancellation in native and Luau callbacks.
+
+On an Apple M5 under Metal (macOS 26.6, debug build), 17 sets of 67,584
+copied bytes each matched the CPU sums in two runs. Mean request-to-delivery
+latency was 1.2 ms with one pending poll per set, and 3.1 ms with two on a
+heavily loaded machine. The longest delivery took 7.1 ms. 100 idle polls
+copied nothing. The [GPU coverage ledger](gpu-coverage-ledger.md#ledger)
+records Vulkan, D3D12 and WebGPU as gaps.
+
+### Declare project render variables
+
+Use version 2 of `ludus.render-scripts.json` for host values. Version 1 and the
+graph endpoint schema stay unchanged. To extend the Menu example above, save
+a separate draft with `version` set to 2. Add these two top-level members
+beside `attachments`.
+
+```json
+"variables": [
+  {"id":"gain01", "namespace":"Camera", "name":"Exposure gain",
+   "type":"Float32", "unit":"ratio", "scope":"View", "default":1,
+   "bounds":[0,16], "readers":["meter"], "writer":null}
+],
+"sources": []
+```
+
+Add this member to the `meter` attachment. Keep its original graph port.
+Reading a variable and writing a graph input require separate permissions.
+The host must supply the computation that maps one to the other.
+
+```json
+"bindings": [
+  {"id":"gain01", "type":"Float32", "unit":"ratio", "scope":"View", "access":"Read"}
+]
+```
+
+Preview the normalized file, inspect the diff, then explicitly apply it.
+Use a separate input file so shell redirection cannot truncate the original.
+Omitting `--apply` leaves the project untouched. Validation or replacement
+failure preserves the previous sidecar.
+
+```bash
+ludus render-graph save-scripts --project . < draft.json > preview.json
+ludus render-graph save-scripts --project . --apply < preview.json
+ludus --json render-graph resolve-scripts --project . --world assets/title.world.json
+ludus render-graph compile-variables --project . --world assets/title.world.json > variables.hpp
+```
+
+The project-owned `variables` array is the editable metadata for the editor
+route. For a C++ owner instead, remove that row and use
+`"sources":[{"path":"scripts/meter.cpp","variables":[]}]`. Put a single
+literal annotation per line in the named file.
+
+```cpp
+// ludus-variable-v1 {"id":"gain01","namespace":"Camera","name":"Exposure gain","type":"Float32","unit":"ratio","scope":"View","default":1,"bounds":[0,16],"readers":["meter"],"writer":null}
+```
+
+Only explicit save and compile read C++ declarations. The marker is a
+line-based data format independent of preprocessing, including in disabled
+blocks. Save regenerates each source's `variables` array. Edit its C++ owner
+and preview again if compile reports stale metadata. Resolution reads saved
+metadata and checks paths without opening provider code. No command builds,
+loads or runs a provider. A missing sidecar or no active variable bindings
+creates no slot plan. The ordinary `resolve` command ignores the sidecar.
+
+**Declaration contract**
+
+- Keep IDs stable across moves and label changes. Use graph identifiers for
+  IDs and namespaces, and unique display names within a namespace. Names
+  and optional units are printable, trimmed text up to 128 characters.
+  Pin the unit in each binding, using `""` for a unitless value. Grant
+  access by attachment ID in `readers` and one `writer` (or `null`).
+  Request `Read` or `Write` once per ID in each attachment. A variables-only
+  attachment uses `ports: []`, a named RS1 `cadence` and nonempty bindings.
+  Scope, unit and type must match exactly. To repair a denied binding,
+  correct the owner's grant or remove the request.
+- Use Boolean, Int8/16/32/64, UInt8/16/32/64, Float32 or Float64.
+  Numeric scalar `bounds` are an optional inclusive pair. Float32 values
+  round to binary32. A typed `default` initializes a real value, including
+  zero. A null default requires a producer and starts Unset. The selected
+  plan rejects missing required producers, same-execution cycles, reads
+  before production and ambiguous writes from narrower scopes.
+- A vector such as `{"vector":"Float32","length":3}` takes exactly 2–4
+  components according to its length. A record such as
+  `{"record":[{"id":"power","type":"Float64"}]}` takes an object with
+  those exact fields (1–32). An array such as
+  `{"array":"UInt32","capacity":8}` takes a list of 0–8 elements.
+  Maximum capacity is 256. Nesting is limited to four aggregate levels.
+  Values carry no device handles or implicit shader conversions.
+- The 256 KiB sidecar admits 64 declarations across at most 64 C++ files
+  (1 MiB each). The logical payload limit is 4 KiB per value and 16 KiB
+  per catalog, counting full array capacity plus a UInt32 active count.
+  Native storage also includes alignment, keys and revisions. Graph port
+  and transfer limits still apply independently.
+
+**Use the compiled plan**
+
+Link the installed `Ludus::RenderVariables` target and include the generated
+header for one selected plan. `bindings.scripts.variables` lists slots in
+stable ID order, a dependency order of invocation indices and a digest.
+Recompile when the contract changes. The generated namespace
+`ludus::runtime::variables::generated` provides `Storage`, `Slot0::Value`,
+`Slot1::Value` and so on. Record members follow declaration order starting
+at `Field0`. Arrays have `Count` and `Elements`. In the one-slot example,
+the host can read the first invocation's granted input as follows.
+
+```cpp
+using namespace ludus::runtime::variables;
+generated::Storage storage;
+Context context{.Session = 1, .Target = 1, .View = 1};
+Column<generated::Slot0>::Instance instance;
+generated::Slot0::Value gain{};
+ludus::foundation::uint64 version = 0;
+if (storage.Values0.Open(context, instance) == true &&
+    storage.Values0.Read(instance, 0, gain, version) == State::Ready)
+{
+    // Consume this revision of gain.
+}
+```
+
+Use one host thread and issue fresh nonzero IDs at the
+[scope boundaries](../architecture/render-graph-authoring.md#scope-and-lifetime).
+`Target` means an outer World or direct scene activation. Renew it even on
+re-entry. Use a new `Graph` for an accepted configuration, keep `View`
+independent, share `Frame` across views, and reuse `Render` across retries.
+Open at admission and cache handles. Reads and writes check numeric grants
+without looking up names. Keep live storage out of project files. For a
+transaction, stage a copy and publish it only if every operation succeeds.
+
+Each column has 16 entries shared by live instances and frozen versions.
+Use `Fork` to copy selected inputs to a private `Capture` before opening its
+other slots. Use `Freeze` for delayed consumers and `Retire` for each ended
+instance, including outstanding copies when delivered or cancelled. A full
+column refuses admission. Release completed work before retrying.
+
+To carry a result forward, give a View or Target a typed default, no writer,
+and `"carry":{"from":"result01","missing":"Keep"}` naming a written Render
+of the same type and unit. The host explicitly selects the producer at
+the boundary and calls `Carry` with an increasing serial per destination.
+`Keep` retains the previous value on an unavailable result. `Reset` restores
+the default. No automatic reduction occurs. The schedule below decides when
+operations run; carrying a result stays an explicit host call.
+
+The native `ludus_render_variables_tests` fixture compiles a generated header.
+`InstalledToolsTests.test_relocated_render_variables` exercises the installed
+CLI with a moved project, compares the header across a rename and checks
+failed saves and stale sources. These are host checks with no GPU work.
+
+### Schedule operations from changes and render events
+
+RV2 compiles when each host operation runs and which edits wake it. A source
+build or an installed project runs it on the presentation owner thread. The
+editor viewport and player do not drive it yet. The
+[Logic window](#write-a-render-callback-in-c) runs portless C++ callbacks in a
+preview. Events and live inspection are
+[RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
+
+A portless attachment with variable bindings is an operation. Its `cadence`
+chooses when it runs.
+
+| Cadence | Runs |
+| --- | --- |
+| `Activated` | Once, before the first presentation |
+| `InputsChanged` | On first use, then once at the next boundary after a watched source or read variable publishes a new version |
+| `HostFrame` | Once per presentation |
+| `BeforeRender` | Once per scheduled view and logical render |
+| `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every": N}` | Once per finished render of a prepared view |
+| `RunOnce` | Only when the host calls `Run` |
+
+Add `watch` to choose the exact sources. Variables read with `Read` are
+watched automatically. This integral wakes for slit placement and shape,
+two light fields, added or removed geometry and its own sample count.
+Camera motion does not wake it. It also keeps its previous result.
+
+```json
+{"id":"integral", "source":"integral.luau", "targets":[{"world":"assets/slit.world.json"}],
+ "graph":"main", "root":"graphs/main.lurender.json", "configuration":"Default",
+ "ports":[], "cadence":"InputsChanged",
+ "watch":[
+   {"entity":"slit", "changes":["Placement", "Topology"]},
+   {"entity":"lamp", "component":"Light", "fields":["Intensity", "Wavelength"]},
+   {"collection":"AnyGeometry", "changes":["Membership"]},
+   {"setting":"samples"}],
+ "bindings":[
+   {"id":"power01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Write"},
+   {"id":"history01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Write"},
+   {"id":"history01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Previous"}]}
+```
+
+**Watched sources**
+
+- `{"entity": ID, "changes": [...]}` watches one stable entity for any of
+  `Topology`, `Deformation`, `Placement`, `Material` and `Light`. Placement
+  includes parent motion. Topology and Material include imported asset
+  revisions. The World host reports them as changes of that entity.
+- `{"entity": ID, "component": ID, "fields": [...]}` watches named fields.
+- `{"collection": "AnyLight" | "AnyGeometry" | {"components": [...]}, "changes": [...]}`
+  watches a filtered set, adding `Membership` for added and removed members.
+- `{"setting": ID}` watches an operation-local producer setting.
+  `{"host": "Time" | "Camera" | "Seed"}` makes time, the camera or a random
+  seed an explicit input. Report `Time` only while simulation advances, so a
+  paused presentation wakes nothing.
+
+Use graph identifiers. An operation accepts up to 32 selectors and watches
+each source once. An `InputsChanged` operation must watch a source or read a
+variable. A source without field revisions should report a coarser change
+rather than miss one.
+
+**Order and feedback**
+
+- Phases run in the order `Activated`, `InputsChanged`, `HostFrame`,
+  `BeforeRender`. A consumer can read a producer in the same or an earlier
+  phase. Completion and `RunOnce` results serve only consumers with the same
+  cadence. Carry them to reuse them elsewhere.
+- A cycle is rejected with its path, such as `integral -> residual -> integral`.
+  To feed a result back, request `Previous` access. It reads the version
+  published before the run, adds no edge and never wakes the operation. It
+  needs a reader grant and a typed default as the initial value. It may
+  accompany the operation's `Write` of the same ID, but not a `Read`.
+
+The resolved plan adds `channels`, `schedule` and `dependents`. `channels` lists
+the sorted source and variable keys, such as `entity:slit:Placement`. `schedule`
+holds one entry per invocation in stable topological order. Each entry names
+its trigger and its input, previous and output channels. `dependents` lists the
+reverse edges: the entries reading each channel. Indices never depend on file
+order or labels. `compile-variables` emits the same tables with `MakePlan()`
+and `ATTACHMENTS`, which maps a schedule position to its attachment index for
+column grants.
+
+**Drive the schedule**
+
+Include `<ludus/runtime/render_variables/schedule.hpp>` with the generated
+header. Implement `Evaluator` with three owner-thread calls. `Evaluate`
+receives the frozen read versions and the reason: `FirstUse`, `ExplicitRun`,
+`Changed`, `Presentation`, `Render` or `Completion`. It stages outputs or, if
+`CanDefer`, starts one worker job and returns `Deferred`. `Publish` commits
+staged outputs together and sets one bit per changed output. Only changed
+outputs advance versions and wake consumers. `Discard` drops a result or asks
+a job to stop without waiting.
+
+1. Call `Activate(generated::MakePlan(), evaluator)` and map source keys to
+   channel indices once from the JSON plan. Nothing runs yet.
+2. Report each committed edit set with `Change`. Several changes before a
+   boundary coalesce. Undo and redo are ordinary changes. A deleted required
+   source uses `Remove`, which blocks its consumers, and `Restore` after rebinding.
+3. Call `Present` once per presentation. It runs first uses and changed
+   operations in topological order, then `HostFrame`. Call `Prepare` for each
+   scheduled view and render before encoding. `Pending` means a required input
+   is computing: keep presenting the last complete view. `Blocked` names a
+   removed source or a failed producer. A repeated admitted render is `Reused`.
+   Call `Finish` after a render completes and `CloseView` when a view is destroyed.
+4. Keep the invocation's `Ticket` (operation and run) with each job. Poll
+   worker completions between frames and report them with `Complete`. A
+   result whose inputs changed meanwhile is discarded as `Stale`. The next
+   boundary evaluates the newest revision. `Cancel`, a failed job or a failed
+   evaluation marks the outputs failed until `Retry`, `Run` or a new input
+   version. `Refresh` re-evaluates a current operation. `Run` executes an
+   `Activated`, `InputsChanged` or `RunOnce` operation now. A repeated `Run`
+   while its job is pending starts nothing. `Retire` discards outstanding jobs.
+
+A schedule holds 64 operations, 128 channels, 1,024 channel references,
+64 outputs per operation, four running jobs and eight prepared views. It uses
+about 29 KiB of fixed storage and allocates nothing. `GetCounters` reports
+evaluations per reason, skipped, blocked, stale and visited operations. Clean
+boundaries visit nothing.
+
+In the RS2 host, `InputsChanged` programs may declare outputs as ports. The
+evaluator passes up to 16 finite scalar inputs in read order. Luau reads them as
+the one-based `event.Inputs` array and writes output ordinals with
+`api.WriteFloat32` or `api.WriteUInt32`.
+
+`ludus_render_variables_tests` covers first use, coalesced edits, undo, removal,
+two views, retried renders, pause, jobs, stale results, cancellation, refresh,
+failure recovery and a `WorkerQueue` job. It reports cold, burst and
+1,000-frame timings. `ludus_render_script_tests` replays one trace through
+native and Luau providers and requires identical results. Linux batch jobs run
+both suites, and `tests/build_contract/windows_qualification.py` requires both
+from the MSVC runtime and AddressSanitizer builds. Browser presets have no
+Catch2, so `tools/web-render-variables-probe` compiles the same test sources
+for Wasm and runs them under Node as `ludus_web_render_variables_tests`. The
+`WorkerQueue` case is skipped there because the browser build has no worker
+thread; the deferred-job cases still cover `Complete`, `Cancel` and `Retry`.
+The Luau replay is native-only. To run the browser suite:
+
+```bash
+./scripts/build web-emscripten-development --target ludus_web_render_variables_probe
+out/host-tools/venv/bin/ctest --preset web-emscripten-development -R '^ludus_web_render_variables_tests$'
+```
+
+### Write a render callback in C++
+
+A C++ callback computes [render variables](#declare-project-render-variables)
+from other render variables. The desktop Editor creates, builds, runs and
+debugs it in the **Logic** window. A shipped player registers the same source
+statically. The Editor never loads project code.
+
+Before you start, set up the project with an installed SDK, select a native
+Debug or Development preset and
+[bind a render graph to a World](#declare-and-check-render-script-access).
+
+1. Choose **View > Logic** and select the **Target**: a World or scene, its
+   graph and a configuration.
+2. Choose **New C++ Callback**, enter a name such as `meter` and keep
+   **Add a worked example** checked. The Editor creates
+   `render/callbacks/meter.cpp` and `render/callbacks/meter_sampler.cpp`,
+   declares their variables and opens the source.
+3. Choose **Build & Apply**. The first build of a project asks whether you
+   trust it. The Editor saves open code, compiles the callbacks and starts them
+   in a separate process.
+4. Read the results. **Value** shows each published variable or the status of
+   each callback. The lower list shows trace output. Double-click a row to open
+   its source line.
+5. Edit the source and choose **Build & Apply** again. Only changed files
+   compile, and an unchanged build is reused.
+
+The example shows the parts of a callback. `meter_scale` is an editable input.
+`meter_sampler` turns it into `meter_samples`, a list of up to eight values.
+`meter` depends on that list and publishes the scalar `meter_average`, or a
+status that explains why it cannot.
+
+```cpp
+#include <ludus_render/meter.hpp>
+
+namespace ludus_render::meter
+{
+Status Evaluate(const Inputs& inputs, Outputs& outOutputs, const Event& event, Trace& inoutTrace) noexcept
+{
+    if (inputs.meter_samples.Count == 0)
+    {
+        return Fail(Outcome::Unresolved, "meter_samples is empty. Run its producer first.");
+    }
+    const ludus::foundation::float32 first = inputs.meter_samples.Elements[0];
+    inoutTrace.Report("first sample", first);
+    outOutputs.meter_average = first;
+    return Succeed();
+}
+} // namespace ludus_render::meter
+```
+
+**The callback contract**
+
+- `Inputs` and `Outputs` have one member per binding, named after the variable
+  ID. A list has `Count` active entries in `Elements`. `event` names the
+  reason for the run.
+- Return `Succeed()` to publish every output together. Return `Fail` with
+  `InvalidInput`, `Unresolved` or `Failed`, a cause and a repair to publish
+  nothing. The previous values stay visible, and callbacks that need the
+  output wait. A nonfinite or out-of-bounds output also fails the run.
+- `inoutTrace.Report` records a number and `inoutTrace.Print` a message with
+  the calling line. Text printed to standard output or standard error appears
+  in the same list.
+- Compute only from `inputs`. Static state, time and random numbers make the
+  player differ from the preview.
+
+**Change declarations**
+
+Each declaration has one owner, shown in the **Owner** column.
+
+| Owner | Create | Change |
+| --- | --- | --- |
+| Editor | **More > New Variable**, or an output in the callback dialog | **More > Edit** |
+| C++ file | A `ludus-variable-v1` comment, then **More > Read Declarations from C++** | Edit the file, then **Build & Apply** |
+
+Use **More > Edit** on a callback to choose which variables it reads, writes or
+reads from the previous run, and when it runs. The Editor checks each edit
+before it changes a file. It asks first when an edit removes a declaration or
+resets a value, and names both. If a C++ declaration changes its type, scope or
+unit, choose **Update Callbacks** to accept the new contract. These edits are
+not in the undo history. Source files are never deleted.
+
+Generated headers under `.ludus/render-callbacks/` are read-only views. **Go to
+Definition**, compiler errors and Error List rows that point into them open the
+owner instead: the callback source, the C++ declaration or the variable's row.
+Go to Definition needs clangd, a configured project and one callback build.
+
+**Build, run and repair**
+
+- A compile error, a crash, a timeout or an incompatible build leaves the last
+  accepted build and its values active. **Open Source** leads to the first
+  compile error.
+- A new build keeps computed values and evaluates again where needed. It resets
+  a value whose type, scope or unit changed, or that no longer exists, and names
+  it. Inputs always show their current default. **More > Reset State** resets
+  everything.
+- **Run** evaluates the selected callback and its consumers. **Cancel** stops a
+  build, a check or a run without changing published values. **More > Retry**
+  runs a failed callback again.
+- **More > Compare with Player** evaluates the callbacks from their defaults in
+  the preview process and in a program that registers them statically. It
+  compares every value bit for bit and names the first difference.
+
+The preview process has your user account's permissions. It protects the Editor
+from a crash or an endless loop, but it is **not a sandbox**. Build only
+projects you trust. The Editor stops an evaluation after five seconds.
+
+**Ship the callbacks**
+
+Add the registry to your player. The path selects the same World as the target
+in the Logic window.
+
+```cmake
+ludus_add_render_callbacks(game_render_callbacks WORLD assets/title.world.json)
+target_link_libraries(game PRIVATE game_render_callbacks)
+```
+
+Include `<ludus_render/callbacks.hpp>` and activate
+`ludus::runtime::render_callbacks::Session` with `ludus_render::GetPlan()` and
+a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
+`Advance` and `GetValue` on one thread.
+
+**Limits**
+
+- Callbacks compute on the CPU from variables. Graph ports, the live viewport
+  and player scheduling are
+  [RS5](https://github.com/The-Ludus-Project/Ludus/issues/3894) and
+  [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
+  uses one private target and view, and a presentation, render or completion
+  cadence runs only when you choose **Run**.
+- Luau attachments do not run in this preview.
+- Preview sources can include Ludus SDK and project headers. Other libraries of
+  the game are not linked.
+- Release, web and mobile presets show the declarations and disable
+  **Build & Apply** with the setting to change.
+
+On an Intel Core i5-8265U with Ubuntu 26.04 and the Development preset, the
+installed example took 1.5 s for a cold build (0.7 s configure, 0.8 s compile),
+0.6 s after a one-line change and 0.2 s when unchanged. Reproduce it with
+`tests/sdk_consumer/verify_render_callbacks.py --sdk <prefix> --output <folder>`.
+The same steps run inside the Editor window with
+`LUDUS_SETUP_TEST_SDK=<prefix> ludus_editor_tests "[.render-callback-journey]"`.
+`ludus_render_callbacks_tests`, `ludus_render_callback_worker_tests` and
+`ludus_editor_render_callback_tests` cover values, scheduling, crashes,
+timeouts, late replies, retention and the window itself. No GPU work is
+involved.
+
+### Stage script writes and optional GPU work
+
+RS4 supplies the native pieces that turn committed script values into graph
+work. The project editor and player do not yet call them. RS5 and RS6 connect
+them to callbacks, sidecar declarations and the World viewport. Until then,
+declare branches and feedback edges in C++ as shown here. The sidecar schema
+for them is not final.
+
+**Stage a render on the owner thread**
+
+Link `Ludus::RenderScriptStaging` and include
+`<ludus/runtime/render_script_staging/staging.hpp>`. The target is Qt-free
+and has no RHI dependency.
+
+1. Describe every input, write range, optional branch and feedback edge in a
+   `PlanDescription`. An input names its shader word type, host type, explicit
+   `Conversion`, initial value and producer. `RoundToNearest` is allowed only
+   from `Float64` to `Float32`. A range names a destination resource, its byte
+   size, a record offset and count, and 1–32 typed fields of four bytes each.
+   A branch names the resources it reads and the private result it writes.
+   A feedback edge connects one branch to one `Producer::Feedback` input.
+2. Call `Stager::Compile` with an increasing generation. It rejects duplicate
+   IDs, unaligned or overlapping ranges, duplicate producers, a branch that
+   reads its own or a later result (`Cycle`), and an edge to a missing branch
+   (`MissingBranch`). A failed compile keeps the previous plan.
+3. For each render, call `Begin` with a nonzero view and an increasing render
+   serial for that view. Then `WriteInput` with a nonzero increasing version,
+   `WriteRange` with the range version the script read, and `RequestBranch`.
+   A range write bumps that version. Writing from an older version returns
+   `Stale`. Bytes are copied at once, so the caller may reuse its buffer.
+4. `Commit` returns the frozen `Stage`: every input word in declaration
+   order, written ranges, requested branches, `HasInputChanges` and
+   `ShouldResetSamples`. One failed write rejects the whole batch at commit.
+   The accepted inputs, versions and history stay as they were. Copy
+   `Stage::Bytes` before the next `Begin`.
+5. When a requested branch's result has been read back, call
+   `PublishFeedback` with the view, the render that produced it and the edge.
+   The value applies to the next committed render of that view. A render that
+   is already open keeps the previous value. Results from a render that did
+   not request the branch are rejected, as are older, duplicate and mistyped
+   results. `ResetView` restores initial values and clears pending feedback.
+   `ResetPolicy::RestoreInitial` also restores a feedback input when the
+   samples reset.
+
+**Encode the GPU work**
+
+Include `<ludus/graphics/renderer/render_script_work.hpp>`. Create one
+`RenderScriptPrograms` per device from the `renderer_script_writes` and
+`renderer_script_sum` recipes. Compile them with
+`ludus_compile_renderer_shaders`.
+
+- `RenderScriptUpload::Prepare` copies up to 32 word-aligned,
+  non-overlapping segments of at most 64 KiB in total into a private staging
+  buffer. Each render then calls `Append`, which adds one *Apply script
+  writes* compute pass that produces the destination's next graph version.
+  Consumers read that version, so the graph orders the write before them
+  without a CPU wait. A second producer of the same version returns
+  `InvalidDescription`. Prepare uploads only for a render that has input
+  changes or range writes.
+- `RenderScriptSum::Initialize` binds a `float32` source of up to
+  1,024 × 65,535 elements. `Append` adds two passes, *Script sum tiles* and
+  *Script sum result*, that read the consumer's output version. Append the
+  branch every render. Add a `GraphRoot::Readback` on its result only when
+  `Stage::Branches` requests it. Otherwise the compiler culls both passes,
+  so an unrequested render dispatches no branch work. Read back the single
+  `float32` after the submission completes and send it to `PublishFeedback`.
+
+A diagnostic-only request writes no consumer input and leaves
+`ShouldResetSamples` false, so accumulation continues.
+
+**Check the evidence**
+
+```bash
+cmake --build --preset macos-clang-debug --target ludus_render_script_staging_tests ludus_render_script_work_tests
+ctest --preset macos-clang-debug -R '^ludus_render_script_(staging|work)_tests$' --output-on-failure
+```
+
+The staging test runs without a GPU. It covers plan rejection, per-view
+conversions, read/modify/write versions, atomic batch failure, late and
+stale renders, feedback eligibility, resets and 1,000 clean renders. The
+Metal test renders per-view exposure, a table update and a 5,003-element
+sum in one submission. It checks the dependencies and culled passes, and
+compares with a static control both bitwise and by CPU and GPU timings.
 
 ### World viewport output selector
 
@@ -9779,6 +10820,7 @@ respective configuration tables; configuration IDs are unique within an asset.
 Texture outputs of a root configuration are explicit Export roots. Other library
 outputs become roots only when a containing graph consumes or exports them.
 Root execution configurations cannot contain unbound interface inputs.
+Every node accepts the optional [`enabled` Boolean](#disable-a-node).
 
 | Node kind | Additional fields | Inputs / outputs |
 | --- | --- | --- |
@@ -9790,11 +10832,11 @@ Root execution configurations cannot contain unbound interface inputs.
 | OutputSize (version 2) | `extent: "Viewport"` or fixed `[width,height]` | Outputs graph-only `size: RenderSize`; the viewport mode uses physical drawable pixels |
 | RenderSize (version 2) | `extent: "OutputSize"` with `scale: [numerator,denominator]`, fixed `extent`, `"Texture"`, or `{"reference":"View","scale":[numerator,denominator]}` | `output: RenderSize` for output-derived scaling, or optional color/depth `texture` metadata input; outputs graph-only `size: RenderSize` |
 | Raster | `mode`, `vertex_layout: RendererStatic`, `material` (`DefaultOpaque` or `DefaultMasked`), `depth_load`, `depth_store`; also `color_load`, `color_store` for ColorAndDepth | Inputs Scene/View/DepthTexture, plus ColorTexture for ColorAndDepth; outputs written depth/color versions |
-| Accumulate | `samples` (1..4096); optional `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [linear ray mean](#accumulate-ray-samples-explicitly) |
-| Denoise | `quality` (`Fast`, `Balanced` or `High`); optional `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [OIDN filtering](#denoise-ray-output-with-oidn) |
-| ToneMap | `exposure` (0.01..64 linear multiplier); optional `curve` (`Reinhard` by default, or `PbrNeutral`) and `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [exposure, display curve and sRGB encoding](#tone-map-ray-output-explicitly) |
+| Accumulate | `samples` (1..4096) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [linear ray mean](#accumulate-ray-samples-explicitly) |
+| Denoise | `quality` (`Fast`, `Balanced` or `High`) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [OIDN filtering](#denoise-ray-output-with-oidn) |
+| ToneMap | `exposure` (0.01..64 linear multiplier); optional `curve` (`Reinhard` by default, or `PbrNeutral`) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [exposure, display curve and sRGB encoding](#tone-map-ray-output-explicitly) |
 | Subgraph | `asset`, `configuration` | Selected asset interface defines its input/output ports |
-| Export | `type`; optional `enabled` ([disable a node](#switch-between-exported-routes)) | Input `texture` matching ColorTexture or DepthTexture; external output root when enabled |
+| Export | `type` | Input `texture` matching ColorTexture or DepthTexture; external output root when enabled |
 | Present | None | Input `color: ColorTexture`; root for the written version of an imported presentation target |
 
 The Raster input names are `scene`, `view`, `depth`, and (when available) `color`.
@@ -10051,7 +11093,8 @@ The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
 authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
-depth 16. The native shader worker retains
+depth 16. Slang modules lowered from LUSL sources are derived data and do not count
+toward the 4 MiB; their total is bounded to 8 MiB. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
@@ -11464,7 +12507,9 @@ change as one edit that a single **Undo** reverts, in every file it touched.
 Entries the server marks as unavailable, and actions that would run a server
 command, are listed but disabled, with the reason in their tooltip. An action
 that would change generated or read-only code is refused, and nothing changes.
-The pinned servers offer no code actions yet. **Go to Declaration**, **Go to Type Definition** and
+`luslc` offers the [LUSL fixes](../modules/tooling/shader-language.md#fixes); one that changes what the
+shader computes shows its change first, with **Cancel** as the default. The
+pinned `slangd` offers no code actions yet. **Go to Declaration**, **Go to Type Definition** and
 **Go to Implementation** (in the editor's context menu) behave the same way. **Go
 to Symbol in Workspace** asks the server for symbols named like the word at the
 caret across the captured context and lists those in authored sources. References cover the selected captured compiler context,
@@ -11682,6 +12727,36 @@ For a layout that sets a Buffer's capacity, use the [struct sizing
 workflow](#size-an-ordered-buffer-from-a-shader-struct), which also accepts
 structs already declared in ordered Slang shader programs.
 
+### Rename or move a shader file
+
+A program ID and its source file are separate names. The manifest `source` field
+holds the file's package-relative path, which may be in any folder below the
+package root.
+
+1. Choose **Rename or Move File…** from one of these places. In a pipeline's
+   Shaders table (Properties or the canvas **Edit Node…** dialog), select a row
+   first. In **Code**, use the **Source** menu. In **Project**, right-click the
+   shader file and choose **Rename or Move...**.
+2. Enter the new package-relative path, such as `passes/edges/edge_table.lusl`,
+   and click **Move**.
+
+The Editor updates the moved file in one undoable step, and **Save** writes the
+new file and removes the old one. The update covers every program `source` and
+Buffer `shader_struct.source` that names the file. It also covers each package
+`#include` or `extern slang` that reaches the file, and the moved file's own
+includes. Comments, line endings and other includes stay unchanged. The suffix
+must stay the same; to change the language, create a new program.
+
+The build resolves an include only in the including file's folder or below. A
+move is refused when an include would then need `..`. The message names the
+including files and the fix: move the file into or below their folder, or move
+those files too. A move is also refused when another file in the draft or on
+disk already has that path, or a name that differs only in letter case.
+
+When you rename a program, its file is renamed too, but only while the file
+still has the generated name (or the older `shader_<program>` name). A file you
+named yourself keeps its path.
+
 ### Edit shader sources in a code editor
 
 On native desktop, open a package file in **Code** and choose **Source →
@@ -11891,7 +12966,7 @@ usual. Releasing on a node body is described in
 | Right-click a port → Connect from / Connect to | Choose a compatible endpoint, replacing an occupied input in one undo step. |
 | Right-click an output → Connect to New Input | Add a matching input to a listed node, or a configuration output, and connect it in one undo step |
 | Right-click a node → Edit Node... | Edit the same authored fields, pipeline controls and layout coordinates as Properties, without opening that panel. |
-| Right-click Accumulate, Denoise or ToneMap → Disable Node | Toggle its `enabled` field as one undoable edit; the compiler [forwards its input](#disable-a-node) |
+| Right-click any node → Disable Node | [Disable or re-enable the node](#disable-a-node) in one undoable edit, keeping its settings and wires |
 | Select a node and press Delete | `RemoveNode` (also drops its links and layout position) |
 | Right-click a Subgraph node → Delete Subgraph and Library | `RemoveSubgraphLibrary`: also deletes its library graph and the shader files only that library uses ([details](#remove-a-template-or-library)) |
 | Double-click a Subgraph node | Opens its asset’s configuration on the canvas and in the tree |
@@ -12440,9 +13515,9 @@ notice.
 Each node has a draft-route label. **Inactive branch** nodes and their incoming
 wires are dimmed: they have no route to an exposed configuration output,
 Export/Present effect or active camera. Hover the node or label for the reason.
-These nodes remain selectable and editable. **Disabled · bypassed** nodes are
-dimmed the same way, but their upstream branch stays on the route because the
-compiler [forwards their input](#disable-a-node). **On draft route** means a dependency
+These nodes remain selectable and editable. **Disabled** nodes are
+dimmed too. Only inputs needed for a [bypass](#disable-a-node) remain on that
+route. **On draft route** means a dependency
 is retained, including the complete input contract of a retained Subgraph; it
 does not establish that its shaders, bindings or execution profile are valid.
 **Activity unknown** keeps normal visibility when broken wires, unresolved or
@@ -12557,11 +13632,36 @@ The Graph sources tree supports the same copy/paste operations for node rows in
 one configuration. Right-clicking a selected row keeps the selected group; a
 right-click on an unselected row selects that row. Mixed file/configuration
 selections stay visible but do not form a copyable node group. Paste can target a
-different configuration or graph file. Shader programs and Subgraph assets remain
-shared references: copying does not duplicate their sources. Across packages,
-referenced graph files, shader sources and the root shader manifest must match
-in the destination. Missing or mismatched dependencies reject the paste with a
-message, preserving the destination draft and history.
+different configuration or graph file. Within one package, shader programs and
+Subgraph assets remain shared references: copying does not duplicate their
+sources.
+
+Pasting into another package imports the shaders the pasted pipeline nodes use,
+in the same undo step as the nodes:
+
+- the shader manifest programs that their shader slots and program options name;
+- those programs' sources and the files they `#include`, and the `shader_struct`
+  source of a pasted Buffer;
+- the schemas that the programs' `input` and `output` name, and the Graph
+  settings that the imported sources or programs mention.
+
+The destination keeps everything it already has. An identical program, file,
+schema or setting is shared (a shared setting keeps its destination value). One
+with the same name but different contents is not replaced: the imported copy
+takes the first free numbered name, such as `Compute2`, `shaders/compute_2.slang`,
+`Hits2` or `COUNT_2`, and the pasted nodes, include directives and identifiers in
+the imported sources use that name. The status bar lists what was imported and
+renamed. When the destination's `budgets.programs` is too small, or its Graph
+settings would exceed the editor limit, a confirmation dialog offers
+**Increase and paste** or **Remove and paste**; Cancel keeps the draft unchanged.
+
+Paste does not change package-wide ray technique fields, such as the scene
+interface's query budgets or payload. If a pasted pass needs more than the
+destination allows, **Build Graph** reports it; raise it in
+**Properties → Scene query budgets** on a ray pipeline. Subgraph assets and legacy Raster nodes are not imported. Their
+graph files, shader sources and root shader manifest must match in the
+destination; otherwise the paste is rejected with a message naming the
+mismatched file, preserving the destination draft and history.
 
 ### Add an optional post-process subgraph
 
@@ -14214,7 +15314,7 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang`, `wave_sampling.slang`,
+`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`, `wave_sampling.slang`,
 `wave_polarization.slang` and `spectral_sensor.slang`, which the Editor's Shader API
 panel lists.
 [Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
@@ -14228,8 +15328,10 @@ helpers.
 | `EvaluateUtdEdgeField(edge, source, receiver, wavelengthWorld)` | One edge's diffracted field for a point source, relative to the unobstructed field, and its diffraction point |
 | `BeginWaveConnectionField(source, receiver, wavelengthWorld, isVisible)` / `BeginDistantWaveConnectionField(propagation, receiver, wavelengthWorld, isVisible)` | A connection holding its direct field: `(1, 0)` when the straight connection is visible, otherwise zero. The distant form takes a directional light's unit propagation direction |
 | `AddUtdEdgeToWaveConnectionField(inout connection, edge)` | Add one edge's diffracted field. Returns whether the edge diffracts this connection |
+| `MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, point, out edgeHit)`, `IsEdgeHitCurrent(scene, edgeHit)` | [Check a diffraction point](#check-a-diffraction-point-on-a-mesh-edge) against the mesh edge it lies on and name the triangles that meet there, without a ray query |
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
+| `EvaluateWaveFreeSpaceFieldDoubleFloat(source, receiver, wavelengthWorld)` | `DoubleFloat` counterpart of `EvaluateWaveFreeSpaceField` for compute and ray passes: computes distance and fractional cycles in ~48-bit precision from `float32` positions so propagation phase stays accurate over thousands of wavelengths on Metal and WebGPU |
 | `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
@@ -14319,6 +15421,53 @@ when their corner positions are bit-for-bit equal.
 the diffracted path from the source through the diffraction point to the receiver.
 Test that path's visibility yourself when other geometry may block it, and add the
 field only when it is clear.
+
+#### Check a diffraction point on a mesh edge
+
+`UtdEdge` and `UtdEdgeField` carry geometry only: they do not say which triangles
+own the edge. `MakeEdgeHit` attaches those identities to a diffraction point, so
+later visibility tests can treat the edge's own faces as the point's surface
+instead of as blockers. Pass the packed `GetTriangle` index you built the edge from,
+the two local corners (0 to 2) of its endpoints and the unshifted `PointWorld` of a
+diffracting `EvaluateUtdEdgeField` result:
+
+```slang
+EdgeHit edgeHit;
+WaveQuery status = MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, field.PointWorld, edgeHit);
+if (status == WaveQuery::Ready)
+{
+    // edgeHit.TriangleIndices: one face (knife edge) or two (wedge), ascending.
+}
+```
+
+The function walks the scene's geometry hierarchy, so it finds faces anywhere in
+the scene, not only near the current interaction. A face belongs to the edge when
+both of its corners equal the edge's corners bit for bit, in either order, and it
+belongs to the seed triangle's graph instance. A coincident face of another
+instance stays an ordinary occluder. The function never welds nearby positions and
+never moves the point.
+
+| Result | When |
+| --- | --- |
+| `Ready` | One opaque face (knife edge) or two faces at a real angle (wedge). `PositionWorld` is your point, unchanged; `PositionErrorWorld` bounds its binary32 reconstruction error per component, in metres |
+| `Invalid` | Bad input or scene data: a triangle or corner out of range, equal corners, a non-finite or degenerate triangle, or a point off the edge line or past an end by more than its error bound |
+| `Unsupported` | Outside this profile: a point whose error interval reaches a vertex (corner diffraction), three or more faces, a duplicate or coplanar pair, a zero-angle fin, an alpha-masked face, or a query view with representations other than triangles |
+| `Capacity` | The hierarchy walk needed more than `LUDUS_REFERENCE_STACK_SIZE` stack entries |
+
+Every outcome other than `Ready` clears `edgeHit`. Construction spends no surface or
+visibility query; its cost is one bounded hierarchy walk, at most one visit per
+node. An `EdgeHit` belongs to one scene generation. Before using one that another
+pass stored, call `IsEdgeHitCurrent`: it rejects another generation and faces that
+no longer have the stored instance and corners. It reads only the named triangles,
+so it cannot notice a new face joining the edge.
+
+Admitting the edge as a silhouette of the source's exterior sector stays with the
+UTD solver. Visibility from a checked edge to the light and to the sensor is
+[proposed](../architecture/shared-scene-shader-contract.md#construct-a-checked-edge)
+(issue 3942). The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
+records agree on every classification, face, instance, generation and hierarchy
+cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
+that parity has run.
 
 #### Toggle RGB and Wave with a Graph setting
 

@@ -184,8 +184,9 @@ That job now has one command step:
 out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py
 ```
 
-`scripts/ci/macos_native.py` (and `scripts/ci/macos_reference.py` for the macOS GPU
-reference oracle job) lists the job's checks in order, as `Check` records
+`scripts/ci/macos_native.py` (with `scripts/ci/macos_reference.py` for the macOS GPU
+reference oracle job and `scripts/ci/linux_vulkan.py` for the
+[Vulkan pixel job](#vulkan-pixel-job)) lists the job's checks in order, as `Check` records
 with an id, a title, the bash commands, the checks each one needs, environment
 and an optional timeout. `scripts/python/ci_checks.py` runs them from the
 candidate:
@@ -216,6 +217,25 @@ out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_nati
 steps in that job and checks that every check follows the build;
 `scripts/python/test_ci_checks.py` covers the runner. Changing the runner step
 itself still needs a promotion.
+
+##### Vulkan pixel job
+
+**Vulkan pixels with validation layers** runs the RHI, renderer and installed SDK
+consumer programs on Mesa's software Vulkan device with the Khronos validation
+layer. They were one step of **Development and SDK**, which took 138 of that job's
+170 minutes in batch 51098235001 and stopped at its first failing program. Each
+program is now a check in `scripts/ci/linux_vulkan.py`, so one run names every
+failing program, and **Development and SDK** reports without waiting for them.
+The complete renderer suite, about 105 minutes, runs last.
+
+The job installs its own SDK and restores the Development job's compiler and Conan
+caches without saving them. It fails on a validation message, on a missing success
+line, and, for the suites that must run completely, on a skipped case.
+
+Batches use this job only after the workflow change reaches `main`. Until then
+`main`'s **Development and SDK** job still runs these programs, so
+[develop health](#develop-health) accepts either job as evidence for it and prints
+both dispatches. Dispatch the one that runs the step that failed.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
 Concurrent scheduler ticks coalesce into at most one pending run. A tick captured
@@ -283,6 +303,13 @@ longest sanitizer and macOS jobs. In measured batches, deterministic failures
 appeared within 3-13 minutes and every job except the sanitizers and macOS native
 backends ended within about 45, so most failures still appear in one run.
 
+A batch whose first failure comes 75 minutes or more after its suites started
+(`LATE_FAILURE_SECONDS`) is not stopped. By then only the longest jobs are still
+running, and stopping would discard results that took hours to produce; a failure
+in one of them would then wait for another batch to appear. Of 55 batches that failed
+between 2026-12-09 and 2026-12-22, 16 had their first failure that late. The first
+failure decides: later failures do not extend a batch that failed early.
+
 A stopped run shows as cancelled. Its failed jobs, not the jobs cancelled to stop
 it, are the batch failures: [develop health](#develop-health) treats it as red and
 fix PRs name those jobs. Jobs that had not started, such as installed host tooling
@@ -330,7 +357,9 @@ each stage:
    `sdk-<commit>` release is already published.
 2. **build**: one job per platform. The job installs the official LLVM archive
    that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
-   wins; the trusted copy covers older commits that lack it. The job then builds,
+   wins; the trusted copy covers older commits that lack it. The macOS job also
+   installs the pinned Slang and SPIRV-Cross, because its SDKs include compiled
+   renderer shaders. The job then builds,
    installs and archives every published flavor from a second checkout of the
    commit. It rejects an installed SDK whose manifest names another commit,
    target, flavor or compiler.
@@ -508,12 +537,18 @@ To submit a fix while develop is red:
    `windows-direct3d12.yml` and `recovery` is `filesystem-recovery.yml`.
    Branch dispatches never deploy the wiki or promote.
    For browser compile-and-package evidence, use `-f compile_and_package_only=true`.
+   **Packaged browser tests (software GPU)** uses `-f browser_tests_only=true`, which runs
+   compile-and-package with the batch's checks and then the packaged tests. A full dispatch
+   also runs the advisory analyzer review, which batches skip, and no longer fits the
+   compile-and-package job's 40-minute limit.
 
    Batches use `main`'s job names. When `develop` has merged a batch job into
    another one that runs the same tests, a branch dispatch runs only the new
    job. The gate accepts that job as evidence until promotion: for example,
    **Packaged browser tests (software GPU)** proves the old **Renderer browser
-   tests** suites. `develop_health.py` lists each pair in
+   tests** suites. When only some steps moved, the old job still exists; the gate
+   prints both dispatches and accepts either, so dispatch the one that runs the
+   failed step. `develop_health.py` lists each pair in
    `PENDING_PROMOTION_SUCCESSORS`. Remove an entry once `main` defines the new job.
 4. When each declared job has succeeded on the PR's exact head commit, re-run
    the **Develop health** check. Editing the description re-runs only that check.
@@ -948,16 +983,31 @@ When no hosted runner accepts a queued job, GitHub cancels it with the annotatio
 On 2026-11-02 this cancelled native, sanitizer, analyzer and macOS documentation
 jobs that were queued together. `.github/workflows/batch-runner-retry.yml` runs
 trusted `main` code after a batch run completes without success. It re-runs only
-a job that was cancelled without a runner and carries that annotation, with the
-jobs that depend on it; the others keep their results. GitHub re-runs jobs only in
-a completed run, so the retried job asks for one runner after everything else has
+jobs that were cancelled without a runner and carry that annotation, with the
+jobs that depend on them; the others keep their results. GitHub re-runs jobs only in
+a completed run, so the retried jobs ask for runners after everything else has
 finished. A re-run attempt copies each job it does not run under a new id without
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs one job per round and stops after two
-rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. It does not retry when another job
+The retry waits five minutes, re-runs every such job in one round and stops after
+two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
+cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+each round re-ran only one: a newer batch started before the second round, and a
+candidate with no failing test was not promoted. GitHub's only request for several
+jobs at once re-runs the run's failed jobs, and its documentation does not say
+whether that includes cancelled ones. If GitHub refuses the request or re-runs none
+of the lost jobs, the retry re-runs one job per round as before.
+
+A completed batch releases the promotion slot, so a waiting scheduled tick would
+start the next candidate before the delay ends. A scheduled tick therefore captures
+nothing when the previous batch lost jobs only for lack of a runner, completed
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
+notice names that batch, `develop` stays unattempted, and a later tick captures it.
+A manual dispatch never waits, and a tick that cannot read the previous batch
+captures as usual.
+
+The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
@@ -1115,18 +1165,24 @@ suite, including renderer, content, text, worker, GameHost and Behavior. Its pos
 control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
-a 90-minute limit instead of 60. The qualification script allows 55 minutes
+a 120-minute limit instead of 60. The qualification script allows 55 minutes
 for the ASan build after cold builds reached almost 44 minutes in batches
-47931290929 and 47969453767. CTest runs `ludus_render_graph_dxil_tests` as
+47931290929 and 47969453767, and 60 minutes for its tests, which need about 46
+on a slow runner. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
 600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
 [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),
 except two depth-precision cases in `ludus_render_graph_dxil_system_warp_tests`,
 which use the system WARP. A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
-shard index named by `--shard-count`. On a typical runner the job takes about
-41 minutes and the whole suite about 510 seconds; a slow runner needs about
-1.5 times as long. Unsanitized, the suite grew from about 270 seconds to over
+shard index named by `--shard-count`. With `ludus_foundation_math_tests` at
+18 seconds, the job took 85 minutes and the eight shards 764 seconds in
+[run 51174823477](https://github.com/The-Ludus-Project/Ludus/actions/runs/51174823477).
+On a slow runner, where that test took 29 seconds, they took 96 minutes and
+1107 seconds in
+[run 51224815794](https://github.com/The-Ludus-Project/Ludus/actions/runs/51224815794).
+If a slow runner leaves less than 15 minutes of the limit,
+split the job instead of raising the limit again. Unsanitized, the suite grew from about 270 seconds to over
 600 on 17 November 2026 as default-graph cases were added.
 Windows quality subprocesses share the editor's suspended-process admission and
 kill-on-close Job owner. Their tests verify descendant cleanup, output bounds
@@ -1172,7 +1228,9 @@ files change, so the key only selects a starting cache. Jobs that only restore
 fall back to the newest cache of their preset; writers save exact keys. Compiler
 cache keys add a commit suffix, which permits refreshed snapshots after restoring
 a compatible older cache. Compiler caches are separated by
-preset and configuration (ordinary, PCH, editor). CMake honors
+preset and configuration (ordinary, editor). The **PCH build** job compiles without a
+cache: uncached builds took 6-10 minutes, while its cache held 2.1 GB of the
+repository's 10 GB. CMake honors
 `LUDUS_ENABLE_CCACHE=1` from the environment for native builds; browser presets
 keep their separate cache policy. The native setup action installs ccache.
 
@@ -1504,7 +1562,7 @@ suites. A real-CMake contract regression checks optional suites enabled and
 disabled, and excludes helper objects, benchmarks and other directories. This
 keeps older trusted batch workflows complete when a new editor suite is added.
 
-The mandatory Vulkan pixel proof selects `[render-graph]` and rejects skipped
+The [Vulkan pixel job](#vulkan-pixel-job) selects `[render-graph]` and rejects skipped
 cases. Portable bilinear upscaling stays in that set; optional MetalFX variants
 use `[render-graph-metalfx]` and remain in the full GPU and macOS suites.
 The offscreen blocker test for raster shadows and RT1 also stays in that set.

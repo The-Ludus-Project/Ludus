@@ -71,6 +71,14 @@ MakeSpecializedModel(const SemanticModel& model, foundation::uint32 index, Seman
 /// @return False when allocation failed.
 [[nodiscard]] bool AnalyzeSpaces(const AnalysisInputs& inputs, DiagnosticSink& inoutSink) noexcept;
 
+/// @brief Report `surface-visibility-origin` warnings: an engine `TestVisibility` call whose
+/// `originWorld` is the `PositionWorld` member of an intact engine `SurfaceHit`. Silent unless the
+/// declarations come from a recognized SDK scene header. Reports at most a bounded number and leaves
+/// room in the diagnostics for later stages.
+/// @pre The model checked and passed the flow rules without errors.
+/// @return False when allocation failed.
+[[nodiscard]] bool AnalyzeVisibilityOrigins(const AnalysisInputs& inputs, DiagnosticSink& inoutSink) noexcept;
+
 /// @brief The function a call of `function` with the type arguments at `firstTypeArgument` (in
 /// `model.TypeArguments`, NO_SYMBOL for none) reaches: its specialization's for a specialized
 /// template, otherwise `function` itself.

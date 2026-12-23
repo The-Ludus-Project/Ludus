@@ -183,5 +183,52 @@ class GraphBindingTests(unittest.TestCase):
         self.reject("world", bindings.resolve, self.root, "world", "alias.world.json")
 
 
+    def test_describe_proposes_discovery_and_writes_nothing(self):
+        before = sorted(str(path) for path in self.root.rglob("*"))
+        description = bindings.describe(self.root)
+        self.assertEqual(sorted(str(path) for path in self.root.rglob("*")), before)
+        self.assertFalse(description["present"])
+        self.assertIsNone(description["error"])
+        self.assertEqual(description["worlds"], sorted([WORLD, "title.world.json", "third.world.json"]))
+        self.assertEqual(description["scenes"], [SCENE])
+        self.assertFalse(description["truncated"])
+        roots = sorted(candidate["root"] for candidate in description["candidates"])
+        self.assertEqual(roots, sorted(self.policy["graphs"].values()))
+        keys = [candidate["key"] for candidate in description["candidates"]]
+        self.assertEqual(len({key.lower() for key in keys}), len(keys))
+        proposal = description["proposal"]
+        self.assertEqual(sorted(proposal["graphs"].values()), roots)
+        self.assertEqual(sorted(proposal["shared"]["allowed"]), sorted(keys))
+        for candidate in description["candidates"]:
+            self.assertEqual(candidate["configurations"], ["Default", "Night"])
+        # The proposal is a valid file that keeps today's discovered default.
+        bindings.save(self.root, json.dumps(proposal).encode())
+        resolved = bindings.resolve(self.root, "world", WORLD)
+        self.assertEqual(resolved["graph"], proposal["shared"]["default"]["graph"])
+        self.assertEqual(sorted(resolved["allowed"]), sorted(keys))
+
+    def test_describe_reports_the_saved_file_and_its_first_failure(self):
+        self.publish()
+        description = bindings.describe(self.root)
+        self.assertTrue(description["present"])
+        self.assertIsNone(description["error"])
+        self.assertEqual(description["document"]["targets"], self.policy["targets"])
+        self.assertEqual(description["roots"]["menu"]["configurations"], ["Default", "Night"])
+        self.assertIn(bindings.RASTER, description["roots"])
+        # A moved World keeps the readable draft beside the failing field, so an editor can offer the repair.
+        (self.root / "title.world.json").rename(self.root / "moved.world.json")
+        description = bindings.describe(self.root)
+        self.assertEqual(description["error"]["field"], "targets[0].world")
+        self.assertIn("title.world.json", description["error"]["message"])
+        self.assertEqual(description["document"]["targets"][0]["world"], "title.world.json")
+        self.assertIn("moved.world.json", description["worlds"])
+        self.assertEqual(description["roots"]["menu"]["root"], self.policy["graphs"]["menu"])
+        # Unparseable bytes still report the field and repair, without a draft.
+        self.path.write_bytes(b"{")
+        description = bindings.describe(self.root)
+        self.assertEqual(description["error"]["field"], "document")
+        self.assertIsNone(description["document"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/types.h>
+
+#include <ludus/foundation/logging/debug_text.hpp>
 
 #include <span>
 #include <string_view>
@@ -22,6 +25,10 @@ enum class Kind : uint8
     Uint32 = 1,  ///< Exact unsigned 32-bit integer.
     Boolean = 2, ///< Boolean; scalar representation is zero or one.
     Entity = 3,  ///< Generation-checked, execution-scoped entity reference.
+    /// Catalog asset named by the package. The scalar is AssetRef::Index; Luau sees the catalog ID.
+    Asset = 4,
+    /// Entity named by its authored World ID. The value is the bound EntityRef; Luau sees the World ID.
+    WorldEntity = 5,
 };
 /// Logical identity. The host checks world/session/execution and live slot/generation.
 struct EntityRef
@@ -32,12 +39,17 @@ struct EntityRef
     uint32 Slot = 0;       ///< Game-owned entity slot.
     uint32 Generation = 0; ///< Slot generation.
 };
+/// Catalog asset named by the cooked package, checked against the project catalog when the package was cooked.
+struct AssetRef
+{
+    uint32 Index = 0; ///< One-based entry of the package's asset table; zero names no asset.
+};
 /// Tagged copied value; unused members must remain zero.
 struct Value
 {
     Kind Type = Kind::Uint32; ///< Active representation.
-    uint32 Scalar = 0;        ///< Uint32 value or boolean zero/one.
-    EntityRef Entity{};       ///< Entity representation when Type is Entity.
+    uint32 Scalar = 0;        ///< Uint32 value, boolean zero/one or AssetRef::Index.
+    EntityRef Entity{};       ///< Entity representation when Type is Entity or WorldEntity.
 };
 /// One stable field identity and its copied value.
 struct Field
@@ -60,9 +72,12 @@ struct FieldSpec
     uint32 Id = 0;              ///< Stable nonzero field identity.
     const char* Name = nullptr; ///< Borrowed, null-terminated authoring name.
     Kind Type = Kind::Uint32;   ///< Required representation.
-    uint32 Min = 0;             ///< Inclusive scalar lower bound; zero for Entity.
-    uint32 Max = 0;             ///< Inclusive scalar upper bound; zero for Entity.
-    uint32 Default = 0;         ///< Default declared scalar value; zero for Entity.
+    uint32 Min = 0;             ///< Inclusive scalar lower bound; zero for entities and assets.
+    uint32 Max = 0;             ///< Inclusive scalar upper bound; zero for entities and assets.
+    /// Default declared scalar value; zero for Entity and arguments. A configuration field of kind Asset or
+    /// WorldEntity holds the one-based package table index of its default.
+    uint32 Default = 0;
+    const char* ResourceKindOrNull = nullptr; ///< Required catalog kind of an Asset, or null for any kind.
 };
 /// Named deferred operation. Execution only stages commands; the game applies them later.
 struct Operation
@@ -78,9 +93,10 @@ struct Contract
 {
     const char* Digest = nullptr; ///< Exactly 64 lowercase hex bytes plus terminator; integrity, not authentication.
     std::span<const FieldSpec> Config;     ///< Up to sixteen immutable configuration fields.
-    std::span<const FieldSpec> State;      ///< One to sixteen declared scalar state fields; no Entity fields.
+    std::span<const FieldSpec> State;      ///< One to sixteen declared scalar state fields; no references.
     std::span<const FieldSpec> Event;      ///< Up to sixteen event fields, including scoped entities.
     std::span<const Operation> Operations; ///< Up to sixteen deferred operations.
+    uint32 SourceLineOffset = 0;           ///< Generated prefix lines to subtract from Luau locations.
 };
 /// Context and copied inputs for one synchronous handler invocation.
 struct Invocation
@@ -97,6 +113,7 @@ struct Invocation
     Record Config{};         ///< Values matching Contract::Config.
     Record State{};          ///< Published declared state matching Contract::State.
     Record Event{};          ///< Values matching Contract::Event.
+    uint64 View = 1;         ///< Destination for development text within the invocation session.
 };
 /// Deferred command. Token is scoped to this invocation and never denotes a VM object.
 struct Command
@@ -132,27 +149,34 @@ struct Outcome
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     Command Commands[16] = {}; ///< Ordered staged commands.
     uint32 Count = 0;          ///< Number of staged commands.
+
+    /// Publish only when the owner accepts this outcome.
+    logging::DebugTextSink Debug;
 };
+class ReferenceBindings;
 /// Owner-thread service boundary. It must finish without entering a VM or mutating the world.
 struct Services
 {
     void* User = nullptr; ///< Borrowed native service context.
     bool (*IsAlive)(void*,
-                    EntityRef) noexcept = nullptr; ///< Checks game-owned slot/generation; required for Entity values.
+                    EntityRef) noexcept = nullptr; ///< Checks game-owned slot/generation; required for entity values.
+    /// Borrowed bindings of the invoked package. Required when a value names an asset or a World entity.
+    const ReferenceBindings* ReferencesOrNull = nullptr;
 };
 /// Synchronous provider result. Every failure preserves the caller's Outcome.
 enum class Status : uint8
 {
-    Completed,         ///< A validated candidate outcome was copied to the caller.
-    InvalidContract,   ///< Contract descriptors are invalid or unsupported.
-    InvalidPackage,    ///< Trusted package layout, profile, contract or revision mismatch.
-    InvalidInput,      ///< Identity or input record violates the contract.
-    NotReady,          ///< No active package, or provider needs loading after a script fault.
-    Reentrant,         ///< Nested invocation/load/close is forbidden.
-    AllocationFailure, ///< Bounded provider/VM allocation failed.
-    ScriptFault,       ///< Runtime error or invalid declared state; VM retired.
-    Interrupted,       ///< Cooperative safepoint limit exceeded; VM retired.
-    Paused,            ///< Debugger owns a partial invocation; no state/effects have published.
+    Completed,           ///< A validated candidate outcome was copied to the caller.
+    InvalidContract,     ///< Contract descriptors are invalid or unsupported.
+    InvalidPackage,      ///< Trusted package layout, profile, contract or revision mismatch.
+    InvalidInput,        ///< Identity or input record violates the contract.
+    NotReady,            ///< No active package, or provider needs loading after a script fault.
+    Reentrant,           ///< Nested invocation/load/close is forbidden.
+    AllocationFailure,   ///< Bounded provider/VM allocation failed.
+    ScriptFault,         ///< Runtime error or invalid declared state; VM retired.
+    Interrupted,         ///< Cooperative safepoint limit exceeded; VM retired.
+    Paused,              ///< Debugger owns a partial invocation; no state/effects have published.
+    UnresolvedReference, ///< The loaded World has no entity with an ID that the package names.
 };
 /// Copied bounded diagnostic. No VM object, traceback pointer or language value escapes.
 struct Diagnostic
@@ -180,6 +204,11 @@ public:
     [[nodiscard]] Record& State() noexcept;
     /// Read-only invocation inputs; valid only during the handler call.
     [[nodiscard]] const Invocation& Input() const noexcept;
+    /// Invocation-local diagnostics. Borrow only during this handler, before the game accepts the result.
+    [[nodiscard]] LUDUS_INLINE logging::DebugTextSink& GetDebugText() noexcept
+    {
+        return mCandidate.Debug;
+    }
     /// Stages a checked command; performs no world mutation, allocation or VM entry.
     [[nodiscard]] CommandResult Request(uint32 operation, std::span<const Value> arguments) noexcept;
 

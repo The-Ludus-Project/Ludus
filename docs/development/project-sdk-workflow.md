@@ -357,6 +357,17 @@ CI installs the archive the manifest names before preparing the Ludus tooling:
 A later Homebrew or apt LLVM release therefore cannot break a project that uses a
 published SDK.
 
+On macOS, Ludus links Apple's system libc++, so the libc++ headers must follow
+the deployment target (macOS 14.0). Homebrew's headers do. The official archive's
+headers do not: they call functions that only newer system libraries export, such
+as `std::__1::__hash_memory` for `std::unordered_map` of pointers. With a macOS 15
+SDK the link fails; with a newer SDK the binaries need that newer macOS. init.sh
+therefore reads `__config_site` and, when vendor availability annotations are
+off, points `out/host-tools/libcxx-include` at `out/host-tools/libcxx-availability`.
+That directory links every header and replaces only `__config_site`, with the
+annotations on. The SDK probe links an `unordered_map` of pointers to reject
+headers that still assume a newer system library.
+
 To use published SDKs, pin a commit that has been promoted to `main` and whose
 release exists. A commit that exists only on `develop` builds from source until
 it is promoted and published. Commits older than the publishing workflow have no

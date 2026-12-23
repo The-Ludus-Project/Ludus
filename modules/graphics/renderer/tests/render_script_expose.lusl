@@ -1,0 +1,24 @@
+// Test-only consumer of staged render-script writes (RS4): image = luminance * exposure * auto exposure *
+// table weight. `inputs` is one view's staged input block, `table` the persistent {weight, index} records.
+// parameters[0].x is the element count.
+static const uint32 TABLE_RECORDS = 8;
+static const uint32 EXPOSURE_WORD = 0;
+static const uint32 AUTO_EXPOSURE_WORD = 2;
+
+StructuredBuffer<uint32x4> parameters;
+StructuredBuffer<float32> inputs;
+StructuredBuffer<float32> luminance;
+StructuredBuffer<uint32x2> table;
+RWStructuredBuffer<float32> image;
+
+[stage(compute), threads(64, 1, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 element = dispatchThreadId.x;
+    if (element >= parameters[0].x)
+    {
+        return;
+    }
+    float32 weight = asfloat(table[element % TABLE_RECORDS].x);
+    image[element] = luminance[element] * inputs[EXPOSURE_WORD] * inputs[AUTO_EXPOSURE_WORD] * weight;
+}

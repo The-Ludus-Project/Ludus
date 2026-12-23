@@ -158,6 +158,45 @@ TEST_CASE("LUSL const locals keep the uniformity of their initializers", "[shade
                  DiagnosticCode::NonUniformArgument);
 }
 
+TEST_CASE("LUSL const parameters keep the uniformity of their arguments", "[shader-language][uniformity]")
+{
+    const std::string helper = R"(float32x4 ShadeConst(const in uniform uint32 mode, const float32x2 uv)
+{
+    if (mode == 1)
+    {
+        return image.Sample(imageSampler, uv);
+    }
+    return float32x4(0.0);
+}
+)";
+    const auto check = [&helper](std::string_view body) { // ludus-style: inferred-type: lambda closure
+        return CheckedSource(std::string(PRELUDE) + helper +
+                             "[stage(fragment)]\nfloat32x4 FragmentMain(in "
+                             "Interpolated input)\n{\n    float32x4 color = 0;\n" +
+                             std::string(body) + "\n    return color;\n}\n");
+    };
+    // `const` changes nothing for uniformity: a uniform argument stays uniform, a varying one varies.
+    const CheckedSource uniform = check("    color = ShadeConst(settings.Mode, input.Uv);");
+    INFO(uniform.DescribeDiagnostics());
+    CHECK(uniform.GetStatus() == Status::Ready);
+    const CheckedSource varyingArgument = check("    color = ShadeConst(uint32(input.Uv.x), input.Uv);");
+    CHECK(varyingArgument.HasDiagnostic(DiagnosticCode::NonUniformArgument) == true);
+
+    // A const parameter without `uniform` is a runtime value that may vary: a decision on it is not uniform.
+    const CheckedSource varyingDecision(std::string(PRELUDE) +
+                                        R"(float32x4 Branch(const float32 bright, const float32x2 uv)
+{
+    if (bright > 0.5)
+    {
+        return image.Sample(imageSampler, uv);
+    }
+    return float32x4(0.0);
+}
+)");
+    CHECK(Contains(GetMessage(varyingDecision, DiagnosticCode::NonUniformDerivative),
+                   "'bright' (a parameter not declared 'uniform')") == true);
+}
+
 TEST_CASE("LUSL derivative errors name the decision and the repair", "[shader-language][uniformity]")
 {
     const CheckedSource checked(

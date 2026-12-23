@@ -11,6 +11,7 @@
 #include "internal/lexer.hpp"
 #include "internal/macro_expander.hpp"
 #include "internal/macro_table.hpp"
+#include "internal/sdk_headers.hpp"
 #include "internal/token_text.hpp"
 
 namespace ludus::tooling::shader_language
@@ -145,6 +146,7 @@ public:
         }
         uint32 offset = 0;
         if (mResult.SourceReadMask.TryResize(mRequest.Files.GetSize(), 0) == false ||
+            mResult.SdkHeaders.TryResize(mRequest.Files.GetSize(), SdkHeader::None) == false ||
             mResult.ConfigurationReadMask.TryResize(mRequest.Configuration.GetSize(), 0) == false ||
             mFiles.TryResize(mRequest.Files.GetSize()) == false || mMacros.Initialize() != MacroTableOutcome::Ok ||
             mText.TryAppend(DEFINED_RESULTS, offset) != internal::TextOutcome::Ok)
@@ -379,6 +381,8 @@ private:
         file.IsLexed = true;
         mResult.SourceReadMask[fileIndex] = 1;
         const std::string_view text = GetView(mRequest.Files[fileIndex].Text);
+        // Identified once per read file, at include resolution, for checks of engine declarations.
+        mResult.SdkHeaders[fileIndex] = internal::IdentifySdkHeader(text);
         foundation::Utf8View checked;
         usize errorOffset = 0;
         if (foundation::ValidateUtf8(text, checked, errorOffset) != foundation::StringStatus::Ok)
@@ -1194,6 +1198,14 @@ private:
 
     [[nodiscard]] Status finish() noexcept
     {
+        for (uint32 i = 0; i < mMacros.GetCount(); ++i)
+        {
+            if (mResult.MacroNames.TryAdd(mMacros.Get(i).Name) == false)
+            {
+                mSink.ReportOutOfMemory();
+                break;
+            }
+        }
         Status outcome = Status::Ready;
         if (mSink.HasOutOfMemory() == true)
         {
@@ -1212,6 +1224,7 @@ private:
             mResult.Tokens.Clear();
             mResult.SynthesizedText.Clear();
             mResult.Expansions.Clear();
+            mResult.MacroNames.Clear();
         }
         mResult.Outcome = outcome;
         return outcome;

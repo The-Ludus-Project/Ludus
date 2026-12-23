@@ -16,7 +16,7 @@ void SetNativePipelinePreparationPaused(bool isPaused) noexcept;
 ludus::foundation::uint32 GetNativePreparationStarted() noexcept;
 // Test-only offscreen readback. Not installed; no backend handle is exported.
 bool ReadHeadlessPixels(std::span<ludus::foundation::uint8> pixels) noexcept;
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
 struct RasterMetalPipeline;
 struct MetalBindingInput final
 {

@@ -58,7 +58,7 @@ L4 is in progress:
   calls, and `uniform` parameters take only uniform arguments.
 
 - L4d: [coordinate-space types](#matrices-and-coordinate-spaces):
-  `space` declarations, vectors and matrices that name their spaces, and errors
+  `space` declarations, numeric types that name their spaces, and errors
   where values of two spaces meet.
 - L4e: debug-view qualification per target, behind
   `Request::ShouldEmitDebugInformation`, and the
@@ -241,6 +241,40 @@ LUSL keeps a C preprocessor, run before parsing:
   - Loop and branch attributes such as `[unroll]` and `[loop]` pass through to
     Slang from an allowlist.
 
+#### Control flow blocks
+
+**Planned syntax.** The current parser still accepts unbraced statements.
+[Migrate existing shaders and fixtures](https://github.com/The-Ludus-Project/Ludus/issues/4004)
+before [enforcing blocks in the compiler and Editor](https://github.com/The-Ludus-Project/Ludus/issues/4005).
+
+Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
+requires a braced body. This makes the extent of a branch explicit even when
+it contains only a `return` or `continue`. An `else` can introduce another
+`if` directly. Each arm of the chain still has its own block.
+
+```c
+if (distance <= 0.0)
+{
+    continue;
+}
+else if (distance > maximumDistance)
+{
+    return false;
+}
+```
+
+Use an empty block for an intentionally empty body. A lone semicolon is
+invalid. In a `do` loop the trailing `while (condition);` closes the loop
+and takes no second body. The rules for `switch` cases stay unchanged.
+
+After preprocessing, the parser reports a missing block at the first token
+where it expected `{` and tells the author to wrap the body in braces.
+This is a syntax error under every [style setting](#style-rules).
+The [formatter](#tooling) changes whitespace only. Put braces on their own
+lines, keep expressions on one line when they fit and leave no blank lines
+between arms. For C++ and Slang, the equivalent convention belongs in
+formatting or lint checks.
+
 #### Runtime const locals
 
 A function-local `const` accepts any well-typed initializer, including a
@@ -331,19 +365,39 @@ declaration. Usage and diagnostics are in the
 
   - `space Name;` declares a space at the top level. `space` is contextual, so
     existing names stay valid.
-  - A floating-point vector names one space (`float32x3<World>`). A matrix
-    names its source and destination spaces (`float32x4x4<World, Clip>`), in
-    the order of the `WorldToClip` naming rule.
+  - A numeric scalar or vector can name one space. This covers floating-point,
+    signed integer and unsigned integer elements of every supported width.
+    A floating-point matrix names its source and destination spaces
+    (`float32x4x4<World, Clip>`), in the order of the `WorldToClip` naming rule.
+    Booleans, enums and integer matrices cannot carry space annotations.
   - `M * v` needs `v` in `M`'s source space and gives `M`'s destination space.
-    `A * B` needs `B`'s destination to be `A`'s source.
-  - Values of two different spaces may not meet in an operator, an
-    intrinsic, an assignment, an initializer, an argument or a return.
-  - Spaces propagate through swizzles, fields, array elements, arithmetic,
-    `?:`, constructions such as `float32x4(positionWorld, 1.0)`, vector and
-    matrix intrinsics, and returns. `transpose` swaps a matrix's spaces.
-  - **A value without a space adopts its context's space.** Untagged code
-    therefore checks as before, and authors tag the values they care about.
-    Moving a value to another space takes a matrix, never a cast.
+    `A * B` needs `B`'s destination to be `A`'s source. A scalar scale
+    preserves the transform. A matrix entry has no single coordinate space.
+  - Declared fields, array elements, parameters and function results carry
+    their annotations. A vector component (`v.x` or `v[i]`) and a swizzle
+    inherit the vector's space. The index selects the component and contributes
+    no space. Numeric casts, splats and constructors preserve the common space
+    of their inputs, so `float32(pixel.x)` still has space `Pixel`.
+  - A buffer or texture can store tagged elements. Indexing
+    `StructuredBuffer<uint32<Pixel>>` yields `uint32<Pixel>`. Texture loads
+    and samples also preserve the element tag. Addresses, sampling coordinates
+    and `GetDimensions()` are independent of the stored value's space.
+  - The checker rejects conflicting tags in arithmetic, comparisons, branches
+    of `?:`, intrinsic arguments, constructors and assignments, including
+    initializers, call arguments and returns. Comparisons yield untagged
+    booleans. Arithmetic keeps the common space, with one exception. **Dividing
+    two tagged scalars in the same space produces an untagged ratio.** Dividing
+    by an untagged scale keeps the tag. Vector division remains component-wise
+    and preserves the vector's space.
+  - `length` and `distance` return a scalar in the input space. Component-wise
+    operations such as `abs`, `min`, `max` and `clamp` preserve the common
+    space. `dot`, `determinant`, `sign`, `atan2`, `step` and `smoothstep`
+    check their inputs and produce untagged results. `transpose` swaps a
+    matrix's spaces.
+  - **A value without a space adopts its context's space.** An untagged
+    declaration drops the initializer's tag on later reads. A cast alone
+    cannot change a coordinate's frame. These checks do not track physical
+    dimensions, powers of units or the distinction between points and directions.
   - The row-vector product `v * M` is not modeled.
   - Spaces are compile-time only: lowering erases them, so layouts, build
     identity and generated Slang do not change.
@@ -396,8 +450,8 @@ the whole value.
   - floats become `+0.0`;
   - `bool` becomes `false`;
   - vectors, matrices, arrays and structs are filled recursively.
-- **Forms:** `T value = 0;`, `value = 0;`, struct member defaults and `out`
-  parameters.
+- **Forms:** `T value = 0;`, `value = 0;` (including assignment to an `out`
+  parameter) and struct member defaults.
 - **Only the literal token `0` triggers it.** `0.0`, or a named constant equal
   to zero, does not.
 - **Rejected targets:** resources, interface-typed values and other opaque
@@ -434,9 +488,13 @@ Declarations without an initializer:
 ### Functions, parameters and calls
 
 Parameters are copied: `in` (the default), `out` (written, must be definitely
-assigned) and `inout`. There are no references.
+assigned) and `inout`. There are no references. An input parameter may also be
+`const`, which keeps the function's own copy read-only
+([const parameters](#const-parameters)).
 
-Call sites mark writable arguments, positionally or by name:
+The current compiler accepts writable arguments positionally or by name.
+The [proposed call syntax](#directional-argument-bindings) changes how callers
+spell these bindings.
 
 ```c
 float32x3 radiance;  // no initializer: the out argument below is its first write
@@ -450,9 +508,8 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   therefore always matches what a reference would have done.
 - **Named arguments** follow Python's call rules:
   - positional arguments come first, then named ones;
-  - each parameter is bound once, and every parameter without a default is
-    bound;
-  - defaults are constant expressions and may appear on any parameter.
+  - bind each supplied argument once and supply every writable destination;
+  - only an input with a constant default can be omitted.
 - **Evaluation order** is the order written, left to right. When that differs
   from parameter order, the emitter introduces temporaries, so the emitted Slang
   never relies on named-argument support.
@@ -460,6 +517,243 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   named callers, and the diagnostic names the old and new spelling.
 - **Overload resolution** considers names as well as types. Named arguments
   work for interface methods and constructors too.
+
+#### Output parameter initializers
+
+**Proposed in [#4014](https://github.com/The-Ludus-Project/Ludus/issues/4014).**
+The [current compiler](../modules/tooling/shader-language.md#calls) requires
+the first assignment in the body. The proposal lets a LUSL function or method
+with a body declare a constant entry value for an `out` parameter. The caller
+still supplies a destination.
+
+For example, given a finite density, a diffraction sampler can reject a
+candidate before publishing either result. This example keeps today's
+parameter naming convention.
+
+```c
+bool TryAcceptSample(in Ray candidate, in float32 density,
+                     out Ray outRay = 0, out float32 outAzimuthDensity = 0)
+{
+    if (density <= 0)
+    {
+        return false;
+    }
+    outRay = candidate;
+    outAzimuthDensity = density;
+    return true;
+}
+```
+
+| Declaration | At the call | On entry to the body |
+| --- | --- | --- |
+| `in float32 scale = 1` | May omit the input | Use the supplied value or the default |
+| `out Ray outRay = 0` | Supply a writable destination | Zero every field before the first statement |
+| `out Ray outRay` | Supply a writable destination | Require a write before any read and on every normal exit |
+| `inout RayQueryContext inoutQueries` | Supply initialized writable state | Read the caller's value and reject a declaration initializer |
+
+**Failure behavior.** The early return above copies out two zero values.
+If the function instead writes `outAzimuthDensity` and then returns `false`,
+the caller receives that write. The Boolean result never rolls back a write
+or resets `inout` state. When failure must preserve the declared values,
+validate local candidates first and assign the outputs together after the
+last possible failure. Callers still check success before using the sample.
+
+**When to use it.** Prefer a declaration initializer when a fallible helper
+starts every call with the same fallback, such as `NO_TRIANGLE` and zero
+probability in `TrySelectEmissiveTriangle`. Leave the output bare when a
+missing assignment should be a compile error. Keep input-dependent values
+such as the original position in `TryOffsetOrigin` in the body.
+
+**Compiler rules** ([#4015](https://github.com/The-Ludus-Project/Ludus/issues/4015))
+
+- Check the expression against the output type using the existing constant
+  expression and literal-zero rules. Reject `= void`, run-time values and
+  initializers on bodyless declarations, including interface requirements
+  and `extern slang`. Point to the initializer and suggest moving a run-time
+  assignment into the body or removing an invalid initializer.
+- Lower each initializer once, in declaration order, as a whole-value
+  assignment before the first statement. Map it to the declaration. Start
+  definite-assignment tracking for that output with this write. Preserve
+  the existing checks for every other output.
+- Keep entry values separate from optional arguments in overload resolution
+  and binding. Preserve evaluation order, writable destination and overlap
+  checks, copy-out and reflection. For the example, pass `out ray` today
+  or bind `ray => ray` under the [directional proposal](#directional-argument-bindings)
+  after renaming the parameter to `ray`. Both forms require the destination.
+
+Compare early failure, success and failure after a write with equivalent
+body assignments in generated Slang and an installed SDK shader. Check
+[Editor signature help](code-editor.md#lusl-output-initializers) and the
+missing-destination diagnostic in [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016).
+
+#### Directional argument bindings
+
+**Proposed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998).**
+Use the [current call syntax](../modules/tooling/shader-language.md#calls)
+until compiler and migration support ship.
+
+If the selected signature has any `out` or `inout` parameter, **name every
+supplied argument**, including inputs. Input-only calls keep their existing
+rules, so expressions such as `length(positionWorld.xz)` stay short. This is
+a language rule at every style setting.
+
+The parameter name goes on the left and the caller's expression on the right.
+Every binding operator contains `=`. Only the two that write back end in `>`.
+
+| Declared direction | Proposed binding | What the caller supplies |
+| --- | --- | --- |
+| `in` or omitted | `name = expression` | A value to read |
+| `out` | `name => destination` | An assignable destination whose old value is unused |
+| `inout` | `name <=> state` | An initialized, assignable value to read and write back |
+
+**Parameter names.** In LUSL, drop direction prefixes from parameter names.
+Keep the direction keyword in the declaration and use the same lowerCamelCase
+style for all parameters. Write `out float32 areaWorld`,
+`inout RayQueryContext queries` and `out bool isVisible`. Boolean names still
+read as questions. The binding operator shows direction at the call site.
+Inside the function, the Editor uses
+[semantic highlighting](code-editor.md#lusl-parameter-highlighting)
+to distinguish inputs, outputs and state updates.
+
+This change is specific to LUSL. Keep the existing `out` and `inout` prefix
+conventions in C, C++ and Slang. Declarations in `extern slang` continue
+to mirror the external interface, including its parameter names.
+
+Consider a sensor footprint calculation. Today the reader must look up which
+pixel corner `extent` represents. The failure path repeats `inout` next to
+the caller's variable name.
+
+```c
+// Current LUSL
+if (TryComputeSensorFootprint(launch, float32x2(0), extent,
+                              out sensorMinWorld, out sensorMaxWorld, out sensorAreaWorld) == false)
+{
+    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+    return float32x3(0);
+}
+```
+
+```c
+// Proposed LUSL
+if (TryComputeSensorFootprint(
+        launch     = launch,
+        lowerPixel = float32x2(0),
+        upperPixel = extent,
+        lowerWorld => sensorMinWorld,
+        upperWorld => sensorMaxWorld,
+        areaWorld  => sensorAreaWorld) == false)
+{
+    FailSceneQuery(
+        queries <=> queries,
+        reason   = SCENE_FAILURE_INVALID_ARGUMENT);
+    return float32x3(0);
+}
+```
+
+The success flag is still the return value. The proposed formatter aligns the `=`
+characters in multiline calls. A short call can stay on one line.
+
+**Same-name completion.** Keep both sides of every named binding explicit
+in source, even when the names match. The left side identifies the parameter
+and the right side identifies the caller's variable. Either can be renamed
+independently. The language has no shorthand for an omitted side.
+
+For example, type `quer` at the start of an argument to `RejectKnifeSample`.
+The Editor offers `queries <=> queries`. Accepting it replaces the
+typed prefix with the full binding in one undoable edit.
+
+```c
+return RejectKnifeSample(
+    queries <=> queries,
+    reason   = SCENE_FAILURE_INVALID_ARGUMENT);
+```
+
+The LUSL language service matches an unbound parameter to a visible variable
+with the same spelling and a compatible type. The declared direction selects
+the operator, so the same feature offers `launch = launch` for an input and
+`ray => ray` for an output. Apply the usual access, initialization and
+alias checks. If the signature is ambiguous or the variable is unsuitable,
+leave ordinary completion available without guessing a binding. Dismissing
+the suggestion leaves the typed text intact.
+
+**Binding and checking.** Recognize the operators only after an argument
+label. Resolve overloads by names and types as today, then check direction.
+For example, `TraceRadiance(scene, ray, radiance => radiance)` still has
+positional inputs. Its repair is
+`TraceRadiance(scene = scene, ray = ray, radiance => radiance)`.
+The target syntax also rejects `radiance = out radiance` and a mismatched
+operator. Preserve defaults, exactly-once evaluation in written order,
+definite assignment and the checks on overlapping destinations.
+
+**Scope.** Declarations keep `in`, `out` and `inout`. Copy-in and copy-out
+semantics stay the same regardless of how the backend passes values. An input
+can hold a handle to writable storage. For example, a call to
+`DepositPower(words, index, power)` can still update a buffer through `words`.
+The operators describe parameter direction alone.
+
+Apply the rule to LUSL calls through `extern slang` as well. Slang source
+keeps its own syntax. Built-ins that take an `out` result need stable argument
+names before enforcement. For example, the form of `InterlockedAdd` that
+returns the original value needs names for all three arguments. The
+two-argument form can stay positional. The atomic destination retains its
+special storage rules.
+
+**Rollout.** Keep existing projects buildable while adding support. A parameter
+rename changes the interface. Preview the declaration, its bound uses and
+named labels together. For example, migrating `outAreaWorld = out sensorAreaWorld`
+to `areaWorld => sensorAreaWorld` leaves the caller's variable intact.
+Preserve expression order and comments. If a new name would collide, a
+reference is ambiguous or callers cannot be updated safely, explain the
+conflict and leave the affected rename unapplied. Never strip text from
+unrelated identifiers such as `outgoingWorld`.
+
+1. [Compiler and built-in signatures (#3999)](https://github.com/The-Ludus-Project/Ludus/issues/3999)
+   implement and test both the migration path and the target rules.
+2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
+   provide parameter highlighting, same-name completion and a previewable,
+   undoable migration.
+3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
+   update generators, shipped shaders and author guidance together. Verify
+   fresh and previously copied graphs with the installed SDK before switching.
+
+#### Const parameters
+
+`const` marks an input parameter that the function body must not change, such
+as a normal that a long shading function should not reuse as scratch space:
+
+```c
+float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode);
+```
+
+`const` comes first, before the direction and `uniform`. It applies to `in`
+parameters, written or implied, of functions, methods, interface method
+requirements and templates. `const` with `out` or `inout` contradicts the
+direction and is `direction-mismatch`. Its fix removes `const`; the message
+also names the other repair, removing the direction to make a read-only input.
+
+In the body, the parameter follows the [rules of a `const` local](#runtime-const-locals):
+the parameter and its fields, elements and components are read-only. Reads and
+value copies are allowed. Assignments, increments and decrements, mutating
+method calls, and uses as `out` or `inout` arguments are `not-assignable`,
+and the message spells the parameter's `const` declaration.
+
+As with a top-level `const` on a C++ value parameter, `const` is not part of
+the function's signature. Neither is the choice between writing `in` and
+leaving it implied: callers see both as `in`.
+
+- It does not distinguish overloads, so two functions that differ only in
+  `const` are a redeclaration.
+- A declaration and its definition match with or without it, and the
+  definition's spelling governs the body.
+- An implementation conforms to an interface requirement whether or not
+  either side uses `const`.
+
+The argument stays a runtime value: uniformity, coordinate-space and
+definite-assignment analysis treat a `const` parameter as any other `in`
+parameter. Lowering emits it as an ordinary `in` parameter, so the Slang is the
+same with and without `const`. The checker records it as
+`Symbol::IsConstParameter`. [Issue 3952](https://github.com/The-Ludus-Project/Ludus/issues/3952)
+delivered it.
 
 Struct values are built with designated initializers. Omitted members take their
 declared default or zero, consistent with the zero rule. Positional brace
@@ -832,19 +1126,186 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
     compiler's;
   - a language-server mode of the same library in L4.
 
+### Visibility origin warning
+
+Status: the warning (#3938), signature help (#3940) and the quick fix under
+[Edits and feedback](#edits-and-feedback) (#3939) are implemented.
+
+After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
+select different overloads. In the single-slit experiment the first ray
+could hit the sensor itself. The second uses the triangle's error bound
+through `SpawnSurfaceRay` and removed the shadow acne.
+
+```c
+TestVisibility(scene = scene, queries = inout inoutQueries,
+               originWorld = hit.PositionWorld, light = incidentLightSample);
+TestVisibility(scene = scene, queries = inout inoutQueries,
+               receiver = hit, light = incidentLightSample);
+```
+
+`LUSL0561` (`surface-visibility-origin`) is a semantic **warning**.
+It underlines `hit.PositionWorld` and explains “Starting visibility at the raw
+surface position can hit the same triangle. Pass the surface hit as
+`receiver` to offset the ray, or keep an explicit origin if intended.”
+The checker can prove the argument's origin. It cannot predict a runtime
+intersection or certify the validity of a hit. Keep the call legal in
+every style mode, including strict. Preserve success, generated code,
+reflection and render publication when there are only warnings.
+
+#### When to warn
+
+1. Identify the engine declarations once per snapshot. Associate the
+   staged or installed scene header with its SDK declaration identities
+   at include resolution, for example by matching its generated content
+   digest in the engine include set. Pass that information through the
+   source snapshot to `ShaderLanguage` without linking the renderer.
+   A path-less `extern slang` block, basename or spelling alone is
+   insufficient. If the SDK identity is unknown, stay silent.
+2. After successful overload resolution, use the binding from written
+   argument to formal parameter. Require the engine `TestVisibility`
+   overload with `float32x3 originWorld` and either `IncidentLightSample`
+   or legacy `LightSample`. This covers positional, mixed and reordered
+   named calls. Skip incomplete, ambiguous and erroneous calls.
+3. Require a direct read of the canonical `SurfaceHit.PositionWorld`
+   field from an intact hit. Strip parentheses and resolve type aliases.
+   Track the declaration and its current value within the function.
+   Seed from engine hit producers (`LoadVisibilitySurface`, `TraceClosest`,
+   `LoadPrimaryHitSurface`, `GetSurfaceHit`) and engine callback parameters
+   guaranteed to carry a surface hit. An arbitrary helper parameter's
+   type alone supplies no such guarantee. Propagate whole-hit copies.
+   Kill the fact on partial writes, unknown assignments or writable
+   escapes, including `out` and `inout` calls other than recognized
+   producers. Keep it at joins only if all incoming paths agree. Treat
+   loop-carried uncertainty as unknown. A constructed or edited hit may
+   already contain an offset.
+
+Stop at the member read in this first version. A vector local, even one
+copied from a hit, an arithmetic offset, cast, swizzle, helper result,
+volume sample, edge point or unrelated `PositionWorld` stays silent.
+Leave `SampleLight`, `TestVisibilityExcludingTriangles`, user overloads
+and the typed receiver calls alone. Never infer the rule from vector
+type, variable name or textual matching.
+
+#### How the checker applies it
+
+- **SDK identity.** The preprocessor records, per snapshot file, whether its
+  text is byte for byte the renderer's generated `scene_shader.luslh`
+  (`PreprocessResult::SdkHeaders`). It compares the SHA-256 of a file of the
+  exact size with a digest CMake takes from the checked-in header when it
+  configures `Ludus::ShaderLanguage`, so the front end links neither Renderer
+  nor Content. Source, staged and installed copies match; an edited project
+  copy, a lookalike or a header of another engine version does not, and the
+  warning stays silent. Regenerating the header reconfigures the build.
+- **Declarations.** Only functions, structs and fields declared in that file
+  count: the four `TestVisibility` origin overloads, `SurfaceHit` and its
+  `PositionWorld`. Aliases resolve to their canonical type.
+- **Seeds.** `TraceClosest`, `TraceClosestExcludingTriangles`,
+  `LoadVisibilitySurface`, `LoadPrimaryHitSurface` and `TryGetSurfaceHit`
+  produce a hit through their `out` argument and `GetSurfaceHit` through its
+  value. A closest-hit callback's hit counts when the function has the exact
+  callback contract (`in SceneContext`, `in SurfaceHit`,
+  `inout RayQueryContext`, `inout` payload struct, `void`) and the module never
+  calls it; a called function is a helper whose hit may be edited.
+- **Flow.** A forward must-analysis per function body tracks up to 256 hit
+  locals and parameters. Joins intersect, a conditional operand (`?:`, the
+  right side of `&&`/`||`) only invalidates, and a loop or `switch`
+  invalidates, at its entry, every hit it writes anywhere, so no fixed point is
+  needed. Arguments are evaluated before the call is checked, so an argument
+  that writes the hit silences it.
+- **Bounds.** The pass runs last, only when the flow rules found no error, and
+  visits each statement once per specialization. Reports coalesce per authored
+  token. At most 64 warnings are retained, and 64 diagnostic slots stay free
+  for later stages, so errors after the warning still show; further findings
+  are counted as dropped. `Diagnostic::SpanBytes` carries the underlined
+  `hit.PositionWorld`, which the language server converts to its range.
+
+#### Edits and feedback
+
+Offer **Use surface hit as visibility receiver** only for a stable local
+or parameter read whose replacement uniquely binds the engine surface
+overload with the same light type and unchanged other bindings. For
+`TestVisibility(scene, inout queries, hit.PositionWorld, light)`, delete
+only the member suffix. For a named argument also replace just the label
+`originWorld` with `receiver`. Use one bounded `DiagnosticFix` with
+nonoverlapping byte edits. Preserve parentheses, whitespace outside the
+edits, comments, order and writable marks. Withhold the fix if it would
+remove a comment, change evaluation, span expansions
+or files, touch generated or read-only text, or exceed edit limits.
+Keep a proven warning even where no safe edit exists.
+
+Implemented:
+
+- **Proof.** The checker binds the call again with the hit in place of its
+  `PositionWorld`, using the binder that resolves every call, against all
+  functions of that name. It offers the fix only when exactly one candidate
+  accepts the arguments and that candidate is the SDK header's surface overload
+  for the same light type. A project overload that would also accept the call
+  withdraws the fix.
+- **Withheld, with the warning kept.** Any token of the call comes from a macro
+  or a configuration value; the call is in an included file; a preprocessor line
+  stands inside the call; a comment stands between the `.` and `PositionWorld`;
+  a macro named `receiver` would rewrite the new label; or the call is in the
+  body of a specialized template, whose instances may bind differently.
+- **Side effects.** The edit reorders no argument, so other arguments keep their
+  evaluation. An argument that writes the hit already silences the warning.
+- **Confirmation.** The language server marks the edit with an LSP
+  `ChangeAnnotation` whose `needsConfirmation` is set, because the ray's origin
+  changes. The Editor then shows its change preview, with **Cancel** as the
+  default, before it touches the draft. The server withholds the
+  fix from a client that does not support versioned document edits. A client
+  without change annotations gets the versioned edit with no annotation.
+- **Stale answers.** The server rechecks headers on disk before it offers the
+  fix. The Editor drops a reply for an older draft, and an accepted preview
+  changes nothing when the draft, another file of the package or the
+  configuration changed while it was open.
+
+Use the same diagnostic through `luslc check`, lowering, shader worker,
+language server and Editor. Test identical code, severity and authored
+location after source mapping, including headers. Coalesce repeated
+reports for one range and configuration. Convert bytes to UTF-16 for
+the [language server](../modules/tooling/shader-language.md#language-server).
+Return a preferred versioned `quickfix` only for the current synchronized
+document. Withhold it for clients unable to check the document version.
+Reject stale text, include snapshots and configuration changes.
+Show the change before applying it in the Editor with explicit confirmation
+and Cancel by default. One undo restores both tokens. Recheck the draft
+after apply, undo and redo, clearing or restoring the warning in the
+editor and Error List without a save.
+
+Add `textDocument/signatureHelp` to `luslc lsp` and reuse the Editor's
+signature display. Derive candidates from the loaded declarations. Map
+the active argument by name or position, including nested calls. Show
+viable alternatives during incomplete input and highlight the resolved
+one when known. Explain surface offset, exact point origins and, when
+available, [checked edge receivers](shared-scene-shader-contract.md#edge-visibility-for-diffraction-proposed).
+Keep deliberate point calls easy to discover.
+Implemented: the explanation is the SDK header's own `///` comment on
+`TestVisibility`, so a project declaration of the same name shows only its
+own comment; see [signature help](../modules/tooling/shader-language.md#signature-help).
+
+Reuse existing binding and flow facts. Bound work by visited syntax and
+live locals, with no per-call file reads, full rechecks or downstream
+shader builds. Compare cold checks and repeated edit latency on the same
+large graph before and after, recording median, p95, memory and diagnostic
+truncation. Exercise many calls at the diagnostic limit and verify real
+errors remain visible.
+
 ### Style rules
 
-The checker separates style rules from language rules:
+The checker separates style rules from language errors. The
+[visibility advisory](#visibility-origin-warning) is independent of both categories.
 
 - **Style rules:**
-  - **Naming**, from the engine's Slang naming rules:
+  - **Current naming**, from the engine's Slang naming rules:
     - PascalCase types, functions and struct members;
     - lowerCamelCase parameters and locals;
-    - `outName` out parameters;
+    - `outName` and `inoutName` for writable parameters until the
+      [directional argument bindings proposal](#directional-argument-bindings)
+      removes those prefixes in LUSL;
     - UPPER_CASE constants;
     - boolean names that read as questions (`isVisible`, `hasHit`).
   - **[Bare `bool` operands](#conversions-and-literals).**
-- **Language rules** are everything else:
+- **Language errors** include violations of these rules:
   - no unary `!`;
   - no implicit conversions;
   - call-site `out`/`inout` marks and the aliasing check;
@@ -1005,7 +1466,7 @@ atomics, barriers) and [1730](https://github.com/The-Ludus-Project/Ludus/issues/
   `.lusl` source is the owner, its Slang consumers include the generated
   module, and its reflection-generated declarations retire. The installed SDK
   ships the generated Slang for Slang projects.
-- **Editor authoring.** Shader creation writes `shader_<name>.slang` and
+- **Editor authoring.** Shader creation writes `<name>.lusl` (or `.slang`) in a chosen package folder, and
   render-graph templates instantiate Slang files. New programs default to
   `.lusl`, with Slang still selectable, so the Editor does not keep making
   Slang after its templates migrate.
@@ -1395,6 +1856,42 @@ no Windows job builds them. The [GPU coverage ledger](../development/gpu-coverag
 tracked by [#3292](https://github.com/The-Ludus-Project/Ludus/issues/3292) and
 [#3293](https://github.com/The-Ludus-Project/Ludus/issues/3293).
 
+**Wave 4 status.** Sample's own programs are LUSL: the ray callbacks, G-buffer and edge-construction programs of
+`graphs/Main`, its UTD tracer, its `slice_sampling`, `slice_sampling_coupled` and `slice_sampling_gi` techniques, the
+visibility-buffer ray generators, the `graphs/IdealUtd` sensor and the `tests/ideal_utd` field test. Sample has no
+Slang sources left. Two build limits appeared with this port and are fixed in `ludus_tools`:
+
+- A program whose pass the selected route skips had no Buffer record or named texture type, so one such LUSL program
+  failed the whole cook. The build now reads both from the graph document.
+- Each LUSL source and its lowered Slang module both counted against the 4 MiB snapshot limit. Lowered modules now have
+  [their own limit](../development/render-graph-authoring.md#source-ownership-and-finite-choices).
+
+`graphs/Main` cooks for Metal and WGSL and repeats with 19/19 warm cache hits and an identical runtime package. The
+Slang and LUSL packages of each route were rendered twice on one physical Metal device (Apple M5, 128 × 128):
+
+| Route | Worlds | Result |
+| --- | --- | --- |
+| Default ray pipeline (`raytracing`) | 23 | Bit-exact; seven of the Worlds render black on this route |
+| `vbufferRt`, `defaultVbuffer` and `SliceSamplingCoupled` | 2 | Bit-exact |
+| `SliceSampling`, `sliceSampling`, `SliceSamplingGi` | 1 | Bit-exact |
+| `IdealUtd` sensor | 1 | Bit-exact |
+| `UTD` (the shipped configurations) | 23 | Bit-exact on 14 Worlds. On the rest 1–109 pixels differ, by at most 2.3 × 10⁻⁵ of their value; two runs of the Slang package differ on 1–125 pixels, by up to 2.3 × 10⁻³ |
+
+No route reported a failed pixel. The 23 Worlds are every World that Sample tracks. `test` renders black on both of
+the first and last routes and `sponza` nearly so, so those two say little. Four Worlds needed a disposable copy of the
+project: `skin`, `test` and `bathroom` have sources that changed or moved after their import, so the comparison used
+their cooked data, and `terrainworld.json` has no authored camera, so one was supplied. `hair` was submitted with its
+masked hair declared opaque for raster coverage, because these routes have no masked raster pass.
+
+Sample's graph manifests target `metal` and `wgsl`, and their ray programs compile only for Metal. Every shipped
+configuration of `Main` and `IdealUtd` has a ray pass, so neither has Vulkan, D3D12 or WebGPU pixels to compare.
+
+The dependency trace used `IdealUtd` with SDK revision `068116653`, copied to a new location, in a process that could
+not read the Ludus checkout. All 82 captured sources had an owner: 7 from Sample, 70 byte-identical to the SDK copy and
+5 lowered from those. The rendered World matched the Slang baseline bit for bit. Removing `scene_shader.luslh` from the
+SDK copy stopped a clean cook in Ninja (`missing and no known rule to make it`) and in the graph builder
+(`LUSL0203 include-not-found`), both naming the file. Restoring it reproduced the same runtime package and pixels.
+
 ### Acceptance
 
 For every migrated program:
@@ -1500,6 +1997,14 @@ is implemented.
 - ECMA-334 C# Language Specification, "Definite assignment" and output
   parameters. The definite-assignment analysis and the `out` marker at call
   sites.
+- Modelica Association, [Modelica Language Specification 3.6, §§12.1 and 12.4.4](https://specification.modelica.org/maint/3.6/functions.html).
+  The [output initializer proposal](#output-parameter-initializers) follows
+  Modelica's distinction between input defaults and output initialization
+  on entry. LUSL initially restricts the latter to constant expressions.
+- Open Shading Language 1.15.7, [§4.2, Shader parameters](https://open-shading-language.readthedocs.io/en/v1.15.7.0/grosssyntax.html)
+  and [§6.5, Functions](https://open-shading-language.readthedocs.io/en/v1.15.7.0/syntax.html).
+  OSL uses this syntax for shader outputs. The LUSL proposal extends it to
+  ordinary helper functions.
 - Alan Baker, Mehmet Oguz Derin and David Neto (editors), *WebGPU Shading
   Language*, W3C, ["Uniformity Analysis"](https://www.w3.org/TR/WGSL/#uniformity).
   The rules for uniform control flow, derivative operations and `discard` as

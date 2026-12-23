@@ -284,6 +284,9 @@ void LanguageClient::startProcess()
                          {QStringLiteral("semanticTokens"), QJsonObject{{QStringLiteral("refreshSupport"), true}}},
                          {QStringLiteral("workspaceEdit"),
                           QJsonObject{{QStringLiteral("documentChanges"), true},
+                                      // An annotation that needs confirmation is previewed first.
+                                      {QStringLiteral("changeAnnotationSupport"),
+                                       QJsonObject{{QStringLiteral("groupsOnLabel"), false}}},
                                       {QStringLiteral("resourceOperations"), QJsonArray{}},
                                       {QStringLiteral("failureHandling"), QStringLiteral("abort")}}}}},
             {QStringLiteral("textDocument"), textDocument},

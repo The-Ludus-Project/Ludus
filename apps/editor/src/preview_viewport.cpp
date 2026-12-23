@@ -9,6 +9,7 @@
 #include "internal/reference_capture_window.h"
 #include "internal/theme_colour.h"
 #include "internal/tooltip_text.h"
+#include "internal/viewport_debug_text.h"
 #include "internal/viewport_hud_text.h"
 #include "internal/viewport_pass_bars.h"
 #include "internal/viewport_screenshot.h"
@@ -632,6 +633,36 @@ qreal GetLegendReservedHeight(const PreviewLegend* legendOrNull)
 {
     return legendOrNull == nullptr ? 0 : MeasureLegend(*legendOrNull).height() + STATISTICS_MARGIN;
 }
+/// Each project event gets at most one line, with the full text available in the inspector.
+QString FitDebugEvents(const QString& events, QSizeF viewport)
+{
+    const QFontMetricsF metrics(GetViewportHudFont());
+    const qreal padding = 2 * (STATISTICS_MARGIN + STATISTICS_PADDING);
+    if (events.isEmpty() == true || viewport.width() <= padding || viewport.height() < padding + metrics.height())
+    {
+        return {};
+    }
+    QStringList lines = events.split(QLatin1Char('\n'));
+    if (lines.size() > 1 && viewport.height() < padding + 2 * metrics.lineSpacing())
+    {
+        lines.removeFirst();
+    }
+    for (QString& line : lines)
+    {
+        line = metrics.elidedText(line, Qt::ElideRight, viewport.width() - padding);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString GetProjectDisplay(const ViewportOverlayLayout& layout, const QString& project)
+{
+    if (layout.ProjectForm == ViewportStatisticsForm::Chip)
+    {
+        return QStringLiteral("Project");
+    }
+    return layout.ProjectForm == ViewportStatisticsForm::AsChosen ? project : QString();
+}
+
 /// Place the overlays of a viewport of viewportSize from what each has to show (see ComputeViewportOverlayLayout).
 /// statisticsText is the form the person chose and statisticsChipText the one-line chip it condenses to; message is
 /// the already fitted message text. Every presentation and every hit test calls this with the same content, so what
@@ -642,13 +673,19 @@ ViewportOverlayLayout ComputeOverlays(QSizeF viewportSize,
                                       const QString& message,
                                       OverlayKind messageKind,
                                       const PreviewLegend* legendOrNull,
-                                      bool isOrientationAllowed)
+                                      bool isOrientationAllowed,
+                                      const QString& project)
 {
     ViewportOverlayInputs inputs;
     inputs.ViewportSize = viewportSize;
     inputs.StatisticsSize = MeasureStatistics(statisticsText);
     inputs.StatisticsChipSize = MeasureStatistics(statisticsChipText);
     inputs.MessageSize = MeasureStatistics(message, messageKind);
+    if (project.isEmpty() == false)
+    {
+        inputs.ProjectSize = MeasureStatistics(project);
+        inputs.ProjectChipSize = MeasureStatistics(QStringLiteral("Project"));
+    }
     inputs.LegendSize = legendOrNull != nullptr ? MeasureLegend(*legendOrNull) : QSizeF();
     if (isOrientationAllowed == true)
     {
@@ -854,7 +891,16 @@ public:
             update();
         }
     }
-    /// Live shader status painted below the statistics; empty hides the panel.
+    void SetDebugText(const QString& project, const QString& events)
+    {
+        if (mProject != project || mEvents != events)
+        {
+            mProject = project;
+            mEvents = events;
+            update();
+        }
+    }
+    /// Live shader status takes precedence over project events.
     void SetShaderStatusText(const QString& text, bool isError)
     {
         if (text != mShaderStatusText || isError != mHasShaderError)
@@ -915,7 +961,8 @@ protected:
         {
             mInteractionOrNull->Paint(painter, rect());
         }
-        const QString message = FitOverlayText(mShaderStatusText, width());
+        const QString message = mShaderStatusText.isEmpty() == true ? FitDebugEvents(mEvents, QSizeF(size()))
+                                                                    : FitOverlayText(mShaderStatusText, width());
         const OverlayKind messageKind = mHasShaderError == true ? OverlayKind::ErrorMessage : OverlayKind::Message;
         const ViewportOverlayLayout overlays = ComputeOverlays(QSizeF(size()),
                                                                mStatisticsText,
@@ -923,7 +970,8 @@ protected:
                                                                message,
                                                                messageKind,
                                                                mHasLegend == true ? &mLegend : nullptr,
-                                                               mIsOrientationShown);
+                                                               mIsOrientationShown,
+                                                               mProject);
         if (overlays.StatisticsForm == ViewportStatisticsForm::Chip)
         {
             PaintStatistics(painter, mStatisticsChipText, overlays.Statistics.topLeft(), OverlayKind::Statistics);
@@ -936,6 +984,7 @@ protected:
                             OverlayKind::Statistics,
                             mStatisticsBars);
         }
+        PaintStatistics(painter, GetProjectDisplay(overlays, mProject), overlays.Project.topLeft());
         PaintStatistics(painter, message, overlays.Message.topLeft(), messageKind);
         if (overlays.IsOrientationShown == true)
         {
@@ -960,6 +1009,8 @@ private:
     bool mIsOrientationShown = false;
     bool mHasOrientationHover = false;
     QImage mImage;
+    QString mProject;
+    QString mEvents;
     QString mStatisticsText;
     QString mStatisticsChipText;
     ViewportPassBars mStatisticsBars;
@@ -1231,6 +1282,7 @@ struct PreviewViewport::State final
     QMetaObject::Connection CompositorFrameRequest;
     StatisticsItem* StatisticsOrNull = nullptr;
     StatisticsItem* ShaderStatusOrNull = nullptr;
+    StatisticsItem* ProjectOrNull = nullptr;
     LegendItem* LegendOrNull = nullptr;
     OrientationItem* OrientationOrNull = nullptr;
     EditorAxisView OrientationHover = EditorAxisView::Front;
@@ -1337,7 +1389,10 @@ private:
         const OverlayKind messageKind = isError == true ? OverlayKind::ErrorMessage : OverlayKind::Message;
         const QString display = MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary);
         const QString chip = MakeCollapsedStatisticsOverlayText(StatisticsCompactText, StatisticsSummary);
-        const QString message = FitOverlayText(text, viewportSize.width());
+        const QString project = Widget == nullptr ? QString() : Widget->GetDebugText().GetProject();
+        const QString events = Widget == nullptr ? QString() : Widget->GetDebugText().GetEvents();
+        const QString message =
+            text.isEmpty() == true ? FitDebugEvents(events, viewportSize) : FitOverlayText(text, viewportSize.width());
         IsOrientationAllowed = Widget != nullptr && Widget->IsOrientationWidgetAllowed() == true;
         OverlayLayout = ComputeOverlays(viewportSize,
                                         display,
@@ -1345,7 +1400,13 @@ private:
                                         message,
                                         messageKind,
                                         HasLegend == true ? &Legend : nullptr,
-                                        IsOrientationAllowed);
+                                        IsOrientationAllowed,
+                                        project);
+        if (ProjectOrNull != nullptr)
+        {
+            ProjectOrNull->SetText(GetProjectDisplay(OverlayLayout, project));
+            ProjectOrNull->setPosition(OverlayLayout.Project.topLeft());
+        }
         if (StatisticsOrNull != nullptr)
         {
             switch (OverlayLayout.StatisticsForm)
@@ -1374,6 +1435,7 @@ private:
         {
             CanvasOrNull->SetStatisticsText(display, chip, StatisticsBars);
             CanvasOrNull->SetShaderStatusText(text, isError);
+            CanvasOrNull->SetDebugText(project, events);
         }
         applyOrientationItems();
     }
@@ -1717,6 +1779,7 @@ private:
         createItem();
         ObjectOverlayOrNull = CreateViewportObjectOverlayItem(Widget->GetObjectInteraction(), *Window->contentItem());
         ObjectOverlayOrNull->setSize(Window->size());
+        ProjectOrNull = new StatisticsItem(Window->contentItem(), QStringLiteral("viewportProjectOverlay"));
         StatisticsOrNull = new StatisticsItem(Window->contentItem(), QStringLiteral("viewportStatisticsOverlay"));
         StatisticsOrNull->SetText(MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary),
                                   OverlayKind::Statistics,
@@ -1943,6 +2006,7 @@ private:
             Item = nullptr;
         }
         StatisticsOrNull = nullptr;
+        ProjectOrNull = nullptr;
         ShaderStatusOrNull = nullptr;
         LegendOrNull = nullptr;
         OrientationOrNull = nullptr;
@@ -2700,6 +2764,21 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     };
     connect(orderedGraph, &QAction::toggled, this, applyGraphExecution);
     connect(mergePasses, &QAction::toggled, this, applyGraphExecution);
+    QMenu* debugMenu = renderingMenu->addMenu(QStringLiteral("Debug text"));
+    debugMenu->menuAction()->setToolTip(
+        QStringLiteral("Show project events and watches during Play without enabling Stats."));
+    QAction* showDebug = debugMenu->addAction(QStringLiteral("Show debug text"));
+    showDebug->setObjectName(QStringLiteral("viewportShowDebugText"));
+    showDebug->setCheckable(true);
+    showDebug->setChecked(true);
+    connect(showDebug, &QAction::toggled, &mDebugText, &ViewportDebugText::SetShown);
+    QAction* inspectDebug = debugMenu->addAction(QStringLiteral("Inspect debug text…"));
+    inspectDebug->setObjectName(QStringLiteral("viewportInspectDebugText"));
+    connect(inspectDebug, &QAction::triggered, this, [this, showDebug]() {
+        showDebug->setChecked(true);
+        mDebugText.Inspect();
+    });
+    connect(&mDebugText, &ViewportDebugText::Changed, this, [this]() { mState->applyOverlays(); });
 #endif
     QAction* statistics = new QAction(QStringLiteral("Stats"), this);
     statistics->setObjectName(QStringLiteral("viewportStatisticsAction"));
@@ -3450,7 +3529,7 @@ QList<QRect> PreviewViewport::GetOverlayGlobalRects() const
     }
     const QPoint frameOrigin = mState->FrameLayoutOrNull->GetFrameRectangle().topLeft();
     const ViewportOverlayLayout& layout = mState->OverlayLayout;
-    const QList<QRectF> placed = {layout.Orientation, layout.Statistics, layout.Message, layout.Legend};
+    const QList<QRectF> placed = {layout.Orientation, layout.Statistics, layout.Project, layout.Message, layout.Legend};
     for (const QRectF& rectangle : placed)
     {
         if (rectangle.isEmpty() == false)
@@ -3521,6 +3600,23 @@ void PreviewViewport::updateOrientationHover(QPointF globalPosition)
     static_cast<void>(globalPosition);
 #endif
 }
+bool PreviewViewport::tryInspectDebugText([[maybe_unused]] QPointF globalPosition)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mState->FrameLayoutOrNull != nullptr && mState->OverlayLayout.Project.isEmpty() == false)
+    {
+        const QRect frame = mState->FrameLayoutOrNull->GetFrameRectangle();
+        const QPointF local = getInteractionPosition(globalPosition) - QPointF(frame.topLeft());
+        if (mState->OverlayLayout.Project.contains(local) == true)
+        {
+            mDebugText.Inspect();
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 bool PreviewViewport::tryToggleStatisticsOverlay(QPointF globalPosition)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

@@ -537,6 +537,7 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
     stacks: dict[tuple[object, object], list[tuple[str, float]]] = {}
     durations: dict[str, list[float]] = {}
     frames: list[float] = []
+    marks: dict[str, int] = {}
     for event in events:
         if not isinstance(event, dict):
             raise ProfileError("trace event is not an object")
@@ -559,7 +560,12 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
             durations.setdefault(name, []).append(number(str(event.get("dur")), f"trace event {name} dur"))
         elif name == FRAME_MARK:
             frames.append(timestamp)
+        else:
+            marks[name] = marks.get(name, 0) + 1
     metrics: dict[str, float] = {}
+    # Other instants are annotations; their counts make what a scenario saw between frame marks visible.
+    for name, count in sorted(marks.items()):
+        metrics[f"mark={name}/count"] = float(count)
     # Thanks to Andreas Fredriksson, More Performance, More Gameplay (CEDEC 2017,
     # pp. 13–14), for the emphasis on measuring worst cases and reproducing spikes.
     # https://deplinenoise.wordpress.com/wp-content/uploads/2017/09/fredriksson_cedec_2017_final.pdf#page=13

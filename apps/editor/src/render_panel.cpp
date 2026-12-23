@@ -9,6 +9,8 @@
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/play_viewport_source.h"
+#    include "internal/viewport_debug_text.h"
+#    include <ludus/foundation/logging/debug_text.hpp>
 
 #    include <ludus/graphics/rhi/native_interop.h>
 #endif
@@ -303,6 +305,15 @@ PlayViewportStartResult RenderPanel::BeginPlayOn(PreviewViewport& inoutViewport,
     {
         mPlayOrNull = new PlayViewportSource(this);
         connect(mPlayOrNull, &PlayViewportSource::StateChanged, this, &RenderPanel::updatePlay);
+        connect(mPlayOrNull,
+                &PlayViewportSource::DebugTextReceived,
+                this,
+                [this](const foundation::logging::DebugUpdate& update) {
+                    if (mIsPlaying == true)
+                    {
+                        mPlayViewportOrNull->GetDebugText().Accept(update);
+                    }
+                });
     }
     const foundation::float64 ratio = inoutViewport.devicePixelRatioF();
     const foundation::uint32 width = static_cast<foundation::uint32>(
@@ -316,6 +327,8 @@ PlayViewportStartResult RenderPanel::BeginPlayOn(PreviewViewport& inoutViewport,
     {
         return { .Reason = mPlayOrNull->GetUnavailableReason() };
     }
+    // A fresh hosted connection carries one game session and one view.
+    inoutViewport.GetDebugText().Begin({ .Session = 1, .View = 1 });
     mPlayViewportOrNull = &inoutViewport;
     mPlayPreviewOrNull = &inoutPreview;
     mIsPlaying = true;
@@ -350,6 +363,7 @@ void RenderPanel::EndPlay() noexcept
     }
     mPlayPreviewOrNull->SetPresentationVisible(true);
     mPlayPreviewOrNull->SetHostingPlay(false);
+    mPlayViewportOrNull->GetDebugText().End();
     mPlayViewportOrNull = nullptr;
     mPlayPreviewOrNull = nullptr;
     mPlayOrNull->Stop();

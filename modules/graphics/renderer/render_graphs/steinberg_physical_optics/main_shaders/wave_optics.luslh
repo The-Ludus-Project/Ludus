@@ -95,64 +95,11 @@ static const float32 BESSEL_RESCALE_FACTOR = 1e-10;
 static const uint32 OPTICS_GRATING_MAXIMUM_ORDER = 8;
 
 // ---------------------------------------------------------------------------------------------------------------
-// Complex numbers for the Fresnel coefficients.
-
-struct Complex
-{
-    float32 Real;
-    float32 Imaginary;
-};
-
-Complex MakeComplex(in float32 real, in float32 imaginary)
-{
-    Complex result = 0;
-    result.Real = real;
-    result.Imaginary = imaginary;
-    return result;
-}
-
-Complex AddComplex(in Complex first, in Complex second)
-{
-    return MakeComplex(first.Real + second.Real, first.Imaginary + second.Imaginary);
-}
-
-Complex SubtractComplex(in Complex first, in Complex second)
-{
-    return MakeComplex(first.Real - second.Real, first.Imaginary - second.Imaginary);
-}
-
-Complex MultiplyComplex(in Complex first, in Complex second)
-{
-    return MakeComplex(first.Real * second.Real - first.Imaginary * second.Imaginary,
-                       first.Real * second.Imaginary + first.Imaginary * second.Real);
-}
-
-Complex ConjugateComplex(in Complex value)
-{
-    return MakeComplex(value.Real, -value.Imaginary);
-}
-
-float32 ComputeSquaredMagnitude(in Complex value)
-{
-    return value.Real * value.Real + value.Imaginary * value.Imaginary;
-}
-
-/// numerator / denominator; zero for a zero denominator.
-Complex DivideComplex(in Complex numerator, in Complex denominator)
-{
-    float32 squaredMagnitude = ComputeSquaredMagnitude(denominator);
-    if (squaredMagnitude <= 0)
-        return MakeComplex(0, 0);
-    Complex product = MultiplyComplex(numerator, ConjugateComplex(denominator));
-    return MakeComplex(product.Real / squaredMagnitude, product.Imaginary / squaredMagnitude);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Fresnel coefficients and the polarimetric BSDF (Eq. (29)): the engine's wave_polarization.slang owns the
 // coefficients, the Mueller matrix, frame rotation and the linear polarizer, in the same s/p frame (x = p).
 
 /// Unpolarized reflectance (|f_ss|^2 + |f_pp|^2) / 2, Eq. (29)'s m00 without its 1 / lambda^2.
-float32 ComputeUnpolarizedReflectance(in float32 cosine, in Complex eta)
+float32 ComputeUnpolarizedReflectance(in float32 cosine, in Complex32 eta)
 {
     float32x4 fresnel = ComputeWaveFresnelCoefficients(cosine, float32x2(eta.Real, eta.Imaginary));
     return 0.5 * (dot(fresnel.xy, fresnel.xy) + dot(fresnel.zw, fresnel.zw));
@@ -557,7 +504,7 @@ void RotateShapesIntoScatteringFrame(in Beam incident, in float32 rotation, out 
 }
 
 /// (|f_pp|^2, |f_ss|^2) for light from incidentWorld scattered towards outgoingWorld, at their half vector.
-float32x2 EvaluateFresnelIntensities(in float32x3 incidentWorld, in float32x3 outgoingWorld, in Complex eta)
+float32x2 EvaluateFresnelIntensities(in float32x3 incidentWorld, in float32x3 outgoingWorld, in Complex32 eta)
 {
     float32x3 halfWorld = normalize(incidentWorld + outgoingWorld);
     float32x4 fresnel = ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld), float32x2(eta.Real, eta.Imaginary));
@@ -639,7 +586,7 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
 [noinline] void ComputeFresnelShapeDeformations(in float32x3 incidentWorld,
                                                 in float32x3 outgoingWorld,
                                                 in ScatteringFrames frames,
-                                                in Complex eta,
+                                                in Complex32 eta,
                                                 out float32x4 outDeformationX,
                                                 out float32x4 outDeformationY)
 {
@@ -670,7 +617,7 @@ struct Interaction
 {
     ComponentDiffraction Diffraction; ///< D of each transverse component; one where the lobe has no D.
     bool HasFresnel; ///< Apply Eq. (29) with Eta; otherwise the depolarizer-free Eq. (32).
-    Complex Eta; ///< Relative index of the interface.
+    Complex32 Eta; ///< Relative index of the interface.
     float32 Weight; ///< Scalar factor: the lobe's partition and albedo.
     bool HasShapeDeformation; ///< Apply Eq. (30)'s U (rough surfaces); the identity otherwise.
 };

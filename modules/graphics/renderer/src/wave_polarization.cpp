@@ -1,5 +1,6 @@
 #include "internal/wave_polarization.h"
 
+#include <ludus/foundation/math/complex.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 // Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics", Computer
@@ -58,35 +59,35 @@ constexpr float32 MAXIMUM_ELLIPTICITY = math::kPiF / 4; // ludus-style: magic-nu
 /// The power transmittance T = TRANSMITTANCE_SCALE cos_i Re(...) / |...|^2 of a Fresnel interface; see
 /// ComputeReducedTransmittances.
 constexpr float32 TRANSMITTANCE_SCALE = 4;
+math::Complex32 ToPolarizationComplex(math::Vector2 value) noexcept
+{
+    return {value.X, value.Y};
+}
+math::Vector2 ToPolarizationVector(math::Complex32 value) noexcept
+{
+    return {value.Real, value.Imaginary};
+}
 math::Vector2 MultiplyComplex(math::Vector2 first, math::Vector2 second) noexcept
 {
-    return {first.X * second.X - first.Y * second.Y, first.X * second.Y + first.Y * second.X};
+    return ToPolarizationVector(math::MultiplyComplex(ToPolarizationComplex(first), ToPolarizationComplex(second)));
 }
-/// numerator / denominator, or zero for a zero denominator: a zero relative index has no transmitted wave.
+/// A zero relative index has no transmitted wave.
 math::Vector2 DivideComplex(math::Vector2 numerator, math::Vector2 denominator) noexcept
 {
-    const float32 squaredMagnitude = math::Dot(denominator, denominator);
-    if (squaredMagnitude <= 0)
+    if (denominator.X == 0 && denominator.Y == 0)
     {
-        return {0, 0};
+        return {};
     }
-    return MultiplyComplex(numerator, {denominator.X, -denominator.Y}) / squaredMagnitude;
+    return ToPolarizationVector(
+        math::DivideComplex(ToPolarizationComplex(numerator), ToPolarizationComplex(denominator)));
 }
 math::Vector2 ComputePrincipalSquareRoot(math::Vector2 value) noexcept
 {
-    const float32 magnitude = math::Sqrt(math::Dot(value, value));
-    if (magnitude == 0)
-    {
-        return {0, 0};
-    }
-    if (value.X >= 0)
-    {
-        const float32 real = math::Sqrt((magnitude + value.X) * 0.5f);
-        return {real, value.Y / (2 * real)};
-    }
-    float32 imaginary = math::Sqrt((magnitude - value.X) * 0.5f);
-    imaginary = value.Y < 0 ? -imaginary : imaginary;
-    return {value.Y / (2 * imaginary), imaginary};
+    return ToPolarizationVector(math::ComputeComplexSquareRoot(ToPolarizationComplex(value)));
+}
+math::Vector2 ConjugateComplex(math::Vector2 value) noexcept
+{
+    return ToPolarizationVector(math::ConjugateComplex(ToPolarizationComplex(value)));
 }
 math::Vector3 NormalizeVector(math::Vector3 value) noexcept
 {
@@ -133,15 +134,11 @@ math::Vector4 MakeReflectionMueller(math::Vector2 perpendicular, math::Vector2 p
 {
     const float32 perpendicularSquared = math::Dot(perpendicular, perpendicular);
     const float32 parallelSquared = math::Dot(parallel, parallel);
-    const math::Vector2 cross = MultiplyComplex(perpendicular, {parallel.X, -parallel.Y});
+    const math::Vector2 cross = MultiplyComplex(perpendicular, ConjugateComplex(parallel));
     return NormalizeMueller(0.5f * (parallelSquared + perpendicularSquared),
                             0.5f * (parallelSquared - perpendicularSquared),
                             cross.X,
                             cross.Y);
-}
-math::Vector2 ConjugateComplex(math::Vector2 value) noexcept
-{
-    return {value.X, -value.Y};
 }
 } // namespace
 
@@ -222,7 +219,7 @@ MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewe
     {
         const float32 perpendicularReflectance = math::Dot(perpendicular, perpendicular);
         const float32 parallelReflectance = math::Dot(parallel, parallel);
-        const math::Vector2 cross = MultiplyComplex(perpendicular, {parallel.X, -parallel.Y});
+        const math::Vector2 cross = MultiplyComplex(perpendicular, ConjugateComplex(parallel));
         const float32 crossTransmittance = TRANSMITTANCE_SCALE * clampedCosine * reducedCrossTransmittance;
         const float32 perpendicularThin = 2 * perpendicularReflectance / (1 + perpendicularReflectance);
         const float32 parallelThin = 2 * parallelReflectance / (1 + parallelReflectance);

@@ -262,10 +262,27 @@ public:
     /// Copy the current means and display-encode them with EncodeReferenceDisplayColor and GetDisplayTransform.
     /// Pixels without committed samples are black. False before tracing has begun.
     [[nodiscard]] bool CopyDisplayImage(QImage& outImage, QString& outError) const;
+    /// Write rows of the image CopyDisplayImage makes, so a caller can spread it over several service ticks
+    /// (ReferenceDisplayPass). inoutImage must be a Format_RGB32 image of GetExtent, and firstRow and rowCount a
+    /// nonempty run of its rows. False before tracing has begun, for another image or run, or when the pixels cannot
+    /// be read; rows written before a read failed keep their new values.
+    [[nodiscard]] bool EncodeDisplayRows(foundation::int32 firstRow,
+                                         foundation::int32 rowCount,
+                                         QImage& inoutImage,
+                                         QString& outError) const;
     /// Copy the current raw linear means and committed counts, top-left row order.
     /// False before tracing has begun; outPixels is unchanged on failure.
     [[nodiscard]] bool CopyPixels(foundation::Array<graphics::renderer::ReferencePixel>& outPixels,
                                   QString& outError) const;
+    /// Copy whole rows of the pixels CopyPixels copies, so a caller can spread them over several service ticks
+    /// (ReferenceComparisonPass).
+    /// @param outPixels Receives rowCount rows of GetExtent's width.
+    /// @return False with outError before tracing has begun, for rows outside the image or a view of another size;
+    /// outPixels is unchanged then.
+    [[nodiscard]] bool CopyPixelRows(foundation::int32 firstRow,
+                                     foundation::int32 rowCount,
+                                     foundation::BorrowedView<graphics::renderer::ReferencePixel> outPixels,
+                                     QString& outError) const;
     /// Encode the current LUHDR01 capture, including partial progress with exact counts.
     [[nodiscard]] bool EncodeHdr(QByteArray& outBytes, QString& outError) const;
     /// Atomically write the LUHDR01 capture to hdrPath and its display image beside it as PNG.

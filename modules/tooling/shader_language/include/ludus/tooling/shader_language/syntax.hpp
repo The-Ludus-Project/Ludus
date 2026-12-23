@@ -35,7 +35,8 @@ enum class SyntaxKind : foundation::uint8
     /// the body Block? (absent for a declaration that ends in `;`).
     FunctionDeclaration,
     /// Function parameter. Token: the name. Children: Type, ArraySize*, Semantic?, default value?.
-    /// SyntaxNode::Direction says `in`, `out` or `inout`, and SyntaxNode::IsUniform marks `uniform`.
+    /// SyntaxNode::Direction says `in`, `out` or `inout`, SyntaxNode::IsUniform marks `uniform` and
+    /// SyntaxNode::IsConst marks a leading `const`.
     Parameter,
     /// System-value annotation such as `: DispatchThreadId`. Token: the semantic name.
     Semantic,
@@ -74,7 +75,7 @@ enum class SyntaxKind : foundation::uint8
     /// `static_assert(condition, "message");`. Token: `static_assert`. Children: the condition and the
     /// message StringLiteral.
     StaticAssert,
-    /// `space Name;`, a coordinate space that vector and matrix types name, as in
+    /// `space Name;`, a space named by numeric scalars, vectors or floating-point matrices, as in
     /// `float32x3<World>`. `space` is contextual: it begins a declaration only before a name and `;`.
     /// Token: the name.
     SpaceDeclaration,
@@ -198,7 +199,7 @@ struct SyntaxNode final
     ParameterDirection Direction = ParameterDirection::Unmarked;
     /// `static` on a VariableDeclaration.
     bool IsStatic = false;
-    /// `const` on a VariableDeclaration.
+    /// `const` on a VariableDeclaration or Parameter.
     bool IsConst = false;
     /// `groupshared` on a VariableDeclaration.
     bool IsGroupshared = false;

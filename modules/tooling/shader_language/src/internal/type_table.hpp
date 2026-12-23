@@ -86,6 +86,12 @@ private:
     return kind == ScalarKind::Float16 || kind == ScalarKind::Float32 || kind == ScalarKind::Float64;
 }
 
+/// Numeric coordinates carry one space. A floating-point matrix instead maps between two.
+[[nodiscard]] constexpr bool IsCoordinateType(const SemanticType& shape) noexcept
+{
+    return (shape.Kind == TypeKind::Scalar || shape.Kind == TypeKind::Vector) && shape.Scalar != ScalarKind::Bool;
+}
+
 [[nodiscard]] constexpr bool IsSignedScalar(ScalarKind kind) noexcept
 {
     return kind == ScalarKind::Int16 || kind == ScalarKind::Int32 || kind == ScalarKind::Int64 ||

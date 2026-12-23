@@ -1,5 +1,6 @@
 #include "internal/wave_connection.h"
 #include "../shaders/wave_connection_layout.h"
+#include "internal/wave_field.h"
 #include <ludus/foundation/math/enclosure.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -25,15 +26,6 @@ constexpr float64 MIN_WAVELENGTH_WORLD =
     static_cast<float64>(static_cast<float32>(LUDUS_WAVE_CONNECTION_MIN_WAVELENGTH_WORLD));
 constexpr float64 UNIT_DIRECTION_TOLERANCE = 1e-6;
 constexpr float64 MAX_WAVELENGTH_TO_DISTANCE = 1.0 / 32;
-WaveField MultiplyField(WaveField first, WaveField second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-WaveField MakePhase(float64 phase) noexcept
-{
-    return {math::Cos(phase), math::Sin(phase)};
-}
 void TransformLine(WaveGrid& inoutGrid, usize offset, usize stride, bool isInverse) noexcept
 {
     usize reversed = 0;
@@ -63,11 +55,11 @@ void TransformLine(WaveGrid& inoutGrid, usize offset, usize stride, bool isInver
             {
                 const usize left = offset + (first + index) * stride;
                 const usize right = left + length / 2 * stride;
-                const WaveField value = MultiplyField(inoutGrid[right], twiddle);
+                const WaveField value = MultiplyFields(inoutGrid[right], twiddle);
                 const WaveField original = inoutGrid[left];
-                inoutGrid[left] = {original.Real + value.Real, original.Imaginary + value.Imaginary};
-                inoutGrid[right] = {original.Real - value.Real, original.Imaginary - value.Imaginary};
-                twiddle = MultiplyField(twiddle, step);
+                inoutGrid[left] = AddFields(original, value);
+                inoutGrid[right] = SubtractFields(original, value);
+                twiddle = MultiplyFields(twiddle, step);
             }
         }
     }
@@ -121,7 +113,7 @@ void PropagateGrid(WaveGrid& inoutGrid, const WavePropagation& propagation) noex
                            matrix.YY * frequencyY * frequencyY)
                     : -math::kPi * propagation.WavelengthWorld * propagation.DistanceWorld *
                           (frequencyX * frequencyX + frequencyY * frequencyY);
-            inoutGrid[y * AXIS + x] = MultiplyField(inoutGrid[y * AXIS + x], MakePhase(phase));
+            inoutGrid[y * AXIS + x] = MultiplyFields(inoutGrid[y * AXIS + x], MakePhase(phase));
         }
     }
     TransformWaveGrid(inoutGrid, true);
@@ -143,8 +135,8 @@ WaveField EvaluateGaussian(float64 radiusSquaredWorld, const GaussianWaveParamet
     const WaveField normalization{gaussian.SigmaWorldSquared * gaussian.SigmaWorldSquared / denominator,
                                   -gaussian.SigmaWorldSquared * correlation / denominator};
     const WaveField phase = MakePhase(radiusSquaredWorld * correlation / (2 * denominator));
-    const WaveField value = MultiplyField(normalization, phase);
-    return {amplitude * value.Real, amplitude * value.Imaginary};
+    const WaveField value = MultiplyFields(normalization, phase);
+    return ScaleField(value, amplitude);
 }
 math::Vector3d WidenVector(math::Vector3 value) noexcept
 {
@@ -153,15 +145,11 @@ math::Vector3d WidenVector(math::Vector3 value) noexcept
 } // namespace
 WaveField DivideWaveFields(WaveField numerator, WaveField denominator) noexcept
 {
-    const float64 power = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
-    return {(numerator.Real * denominator.Real + numerator.Imaginary * denominator.Imaginary) / power,
-            (numerator.Imaginary * denominator.Real - numerator.Real * denominator.Imaginary) / power};
+    return ToWaveField(math::DivideComplex(ToComplex(numerator), ToComplex(denominator)));
 }
 WaveField ComputeWaveFieldSquareRoot(WaveField value) noexcept
 {
-    const float64 magnitude = math::Sqrt(math::Sqrt(value.Real * value.Real + value.Imaginary * value.Imaginary));
-    const float64 angle = math::Atan2(value.Imaginary, value.Real) * 0.5;
-    return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
+    return ToWaveField(math::ComputeComplexSquareRoot(ToComplex(value)));
 }
 WaveComplexSymmetric InvertWaveComplexSymmetric(const WaveComplexSymmetric& value) noexcept
 {
@@ -175,9 +163,9 @@ WaveComplexSymmetric InvertWaveComplexSymmetric(const WaveComplexSymmetric& valu
 }
 WaveField ComputeWaveComplexDeterminant(const WaveComplexSymmetric& value) noexcept
 {
-    const WaveField diagonal = MultiplyField(value.XX, value.YY);
-    const WaveField offDiagonal = MultiplyField(value.XY, value.XY);
-    return {diagonal.Real - offDiagonal.Real, diagonal.Imaginary - offDiagonal.Imaginary};
+    const WaveField diagonal = MultiplyFields(value.XX, value.YY);
+    const WaveField offDiagonal = MultiplyFields(value.XY, value.XY);
+    return SubtractFields(diagonal, offDiagonal);
 }
 WaveField EvaluateWaveComplexQuadratic(const WaveComplexSymmetric& value, float64 x, float64 y) noexcept
 {
@@ -222,10 +210,8 @@ AstigmaticGaussian MakeAstigmaticGaussian(const WaveTransverseSymmetric& waistWo
 WaveField EvaluateAstigmaticGaussian(const AstigmaticGaussian& gaussian, float64 x, float64 y) noexcept
 {
     const WaveField exponent = EvaluateWaveComplexQuadratic(gaussian.Inverse, x, y);
-    const float64 magnitude = math::Exp(-exponent.Real * 0.5);
-    return MultiplyField(
-        gaussian.Normalization,
-        {magnitude * math::Cos(-exponent.Imaginary * 0.5), magnitude * math::Sin(-exponent.Imaginary * 0.5)});
+    return MultiplyFields(gaussian.Normalization,
+                          ToWaveField(math::ComputeComplexExponential(math::ScaleComplex(ToComplex(exponent), -0.5))));
 }
 } // namespace
 bool IsProjectedPointBlocked(const ReferenceSceneData& scene,
@@ -1392,14 +1378,12 @@ rhi::RasterStatus EvaluateWaveChainConnection(const ReferenceSceneData& scene,
                                                          .SigmaWorldSquared = sigmaWorldSquared,
                                                          .Wavenumber = wavenumber,
                                                      });
-    const float64 power = normalization.Real * normalization.Real + normalization.Imaginary * normalization.Imaginary;
-    const WaveField result{(field.Real * normalization.Real + field.Imaginary * normalization.Imaginary) / power,
-                           (field.Imaginary * normalization.Real - field.Real * normalization.Imaginary) / power};
-    if (math::IsFinite(result.Real) == false || math::IsFinite(result.Imaginary) == false)
+    math::Complex64 quotient{};
+    if (math::TryDivideComplex(ToComplex(field), ToComplex(normalization), quotient) != math::MathStatus::Success)
     {
         return rhi::RasterStatus::InvalidDescription;
     }
-    outField = result;
+    outField = ToWaveField(quotient);
     return rhi::RasterStatus::Ready;
 }
 WaveConnectionChain MakeStraightWaveConnectionChain(math::Vector3d sourceWorld,

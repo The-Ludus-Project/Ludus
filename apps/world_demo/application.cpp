@@ -347,11 +347,11 @@ void Application::browserInput(const platform::browser::WindowState& window) noe
         }
     }
 }
-bool Application::render(const platform::browser::WindowState& window) noexcept
+Application::FramePreparation Application::prepareRender(const platform::browser::WindowState& window) noexcept
 {
     if (rhi::PollLifetime(mDevice) == rhi::RasterStatus::Failed)
     {
-        return false;
+        return FramePreparation::Failed;
     }
     const rhi::RasterStatus updated = mFrameRenderer.Update(mFrame,
                                                             window.FramebufferWidth,
@@ -361,7 +361,7 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
     if (updated != rhi::RasterStatus::Ready && updated != rhi::RasterStatus::NotReady)
     {
         // This is a presentation failure, never an authoritative simulation fault.
-        return false;
+        return FramePreparation::Failed;
     }
     const rhi::DeviceStatus target = rhi::SetFrameTarget(mDevice,
                                                          mSurface,
@@ -371,8 +371,12 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
                                                          });
     if (target != rhi::DeviceStatus::Ready)
     {
-        return target == rhi::DeviceStatus::Skipped;
+        return target == rhi::DeviceStatus::Skipped ? FramePreparation::Skipped : FramePreparation::Failed;
     }
+    return FramePreparation::Ready;
+}
+bool Application::present() noexcept
+{
     // The selected renderer owns surface acquisition and presentation.
     rhi::SubmissionToken completion;
     const rhi::RasterStatus presented = mFrameRenderer.Present(mSurface, completion);
@@ -417,6 +421,45 @@ AppState Application::Frame() noexcept
     {
         return mState;
     }
+    mIsPresentPending = false;
+    mHasReachedRender = false;
+    mIsRecordingFrame = false;
+    const uint64 presentedBefore = mPresentedFrames;
+    AppState state = runFrame();
+    // Presentation can wait for a drawable. A separate scope keeps that wait out of WorldFrame's frame work.
+    if (mIsPresentPending == true)
+    {
+        LUDUS_PROFILE_SCOPE(WorldPresent);
+        if (present() == false)
+        {
+            Shutdown();
+            mState = AppState::Failed;
+            state = mState;
+        }
+    }
+    const bool hasPresented = mPresentedFrames != presentedBefore;
+    if (mIsRecordingFrame == true)
+    {
+        // A Shutdown during the frame detaches the recorder, which then ignores EndFrame.
+        mRecorder.EndFrame(hasPresented);
+        mCapture.EndFrame();
+    }
+    // The frame marker observes presented frames. A frame the renderer refused (for example while earlier
+    // frames are still in flight) still ran simulation and extraction, so it is marked separately. Two
+    // conditions, not an else chain: both marks expand to ((void)0) without profiling, which
+    // bugprone-branch-clone reports for identical branches.
+    if (hasPresented == true)
+    {
+        LUDUS_PROFILE_FRAME();
+    }
+    if (hasPresented == false && mHasReachedRender == true)
+    {
+        LUDUS_PROFILE_MARK(WorldUnpresentedFrame);
+    }
+    return state;
+}
+AppState Application::runFrame() noexcept
+{
     LUDUS_PROFILE_SCOPE(WorldFrame);
     if (mWindow->HandleEvent({}) == false)
     {
@@ -446,15 +489,11 @@ AppState Application::Frame() noexcept
         mState = AppState::Failed;
         return mState;
     }
-    // Between frames: answer the editor's recording requests and arm the frame presented below.
-    // A Shutdown during the frame detaches the recorder, which then ignores EndFrame.
+    // Between frames: answer the editor's recording requests and arm the frame presented after this scope.
     mRecorder.BeginFrame(mDevice);
     mCapture.BeginFrame(mDevice);
-    const uint64 presentedBefore = mPresentedFrames;
-    const AppState state = playFrame(device.Startup, isWindowVisible, now);
-    mRecorder.EndFrame(mPresentedFrames != presentedBefore);
-    mCapture.EndFrame();
-    return state;
+    mIsRecordingFrame = true;
+    return playFrame(device.Startup, isWindowVisible, now);
 }
 AppState
 Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, foundation::time::Timestamp now) noexcept
@@ -628,12 +667,14 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
         graphOrNull->Service(mInputFrame, now, window.FramebufferWidth, window.FramebufferHeight);
     }
 #endif
-    if (render(window) == false)
+    mHasReachedRender = true;
+    const FramePreparation preparation = prepareRender(window);
+    if (preparation == FramePreparation::Failed)
     {
         Shutdown();
         mState = AppState::Failed;
     }
-    LUDUS_PROFILE_FRAME();
+    mIsPresentPending = preparation == FramePreparation::Ready;
     return mState;
 }
 } // namespace ludus::world_demo

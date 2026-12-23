@@ -118,7 +118,7 @@ set_source_files_properties(src/render_graph_settings_editor.cpp src/render_grap
 set(shader_build_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph_build.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_build_policy}")
 execute_process(COMMAND "${Python3_EXECUTABLE}" -c
-    "import sys; sys.path.insert(0,sys.argv[1]); from ludus_tools.render_graph_build import LIMITS; print(LIMITS['artifacts'], LIMITS['pipelines'])"
+    "import sys; sys.path.insert(0,sys.argv[1]); from ludus_tools.render_graph_build import LIMITS, RESERVED; print(LIMITS['artifacts'], LIMITS['pipelines'], ','.join(sorted(RESERVED)))"
     "${PROJECT_SOURCE_DIR}/scripts/python"
     RESULT_VARIABLE shader_build_status OUTPUT_VARIABLE shader_build_limits ERROR_VARIABLE shader_build_error
     OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -128,6 +128,9 @@ endif()
 separate_arguments(shader_build_limits)
 list(GET shader_build_limits 0 shader_artifact_limit)
 list(GET shader_build_limits 1 shader_pipeline_limit)
+list(GET shader_build_limits 2 shader_reserved_words)
+set_source_files_properties(src/render_graph_shader_entries.cpp PROPERTIES
+    COMPILE_DEFINITIONS "LUDUS_EDITOR_SHADER_RESERVED=\"${shader_reserved_words}\"")
 set_property(SOURCE src/render_graph_shader_creation.cpp src/render_graph_configuration_template.cpp
     src/render_graph_techniques.cpp tests/render_graph_template_tests.cpp tests/render_graph_pipeline_tests.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
@@ -223,6 +226,8 @@ set(editor_viewport_sources
     src/rt1_ray_path_overlay.cpp
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
+    src/internal/viewport_debug_text.h
+    src/viewport_debug_text.cpp
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp
     src/internal/viewport_hud_text.h
@@ -266,6 +271,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
         src/internal/viewport_raster_capture.h src/viewport_raster_capture.cpp
         src/internal/viewport_graph_capture.h src/viewport_graph_capture.cpp
+        src/internal/reference_comparison_pass.h src/reference_comparison_pass.cpp
         src/internal/rendering_experiment.h src/rendering_experiment.cpp
         src/internal/rendering_experiment_run.h src/rendering_experiment_run.cpp
         src/internal/reconstruction_comparison.h src/reconstruction_comparison.cpp
@@ -401,6 +407,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_query.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"
@@ -408,12 +415,15 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_polarization.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_triangle_queries.luslh"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spatial_antialiasing.luslh"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
@@ -586,7 +596,6 @@ set(editor_profiling_sources
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_capture_client.h src/hosted_capture_client.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
-    src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
     src/main_window_profiling.cpp)
@@ -737,7 +746,11 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
+    src/internal/render_graph_shader_entries.h src/render_graph_shader_entries.cpp
+    src/render_graph_entry_assignment.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
+    src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
+    src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
     src/render_graph_techniques.cpp
@@ -784,16 +797,20 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/render_graph_resource_resolution.cpp
     src/internal/render_graph_view_state.h src/internal/render_graph_history.h src/render_graph_history.cpp
     src/internal/render_graph_configuration_editor.h src/render_graph_configuration_editor.cpp
-    src/internal/render_graph_pipeline.h src/render_graph_pipeline.cpp
-    src/internal/render_graph_job.h src/render_graph_job.cpp)
+    src/internal/render_graph_pipeline.h src/render_graph_pipeline.cpp src/render_graph_entry_controls.cpp
+    src/internal/render_graph_job.h src/render_graph_job.cpp
+    src/internal/error_list.h src/error_list.cpp)
 target_link_libraries(ludus_editor_render_graph_canvas
     PUBLIC ludus_editor_render_graph_model ludus_editor_presentation Ludus::RenderGraphFormat
-    PRIVATE Ludus::FoundationProfiling ludus_editor_viewport_trace)
+    PRIVATE Ludus::FoundationProfiling ludus_editor_viewport_trace
+        # The Error List reads the renderer's warning codes and calls nothing.
+        "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 
 # File names and icons shared by the explorers, content browser and Renderer tab.
 ludus_editor_add_objects(ludus_editor_presentation
     src/internal/path_text.h src/path_text.cpp
     src/internal/flow_layout.h src/flow_layout.cpp
+    src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
@@ -810,12 +827,15 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_light_transport.cpp
     src/renderer_workspace_buffer_sizing.cpp
     src/renderer_workspace_shader_tabs.cpp
+    src/renderer_workspace_shader_move.cpp
     src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp
     src/internal/render_graph_luminaire_coverage.h src/render_graph_luminaire_coverage.cpp
     src/internal/world_lighting_coverage.h src/world_lighting_coverage.cpp
     src/renderer_workspace_resolution.cpp
+    src/internal/graph_bindings.h src/graph_bindings.cpp
+    src/internal/graph_bindings_document.h src/graph_bindings_document.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
@@ -836,7 +856,6 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_recovery_store.h src/render_graph_recovery_store.cpp
     src/internal/render_graph_recovery.h src/render_graph_recovery.cpp
     src/internal/external_code_editor.h src/external_code_editor.cpp
-    src/internal/error_list.h src/error_list.cpp
     src/internal/viewport_frame_pump.h src/viewport_frame_pump.cpp)
 # The workspace borrows viewport types, but these sources never call their compiled
 # implementations; the configuration tests link them without the renderer.
@@ -915,6 +934,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_gpu_generation.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
+    src/reference_display_pass.cpp
+    src/internal/reference_display_pass.h
     src/reference_comparison.cpp
     src/internal/reference_comparison.h
     src/reference_capture_window.cpp
@@ -1060,6 +1081,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/play_progress.cpp
     src/play_sky_controls.cpp
     src/main_window_project_files.cpp
+    src/main_window_graph_bindings.cpp
+    src/internal/graph_bindings_settings.h
+    src/graph_bindings_settings.cpp
+    src/internal/graph_binding_dialog.h
+    src/graph_binding_dialog.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp
     src/internal/command_palette.h
@@ -1337,6 +1363,18 @@ if(NOT EMSCRIPTEN)
     ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_biome)
+    # The Logic window (RV4): project C++ render callbacks, built by the tools and run in their own worker process.
+    ludus_editor_add_objects(ludus_editor_render_callbacks
+        src/internal/render_callback_generation.h src/render_callback_generation.cpp
+        src/internal/render_callback_worker.h src/render_callback_worker.cpp
+        src/internal/render_callback_preview.h src/render_callback_preview.cpp
+        src/internal/render_callback_dialogs.h src/render_callback_dialogs.cpp
+        src/internal/render_callback_panel.h src/render_callback_panel.cpp)
+    target_link_libraries(ludus_editor_render_callbacks PUBLIC Qt6::Widgets Ludus::RenderCallbacks
+        ludus_editor_render_graph_canvas ludus_editor_presentation ludus_editor_core ludus_editor_code)
+    list(APPEND editor_application_objects ludus_editor_render_callbacks)
+    target_sources(ludus_editor_application PRIVATE src/main_window_render_callbacks.cpp)
+    target_link_libraries(ludus_editor_application PUBLIC Ludus::RenderCallbacks)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
@@ -1588,6 +1626,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_LANGUAGE_SERVER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/language_server_fixture.py\""
         "LUDUS_DAP_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/dap_server_fixture.py\""
         "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
+    # The LUSL signature help case serves the SDK scene header and the math header it includes.
+    target_compile_definitions(ludus_code_editor_tests PRIVATE
+        "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
+        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
@@ -1662,6 +1704,27 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_biome_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
             ENVIRONMENT "${editor_test_environment}")
     endif()
+    if(TARGET ludus_editor_render_callbacks AND TARGET ludus_render_callbacks_fixture_worker)
+        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp)
+        set_target_properties(ludus_editor_render_callback_tests PROPERTIES AUTOMOC ON)
+        target_include_directories(ludus_editor_render_callback_tests PRIVATE src)
+        get_target_property(callback_fixture ludus_render_callbacks BINARY_DIR)
+        target_compile_definitions(ludus_editor_render_callback_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_SOURCE_DIR="${PROJECT_SOURCE_DIR}" LUDUS_CALLBACK_FIXTURE_DIR="${callback_fixture}/fixture"
+            LUDUS_CALLBACK_FIXTURE_WORKER="$<TARGET_FILE:ludus_render_callbacks_fixture_worker>"
+            LUDUS_CALLBACK_FIXTURE_REPLAY="$<TARGET_FILE:ludus_render_callbacks_fixture_replay>")
+        # Objects do not propagate through an object library, so the executable names the ones the panel uses.
+        target_link_libraries(ludus_editor_render_callback_tests PRIVATE ludus_editor_render_callbacks
+            ludus_editor_render_graph_canvas ludus_editor_render_graph_model ludus_editor_presentation
+            ludus_editor_icon_resources ludus_editor_test_main Qt6::Test)
+        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker
+            ludus_render_callbacks_fixture_replay)
+        ludus_apply_project_defaults(ludus_editor_render_callback_tests)
+        ludus_enable_test_exceptions(ludus_editor_render_callback_tests)
+        add_test(NAME ludus_editor_render_callback_tests COMMAND ludus_editor_render_callback_tests)
+        set_tests_properties(ludus_editor_render_callback_tests PROPERTIES LABELS "unit;editor" TIMEOUT 120
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
     add_executable(ludus_project_explorer_tests tests/project_explorer_tests.cpp)
     set_target_properties(ludus_project_explorer_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_project_explorer_tests PRIVATE src)
@@ -1703,6 +1766,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_cook_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_aperture_tests.cpp
+        tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp
@@ -1736,6 +1800,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/theme_preference_tests.cpp
         tests/viewport_legibility_tests.cpp
         tests/viewport_overlay_layout_tests.cpp
+        tests/viewport_debug_text_tests.cpp
         tests/viewport_toolbar_layout_tests.cpp
         tests/editor_icons_tests.cpp
         tests/editor_visual_consistency_tests.cpp
@@ -1797,6 +1862,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/external_code_editor_tests.cpp
         tests/live_journey_tests.cpp
         tests/macos_journey_tests.cpp
+        tests/render_callback_journey_tests.cpp
         tests/cooked_gltf_delivery_tests.cpp
         tests/world_release_journey_tests.cpp
         tests/native_session_listener.cpp
@@ -1921,7 +1987,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         get_target_property(editor_reference_cold_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS)
         target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests")
         set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/render_graph_preview_tests.cpp
-            tests/world_aperture_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+            tests/world_aperture_tests.cpp tests/reconstruction_comparison_tests.cpp PROPERTIES COMPILE_DEFINITIONS
             "LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS=${editor_reference_cold_timeout}")
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
@@ -2066,6 +2132,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${progressive_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_PROGRESSIVE_RAY_FIXTURE=\"${editor_progressive_ray_RUNTIME_PACKAGE}\"")
+        # The Reference window's Render graph source and comparisons, refreshed in slices (#4026).
+        target_sources(ludus_editor_tests PRIVATE tests/reference_capture_refresh_tests.cpp)
         # The polygonal-light template: a scene with more emissive triangles than its interactive budget makes the
         # viewport name the visibility budget as the failure reason.
         set(polygonal_light_source "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/polygonal_light_sampling")
@@ -2264,6 +2332,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
+        # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
+        # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
+        set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
+        string(APPEND editor_shard_filter "~[world-graph]")
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         string(APPEND editor_shard_filter "~[resource-contract]")
@@ -2300,6 +2372,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
+            "${editor_world_graph_filter}" --durations yes)
+        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
@@ -2383,6 +2459,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ENVIRONMENT "${editor_test_environment}")
 
     add_executable(ludus_render_graph_pipeline_tests tests/render_graph_pipeline_tests.cpp
+        tests/render_graph_shader_entry_tests.cpp
         tests/render_graph_shader_cleanup_tests.cpp tests/render_graph_shader_usages_tests.cpp
         tests/render_graph_shader_explorer_tests.cpp)
     set_target_properties(ludus_render_graph_pipeline_tests PROPERTIES AUTOMOC ON)
@@ -2444,6 +2521,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
+    if(TARGET luslc)
+        add_dependencies(ludus_render_graph_configuration_tests luslc)
+    endif()
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
     ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph")

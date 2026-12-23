@@ -2,6 +2,7 @@
 
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_includes.h"
 #include "internal/render_graph_shader_language.h"
 
@@ -736,6 +737,10 @@ QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument&
                                                       const QString& configuration,
                                                       const QString& node)
 {
+    if (document.IsLoaded() == false)
+    {
+        return {};
+    }
     const QMap<QString, QByteArray> files = GetDraftFiles(document);
     bool isGraphReadable = false;
     const QJsonObject record = FindGraphConfiguration(files, file, configuration, isGraphReadable);
@@ -749,7 +754,10 @@ QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument&
         }
     }
     QString message;
-    const ProgramCatalog catalog = ReadProgramCatalog(files, message);
+    // A sibling root can register the same ID for a different function. Stage navigation and the
+    // pipeline inspector must follow the manifest used to build this root, including in subgraphs.
+    const QString manifest = GetRenderGraphManifestFile(document.GetRootGraph());
+    const ProgramCatalog catalog = ReadProgramCatalog({{manifest, files.value(manifest)}}, message);
     QList<RenderGraphNodeStage> stages;
     const auto append = [&catalog, &files, &stages](RenderGraphNodeStage& inoutStage) {
         if (inoutStage.Program.isEmpty() == true || catalog.Programs.contains(inoutStage.Program) == false)
@@ -835,6 +843,12 @@ int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& 
     {
         return 0;
     }
+    const int32 definition = FindShaderDefinitionLine(source, function);
+    if (definition > 0)
+    {
+        return definition;
+    }
+    // Keep best-effort navigation for prototypes and incomplete sources.
     const QRegularExpression name(QStringLiteral("\\b%1\\s*\\(").arg(QRegularExpression::escape(function)));
     const QStringList lines = QString::fromUtf8(source).split(QLatin1Char('\n'));
     int32 declaration = 0;

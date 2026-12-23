@@ -9,6 +9,7 @@
 // https://mynameismjp.wordpress.com/2018/07/03/breaking-down-barriers-part-4-gpu-preemption/
 // https://mynameismjp.wordpress.com/2018/12/09/breaking-down-barriers-part-6-experimenting-with-overlap-and-preemption/
 
+#include "internal/editor_style.h"
 #include "internal/preview_viewport.h"
 #include "internal/reference_capture_window.h"
 #include "internal/render_preview.h"
@@ -17,16 +18,19 @@
 #include "internal/viewport_reference_capture.h"
 #include "viewport_fixture.h"
 #include "viewport_pacing.h"
+#include "viewport_project_graph.h"
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
 #include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/ray.h>
 
 #include <QApplication>
 #include <QComboBox>
@@ -87,7 +91,9 @@ constexpr int32 STOP_AFTER_MILLISECONDS = 2000;
 constexpr uint64 UI_BUDGET_MILLISECONDS = 100;
 /// Longest wait for a viewport's first frame, a capture's preparation or its completion.
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 600000;
-constexpr int32 COMPLETION_TIMEOUT_MILLISECONDS = 1800000;
+constexpr int32 DEFAULT_COMPLETION_TIMEOUT_MINUTES = 30;
+constexpr int32 MILLISECONDS_PER_MINUTE = 60000;
+constexpr int32 MAXIMUM_COMPLETION_TIMEOUT_MINUTES = 24 * 60;
 /// Longest wait for the window to respond after Stop.
 constexpr int32 STOP_RESPONSE_TIMEOUT_MILLISECONDS = 30000;
 /// Initial host window and the splitter's initial split.
@@ -112,6 +118,9 @@ constexpr uint32 DEFAULT_GRAPH_SAMPLES = 16;
 constexpr int32 CAPTURE_REFERENCE_LONG_SIDE = static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE);
 constexpr int32 CAPTURE_REFERENCE_SAMPLES = 256;
 constexpr int32 CAPTURE_REFERENCE_DEPTH = 8;
+/// Default samples of the Reference window's graph captures. The compute ray-tracing template takes about 15 s for
+/// each at the default long side on an Apple M5, so these outlast the interaction windows.
+constexpr int32 CAPTURE_WINDOW_GRAPH_SAMPLES = 4;
 /// Emissive lamp row geometry above the sample cube, in world units, and its radiance.
 /// The graph scene: a wall at z = 0, wide enough to fill the viewport camera's view of the sample World, and a row
 /// of emissive triangles in front of it facing the wall, in world units.
@@ -321,6 +330,7 @@ public:
         mRenderingTicks = 0;
         mFinishTicks = 0;
         mInfo = {};
+        mLongestBandNanoseconds = 0;
         mBandsBySample = {};
         mPreview.BeginGpuCapture();
         mService.start();
@@ -360,6 +370,7 @@ public:
             {QStringLiteral("submittedSamples"), static_cast<qint64>(mInfo.SubmittedSamples)},
             {QStringLiteral("bandsPerSample"), static_cast<qint64>(mInfo.TileCount)},
             {QStringLiteral("bandsBySample"), mBandsBySample},
+            {QStringLiteral("longestBandMilliseconds"), ToMilliseconds(mLongestBandNanoseconds)},
             {QStringLiteral("phase"), static_cast<int32>(mInfo.Phase)},
             {QStringLiteral("error"), mCapture.GetError()},
             {QStringLiteral("pixelDigest"), mPixelDigest},
@@ -386,6 +397,8 @@ private:
         const renderer::RenderGraphCapturePhase phase = mCapture.Service();
         const uint32 previousSamples = mInfo.SubmittedSamples;
         mInfo = mCapture.GetInfo();
+        // Every measured sample's longest band, including the last sample's, which no later sample reports.
+        mLongestBandNanoseconds = math::Max(mLongestBandNanoseconds, mInfo.LongestTileNanoseconds);
         // The layout of each sample, and the longest band of the sample before it, which sized it.
         if (mInfo.SubmittedSamples != previousSamples && mInfo.TileCount != 0)
         {
@@ -429,6 +442,7 @@ private:
     ViewportGraphCapture mCapture;
     renderer::RenderGraphCaptureInfo mInfo{};
     QString mPixelDigest;
+    uint64 mLongestBandNanoseconds = 0;
     QJsonArray mBandsBySample;
     QTimer mService;
     uint64 mStartTicks = 0;
@@ -436,17 +450,37 @@ private:
     uint64 mFinishTicks = 0;
 };
 
-/// An RT1 reference capture through the Editor's own Reference window, its controls and its Stop button.
+/// What the Reference window captures.
+enum class WindowCaptureMode : uint8
+{
+    /// RT1 alone.
+    Reference,
+    /// The Render graph source.
+    Graph,
+    /// RT1 compared with a converged graph capture.
+    GraphComparison,
+    /// RT1 compared with one raster frame.
+    RasterComparison,
+};
+
+/// A capture through the Editor's own Reference window, its controls and its Stop button.
 class ReferenceCaptureDriver final : public CaptureDriver
 {
 public:
+    /// @param projectGraphOrNull The viewport's presented project graph; required unless mode is Reference.
     ReferenceCaptureDriver(RenderPreview& inoutPreview,
+                           WindowCaptureMode mode,
+                           tests::ViewportProjectGraph* projectGraphOrNull,
                            renderer::ReferenceTraversal traversal,
                            int32 longSide,
                            int32 samples,
                            int32 depth)
-        : mWindow(&inoutPreview), mTraversal(traversal)
+        : mWindow(&inoutPreview), mMode(mode), mTraversal(traversal)
     {
+        if (projectGraphOrNull != nullptr)
+        {
+            mWindow.SetProjectGraph(&projectGraphOrNull->GetWorkspace());
+        }
         mWindow.show();
         QSpinBox* longSideOrNull = mWindow.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
         QSpinBox* samplesOrNull = mWindow.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
@@ -461,6 +495,22 @@ public:
         longSideOrNull->setValue(longSide);
         samplesOrNull->setValue(samples);
         depthOrNull->setValue(depth);
+        if (mode == WindowCaptureMode::Graph)
+        {
+            QComboBox* sourceOrNull = mWindow.findChild<QComboBox*>(QStringLiteral("referenceSource"));
+            QSpinBox* graphSamplesOrNull = mWindow.findChild<QSpinBox*>(QStringLiteral("referenceGraphSamples"));
+            REQUIRE(sourceOrNull != nullptr);
+            REQUIRE(graphSamplesOrNull != nullptr);
+            sourceOrNull->setCurrentIndex(CAPTURE_SOURCE_GRAPH_INDEX);
+            graphSamplesOrNull->setValue(samples);
+        }
+        else if (mode != WindowCaptureMode::Reference)
+        {
+            QPushButton* compareOrNull = mWindow.findChild<QPushButton*>(QStringLiteral("referenceCompareWith"));
+            REQUIRE(compareOrNull != nullptr);
+            REQUIRE(compareOrNull->isEnabled() == true);
+            compareOrNull->click();
+        }
         QObject::connect(&mWindow, &ReferenceCaptureWindow::CaptureFinished, &mWindow, [this]() {
             mFinishTicks = time::NowTicks();
         });
@@ -474,7 +524,10 @@ public:
         Q_EMIT mTraversalChoiceOrNull->activated(static_cast<int32>(mTraversal));
         mStartTicks = time::NowTicks();
         mFinishTicks = 0;
-        if (mWindow.StartCapture() == false || mTraversalChoiceOrNull->currentIndex() != static_cast<int32>(mTraversal))
+        if (mWindow.StartCapture() == false ||
+            mTraversalChoiceOrNull->currentIndex() != static_cast<int32>(mTraversal) ||
+            mWindow.IsCapturingGraph() != (mMode == WindowCaptureMode::Graph) ||
+            mWindow.IsGraphComparison() != (mMode == WindowCaptureMode::GraphComparison))
         {
             outError = mWindow.GetStatusText();
             mWindow.StopCapture();
@@ -485,6 +538,14 @@ public:
 
     [[nodiscard]] bool IsRendering() const override
     {
+        if (mMode == WindowCaptureMode::Graph)
+        {
+            return mWindow.GetGraphCapture().GetPixels().IsEmpty() == false;
+        }
+        if (mMode != WindowCaptureMode::Reference)
+        {
+            return mWindow.HasComparison() == true;
+        }
         renderer::ReferenceCaptureInfo info;
         return mWindow.GetCapture().GetPhase() == ViewportReferencePhase::Tracing &&
                mWindow.GetCapture().GetInfo(info) == true;
@@ -492,9 +553,9 @@ public:
 
     [[nodiscard]] bool IsRunning() const override
     {
-        const ViewportReferencePhase phase = mWindow.GetCapture().GetPhase();
-        return mFinishTicks == 0 &&
-               (phase == ViewportReferencePhase::Preparing || phase == ViewportReferencePhase::Tracing);
+        // The window converts the final image for a few ticks after the last sample, then emits CaptureFinished.
+        return mFinishTicks == 0 && (mWindow.GetCapture().GetPhase() != ViewportReferencePhase::Idle ||
+                                     mWindow.GetGraphCapture().GetPhase() != renderer::RenderGraphCapturePhase::Idle);
     }
 
     void Stop() override
@@ -504,10 +565,26 @@ public:
 
     [[nodiscard]] QJsonObject Describe() const override
     {
+        if (mMode == WindowCaptureMode::Graph)
+        {
+            const renderer::RenderGraphCaptureInfo graph = mWindow.GetGraphCapture().GetInfo();
+            return QJsonObject{
+                {QStringLiteral("source"), QStringLiteral("render graph in the Reference window")},
+                {QStringLiteral("width"), static_cast<qint64>(graph.Width)},
+                {QStringLiteral("height"), static_cast<qint64>(graph.Height)},
+                {QStringLiteral("minimumSamples"), static_cast<qint64>(graph.MinimumSamples)},
+                {QStringLiteral("status"), mWindow.GetStatusText()},
+                {QStringLiteral("totalMilliseconds"),
+                 mFinishTicks == 0 ? 0 : ToMilliseconds(mFinishTicks - mStartTicks)},
+            };
+        }
         renderer::ReferenceCaptureInfo info;
         const bool hasInfo = mWindow.GetCapture().GetInfo(info);
         return QJsonObject{
-            {QStringLiteral("source"), QStringLiteral("RT1 reference")},
+            {QStringLiteral("source"),
+             mMode == WindowCaptureMode::GraphComparison    ? QStringLiteral("RT1 compared with a graph capture")
+             : mMode == WindowCaptureMode::RasterComparison ? QStringLiteral("RT1 compared with a raster frame")
+                                                            : QStringLiteral("RT1 reference")},
             {QStringLiteral("traversal"), DescribeReferenceTraversal(mTraversal)},
             {QStringLiteral("width"), mWindow.GetCapture().GetExtent().width()},
             {QStringLiteral("height"), mWindow.GetCapture().GetExtent().height()},
@@ -519,6 +596,7 @@ public:
 
 private:
     ReferenceCaptureWindow mWindow;
+    WindowCaptureMode mMode = WindowCaptureMode::Reference;
     renderer::ReferenceTraversal mTraversal = renderer::ReferenceTraversal::GpuCompute;
     QComboBox* mTraversalChoiceOrNull = nullptr;
     QPushButton* mStopOrNull = nullptr;
@@ -616,6 +694,14 @@ private:
     };
 }
 
+/// Whether RT1 can trace with native ray queries on this device: the Editor needs room for one closest and one
+/// visibility query per tile pixel.
+[[nodiscard]] bool HasNativeQueries(rhi::DeviceHandle device)
+{
+    rhi::RayCapabilities capabilities;
+    return rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Ready && capabilities.MaxRays >= 2;
+}
+
 [[nodiscard]] QQuickWindow* FindViewportQuickWindow()
 {
     for (QWindow* window : QGuiApplication::allWindows())
@@ -640,6 +726,10 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     const QString scenario = qEnvironmentVariable("LUDUS_CAPTURE_UI_SCENARIO", QStringLiteral("graph"));
     const int32 windowMilliseconds =
         ReadIntegerSetting("LUDUS_CAPTURE_UI_WINDOW_MILLISECONDS", DEFAULT_WINDOW_MILLISECONDS);
+    // The record is written after the capture completes, so a slow GPU needs a longer limit to keep its measurements.
+    const int32 completionMinutes =
+        ReadIntegerSetting("LUDUS_CAPTURE_UI_COMPLETION_MINUTES", DEFAULT_COMPLETION_TIMEOUT_MINUTES);
+    REQUIRE(completionMinutes <= MAXIMUM_COMPLETION_TIMEOUT_MINUTES);
 
     QTemporaryDir directory;
     RenderScene scene;
@@ -651,6 +741,9 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         static_cast<int32>(profilePath.isEmpty() == true ? DEFAULT_RUNTIME_LAMPS : DEFAULT_PROFILE_LAMPS)));
     const RenderScene graphScene = MakeGraphScene(lamps);
 
+    // Every Editor window draws its controls with this style. The platform's own style can cost far more per repaint,
+    // which would charge the capture for work the Editor never does.
+    InstallEditorStyle();
     // The Editor's arrangement: the World viewport beside a panel with a field, divided by a splitter.
     // The preview outlives the viewport that the host window owns.
     RenderPreview preview;
@@ -678,6 +771,11 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     REQUIRE(preview.Start() == true);
     REQUIRE(QTest::qWaitFor([viewport]() { return viewport->PresentedFrames() > 0; },
                             PREPARATION_TIMEOUT_MILLISECONDS) == true);
+    if (scenario == QStringLiteral("rt1-native-queries") && HasNativeQueries(preview.GetDevice()) == false)
+    {
+        preview.Stop();
+        SKIP("[capability-unavailable:inline-ray-queries] The World viewport's device has no native ray queries");
+    }
     QQuickWindow* quickWindowOrNull = FindViewportQuickWindow();
     REQUIRE(quickWindowOrNull != nullptr);
     // Read now: stopping the preview at the end destroys the viewport's Qt Quick window.
@@ -734,6 +832,7 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         QTest::keyClick(field, static_cast<char>('a' + typed % ALPHABET_LETTERS));
         ++typed;
     });
+    const QList<int32> initialSizes = splitter->sizes();
     const auto measureDrag = [&]() {
         pressGlobal = handle->mapToGlobal(handle->rect().center());
         dragOffset = 0;
@@ -753,6 +852,9 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
                             Qt::NoButton,
                             Qt::NoModifier);
         QApplication::sendEvent(handle, &release);
+        // A drag ends wherever the window ran out. Successive drags would otherwise shrink the panel, up to hiding the
+        // field, and change the viewport extent that the capture takes.
+        splitter->setSizes(initialSizes);
         return QJsonObject{
             {QStringLiteral("widget"), SummarizeTimeline(panelPaints, window)},
             {QStringLiteral("viewport"), SummarizeTimeline(viewportFrames, window)},
@@ -775,6 +877,8 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     };
 
     // The capture under test, created only now so the Reference window does not change the control.
+    // The Reference window borrows the project graph, so the graph is declared first and destroyed last.
+    core::UniquePtr<tests::ViewportProjectGraph> projectGraph;
     core::UniquePtr<CaptureDriver> driver;
     if (scenario == QStringLiteral("graph"))
     {
@@ -793,7 +897,20 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     else
     {
         renderer::ReferenceTraversal traversal = renderer::ReferenceTraversal::GpuCompute;
-        if (scenario == QStringLiteral("rt1-native-queries"))
+        WindowCaptureMode mode = WindowCaptureMode::Reference;
+        if (scenario == QStringLiteral("window-graph"))
+        {
+            mode = WindowCaptureMode::Graph;
+        }
+        else if (scenario == QStringLiteral("comparison-graph"))
+        {
+            mode = WindowCaptureMode::GraphComparison;
+        }
+        else if (scenario == QStringLiteral("comparison-raster"))
+        {
+            mode = WindowCaptureMode::RasterComparison;
+        }
+        else if (scenario == QStringLiteral("rt1-native-queries"))
         {
             traversal = renderer::ReferenceTraversal::NativeQueries;
         }
@@ -805,11 +922,29 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         {
             REQUIRE(scenario == QStringLiteral("rt1-gpu-compute"));
         }
+        if (mode != WindowCaptureMode::Reference)
+        {
+            projectGraph.Reset(new tests::ViewportProjectGraph);
+            QString graphError;
+            const bool hasPresented = projectGraph->Present(preview,
+                                                            QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE),
+                                                            mode == WindowCaptureMode::RasterComparison,
+                                                            preview.GetDrawableSize(),
+                                                            PREPARATION_TIMEOUT_MILLISECONDS,
+                                                            graphError);
+            INFO(graphError.toStdString());
+            REQUIRE(hasPresented == true);
+        }
         driver.Reset(new ReferenceCaptureDriver(
             preview,
+            mode,
+            projectGraph.Get(),
             traversal,
             ReadIntegerSetting("LUDUS_CAPTURE_UI_REFERENCE_LONG_SIDE", CAPTURE_REFERENCE_LONG_SIDE),
-            ReadIntegerSetting("LUDUS_CAPTURE_UI_SAMPLES", CAPTURE_REFERENCE_SAMPLES),
+            ReadIntegerSetting("LUDUS_CAPTURE_UI_SAMPLES",
+                               mode == WindowCaptureMode::Graph || mode == WindowCaptureMode::GraphComparison
+                                   ? CAPTURE_WINDOW_GRAPH_SAMPLES
+                                   : CAPTURE_REFERENCE_SAMPLES),
             ReadIntegerSetting("LUDUS_CAPTURE_UI_REFERENCE_DEPTH", CAPTURE_REFERENCE_DEPTH)));
         host.activateWindow();
     }
@@ -822,14 +957,15 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     REQUIRE(isStarted == true);
     REQUIRE(QTest::qWaitFor([&driver]() { return driver->IsRendering() == true || driver->IsRunning() == false; },
                             PREPARATION_TIMEOUT_MILLISECONDS) == true);
+    INFO(QJsonDocument(driver->Describe()).toJson().toStdString());
     REQUIRE(driver->IsRendering() == true);
     QJsonObject during{
         {QStringLiteral("drag"), measureDrag()},
         {QStringLiteral("typing"), measureTyping()},
     };
     const bool hasOutlastedInteraction = driver->IsRunning() == true;
-    REQUIRE(QTest::qWaitFor([&driver]() { return driver->IsRunning() == false; }, COMPLETION_TIMEOUT_MILLISECONDS) ==
-            true);
+    REQUIRE(QTest::qWaitFor([&driver]() { return driver->IsRunning() == false; },
+                            completionMinutes * MILLISECONDS_PER_MINUTE) == true);
     const QJsonObject completed = driver->Describe();
 
     // Stop: press Stop mid-capture, then type a key and nudge the splitter, and time the next paint and frame.
@@ -865,6 +1001,7 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
              viewportResponse <= UI_BUDGET_MILLISECONDS * NANOSECONDS_PER_MILLISECOND_INTEGER},
     };
     driver.Reset();
+    projectGraph.Reset();
     preview.Stop();
 
     const QJsonObject record{

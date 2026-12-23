@@ -29,6 +29,9 @@ public:
     void InsertAfter(foundation::uint32 token, std::string_view text) noexcept;
     /// Remove token `token` and one following space, if any.
     void Remove(foundation::uint32 token) noexcept;
+    /// Remove tokens `first` to `last` and the whitespace between them. The fix is withdrawn when
+    /// anything else, such as a comment, lies between them.
+    void RemoveRange(foundation::uint32 first, foundation::uint32 last) noexcept;
     /// Replace the spelling of token `token` with `text`.
     void Replace(foundation::uint32 token, std::string_view text) noexcept;
 

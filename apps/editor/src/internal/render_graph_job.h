@@ -46,6 +46,12 @@ enum class GraphBindingTarget : foundation::uint8
     Scene,
 };
 
+/// Prepare describe-bindings for Start: the saved bindings or their first validation error, root configurations,
+/// project Worlds and scene sources and a first-setup proposal, in Payload.bindings. Never writes files.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingDescriptionRequest(const QString& projectRoot);
+/// Prepare save-bindings for Start: the tools validate document and replace ludus.rendering.json atomically.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingSaveRequest(const QString& projectRoot, const QByteArray& document);
+
 /// ScriptGrants also links the selected graph's declared script ports without reading or running script code.
 enum class GraphBindingQuery : foundation::uint8
 {
@@ -62,6 +68,18 @@ enum class GraphBindingQuery : foundation::uint8
                                                             const QString& graph = {},
                                                             const QString& configuration = {},
                                                             GraphBindingQuery query = GraphBindingQuery::Choices);
+
+/// Prepare cook-bindings for Start (WB4): resolve the saved ludus.rendering.json for the named project-relative Worlds
+/// and direct scenes (all saved Worlds and bound scenes when both lists are empty) and publish their admitted graph
+/// choices as a verified table under outputDirectory, which the job owns. A non-null graph or configuration asks for
+/// that single choice of the one named target. Payload.bound_graphs reports the identity, scope and the targets whose
+/// choices changed. A rejected request keeps the previous package. Never writes project files.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingCookRequest(const QString& projectRoot,
+                                                                const QString& outputDirectory,
+                                                                const QStringList& worlds,
+                                                                const QStringList& scenes,
+                                                                const QString& graph = {},
+                                                                const QString& configuration = {});
 
 /// Copied CLI result. Payload holds the versioned success object; failures keep the
 /// stable error code, message and the authored-source location/diagnostics.
@@ -109,6 +127,10 @@ public:
     [[nodiscard]] bool Start(const ToolingPaths& tooling, const RenderGraphJobRequest& request);
     void Cancel();
     [[nodiscard]] bool IsActive() const noexcept;
+    /// Block the calling (GUI) thread until the active job finishes or milliseconds pass, emitting Finished
+    /// before returning. For short explicit operations whose caller must know the outcome now. True when no job
+    /// remains active.
+    [[nodiscard]] bool WaitForFinished(foundation::int32 milliseconds);
     /// Parse one CLI JSON document into a result; shared with tests for CLI equivalence.
     [[nodiscard]] static RenderGraphJobResult
     ParseOutput(const RenderGraphJobRequest& request, const QByteArray& output, foundation::int32 exitCode);
