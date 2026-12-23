@@ -1,4 +1,5 @@
 #include "internal/render_graph_shader_assistance.h"
+#include "internal/render_graph_shader_edits.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -217,7 +218,8 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
     }
     if (identity.isEmpty() == false)
     {
-        // Clearing the context also retires the previous preparation request.
+        cancelPreparation();
+        mResult = {};
         mDependencyDelay.stop();
         mShouldStartAnalysis = false;
         mAssistance.ClearContext();
@@ -232,6 +234,7 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
             mContexts->setCurrentIndex(index);
         }
         publishContexts();
+        Q_EMIT ResourceApiChanged();
         Q_EMIT TargetCodeChanged();
     }
     prepare();
@@ -341,6 +344,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
     if (project != mProject || epoch != mEpoch || manifest != mManifest || file != mFile || settings != mSettings)
     {
         mDependencyDelay.stop();
+        cancelPreparation();
         mShouldStartAnalysis = false;
         mAssistance.ClearContext();
         cancelTarget();
@@ -363,6 +367,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         mContextSource.clear();
         mHasInProcessRequest = false;
         mDependencies.clear();
+        mInterfaces.clear();
         mSourceDraft.clear();
         mDirectIncludes.clear();
         mContexts->setEnabled(canAssist());
@@ -388,16 +393,32 @@ void RenderGraphShaderAssistance::Update(const QString& project,
 
 void RenderGraphShaderAssistance::updateDependencies()
 {
-    bool hasChanged = false;
+    QMap<QString, QByteArray> interfaces;
+    // The in-process service already compares generated headers in refreshInProcess.
+    if (mIsInProcess == false)
+    {
+        for (const QString& file : mDocument.GetFiles())
+        {
+            if (file.endsWith(QStringLiteral(".lurender.json")) == true ||
+                file.endsWith(QStringLiteral(".lushader.json")) == true)
+            {
+                interfaces.insert(file, mDocument.GetDraft(file));
+            }
+        }
+    }
+    const bool hasInterfaceChange = mInterfaces.isEmpty() == false && interfaces != mInterfaces;
+    mInterfaces = Move(interfaces);
+    bool hasIncludeChange = false;
     for (QMap<QString, QByteArray>::const_iterator input = mDependencies.cbegin(); input != mDependencies.cend();
          ++input)
     {
         if (mDocument.GetDraft(input.key()) != input.value())
         {
-            hasChanged = true;
+            hasIncludeChange = true;
             break;
         }
     }
+    const bool hasChanged = hasIncludeChange == true || hasInterfaceChange == true;
     const QByteArray source = mDocument.GetDraft(mFile);
     if (hasChanged == false && source == mSourceDraft)
     {
@@ -416,7 +437,9 @@ void RenderGraphShaderAssistance::updateDependencies()
         // linked inputs and avoid walking their transitive includes again.
         return;
     }
-    const bool shouldRefresh = hasChanged == true || mSelectedContext.isEmpty() == false || mJob.IsActive() == true;
+    // A package edit need not start a language server for every unopened context.
+    const bool shouldRefresh = hasIncludeChange == true || mSelectedContext.isEmpty() == false ||
+                               mShouldStartAnalysis == true || mJob.IsActive() == true;
     mDirectIncludes = direct;
     QMap<QString, QByteArray> dependencies;
     QStringList pending = direct;
@@ -438,8 +461,10 @@ void RenderGraphShaderAssistance::updateDependencies()
         // The consumer's own URI, version and bytes can all match a late report
         // for an obsolete header. Retire that client before the debounce window.
         cancelPreparation();
+        mResult = {};
         mShouldStartAnalysis = true;
         mAssistance.ClearContext();
+        setStatus(QStringLiteral("Shader inputs changed. Refreshing draft declarations and completion…"));
         mDependencyDelay.start();
     }
 }
@@ -449,17 +474,41 @@ void RenderGraphShaderAssistance::RequestResourceApi()
     // Resource access functions come from the build's reflection, which the in-process context has not.
     const uint64 revision = mDocument.GetRevision();
     if (mIsInProcess == false && mRequestedResourceRevision != revision && mResourceApiRevision != revision &&
-        mDocument.GetDraft(mFile).contains("Resources") == true)
+        (mDocument.GetDraft(mFile).contains("Resources") == true ||
+         FindShaderBufferCallbacks(mDocument.GetDraft(mManifest), mFile).isEmpty() == false))
     {
         mRequestedResourceRevision = revision;
+        mShouldStartAnalysis = true;
         prepare();
     }
 }
 
+bool RenderGraphShaderAssistance::MatchesProgram(const QString& program) const
+{
+    if (mPreferredContext.isEmpty() == false)
+    {
+        return mPreferredContext == program;
+    }
+    if (mSelectedContext.isEmpty() == true || mSelectedContext == program)
+    {
+        return true;
+    }
+    // Like findPreferredContext, prefer an exact unit ID. The authored list
+    // names every program sharing the file, even those with their own unit.
+    return mContexts->findData(program) < 0 &&
+           mContexts->itemData(mContexts->findData(mSelectedContext), PROGRAMS_ROLE).toStringList().contains(program) ==
+               true;
+}
+
+bool RenderGraphShaderAssistance::HasCurrentResourceApi() const
+{
+    return mResourceApiRevision == mDocument.GetRevision() && mResult.isEmpty() == false &&
+           mResult.value(QStringLiteral("context")).toString() == mSelectedContext;
+}
+
 QJsonArray RenderGraphShaderAssistance::GetResourceApi() const
 {
-    return mResourceApiRevision == mDocument.GetRevision() ? mResult.value(QStringLiteral("resources")).toArray()
-                                                           : QJsonArray();
+    return HasCurrentResourceApi() == true ? mResult.value(QStringLiteral("resources")).toArray() : QJsonArray();
 }
 
 bool RenderGraphShaderAssistance::stageInProcess(const RenderGraphLuslContext& context)
@@ -930,8 +979,8 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
     }
     mResult = result.Payload;
     mResourceApiRevision = result.Request.Revision;
-    Q_EMIT ResourceApiChanged();
     setContexts(mResult);
+    Q_EMIT ResourceApiChanged();
     publish();
     mShouldStartAnalysis = false;
 }

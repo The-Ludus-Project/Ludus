@@ -6,6 +6,13 @@
 
 namespace ludus::editor
 {
+/// A requested callback upgrade. Preparation changes only the candidate snapshot.
+struct ShaderResourceEdit final
+{
+    QString File;
+    QString Function;
+};
+
 /// Produce offset-preserving views without comments and without comments or strings.
 /// False if a string or block comment is unfinished.
 [[nodiscard]] bool MaskShaderSource(const QString& source, QString& outDeclarations, QString& outCode);
