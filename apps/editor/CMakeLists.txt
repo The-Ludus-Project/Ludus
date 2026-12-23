@@ -927,6 +927,7 @@ target_link_libraries(ludus_editor_document_well PUBLIC Qt6::Widgets Ludus::Foun
 
 if(NOT EMSCRIPTEN AND (LUDUS_EDITOR_RENDER_PREVIEW OR LUDUS_BUILD_TESTS))
     ludus_editor_add_objects(ludus_editor_texture_display
+        src/internal/texture_comparison.h src/texture_comparison.cpp
         src/internal/texture_display_conversion.h src/texture_display_conversion.cpp)
     target_link_libraries(ludus_editor_texture_display PUBLIC Qt6::Widgets
         Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling)

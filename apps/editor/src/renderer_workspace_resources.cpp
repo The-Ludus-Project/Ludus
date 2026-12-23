@@ -16,6 +16,20 @@ using namespace foundation;
 void RendererWorkspace::setupResourceInspection()
 {
     mResourceInspectorOrNull = new RenderGraphResourceInspector(mDocument, *this);
+    connect(mResourceInspectorOrNull,
+            &RenderGraphResourceInspector::ProducerRequested,
+            this,
+            [this](const QVector<RenderGraphHistoryLocation>& path, const QString& node) {
+                if (mCanvas->GetHistory().VisitNodePath(path, node) == true)
+                {
+                    Q_EMIT GraphWorkspaceRequested();
+                    FocusActiveView();
+                }
+                else
+                {
+                    mResourceInspectorOrNull->ReportProducerFailure();
+                }
+            });
     const auto makeRequest = [this](const QString& endpoint, bool isOutput) {
         return RenderGraphResourceRequest{mCanvas->GetFile(),
                                           mCanvas->GetConfiguration(),
@@ -57,7 +71,8 @@ void RendererWorkspace::setupResourceInspection()
                     const RenderGraphTargetCatalogue& catalogue = mPreviewOrNull->GetTargetCatalogue();
                     const qsizetype index = catalogue.Find(name);
                     if (index >= 0 && catalogue.Targets.at(index).IsBuffer == false &&
-                        catalogue.Targets.at(index).IsSurface == false)
+                        catalogue.Targets.at(index).IsSurface == false &&
+                        catalogue.Targets.at(index).UnavailableReason.isEmpty() == true)
                     {
                         mTextureViewerOrNull->SelectTarget(name);
                         mViews->setCurrentWidget(mTextureViewerOrNull);
@@ -99,7 +114,10 @@ void RendererWorkspace::updateResourceInspection()
         {
             const QString description =
                 target.IsBuffer == true ? QStringLiteral("Buffer · no texture image") : DescribeTarget(target);
-            snapshot.Targets.append({target.Name, description, target.IsBuffer == false && target.IsSurface == false});
+            snapshot.Targets.append(
+                {target.Name,
+                 description,
+                 target.IsBuffer == false && target.IsSurface == false && target.UnavailableReason.isEmpty() == true});
         }
     }
 #endif

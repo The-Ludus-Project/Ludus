@@ -3,6 +3,7 @@
 #include "internal/graph_preview_size.h"
 #include "internal/light_transformer_preview_setup.h"
 #include "internal/preview_lighting.h"
+#include "internal/texture_comparison.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "renderer_light_transformer_encoder.h"
@@ -873,8 +874,7 @@ struct RenderGraphPreview::State final
     float64 InspectionCpuMilliseconds = 0;
     /// Limit automatic diagnostic snapshots to four per second during navigation.
     static constexpr int64 INSPECTION_INTERVAL_MILLISECONDS = 250;
-    uint64 InspectingGeneration = 0;
-    uint64 InspectingRevision = 0;
+    TextureFrame InspectingFrame;
     /// Ray path inspection: while frozen the live graph keeps Extraction as it was at the freeze.
     bool IsFrozen = false;
     RayPathFreeze Freeze;
@@ -2859,8 +2859,7 @@ void RenderGraphPreview::SetInspectedTarget(const QString& name)
     {
         mInspected = {};
         mInspectionStatus.clear();
-        mInspectedGeneration = 0;
-        mInspectedRevision = 0;
+        mInspectedFrame = {};
         Q_EMIT TargetInspected();
     }
 }
@@ -2879,7 +2878,7 @@ bool RenderGraphPreview::beginInspection()
         return false;
     }
     renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
-    if (activeOrNull == nullptr || mPresentedSession != state.Session || mPresentedGeneration == 0)
+    if (activeOrNull == nullptr || HasPresentedCatalogue() == false)
     {
         return false;
     }
@@ -2895,6 +2894,25 @@ bool RenderGraphPreview::beginInspection()
         return false;
     }
     const RenderGraphTarget& target = state.Active.Catalogue.Targets[index];
+    QString problem = target.UnavailableReason;
+    if (CanInspectTexture(target.Width, target.Height) == false)
+    {
+        problem = QStringLiteral("%1 × %2 exceeds the inspection budget. Reduce the target dimensions.")
+                      .arg(target.Width)
+                      .arg(target.Height);
+    }
+    else if (target.IsDepth == false && target.Encoding != format::ColorEncoding::Rgba8Unorm)
+    {
+        problem = QStringLiteral("Readback requires an RGBA8 or depth target. Select a supported output.");
+    }
+    if (problem.isEmpty() == false)
+    {
+        state.IsInspectionRequested = false;
+        mInspected = {};
+        mInspectionStatus = target.Name + QStringLiteral(" · ") + problem;
+        Q_EMIT TargetInspected();
+        return false;
+    }
     rhi::TextureHandle texture;
     rhi::TextureAspect aspect = rhi::TextureAspect::Color;
     const rhi::RasterStatus allocated = activeOrNull->GetResourceAllocation(target.Resource, texture, aspect);
@@ -2914,8 +2932,26 @@ bool RenderGraphPreview::beginInspection()
         Q_EMIT TargetInspected();
         return false;
     }
-    state.InspectingGeneration = mPresentedGeneration;
-    state.InspectingRevision = mPresentedRevision;
+    state.InspectingFrame =
+    {
+        .Name = target.Name,
+        .Graph = mPublishedOrigin.Graph,
+        .Configuration = mPublishedOrigin.Configuration,
+        .TargetChoice = mPublishedOrigin.TargetChoice,
+        .Generation = mPresentedGeneration,
+        .Revision = mPresentedRevision,
+        .Frame = state.Completed.Serial,
+        .Session = mPresentedSession,
+        .Samples = state.Completed.Samples,
+        .Transfer = target.Transfer,
+        .WorldToClip = mPresentedView.WorldToClip,
+        .CameraPositionWorld = mPresentedView.CameraPosition,
+        .CameraForwardWorld = mPresentedView.CameraForward,
+        .IsOrthographic = mPresentedView.OrthographicCamera,
+        .HasCamera = mHasPresentedView,
+        .IsAccumulationComplete = state.Completed.IsAccumulationComplete,
+        .HasExactNames = state.Active.Catalogue.HasExactRuntimeNames,
+    };
     state.InspectionTimer.start();
     QElapsedTimer inspectionCpuTimer;
     inspectionCpuTimer.start();
@@ -2931,8 +2967,7 @@ bool RenderGraphPreview::beginInspection()
                                    static_cast<float64>(state.InspectionTimer.nsecsElapsed()) /
                                        NANOSECONDS_PER_MILLISECOND);
     mInspected = {};
-    mInspectedGeneration = state.InspectingGeneration;
-    mInspectedRevision = state.InspectingRevision;
+    mInspectedFrame = state.InspectingFrame;
     mInspectionStatus =
         started == RenderTargetReadStatus::Undefined
             ? QStringLiteral("%1 holds no stored contents after the frame: its last pass discards it (Store = "
@@ -2953,6 +2988,12 @@ void RenderGraphPreview::finishInspection()
     {
         return;
     }
+    if (HasPresentedCatalogue() == false || state.InspectingFrame.Generation != mPresentedGeneration ||
+        state.InspectingFrame.Session != mPresentedSession || state.InspectingFrame.Name != state.InspectedName)
+    {
+        state.Inspector.Cancel();
+        return;
+    }
     if (status == RenderTargetReadStatus::Complete)
     {
         mInspected = state.Inspector.TakeTexture();
@@ -2965,8 +3006,7 @@ void RenderGraphPreview::finishInspection()
         mInspectionStatus =
             QStringLiteral("The %1 readback failed; select it again to retry.").arg(state.InspectedName);
     }
-    mInspectedGeneration = state.InspectingGeneration;
-    mInspectedRevision = state.InspectingRevision;
+    mInspectedFrame = state.InspectingFrame;
     Q_EMIT TargetInspected();
 }
 

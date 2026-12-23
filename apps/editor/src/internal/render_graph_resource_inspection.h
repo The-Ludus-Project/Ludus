@@ -38,6 +38,10 @@ struct RenderGraphResourceDetails final
     QString Type;
     QString Producer;
     QStringList Consumers;
+    QString QualifiedProducer;
+    QString ProducerNode;
+    QStringList QualifiedConsumers;
+    QVector<RenderGraphHistoryLocation> ProducerPath;
     QString ResourceName;
     QString Description;
     QString Problem;
@@ -92,6 +96,8 @@ public:
     void Reset();
     /// Pin/unpin the current endpoint and resource identity; pin survives graph navigation.
     void SetPinned(bool isPinned);
+    /// Report a failed canvas visit in the inspector that initiated it.
+    void ReportProducerFailure();
     /// Whether passive canvas hover is suspended for the current resource.
     [[nodiscard]] bool IsPinned() const;
     /// Current presentation for accessibility and regression checks.
@@ -101,6 +107,8 @@ public:
     /// True only for a named image in the attached, presented generation.
     [[nodiscard]] bool CanOpenInTextures() const;
 Q_SIGNALS:
+    /// Visit the resolved writer in its exact caller instance after a freshness check.
+    void ProducerRequested(const QVector<RenderGraphHistoryLocation>& path, const QString& node);
     /// Supply a current preview snapshot before refreshing this visible request.
     void PreviewRequested();
     /// Workspace must revalidate the generation and exact name before using its existing viewer.
@@ -111,11 +119,14 @@ protected:
     void done(foundation::int32 result) override;
 
 private:
+    void updatePin();
+
     const RenderGraphDocument& mDocument;
     RenderGraphResourceRequest mRequest;
     RenderGraphResourcePreviewSnapshot mPreview;
     QSize mReferenceSize;
     QString mPinnedResource;
+    QString mPinnedProducer;
     QString mOpenName;
     QByteArray mDraftIdentity;
     QString mIdentityConfiguration;
@@ -127,5 +138,6 @@ private:
     QLabel* mStatus;
     QCheckBox* mPin;
     QPushButton* mOpen;
+    QPushButton* mProducer;
 };
 } // namespace ludus::editor
