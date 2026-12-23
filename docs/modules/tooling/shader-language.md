@@ -1408,7 +1408,10 @@ luslc lsp --root shaders --include-directory _ludus_ray
 
 - **Workspace.** `--root` names the workspace; without it the server takes the
   client's `rootUri` from `initialize`. `--include-directory` and `--style`
-  work as for `luslc check`.
+  work as for `luslc check`. For an open `.luslh` header, use
+  `--translation-unit main/shade.lusl` to preprocess the including module
+  relative to the workspace root. The header keeps its own URI and edit
+  positions. Open `.lusl` documents still use their own module.
 - **Synchronization.** Documents open and change incrementally (UTF-16
   positions). Every change checks the document again, with the other open
   documents in place of their files on disk, and publishes its diagnostics:
@@ -1469,7 +1472,9 @@ generated `.lusl.slang` module stays Slang):
   headers below `_ludus_ray` and the generated `_ludus_graph/graph_schemas.luslh`)
   and returns `luslc lsp --root <context> --include-directory ...` as the server
   for the editor to start. The editor edits the source itself, with no wrapper
-  around it. `luslc` comes from the project SDK's `bin` directory or
+  around it. For a header, the Editor passes the selected program's source
+  as `--translation-unit`. Use an SDK with this option for header navigation.
+  `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
 
 ### Signature help

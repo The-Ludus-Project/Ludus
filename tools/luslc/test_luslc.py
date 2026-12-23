@@ -430,6 +430,37 @@ class LanguageServerTests(unittest.TestCase):
                 if server.process.poll() is None:
                     server.process.kill()
 
+    def test_header_navigation_uses_the_including_module_and_unsaved_header_offsets(self):
+        (self.root / "main.lusl").write_text('#include "common.luslh"\n#include "bridge.luslh"\n')
+        (self.root / "bridge.luslh").write_text('#include "draft.luslh"\n')
+        (self.root / "draft.luslh").write_text('#error The overlay must replace this file\n')
+        uri = (self.root / "draft.luslh").as_uri()
+        text = ("float32 Local(in float32 value) { return Scale(value); }\n"
+                "float32 Shade(in Light light) { return Local(light.Power); }\n")
+        server = LanguageServer(self.root, "--translation-unit", "main.lusl")
+        with server.process:
+            try:
+                server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+                server.notify("initialized", {})
+                server.notify("textDocument/didOpen", {"textDocument": {
+                    "uri": uri, "languageId": "lusl", "version": 1, "text": text}})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                start = {"line": 0, "character": 0}
+                server.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"range": {"start": start, "end": start}, "text": "// draft\n"}]})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                for line, name, target, target_line in ((1, "Scale", "common.luslh", 6), (2, "Local", "draft.luslh", 1)):
+                    definition = server.request("textDocument/definition", {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": line, "character": text.splitlines()[line - 1].index(name)}})["result"]
+                    self.assertEqual(definition["uri"], (self.root / target).as_uri())
+                    self.assertEqual(definition["range"]["start"], {"line": target_line, "character": 8})
+                self.assertEqual(server.close(), 0)
+            finally:
+                if server.process.poll() is None:
+                    server.process.kill()
+
     def test_serves_diagnostics_navigation_formatting_and_completion(self):
         server = self.server
         initialized = server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),

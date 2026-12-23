@@ -165,6 +165,13 @@ choose. The status bar's **Context** item offers the same choice:
    choose another context. A check mark shows the current one; each entry's
    tooltip names its programs, stage and manifest.
 
+In a package `.luslh` header, press **F12** on a call or **Ctrl+click**
+(**Cmd+click** on macOS) to jump to its definition. The Editor follows
+includes from executable `.lusl` programs, including nested includes, using
+the current drafts. If several programs include the header, the first in
+program ID order is selected initially. Choose another in **Shader context**
+when a declaration depends on which program includes the header.
+
 Choosing another context cancels a preparation still running for the previous
 one, so a late result is never shown for the new choice. The item reads the new
 context only once its preparation is accepted. It also closes an open
@@ -531,8 +538,9 @@ The same shortcut in a source tab uses that tab's line numbers.
 For a LUSL shader, the build first lowers it to a generated Slang module, and
 the window shows the code compiled from that module. Its lines still link to
 the `.lusl` source and to the authored `.luslh` headers it includes. When
-several programs share a header, run **Target Code** in the header to populate
-the context picker. Choose a program and select **Refresh**.
+several programs share a header, **Target Code** uses the same
+[shader context](#shader-context) as Go to Definition. After choosing
+another program, select **Refresh** to compile it.
 
 Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
 targets have no line map yet and are refused with that reason. The browser editor does not compile

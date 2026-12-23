@@ -222,7 +222,7 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
         mAssistance.ClearContext();
         cancelTarget();
         mSelectedContext = identity;
-        mShouldStartAnalysis = mFile.endsWith(QStringLiteral(".luslh")) == false;
+        mShouldStartAnalysis = true;
         mPreferredContext.clear();
         const QSignalBlocker blocker(mContexts);
         const int32 index = mContexts->findData(identity);
@@ -233,12 +233,7 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
         publishContexts();
         Q_EMIT TargetCodeChanged();
     }
-    // Target Code discovers the including programs of a header. Language assistance
-    // requires a program source.
-    if (mFile.endsWith(QStringLiteral(".luslh")) == false)
-    {
-        prepare();
-    }
+    prepare();
 #endif
 }
 
@@ -246,9 +241,7 @@ void RenderGraphShaderAssistance::publishContexts()
 {
     CodeShaderContextState state;
 #if !defined(Q_OS_WASM)
-    state.IsAvailable = mFile.endsWith(QStringLiteral(".slang")) == true ||
-                        mFile.endsWith(QStringLiteral(".lusl")) == true ||
-                        (mFile.endsWith(QStringLiteral(".luslh")) == true && mContexts->count() > 0);
+    state.IsAvailable = IsRenderGraphShaderSource(mFile);
 #endif
     state.Selected = mSelectedContext;
     state.Message = mStatus->toolTip();
@@ -372,7 +365,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         Q_EMIT TargetCodeChanged();
     }
 #if !defined(Q_OS_WASM)
-    if (IsRenderGraphShaderSource(file) == true && file.endsWith(QStringLiteral(".luslh")) == false)
+    if (IsRenderGraphShaderSource(file) == true)
     {
         updateDependencies();
     }

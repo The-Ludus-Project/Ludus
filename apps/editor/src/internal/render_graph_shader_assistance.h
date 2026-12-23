@@ -64,8 +64,8 @@ public:
     [[nodiscard]] QJsonArray GetResourceApi() const;
 
     /// Select the source's program context for shader assistance and Target Code.
-    /// For a LUSL header, Target Code supplies the list and Refresh compiles the selection.
-    /// For other shader sources, analyze the source in context `identity` (one of the last accepted preparation's
+    /// For a LUSL header, choose among the programs that include it.
+    /// Analyze the source in context `identity` (one of the last accepted preparation's
     /// context IDs), as the Shader context row and the status bar's picker do, then prepare it at once. Cancels any
     /// preparation still running for the previous context, so its late result is never published for the new one. An
     /// empty identity keeps the selection and prepares the list. No document or file changes; GUI thread only.
