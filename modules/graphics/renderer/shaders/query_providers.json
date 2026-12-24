@@ -14,7 +14,17 @@
       "resources": ["Triangles"],
       "result": "Hit: triangle index, world distance in meters and barycentrics. It carries no probability measure.",
       "fixture": "tests/sdk_consumer/rg2/query_providers",
-      "evidence": []
+      "evidence": [
+        {
+          "backend": "Metal",
+          "capability": "compute-storage",
+          "device": "Apple M5, macOS 26.6",
+          "result": "Passed",
+          "revision": "668d965e2f4265f9c44cd9500099416427f84b7f2c63921ad7c2aa360decf7f2",
+          "date": "2026-12-23",
+          "record": "https://github.com/The-Ludus-Project/Ludus/issues/3695#issuecomment-8020715627"
+        }
+      ]
     },
     {
       "id": "ComputeBvh",
@@ -27,7 +37,17 @@
       "resources": ["Triangles", "BvhNodes"],
       "result": "Hit: triangle index, world distance in meters and barycentrics. It carries no probability measure.",
       "fixture": "tests/sdk_consumer/rg2/query_providers",
-      "evidence": []
+      "evidence": [
+        {
+          "backend": "Metal",
+          "capability": "compute-storage",
+          "device": "Apple M5, macOS 26.6",
+          "result": "Passed",
+          "revision": "cd9ac7a39c4d2f357793a9fd461860e9d4203a1f433fe4838eb66dfe13866e1a",
+          "date": "2026-12-23",
+          "record": "https://github.com/The-Ludus-Project/Ludus/issues/3695#issuecomment-8020715627"
+        }
+      ]
     }
   ]
 }
