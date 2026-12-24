@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/world_coverage.h"
+#include "internal/world_terrain_materials.h"
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
@@ -210,6 +211,8 @@ struct PreviewAnalyticSurface final
     foundation::float32 Metallic = 0;             ///< [0,1].
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
 };
+using TerrainMaterialCache = QHash<QString, TerrainMaterialLayers>;
+
 struct RenderScene final
 {
     // Immutable decoded snapshot shared by every retained copy of the scene
@@ -292,6 +295,8 @@ struct RenderScene final
     [[nodiscard]] static bool LoadCookedLights(const resources::SceneDefinition& scene,
                                                graphics::renderer::LightSelection& outLights,
                                                QString& outError);
+    /// Immutable material page inputs for the next extraction and for viewport picking, by terrain entity.
+    TerrainMaterialCache TerrainMaterials;
     QVector<PreviewMesh> Meshes;
     QVector<PreviewTexture> Textures;
     QVector<PreviewObject> Objects;
@@ -328,7 +333,8 @@ struct RenderScene final
                                    const WorldDocument& world,
                                    RenderScene& outScene,
                                    QString& outError,
-                                   bool shouldComposeLighting = true);
+                                   bool shouldComposeLighting = true,
+                                   const TerrainMaterialCache& previousMaterials = {});
     /// Derive a private capture scene omitting one mesh instance by editor ID. Geometry and material bindings
     /// for the other objects and the original World are preserved. Failure leaves outScene unchanged.
     [[nodiscard]] bool TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const;

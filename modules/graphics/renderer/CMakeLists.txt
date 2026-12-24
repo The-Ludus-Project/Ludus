@@ -181,6 +181,9 @@ install(FILES include/ludus/graphics/renderer/detail/deferred_binding_slots.inc
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ludus/graphics/renderer/detail")
 install(FILES "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/conductor_spectrum.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material_program.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/scene_data.h" include/ludus/graphics/renderer/scene_shader_layout.h include/ludus/graphics/renderer/scene_query_layout.h include/ludus/graphics/renderer/lighting_layout.h include/ludus/graphics/renderer/deferred_layout.h include/ludus/graphics/renderer/detail/deferred_binding_slots.inc shaders/renderer_deferred_fullscreen.slang shaders/renderer_atmosphere.lusl shaders/renderer_atmosphere_layout.luslh include/ludus/graphics/renderer/lighting_layout.luslh shaders/renderer_atmosphere_layout.h shaders/renderer_atmosphere_transport.slang shaders/renderer_atmosphere_celestial.slang shaders/renderer_atmosphere_surface.slang shaders/renderer_cloud_layer.slang shaders/renderer_aurora_layer.slang shaders/renderer_voxel_cloud.slang shaders/renderer_mesh_lights.slang shaders/renderer_deferred_depth.lusl shaders/recipes.json shaders/renderer_light_transformer_query.slang "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_encoder_layout.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_layout.h" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/shaders/point_search.slang" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/include/ludus/foundation/geometry/detail/point_search_layout.h" shaders/renderer_gpu_preview_layout.h shaders/scene_shader.slang shaders/stochastic_reuse.slang shaders/primary_hit_record.slang shaders/scene_query.slang shaders/scene_analytic.slang shaders/emitter_chord.slang shaders/scene_edge_hit.slang shaders/scene_edge_visibility.slang shaders/geometry_sampling_layout.h shaders/photon_layout.h shaders/scene_payload.slang shaders/visibility_buffer.slang shaders/ray_shader.slang shaders/ray_shader.luslh shaders/scene_shader.luslh shaders/scene_payload.luslh shaders/scene_triangle_queries.luslh shaders/ray_triangle_loop.slang shaders/ray_line_visibility.slang shaders/ray_bvh_nodes.slang shaders/ray_bvh_box.slang shaders/ray_bvh_traversal.slang shaders/renderer_flat.lusl shaders/renderer_composite.lusl shaders/renderer_sdr_composite.lusl shaders/renderer_overlay.lusl shaders/renderer_selection_mask.lusl shaders/renderer_selection_outline.lusl shaders/renderer_grid.lusl shaders/renderer_material.lusl shaders/probe_volume_layout.h shaders/renderer_shadow.lusl shaders/renderer_output.lusl shaders/display_tone_mapping.slang shaders/renderer_gpu_preview.slang shaders/renderer_gpu_preview_software.slang shaders/renderer_gpu_preview_visibility_full.slang shaders/renderer_gpu_preview_hit_cached.slang shaders/renderer_gpu_preview_group32.slang shaders/renderer_gpu_preview_group64.slang shaders/renderer_gpu_preview_group128.slang shaders/renderer_gpu_preview_group8x8.slang shaders/renderer_gpu_preview_image.lusl shaders/renderer_reference.lusl shaders/renderer_reference_strand.lusl shaders/renderer_reference_strand_bridge.slang shaders/renderer_reference_strand_bridge.luslh shaders/reference_fiber.slang shaders/reference_fiber_layout.h shaders/reference_strand_scene.slang shaders/reference_strand_intersection.slang shaders/reference_strand_layout.h shaders/reference_strand_layout.luslh shaders/renderer_reference_optical.lusl shaders/renderer_reference_repeat_closest.lusl shaders/renderer_reference_repeat_visibility.lusl shaders/renderer_reference_permuted.lusl shaders/renderer_reference_transport.luslh shaders/renderer_reference_bindings.slang shaders/renderer_reference_bindings.luslh shaders/renderer_reference_optical_bindings.slang shaders/renderer_reference_optical_bindings.luslh shaders/renderer_reference_sky_layout.luslh shaders/ggx_albedo_table_layout.luslh shaders/wave_connection_layout.luslh shaders/wave_sampling_layout.luslh shaders/renderer_reference_layout.h shaders/metropolis_layout.h shaders/reference_light_sampling.slang shaders/renderer_surface_functions.slang shaders/renderer_eye.slang shaders/material_scattering.slang shaders/material_program.slang shaders/coated_diffuse.slang shaders/dielectric.slang shaders/reference_medium.slang shaders/reference_subsurface.slang shaders/coated_diffuse_layout.h shaders/renderer_environment_layout.h shaders/renderer_lit.lusl shaders/renderer_clear_coat_trial.lusl shaders/renderer_lit.luslh shaders/renderer_deferred_material.lusl shaders/renderer_deferred_lighting.lusl shaders/renderer_deferred_lighting_bindings.slang shaders/renderer_lit_bindings.slang shaders/renderer_environment_layout.luslh shaders/probe_volume_layout.luslh shaders/ltc_table.slang shaders/ltc_table_layout.h shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES
+    shaders/triangle_loop_queries.luslh
+    shaders/compute_bvh_queries.luslh
+    shaders/query_providers.json
     shaders/renderer_lusl_layout_probe.lusl
     shaders/renderer_gpu_preview_layout.luslh
     shaders/renderer_reference_layout.luslh
@@ -557,7 +560,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
         tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
-        tests/render_graph_edge_visibility_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+        tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
+        PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
         LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
@@ -576,6 +580,12 @@ if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
         ludus_configure_win32_target(ludus_native_float64_tests)
         ludus_attach_d3d12_agility(ludus_native_float64_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+        # The hosted runners' system WARP removes the device when a shader takes a float64 phase, exponential or
+        # polar form; the packaged 1.0.23 runs them. It has its own directory, because every executable beside a
+        # WARP folder loads it.
+        set_target_properties(ludus_native_float64_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native-float64")
+        ludus_attach_d3d12_warp(ludus_native_float64_tests)
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_native_float64_tests)
     ludus_compile_shader(TARGET ludus_native_float64_tests NAME native_float64 NATIVE_FLOAT64
@@ -786,6 +796,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.slang")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_tracing_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity.slang" COMPUTE WaveTracingParityMain
+        INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
+                "${renderer_shader_directory}/spectral_sensor.slang" "${renderer_shader_directory}/spectral_sensor_layout.h")
+    # The scalar, cone and spectrum cases compile without the scene queries.
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_scalar_parity
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity.slang" COMPUTE WaveScalarParityMain
         INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
@@ -1126,6 +1144,29 @@ function(ludus_add_native_edge_table_fixture target)
     target_compile_definitions(${target} PRIVATE LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY="${directory}")
 endfunction()
 
+# Edge parity (issues 3941, 3942 and 3960): cook the edge_hit or edge_visibility fixture once per named configuration for
+# the profiles RG2_TEST_PROFILES names in the calling scope, or the ray suite's own. Each configuration's runtime
+# package directory reaches the sources as LUDUS_RG3_<FIXTURE>_<CONFIGURATION>_DIRECTORY, and its path joins the target's
+# LUDUS_EDGE_PARITY_PACKAGES property.
+function(ludus_add_edge_parity_fixture target fixture)
+    set(source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/${fixture}")
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${target}/${fixture}")
+    ludus_stage_render_graph_fixture("${source}" "${staged}")
+    string(TOUPPER "${fixture}" fixture_definition)
+    foreach(configuration IN LISTS ARGN)
+        string(TOLOWER "${configuration}" configuration_suffix)
+        string(TOUPPER "${configuration}" configuration_definition)
+        set(name rg2_${fixture}_${configuration_suffix})
+        ludus_compile_render_graph(TARGET ${target} NAME ${name}
+            MANIFEST "${staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET ${name}_RUNTIME_PACKAGE PARENT_PATH directory)
+        target_compile_definitions(${target} PRIVATE
+            "LUDUS_RG3_${fixture_definition}_${configuration_definition}_DIRECTORY=\"${directory}\"")
+        set_property(TARGET ${target} APPEND PROPERTY LUDUS_EDGE_PARITY_PACKAGES "${${name}_RUNTIME_PACKAGE}")
+    endforeach()
+    target_include_directories(${target} PRIVATE "${source}/main_shaders")
+endfunction()
+
 # Disable every ToneMap and Antialias node of a staged root graph, so the graph exports clamped linear colour.
 include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/renderer/linear_graph.cmake")
 
@@ -1303,7 +1344,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         tests/render_graph_pool_render_tests.cpp tests/render_graph_default_render_tests.cpp
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
-        tests/render_graph_dxil_warp_tests.cpp "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
+        tests/render_graph_dxil_warp_tests.cpp tests/render_graph_edge_record_tests.cpp
+        "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     # The D3D12 backend loads any WARP folder beside the running executable, so each WARP choice has its own
     # directory, apart from the default one, where an incremental build may still hold a staged WARP.
     set_target_properties(ludus_render_graph_dxil_tests PROPERTIES
@@ -1325,6 +1367,10 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_native_edge_table_fixture(ludus_render_graph_dxil_tests)
+    # Structured-record edge parity (issue 3960); its CPU answers use the scene query oracle.
+    target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles)
+    ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_hit Records)
+    ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_visibility Records RecordsLoop)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::ShaderDevelopment Ludus::FoundationTime)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE
@@ -2873,37 +2919,14 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_mixed_query_tests.cpp)
     # Checked edge construction (issue 3941): raw MakeEdgeHit records against the CPU twin. The function spends no ray
     # query, so the compute BVH and native configurations bind the same packed hierarchy.
-    set(edge_hit_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_hit")
-    set(edge_hit_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edge_hit")
-    ludus_stage_render_graph_fixture("${edge_hit_source}" "${edge_hit_staged}")
-    foreach(configuration IN ITEMS Bvh Native)
-        string(TOLOWER "${configuration}" configuration_suffix)
-        string(TOUPPER "${configuration}" configuration_definition)
-        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_edge_hit_${configuration_suffix}
-            MANIFEST "${edge_hit_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
-        cmake_path(GET rg2_edge_hit_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH edge_hit_package_directory)
-        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-            "LUDUS_RG3_EDGE_HIT_${configuration_definition}_DIRECTORY=\"${edge_hit_package_directory}\"")
-    endforeach()
+    ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_hit Bvh Native Records)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_hit_tests.cpp)
-    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_hit_source}/main_shaders")
     # Edge visibility (issue 3942): both legs of a diffraction path against the CPU twin and an independent trace, once
     # per traversal strategy, by position in Slang and by name in LUSL.
-    set(edge_visibility_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility")
-    set(edge_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edge_visibility")
-    ludus_stage_render_graph_fixture("${edge_visibility_source}" "${edge_visibility_staged}")
-    foreach(configuration IN ITEMS Bvh Loop Native)
-        string(TOLOWER "${configuration}" configuration_suffix)
-        string(TOUPPER "${configuration}" configuration_definition)
-        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_edge_visibility_${configuration_suffix}
-            MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
-        cmake_path(GET rg2_edge_visibility_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH
-            edge_visibility_package_directory)
-        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-            "LUDUS_RG3_EDGE_VISIBILITY_${configuration_definition}_DIRECTORY=\"${edge_visibility_package_directory}\"")
-    endforeach()
+    ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_visibility Bvh Loop Native Records RecordsLoop)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_visibility_tests.cpp)
-    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_visibility_source}/main_shaders")
+    # The structured-record configurations that Direct3D 12 and WebGPU cook too (issue 3960).
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_record_tests.cpp)
     # The point-line PL3 parity oracle: a staged graph cooked again with scene_interface.line_traversal
     # "TriangleLoop", so the GPU tests compare the default BVH line walk with the linear scan.
     function(ludus_stage_line_scan_variant staged destination)

@@ -175,10 +175,19 @@ and each preset's revision rises when its values change.
 manifest (version 2): `climate` is `null`, or the LUWTH `bytes` as lowercase hex
 with their `sha256`. `DecodePlayableSnapshot` checks the digest and admits the
 bytes with `TryLoadClimate`. The first-person player then mounts them at Play's
-tick rate and reports the weather at the spawn. It advances the climate on
-Play's fixed ticks from the frame time to drive the clouds. Pausing and stepping
-that clock arrive with the Play session controls of
-[#1606](https://github.com/The-Ludus-Project/Ludus/issues/1606).
+tick rate and reports the weather at the spawn. In the first-person `Play` loop, `PlayerSimulation`
+uses the World `TickDriver` to consume the monotonic presentation timestamp.
+The fixed update runs the fluid surfaces and mounted climate together at 60 Hz
+before gameplay reads the weather. It collects the frame's events in tick order,
+carries the cloud map with the preceding wind when a deck exists, then publishes
+the completed tick for the celestial clock. The driver's frame clamp and
+four-tick catch-up limit apply to both simulations. Hidden and paused frames
+drop elapsed time. A fixed sky or absent Atmosphere still permits weather.
+
+The Play bar shows **Weather tick** for a World with a climate. **Pause** freezes
+that tick and **Step** advances it once. With the day–night cycle enabled,
+scrubbing, changing sky speed and **Reset to World** affect the celestial clock
+only. Stop and start Play to remount the saved climate at tick zero.
 
 **Clouds.** A World with both a climate and an Atmosphere draws the climate's
 clouds. The cloud coverage, type and density of the weather at the World
@@ -196,10 +205,11 @@ Atmosphere from the World's **Add** menu.
 
 **Installed SDK.** `Ludus::WeatherFormat`, `Ludus::ContentWeather` and
 `Ludus::GameplayWeather` are SDK components. The installed consumer
-(`tests/sdk_consumer/weather.cpp`) runs the golden corpus against them. An
-Editor test cooks the corpus climate spelled as a World member and checks that
-it produces the corpus bytes. The installed SDK therefore mounts the same
-cooked input that Editor Play packages.
+(`tests/sdk_consumer/weather.cpp`) runs the golden corpus against them. A second executable,
+`ludus_sdk_weather_player`, builds the first-person player's fixed update and
+snapshot reader against the installed libraries. It runs headlessly on the
+same climate and accepts a prepared `.luplay` file to check the Editor handoff.
+It rejects a climate whose fingerprint differs from the golden fixture.
 
 ## Edit a climate in the Environment tool
 
@@ -222,7 +232,8 @@ The tool works with Properties hidden.
 4. While the tool is shown, the viewport draws the domain, each region's edge
    and its feather depth as dashed outlines on the ground plane (Y = 0).
 5. **Preview** evaluates the authored climate at **Preview time**, a tick of
-   Play, at **Inspect X** and **Inspect Z**. It shows the contributing regions
+   Play, at **Inspect X** and **Inspect Z**. The readout identifies the climate,
+   revision, tick and World position. It shows the contributing regions
    with their weights, the temperature, humidity, cloud coverage,
    precipitation, ground wind and fog. The preview never changes the World.
    A note under each preset's fields says how its cloud values reach the
@@ -290,13 +301,57 @@ build. `ludus_gameplay_weather_tests` checks it natively. The browser presets
 build `tools/web-weather-probe`, and `./scripts/test web-emscripten-development`
 runs the same corpus under Node as `ludus_web_weather_corpus`.
 
+### Turn back during a storm
+
+The shared corpus also sends a probe along World Z = 0 from X = −900 m.
+At tick 4 it reaches the valley edge and begins a 16-tick storm override of
+clouds and cloud wind. At tick 12 it turns back and interrupts that override
+with an eight-tick blend to Clear. The replacement starts at the uninterrupted
+storm's exact sample at that tick, with override weight 32768/65536. It reaches
+Clear on leaving the valley. Coverage and density below are codes in units of
+1/65536. Wind is World XYZ in mm/s.
+
+| Tick | X (m) | Coverage | Density multiplier | Cloud wind |
+| --- | ---: | ---: | ---: | --- |
+| 11 | −625 | 58819 | 91587 | (11540, 250, 5770) |
+| 12, both sides of the handoff | −600 | 60621 | 93389 | (14000, 250, 7000) |
+| 13 | −625 | 56164 | 88932 | (14726, 250, 7363) |
+| 20 | −800 | 6554 | 39322 | (4000, 250, 2000) |
+
+The event addresses are (4, 0), (12, 1), (15, 2), (20, 3), (24, 4) and
+(24, 5). The digest covers every event, eleven probe samples and the final
+save. It must agree with a chunked run, a restore at tick 9 with the turn
+pending, and a replay with the camera on the ridge instead of in the valley.
+
+### Compare a preview with standalone Play
+
+The Editor case `[weather-play]` commits the two regions and four presets in
+one World edit, saves, reopens, inspects and prepares the World. The player
+reports these rates for climate 1, revision 1, tick 40, World X = −700 m,
+Z = 0 m, halfway through the valley feather.
+
+| Commands at tick zero | Environment authored (mm/h) | SDK projected (mm/h) | Player observed (mm/h) |
+| --- | ---: | ---: | ---: |
+| None | 3.000 | 3.000 | 3.000 |
+| Rain preset 3, override 5 | 3.000 | 6.000 | 6.000 |
+
+The precipitation-only command starts at tick 32, blends in over four ticks,
+holds for ten and blends out over four. The session saves identical bytes
+before and after previewing and emits no preview events. The player advances
+to tick 39, pauses and steps once. It compares integer codes and reports the
+accepted override and rates in µm/h as JSON. No further command intervenes.
+
+With a native Editor test build, run the case against the installed SDK on Linux
+from the source root. Omit the environment variable for the in-tree player.
+
+```bash
+./scripts/install-sdk linux-clang-development
+LUDUS_SDK_WEATHER_PLAYER="$PWD/out/build/sdk-consumer/linux-clang-development/ludus_sdk_weather_player" \
+  out/build/linux-clang-development/apps/editor/ludus_editor_tests '[weather-play]' -s
+```
+
 ## Not yet covered
 
-The runtime, its session control semantics, the World climate member, the
-Environment tool, Play packaging and the installed SDK components are in place.
-Still to come under [#1704](https://github.com/The-Ludus-Project/Ludus/issues/1704):
-driving the weather from the Play session's controls, which the built-in player
-gains with the session clock of [#1606](https://github.com/The-Ludus-Project/Ludus/issues/1606).
 Dragging region edges in the viewport is not yet supported; edit them in the
 tool. Seasonal schedule selection, altitude profiles, accumulated surface
 wetness ([#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707)) and

@@ -214,6 +214,7 @@ void ResolveGiProbeReceiverDraws(RenderScene& inoutScene)
 /// identities into its own so that an authored edit is a new scene.
 void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
 {
+    inoutScene.TerrainMaterials = authored.TerrainMaterials;
     inoutScene.StaticColliderEntityIds = authored.StaticColliderEntityIds;
     inoutScene.RenderableBinding = authored.RenderableBinding;
     inoutScene.TransformBinding = authored.TransformBinding;
@@ -1164,7 +1165,8 @@ bool RenderScene::Load(const QString& root,
                        const WorldDocument& world,
                        RenderScene& outScene,
                        QString& outError,
-                       bool shouldComposeLighting)
+                       bool shouldComposeLighting,
+                       const TerrainMaterialCache& previousMaterials)
 {
     outError.clear();
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
@@ -1704,9 +1706,14 @@ bool RenderScene::Load(const QString& root,
                                                    "a terrain before adding another.")
                                         .arg(MAX_PREVIEW_MESHES));
                     }
-                    if (BuildTerrain(terrain, build, outError) == false)
+                    build.Materials = previousMaterials.value(id);
+                    if (RefreshTerrain(terrain, build, outError) == false)
                     {
                         return Fail(outError, name + QStringLiteral(": ") + outError);
+                    }
+                    if (build.Materials.Weights.isEmpty() == false)
+                    {
+                        candidate.TerrainMaterials.insert(id, foundation::Move(build.Materials));
                     }
                     terrainVertices += static_cast<usize>(build.Mesh.Positions.size()) +
                                        static_cast<usize>(build.Water.Positions.size());

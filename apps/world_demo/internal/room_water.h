@@ -21,6 +21,10 @@ inline constexpr float64 DEFAULT_WATER_DEPTH = 0.5;
 inline constexpr float64 DEFAULT_WATER_MAX_SPEED = 4;
 /// Default linear damping of face velocity, per second, so a wake settles within a few seconds.
 inline constexpr float64 DEFAULT_WATER_DAMPING = 0.5;
+/// Default face speed below which calm water settles, in metres per second.
+inline constexpr float64 DEFAULT_WATER_SETTLE_SPEED = 0.001;
+/// Default elevation below which calm water settles, in metres.
+inline constexpr float64 DEFAULT_WATER_SETTLE_HEIGHT = 0.0005;
 /// Default solver substeps one Field::TryAdvance call may complete before it reports WorkLimit.
 inline constexpr usize DEFAULT_WATER_SUBSTEPS_PER_ADVANCE = 8;
 /// Default TryAdvance calls one tick may make; each resumes only the duration the previous call left.
@@ -46,6 +50,10 @@ struct WaterPolicy final
     float64 MaxSpeed = DEFAULT_WATER_MAX_SPEED;
     /// Linear face velocity damping per second.
     float64 MomentumDamping = DEFAULT_WATER_DAMPING;
+    /// Face speed below which calm water settles and stops costing solver work; zero never settles.
+    float64 SettleSpeed = DEFAULT_WATER_SETTLE_SPEED;
+    /// Elevation in metres below which calm water settles; zero never settles.
+    float64 SettleHeight = DEFAULT_WATER_SETTLE_HEIGHT;
     /// Solver substeps one Field::TryAdvance call may complete; nonzero.
     usize SubstepsPerAdvance = DEFAULT_WATER_SUBSTEPS_PER_ADVANCE;
     /// Field::TryAdvance calls one tick may make; nonzero.
@@ -63,7 +71,8 @@ struct WaterTickProgress final
 {
     /// Field::TryAdvance calls made: one normally, more when a WorkLimit was resumed.
     usize Advances = 0;
-    /// Solver substeps completed across those calls. Completed substeps are never run again.
+    /// Solver substeps completed across those calls; zero while the water is at rest or settled. Completed substeps
+    /// are never run again.
     usize Substeps = 0;
     /// Seconds the field advanced this tick; the fixed tick duration when the tick's water is complete.
     float64 AdvancedSeconds = 0;

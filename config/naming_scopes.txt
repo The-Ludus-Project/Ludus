@@ -23,6 +23,8 @@ tools/web-weather-probe
 modules/content/voxel_format
 modules/content/voxel
 tools/web-voxel-probe
+tools/web-catch2
+tools/web-edge-parity-probe
 tools/web-render-variables-probe
 modules/content/string_dictionary
 modules/content/string_dictionary_format

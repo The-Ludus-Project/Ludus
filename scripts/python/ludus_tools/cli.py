@@ -726,6 +726,24 @@ def cmd_render_graph(args) -> int:
         stride = inspect_buffer_stride(args.manifest, args.source, args.type, root=args.root, **options)
         payload = {"buffer_layout": {"stride": stride}}
         human = f"{stride} bytes per element"
+    elif args.graph_action == "providers":
+        from contextlib import nullcontext
+        from .render_graph_provider_library import describe, format_inventory
+        from .shader_context import capture_draft
+        if args.draft_stdin and not args.root:
+            raise ToolingError("RenderGraphSource", "--draft-stdin requires a new temporary --root directory.")
+        with (capture_draft(sys.stdin.buffer, args.root) if args.draft_stdin else nullcontext()):
+            helper = args.helper
+            if args.project:
+                from .render_graph_project import resolve_build_tools
+                options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest, helper=helper,
+                                                 assistance_only=True, store=_store(args))
+                helper = options["helper"]
+            if not helper:
+                raise ToolingError("MissingTools", "Select a project with --project, or supply --helper.")
+            inventory = describe(args.manifest, helper=helper, root=args.root, output=args.build_directory)
+        payload = {"provider_library": inventory}
+        human = format_inventory(inventory)
     elif args.graph_action == "shader-context":
         from contextlib import nullcontext
         from .shader_context import capture_draft, export_context
@@ -1209,6 +1227,18 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--tooling-root")
     context.add_argument("--store")
     context.set_defaults(func=cmd_render_graph)
+    providers = graphs.add_parser("providers",
+                                  help="list the query providers a package can bind, with rejections and evidence")
+    providers.add_argument("manifest", help="the package's .lushader.json build manifest")
+    providers.add_argument("--build-directory", help="build output whose current generation supplies compiled evidence")
+    providers.add_argument("--draft-stdin", action="store_true",
+                           help="read an immutable captured package from stdin into a new temporary --root")
+    providers.add_argument("--root")
+    providers.add_argument("--helper", help="shader helper directory of an SDK, instead of --project")
+    providers.add_argument("--project")
+    providers.add_argument("--tooling-root")
+    providers.add_argument("--store")
+    providers.set_defaults(func=cmd_render_graph)
     target = graphs.add_parser("shader-target",
                                help="compile one shader program context to target text with its source line map")
     target.add_argument("manifest")

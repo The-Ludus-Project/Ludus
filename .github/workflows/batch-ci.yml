@@ -3,7 +3,8 @@ name: Batched integration and promotion
 # Thanks to GitHub, "Reuse workflows" and "Events that trigger workflows":
 # the schedule runs trusted workflow definitions on main; reusable jobs check
 # out the frozen develop SHA. New develop pushes never cancel an active candidate.
-# Two automatic dispatches exist, each in place of a tick that captured nothing: the
+# Three automatic dispatches exist. batch-start.yml requests a batch when develop needs
+# one and none is waiting. The other two replace a tick that captured nothing: the
 # runner retry starts a batch that held back for it (batch-runner-retry.yml), and a
 # tick that waited while main advanced starts one from current main (unvalidated).
 # Manual dispatch is for retries and earlier qualification only.
@@ -211,8 +212,9 @@ jobs:
     # A red batch used to run its 2-hour sanitizer and macOS jobs to the end after
     # a 5-minute build failure had already rejected the candidate, holding the
     # queue for the fix. Watch the suites from trusted main code; once one fails,
-    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel. A
-    # first failure after LATE_FAILURE_SECONDS lets the batch finish instead.
+    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel as
+    # soon as another batch waits. With none waiting, or a first failure after
+    # LATE_FAILURE_SECONDS, the batch finishes instead.
     needs: snapshot
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04

@@ -197,11 +197,12 @@ bool Accepted(Status status) noexcept
 }
 Status RendererAdmission(rhi::DeviceHandle device, bool mutation = true) noexcept
 {
-    rhi::DeviceInfo info;
-    switch (rhi::GetDeviceInfo(device, info))
+    // Every renderer operation starts here, including each step of a reference capture.
+    bool isFrameOpen = false;
+    switch (rhi::GetDeviceStatus(device, isFrameOpen))
     {
         case rhi::DeviceStatus::Ready:
-            return mutation && info.FrameOpen ? Status::InvalidState : Status::Ready;
+            return mutation == true && isFrameOpen == true ? Status::InvalidState : Status::Ready;
         case rhi::DeviceStatus::InvalidHandle:
             return Status::InvalidHandle;
         case rhi::DeviceStatus::DeviceLost:

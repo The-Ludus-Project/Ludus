@@ -287,6 +287,16 @@ struct DeviceInfo final
 /// Ready/Pending/Failed/DeviceLost writes the snapshot; Failed/Lost still require destruction.
 [[nodiscard]] DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept;
 
+/// @brief Read only the state that admits an operation, without building a DeviceInfo.
+///
+/// Call this on paths that run per operation or per step. GetDeviceInfo also copies the profile, startup text and
+/// adapter description, and asks the native device for the latter.
+/// @param device Device to query.
+/// @param outIsFrameOpen Same value as DeviceInfo::FrameOpen; false unless the result is Ready. InvalidHandle
+/// preserves it.
+/// @return The status GetDeviceInfo would return for the same device.
+[[nodiscard]] DeviceStatus GetDeviceStatus(DeviceHandle device, bool& outIsFrameOpen) noexcept;
+
 /// Cancel pending startup or destroy a ready/failed/lost session; invalidates callback tokens
 /// before backend teardown. Clears device on success; borrowed surface copies become stale.
 /// InvalidHandle preserves device and cannot destroy another owner's session. Other owners'

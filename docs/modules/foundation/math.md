@@ -119,6 +119,9 @@ and restores the exponent with two normal powers of two. Check
 
 Build `ludus_native_float64_tests` with the pinned shader tools and run
 `ctest --test-dir <build> -V -R '^ludus_native_float64$' --no-tests=error`.
+On Windows this test's software adapter is the packaged WARP 1.0.23. The WARP
+built into Windows Server 2022 removes the device when a shader calls
+`ComputeComplexPhase64`, `ComputeComplexExponential64` or `MakeComplexPolar64`.
 The kernel reads and writes binary64 pairs as four 32-bit words. Its 529
 vectors include both signs of zero, both sides of the negative real axis,
 a phase sweep from −2π to 2π, and exponentials near the normal range limits.
@@ -136,13 +139,18 @@ This kernel needs no binary32 operations or 64-bit integers.
 The installed random parity consumer and native renderer exercise the same
 binary32 cases. Each component must be finite and within
 `1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
-fused operations and transcendental approximations. WGSL and Vulkan bound f32
-`sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹. The real and imaginary
-parts of polar and exponential results therefore also accept that error times
-`abs(real) + abs(imaginary)`. The comparison separately counts components outside
-the bound without that allowance. Physical qualification requires that count to
-be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
-for the browser command. See the
+fused operations and transcendental approximations.
+
+WGSL and Vulkan bound f32 `sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹.
+On an Intel UHD Graphics 620, the built-in `cos` put 3 of 120 components outside
+the bound. `MakeComplexPolar32` and `ComputeComplexExponential32` therefore reduce
+the phase to a quarter turn and evaluate a Taylor polynomial from basic
+operations. `EvaluateDoubleFloatPhase` uses the same polynomial. Past one turn,
+the reduction error grows with the phase like its binary32 spacing. Reduce long
+paths first, or use `DoubleFloat`.
+
+See [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
+for the browser command and the
 [GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
 
 ## Double-float (binary32 pair)
@@ -243,14 +251,16 @@ unfused one costs a few `u^2`.
   to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
   rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
 - **SPIR-V:** without `NoContraction` a driver may simplify `(a + b) - a` to
-  `b`, which makes every error term 0. Mesa's llvmpipe does. Slang 2026.1.2
-  ignores `precise` for SPIR-V, so `double_float_target.slang` decorates the sums
+  `b`, which makes every error term 0. Mesa's llvmpipe and Intel drivers do.
+  Slang 2026.1.2 ignores `precise` for SPIR-V, so `double_float_target.slang` decorates the sums
   and products of the error-free transformations with `NoContraction` itself.
 - **HLSL:** the same operations use `precise`.
 - **WGSL:** Slang keeps the operations as written, with parenthesized error terms
   and exact `f32` literals for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the
   parity corpus has 0 mismatches both with fused `fma` (arm64 Mac) and with `fma`
-  rewritten as a rounded product and a sum.
+  rewritten as a rounded product and a sum. WGSL has no `NoContraction`, so a browser on
+  Mesa's Vulkan drivers may still simplify the error terms; that pair is
+  [not yet qualified](https://github.com/The-Ludus-Project/Ludus/issues/3975).
 
 ### References
 

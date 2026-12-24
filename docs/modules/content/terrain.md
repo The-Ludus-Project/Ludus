@@ -621,12 +621,29 @@ complete drainage domain.
 
 ## Material rules and patch palettes (`terrain_materials.h`)
 
-A `TerrainMaterialRule` names a stable global material ID, a weight and three
-feathered `TerrainMaterialRange`s over elevation, slope and wetness. Membership
-is one inside a range and falls smoothly to zero over the feather width.
+A `TerrainMaterialRule` names a stable global material ID and a positive
+weight. Its optional ranges select elevation (metres), slope (rise over run),
+wetness, mean curvature (inverse metres) and angular distance from a compass
+bearing (degrees). Supply `TryComputeTerrainAspect` and
+`TryComputeTerrainCurvature` results when those ranges are constrained.
+A 355° bearing is 5° from north. Flats fail a directional rule. Use positive
+mean curvature for ridges and negative values for gullies or cliff feet.
+All derivatives use the grid's X and Z sample spacing. The plane regression
+requires the same slope class at 1 m and 10 m spacing, with slope within
+0.000001 m/m of 0.5 even at the edges.
+
+In layout version 2, membership is one within the inclusive interval and
+falls smoothly to zero across the feather outside it.
 `TryEvaluateTerrainMaterialWeights` multiplies the memberships by the rule
-weight and normalizes the rules at each sample to sum to one; a sample no rule
-admits takes the first rule and is counted in the summary.
+weight. Variation in [0, 1] bounds a fractional perturbation addressed by
+seed, column, row and material ID. Rules sharing an ID share that random
+draw. Normalize the resulting weights per sample. If all vanish, the first
+rule takes weight one and the summary counts an unmatched sample.
+An optional nonzero `PhysicalId` writes a separate caller-owned field for
+samples with positive membership. Last matching explicit write wins. Visual
+strength, random variation, fallback, paint and palette selection have no
+effect on that field. The Editor starts it at zero. A gameplay physics adapter
+is separate work.
 
 `TryBuildTerrainPatchPalettes` divides the grid's cells into patches of
 `TerrainPatchLayout::CellsPerPatch` and gathers each patch's palette from its
@@ -641,6 +658,67 @@ instead of dropping a layer, as the
 [surface material contract](../../architecture/terrain.md#surface-materials-and-attached-systems)
 requires. Physical soil remains a separate field; visual palette reduction never
 changes it.
+
+For incremental cooking, keep the last accepted source weights, palettes and
+patch bytes. Pass them to `TryRefreshTerrainPatchPalettes` with the current
+weights in the same order and with the same IDs, grid and layout. Otherwise
+request a full build with an empty previous view. `TerrainPatchUpdate` reports
+which patches were regenerated and the active input mask for each changed
+footprint. Overflow reports all offending patches without replacing accepted
+palettes or bytes. The World editor reevaluates the source grid, sums rules
+by global ID, then replays the separate paint layer. Comparing those combined
+weights includes shared edges, corners and the one-sample halo. Only changed
+footprints regenerate weight pages. Mesh and base-colour image generation
+still run over the full surface. See [authoring and picking](../../development/editor-workspace.md#s4-scene-authoring).
+
+### Lagazuoi material comparison
+
+The trial uses the [Dolomites-Survival winter assets](https://github.com/The-Ludus-Project/Dolomites-Survival/tree/667bffb9f4a60528d60848617644e168a7fc9f00/assets/terrain)
+at revision `667bffb9`. Crop rows and columns 888–912 inclusive from the
+1801 × 1801 DEM and the corresponding winter base-colour atlas. Keep the
+10 m spacing and subtract 2636 m from elevations to fit the Editor's local
+height range. The resulting 240 m square has 16 patches of 6 × 6 cells.
+The control maps the crop's texel centres to the same vertices as the
+rules. Both views use the same authored directional light and raster graph.
+
+| View (640 × 480) | Winter atlas | Authored rules, seed 2717 |
+| --- | --- | --- |
+| Editor viewport | ![Editor with the baked winter atlas](../../assets/terrain/lagazuoi-editor-baked.png) | ![Editor with the rule-generated weights](../../assets/terrain/lagazuoi-editor-rules.png) |
+| Native Run | ![Player looking along the baked ridge](../../assets/terrain/lagazuoi-run-baked.png) | ![Player looking along the rule-generated ridge](../../assets/terrain/lagazuoi-run-rules.png) |
+
+The Editor eye is (230, 275, 282) m looking at (0, 8, 0) m, +Y up, with a
+vertical field of view of 1 radian. The native player spawns at (117, 110,
+111) m, pitch −13° and yaw 38°. The rules put lighter snow on the crest and
+cool grey rock on the steep face. The background outside this crop is empty.
+
+On Linux with an Intel Core i5-8265U and UHD Graphics 620 (Vulkan), the
+Clang 23 development build (`-O1`) averaged **5.99 ms** per full cook during
+a concurrent build. The **3,136 bytes** of resident RGBA8 weights are
+16 × 7 × 7 × 4 bytes. This measures the crop only.
+
+For a Linux build with Editor preview and tests enabled, put the three files
+`lagazuoi-region.f32le.zlib`, `lagazuoi-winter-environment.gltf` and
+`lagazuoi-winter-4.bin` in `out/lagazuoi`. Run from the repository root with
+a Vulkan desktop session and a fresh output directory.
+
+```sh
+build=out/build/linux-clang-development
+cmake --build "$build" --target ludus_editor_tests ludus_terrain_player_trial
+python3 tests/sdk_consumer/cliff_world/material_trial.py out/lagazuoi "$build" out/material-trial
+```
+
+The trial saves and reopens the World, captures the Editor viewport graph,
+then runs the prepared snapshots through the native player scene, camera
+and raster renderer using the cliff trial driver. The original rule JSON
+is in `apps/editor/tests/terrain_material_trial.cpp` and the saved World.
+`metrics.json` records the mean of 100 full `BuildTerrain` calls, including
+mesh, fields, pages and colour baking. Resident weight bytes include shared
+edge copies and exclude palettes, scratch fields and the presentation image.
+
+Thanks to S. Tarquini, I. Isola, M. Favalli, A. Battistini and G. Dotta for
+[TINITALY, a digital elevation model of Italy with a 10 meters cell size](https://doi.org/10.13127/tinitaly/1.1),
+version 1.1, INGV (2023), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The views derive from the game's regional crop, rebased and recoloured here.
 
 ## River channels (`terrain_rivers.h`)
 

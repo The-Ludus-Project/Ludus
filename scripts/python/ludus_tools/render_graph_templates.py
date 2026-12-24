@@ -53,8 +53,11 @@ def template_files(identity, profiles, graph):
     graph._require(requirement is None or any(target in ('metal', 'spirv') for target in profiles),
                    'Capability', label,
                    f'select Metal or Vulkan; this template requires {REQUIREMENT_REPAIRS.get(requirement)}')
-    candidates = (Path(__file__).resolve().parents[3] / 'modules/graphics/renderer/render_graphs' / directory,
-                  Path(__file__).resolve().parent.parent / 'templates' / directory)
+    # A checkout, an installed SDK, or an installed ludus-tools package (scripts/python/setup.py).
+    module = Path(__file__).resolve()
+    candidates = (module.parents[3] / 'modules/graphics/renderer/render_graphs' / directory,
+                  module.parent.parent / 'templates' / directory,
+                  module.parent / 'render_graphs' / directory)
     source = next((path for path in candidates if path.is_dir()), None)
     graph._require(source is not None, 'Source', label, 'built-in template files are missing; repair the engine installation')
     snapshot = build.Snapshot(source)

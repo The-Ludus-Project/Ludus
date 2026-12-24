@@ -298,7 +298,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
                'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
                'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
-          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_shader_target test_render_graph_binding_cook -v
+          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_render_graph_provider_library test_shader_target test_render_graph_binding_cook -v
 """),
     # Play on Device (issue 3612): prepares the First-Play fixture World and reads and draws the packages with
     # the iPad player's own code. The iPadOS shader compiler is a separate Xcode component.

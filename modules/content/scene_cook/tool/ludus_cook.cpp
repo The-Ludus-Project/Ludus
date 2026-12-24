@@ -19,6 +19,9 @@
 //   ludus-cook biome check  ROOT DEFINITION... [--palette PALETTE] [--catalog CATALOG]
 //   ludus-cook biome format ROOT FILE... [--check]
 //   ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]
+//   ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]
+//                             [--baseline-terrain DIR] [--baseline-climate FILE]
+//   ludus-cook biome inspect  ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z
 //
 // `cook` writes OUTPUT/scene.luscn, OUTPUT/manifest.json and OUTPUT/LICENSE.txt
 // and prints the manifest. `pbrt`, `gltf`, `obj` and `import` write
@@ -39,10 +42,14 @@
 // relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates
 // the definitions as one library and, with --palette, a project palette against CATALOG (default
 // assets/catalog.json), printing each finding's property, message and repair; any finding exits 1. `biome format`
-// rewrites each *.biome.json or *.biomepalette.json in canonical form, upgrading older schemas; --check only reports
-// files that would change. `biome digest` prints order-independent definition, library and palette digests. Biome
-// paths are relative to ROOT (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented). Exit
-// status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
+// rewrites each *.biome.json, *.biomepalette.json or *.biomerecipe.json in canonical form, upgrading older schemas;
+// --check only reports files that would change. `biome digest` prints order-independent definition, library and palette
+// digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin) and LUWTH climate with
+// a recipe and prints digests and coverage; with a baseline it classifies that first, updates it and prints the
+// affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are relative to ROOT
+// (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
+// #biome-classification-eg2-implemented). Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130
+// cancelled.
 
 #include "biome_command.h"
 #include "tool_output.h"
@@ -159,7 +166,10 @@ int PrintUsage() noexcept
              "       ludus-cook identity apply ROOT MANIFEST SCHEMA WORLD OUTPUT\n"
              "       ludus-cook biome check ROOT DEFINITION... [--palette PALETTE] [--catalog CATALOG]\n"
              "       ludus-cook biome format ROOT FILE... [--check]\n"
-             "       ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]\n");
+             "       ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]\n"
+             "       ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]"
+             " [--baseline-terrain DIR] [--baseline-climate FILE]\n"
+             "       ludus-cook biome inspect ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z\n");
     return EXIT_USAGE;
 }
 

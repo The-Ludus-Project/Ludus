@@ -1,0 +1,56 @@
+#pragma once
+
+#include "player_cloud_weather.h"
+#include "player_fluid_surface.h"
+
+#include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/weather/weather_simulation.h>
+#include <ludus/gameplay/world/tick_driver.h>
+
+namespace ludus::first_person
+{
+/// One fixed clock for a Play World. The simulation thread advances the mounted climate and fluid surfaces
+/// together, before the frame samples the celestial instant and publishes the resulting view.
+class PlayerSimulation final
+{
+public:
+    /// Initialize a fresh session after mounting any climate and binding the surface geometry.
+    [[nodiscard]] bool Start(const graphics::renderer::AtmosphereDescription& atmosphere) noexcept;
+    /// Pause and resume both discard frame debt. The next running frame establishes a new baseline.
+    void SetPaused(bool isPaused) noexcept;
+    [[nodiscard]] bool Advance(foundation::time::Timestamp now, bool isVisible) noexcept;
+    /// Run exactly one tick while paused.
+    [[nodiscard]] bool Step() noexcept;
+    /// Run a scripted tick while playing, independent of presentation timing.
+    [[nodiscard]] bool AdvanceScriptedTick() noexcept;
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetTick() const noexcept
+    {
+        return mTick;
+    }
+
+    /// Accepted events in tick order, borrowed until the next frame or single step.
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const gameplay::weather::WeatherEvent>
+    GetWeatherEvents() const noexcept
+    {
+        return {mEvents.GetData(), mEventCount};
+    }
+
+    gameplay::weather::WeatherSimulation Weather;
+    PlayerCloudWeather Clouds;
+    PlayerFluidSurfaces Fluids;
+
+private:
+    static gameplay::world::Status tick(void* contextOrNull, gameplay::world::TickInput input) noexcept;
+    [[nodiscard]] bool advanceTick() noexcept;
+    static constexpr foundation::usize MAX_FRAME_EVENTS =
+        static_cast<foundation::usize>(gameplay::world::MAXIMUM_CATCH_UP_TICKS) *
+        gameplay::weather::MAX_WEATHER_EVENTS_PER_TICK;
+    foundation::StaticArray<gameplay::weather::WeatherEvent, MAX_FRAME_EVENTS> mEvents;
+    foundation::usize mEventCount = 0;
+    gameplay::world::TickDriver mDriver;
+    foundation::uint64 mTick = 0;
+};
+} // namespace ludus::first_person

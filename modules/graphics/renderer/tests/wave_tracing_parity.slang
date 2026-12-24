@@ -1,3 +1,4 @@
+#include "complex.slang"
 #include "elliptical_cone.slang"
 #include "math.slang"
 #include "raster_bindings.slang"
@@ -10,9 +11,15 @@ LUDUS_SHADER_BINDING(1) RWStructuredBuffer<uint4> Results;
 
 [shader("compute")][numthreads(LUDUS_WAVE_PARITY_CASE_COUNT, 1, 1)] void
 WaveTracingParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    EvaluateWaveSceneQueryFixture(dispatchThreadId.x);
+}
+
+    // Separate entry for the cases without scene queries. Mesa 26.2.4 needs more than 7 GB to compile the scene
+    // queries for an Intel UHD Graphics 620; the scalar, cone and spectrum cases must not depend on that.
+    [shader("compute")][numthreads(LUDUS_WAVE_PARITY_CASE_COUNT, 1, 1)] void WaveScalarParityMain(
+        uint3 dispatchThreadId : SV_DispatchThreadID)
+{
     uint index = dispatchThreadId.x;
-    if (index >= LUDUS_WAVE_PARITY_CASE_COUNT)
-        return;
     if (Cases[0].w == LUDUS_WAVE_PARITY_SPECTRUM_TAG)
     {
         float4 spectrumCase = asfloat(Cases[1 + index]);
@@ -26,14 +33,6 @@ WaveTracingParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
                           0,
                           0,
                           0));
-        return;
-    }
-    if (Cases[0].w == LUDUS_WAVE_PARITY_REGION_TAG || Cases[0].w == LUDUS_WAVE_PARITY_CONNECTION_TAG ||
-        Cases[0].w == LUDUS_WAVE_PARITY_UTD_CONNECTION_TAG ||
-        Cases[0].w == LUDUS_WAVE_PARITY_FRAUNHOFER_CONNECTION_TAG || Cases[0].w == LUDUS_WAVE_PARITY_CHAIN_TAG ||
-        Cases[0].w == LUDUS_WAVE_PARITY_DISTANT_TAG || Cases[0].w == LUDUS_WAVE_PARITY_UTD_EDGE_TAG)
-    {
-        EvaluateWaveSceneQueryFixture(index);
         return;
     }
     uint base = index * LUDUS_WAVE_PARITY_CASE_RECORDS;
@@ -97,8 +96,7 @@ WaveTracingParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 
 // Separate entry so the direct-DFT probe does not increase the fixture's scene-query shader cost.
 #include "wave_fft_parity_layout.h"
-    [shader("compute")][numthreads(1, 1, 1)] void WaveFftParityMain(uint3 dispatchThreadId : SV_DispatchThreadID)
-{
+[shader("compute")][numthreads(1, 1, 1)] void WaveFftParityMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     uint fixture = dispatchThreadId.x / LUDUS_WAVE_FFT_OPERATION_COUNT;
     uint operation = dispatchThreadId.x % LUDUS_WAVE_FFT_OPERATION_COUNT;
     uint inputBase = LUDUS_WAVE_FFT_SETTINGS_RECORDS + fixture * LUDUS_WAVE_CONNECTION_CELLS;

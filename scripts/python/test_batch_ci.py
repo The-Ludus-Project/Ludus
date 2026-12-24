@@ -631,7 +631,7 @@ class WatchTests(unittest.TestCase):
         real = [*gate, watched_job("native / Build-time budget", conclusion="failure", completed=START)]
         self.assertEqual(batch_ci.watch_decision(real, late), "stop")
 
-    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS):
+    def run_watch(self, listings, *, limit_seconds=batch_ci.WATCH_LIMIT_SECONDS, waiting=lambda now: True):
         now = [START]
         sleeps = []
 
@@ -650,7 +650,8 @@ class WatchTests(unittest.TestCase):
             sleeps.append(seconds)
             now[0] += timedelta(seconds=seconds)
 
-        result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds)
+        with mock.patch("batch_ci.has_waiting_batch", side_effect=lambda client, run_id: waiting(now[0])):
+            result = batch_ci.watch(client, 42, clock=lambda: now[0], sleep=sleep, limit_seconds=limit_seconds)
         return result, client.paths, sleeps
 
     def test_watch_polls_until_the_grace_period_after_a_failure(self):
@@ -663,6 +664,52 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(names, ["native / Build-time budget"])
         self.assertTrue(all(path == "actions/runs/42/jobs?filter=latest&per_page=100&page=1" for path in paths))
         self.assertTrue(set(sleeps) == {batch_ci.WATCH_INTERVAL_SECONDS})
+
+    def test_a_rejected_batch_runs_on_until_another_batch_waits(self):
+        # Batch 51486659444 was cancelled after an hour and the slot then sat empty for
+        # three, so its sanitizer and macOS jobs never reported.
+        failed = [watched_job("native / ASan and UBSan (1/4)", "in_progress"),
+                  watched_job("native / Build-time budget", conclusion="failure", completed=START)]
+        done = [*failed, watched_job(batch_ci.COMPLETION_JOB, "queued")]
+        grace_polls = self.GRACE // batch_ci.WATCH_INTERVAL_SECONDS
+        (should_stop, names), paths, _ = self.run_watch([failed] * (grace_polls + 60) + [done], waiting=lambda now: False)
+        self.assertEqual((should_stop, names), (False, ["native / Build-time budget"]))
+        self.assertEqual(len(paths), grace_polls + 61)
+        # A batch that arrives later stops it at the next poll.
+        arrival = START + timedelta(seconds=2 * self.GRACE)
+        (should_stop, _), _, sleeps = self.run_watch([failed] * 100, waiting=lambda now: now >= arrival)
+        self.assertTrue(should_stop)
+        self.assertEqual(sum(sleeps), 2 * self.GRACE)
+
+        # An unanswered check leaves the batch running.
+        def unavailable(now):
+            raise batch_ci.BatchError("HTTP 502")
+        with mock.patch("sys.stderr"):
+            (should_stop, _), _, _ = self.run_watch([failed] * (grace_polls + 3) + [done], waiting=unavailable)
+        self.assertFalse(should_stop)
+
+    def test_only_a_newer_run_with_new_changes_counts_as_waiting(self):
+        def waits(*runs, develop="d" * 40):
+            client = mock.Mock()
+            client.request.return_value = {"workflow_runs": [{"id": run_id, "status": status} for run_id, status in runs]}
+            client.head.side_effect = {"develop": develop, batch_ci.ATTEMPT_BRANCH: "a" * 40}.__getitem__
+            return batch_ci.has_waiting_batch(client, 42)
+        self.assertTrue(waits((50, "pending"), (42, "in_progress")))
+        self.assertTrue(waits((50, "queued"), (42, "in_progress")))
+        self.assertFalse(waits((42, "in_progress")))
+        self.assertFalse(waits((50, "completed"), (42, "in_progress"), (30, "pending")))
+        # A tick that would capture the candidate already rejected frees nothing.
+        self.assertFalse(waits((50, "pending"), (42, "in_progress"), develop="a" * 40))
+
+    def test_a_run_ends_by_itself_only_if_its_promotion_was_evaluated(self):
+        for conclusion, expected in (("skipped", True), ("failure", True), ("success", True),
+                                     ("cancelled", False), (None, False)):
+            with self.subTest(conclusion=conclusion):
+                jobs = [watched_job(batch_ci.PROMOTION_JOB, conclusion=conclusion)]
+                self.assertIs(batch_ci.has_run_to_end(jobs), expected)
+        self.assertFalse(batch_ci.has_run_to_end([]))
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/batch-ci.yml").read_text()
+        self.assertIn(f"    name: {batch_ci.PROMOTION_JOB}\n", split_jobs(workflow)["promote"])
 
     def test_watch_fails_open_when_listing_or_time_runs_out(self):
         error = batch_ci.BatchError("HTTP 502")
@@ -794,8 +841,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("unvalidated", promote)
 
     def test_only_a_stale_scheduled_run_dispatches_the_batch_coordinator(self):
-        # The schedule starts batches. The runner retry replaces a tick that held back
-        # for it (HeldBatchTests), and a tick that waited out a promotion replaces
+        # The schedule and the batch starter start batches; the starter first checks that
+        # none is waiting (test_batch_start). The runner retry replaces a tick that held
+        # back for it (HeldBatchTests), and a tick that waited out a promotion replaces
         # itself once. A dispatch per develop merge, or one that a dispatched run can
         # repeat, floods the run list with replaced and cancelled requests.
         dispatch = r"gh workflow run [\"']?batch-ci\.yml"

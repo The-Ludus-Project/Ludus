@@ -11,5 +11,8 @@ TEST_CASE("Every golden route agrees and reproduces the recorded digest", "[weat
     REQUIRE(weather_testing::TryComputeWeatherGoldenDigest(digest) == true);
     INFO("Low " << digest.Low << " High " << digest.High);
     CHECK(digest == weather_testing::EXPECTED_WEATHER_GOLDEN_DIGEST);
+    REQUIRE(weather_testing::TryComputeHandoffDigest(digest) == true);
+    INFO("Handoff low " << digest.Low << " high " << digest.High);
+    CHECK(digest == weather_testing::EXPECTED_HANDOFF_DIGEST);
     CHECK(weather_testing::RunWeatherGoldenCorpus() == true);
 }

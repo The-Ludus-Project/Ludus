@@ -2,6 +2,7 @@
 // with Properties hidden, including refused edits in the panel, the region overlay, undo, save and reopen, and
 // removal behind a confirmation.
 #include "entropy_fixture.h"
+#include "internal/playable_world.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/viewport_object_interaction.h"
@@ -9,19 +10,25 @@
 #include "internal/world_climate.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_workspace.h"
+#include "world_climate_fixture.h"
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QRectF>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -191,6 +198,88 @@ TEST_CASE("The Environment tool authors both regions in one World transaction wi
     CHECK(status.text().contains(u"Climate removed"_s) == true);
     workspace.Undo();
     CHECK(workspace.Document().Draft().value(WORLD_CLIMATE) == applied);
+}
+
+TEST_CASE("The saved Environment preview and standalone Play distinguish the rain override",
+          "[world][climate][weather-play]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString relative = u"valley.world.json"_s;
+    const QString path = directory.filePath(relative);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
+                        path) == true);
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(directory.path(), relative, world, error) == true);
+    const foundation::usize history = world.GetHistory().GetCount();
+    REQUIRE(world.SetClimate(tests::MakeGoldenWorldClimate(), error) == true);
+    REQUIRE(world.GetHistory().GetCount() == history + 1);
+    const QByteArray saved = world.Encode();
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(saved) == saved.size());
+    file.close();
+
+    WorldWorkspace workspace;
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    QWidget properties;
+    workspace.TakePropertiesPanel(&properties)->hide();
+    WorldEnvironmentPanel& panel = Find<WorldEnvironmentPanel>(workspace, u"worldEnvironmentPanel"_s);
+    Find<QTabWidget>(workspace, u"worldSidebarLists"_s).setCurrentWidget(&panel);
+    Find<QSpinBox>(panel, u"worldEnvironmentPreviewTick"_s).setValue(40);
+    QDoubleSpinBox& position = Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectX"_s);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectZ"_s).setValue(0);
+    position.setValue(400);
+    CHECK(panel.GetInspection().contains(u"Ridge"_s) == true);
+    position.setValue(-700);
+    const QString inspection = panel.GetInspection();
+    INFO(inspection.toStdString());
+    REQUIRE(inspection.contains(
+                u"Authored preview · climate 1, revision 1 · tick 40 · World X -700.00 m, Z 0.00 m"_s) == true);
+    CHECK(inspection.contains(u"Valley"_s) == true);
+    CHECK(inspection.contains(u"Default"_s) == true);
+    CHECK(inspection.contains(u"precipitation 3.000 mm/h"_s) == true);
+
+    const QString snapshot = directory.filePath(u"valley.luplay"_s);
+    const bool isPrepared = PrepareSavedPlayableWorld(directory.path(), relative, u"raster"_s, snapshot, error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    QProcess player;
+    const QString executable = qEnvironmentVariable("LUDUS_SDK_WEATHER_PLAYER", QStringLiteral(LUDUS_WEATHER_PLAYER));
+    player.start(executable, {snapshot});
+    REQUIRE(player.waitForFinished() == true);
+    INFO(player.readAllStandardError().toStdString());
+    REQUIRE(player.exitStatus() == QProcess::NormalExit);
+    REQUIRE(player.exitCode() == 0);
+    const QByteArray receipt = player.readAllStandardOutput();
+    INFO(receipt.toStdString());
+    const QJsonObject report = QJsonDocument::fromJson(receipt).object();
+    CHECK(report.value("climate"_L1).toInt() == 1);
+    CHECK(report.value("revision"_L1).toInt() == 1);
+    CHECK(report.value("tick"_L1).toInt() == 40);
+    CHECK(report.value("xWorld"_L1).toInt() == -700);
+    CHECK(report.value("zWorld"_L1).toInt(1) == 0);
+    const QJsonObject control = report.value("control"_L1).toObject();
+    CHECK(control.value("override"_L1).isNull() == true);
+    CHECK(control.value("projectedUmPerHour"_L1).toInt() == 3000);
+    CHECK(control.value("observedUmPerHour"_L1).toInt() == 3000);
+    const QJsonObject rain = report.value("rain"_L1).toObject();
+    CHECK(rain.value("projectedUmPerHour"_L1).toInt() == 6000);
+    CHECK(rain.value("observedUmPerHour"_L1).toInt() == 6000);
+    const QJsonObject active = rain.value("override"_L1).toObject();
+    CHECK(active.value("id"_L1).toInt() == 5);
+    CHECK(active.value("applyTick"_L1).toInt() == 32);
+    CHECK(active.value("ordinal"_L1).toInt() == 4);
+    CHECK(active.value("preset"_L1).toInt() == 3);
+    CHECK(active.value("holdTicks"_L1).toInt() == 10);
+    // Re-evaluate the same probe after Play. The live command must never change the authored result.
+    position.setValue(-600);
+    position.setValue(-700);
+    CHECK(panel.GetInspection() == inspection);
+    CHECK(panel.HasPendingEdits() == false);
+    CHECK(workspace.Document().Encode() == saved);
 }
 
 TEST_CASE("The Environment tool keeps unapplied edits when the World refreshes",

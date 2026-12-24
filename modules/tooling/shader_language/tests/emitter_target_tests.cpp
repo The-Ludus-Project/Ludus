@@ -68,6 +68,11 @@ std::string LowerInto(Files& inoutFiles,
     language::LoweringOptions options;
     options.Emit.ShouldCheckBounds = shouldCheckBounds;
     options.Check.Arguments = arguments;
+    if (arguments == language::ArgumentRule::Compatible)
+    {
+        // Strict style asks each rule for a different spelling of a writable parameter's name.
+        options.Check.Style = language::StyleSetting::Off;
+    }
     language::LoweringResult result;
     const language::Status outcome = language::LowerToSlang(request, options, result);
     std::string diagnostics;
@@ -991,8 +996,9 @@ void Main(in uint32x3 id : DispatchThreadId)
 
 namespace
 {
-/// A compute module whose Main calls `calls`. The parameter names suit both argument rules, so a
-/// marked and a directional spelling of the same calls differ in nothing else.
+/// A compute module whose Main calls `calls`. The parameter names suit the directional rule, and
+/// LowerInto checks no style under the compatible one, so a marked and a directional spelling of the
+/// same calls differ in nothing else.
 Files MakeArgumentFiles(std::string_view calls)
 {
     Files files;
@@ -1563,7 +1569,7 @@ void Main(in uint32x3 dispatchThread : DispatchThreadId)
     RayQueryContext queries = GetStubQueries();
     IncidentLightSample light = GetStubLight();
     SurfaceHit hit = void;
-    if (LoadVisibilitySurface(scene = scene, launch = launch, queries <=> queries, hit => hit) != SceneQuery::Surface)
+    if (LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit) != SceneQuery::Surface)
     {
         return;
     }
@@ -1593,7 +1599,7 @@ TEST_CASE("ShaderCompiler maps the visibility-origin warning without changing th
         const std::string diagnostics = GetDiagnostics(warned);
         INFO(diagnostics);
         REQUIRE(warnedStatus == compiler::Status::Ready);
-        CHECK(diagnostics.find("shaders/main.lusl(22,73): warning LUSL0561: starting visibility at the raw surface "
+        CHECK(diagnostics.find("shaders/main.lusl(22,101): warning LUSL0561: starting visibility at the raw surface "
                                "position can hit the same triangle; pass the surface hit as 'receiver = hit'") !=
               std::string::npos);
         compiler::Result silent;

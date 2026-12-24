@@ -1189,8 +1189,7 @@ Declare slots in the build manifest's optional `query_slots` list:
   "providers": [
     {"id": "Loop", "type": "LoopTriangleQueries",
      "source": "main_shaders/loop_queries.luslh", "resources": ["Triangles"]},
-    {"id": "Bvh", "type": "BvhTriangleQueries",
-     "source": "main_shaders/bvh_queries.luslh", "resources": ["Triangles", "BvhNodes"]}
+    {"id": "Bvh", "implementation": "Ludus.ComputeBvh"}
   ]
 }]
 ```
@@ -1204,7 +1203,14 @@ Declare slots in the build manifest's optional `query_slots` list:
 | `resources` | The prepared resources the slot admits: `Triangles` and `BvhNodes`. Each provider lists the subset it reads. |
 | `profiles` | Optional subset of the manifest profiles. A provider may narrow it further. |
 | `default` | Optional provider used when a pass names none. |
-| `providers` | At most 8 per slot, each with an `id`, a unique LUSL `type`, a package-relative `.luslh` `source`, its `resources` and optional `requires` (up to 4 `Component` slot IDs) and `profiles`. |
+| `providers` | At most 8 per slot, each with an `id`, a unique LUSL `type`, a package-relative `.luslh` `source`, its `resources` and optional `requires` (up to 4 `Component` slot IDs) and `profiles`. An SDK provider is only an `id` and the `implementation` it references. |
+
+`Loop` is project-owned; `Bvh` references an implementation that the SDK
+installs. The SDK provides `Ludus.TriangleLoop` and `Ludus.ComputeBvh`, listed
+in `query_providers.json` beside its shader helpers. A reference takes its type,
+source and resources from the SDK that cooks the package, and the build stops
+with the missing ID when that SDK does not install it. The easiest way to add
+either kind is the [Algorithm Library](#use-the-algorithm-library).
 
 A provider header includes `scene_triangle_queries.luslh` and implements both
 queries. This one wraps the engine triangle loop:
@@ -1244,8 +1250,9 @@ call its own code instead of an engine traversal, under the same packed-triangle
 contract as a [custom traversal](#reuse-ray-callbacks-in-compute-pipelines).
 
 Bind a provider on a compute ray pass with **Invocation → Ray traversal → Query
-provider**, then set **Query slot** and, optionally, **Query provider**. Both the
-Properties panel and the canvas pipeline editor show these fields. In JSON:
+provider**, then set **Query slot** and, optionally, **Query provider**, or press
+**Choose from Library…** to compare the available ones. Both the Properties panel
+and the canvas pipeline editor show these fields. In JSON:
 
 ```json
 "invocation": {"type": "Compute", "dimensions": "ColorTarget",
@@ -1298,7 +1305,88 @@ Each diagnostic names the graph file, configuration, node path and field
 | Undeclared resource | Names the resource that the provider's engine calls read. Add it to the provider and slot, or call another query. |
 | Specialization overflow | The `luslc` budget error. Increase `budgets.specializations` or reduce the provider's template uses. |
 
-Limits of this profile:
+#### Use the Algorithm Library
+
+The **Algorithm Library** lists the query providers a ray pass can bind, from
+the open package and the selected SDK. Open it in one of these ways:
+
+- Right-click a scene ray pass on the canvas (or press the Menu key) and choose
+  **Choose Query Provider...**. Properties can stay hidden.
+- In Properties or modal Details, press **Choose from Library…** in the
+  Invocation part.
+- Choose **View → Algorithm Library** for a tool window that stays open, or run
+  **Show in Algorithm Library** in the Code tab of a provider source.
+
+Bind a provider from a clean project:
+
+1. Create a graph from the **Compute ray tracing** template, enter its
+   `transport` Subgraph and select the `primary` pass.
+2. Choose **Choose Query Provider...**. **Pass** names the graph file,
+   configuration and node, and what it binds now.
+3. Select `Ludus.ComputeBvh` or `Ludus.TriangleLoop` and press Return or
+   **Bind**. The first binding also declares a `SceneTriangles` slot.
+4. The template's pass offers its traversal as a public option, which a provider
+   replaces. The confirmation lists each option and override it removes and the
+   passes that share the node. **Cancel** is the default and changes nothing.
+5. Build, or let Live Preview build. Save publishes the binding.
+
+Each choice is one Undo step across the manifest and the graphs.
+
+**Read a choice.** Compatible providers come first; the one the pass binds is
+marked *Bound*. The details show the full implementation ID, owner, source and
+source revision, interface, role, stage, resources, targets, result, fixture and
+every pass that uses it. Three separate lines state the evidence:
+
+| Line | Meaning |
+| --- | --- |
+| Source check | `luslc` accepted the provider in this draft against its interface and declared resources. |
+| Compiled | The package's last published build contains it, for the listed targets. |
+| Measured | A recorded run compared its results on a device. The line names the backend, device, date and record. Without one, neither other line shows that the results are correct. |
+
+A build or measurement of an older source revision is marked as such. Providers
+under **Not compatible** stay selectable: they name the missing requirement
+(interface, role, stage, resource, target, source, dependency or installation),
+the shortest path of `slot.provider` steps to it and the repair.
+
+**Make it your own.** **Create Project Draft…** copies the selected provider into
+a new `.luslh` file of the package, under a new provider ID and struct type, and
+can bind the pass to it. SDK sources are never edited; **Open Source** shows them
+read-only. For a project provider that several passes use, **Open Source** lists
+those passes first, because an edit changes all of them. Renaming or moving the
+file updates its provider declaration.
+
+**Share it.** Every pass can name the provider explicitly, including a pass in
+another configuration: select it under **Pass** and bind again. **Set Slot
+Default…** changes the passes that name no provider, after listing them.
+Adding a second provider never changes those passes: the slot keeps the previous
+one as its `default`.
+
+**Repair a broken binding.** If a provider or slot was removed, the library shows
+the pass's failure and dependency path above the list. Bind another provider, or
+correct **Query provider** in Details. While a replacement fails to build, the
+viewport keeps drawing the last accepted generation; the library names that
+generation and the candidate's diagnostic separately.
+
+The list describes the draft it was read from. After another edit, editing
+buttons wait for the new list, which starts by itself while the window is open.
+
+The same inventory is available without the Editor:
+
+```bash
+ludus render-graph providers graphs/Main/main.lushader.json --project .
+```
+
+Add `--json` before `render-graph` for the Editor's structured form, and
+`--build-directory` to include compiled generations. The Editor builds with the
+same command as the CLI, so both bind the same implementations;
+`build-report.json` records each binding's implementation ID, owning package and
+source revision under `query_bindings`.
+
+Limits: the library covers `SceneTraversal` query slots of scene ray passes. It
+lists the open package and the selected SDK, not other projects. Pasting a pass
+into another package does not copy its query slot; bind it again there.
+
+#### Query provider limits
 
 - `TriangleQueries` takes no excluded triangles. Callback queries that exclude
   triangles, such as a visibility test that skips its own surface, use the
@@ -9123,7 +9211,7 @@ native and Luau providers and requires identical results. Linux batch jobs run
 both suites, and `tests/build_contract/windows_qualification.py` requires both
 from the MSVC runtime and AddressSanitizer builds. Browser presets have no
 Catch2, so `tools/web-render-variables-probe` compiles the same test sources
-for Wasm and runs them under Node as `ludus_web_render_variables_tests`. The
+for Wasm against the stand-in in `tools/web-catch2` and runs them under Node as `ludus_web_render_variables_tests`. The
 `WorkerQueue` case is skipped there because the browser build has no worker
 thread; the deferred-job cases still cover `Complete`, `Cancel` and `Retry`.
 The Luau replay is native-only. To run the browser suite:
@@ -15806,7 +15894,8 @@ Admitting the edge as a silhouette of the source's exterior sector stays with th
 UTD solver. The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
 records agree on every classification, face, instance, generation and hierarchy
 cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
-that parity has run.
+that parity has run. The fixture's `Records` configuration passes the records
+through an ordered structured Buffer, the form WebGPU and Direct3D 12 can cook.
 
 #### Test visibility at a diffraction point
 
@@ -15855,7 +15944,10 @@ not supported.
 The `edge_visibility` fixture runs 61 cases at four scales and positions through the
 compute BVH, triangle loop and native traversals. Its records match an independent
 CPU scan of every triangle; the [GPU coverage ledger](gpu-coverage-ledger.md) lists
-the backends. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
+the backends. The `Records` and `RecordsLoop` configurations use an ordered
+structured Buffer for WebGPU and Direct3D 12, and a
+[browser probe](tools/web-browser-tests.md#edge-record-parity-on-webgpu) runs them on
+WebGPU. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
 has the full rules.
 
 #### Toggle RGB and Wave with a Graph setting

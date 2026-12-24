@@ -10,6 +10,7 @@
 #include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_geography.h"
+#include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 
@@ -24,11 +25,14 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScrollArea>
@@ -154,6 +158,26 @@ public:
         addField(QStringLiteral("samples"), QStringLiteral("Samples per side"));
         PaintSurface->setObjectName(QStringLiteral("worldTerrainPaintSurface"));
         mForm->addRow(PaintSurface);
+        Rules = new QPlainTextEdit(this);
+        Rules->setObjectName(QStringLiteral("worldTerrainRules"));
+        Rules->setAccessibleName(QStringLiteral("Material rules JSON"));
+        Rules->setPlaceholderText(QStringLiteral("Empty uses the snow line profile."));
+        Rules->setToolTip(
+            QStringLiteral("IDs: 1 Grass, 2 Dirt, 3 Rock, 4 Mud, 5 Snow. Ranges are [minimum, maximum, feather]. "
+                           "Altitude in metres, slope in m/m, aspect distance from facingDegrees, curvature in 1/m."));
+        constexpr int32 RULE_LINES = 8;
+        Rules->setMinimumHeight(fontMetrics().lineSpacing() * RULE_LINES);
+        Rules->setTabChangesFocus(true);
+        Example = new QPushButton(QStringLiteral("Start with example rules"), this);
+        Example->setObjectName(QStringLiteral("worldTerrainExampleRules"));
+        mForm->addRow(Example);
+        mForm->addRow(Rules);
+        MaterialInfo = new QLabel(this);
+        MaterialInfo->setObjectName(QStringLiteral("worldTerrainMaterialInfo"));
+        MaterialInfo->setTextFormat(Qt::PlainText);
+        MaterialInfo->setWordWrap(true);
+        MaterialInfo->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        mForm->addRow(MaterialInfo);
         addField(QStringLiteral("snowLine"), QStringLiteral("Snow line (m)"));
         Rivers->setObjectName(QStringLiteral("worldTerrainRivers"));
         mForm->addRow(Rivers);
@@ -208,7 +232,14 @@ public:
         Status->setObjectName(QStringLiteral("worldTerrainStatus"));
         Status->setWordWrap(true);
         Status->setTextFormat(Qt::PlainText);
-        layout->addWidget(Status);
+        Status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        QScrollArea* messages = new QScrollArea(this);
+        messages->setWidgetResizable(true);
+        messages->setFrameShape(QFrame::NoFrame);
+        constexpr int32 STATUS_LINES = 4;
+        messages->setFixedHeight(fontMetrics().lineSpacing() * STATUS_LINES);
+        messages->setWidget(Status);
+        layout->addWidget(messages);
         Compare->setObjectName(QStringLiteral("worldTerrainCompare"));
         Frame->setObjectName(QStringLiteral("worldTerrainFrame"));
         Refresh->setObjectName(QStringLiteral("worldTerrainRefresh"));
@@ -259,6 +290,12 @@ public:
                 mInitialRecipe.insert(key, property.value(QStringLiteral("default")));
             }
         }
+        const QSignalBlocker rulesBlock(Rules);
+        const QJsonObject rules = recipe.value(TERRAIN_RULES_FIELD).toObject();
+        Rules->setPlainText(rules.isEmpty() == true
+                                ? QString{}
+                                : QString::fromUtf8(QJsonDocument(rules).toJson(QJsonDocument::Indented)));
+        MaterialInfo->clear();
         const QSignalBlocker modeBlock(Mode);
         const QSignalBlocker presetBlock(Preset);
         const QSignalBlocker compareBlock(Compare);
@@ -357,13 +394,21 @@ public:
         const TerrainBrush brush = GetBrush();
         mForm->setRowVisible(BrushRadius, brush != TerrainBrush::Off);
         mForm->setRowVisible(BrushHeight, brush == TerrainBrush::Flatten);
-        mForm->setRowVisible(PickHeight, brush == TerrainBrush::Flatten);
+        const bool hasRules = Rules->toPlainText().trimmed().isEmpty() == false;
+        const bool hasSurface = PaintSurface->isChecked();
+        const bool canInspect = hasSurface == true && hasRules == true;
+        mForm->setRowVisible(Example, hasSurface == true && hasRules == false);
+        mForm->setRowVisible(Rules, hasSurface);
+        mForm->setRowVisible(MaterialInfo, canInspect);
+        mForm->setRowVisible(PickHeight, brush == TerrainBrush::Flatten || canInspect == true);
+        PickHeight->setText(brush == TerrainBrush::Flatten ? QStringLiteral("Pick from surface")
+                                                           : QStringLiteral("Pick material weights"));
         mForm->setRowVisible(BrushDelta, brush == TerrainBrush::RaiseLower);
         mForm->setRowVisible(BrushStrength, brush == TerrainBrush::Smooth || brush == TerrainBrush::Paint);
         mForm->setRowVisible(PaintMaterial, brush == TerrainBrush::Paint);
         mForm->setRowVisible(Rise, brush == TerrainBrush::RelaxSlope);
         mForm->setRowVisible(ShowSlope, brush != TerrainBrush::Off);
-        mForm->setRowVisible(Fields.value(QStringLiteral("snowLine")), PaintSurface->isChecked());
+        mForm->setRowVisible(Fields.value(QStringLiteral("snowLine")), hasSurface == true && hasRules == false);
         mForm->setRowVisible(Fields.value(QStringLiteral("riverSource")), Rivers->isChecked());
         for (const QString& key : {QStringLiteral("seed"),
                                    QStringLiteral("featureSize"),
@@ -413,6 +458,25 @@ public:
         recipe.insert(QStringLiteral("surface"),
                       PaintSurface->isChecked() == true ? QStringLiteral("Generated") : QStringLiteral("Plain"));
         recipe.insert(QStringLiteral("rivers"), Rivers->isChecked());
+        const QString text = Rules->toPlainText().trimmed();
+        if (text.isEmpty() == true)
+        {
+            recipe.remove(TERRAIN_RULES_FIELD);
+        }
+        else
+        {
+            QJsonParseError error;
+            const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8(), &error);
+            if (document.isObject() == false)
+            {
+                Status->setText(QStringLiteral("Enter a material rules JSON object. Check byte %1 or clear the field "
+                                               "for the snow line profile.")
+                                    .arg(error.offset));
+                return false;
+            }
+            recipe.insert(TERRAIN_RULES_FIELD, document.object());
+        }
+        SetTerrainRecipeVersion(recipe);
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
         {
             if (hasSampledSource == true && IsTerrainSurfaceProperty(field.key()) == false)
@@ -467,7 +531,6 @@ public:
                 recipe.insert(QStringLiteral("maximumElevation"), base + relief);
             }
         }
-        SetTerrainRecipeVersion(recipe);
         outRecipe = foundation::Move(recipe);
         return true;
     }
@@ -566,6 +629,8 @@ public:
         FlipX->setEnabled(isPending == false);
         FlipZ->setEnabled(isPending == false);
         PaintSurface->setEnabled(isPending == false);
+        Rules->setEnabled(isPending == false);
+        Example->setEnabled(isPending == false);
         Rivers->setEnabled(isPending == false);
         BrushRadius->setEnabled(isPending == false);
         BrushHeight->setEnabled(isPending == false);
@@ -648,6 +713,9 @@ public:
     QCheckBox* FlipX;
     QCheckBox* FlipZ;
     QCheckBox* PaintSurface;
+    QPlainTextEdit* Rules;
+    QPushButton* Example;
+    QLabel* MaterialInfo;
     QCheckBox* Rivers;
     QComboBox* Sculpt;
     QComboBox* PaintMaterial;
@@ -787,6 +855,18 @@ void WorldWorkspace::initializeTerrainAuthoring()
         changeSource();
     };
     connect(panel->PaintSurface, &QCheckBox::toggled, this, changePresentation);
+    connect(panel->Rules, &QPlainTextEdit::textChanged, this, changePresentation);
+    connect(panel->Example, &QPushButton::clicked, this, [panel]() {
+        panel->Rules->setPlainText(QStringLiteral(R"({
+  "seed": 42,
+  "rules": [
+    {"name":"Meadow","material":1,"weight":1,"slope":[0,0.45,0.3]},
+    {"name":"Outcrop","material":3,"weight":2,"slope":[0.65,100,0.3],"variation":0.15},
+    {"name":"Sheltered snow","material":5,"weight":3,"altitude":[5,128,1],"facingDegrees":0,"aspect":[0,65,30],"curvature":[-10,0,0.1]}
+  ]
+})"));
+        panel->Rules->setFocus();
+    });
     connect(panel->Rivers, &QCheckBox::toggled, this, changePresentation);
     connect(panel->FlipZ, &QCheckBox::toggled, this, changeSource);
 #if !defined(Q_OS_WASM)
@@ -869,7 +949,8 @@ void WorldWorkspace::initializeTerrainAuthoring()
         applyTerrainInteraction();
         if (isPicking == true)
         {
-            panel->Status->setText(QStringLiteral("Click the terrain to pick its local height."));
+            panel->Status->setText(
+                QStringLiteral("Click the terrain to inspect the nearest sample. Apply source edits before picking."));
         }
     });
     connect(panel->BrushRadius, &QDoubleSpinBox::valueChanged, this, [this]() { applyTerrainInteraction(); });
@@ -936,12 +1017,29 @@ void WorldWorkspace::initializeTerrainAuthoring()
                     ? QStringLiteral("Applying the previous stroke. Sculpt again when the preview is ready.")
                     : QStringLiteral("Apply or cancel the source changes before sculpting."));
         });
-        connect(&interaction, &ViewportObjectInteraction::TerrainHeightPicked, this, [panel](float32 height) {
-            panel->BrushHeight->setValue(static_cast<float64>(height));
-            panel->PickHeight->setChecked(false);
-            panel->Status->setText(
-                QStringLiteral("Target height %1 m. Drag to flatten.").arg(panel->BrushHeight->text()));
-        });
+        connect(&interaction,
+                &ViewportObjectInteraction::TerrainPointPicked,
+                this,
+                [this, panel](math::Vector3 positionMesh) {
+                    panel->PickHeight->setChecked(false);
+                    if (panel->ReadyRecipe.contains(TERRAIN_RULES_FIELD) == true)
+                    {
+                        const TerrainMaterialLayers layers =
+                            GetRenderPreview().Scene().TerrainMaterials.value(panel->ReadyKey);
+                        panel->MaterialInfo->setText(
+                            DescribeTerrainMaterialSample(layers, {positionMesh.X, positionMesh.Z}));
+                    }
+                    if (panel->GetBrush() == TerrainBrush::Flatten)
+                    {
+                        panel->BrushHeight->setValue(static_cast<float64>(positionMesh.Y));
+                        panel->Status->setText(
+                            QStringLiteral("Target height %1 m. Drag to flatten.").arg(panel->BrushHeight->text()));
+                    }
+                    else
+                    {
+                        panel->Status->setText(QStringLiteral("See Material rules for the picked sample."));
+                    }
+                });
         connect(&interaction,
                 &ViewportObjectInteraction::TerrainExtentCommitted,
                 this,
@@ -1094,6 +1192,11 @@ void WorldWorkspace::queueTerrainPreview()
     panel.Commit->setEnabled(false);
     panel.Compare->setEnabled(false);
     panel.Sculpt->setEnabled(false);
+    panel.MaterialInfo->clear();
+    if (panel.PickHeight->isChecked() == true)
+    {
+        panel.PickHeight->setChecked(false);
+    }
     if (panel.GetBrush() != TerrainBrush::Off)
     {
         applyTerrainInteraction();
@@ -1709,9 +1812,9 @@ void WorldWorkspace::applyTerrainInteraction()
                                       panel.Cooked.BorderLinesMesh);
     // The chosen brush stays the viewport tool while a stroke's preview is pending, so clicks in that window
     // are refused instead of selecting the terrain and showing its transform handles.
-    const bool hasBrush = panel.IsOpen == true && panel.GetBrush() != TerrainBrush::Off &&
-                          IsPlayingInViewport() == false && panel.Target.isEmpty() == false &&
-                          panel.Target == Selected_;
+    const bool hasBrush =
+        panel.IsOpen == true && (panel.GetBrush() != TerrainBrush::Off || panel.PickHeight->isChecked() == true) &&
+        IsPlayingInViewport() == false && panel.Target.isEmpty() == false && panel.Target == Selected_;
     const bool canSculpt =
         hasBrush == true && panel.Sculpt->isEnabled() == true && panel.IsComparing == false && Pending_ == false;
     interaction.SetTerrainBrush(hasBrush == true ? panel.Target : QString{},
@@ -1752,8 +1855,21 @@ void WorldWorkspace::updateTerrainCookedPages()
         if (RefreshTerrainCookedInspection(panel.ReadyRecipe, panel.Cooked, error) == true)
         {
             panel.CookedRecipe = panel.ReadyRecipe;
-            panel.CookedInfo->setText(QStringLiteral("%1 %2").arg(DescribeTerrainCookedInspection(panel.Cooked),
-                                                                  DescribeTerrainBudget(panel.Cooked)));
+            QString description = QStringLiteral("%1 %2").arg(DescribeTerrainCookedInspection(panel.Cooked),
+                                                              DescribeTerrainBudget(panel.Cooked));
+            const TerrainMaterialLayers layers = GetRenderPreview().Scene().TerrainMaterials.value(panel.ReadyKey);
+            if (layers.Updates.isEmpty() == false)
+            {
+                qsizetype rebuilt = 0;
+                for (const content::terrain::TerrainPatchUpdate& update : layers.Updates)
+                {
+                    rebuilt += update.IsRebuilt == true ? 1 : 0;
+                }
+                description += QStringLiteral(" Material pages rebuilt %1, reused %2.")
+                                   .arg(rebuilt)
+                                   .arg(layers.Updates.size() - rebuilt);
+            }
+            panel.CookedInfo->setText(description);
         }
         else
         {

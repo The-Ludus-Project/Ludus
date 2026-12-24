@@ -2080,7 +2080,11 @@ implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
 query entry. Neither query declares a default for `excludedTriangles`, so a
-provider passes that argument explicitly.
+provider passes that argument explicitly. `triangle_loop_queries.luslh` and
+`compute_bvh_queries.luslh` implement the interface with those queries. The SDK
+catalog `query_providers.json` names them `Ludus.TriangleLoop` and
+`Ludus.ComputeBvh` for the
+[Algorithm Library](../../development/render-graph-authoring.md#use-the-algorithm-library).
 
 **Maintaining an import.** Edit the LUSL owner and regenerate the Slang
 module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).

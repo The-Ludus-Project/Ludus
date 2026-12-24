@@ -14,6 +14,8 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_analysis.h"
+#include "internal/world_terrain_materials.h"
+#include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_workspace.h"
 #include "scene_fixture.h"
@@ -70,6 +72,132 @@ QJsonObject GetTerrainRecipe(const WorldDocument& world, const QString& key)
 }
 } // namespace
 
+TEST_CASE("World terrain recooks only affected visual pages and keeps paint above named rules",
+          "[editor][terrain][material-rules]")
+{
+    using namespace Qt::StringLiterals;
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    QJsonObject recipe = GetDefaultRecipe(world);
+    QJsonArray rows;
+    QJsonArray row;
+    for (foundation::int32 x = 0; x <= 32; ++x)
+    {
+        row.append(x);
+    }
+    for (foundation::int32 z = 0; z <= 32; ++z)
+    {
+        rows.append(row);
+    }
+    SetSampledTerrainSource(
+        {{"spacingMetres"_L1, 1}, {"quantumMetres"_L1, 0.125}, {"cellsPerPage"_L1, 8}, {"rows"_L1, rows}},
+        recipe);
+    QJsonObject source = QJsonDocument::fromJson(R"({"seed":34,"rules":[
+        {"name":"Stone","material":3,"weight":1,"physicalId":91},
+        {"name":"Ledge","material":2,"weight":2,"altitude":[0,7,0],"variation":0.35},
+        {"name":"West","material":3,"weight":1,"facingDegrees":270,"aspect":[0,20,5]}]})")
+                             .object();
+    recipe.insert(TERRAIN_RULES_FIELD, source);
+    SetTerrainRecipeVersion(recipe);
+    const QJsonArray points{QJsonArray{0, 0}};
+    REQUIRE(AppendTerrainStroke(recipe, points, 2, TerrainBrush::Paint, 1, error, terrain_palette::SNOW) == true);
+    const QJsonValue paint = recipe.value("paintStrokes"_L1);
+    QString key;
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), {}, recipe, key, error) == true);
+    TerrainBuild initial;
+    REQUIRE(BuildTerrain(recipe, initial, error) == true);
+    const auto checkSamePages = [](const TerrainMaterialLayers& a, const TerrainMaterialLayers& b) {
+        REQUIRE(a.Palettes.size() == b.Palettes.size());
+        REQUIRE(a.Weights.size() == b.Weights.size());
+        for (qsizetype page = 0; page < a.Palettes.size(); ++page)
+        {
+            CHECK(a.Palettes[page].Count == b.Palettes[page].Count);
+            for (foundation::usize channel = 0; channel < content::terrain::TERRAIN_PATCH_MATERIAL_CHANNELS; ++channel)
+            {
+                CHECK(a.Palettes[page].MaterialIds[channel] == b.Palettes[page].MaterialIds[channel]);
+            }
+        }
+        for (qsizetype sample = 0; sample < a.Weights.size(); ++sample)
+        {
+            for (foundation::usize channel = 0; channel < content::terrain::TERRAIN_PATCH_MATERIAL_CHANNELS; ++channel)
+            {
+                REQUIRE(a.Weights[sample].Channels[channel] == b.Weights[sample].Channels[channel]);
+            }
+        }
+    };
+    TerrainBuild repeated;
+    REQUIRE(BuildTerrain(recipe, repeated, error) == true);
+    checkSamePages(initial.Materials, repeated.Materials);
+    REQUIRE(initial.Materials.Updates.size() == 16);
+    const QString picked = DescribeTerrainMaterialSample(initial.Materials, {});
+    CHECK(picked.contains("Physical ID 91"_L1) == true);
+    CHECK(picked.contains("Stone"_L1) == true);
+    CHECK(picked.contains("West"_L1) == true);
+    CHECK(picked.contains("ID 5: 255"_L1) == true);
+
+    QJsonArray rules = source.value("rules"_L1).toArray();
+    QJsonObject ledge = rules.at(1).toObject();
+    ledge.insert("weight"_L1, 4);
+    rules.replace(1, ledge);
+    source.insert("rules"_L1, rules);
+    recipe.insert(TERRAIN_RULES_FIELD, source);
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), key, recipe, key, error) == true);
+    REQUIRE(RefreshTerrain(recipe, repeated, error) == true);
+    CHECK(repeated.Materials.PhysicalIds == initial.Materials.PhysicalIds);
+    CHECK(repeated.Mesh.Positions == initial.Mesh.Positions);
+    CHECK(repeated.BaseColor != initial.BaseColor);
+    for (qsizetype page = 0; page < repeated.Materials.Updates.size(); ++page)
+    {
+        // Column 7 is in the second page's halo. The last two columns are outside the dependency closure.
+        CHECK(repeated.Materials.Updates[page].IsRebuilt == (page % 4 < 2));
+    }
+    TerrainBuild full;
+    REQUIRE(BuildTerrain(recipe, full, error) == true);
+    checkSamePages(repeated.Materials, full.Materials);
+    REQUIRE(AppendTerrainStroke(recipe, points, 2, TerrainBrush::RaiseLower, 1, error) == true);
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), key, recipe, key, error) == true);
+    REQUIRE(world.Undo() == true);
+    REQUIRE(world.Undo() == true);
+    CHECK(GetTerrainRecipe(world, key).value("paintStrokes"_L1) == paint);
+    REQUIRE(world.Redo() == true);
+    REQUIRE(world.Redo() == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(schema, error) == true);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    const QJsonObject saved = GetTerrainRecipe(reopened, key);
+    CHECK(saved.value("paintStrokes"_L1) == paint);
+    CHECK(saved.value(TERRAIN_RULES_FIELD) == source);
+    REQUIRE(RefreshTerrain(saved, repeated, error) == true);
+    CHECK(repeated.Mesh.Positions != initial.Mesh.Positions);
+    CHECK(DescribeTerrainMaterialSample(repeated.Materials, {}).contains("ID 5: 255"_L1) == true);
+
+    const QJsonObject overflow = QJsonDocument::fromJson(R"({"seed":0,"rules":[
+        {"name":"Meadow","material":1,"weight":1},{"name":"Talus","material":2,"weight":1},
+        {"name":"Rock","material":3,"weight":1},{"name":"Gully","material":4,"weight":1},
+        {"name":"Inactive","material":4,"weight":1,"altitude":[-10,-1,0]}]})")
+                                     .object();
+    const TerrainMaterialLayers accepted = repeated.Materials;
+    recipe.insert(TERRAIN_RULES_FIELD, overflow);
+    CHECK(RefreshTerrain(recipe, repeated, error) == false);
+    CHECK(error.contains("(1,1)"_L1) == true);
+    CHECK(error.contains("(2,2)"_L1) == true);
+    CHECK(error.contains("(0,0)"_L1) == false);
+    CHECK(error.contains("4 (Gully)"_L1) == true);
+    CHECK(error.contains("5 (paint)"_L1) == true);
+    CHECK(error.contains("Inactive"_L1) == false);
+    checkSamePages(repeated.Materials, accepted);
+    ledge.insert("physical"_L1, 7);
+    rules.replace(1, ledge);
+    source.insert("rules"_L1, rules);
+    recipe.insert(TERRAIN_RULES_FIELD, source);
+    CHECK(ValidateTerrainRecipe(recipe, error) == false);
+    CHECK(error.contains("physical"_L1) == true);
+}
+
 TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the admitted grid limit",
           "[editor][world][terrain]")
 {
@@ -89,7 +217,7 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
     REQUIRE(RenderScene::Load(root.path(), world, original, error, false) == true);
     REQUIRE(original.Objects.size() == 1);
     const PreviewMesh& originalMesh = original.Meshes[original.Objects[0].Mesh];
-    const foundation::uint32 samples = static_cast<foundation::uint32>(recipe.value(QStringLiteral("samples")).toInt());
+    const qsizetype samples = recipe.value(QStringLiteral("samples")).toInt();
     CHECK(originalMesh.Positions.size() == samples * samples);
     CHECK(originalMesh.Normals.size() == originalMesh.Positions.size());
     CHECK(originalMesh.Indices.size() == 6 * (samples - 1) * (samples - 1));
@@ -100,15 +228,16 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
         CHECK(normal.Y > 0);
     }
 
-    recipe.insert(QStringLiteral("samples"), 17);
+    constexpr qsizetype COARSE_SAMPLES = 17;
+    recipe.insert(QStringLiteral("samples"), static_cast<foundation::int32>(COARSE_SAMPLES));
     PreviewMesh coarse;
     REQUIRE(BuildTerrainMesh(recipe, coarse, error) == true);
-    REQUIRE(coarse.Positions.size() == 17 * 17);
-    for (foundation::uint32 z = 0; z < 17; ++z)
+    REQUIRE(coarse.Positions.size() == COARSE_SAMPLES * COARSE_SAMPLES);
+    for (qsizetype z = 0; z < COARSE_SAMPLES; ++z)
     {
-        for (foundation::uint32 x = 0; x < 17; ++x)
+        for (qsizetype x = 0; x < COARSE_SAMPLES; ++x)
         {
-            CHECK(coarse.Positions[z * 17 + x] == originalMesh.Positions[2 * z * samples + 2 * x]);
+            CHECK(coarse.Positions[z * COARSE_SAMPLES + x] == originalMesh.Positions[2 * z * samples + 2 * x]);
         }
     }
     recipe.insert(QStringLiteral("seed"), 9);
@@ -116,12 +245,13 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == true);
     CHECK(reseeded.Positions != coarse.Positions);
 
-    recipe.insert(QStringLiteral("samples"), 64);
+    constexpr qsizetype MAX_SAMPLES = MAX_TERRAIN_SAMPLES_PER_AXIS;
+    recipe.insert(QStringLiteral("samples"), MAX_TERRAIN_SAMPLES_PER_AXIS);
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == true);
-    CHECK(reseeded.Positions.size() == 64 * 64);
-    recipe.insert(QStringLiteral("samples"), 65);
+    CHECK(reseeded.Positions.size() == MAX_SAMPLES * MAX_SAMPLES);
+    recipe.insert(QStringLiteral("samples"), MAX_TERRAIN_SAMPLES_PER_AXIS + 1);
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == false);
-    CHECK(reseeded.Positions.size() == 64 * 64);
+    CHECK(reseeded.Positions.size() == MAX_SAMPLES * MAX_SAMPLES);
 
     const QJsonObject applied = world.Draft();
     recipe.insert(QStringLiteral("minimumElevation"), 12);
@@ -1096,6 +1226,28 @@ TEST_CASE("Terrain dock adds and edits the exact ready recipe with Properties hi
     REQUIRE(workspace.Save() == true);
     REQUIRE(workspace.Open(path) == true);
     CHECK(workspace.Document().Draft() == painted);
+
+    REQUIRE(workspace.SelectEntity(previewKey) == true);
+    viewport.GetEditTerrainAction().trigger();
+    QPushButton* exampleOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("worldTerrainExampleRules"));
+    QLabel* weightsOrNull = panelOrNull->findChild<QLabel*>(QStringLiteral("worldTerrainMaterialInfo"));
+    REQUIRE(exampleOrNull != nullptr);
+    REQUIRE(weightsOrNull != nullptr);
+    exampleOrNull->click();
+    REQUIRE(QTest::qWaitFor([commitOrNull]() { return commitOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS) == true);
+    commitOrNull->click();
+    REQUIRE(GetTerrainRecipe(workspace.Document(), previewKey).contains(TERRAIN_RULES_FIELD) == true);
+    viewport.GetEditTerrainAction().trigger();
+    REQUIRE(QTest::qWaitFor([brushOrNull]() { return brushOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS) == true);
+    interaction.SetActive(true);
+    renderOrNull->Preview().SetAxisView(EditorAxisView::Top);
+    interaction.ClearPresentedView();
+    REQUIRE(pickOrNull->isVisible() == true);
+    pickOrNull->click();
+    REQUIRE(interaction.Press(framePixel.center(), framePixel) == true);
+    CHECK(weightsOrNull->text().contains(QStringLiteral("After paint")) == true);
+    CHECK(weightsOrNull->text().contains(QStringLiteral("→ ID")) == true);
+    CHECK(interaction.IsDragging() == false);
 }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 TEST_CASE("Terrain draft publication keeps the delegated World view during a renderer refusal",

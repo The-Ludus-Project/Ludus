@@ -7,6 +7,7 @@
 #include "wave_fft_parity.h"
 #include "wave_fft_parity_layout.h"
 #include "wave_fft_reference.h"
+#include "wave_scalar_parity.h"
 #include "wave_tracing_parity.h"
 #include "wave_tracing_parity_layout.h"
 #include <catch2/catch_test_macros.hpp>
@@ -72,6 +73,12 @@ struct ParityDispatch final
     usize ResultWords = RESULT_WORDS;
     uint32 Groups = 1;
 };
+
+/// The kernel of the cases without scene queries, which compiles far faster than the default one.
+ParityDispatch GetScalarParityDispatch() noexcept
+{
+    return { .Shader = ludus::shaders::wave_scalar_parity::Compute() };
+}
 
 /// A parity kernel on its own device, ready for repeated dispatches until rhi::Shutdown. Preparing the kernel takes one
 /// to two minutes on lavapipe under ASan and a dispatch well under a second, so a case with several inputs prepares it
@@ -284,7 +291,7 @@ TEST_CASE("Scalar wave transport and beam propagation match the CPU oracle on GP
         }
     }
     Array<uint32> results;
-    if (RunParityKernel(words, results) == false)
+    if (RunParityKernel(words, results, GetScalarParityDispatch()) == false)
     {
         SKIP("No native GPU adapter");
     }
@@ -349,7 +356,7 @@ TEST_CASE("Elliptical cone GPU extrema match the independent float64 oracle",
     Array<uint32> words;
     REQUIRE(words.TryResize(CASE_WORDS, uint32{0}) == true);
     PreparedParityKernel kernel;
-    if (PrepareParityKernel(CASE_WORDS, kernel) == false)
+    if (PrepareParityKernel(CASE_WORDS, kernel, GetScalarParityDispatch()) == false)
     {
         SKIP("GPU adapter unavailable");
     }
@@ -2116,7 +2123,7 @@ TEST_CASE("The spectral camera matches its CPU twin on GPU",
         WriteFloat(base + 3, words, index % 3 == 0 ? 0.9 : 0.1);
     }
     Array<uint32> results;
-    if (RunParityKernel(words, results) == false)
+    if (RunParityKernel(words, results, GetScalarParityDispatch()) == false)
     {
         SKIP("GPU adapter unavailable");
     }

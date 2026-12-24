@@ -943,6 +943,25 @@ def checked_cache(path, expected):
         return None
 
 
+# Windows refuses to replace a file while another program briefly has it open. The Editor's own file
+# watcher does this; measured refusals cleared within 0.4 seconds.
+REPLACE_RETRY_SECONDS = 2.0 if os.name == 'nt' else 0.0
+REPLACE_RETRY_INTERVAL_SECONDS = 0.01
+
+
+def _replace(source, destination):
+    """Replace a file, waiting out a short sharing refusal on Windows; a lasting refusal is raised."""
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(REPLACE_RETRY_INTERVAL_SECONDS)
+
+
 def atomic(path, data):
     """Same-directory replacement; publication pointer is written last."""
     descriptor, temp = tempfile.mkstemp(prefix='.rg1-', dir=path.parent)
@@ -951,7 +970,7 @@ def atomic(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        _replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -1302,7 +1321,7 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
              for c in library.assets[graph_path]['configurations']]
     # Provider passes become Custom traversals of generated, lowered entries before any variant is formed.
     snapshot.query_bindings = query_slots.resolve(plans, value, snapshot, Path(helper).resolve(), sys.modules[__name__],
-                                                  luslc=luslc, style=lusl_style)
+                                                  package=library.assets[graph_path]['id'], luslc=luslc, style=lusl_style)
     # Lowering checks every LUSL program, including one whose pass no selected route schedules.
     language_programs = {identity for identity, program in programs.items()
                          if language.is_language_source(program['source'])}

@@ -3,7 +3,7 @@
 #include "edge_visibility_cases.luslh"
 
 // The fixture's cases again through the reflected LUSL interface, with every visibility argument passed by name.
-// edge_visibility_cases.slang owns the case layout and passes the arguments by position. Cases that edit the EdgeHit
+// edge_visibility_case.slang owns the case layout and passes the arguments by position. Cases that edit the EdgeHit
 // run only there, except a cleared one, which needs no field of the original.
 
 static const uint32 CASE_FLOAT_COUNT = EDGE_VISIBILITY_CASE_FLOATS;

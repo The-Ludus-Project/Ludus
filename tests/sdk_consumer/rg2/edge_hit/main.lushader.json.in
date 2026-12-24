@@ -109,6 +109,24 @@
       "input": "RayLaunch",
       "output": "Radiance",
       "bindings": []
+    },
+    {
+      "id": "RunEdgeHitCaseRecords",
+      "stage": "compute",
+      "source": "main_shaders/edge_hit_records.slang",
+      "function": "RunEdgeHitCaseRecords",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
+    },
+    {
+      "id": "ResolveEdgeHitCaseRecords",
+      "stage": "compute",
+      "source": "main_shaders/edge_hit_records.slang",
+      "function": "ResolveEdgeHitCaseRecords",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
     }
   ],
   "techniques": [

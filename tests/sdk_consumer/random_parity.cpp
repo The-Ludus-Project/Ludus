@@ -100,7 +100,7 @@ void Stop(bool hasFailed) noexcept
                    static_cast<uint32>(gStage),
                    gCorpus.GetCases().GetSize(),
                    gMismatchCount);
-    // Strict Complex32 precision is reported, not accepted on: physical qualification checks it.
+    // The largest error shows the margin that an adapter leaves; acceptance applies the same bound.
     LUDUS_LOG_INFO(LOG_RANDOM_PARITY,
                    "Complex32 components {}; outside strict bound {}; maximum normalized error {}",
                    gComplexPrecision.ComponentCount,

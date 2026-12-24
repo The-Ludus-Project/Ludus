@@ -116,6 +116,28 @@ bounded to 8192 brush samples and resolution is capped at 256 per axis.
 Initialization/reset clears state. The field is single-owner, without internal
 locks, callbacks or global simulation state.
 
+### Settling
+
+A stepping field costs the same whether waves are large or have died down. A
+caller can set `SettleSpeed` and `SettleHeight` to let calm water stop. Both
+default to zero, which never settles. After each substep the field checks that
+every face speed and elevation is within its threshold and that foam is below
+one step of an 8-bit display. After `SETTLE_SECONDS` (0.5 s) of unbroken calm
+it settles:
+
+- Velocity and foam become zero. Elevation stays, so volume is unchanged.
+- Displacement stays and stops decaying. It decays over minutes, so waiting for
+  it would keep still water running.
+- `IsActive` returns false, and `TryAdvance` passes time without substeps.
+
+Every stroke restarts the calm period, so repeated weak strokes accumulate
+instead of being cleared one by one. Nonzero held pressure or boundary flow
+prevents settling. The thresholds measure elevation from the resting surface: a
+basin raised by an inflow stays active. The check runs after each completed
+substep, so an advance split by `WorkLimit` settles on the same substep as an
+uninterrupted one. Settling changes simulation results; treat its thresholds as
+replay metadata.
+
 ## Validation
 
 Native Catch2 coverage checks invalid-operation preservation, move ownership,

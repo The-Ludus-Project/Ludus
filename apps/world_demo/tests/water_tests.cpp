@@ -27,13 +27,13 @@ constexpr uint64 EPOCH = uint64{1} << 62U;
 constexpr float64 DEEP_WATER = 4;
 /// Ticks the work-bound cases run with an active field.
 constexpr usize WORK_LIMIT_TICKS = 30;
+/// Ticks within which an undisturbed wake must settle.
+constexpr usize MAX_SETTLE_TICKS = 40 * TICKS_PER_SECOND;
 /// Input that walks the example room's player east, dragging a wake.
 constexpr TickInput WALK_EAST{ .Axis = {1, 0} };
 
-GameWorld Build()
+GameWorld BuildLevel(const Level& level)
 {
-    Level level;
-    REQUIRE(ReadLevel(ExampleLevel(), level).Error == LevelError::None);
     GameWorld world;
     REQUIRE(world.Prepare(level) == Status::Success);
     while (world.IsBuilt() == false)
@@ -41,6 +41,32 @@ GameWorld Build()
         REQUIRE(world.BuildNext() == Status::Success);
     }
     return world;
+}
+
+GameWorld Build()
+{
+    Level level;
+    REQUIRE(ReadLevel(ExampleLevel(), level).Error == LevelError::None);
+    return BuildLevel(level);
+}
+
+/// The example room without its enemies, which would otherwise walk to an idle player and defeat it.
+GameWorld BuildPeaceful()
+{
+    Level level;
+    REQUIRE(ReadLevel(ExampleLevel(), level).Error == LevelError::None);
+    usize kept = 0;
+    for (usize index = 0; index < level.EntityCount; ++index)
+    {
+        if (level.Entities[index].Type != Kind::Enemy)
+        {
+            level.Entities[kept] = level.Entities[index];
+            ++kept;
+        }
+    }
+    REQUIRE(kept < level.EntityCount);
+    level.EntityCount = kept;
+    return BuildLevel(level);
 }
 
 /// FNV-1a over every cell's elevation, foam and displacement bits, in row-major order.
@@ -242,6 +268,44 @@ TEST_CASE("Gameplay reads the water after Motion advances it", "[world-demo][wat
     REQUIRE(read.VelocityY == expected.VelocityY);
     // The player's wake pushes the water the way it walks.
     REQUIRE(read.VelocityX > 0);
+}
+
+TEST_CASE("Undisturbed World water settles, stops costing solver work and wakes with the next step",
+          "[world-demo][water]")
+{
+    GameWorld world = BuildPeaceful();
+    for (usize tick = 0; tick < 20; ++tick)
+    {
+        REQUIRE(world.RunTick(WALK_EAST) == Status::Success);
+    }
+    REQUIRE(world.GetWater().GetField().IsActive() == true);
+    usize ticks = 0;
+    for (; ticks < MAX_SETTLE_TICKS && world.GetWater().GetField().IsActive() == true; ++ticks)
+    {
+        REQUIRE(world.RunTick({}) == Status::Success);
+    }
+    REQUIRE(ticks < MAX_SETTLE_TICKS);
+
+    // Settled ticks still complete their water: the whole duration advances with no solver substep.
+    const uint64 settled = GetWaterDigest(world);
+    const uint64 settledTick = world.GetTick();
+    for (usize tick = 0; tick < 10; ++tick)
+    {
+        REQUIRE(world.RunTick({}) == Status::Success);
+        const WaterTickProgress& water = GetLastTrace(world).Water;
+        REQUIRE(water.Substeps == 0);
+        REQUIRE(water.AdvancedSeconds == TICK_SECONDS);
+        REQUIRE(water.RemainingSeconds == 0);
+        REQUIRE(GetWaterDigest(world) == settled);
+    }
+    REQUIRE(world.GetTick() == settledTick + 10);
+    REQUIRE(world.GetPlayerWater().IsWet == true);
+    REQUIRE(world.GetPlayerWater().VelocityX == 0);
+
+    REQUIRE(world.RunTick(WALK_EAST) == Status::Success);
+    REQUIRE(GetLastTrace(world).Water.Substeps >= 1);
+    REQUIRE(world.GetPlayerWater().VelocityX > 0);
+    REQUIRE(GetWaterDigest(world) != settled);
 }
 
 TEST_CASE("World water marks collision boxes solid", "[world-demo][water]")

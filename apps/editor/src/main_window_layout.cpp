@@ -27,6 +27,7 @@
 #include "internal/project_rendering_settings.h"
 #include "internal/project_store.h"
 #include "internal/recent_project_delegate.h"
+#include "internal/render_graph_provider_library_window.h"
 #include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
@@ -784,6 +785,24 @@ void MainWindow::BuildUi()
             mShaderExplorerOrNull->Refresh();
         }
     });
+    // The Algorithm Library tool window (#3695): the query providers a pass can bind, from the project and the SDK.
+    mProviderLibraryDockOrNull = new QDockWidget(QStringLiteral("Algorithm Library"), this);
+    mProviderLibraryDockOrNull->setObjectName(QStringLiteral("algorithmLibraryDock"));
+    mProviderLibraryDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    // The library stacks more controls than its neighbors, and the bottom area takes its tallest page's minimum
+    // height. It scrolls instead, so a small window keeps its World.
+    QScrollArea* libraryScroll = new QScrollArea(mProviderLibraryDockOrNull);
+    libraryScroll->setObjectName(QStringLiteral("algorithmLibraryScroll"));
+    libraryScroll->setWidgetResizable(true);
+    libraryScroll->setFrameShape(QFrame::NoFrame);
+    libraryScroll->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    mProviderLibraryOrNull = new RenderGraphProviderLibraryWindow(libraryScroll);
+    libraryScroll->setWidget(mProviderLibraryOrNull);
+    mProviderLibraryDockOrNull->setWidget(libraryScroll);
+    Renderer_->SetProviderLibraryWindow(mProviderLibraryOrNull);
+    connect(mProviderLibraryOrNull, &RenderGraphProviderLibraryWindow::RevealRequested, this, [this]() {
+        openToolWindow(mProviderLibraryDockOrNull);
+    });
     connect(mShaderTargetOrNull, &RenderGraphShaderTargetWindow::Shown, this, [this]() {
         openToolWindow(mShaderTargetDockOrNull);
     });
@@ -1326,6 +1345,7 @@ QList<QDockWidget*> MainWindow::getBottomToolWindows() const
         mShaderUsagesDockOrNull,
         mShaderTargetDockOrNull,
         mShaderExplorerDockOrNull,
+        mProviderLibraryDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1349,6 +1369,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mShaderUsagesDockOrNull,
         mShaderTargetDockOrNull,
         mShaderExplorerDockOrNull,
+        mProviderLibraryDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1479,6 +1500,7 @@ void MainWindow::applyDefaultDockSizes()
                               mShaderUsagesDockOrNull,
                               mShaderTargetDockOrNull,
                               mShaderExplorerDockOrNull,
+                              mProviderLibraryDockOrNull,
                               OutputDock_,
                               TimingDock_,
                               mProfilingDock,
@@ -1704,6 +1726,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mShaderUsagesDockOrNull,
                               mShaderTargetDockOrNull,
                               mShaderExplorerDockOrNull,
+                              mProviderLibraryDockOrNull,
                               OutputDock_,
                               mContentDock,
                               mRenderPreviewDock,

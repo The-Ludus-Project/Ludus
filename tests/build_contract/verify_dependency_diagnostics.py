@@ -73,6 +73,72 @@ class DependencyDiagnosticsTests(unittest.TestCase):
         self.assert_failure(self.configure(self.shader_body(), f"-DLUDUS_SLANG_COMPILER={self.tool}"),
                             "Cannot run", "missing-library", "permissions and shared libraries")
 
+    def write_recording_tool(self, path):
+        """Write a working tool that logs its name and arguments each time it runs."""
+        path.write_text(f'#!/bin/sh\necho "${{0##*/}} $*" >> "{self.root}/probes.log"\n')
+        path.chmod(0o755)
+
+    def take_probes(self):
+        """Return the invocations logged since the last call."""
+        log = self.root / "probes.log"
+        probes = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return probes
+
+    def test_each_tool_is_probed_once_per_configure(self):
+        # Slang took over 10 seconds to start on a loaded Mac, so a probe for every shader target
+        # failed the configure. Targets in sibling directories share the one probe.
+        self.write_recording_tool(self.tool)
+        targets = "".join(
+            f'add_library(sample{index} STATIC "{self.root}/dummy.cpp")\n'
+            f'ludus_compile_shader(TARGET sample{index} NAME sample{index} SOURCE "{self.shader}" '
+            'VERTEX vertexMain FRAGMENT fragmentMain)\n' for index in range(3))
+        for name in ("first", "second"):
+            (self.root / name).mkdir()
+            (self.root / name / "CMakeLists.txt").write_text(targets.replace("sample", f"{name}_sample")
+                                                             .replace(f"{name}_sample.slang", "sample.slang"))
+        body = (f'set(CMAKE_SYSTEM_NAME Darwin)\ninclude("{self.cmake}/LudusShaders.cmake")\n'
+                'add_subdirectory(first)\nadd_subdirectory(second)\n')
+        for attempt in ("first configure", "same cache"):
+            with self.subTest(attempt=attempt):
+                result = self.configure(body, f"-DLUDUS_SLANG_COMPILER={self.tool}")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.take_probes(), ["tool with spaces -version"])
+        # A tool that breaks in place is not hidden by the earlier success.
+        self.tool.write_text("#!/bin/sh\necho missing-library >&2\nexit 7\n")
+        self.assert_failure(self.configure(body), "Cannot run", "missing-library")
+
+    def test_changed_tool_path_or_arguments_are_probed_again(self):
+        other = self.root / "other tool"
+        self.write_recording_tool(self.tool)
+        self.write_recording_tool(other)
+
+        def require(tool, *arguments):
+            return (f'set(HOST_TOOL "{tool}")\n'
+                    f'ludus_require_tool(HOST_TOOL "fixture" "restore it" {" ".join(arguments)})\n')
+
+        body = (require(self.tool, "--version") + require(self.tool, "--version")
+                + require(self.tool, "--version", "--all") + require(other, "--version")
+                + require(self.tool, "--version"))
+        result = self.configure(body)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.take_probes(), ["tool with spaces --version", "tool with spaces --version --all",
+                                              "other tool --version"])
+        other.write_text("#!/bin/sh\nexit 7\n")
+        self.assert_failure(self.configure(body), "Cannot run", "other tool", "restore it")
+        # A probed tool that disappears within the same configure is still missing.
+        self.assert_failure(self.configure(require(self.tool, "--version") + f'file(REMOVE "{self.tool}")\n'
+                                           + require(self.tool, "--version")), "Missing or non-executable tool")
+
+    def test_hung_tool_fails_at_the_named_timeout(self):
+        dependencies = self.cmake / "LudusDependencies.cmake"
+        source = dependencies.read_text()
+        self.assertEqual(source.count("set(probe_timeout_seconds 120)"), 1)
+        dependencies.write_text(source.replace("probe_timeout_seconds 120", "probe_timeout_seconds 1"))
+        self.tool.write_text("#!/bin/sh\nexec sleep 25\n")
+        self.assert_failure(self.configure(self.shader_body(), f"-DLUDUS_SLANG_COMPILER={self.tool}"),
+                            "Cannot run", "timeout", "./scripts/shader-probe bootstrap")
+
     def test_valid_metal_setup_and_repeated_configure_need_no_spirv_tools(self):
         for _ in range(2):
             result = self.configure(self.shader_body(), f"-DLUDUS_SLANG_COMPILER={self.tool}")

@@ -260,6 +260,7 @@ RenderingLayout MakeRenderingPresetLayout(RenderingPreset preset,
                          QString(PROJECT_EXPLORER_TOOL),
                          QString(CONTENT_TOOL),
                          QString(SHADER_EXPLORER_TOOL),
+                         QString(ALGORITHM_LIBRARY_TOOL),
                          QString(SHADER_USAGES_TOOL)};
     switch (preset)
     {
