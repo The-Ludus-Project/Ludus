@@ -903,7 +903,7 @@ finish first. Choose **Off** to return to ordinary viewport editing. Press Escap
 focus away during a drag to cancel it and restore the surface. Turn on **Show slope at cursor** while
 using a brush to measure the surface angle in degrees from World horizontal.
 A terrain can keep up to 16 sculpt strokes and 16 paint strokes. The first
-paint stroke saves recipe version 5. The World stores paint in a separate
+paint stroke saves recipe version 5 unless the terrain already uses version 6. The World stores paint in a separate
 ordered layer above the generated material weights, so the same marks reappear
 after a compatible source or sculpt edit. Clearing **Paint surface materials**
 hides the paint without discarding it.
@@ -920,6 +920,45 @@ and elevation computed on the final surface, after sculpt strokes, so a stroke
 that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
+
+To replace the snow line profile, enable **Paint surface materials**, choose
+**Start with example rules** and edit the JSON in the Terrain panel. For
+example, these rules favour exposed rock on steep ground and snow in
+north-facing hollows.
+
+```json
+{
+  "seed": 2717,
+  "rules": [
+    {"name": "Scree", "material": 2, "weight": 1},
+    {"name": "Cliff", "material": 3, "weight": 3, "slope": [1, 100, 0.5], "variation": 0.15},
+    {"name": "Lee snow", "material": 5, "weight": 4, "altitude": [5, 128, 1],
+     "facingDegrees": 0, "aspect": [0, 65, 30], "curvature": [-10, 0, 0.01]}
+  ]
+}
+```
+
+Use 1–16 uniquely named rules, a positive weight and a seed from 0 through
+2147483647. The stable material IDs are Grass (1), Dirt (2), Rock (3), Mud (4)
+and Snow (5). Several rules may feed one material. Each optional range gives
+`[minimum, maximum, feather]`. The feather extends beyond both bounds.
+Use local metres for `altitude`, rise over run for `slope`, 0–1 for `wetness`
+and inverse metres for mean `curvature` (positive ridges, negative gullies).
+Pair `aspect` with `facingDegrees`, clockwise from north (−Z). Aspect measures
+the shortest angular distance in degrees from that bearing. Flat ground has
+no bearing. A `variation` of 0.15 changes the strength by at most 15% before
+normalization. If nothing matches, the first rule supplies the visual material.
+Only an explicit `physicalId` (1–65535) writes the separate soil field.
+
+Choose **Apply Source Changes** to keep the rules as recipe version 6.
+With the brush **Off**, choose **Pick material weights** and click the terrain.
+The nearest sample lists each contributing rule before paint, then the final
+channel bytes by material ID and any physical ID. **Show cooked pages** reports
+how many material pages the last cook rebuilt or reused. If five IDs overlap
+a patch including its halo, narrow one of the listed rules or undo the paint
+that introduced the fifth ID. The previous view stays available. Clear the
+JSON to return to the snow line profile with your paint intact. See the
+[material cook and Lagazuoi comparison](../modules/content/terrain.md#lagazuoi-material-comparison).
 
 **Carve rivers** routes water downhill across the whole terrain and cuts a
 channel wherever enough ground drains to one point. **River sources** is that

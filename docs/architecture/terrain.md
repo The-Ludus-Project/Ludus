@@ -4,7 +4,7 @@ Status: the [World editor](../development/editor-workspace.md#s4-scene-authoring
 generates bounded heightfield meshes for default Worlds. The
 [viewport authoring slices](#delivery-and-review-gates) add docked source
 editing, native grayscale heightmap import, four sculpt brushes and a
-separate material paint layer. The Editor can recook affected height pages
+separate material paint layer above authored shape rules. The Editor can recook affected material and height pages
 for inspection. Its visible mesh and surface image still rebuild in full.
 [`Ludus::ContentTerrain`](../modules/content/terrain.md) provides the headless
 canonical tiled codec, CPU queries and mesh export alongside slope, drainage,
@@ -373,6 +373,15 @@ must fit four channels. Adjacent patches remap their halo weights by identity
 into their own palettes. Reject a cook that cannot satisfy that union, reporting
 the affected patches and materials; a richer seam representation needs its own
 profile. A four-way corner is part of this validation, not only two-patch edges.
+
+The [World material cook](../modules/content/terrain.md#lagazuoi-material-comparison)
+uses the final sculpted grid. Named rules generate normalized source weights
+from elevation, slope, wetness, aspect and curvature. The cooker combines them
+by stable ID and replays ordered paint before gathering the base-level palette.
+A changed sample invalidates every patch whose core or one-sample halo reads
+it. The Editor keeps these bytes and per-rule contributions for inspection.
+Run currently receives the baked colour through the World scene. Tiled material
+shading and filtered mip palettes remain separate renderer work.
 
 Choose mip palettes and resample weights by material identity before reduction.
 Normalize after filtering and quantify approximation. Integer IDs are fetched

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/render_scene.h"
+#include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
@@ -83,6 +84,8 @@ inline constexpr foundation::math::Vector4 TERRAIN_WATER_TINT{0.02F, 0.06F, 0.08
 /// A terrain's geometry and generated presentation.
 struct TerrainBuild final
 {
+    /// Generated and painted visual layers, empty for a plain surface.
+    TerrainMaterialLayers Materials;
     /// The carved and sculpted terrain mesh.
     PreviewMesh Mesh;
     /// sRGB base colour baked from the surface material rules over the mesh UVs; null for a Plain surface.
@@ -101,6 +104,9 @@ struct TerrainBuild final
 /// them; slope, drainage, wetness and the surface materials are derived from the final surface. Failure preserves
 /// outBuild.
 [[nodiscard]] bool BuildTerrain(const QJsonObject& recipe, TerrainBuild& outBuild, QString& outError);
+
+/// Reuse compatible visual pages of a previous build. Failure preserves the entire build.
+[[nodiscard]] bool RefreshTerrain(const QJsonObject& recipe, TerrainBuild& inoutBuild, QString& outError);
 
 /// Generate an indexed, Y-up mesh from one versioned recipe, without its surface or water. Failure preserves
 /// outMesh.

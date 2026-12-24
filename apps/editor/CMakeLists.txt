@@ -1060,6 +1060,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
+    src/internal/world_terrain_materials.h
+    src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
     src/world_aperture.cpp
@@ -2070,6 +2072,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/patch_seam/graph.cmake")
         ludus_compile_patch_seam_graph(ludus_editor_tests "${editor_forward_source}")
         target_sources(ludus_editor_tests PRIVATE tests/patch_seam_viewport_tests.cpp
+            tests/terrain_material_trial.cpp
             tests/terrain_motion_viewport_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE ludus_graphics_terrain_test_fixtures)
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2587,7 +2590,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
-        "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
+        "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
     if(TARGET luslc)

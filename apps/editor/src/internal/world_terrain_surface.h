@@ -2,6 +2,7 @@
 
 #include "internal/render_scene.h"
 
+#include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
@@ -52,6 +53,9 @@ struct TerrainWaterLevels final
 /// @param snowLineMetres Local elevation above which snow settles on gentle slopes.
 /// @param variationKey Random key of the surface variation domain.
 /// @param variationLayout Noise layout of the variation; the terrain recipe's, so a saved World keeps its surface.
+/// @param source Optional named material rules, replacing the legacy snow line profile.
+/// @param cellsPerPage Shared patch and height page size.
+/// @param inoutLayers Previous visual pages for incremental refresh. Use a private candidate until success.
 /// @param paint Validated paint strokes in authored order, evaluated after generated weights.
 /// @param outImage RGBA8 sRGB pixels whose rows run along +Z; written only on success.
 /// @param outMeanLinear Linear mean of the baked RGB; written only on success.
@@ -62,7 +66,10 @@ struct TerrainWaterLevels final
                                       foundation::float32 snowLineMetres,
                                       foundation::math::RandomKey variationKey,
                                       content::terrain::TerrainNoiseLayout variationLayout,
+                                      const TerrainRuleSet& source,
+                                      foundation::uint32 cellsPerPage,
                                       const QList<TerrainStroke>& paint,
+                                      TerrainMaterialLayers& inoutLayers,
                                       QImage& outImage,
                                       foundation::math::Vector3& outMeanLinear,
                                       QString& outError);

@@ -1801,7 +1801,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
         }
         else if (mShouldPickTerrainHeight == true)
         {
-            Q_EMIT TerrainHeightPicked(mTerrainBrushHitMesh.Y);
+            Q_EMIT TerrainPointPicked(mTerrainBrushHitMesh);
         }
         else
         {
