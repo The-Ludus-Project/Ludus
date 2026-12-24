@@ -95,6 +95,7 @@ template <typename HeightFunction>
 }
 
 /// A plateau 400 m high in the west, a cliff east of x = 0 and a plain at 0 m in the east.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the terrain height callback takes World X, then World Z.
 [[nodiscard]] float64 ComputePlateauHeight(float64 x, float64 z)
 {
     static_cast<void>(z);
