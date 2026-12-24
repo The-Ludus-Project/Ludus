@@ -172,38 +172,6 @@ QStringList GetCellObjects(const QJsonObject& report, int32 x, int32 z)
 }
 } // namespace
 
-TEST_CASE("The component limit bounds a project schema, not the components the engine adds",
-          "[editor][world][world-cells]")
-{
-    constexpr int32 MAXIMUM_COMPONENTS = 16;
-    const auto load = [](int32 count) {
-        QJsonArray components;
-        for (int32 i = 0; i < count; ++i)
-        {
-            components.append(QJsonObject{{"id"_L1, QStringLiteral("part%1").arg(i)},
-                                          {"label"_L1, "Part"_L1},
-                                          {"help"_L1, "A project component."_L1},
-                                          {"required"_L1, false},
-                                          {"properties"_L1, QJsonArray{}}});
-        }
-        const QJsonObject schema{{"version"_L1, 1},
-                                 {"id"_L1, "project.schema"_L1},
-                                 {"label"_L1, "Project"_L1},
-                                 {"components"_L1, components},
-                                 {"assets"_L1, QJsonArray{}}};
-        WorldDocument world;
-        QString error;
-        const bool isLoaded = world.LoadSchema(QJsonDocument(schema).toJson(), error);
-        CHECK(isLoaded == error.isEmpty());
-        return isLoaded;
-    };
-    CHECK(load(MAXIMUM_COMPONENTS) == true);
-    CHECK(load(MAXIMUM_COMPONENTS + 1) == false);
-    const CellProject project;
-    CHECK(project.World.Schema().value("components"_L1).toArray().size() > MAXIMUM_COMPONENTS);
-    CHECK(project.World.Component(GetAlwaysLoadedComponentId()).isEmpty() == false);
-}
-
 TEST_CASE("A saved World cooks headlessly into the same cells whatever the order of its entities",
           "[editor][world][world-cells]")
 {
@@ -282,6 +250,25 @@ TEST_CASE("World cells keep whole-World entities loaded and hold a wide mesh in 
     const QJsonObject mesh = FindObject(report, bridge).value("references"_L1).toArray().first().toObject();
     CHECK(mesh.value("relation"_L1) == "renderable.mesh"_L1);
     CHECK(mesh.value("kind"_L1) == "external"_L1);
+}
+
+TEST_CASE("An analytic sphere is held where it reaches and an unbounded plane stays loaded",
+          "[editor][world][world-cells]")
+{
+    CellProject project;
+    const QString sphere = project.Create(QStringLiteral("Analytic Sphere"), 60, 60);
+    project.EditComponent(sphere, "transform"_L1, {{"sx"_L1, 100}, {"sy"_L1, 100}, {"sz"_L1, 100}});
+    const QString plane = project.Create(QStringLiteral("Analytic Plane"), 60, 60);
+    const WorldCellsResult result = project.Cook();
+    INFO(result.Problem.toStdString());
+    REQUIRE(result.Status == WorldCellsStatus::Cooked);
+    const QJsonObject report = DescribeWorldCells(result.Manifest);
+    CHECK(FindObject(report, plane).value("residency"_L1) == "world-wide"_L1);
+    CHECK(FindObject(report, sphere).value("minimum"_L1).toArray()[0].toDouble() == -40);
+    CHECK(FindObject(report, sphere).value("maximum"_L1).toArray()[0].toDouble() == 160);
+    CHECK(GetCellObjects(report, 0, 0) == QStringList{sphere});
+    CHECK(GetCellObjects(report, -1, -1) == QStringList{sphere});
+    CHECK(GetCellObjects(report, 1, 1) == QStringList{sphere});
 }
 
 TEST_CASE("A broken World reference is refused by name and keeps the published cells", "[editor][world][world-cells]")

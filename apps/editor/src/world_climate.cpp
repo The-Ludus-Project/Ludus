@@ -3,6 +3,8 @@
 // the JSON spelling. See docs/modules/gameplay/weather.md#author-a-world-climate.
 #include "internal/world_climate.h"
 
+#include "internal/world_climate_generation.h"
+
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -289,29 +291,39 @@ bool TryParseClimate(const QJsonValue& value, ParsedClimate& outClimate, QString
     const QJsonObject climate = value.toObject();
     ParsedClimate parsed;
     float64 version = 0;
-    if (value.isObject() == false ||
-        HasExactly(climate,
-                   {u"version"_s,
-                    u"id"_s,
-                    u"revision"_s,
-                    u"domain"_s,
-                    u"defaultSchedule"_s,
-                    u"presets"_s,
-                    u"schedules"_s,
-                    u"regions"_s}) == false ||
-        TryReadInteger(climate, "version"_L1, 0, MAX_UINT32_VALUE, version) == false)
+    if (value.isObject() == false || TryReadInteger(climate, "version"_L1, 0, MAX_UINT32_VALUE, version) == false)
     {
-        return Fail(outError,
-                    QStringLiteral("The World climate needs version, id, revision, domain, defaultSchedule, presets, "
-                                   "schedules and regions."));
+        return Fail(outError, QStringLiteral("The World climate needs a whole version number."));
     }
-    if (version != WORLD_CLIMATE_VERSION)
+    if (version != WORLD_CLIMATE_VERSION && version != WORLD_CLIMATE_GENERATED_VERSION)
     {
         return Fail(outError,
-                    QStringLiteral("This Editor reads World climate version %1, not %2. Open the World in the Editor "
-                                   "version that saved it.")
+                    QStringLiteral("This Editor reads World climate versions %1 and %2, not %3. Open the World in the "
+                                   "Editor version that saved it.")
                         .arg(WORLD_CLIMATE_VERSION)
+                        .arg(WORLD_CLIMATE_GENERATED_VERSION)
                         .arg(version));
+    }
+    const bool isGenerated = version == WORLD_CLIMATE_GENERATED_VERSION;
+    QStringList members{u"version"_s,
+                        u"id"_s,
+                        u"revision"_s,
+                        u"domain"_s,
+                        u"defaultSchedule"_s,
+                        u"presets"_s,
+                        u"schedules"_s,
+                        u"regions"_s};
+    if (isGenerated == true)
+    {
+        members.append(CLIMATE_GENERATION);
+    }
+    if (HasExactly(climate, members) == false)
+    {
+        return Fail(outError, QStringLiteral("The World climate needs exactly %1.").arg(members.join(", "_L1)));
+    }
+    if (isGenerated == true && ValidateWorldClimateGeneration(climate.value(CLIMATE_GENERATION), outError) == false)
+    {
+        return false;
     }
     if (TryReadUnsigned(climate, "id"_L1, parsed.Source.Id) == false ||
         TryReadUnsigned(climate, "revision"_L1, parsed.Source.Revision) == false ||
@@ -518,10 +530,13 @@ QString DescribeCookFailure(const ParsedClimate& climate, const cook::ClimateCoo
     }
 }
 
-/// The member with every revision removed, to tell an authored change from an unchanged commit.
+/// The member with every revision and the generation inputs removed, to tell a change that reaches Play from one that
+/// does not.
 QJsonObject WithoutRevisions(QJsonObject climate)
 {
     climate.remove("revision"_L1);
+    climate.remove("version"_L1);
+    climate.remove(CLIMATE_GENERATION);
     QJsonArray presets = climate.value("presets"_L1).toArray();
     for (qsizetype i = 0; i < presets.size(); ++i)
     {

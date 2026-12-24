@@ -164,6 +164,15 @@ public:
                 mSceneTransforms.insert(object.Id, object.Transform);
             }
         }
+        // Analytic spheres have a box but no mesh. Planes have none and stay loaded (IsWorldWide).
+        for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+        {
+            math::Aabb3 boundsWorld;
+            if (scene.TryGetBounds(surface.Id, boundsWorld) == true)
+            {
+                mSceneBounds.insert(surface.Id, boundsWorld);
+            }
+        }
         for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
         {
             const QJsonObject entity = value.toObject();
@@ -287,7 +296,10 @@ bool IsWorldWide(const WorldDocument& world, const QJsonObject& entity)
     const bool isDirectional =
         components.contains(LIGHT_COMPONENT) == true &&
         components.value(LIGHT_COMPONENT).toObject().value("kind"_L1).toString() == "directional"_L1;
-    return isDirectional == true || components.contains(GetWorldAtmosphereComponentId()) == true ||
+    const bool isUnboundedPlane =
+        components.value(GetAnalyticSurfaceComponentId()).toObject().value("shape"_L1).toString() == "plane"_L1;
+    return isDirectional == true || isUnboundedPlane == true ||
+           components.contains(GetWorldAtmosphereComponentId()) == true ||
            components.contains(GetGiProbeVolumeComponentId()) == true ||
            components.contains(GetTerrainComponentId()) == true ||
            components.contains("firstPersonPlayer"_L1) == true ||

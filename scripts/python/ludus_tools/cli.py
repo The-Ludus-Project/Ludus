@@ -16,7 +16,7 @@ Commands:
     ludus sdk install --archive <sdk-archive> [--repair] [--store <dir>]
     ludus sdk remove --digest <sha256> [--force]
     ludus sdk prune [--apply] [--force]
-    ludus project create <destination> --name <name> --template minimal
+    ludus project create <destination> --name <name> --template minimal|first-person
                          (--engine <release> | --sdk <prefix>)
                          [--platform <platform>]... [--ci github --tools-ref <commit>]
     ludus project configure <project> [--profile <preset>] [--sdk <prefix>]
@@ -43,6 +43,7 @@ from typing import Optional
 
 from . import __version__, create
 from .target_platforms import PLATFORMS
+from .templates import available_templates
 from .errors import (
     EXIT_CANCELLED,
     EXIT_FAILED,
@@ -1521,7 +1522,8 @@ def build_parser() -> argparse.ArgumentParser:
     cr = proj.add_parser("create")
     cr.add_argument("destination")
     cr.add_argument("--name", required=True)
-    cr.add_argument("--template", default="minimal")
+    cr.add_argument("--template", default="minimal", choices=[name for name, _ in available_templates()],
+                    help="minimal: a C++ application; first-person: the same project with a playable room")
     cr.add_argument("--engine", help="exact engine release")
     cr.add_argument("--sdk", help="local SDK prefix (recorded only in ignored local settings)")
     cr.add_argument("--components", help="comma-separated public modules to link")

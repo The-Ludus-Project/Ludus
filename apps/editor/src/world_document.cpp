@@ -88,16 +88,16 @@ constexpr qsizetype MAX_MINTED_LABEL_CHARACTERS = 31;
 constexpr foundation::int64 BYTES_PER_KIBIBYTE = 1024;
 /// Longest UTF-8 schema, component, property, asset, enum choice, entity or scene label.
 constexpr foundation::int64 MAX_LABEL_BYTES = 128;
+/// Component definitions one schema may have, including those the default schema gains when it loads.
+constexpr qsizetype MAX_SCHEMA_COMPONENTS = 32;
+/// Asset declarations one schema may have.
+constexpr qsizetype MAX_SCHEMA_ASSETS = 4096;
 /// Longest UTF-8 component or property help text.
 constexpr foundation::int64 MAX_HELP_BYTES = 512;
 /// Longest UTF-8 property unit.
 constexpr foundation::int64 MAX_UNIT_BYTES = 32;
 /// Most named choices of one enum property.
 constexpr qsizetype MAX_ENUM_CHOICES = 64;
-/// Most components a schema file declares. Components the engine adds to its built-in schema do not count.
-constexpr qsizetype MAX_SCHEMA_COMPONENTS = 16;
-/// Most assets a schema file declares.
-constexpr qsizetype MAX_SCHEMA_ASSETS = 4096;
 /// Members of a `scene_transform` binding: component, translation, rotation and scale.
 constexpr qsizetype SCENE_TRANSFORM_BINDING_FIELD_COUNT = 4;
 /// Components of a vector: transform binding axes, camera vectors and placement vectors.
@@ -343,6 +343,41 @@ void AddBuiltInDisplayHints(QJsonArray& inoutComponents)
         }
         component.insert(QStringLiteral("properties"), properties);
         inoutComponents[i] = component;
+    }
+}
+/// Add Interact Behavior's optional Door after its target Light, in memory only like the display hints.
+void AddBuiltInBehaviorDoor(QJsonArray& inoutComponents)
+{
+    const QString behaviorId = QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data());
+    for (qsizetype i = 0; i < inoutComponents.size(); ++i)
+    {
+        QJsonObject component = inoutComponents[i].toObject();
+        if (component.value(QStringLiteral("id")) != QJsonValue(behaviorId))
+        {
+            continue;
+        }
+        QJsonArray properties = component.value(QStringLiteral("properties")).toArray();
+        qsizetype position = 0;
+        while (position < properties.size() &&
+               properties[position].toObject().value(QStringLiteral("id")) != QJsonValue(QStringLiteral("light")))
+        {
+            ++position;
+        }
+        properties.insert(
+            qMin(position + 1, properties.size()),
+            QJsonObject{
+                {QStringLiteral("id"), QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data())},
+                {QStringLiteral("label"), QStringLiteral("Door")},
+                {QStringLiteral("type"), QStringLiteral("entity")},
+                {QStringLiteral("default"), QString()},
+                {QStringLiteral("unit"), QString()},
+                {QStringLiteral("help"),
+                 QStringLiteral("Optional. Choose a visible entity with a Static Collider that the "
+                                "script can open. Opening removes it until Play restarts.")},
+            });
+        component.insert(QStringLiteral("properties"), properties);
+        inoutComponents[i] = component;
+        return;
     }
 }
 bool ValidateEncodedObject(const QByteArray& bytes, foundation::int64 limit, QString& outError)
@@ -659,14 +694,6 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
         return Fail(error, QStringLiteral("Schema needs version 1, stable id, label, components and assets arrays."));
     }
     QJsonArray components = schema.value(QStringLiteral("components")).toArray();
-    if (components.size() > MAX_SCHEMA_COMPONENTS ||
-        schema.value(QStringLiteral("assets")).toArray().size() > MAX_SCHEMA_ASSETS)
-    {
-        return Fail(error,
-                    QStringLiteral("Schema supports 0–%1 components and at most %2 declared assets.")
-                        .arg(MAX_SCHEMA_COMPONENTS)
-                        .arg(MAX_SCHEMA_ASSETS));
-    }
     bool isBuiltInSchema = false;
     if (schema.value(QStringLiteral("id")) == QJsonValue(QStringLiteral("ludus.world.default.v1")))
     {
@@ -686,6 +713,7 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             AddBuiltInDisplayHints(components);
+            AddBuiltInBehaviorDoor(components);
             const QJsonArray celestialProperties = MakeWorldCelestialProperties();
             for (qsizetype i = 0; i < components.size(); ++i)
             {
@@ -758,6 +786,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             components.append(apertureComponent);
+            QByteArray analyticBytes;
+            QJsonObject analyticComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("analytic_surface.component.json"), analyticBytes, error) ==
+                    false ||
+                Decode(analyticBytes, MAX_SCHEMA_BYTES, analyticComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(analyticComponent);
             QByteArray mediumBytes;
             QJsonObject mediumComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("absorbing_medium.component.json"), mediumBytes, error) == false ||
@@ -847,6 +884,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
             schema.insert(QStringLiteral("components"), components);
             isBuiltInSchema = true;
         }
+    }
+    if (components.size() > MAX_SCHEMA_COMPONENTS ||
+        schema.value(QStringLiteral("assets")).toArray().size() > MAX_SCHEMA_ASSETS)
+    {
+        return Fail(error,
+                    QStringLiteral("Schema supports 0–%1 components and at most %2 declared assets.")
+                        .arg(MAX_SCHEMA_COMPONENTS)
+                        .arg(MAX_SCHEMA_ASSETS));
     }
     QSet<QString> ids;
     for (const auto value : components)
@@ -1340,6 +1385,19 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 return false;
             }
         }
+        if (HasBuiltInSchema() == true && components.contains(GetAnalyticSurfaceComponentId()) == true &&
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
+             components.contains(QStringLiteral("renderable")) == true ||
+             components.contains(terrainComponent) == true || components.contains(apertureComponent) == true ||
+             components.contains(mediumComponent) == true))
+        {
+            // One entity is one surface: its source identity, which hits and messages report, must name one shape.
+            return Fail(error,
+                        QStringLiteral("An Analytic Surface is a shape of its own: it needs a Transform on an entity "
+                                       "without Renderable, Terrain, Aperture, Absorbing Medium or imported geometry. "
+                                       "Use Add World Preset → Analytic Sphere or Analytic Plane, or remove those "
+                                       "components first."));
+        }
         if (HasBuiltInSchema() == true && components.contains(mediumComponent) == true)
         {
             const QString name = e.value(QStringLiteral("name")).toString();
@@ -1442,11 +1500,16 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true &&
                         c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()) &&
                         property == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_PROCEDURAL_WATER);
+                    // A behavior saved before doors existed opens none.
+                    const bool isOptionalDoor =
+                        HasBuiltInSchema() == true &&
+                        c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()) &&
+                        property == QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data());
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
                     if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
-                        isNewProbeVolumeField == true || isOptionalProceduralWater == true ||
+                        isNewProbeVolumeField == true || isOptionalProceduralWater == true || isOptionalDoor == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||

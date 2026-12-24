@@ -11,8 +11,10 @@ Templates are addressed by ``(id, version)`` which is recorded in the project
 descriptor's ``template`` object so later template versions never silently
 overwrite user-owned game code (design "Project creation and Editor workflow").
 
-The only bundled template initially is ``minimal`` (version 7): a single native
-application target that queries the public engine version
+``first-person`` (version 1) is the minimal project plus a playable first-person
+room and its saved Play start (see ``first_person_template``).
+
+``minimal`` (version 7) is a single native application target that queries the public engine version
 using public headers only — no new engine subsystem, no scene/ECS/hot reload.
 Version 7 adds IDE launch, debugging and install rules: Visual Studio starts the
 target from the project directory, the tracked VS Code launch configuration
@@ -33,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import first_person_template
 from .descriptor import TARGET_NAME_RE
 from .errors import DESTINATION_EXISTS, GENERATION_FAILED, INVALID_PROJECT, ToolingError
 from .native import WINDOWS_CONFIGURATIONS, WINDOWS_VISUAL_STUDIO_PREFIX, visual_studio_configure_fields
@@ -367,7 +370,13 @@ int main()
     return Template(id="minimal", version=7, files=files)
 
 
-_TEMPLATES: dict[str, Template] = {t.id: t for t in (_minimal_template(),)}
+def _first_person_template() -> Template:
+    files = _minimal_template().files
+    files.extend(TemplateFile(relpath, content) for relpath, content in first_person_template.template_files())
+    return Template(id="first-person", version=1, files=files)
+
+
+_TEMPLATES: dict[str, Template] = {t.id: t for t in (_minimal_template(), _first_person_template())}
 
 
 def available_templates() -> list[tuple[str, int]]:

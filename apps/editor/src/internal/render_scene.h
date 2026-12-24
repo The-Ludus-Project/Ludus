@@ -12,6 +12,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
@@ -153,8 +154,8 @@ struct PreviewViewOptions final
     const gameplay::camera::CameraSample* EditorCameraOrNull = nullptr;
     /// Replace an infinite perspective lens by a finite one whose far plane encloses the World's
     /// geometry from the camera, keeping the viewport's reverse-Z depth. A loaded sky-only World
-    /// (no objects, an Atmosphere request) uses the minimum far distance; any other scene without
-    /// geometry bounds, including an unloaded one, fails.
+    /// (no objects, an Atmosphere request) or one of only analytic planes uses the minimum far
+    /// distance; any other scene without geometry bounds, including an unloaded one, fails.
     bool ShouldUseFiniteFar = false;
     /// Produce DepthConvention::Conventional (near 0, far 1, Less) instead of the viewport's
     /// reverse-Z. Implies ShouldUseFiniteFar, so clip z can be rewritten as w - z exactly.
@@ -196,6 +197,19 @@ struct PreviewBrowserGraphChoice final
     QString Name;
     QString PackagePath;
     [[nodiscard]] bool operator==(const PreviewBrowserGraphChoice&) const = default;
+};
+/// One enabled analytic sphere or unbounded plane of the World (an `analyticSurface` entity). It has no mesh: only
+/// render graphs whose package declares the "Analytic" scene query provider draw it.
+struct PreviewAnalyticSurface final
+{
+    QString Id;                      ///< Entity key.
+    QString Name;                    ///< Entity name, for messages.
+    foundation::uint64 SourceId = 0; ///< ComputeRenderSceneSourceId of Id; kept across save and reopen.
+    graphics::renderer::AnalyticSurfaceKind Kind = graphics::renderer::AnalyticSurfaceKind::Sphere;
+    foundation::math::Affine3 ShapeToWorld{};     ///< A sphere's radius is its scale.
+    foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
+    foundation::float32 Metallic = 0;             ///< [0,1].
+    foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
 };
 using TerrainMaterialCache = QHash<QString, TerrainMaterialLayers>;
 
@@ -240,6 +254,11 @@ struct RenderScene final
     graphics::renderer::PanelLuminaireSelection Luminaires{};
     /// Project-owned luminaire property binding; empty when the preview descriptor declares none.
     QJsonObject LuminaireBinding;
+    /// Enabled analytic surfaces (the preview descriptor's `analyticSurface` binding), at most MAX_ANALYTIC_SURFACES.
+    /// Merge keeps the authored snapshot's. Bounds include spheres and never planes, which have no extent.
+    QVector<PreviewAnalyticSurface> AnalyticSurfaces;
+    /// Project-owned analytic surface property binding; empty when the preview descriptor declares none.
+    QJsonObject AnalyticSurfaceBinding;
     /// The World's absorbing medium; absent unless an authored entity declares one. Merge keeps the authored
     /// snapshot's, and its edits change Identity like any World edit.
     PreviewMedium Medium;
@@ -335,9 +354,10 @@ struct RenderScene final
     /// Switched-off lights are not presented and add nothing. Point, spot and area lights are not metered.
     /// @param upWorld Unit-length normal of the metered plane, normally the Atmosphere's SurfaceUpWorld.
     [[nodiscard]] foundation::float64 MeterDirectionalIlluminance(foundation::math::Vector3 upWorld) const noexcept;
-    /// True when a loaded World has neither drawable objects nor an Atmosphere request.
+    /// True when a loaded World has neither drawable objects, analytic surfaces nor an Atmosphere request.
     [[nodiscard]] bool ShouldUseEmptyWorldView() const noexcept;
-    /// Bounds of the extracted visible objects, or one selected stable ID; failure preserves output.
+    /// Bounds of the extracted visible objects and analytic spheres, or one selected stable ID; failure preserves
+    /// output. Unbounded planes contribute nothing, so a World of planes, or a selected plane, has no bounds.
     [[nodiscard]] bool TryGetBounds(const QString& id, foundation::math::Aabb3& outBoundsWorld) const noexcept;
     // camera=-1 selects the independent editor orbit. All failures preserve output.
     // Cooked scenes (Definition set) read their geometry from the definition for bounds.

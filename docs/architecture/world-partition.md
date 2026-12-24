@@ -74,7 +74,7 @@ reads the saved file. Neither changes the World.
 
 | Object | Residency |
 | --- | --- |
-| Atmosphere, directional light, GI Probe Volume, terrain, First Person Player, entity without a position | World-wide. They describe the whole World or have no bounded location. Terrain streams through its own pages. |
+| Atmosphere, directional light, GI Probe Volume, terrain, analytic plane, First Person Player, entity without a position | World-wide. They describe the whole World or have no bounded location. Terrain streams through its own pages. |
 | Environment and lights of an imported scene | World-wide, as one object per import. |
 | Entity with **Always Loaded** | Pinned |
 | Entity that an always-loaded object requires | Always loaded, recorded as required by it |
@@ -86,7 +86,7 @@ A cell is half-open, so a pivot at x = 0 belongs to cell 0 and a pivot at −0.1
 cell −1. An object is held by every cell that its closed bounds touch. Bounds come
 from the composed scene:
 
-- a mesh, aperture or absorbing medium uses its world box;
+- a mesh, aperture, analytic sphere or absorbing medium uses its world box;
 - a point or spot light uses a box of its range around the light;
 - a luminaire uses a box of its half extent;
 - a mesh that an interaction rotates, and its scene children, use a box that holds

@@ -43,7 +43,8 @@ VARIANTS = {
     "ray_line_visibility": ("LUDUS_SCENE_LINE_TRIANGLE_LOOP",),
     "renderer_atmosphere_surface": ("LUDUS_DEFERRED_SKIN", "LUDUS_DEFERRED_SKY_VISIBILITY_INPUT"),
     "renderer_atmosphere_transport": ("LUDUS_ATMOSPHERE_SURFACE",),
-    "scene_query": ("LUDUS_SCENE_QUERY_BVH_PROVIDER",),
+    "scene_query": ("LUDUS_SCENE_QUERY_BVH_PROVIDER", "LUDUS_SCENE_QUERY_TRIANGLE_SCAN",
+                    "LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER", "LUDUS_SCENE_QUERY_ANALYTIC_FIRST"),
     "scene_shader": ("LUDUS_ATMOSPHERE_SKY_BINDING", "LUDUS_AERIAL_PERSPECTIVE_BINDING"),
     "visibility_buffer": ("LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS",),
 }

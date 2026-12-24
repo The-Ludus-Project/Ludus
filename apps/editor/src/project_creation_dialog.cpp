@@ -5,6 +5,7 @@
 #include "internal/workspace_style.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -24,6 +25,8 @@ namespace
 {
 /// Longest project name the descriptor admits, in UTF-8 bytes (ludus_tools.descriptor MAX_NAME_BYTES).
 constexpr qsizetype MAX_PROJECT_NAME_BYTES = 128;
+/// ludus_tools.templates identity of the project with a playable first-person room.
+constexpr QStringView FIRST_PERSON_TEMPLATE = u"first-person";
 
 // Return the nearest folder at or above the existing part of `path` that holds a
 // `.git` entry, or an empty string. Mirrors ludus_tools.ci_setup.find_git_root.
@@ -76,6 +79,15 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
     Name_->setObjectName(QStringLiteral("newProjectName"));
     Name_->setMaxLength(128);
     form->addRow(QStringLiteral("&Name"), Name_);
+    mTemplateOrNull = new QComboBox(this);
+    mTemplateOrNull->setObjectName(QStringLiteral("newProjectTemplate"));
+    mTemplateOrNull->addItem(QStringLiteral("Minimal"), QStringLiteral("minimal"));
+    mTemplateOrNull->addItem(QStringLiteral("First Person"), FIRST_PERSON_TEMPLATE.toString());
+    form->addRow(QStringLiteral("&Template"), mTemplateOrNull);
+    mTemplateNoteOrNull = new QLabel(this);
+    mTemplateNoteOrNull->setObjectName(QStringLiteral("newProjectTemplateNote"));
+    mTemplateNoteOrNull->setWordWrap(true);
+    form->addRow(QString(), mTemplateNoteOrNull);
     auto* locationRow = new QWidget(this);
     auto* locationLayout = new QHBoxLayout(locationRow);
     locationLayout->setContentsMargins(0, 0, 0, 0);
@@ -152,6 +164,8 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
 #if defined(Q_OS_WASM)
     // Engine selection, CI and the first build need the desktop tooling; the browser creates the files only.
     form->setRowVisible(locationRow, false);
+    form->setRowVisible(mTemplateOrNull, false);
+    form->setRowVisible(mTemplateNoteOrNull, false);
     // The browser cannot know the desktop host; the desktop editor records platforms after download.
     form->setRowVisible(mPlatformsOrNull, false);
     note->setText(QStringLiteral("Creates the minimal C++ project in this browser session. Use File > Download "
@@ -195,6 +209,7 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(Name_, &QLineEdit::textChanged, this, [this]() { Update(); });
     connect(Location_, &QLineEdit::textChanged, this, [this]() { Update(); });
+    connect(mTemplateOrNull, &QComboBox::currentIndexChanged, this, [this]() { Update(); });
     connect(mGitHubCiOrNull, &QCheckBox::toggled, this, [this]() { Update(); });
     connect(mPlatformsOrNull, &TargetPlatformChooser::SelectionChanged, this, [this]() { Update(); });
     Name_->selectAll();
@@ -211,6 +226,7 @@ ProjectCreationOptions ProjectCreationDialog::Options() const
         .Sdk = Sdk_->text().trimmed(),
         .ShouldAddGitHubCi = mGitHubCiOrNull->isEnabled() == true && mGitHubCiOrNull->isChecked() == true,
         .Platforms = mPlatformsOrNull->GetSelected(),
+        .Template = mTemplateOrNull->currentData().toString(),
     };
 }
 
@@ -253,6 +269,11 @@ void ProjectCreationDialog::Update()
                                        GetHostTargetPlatform().isEmpty() == false,
                                        options.ShouldAddGitHubCi);
     }
+    mTemplateNoteOrNull->setText(
+        options.Template == FIRST_PERSON_TEMPLATE
+            ? QStringLiteral("A C++ project with a room you can walk through: a spawn, a practice jump, a barrier to "
+                             "jump and a light switch. Choose Play after setup. Built-in Play runs on macOS.")
+            : QStringLiteral("A C++ application that builds and runs. Add Worlds and content yourself."));
     // GitHub reads workflows only from a repository root, and a new project
     // folder can never be the root of an existing work tree.
     const QString workTree = QDir::isAbsolutePath(Location_->text().trimmed()) == true

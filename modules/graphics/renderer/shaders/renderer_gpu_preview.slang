@@ -894,51 +894,55 @@ VisibilityResult ResolveVisibility(Hit hit)
     result.IsOccluded = (result.HasFailed == false) && (hit.Triangle != 4294967295u);
     return result;
 }
-#line 312 "renderer_gpu_preview.lusl"
-float3 OffsetPositionWorld(float3 positionWorld, uint t, float3 directionWorld)
+#line 314 "renderer_gpu_preview.lusl"
+float3 OffsetPositionByErrorWorld(float3 positionWorld, float3 normalWorld, float3 positionErrorWorld, float3 directionWorld)
 {
-    float3 normalWorld = SceneValue((t * 16u) + 8u).xyz;
-    float3 positionErrorWorld = SceneValue((t * 16u) + 9u).xyz;
+#line 319 "renderer_gpu_preview.lusl"
     float3 offsetWorld = (normalWorld * dot(abs(normalWorld), positionErrorWorld)) * ((dot(normalWorld, directionWorld) < 0.0f) ? (-1.0f) : 1.0f);
-#line 318 "renderer_gpu_preview.lusl"
+#line 321 "renderer_gpu_preview.lusl"
     float3 offsetPositionWorld = positionWorld + offsetWorld;
     for (uint i = 0u; i < 3u; i++)
     {
-#line 320 "renderer_gpu_preview.lusl"
+#line 323 "renderer_gpu_preview.lusl"
         if (offsetWorld[i] != 0.0f)
         {
             uint b = asuint(offsetPositionWorld[i]);
             if (offsetPositionWorld[i] == 0.0f)
             {
-#line 324 "renderer_gpu_preview.lusl"
+#line 327 "renderer_gpu_preview.lusl"
                 b = (offsetWorld[i] > 0.0f) ? 8388608u : 2155872256u;
             }
             else
             {
-#line 326 "renderer_gpu_preview.lusl"
+#line 329 "renderer_gpu_preview.lusl"
                 b += ((offsetPositionWorld[i] > 0.0f) == (offsetWorld[i] > 0.0f)) ? 1u : 4294967295u;
             }
-#line 327 "renderer_gpu_preview.lusl"
+#line 330 "renderer_gpu_preview.lusl"
             offsetPositionWorld[i] = asfloat(b);
         }
     }
-#line 329 "renderer_gpu_preview.lusl"
+#line 332 "renderer_gpu_preview.lusl"
     return offsetPositionWorld;
 }
+float3 OffsetPositionWorld(float3 positionWorld, uint t, float3 directionWorld)
+{
+    return OffsetPositionByErrorWorld(positionWorld, SceneValue((t * 16u) + 8u).xyz, SceneValue((t * 16u) + 9u).xyz, directionWorld);
+}
+#line 341 "renderer_gpu_preview.lusl"
 float PowerWeight(float a, float b)
 {
     if (a <= 0.0f)
     {
-#line 334 "renderer_gpu_preview.lusl"
+#line 344 "renderer_gpu_preview.lusl"
         return 0.0f;
     }
-#line 335 "renderer_gpu_preview.lusl"
+#line 345 "renderer_gpu_preview.lusl"
     if (b <= 0.0f)
     {
-#line 336 "renderer_gpu_preview.lusl"
+#line 346 "renderer_gpu_preview.lusl"
         return 1.0f;
     }
-#line 337 "renderer_gpu_preview.lusl"
+#line 347 "renderer_gpu_preview.lusl"
     float m = max(a, b);
     a /= m;
     b /= m;
@@ -948,15 +952,15 @@ float AreaPdf(uint t, float3 fromPositionWorld, float3 toPositionWorld, float se
 {
     if (selection <= 0.0f)
     {
-#line 345 "renderer_gpu_preview.lusl"
+#line 355 "renderer_gpu_preview.lusl"
         return 0.0f;
     }
-#line 346 "renderer_gpu_preview.lusl"
+#line 356 "renderer_gpu_preview.lusl"
     float3 offsetWorld = toPositionWorld - fromPositionWorld;
     float cosine = abs(dot(SceneValue((t * 16u) + 8u).xyz, -NormalizeOrZero(offsetWorld)));
     return (cosine > 0.0f) ? ((selection * dot(offsetWorld, offsetWorld)) / (SceneValue((t * 16u) + 1u).w * cosine)) : 0.0f;
 }
-#line 354 "renderer_gpu_preview.lusl"
+#line 364 "renderer_gpu_preview.lusl"
 uint EmitterCumulative(uint emitter)
 {
     return sceneWords[Offsets.z + emitter].y;
@@ -970,16 +974,16 @@ uint SelectEmitter(uint value)
         uint middle = low + ((high - low) / 2u);
         if (EmitterCumulative(middle) <= value)
         {
-#line 366 "renderer_gpu_preview.lusl"
+#line 376 "renderer_gpu_preview.lusl"
             low = middle + 1u;
         }
         else
         {
-#line 368 "renderer_gpu_preview.lusl"
+#line 378 "renderer_gpu_preview.lusl"
             high = middle;
         }
     }
-#line 370 "renderer_gpu_preview.lusl"
+#line 380 "renderer_gpu_preview.lusl"
     return low;
 }
 bool FindEmitter(uint t, out uint outEmitter)
@@ -992,35 +996,35 @@ bool FindEmitter(uint t, out uint outEmitter)
         uint middle = low + ((high - low) / 2u);
         if (sceneWords[Offsets.z + middle].x < t)
         {
-#line 381 "renderer_gpu_preview.lusl"
+#line 391 "renderer_gpu_preview.lusl"
             low = middle + 1u;
         }
         else
         {
-#line 383 "renderer_gpu_preview.lusl"
+#line 393 "renderer_gpu_preview.lusl"
             high = middle;
         }
     }
-#line 385 "renderer_gpu_preview.lusl"
+#line 395 "renderer_gpu_preview.lusl"
     if ((low == Counts.z) || (sceneWords[Offsets.z + low].x != t))
     {
-#line 386 "renderer_gpu_preview.lusl"
+#line 396 "renderer_gpu_preview.lusl"
         return false;
     }
-#line 387 "renderer_gpu_preview.lusl"
+#line 397 "renderer_gpu_preview.lusl"
     outEmitter = low;
     return true;
 }
-#line 391 "renderer_gpu_preview.lusl"
+#line 401 "renderer_gpu_preview.lusl"
 float EmitterProbability(uint emitter)
 {
     uint total = (Counts.z == 0u) ? 0u : EmitterCumulative(Counts.z - 1u);
     if ((emitter >= Counts.z) || (total == 0u))
     {
-#line 395 "renderer_gpu_preview.lusl"
+#line 405 "renderer_gpu_preview.lusl"
         return 0.0f;
     }
-#line 396 "renderer_gpu_preview.lusl"
+#line 406 "renderer_gpu_preview.lusl"
     uint previous = (emitter == 0u) ? 0u : EmitterCumulative(emitter - 1u);
     return float(EmitterCumulative(emitter) - previous) / float(total);
 }
@@ -1028,10 +1032,10 @@ float EmitterSelection(uint emitter, uint lightCount)
 {
     if (lightCount == 0u)
     {
-#line 402 "renderer_gpu_preview.lusl"
+#line 412 "renderer_gpu_preview.lusl"
         return 0.0f;
     }
-#line 403 "renderer_gpu_preview.lusl"
+#line 413 "renderer_gpu_preview.lusl"
     return EmitterProbability(emitter) * (float(Counts.z) / float(lightCount));
 }
 float HitEmitterSelection(uint t, uint lightCount)
@@ -1039,7 +1043,7 @@ float HitEmitterSelection(uint t, uint lightCount)
     uint emitter;
     return (FindEmitter(t, emitter) == true) ? EmitterSelection(emitter, lightCount) : 0.0f;
 }
-#line 413 "renderer_gpu_preview.lusl"
+#line 423 "renderer_gpu_preview.lusl"
 struct GgxReflectionTerms
 {
     float3 Fresnel;
@@ -1049,7 +1053,7 @@ struct GgxReflectionTerms
 };
 GgxReflectionTerms EvaluateGgxReflectionTerms(float3 color, float metallic, MaterialModel model, float3 eta, float3 extinction, float alpha, float3 normalWorld, float3 v, float3 l, float nv, float nl)
 {
-#line 432 "renderer_gpu_preview.lusl"
+#line 442 "renderer_gpu_preview.lusl"
     GgxReflectionTerms result;
     float3 halfWorld = NormalizeOrZero(v + l);
     float vh = saturate(dot(v, halfWorld));
@@ -1063,25 +1067,25 @@ GgxReflectionTerms EvaluateGgxReflectionTerms(float3 color, float metallic, Mate
     result.Fresnel = f0 + ((((((1.0f - f0) * term) * term) * term) * term) * term);
     if (HasRoughConductorLobe(model) == true)
     {
-#line 444 "renderer_gpu_preview.lusl"
+#line 454 "renderer_gpu_preview.lusl"
         result.Fresnel = ComputeConductorFresnelRgb(vh, eta, extinction);
     }
-#line 445 "renderer_gpu_preview.lusl"
+#line 455 "renderer_gpu_preview.lusl"
     return result;
 }
 void EvaluateScattering(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, uint programOffset, float3 normalWorld, float3 v, float3 l, out float3 outValue, out float outPdf)
 {
-#line 461 "renderer_gpu_preview.lusl"
+#line 471 "renderer_gpu_preview.lusl"
     outValue = float3(0.0f);
     outPdf = 0.0f;
     float nv = dot(normalWorld, v);
     float nl = dot(normalWorld, l);
     if ((nv <= 0.0f) || (nl <= 0.0f))
     {
-#line 466 "renderer_gpu_preview.lusl"
+#line 476 "renderer_gpu_preview.lusl"
         return;
     }
-#line 467 "renderer_gpu_preview.lusl"
+#line 477 "renderer_gpu_preview.lusl"
     if (model == MaterialModel::Program)
     {
         MaterialProgramInputs inputs;
@@ -1108,7 +1112,7 @@ void EvaluateScattering(float3 color, float metallic, float roughness, MaterialM
         return;
     }
     GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color, metallic, model, eta, extinction, ComputeMaterialAlpha(model, roughness, conductorAlpha), normalWorld, v, l, nv, nl);
-#line 503 "renderer_gpu_preview.lusl"
+#line 513 "renderer_gpu_preview.lusl"
     float3 fresnel = specular.Fresnel;
     bool isConductor = model == MaterialModel::Conductor;
     float diffuseFraction = (isConductor == true) ? 0.0f : (1.0f - metallic);
@@ -1116,15 +1120,15 @@ void EvaluateScattering(float3 color, float metallic, float roughness, MaterialM
     float probability = ComputeMaterialSpecularProbability(model, metallic);
     if (isMix == true)
     {
-#line 509 "renderer_gpu_preview.lusl"
+#line 519 "renderer_gpu_preview.lusl"
         outValue = (fresnel * ((specular.Distribution * specular.Visibility) * probability)) + (color * ((1.0f - probability) / PI));
     }
     outPdf = ((probability * specular.Distribution) / (2.0f * (nv + specular.ViewLambda))) + (((1.0f - probability) * nl) / PI);
 }
-#line 518 "renderer_gpu_preview.lusl"
+#line 528 "renderer_gpu_preview.lusl"
 void EvaluateScatteringSpecularLobe(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, float3 normalWorld, float3 v, float3 l, out float3 outValue, out float outPdf)
 {
-#line 531 "renderer_gpu_preview.lusl"
+#line 541 "renderer_gpu_preview.lusl"
     outValue = float3(0.0f);
     outPdf = 0.0f;
     float nv = dot(normalWorld, v);
@@ -1134,9 +1138,9 @@ void EvaluateScatteringSpecularLobe(float3 color, float metallic, float roughnes
     {
         return;
     }
-#line 539 "renderer_gpu_preview.lusl"
+#line 549 "renderer_gpu_preview.lusl"
     GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color, metallic, model, eta, extinction, ComputeMaterialAlpha(model, roughness, conductorAlpha), normalWorld, v, l, nv, nl);
-#line 550 "renderer_gpu_preview.lusl"
+#line 560 "renderer_gpu_preview.lusl"
     float weight = (isMix == true) ? ComputeMaterialSpecularProbability(model, metallic) : 1.0f;
     outValue = specular.Fresnel * ((specular.Distribution * specular.Visibility) * weight);
     outPdf = specular.Distribution / (2.0f * (nv + specular.ViewLambda));
@@ -1145,10 +1149,10 @@ float3 SampleScatteringBsdf(float3 normalWorld, float3 viewDirectionWorld, float
 {
     if (dot(normalWorld, viewDirectionWorld) <= 0.0f)
     {
-#line 557 "renderer_gpu_preview.lusl"
+#line 567 "renderer_gpu_preview.lusl"
         return float3(0.0f);
     }
-#line 558 "renderer_gpu_preview.lusl"
+#line 568 "renderer_gpu_preview.lusl"
     float3 x = NormalizeOrZero(cross((abs(normalWorld.z) < 0.999f) ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f), normalWorld));
     float3 y = cross(normalWorld, x);
     float radius = sqrt(u.y);
@@ -1158,14 +1162,14 @@ float3 SampleScatteringBsdf(float3 normalWorld, float3 viewDirectionWorld, float
     float3 local;
     if (u.x >= probability)
     {
-#line 566 "renderer_gpu_preview.lusl"
+#line 576 "renderer_gpu_preview.lusl"
         local = float3(dx, dy, sqrt(max(0.0f, 1.0f - u.y)));
     }
     else
     {
-#line 569 "renderer_gpu_preview.lusl"
+#line 579 "renderer_gpu_preview.lusl"
         float3 lv = float3(dot(viewDirectionWorld, x), dot(viewDirectionWorld, y), dot(viewDirectionWorld, normalWorld));
-#line 571 "renderer_gpu_preview.lusl"
+#line 581 "renderer_gpu_preview.lusl"
         float a = alpha;
         float3 stretch = NormalizeOrZero(float3(a * lv.xy, lv.z));
         float len = dot(stretch.xy, stretch.xy);
@@ -1180,23 +1184,23 @@ float3 SampleScatteringBsdf(float3 normalWorld, float3 viewDirectionWorld, float
     }
     return NormalizeOrZero(((x * local.x) + (y * local.y)) + (normalWorld * local.z));
 }
-#line 586 "renderer_gpu_preview.lusl"
+#line 596 "renderer_gpu_preview.lusl"
 void Evaluate(float3 color, float metallic, float roughness, float3 normalWorld, float3 viewWorld, float3 lightWorld, out float3 outValue, out float outPdf)
 {
-#line 595 "renderer_gpu_preview.lusl"
+#line 605 "renderer_gpu_preview.lusl"
     EvaluateScattering(color, metallic, roughness, MaterialModel::MetallicRoughness, float3(1.0f), float3(0.0f), 1.0f, 0u, normalWorld, viewWorld, lightWorld, outValue, outPdf);
 }
-#line 609 "renderer_gpu_preview.lusl"
+#line 619 "renderer_gpu_preview.lusl"
 float3 SampleBsdf(float3 normalWorld, float3 viewWorld, float roughness, float probability, float3 samples)
 {
     return SampleScatteringBsdf(normalWorld, viewWorld, roughness * roughness, probability, samples);
 }
-#line 614 "renderer_gpu_preview.lusl"
+#line 624 "renderer_gpu_preview.lusl"
 float4 InterpolateTriangle(uint triangle, uint first, float2 barycentric)
 {
     return ((SceneValue((triangle * 16u) + first) * ((1.0f - barycentric.x) - barycentric.y)) + (SceneValue(((triangle * 16u) + first) + 1u) * barycentric.x)) + (SceneValue(((triangle * 16u) + first) + 2u) * barycentric.y);
 }
-#line 622 "renderer_gpu_preview.lusl"
+#line 632 "renderer_gpu_preview.lusl"
 float4 InterpolateTriangleColor(uint triangle, float2 barycentric)
 {
     float4 color = InterpolateTriangle(triangle, 13u, barycentric);
@@ -1209,21 +1213,21 @@ float2 ComputeEnvironmentCoordinates(float3 directionWorld)
 }
 float ComputeEnvironmentSolidAngle(uint row, uint width, uint height)
 {
-#line 635 "renderer_gpu_preview.lusl"
+#line 645 "renderer_gpu_preview.lusl"
     return ((((2.0f * PI) / float(width)) * 2.0f) * sin((PI * (float(row) + 0.5f)) / float(height))) * sin(PI / (2.0f * float(height)));
 }
 float4 EvaluateEnvironmentWorld(float3 directionWorld)
 {
     if (SurfaceLayout.w == 0u)
     {
-#line 640 "renderer_gpu_preview.lusl"
+#line 650 "renderer_gpu_preview.lusl"
         return float4(Environment.xyz, 1.0f / (4.0f * PI));
     }
-#line 641 "renderer_gpu_preview.lusl"
+#line 651 "renderer_gpu_preview.lusl"
     uint width = asuint(SceneValue(SurfaceLayout.w - 1u).x);
     uint height = asuint(SceneValue(SurfaceLayout.w - 1u).y);
     uint2 cell = min(uint2(ComputeEnvironmentCoordinates(directionWorld) * float2(uint2(width, height))), uint2(width - 1u, height - 1u));
-#line 645 "renderer_gpu_preview.lusl"
+#line 655 "renderer_gpu_preview.lusl"
     uint pixel = (cell.y * width) + cell.x;
     float4 value = SceneValue(SurfaceLayout.w + pixel);
     float previous = (pixel == 0u) ? 0.0f : SceneValue((SurfaceLayout.w + pixel) - 1u).w;
@@ -1232,7 +1236,7 @@ float4 EvaluateEnvironmentWorld(float3 directionWorld)
 }
 void SampleEnvironmentWorld(float selector, float latitude, out float3 outDirectionWorld, out float3 outRadiance, out float outPdf)
 {
-#line 657 "renderer_gpu_preview.lusl"
+#line 667 "renderer_gpu_preview.lusl"
     if (SurfaceLayout.w == 0u)
     {
         float cosine = 1.0f - (2.0f * selector);
@@ -1251,16 +1255,16 @@ void SampleEnvironmentWorld(float selector, float latitude, out float3 outDirect
         uint middle = low + ((high - low) / 2u);
         if (SceneValue(SurfaceLayout.w + middle).w <= selector)
         {
-#line 674 "renderer_gpu_preview.lusl"
+#line 684 "renderer_gpu_preview.lusl"
             low = middle + 1u;
         }
         else
         {
-#line 676 "renderer_gpu_preview.lusl"
+#line 686 "renderer_gpu_preview.lusl"
             high = middle;
         }
     }
-#line 678 "renderer_gpu_preview.lusl"
+#line 688 "renderer_gpu_preview.lusl"
     float4 value = SceneValue(SurfaceLayout.w + low);
     float previous = (low == 0u) ? 0.0f : SceneValue((SurfaceLayout.w + low) - 1u).w;
     float probability = value.w - previous;
@@ -1274,35 +1278,35 @@ void SampleEnvironmentWorld(float selector, float latitude, out float3 outDirect
 }
 float3 Integrate(uint pixel, uint sample)
 {
-    if ((SurfaceLayout.x != 12u) || (SurfaceLayout.z != 21u))
+    if ((SurfaceLayout.x != 12u) || (SurfaceLayout.z != 22u))
     {
-#line 692 "renderer_gpu_preview.lusl"
+#line 702 "renderer_gpu_preview.lusl"
         return float3((-1.0f));
     }
-#line 693 "renderer_gpu_preview.lusl"
+#line 703 "renderer_gpu_preview.lusl"
     float2 jitter = ((Sampling.z & 4u) != 0u) ? float2(0.5f) : float2(Random01(pixel, sample, 0u), Random01(pixel, sample, 1u));
     float2 positionUv = (float2(uint2(pixel % Dimensions.x, pixel / Dimensions.x)) + jitter) / float2(Dimensions.xy);
     float nearClipZ = ((Sampling.z & 1u) != 0u) ? 1.0f : 0.0f;
-#line 697 "renderer_gpu_preview.lusl"
+#line 707 "renderer_gpu_preview.lusl"
     CameraRaySegment camera = MakeCameraRaySegment(ClipToEye, CameraPositionWorld.xyz, CameraPositionWorld.w != 0.0f, float2((positionUv.x * 2.0f) - 1.0f, 1.0f - (positionUv.y * 2.0f)), nearClipZ);
-#line 702 "renderer_gpu_preview.lusl"
+#line 712 "renderer_gpu_preview.lusl"
     float3 originWorld = camera.OriginWorld;
     float3 directionWorld = camera.DirectionWorld;
     float minimum = camera.MinDistanceWorld;
     float maximum = Options.x;
     if (camera.HasFarPlane == true)
     {
-#line 707 "renderer_gpu_preview.lusl"
+#line 717 "renderer_gpu_preview.lusl"
         maximum = camera.MaxDistanceWorld;
     }
     else
     {
-#line 710 "renderer_gpu_preview.lusl"
+#line 720 "renderer_gpu_preview.lusl"
         maximum = 0.0f;
         for (uint corner = 0u; corner < 8u; corner++)
         {
             float3 boundsCornerWorld = float3(((corner & 1u) != 0u) ? BoundsMaximumWorld.x : BoundsMinimumWorld.x, ((corner & 2u) != 0u) ? BoundsMaximumWorld.y : BoundsMinimumWorld.y, ((corner & 4u) != 0u) ? BoundsMaximumWorld.z : BoundsMinimumWorld.z);
-#line 716 "renderer_gpu_preview.lusl"
+#line 726 "renderer_gpu_preview.lusl"
             maximum = max(maximum, length(boundsCornerWorld - originWorld));
         }
         maximum = (maximum * 1.000001f) + 1.0f;
@@ -1317,10 +1321,10 @@ float3 Integrate(uint pixel, uint sample)
         Hit hit = Trace(originWorld, directionWorld, minimum, maximum, false, uint2(4294967295u));
         if (hit.Triangle == 4294967294u)
         {
-#line 729 "renderer_gpu_preview.lusl"
+#line 739 "renderer_gpu_preview.lusl"
             return float3((-1.0f));
         }
-#line 730 "renderer_gpu_preview.lusl"
+#line 740 "renderer_gpu_preview.lusl"
         if (hit.Triangle == 4294967295u)
         {
             float4 environment = EvaluateEnvironmentWorld(directionWorld);
@@ -1334,36 +1338,36 @@ float3 Integrate(uint pixel, uint sample)
         float3 geometricNormalWorld = OrientedGeometricNormalWorld(t, hit.Barycentric);
         float3 viewDirectionWorld = -directionWorld;
         float3 emission = ReadHitSurface(material, 4u).xyz * SampleHitTexture(material, 2u).xyz;
-#line 744 "renderer_gpu_preview.lusl"
+#line 754 "renderer_gpu_preview.lusl"
         if ((asuint(ReadHitSurface(material, 5u).w) == 0u) && (dot(geometricNormalWorld, viewDirectionWorld) <= 0.0f))
         {
             emission = float3(0.0f);
         }
-#line 747 "renderer_gpu_preview.lusl"
+#line 757 "renderer_gpu_preview.lusl"
         radiance += (throughput * emission) * ((depth == 0u) ? 1.0f : PowerWeight(previousPdf, AreaPdf(t, previousPositionWorld, positionWorld, HitEmitterSelection(t, lights))));
-#line 755 "renderer_gpu_preview.lusl"
+#line 765 "renderer_gpu_preview.lusl"
         bool isBackFace = dot(geometricNormalWorld, viewDirectionWorld) < 0.0f;
         float3 scatteringNormalWorld = (isBackFace == true) ? (-geometricNormalWorld) : geometricNormalWorld;
         if ((depth >= Dimensions.z) || (dot(scatteringNormalWorld, viewDirectionWorld) <= 0.0f))
         {
-#line 758 "renderer_gpu_preview.lusl"
+#line 768 "renderer_gpu_preview.lusl"
             break;
         }
         float3 normalWorld = NormalizeOrZero(ShadingNormalWorld(t, hit.Barycentric));
         if (all(normalWorld == float3(0.0f)) == true)
         {
-#line 762 "renderer_gpu_preview.lusl"
+#line 772 "renderer_gpu_preview.lusl"
             normalWorld = geometricNormalWorld;
         }
-#line 763 "renderer_gpu_preview.lusl"
+#line 773 "renderer_gpu_preview.lusl"
         float3 color = saturate(ReadHitSurface(material, 0u).xyz * SampleHitTexture(material, 0u).xyz);
-#line 765 "renderer_gpu_preview.lusl"
+#line 775 "renderer_gpu_preview.lusl"
         if (asuint(ReadHitSurface(material, 7u).z) != 0u)
         {
-#line 766 "renderer_gpu_preview.lusl"
+#line 776 "renderer_gpu_preview.lusl"
             color *= InterpolateTriangleColor(t, hit.Barycentric).xyz;
         }
-#line 767 "renderer_gpu_preview.lusl"
+#line 777 "renderer_gpu_preview.lusl"
         float metallic = ReadHitSurface(material, 0u).w;
         float roughness = ReadHitSurface(material, 1u).x;
         float4 etaAndModel = ReadHitSurface(material, 9u);
@@ -1373,31 +1377,31 @@ float3 Integrate(uint pixel, uint sample)
         if (asuint(ReadHitSurface(material, 6u).w) != 0u)
         {
             SurfaceParameters parameters = DecodeSurfaceParameters(SampleHitTexture(material, 1u), metallic, roughness, ReadHitSurface(material, 6u).x);
-#line 780 "renderer_gpu_preview.lusl"
+#line 790 "renderer_gpu_preview.lusl"
             metallic = parameters.Metallic;
             roughness = parameters.Roughness;
             float2 uvScale = ReadHitSurface(material, 3u).xy;
             float4 authoredTangentWorld = InterpolateTriangle(t, 10u, hit.Barycentric);
             if ((asuint(ReadHitSurface(material, 7u).z) != 0u) && (abs(authoredTangentWorld.w) > 0.5f))
             {
-#line 787 "renderer_gpu_preview.lusl"
+#line 797 "renderer_gpu_preview.lusl"
                 float3 tangentWorld = NormalizeOrZero(authoredTangentWorld.xyz - (normalWorld * dot(normalWorld, authoredTangentWorld.xyz)));
-#line 789 "renderer_gpu_preview.lusl"
+#line 799 "renderer_gpu_preview.lusl"
                 normalWorld = NormalizeOrZero(((tangentWorld * parameters.NormalTangent.x) + ((cross(normalWorld, tangentWorld) * ((authoredTangentWorld.w < 0.0f) ? (-1.0f) : 1.0f)) * parameters.NormalTangent.y)) + (normalWorld * parameters.NormalTangent.z));
             }
             else
             {
-#line 795 "renderer_gpu_preview.lusl"
+#line 805 "renderer_gpu_preview.lusl"
                 normalWorld = ApplyNormalWorld(normalWorld, parameters.NormalTangent, SceneValue((t * 16u) + 1u).xyz - SceneValue(t * 16u).xyz, SceneValue((t * 16u) + 2u).xyz - SceneValue(t * 16u).xyz, (SceneValue((t * 16u) + 6u).zw - SceneValue((t * 16u) + 6u).xy) * uvScale, (SceneValue((t * 16u) + 7u).xy - SceneValue((t * 16u) + 6u).xy) * uvScale);
             }
         }
-#line 808 "renderer_gpu_preview.lusl"
+#line 818 "renderer_gpu_preview.lusl"
         if (isBackFace == true)
         {
-#line 809 "renderer_gpu_preview.lusl"
+#line 819 "renderer_gpu_preview.lusl"
             normalWorld = -normalWorld;
         }
-#line 810 "renderer_gpu_preview.lusl"
+#line 820 "renderer_gpu_preview.lusl"
         uint dimension = 2u + (depth * 8u);
         if (lights > 0u)
         {
@@ -1406,7 +1410,7 @@ float3 Integrate(uint pixel, uint sample)
             {
                 return float3((-1.0f));
             }
-#line 817 "renderer_gpu_preview.lusl"
+#line 827 "renderer_gpu_preview.lusl"
             float3 lightDirectionWorld;
             float3 lightColor = float3(0.0f);
             float3 lightPositionWorld = float3(0.0f);
@@ -1432,10 +1436,10 @@ float3 Integrate(uint pixel, uint sample)
                     float distanceSquared = dot(offsetWorld, offsetWorld);
                     if (distanceSquared <= 0.0f)
                     {
-#line 841 "renderer_gpu_preview.lusl"
+#line 851 "renderer_gpu_preview.lusl"
                         return float3((-1.0f));
                     }
-#line 842 "renderer_gpu_preview.lusl"
+#line 852 "renderer_gpu_preview.lusl"
                     range = sqrt(distanceSquared);
                     lightDirectionWorld = offsetWorld / range;
                     hasFiniteEndpoint = true;
@@ -1445,7 +1449,7 @@ float3 Integrate(uint pixel, uint sample)
                     if (colorAndKind.w == 2.0f)
                     {
                         float cone = saturate((dot(-lightDirectionWorld, directionAndConeWorld.xyz) - directionAndConeWorld.w) / (SceneValue(light + 3u).x - directionAndConeWorld.w));
-#line 853 "renderer_gpu_preview.lusl"
+#line 863 "renderer_gpu_preview.lusl"
                         angular = cone * cone;
                     }
                     if ((colorAndKind.w == 3.0f) || (colorAndKind.w == 4.0f))
@@ -1458,17 +1462,17 @@ float3 Integrate(uint pixel, uint sample)
             }
             else
             {
-#line 863 "renderer_gpu_preview.lusl"
+#line 873 "renderer_gpu_preview.lusl"
                 if ((selected - Counts.w) < Counts.z)
                 {
                     uint total = EmitterCumulative(Counts.z - 1u);
                     uint value = 0u;
                     if ((total != 0u) && (TrySampleRandomBounded(Sampling.xy, PixelRandomAddress(pixel, sample, dimension + 7u), total, value) == false))
                     {
-#line 872 "renderer_gpu_preview.lusl"
+#line 882 "renderer_gpu_preview.lusl"
                         return float3((-1.0f));
                     }
-#line 873 "renderer_gpu_preview.lusl"
+#line 883 "renderer_gpu_preview.lusl"
                     uint selectedEmitter = (total == 0u) ? 0u : SelectEmitter(value);
                     emitter = asuint(SceneValue(Offsets.z + selectedEmitter).x);
                     float root = sqrt(Random01(pixel, sample, dimension + 1u));
@@ -1479,29 +1483,29 @@ float3 Integrate(uint pixel, uint sample)
                     range = length(offsetWorld);
                     lightDirectionWorld = NormalizeOrZero(offsetWorld);
                     pdf = (total == 0u) ? 0.0f : AreaPdf(emitter, positionWorld, lightPositionWorld, EmitterSelection(selectedEmitter, lights));
-#line 887 "renderer_gpu_preview.lusl"
+#line 897 "renderer_gpu_preview.lusl"
                     if ((((asuint(Surface(emitter, 5u).w) != 0u) || (dot(OrientedGeometricNormalWorld(emitter, uv), -lightDirectionWorld) > 0.0f)) && (range <= Options.x)) && ((asuint(Surface(emitter, 5u).z) == 0u) || (((Texture(emitter, TexcoordUv(emitter, uv), 0u).w * Surface(emitter, 2u).w) * InterpolateTriangleColor(emitter, uv).w) >= Surface(emitter, 1u).y)))
                     {
-#line 894 "renderer_gpu_preview.lusl"
+#line 904 "renderer_gpu_preview.lusl"
                         lightColor = Surface(emitter, 4u).xyz * Texture(emitter, TexcoordUv(emitter, uv), 2u).xyz;
                     }
                 }
                 else
                 {
-#line 898 "renderer_gpu_preview.lusl"
+#line 908 "renderer_gpu_preview.lusl"
                     SampleEnvironmentWorld(Random01(pixel, sample, dimension + 1u), Random01(pixel, sample, dimension + 2u), lightDirectionWorld, lightColor, pdf);
-#line 903 "renderer_gpu_preview.lusl"
+#line 913 "renderer_gpu_preview.lusl"
                     pdf /= float(lights);
                 }
             }
-#line 905 "renderer_gpu_preview.lusl"
+#line 915 "renderer_gpu_preview.lusl"
             float3 value;
             float bsdfPdf;
             EvaluateScattering(color, metallic, roughness, model, etaAndModel.xyz, extinctionAndAlpha.xyz, extinctionAndAlpha.w, programOffset, normalWorld, viewDirectionWorld, lightDirectionWorld, value, bsdfPdf);
-#line 920 "renderer_gpu_preview.lusl"
+#line 930 "renderer_gpu_preview.lusl"
             if ((((pdf > 0.0f) && (HasPositiveComponent(lightColor) == true)) && (dot(normalWorld, lightDirectionWorld) > 0.0f)) && (dot(scatteringNormalWorld, lightDirectionWorld) > 0.0f))
             {
-#line 923 "renderer_gpu_preview.lusl"
+#line 933 "renderer_gpu_preview.lusl"
                 float3 shadowOriginWorld = OffsetPositionWorld(positionWorld, t, lightDirectionWorld);
                 float3 shadowDirectionWorld = lightDirectionWorld;
                 float distance = range;
@@ -1515,7 +1519,7 @@ float3 Integrate(uint pixel, uint sample)
                 }
                 else
                 {
-#line 934 "renderer_gpu_preview.lusl"
+#line 944 "renderer_gpu_preview.lusl"
                     if (hasFiniteEndpoint == true)
                     {
                         float3 offsetWorld = lightPositionWorld - shadowOriginWorld;
@@ -1524,65 +1528,65 @@ float3 Integrate(uint pixel, uint sample)
                         distance = asfloat(asuint(distance) - 1u);
                     }
                 }
-#line 941 "renderer_gpu_preview.lusl"
+#line 951 "renderer_gpu_preview.lusl"
                 VisibilityResult shadow = TraceVisibility(shadowOriginWorld, shadowDirectionWorld, 0.0f, distance);
                 if (shadow.HasFailed == true)
                 {
-#line 943 "renderer_gpu_preview.lusl"
+#line 953 "renderer_gpu_preview.lusl"
                     return float3((-1.0f));
                 }
-#line 944 "renderer_gpu_preview.lusl"
+#line 954 "renderer_gpu_preview.lusl"
                 if (shadow.IsOccluded == false)
                 {
-#line 945 "renderer_gpu_preview.lusl"
+#line 955 "renderer_gpu_preview.lusl"
                     radiance += ((throughput * value) * lightColor) * ((dot(normalWorld, lightDirectionWorld) * ((isDelta == true) ? 1.0f : PowerWeight(pdf, bsdfPdf))) / pdf);
                 }
             }
         }
-#line 950 "renderer_gpu_preview.lusl"
+#line 960 "renderer_gpu_preview.lusl"
         float3 samples = float3(Random01(pixel, sample, dimension + 3u), Random01(pixel, sample, dimension + 4u), Random01(pixel, sample, dimension + 5u));
-#line 953 "renderer_gpu_preview.lusl"
+#line 963 "renderer_gpu_preview.lusl"
         MaterialProgramInputs programInputs;
         programInputs.BaseColor = color;
         programInputs.Roughness = roughness;
         programInputs.Metallic = metallic;
         float3 outgoingDirectionWorld = (model == MaterialModel::Program) ? SampleMaterialProgramDirection(programOffset, programInputs, normalWorld, viewDirectionWorld, samples) : ((model == MaterialModel::ProjectBrdf) ? SampleProjectBrdfDirection(roughness, etaAndModel.xyz, extinctionAndAlpha.xyz, normalWorld, viewDirectionWorld, samples) : SampleScatteringBsdf(normalWorld, viewDirectionWorld, ComputeMaterialAlpha(model, roughness, extinctionAndAlpha.w), ComputeMaterialSpecularProbability(model, metallic), samples));
-#line 972 "renderer_gpu_preview.lusl"
+#line 982 "renderer_gpu_preview.lusl"
         if ((dot(normalWorld, outgoingDirectionWorld) <= 0.0f) || (dot(scatteringNormalWorld, outgoingDirectionWorld) <= 0.0f))
         {
-#line 973 "renderer_gpu_preview.lusl"
+#line 983 "renderer_gpu_preview.lusl"
             break;
         }
-#line 974 "renderer_gpu_preview.lusl"
+#line 984 "renderer_gpu_preview.lusl"
         float3 value;
         float pdf;
         EvaluateScattering(color, metallic, roughness, model, etaAndModel.xyz, extinctionAndAlpha.xyz, extinctionAndAlpha.w, programOffset, normalWorld, viewDirectionWorld, outgoingDirectionWorld, value, pdf);
-#line 989 "renderer_gpu_preview.lusl"
+#line 999 "renderer_gpu_preview.lusl"
         if (pdf <= 0.0f)
         {
-#line 990 "renderer_gpu_preview.lusl"
+#line 1000 "renderer_gpu_preview.lusl"
             break;
         }
-#line 991 "renderer_gpu_preview.lusl"
+#line 1001 "renderer_gpu_preview.lusl"
         throughput *= value * (dot(normalWorld, outgoingDirectionWorld) / pdf);
         if (HasPositiveComponent(throughput) == false)
         {
-#line 993 "renderer_gpu_preview.lusl"
+#line 1003 "renderer_gpu_preview.lusl"
             break;
         }
-#line 994 "renderer_gpu_preview.lusl"
+#line 1004 "renderer_gpu_preview.lusl"
         if ((depth + 1u) >= Dimensions.w)
         {
             float keep = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05f, 0.95f);
-#line 998 "renderer_gpu_preview.lusl"
+#line 1008 "renderer_gpu_preview.lusl"
             uint rouletteDimension = (dimension + 8u) + 6u;
-#line 1000 "renderer_gpu_preview.lusl"
+#line 1010 "renderer_gpu_preview.lusl"
             if (Random01(pixel, sample, rouletteDimension) >= keep)
             {
-#line 1001 "renderer_gpu_preview.lusl"
+#line 1011 "renderer_gpu_preview.lusl"
                 break;
             }
-#line 1002 "renderer_gpu_preview.lusl"
+#line 1012 "renderer_gpu_preview.lusl"
             throughput /= keep;
         }
         previousPdf = pdf;
@@ -1594,26 +1598,26 @@ float3 Integrate(uint pixel, uint sample)
     }
     return radiance;
 }
-#line 1017 "renderer_gpu_preview.lusl"
+#line 1027 "renderer_gpu_preview.lusl"
 #ifndef LUDUS_RENDER_GRAPH_RAY_PIPELINE
 [numthreads(LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_WIDTH, LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_HEIGHT, 1)]
 #endif
 void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
 {
-#line 1020 "renderer_gpu_preview.lusl"
+#line 1030 "renderer_gpu_preview.lusl"
     if (TryDispatchGraphWork(dispatchPixel) == true)
     {
-#line 1021 "renderer_gpu_preview.lusl"
+#line 1031 "renderer_gpu_preview.lusl"
         return;
     }
-#line 1022 "renderer_gpu_preview.lusl"
+#line 1032 "renderer_gpu_preview.lusl"
     uint3 positionPixel = uint3(dispatchPixel.xy + Tile.xy, dispatchPixel.z);
     if ((positionPixel.x >= Tile.z) || (positionPixel.y >= Tile.w))
     {
-#line 1024 "renderer_gpu_preview.lusl"
+#line 1034 "renderer_gpu_preview.lusl"
         return;
     }
-#line 1025 "renderer_gpu_preview.lusl"
+#line 1035 "renderer_gpu_preview.lusl"
     uint pixel = (positionPixel.y * Dimensions.x) + positionPixel.x;
     float4 sum = accumulation[pixel * 2u];
     float4 compensation = accumulation[(pixel * 2u) + 1u];
@@ -1625,7 +1629,7 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
         compensation = float4(0.0f, 0.0f, 0.0f, historyTag);
     }
     uint sampleCount = ReadPreviewCount(sum.w);
-#line 1037 "renderer_gpu_preview.lusl"
+#line 1047 "renderer_gpu_preview.lusl"
     bool hasAccumulation = Sampling.w != 0u;
     bool shouldSample = (hasAccumulation == false) || ((sampleCount < Sampling.w) && (compensation.w == historyTag));
     if (shouldSample == true)
@@ -1636,21 +1640,21 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
         {
             sum.xyz = sample;
             sampleCount += 1u;
-#line 1048 "renderer_gpu_preview.lusl"
+#line 1058 "renderer_gpu_preview.lusl"
             if ((isInvalid == true) && (compensation.w == historyTag))
             {
-#line 1049 "renderer_gpu_preview.lusl"
+#line 1059 "renderer_gpu_preview.lusl"
                 CountPreviewFailure();
             }
-#line 1050 "renderer_gpu_preview.lusl"
+#line 1060 "renderer_gpu_preview.lusl"
             compensation.w = (isInvalid == true) ? (historyTag + 1.0f) : historyTag;
         }
         else
         {
-#line 1052 "renderer_gpu_preview.lusl"
+#line 1062 "renderer_gpu_preview.lusl"
             if (isInvalid == true)
             {
-#line 1055 "renderer_gpu_preview.lusl"
+#line 1065 "renderer_gpu_preview.lusl"
                 CountPreviewFailure();
                 compensation.w = historyTag + 1.0f;
             }
@@ -1658,7 +1662,7 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
             {
                 if (HasResolvedGraphRadiance() == true)
                 {
-#line 1064 "renderer_gpu_preview.lusl"
+#line 1074 "renderer_gpu_preview.lusl"
                     float3 next = sample * float(sampleCount + 1u);
                     if (IsFiniteBits(next) == false)
                     {
@@ -1690,17 +1694,17 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
                 }
             }
         }
-#line 1094 "renderer_gpu_preview.lusl"
+#line 1104 "renderer_gpu_preview.lusl"
         sum.w = WritePreviewCount(sampleCount);
         accumulation[pixel * 2u] = sum;
         accumulation[(pixel * 2u) + 1u] = compensation;
     }
     float3 mean = ((hasAccumulation == true) && (sampleCount > 0u)) ? (sum.xyz / float(sampleCount)) : sum.xyz;
-#line 1101 "renderer_gpu_preview.lusl"
+#line 1111 "renderer_gpu_preview.lusl"
     if ((Sampling.z & 16u) != 0u)
     {
         colors[pixel] = float4((compensation.w != historyTag) ? float3(1.0f, 0.0f, 1.0f) : mean, (compensation.w != historyTag) ? (-1.0f) : float(pixel));
-#line 1105 "renderer_gpu_preview.lusl"
+#line 1115 "renderer_gpu_preview.lusl"
         return;
     }
     uint TONE_MAPPING_CHANNEL_COUNT = 3u;
@@ -1716,29 +1720,29 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
     }
     else
     {
-#line 1118 "renderer_gpu_preview.lusl"
+#line 1128 "renderer_gpu_preview.lusl"
         if (Options.y > 0.0f)
         {
             float3 linear = mean * Options.y;
             for (uint channel = 0u; channel < TONE_MAPPING_CHANNEL_COUNT; channel++)
             {
-#line 1125 "renderer_gpu_preview.lusl"
+#line 1135 "renderer_gpu_preview.lusl"
                 linear[channel] = (IsFiniteBits(linear[channel]) == true) ? (linear[channel] / (1.0f + linear[channel])) : 1.0f;
             }
             float3 encoded = select(linear > float3(SRGB_LINEAR_THRESHOLD), (SRGB_POWER_SCALE * pow(linear, 1.0f / SRGB_GAMMA)) - SRGB_POWER_OFFSET, linear * SRGB_LINEAR_SCALE);
-#line 1130 "renderer_gpu_preview.lusl"
+#line 1140 "renderer_gpu_preview.lusl"
             displayColor = encoded;
         }
     }
-#line 1132 "renderer_gpu_preview.lusl"
+#line 1142 "renderer_gpu_preview.lusl"
     colors[pixel] = float4((compensation.w != historyTag) ? float3(1.0f, 0.0f, 1.0f) : saturate(displayColor), float(pixel));
 }
-#line 1135 "renderer_gpu_preview.lusl"
+#line 1145 "renderer_gpu_preview.lusl"
 float4 Texture(uint t, float2 uv)
 {
     return Texture(t, uv, 0u);
 }
-#line 1140 "renderer_gpu_preview.lusl"
+#line 1150 "renderer_gpu_preview.lusl"
 float4 SampleHitTexture(HitMaterial material)
 {
     return SampleHitTexture(material, 0u);

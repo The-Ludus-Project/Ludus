@@ -25,6 +25,9 @@ void ShowDoorPrompt(const platform::NativeWindowInfo& window, DoorPrompt prompt)
         case DoorPrompt::ToggleLight:
             cocoaWindowOrNull.title = @"Ludus First Person — E: Toggle light";
             break;
+        case DoorPrompt::UseBehavior:
+            cocoaWindowOrNull.title = @"Ludus First Person — E: Use";
+            break;
         case DoorPrompt::Repair:
             cocoaWindowOrNull.title = @"Cannot enter — check the prepared World and spawn, then press E to retry";
             break;

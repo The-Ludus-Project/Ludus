@@ -231,6 +231,13 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                             "Procedural Water requires Engine Raster on an HDR-capable Metal or Vulkan device. "
                             "To play without it, turn off Procedural Water on the Fluid Surface.");
         }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::AnalyticSurfaceProvider)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has analytic spheres or planes that the graph's closest-hit and visibility "
+                            "queries cannot intersect. Add \"Analytic\" to scene_interface.scene_query_providers in "
+                            "its shader manifest, or disable those entities.");
+        }
         return updated;
     }
     ++mUpdateCount;

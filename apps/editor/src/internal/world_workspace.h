@@ -71,6 +71,7 @@ class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
+struct WorldClimateRequest;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
 struct TerrainCookedInspection;
@@ -501,6 +502,8 @@ private:
     /// Commit the Environment tool's climate (undefined removes it) as one undoable edit; a refusal stays in the
     /// Environment tab with its repair.
     void applyClimateChange(const QJsonValue& climate);
+    /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
+    void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
     /// Cook the open World's applied edits into cells and offer the repair for groups that are too large.
     void cookWorldCells();

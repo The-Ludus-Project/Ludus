@@ -173,8 +173,16 @@ void WorldWorkspace::frameEntity(const QString& id)
             return;
         }
     }
-    const bool isFramed =
+    bool isFramed =
         isProbeVolume == true ? preview.FrameBounds(ComputeWorldGiProbeVolumeBounds(volume)) : preview.FrameEntity(id);
+    for (const PreviewAnalyticSurface& surface : preview.Scene().AnalyticSurfaces)
+    {
+        if (isFramed == false && surface.Id == id && surface.Kind == graphics::renderer::AnalyticSurfaceKind::Plane)
+        {
+            // An unbounded plane has no extent to frame, so frame the outline that marks its Transform.
+            isFramed = preview.FrameBounds(ComputePlaneOutlineBounds(surface.ShapeToWorld));
+        }
+    }
     if (isFramed == false)
     {
         Changed(

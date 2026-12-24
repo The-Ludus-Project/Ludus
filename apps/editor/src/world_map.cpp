@@ -180,7 +180,11 @@ constexpr usize RECTANGLE_CORNER_COUNT = 4;
         return WorldMapLayer::Lights;
     }
     const QJsonObject renderableBinding = sceneOrNull != nullptr ? sceneOrNull->RenderableBinding : QJsonObject{};
-    if (ReadWorldRenderable(entity, renderableBinding).Source != WorldRenderableSource::None)
+    const bool isAnalyticSurface =
+        (isBuiltIn == true && components.contains(GetAnalyticSurfaceComponentId()) == true) ||
+        (sceneOrNull != nullptr && IsAttached(components, sceneOrNull->AnalyticSurfaceBinding) == true);
+    if (isAnalyticSurface == true ||
+        ReadWorldRenderable(entity, renderableBinding).Source != WorldRenderableSource::None)
     {
         return WorldMapLayer::Objects;
     }

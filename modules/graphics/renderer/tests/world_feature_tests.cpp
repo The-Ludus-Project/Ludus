@@ -29,7 +29,8 @@ constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEA
     {renderer::WorldFeature::AtmosphereSky,
      renderer::WorldFeature::AerialPerspective,
      renderer::WorldFeature::Aurora,
-     renderer::WorldFeature::CloudLayer}};
+     renderer::WorldFeature::CloudLayer,
+     renderer::WorldFeature::AnalyticSurfaces}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {
@@ -58,12 +59,14 @@ TEST_CASE("World features describe themselves and their available scene function
         const renderer::WorldFeatureDescription description = renderer::DescribeWorldFeature(FEATURES[i]);
         INFO("feature " << i);
         CHECK(std::string_view(description.Name).empty() == false);
-        const bool hasRayImplementation = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
-                                          FEATURES[i] == renderer::WorldFeature::AerialPerspective;
-        CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasRayImplementation);
+        // Queries reach analytic surfaces when the manifest declares the provider.
+        const bool hasSceneFunction = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
+                                      FEATURES[i] == renderer::WorldFeature::AerialPerspective ||
+                                      FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces;
+        CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasSceneFunction);
         CHECK(std::string_view(description.Callback).empty() == false);
         CHECK(std::string_view(description.Omission).empty() == false);
-        CHECK(std::string_view(description.Approximation).empty() == (hasRayImplementation == false));
+        CHECK(std::string_view(description.Approximation).empty() == (hasSceneFunction == false));
         CHECK(renderer::GetWorldFeatureBit(FEATURES[i]) == (renderer::WorldFeatureMask{1} << i));
         for (usize j = 0; j < i; ++j)
         {
@@ -96,12 +99,20 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
           renderer::WorldFeatureSupport::Approximated);
     CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::CloudLayer) ==
           renderer::WorldFeatureSupport::NotRendered);
-    // The clustered deferred resolve composes the whole Atmosphere.
+    // Analytic surfaces follow the declared provider, whatever the kernel calls.
+    CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces) ==
+          renderer::WorldFeatureSupport::NotRendered);
+    programs.HasAnalyticQueries = true;
+    CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces) ==
+          renderer::WorldFeatureSupport::Approximated);
+    // The clustered deferred resolve composes the whole Atmosphere, but no raster pass draws an analytic surface.
     renderer::RenderGraphPrograms deferred;
     deferred.HasClusteredDeferred = true;
     for (const renderer::WorldFeature feature : FEATURES)
     {
-        CHECK(renderer::GetWorldFeatureSupport(deferred, feature) == renderer::WorldFeatureSupport::Supported);
+        CHECK(renderer::GetWorldFeatureSupport(deferred, feature) ==
+              (feature == renderer::WorldFeature::AnalyticSurfaces ? renderer::WorldFeatureSupport::NotRendered
+                                                                   : renderer::WorldFeatureSupport::Supported));
     }
     CHECK(renderer::GetWorldFeatureSupport(programs, static_cast<renderer::WorldFeature>(255)) ==
           renderer::WorldFeatureSupport::NotRendered);

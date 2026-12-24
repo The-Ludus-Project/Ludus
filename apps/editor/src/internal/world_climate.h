@@ -17,8 +17,10 @@ namespace ludus::editor
 {
 /// World root member holding the World's authored climate. Absent means the World has no weather.
 inline constexpr QLatin1StringView WORLD_CLIMATE{"climate"};
-/// Layout version of the "climate" member.
+/// Layout version of a "climate" member without generated records.
 inline constexpr foundation::int32 WORLD_CLIMATE_VERSION = 1;
+/// Layout version of a "climate" member that also holds a "generation" member (world_climate_generation.h).
+inline constexpr foundation::int32 WORLD_CLIMATE_GENERATED_VERSION = 2;
 /// Longest authored preset, schedule or region name, in UTF-16 code units.
 inline constexpr qsizetype MAX_WORLD_CLIMATE_NAME_LENGTH = 64;
 
@@ -32,7 +34,8 @@ inline constexpr qsizetype MAX_WORLD_CLIMATE_NAME_LENGTH = 64;
 TryCookWorldClimate(const QJsonValue& climate, foundation::Array<foundation::uint8>& outBytes, QString& outError);
 
 /// Prepare a committed climate edit: keep the climate revision when nothing changed, otherwise raise it by one,
-/// and raise the revision of each preset whose values changed, so saved weather detects the edit.
+/// and raise the revision of each preset whose values changed, so saved weather detects the edit. The generation
+/// member does not reach Play, so a change to it alone keeps the climate revision.
 /// @param previous The member before the edit; undefined when the World had no climate.
 /// @param edited The edited member; its revisions are replaced.
 /// @return The member to commit.

@@ -54,13 +54,16 @@ enum class RenderGraphPreviewWork : foundation::uint8
 /// resource and plan-dump version. Empty for Direct recording, which does not lower to an ordered graph.
 [[nodiscard]] QString DescribeRenderGraphExecution(const graphics::renderer::RenderGraphExecutionReport& report);
 /// Describe a rejected extraction, including measured memory admission and preservation of the last frame.
+/// sourceName names the analytic surface of diagnostics.ErrorSourceId; when empty the message gives that identity.
 [[nodiscard]] QString DescribeRenderGraphExtractionFailure(
     graphics::rhi::RasterStatus status,
     const graphics::renderer::SceneShaderDiagnostics& diagnostics,
-    foundation::BorrowedView<const graphics::renderer::SceneShaderMaterial> materials = {});
+    foundation::BorrowedView<const graphics::renderer::SceneShaderMaterial> materials = {},
+    const QString& sourceName = {});
 /// Name the World input a graph rejected and the repair, for example a camera with an infinite far plane. Coverage
-/// counts and the per-draw value overflow come from report. sourceName names report.UniformSetSourceId's World
-/// object; when empty the message names the source number instead. Empty for RenderGraphSceneRejection::None.
+/// counts, the per-draw value overflow and the refused analytic surface come from report. sourceName names the World
+/// object of the rejection's source identity; when empty the message gives that identity instead. Empty for
+/// RenderGraphSceneRejection::None.
 [[nodiscard]] QString DescribeRenderGraphSceneRejection(graphics::renderer::RenderGraphSceneRejection rejection,
                                                         const graphics::renderer::RenderGraphReport& report,
                                                         const QString& sourceName = {});

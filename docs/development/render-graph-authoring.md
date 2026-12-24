@@ -6336,7 +6336,8 @@ versioned record that later passes validate before they read it. It is opt-in pe
 shader: the scene interface includes it, a v1 package keeps compiling and running
 unchanged, and one shader can mix v1 and v2 calls. The
 [contract](../architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
-explains the design; this release ships its triangle provider.
+explains the design. This release ships a triangle provider and an
+[analytic provider for spheres and unbounded planes](#trace-analytic-spheres-and-planes).
 
 ```slang
 SceneInteraction interaction;
@@ -6365,6 +6366,11 @@ SceneQuery shadow = TestInteractionVisibility(scene, queries, interaction, light
 | `EvaluateInteractionMaterial`, `EvaluateInteractionEmission` | v1 material and emission at a v2 interaction. |
 | `EncodeSceneHitRecord`, `DecodeSceneHitRecord` | The 48-byte `SceneHitRecord` codec. Decoding charges no query. |
 
+`EvaluateInteractionLightAlongRay` is the v2 form of `EvaluateLightAlongRay`: the
+light a continuation ray found, with the probability that light sampling would
+have chosen it. An analytic hit returns no light, because analytic surfaces do
+not emit.
+
 `MakeScenePrimitiveExclusions` takes zero, one or two `ScenePrimitive` values, for
 example the receiver and the emitter of a shadow ray. An exclusion skips that one
 primitive of that instance; a coincident instance of the same mesh still blocks.
@@ -6372,22 +6378,23 @@ primitive of that instance; a coincident instance of the same mesh still blocks.
 A hit record has three `uint4` words (`scene_query_layout.h`): a header with the
 codec revision, result, codec tag, payload word count, front-face bit, the
 producing view and the scene generation and sample index; the slot, instance,
-primitive and distance; and the codec payload (barycentrics for triangles). Store
+primitive and distance; and the codec payload (barycentrics for a triangle, the
+unit local position on a sphere, or the local x and y on a plane). Store
 records in a render-graph `Buffer`, one per slot, and decode them in a later pass
 with the slot and sample they were written for.
 
-The triangle codec implies the primitive kind. Before packing the header,
+The codec implies the primitive kind. Before packing the header,
 `EncodeSceneHitRecord` checks the full view and codec tags, the primitive kind,
 generation and owner, the distance and all four payload words. An unsupported
 view or an invalid surface produces a failure record with no primitive or
 payload. A reader in a matching, supported view reports `StoredRecord` for a
 stored failure. It also validates incoming bytes independently, including
-whether the view admits triangles.
+whether the view admits that kind.
 
 | Record or input | Failure reason |
 | --- | --- |
 | Never written, another sample or slot, or a stored failure | `StoredRecord` |
-| Another scene generation or view, an unknown revision, codec or reserved bit, an unused payload word, a barycentric outside the triangle, or a primitive the scene does not own | `HitRecord` |
+| Another scene generation or view, an unknown revision, codec or reserved bit, an unused payload word, a barycentric outside the triangle, a sphere position off the unit sphere, or a primitive the scene does not own | `HitRecord` |
 | An exclusion or interaction from another generation, or with an unknown representation tag | `HitRecord` |
 | A v1 query or `TryGetSurfaceHit` on a non-triangle primitive or a view with another representation | `InterfaceVersion` |
 | A v2 query in a kernel compiled without the scene ray interface (no packed BVH) | `InterfaceVersion` |
@@ -6399,11 +6406,12 @@ query is still charged. `scene_interface.surface_queries` and
 
 Limits of this release:
 
-- The only provider is the triangle one. Analytic and SDF providers, boundary
-  enumeration and time-bound records remain proposed.
-- v2 queries always traverse the scene's compute BVH, whatever traversal the
-  pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so every strategy
-  returns the same records. Native hardware traversal for v2 is not implemented
+- The providers are triangles and [analytic surfaces](#trace-analytic-spheres-and-planes).
+  SDF providers, boundary enumeration and time-bound records remain proposed.
+- v2 queries take their triangle traversal from `scene_query_providers`, whatever
+  traversal the pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so
+  every strategy returns the same records. The default is the scene's compute
+  BVH. Native hardware traversal for v2 is not implemented
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
 - [Ray path capture](#capture-ray-paths-for-inspection) does not record v2 queries
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
@@ -6421,6 +6429,92 @@ record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
 cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
+
+### Trace analytic spheres and planes
+
+An analytic surface is an exact sphere or an unbounded plane. It has no mesh,
+so a silhouette has no facets and a plane has no edge. Scene query interface v2
+finds analytic surfaces and triangles through the same calls
+([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
+written for v2 needs no change to see them.
+
+**In the editor.** Choose **Add World Preset → Analytic Sphere** or **Analytic
+Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+
+**In the package.** List the providers that the kernel's v2 queries use:
+
+```json
+"scene_interface": {
+  "version": 1,
+  "payload": "main_shaders/payload.slang",
+  "surface_queries": 8,
+  "visibility_queries": 8,
+  "scene_query_providers": ["TriangleBvh", "Analytic"]
+}
+```
+
+| Provider | What it does |
+| --- | --- |
+| `TriangleBvh` | Walks the packed triangle BVH. This is the default when the field is absent. |
+| `TriangleScan` | Tests every packed triangle with the same intersection, coverage and tie rules. Use it as the control for the BVH. |
+| `Analytic` | Tests every analytic surface of the scene. |
+
+Name exactly one triangle provider, and `Analytic` at most once. A closest query
+keeps the nearest answer over one shared interval. Exact ties resolve by source
+identity, then instance, then local feature, across representations. A
+visibility query stops at the first blocker. The list's order changes which
+provider runs first, never a result. A package without the field keeps its
+wrapper bytes and cooked output.
+
+The tie rule needs equal distances. When a mesh lies exactly on an analytic
+plane, the two intersection formulas can round a slanted ray differently, so
+either surface may win from pixel to pixel. Move one of them slightly.
+
+| Convention | Value |
+| --- | --- |
+| Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
+| Plane | Local z = 0, unbounded. The local +Z side is the front. |
+| Mirrored transform | Keeps the same front side. |
+| Ray parallel to a plane | Misses, also when the ray lies in the plane. |
+| Ray inside a sphere | Hits the far side, as a back face. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane. |
+| Bounds | A plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has a plane. |
+| Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
+
+Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
+`EvaluateInteractionMaterial` resolves its material without a triangle.
+
+**Supported materials.** Each surface has one opaque material with constant base
+colour, metallic and roughness. Textures, alpha masks and emission are refused
+when the scene is prepared, and the error names the surface. A scene holds at
+most 256 analytic surfaces. Every query tests all of them, so use few.
+
+**When the provider is missing.** A graph that traces rays without `Analytic`
+would let its rays pass through the surface, so it refuses the World. The
+message names the closest-hit and visibility queries, the instance and both
+repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn off
+**Enabled** on that instance. The viewport keeps its last image. A graph without
+ray passes draws the rest of the World and lists the surfaces under
+[features it does not render](#find-what-a-graph-does-not-render).
+
+Limits of this release:
+
+- Only v2 queries see analytic surfaces. A v1 query, such as `TraceClosest` or a
+  visibility test at an `EdgeHit`, fails with `InterfaceVersion` in a package that
+  declares `Analytic`. The built-in templates use v1.
+- Raster passes, the CPU reference capture, wave power and World power budgets do
+  not draw or measure analytic surfaces. The captures refuse such a World and
+  name the surface.
+- Analytic surfaces are not lights and do not collide in Play. The built-in Raster
+  player does not draw them; Play setup and packaging list each one as left out.
+- v2's own limits on native traversal and
+  [ray path capture](#capture-ray-paths-for-inspection) apply.
+- A packaged World needs at least one mesh besides its analytic surfaces.
+
+The `mixed_query` fixture (`tests/sdk_consumer/rg2/mixed_query`) builds one path
+tracer with next-event estimation and BSDF continuation against the BVH, the scan
+and both provider orders. An independent binary64 CPU oracle replays every query
+and every path vertex, and compares raw linear radiance.
 
 ### Reuse engine shader functions
 
@@ -7264,6 +7358,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
+| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres and planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
 
 <!-- END GENERATED WORLD FEATURES -->
 
