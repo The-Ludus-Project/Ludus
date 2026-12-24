@@ -15,6 +15,7 @@ static bool HasDoubleFloatFusedProduct()
 // A compiler may simplify (a + b) - a to b, which makes every rounding error 0; Mesa does for SPIR-V without
 // NoContraction. Slang 2026.1.2 ignores precise for SPIR-V, so decorate the instruction. It also copies precise into
 // Metal and WGSL, where the word is invalid. Metal compute uses safe math, and WGSL keeps the operations as written.
+// clang-format off: it breaks the operand and result names in SPIR-V assembly.
 
 // Rounded sum that compilers must evaluate as written.
 static float ComputeDoubleFloatRoundedSum(float first, float second)
