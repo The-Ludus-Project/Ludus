@@ -364,6 +364,7 @@ private:
     std::atomic<bool> CancelRequested_{false};
     QThread Decode_;
     WorldDocument WorldSnapshot_;
+    TerrainMaterialCache mPreviousMaterials;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     bool AwaitingViewport_ = false;

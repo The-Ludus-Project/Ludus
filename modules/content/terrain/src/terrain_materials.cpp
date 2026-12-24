@@ -2,6 +2,7 @@
 
 #include <ludus/content/terrain/terrain_materials.h>
 
+#include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 namespace ludus::content::terrain
@@ -15,6 +16,14 @@ using foundation::BorrowedView;
 {
     return math::IsFinite(range.Minimum) == true && math::IsFinite(range.Maximum) == true &&
            math::IsFinite(range.FeatherWidth) == true && range.Minimum <= range.Maximum && range.FeatherWidth >= 0;
+}
+
+constexpr float32 FULL_TURN_DEGREES = 360;
+constexpr uint32 MATERIAL_VARIATION_DOMAIN = 0x544d4154; // TMAT
+
+[[nodiscard]] bool IsConstrained(const TerrainMaterialRange& range) noexcept
+{
+    return range.Minimum != -TERRAIN_MATERIAL_RANGE_UNBOUNDED || range.Maximum != TERRAIN_MATERIAL_RANGE_UNBOUNDED;
 }
 
 /// Membership of a value: one inside the bounds, a smooth fall to zero over the feather width outside them.
@@ -38,6 +47,28 @@ using foundation::BorrowedView;
         return 0;
     }
     return 1 - math::SmoothStep01(outside / range.FeatherWidth);
+}
+
+[[nodiscard]] float32
+ComputeShapeMembership(const TerrainMaterialRule& rule, const TerrainMaterialFields& fields, usize sample) noexcept
+{
+    float32 membership = 1;
+    if (IsConstrained(rule.AspectDistanceDegrees) == true)
+    {
+        const TerrainAspectSample aspect = fields.Aspect[sample];
+        if (aspect.IsDefined == false)
+        {
+            return 0;
+        }
+        const float32 difference = math::Abs(math::RadiansToDegrees(aspect.Radians) - rule.FacingDegrees);
+        membership =
+            ComputeMembership(rule.AspectDistanceDegrees, math::Min(difference, FULL_TURN_DEGREES - difference));
+    }
+    if (IsConstrained(rule.MeanCurvaturePerMetre) == true)
+    {
+        membership *= ComputeMembership(rule.MeanCurvaturePerMetre, fields.Curvature[sample].MeanPerMetre);
+    }
+    return membership;
 }
 
 [[nodiscard]] bool AreAllFinite(BorrowedView<const float32> values, usize samples) noexcept
@@ -78,6 +109,32 @@ ComputeFootprint(const TerrainFieldGrid& grid, const TerrainPatchLayout& layout,
     return footprint;
 }
 
+[[nodiscard]] bool HasChangedWeights(const TerrainFieldGrid& grid,
+                                     const Footprint& footprint,
+                                     BorrowedView<const float32> weights,
+                                     BorrowedView<const float32> previous) noexcept
+{
+    if (previous.IsEmpty() == true)
+    {
+        return true;
+    }
+    for (usize offset = 0; offset < weights.GetSize(); offset += GetTerrainSampleCount(grid))
+    {
+        for (uint32 z = footprint.MinimumZ; z < footprint.MaximumZ; ++z)
+        {
+            for (uint32 x = footprint.MinimumX; x < footprint.MaximumX; ++x)
+            {
+                const usize index = offset + static_cast<usize>(z) * grid.Columns + x;
+                if (weights[index] != previous[index])
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /// Whether any sample of the footprint gives the rule a positive weight.
 [[nodiscard]] bool IsRulePresent(const TerrainFieldGrid& grid,
                                  const Footprint& footprint,
@@ -104,16 +161,19 @@ ComputeFootprint(const TerrainFieldGrid& grid, const TerrainPatchLayout& layout,
                                     BorrowedView<const TerrainMaterialRule> rules,
                                     BorrowedView<const float32> ruleWeights,
                                     TerrainPatchPalette& outPalette,
-                                    usize& outDistinct) noexcept
+                                    usize& outDistinct,
+                                    uint32& outActiveRules) noexcept
 {
     foundation::StaticArray<uint16, MAX_TERRAIN_MATERIAL_RULES> present = {};
     usize distinct = 0;
+    outActiveRules = 0;
     for (usize rule = 0; rule < rules.GetSize(); ++rule)
     {
         if (IsRulePresent(grid, footprint, ruleWeights, rule) == false)
         {
             continue;
         }
+        outActiveRules |= 1U << rule;
         const uint16 materialId = rules[rule].MaterialId;
         usize position = 0;
         while (position < distinct && present[position] < materialId)
@@ -252,9 +312,15 @@ TerrainMaterialValidation ValidateTerrainMaterialRules(BorrowedView<const Terrai
             return {TerrainMaterialStatus::InvalidRule, TerrainMaterialIssue::Weight, index};
         }
         if (IsRangeValid(rule.ElevationMetres) == false || IsRangeValid(rule.Slope) == false ||
-            IsRangeValid(rule.Wetness) == false)
+            IsRangeValid(rule.Wetness) == false || IsRangeValid(rule.AspectDistanceDegrees) == false ||
+            IsRangeValid(rule.MeanCurvaturePerMetre) == false || math::IsFinite(rule.FacingDegrees) == false ||
+            rule.FacingDegrees < 0 || rule.FacingDegrees >= FULL_TURN_DEGREES)
         {
             return {TerrainMaterialStatus::InvalidRule, TerrainMaterialIssue::Range, index};
+        }
+        if (math::IsFinite(rule.Variation) == false || rule.Variation < 0 || rule.Variation > 1)
+        {
+            return {TerrainMaterialStatus::InvalidRule, TerrainMaterialIssue::Variation, index};
         }
     }
     return {};
@@ -264,7 +330,8 @@ TerrainMaterialStatus TryEvaluateTerrainMaterialWeights(const TerrainFieldGrid& 
                                                         BorrowedView<const TerrainMaterialRule> rules,
                                                         const TerrainMaterialFields& fields,
                                                         BorrowedView<float32> outRuleWeights,
-                                                        TerrainMaterialWeightSummary& outSummary) noexcept
+                                                        TerrainMaterialWeightSummary& outSummary,
+                                                        BorrowedView<uint16> inoutPhysicalIds) noexcept
 {
     if (IsTerrainFieldGridValid(grid) == false)
     {
@@ -288,6 +355,44 @@ TerrainMaterialStatus TryEvaluateTerrainMaterialWeights(const TerrainFieldGrid& 
     {
         return TerrainMaterialStatus::NonFiniteInput;
     }
+    float32 largestWeight = 0;
+    for (const TerrainMaterialRule& rule : rules)
+    {
+        largestWeight = math::Max(largestWeight, rule.Weight);
+        if ((rule.PhysicalId != 0 && inoutPhysicalIds.GetSize() != samples) ||
+            (IsConstrained(rule.AspectDistanceDegrees) == true && fields.Aspect.GetSize() != samples) ||
+            (IsConstrained(rule.MeanCurvaturePerMetre) == true && fields.Curvature.GetSize() != samples))
+        {
+            return TerrainMaterialStatus::InvalidStorage;
+        }
+    }
+    if (inoutPhysicalIds.IsValid() == false ||
+        (inoutPhysicalIds.IsEmpty() == false && inoutPhysicalIds.GetSize() != samples) ||
+        fields.Aspect.IsValid() == false || fields.Curvature.IsValid() == false ||
+        (fields.Aspect.IsEmpty() == false && fields.Aspect.GetSize() != samples) ||
+        (fields.Curvature.IsEmpty() == false && fields.Curvature.GetSize() != samples))
+    {
+        return TerrainMaterialStatus::InvalidStorage;
+    }
+    for (const TerrainAspectSample& aspect : fields.Aspect)
+    {
+        if (math::IsFinite(aspect.Radians) == false || aspect.Radians < 0 || aspect.Radians > math::kTauF)
+        {
+            return TerrainMaterialStatus::NonFiniteInput;
+        }
+    }
+    for (const TerrainCurvatureSample& curvature : fields.Curvature)
+    {
+        if (math::IsFinite(curvature.MeanPerMetre) == false)
+        {
+            return TerrainMaterialStatus::NonFiniteInput;
+        }
+    }
+    // Leave headroom for the variation multiplier and the sum without changing legacy rounding.
+    constexpr float32 SAFE_WEIGHT = TERRAIN_MATERIAL_RANGE_UNBOUNDED / (2 * MAX_TERRAIN_MATERIAL_RULES);
+    const float32 scale = largestWeight > SAFE_WEIGHT ? largestWeight : 1;
+    math::RandomKey key;
+    LUDUS_REQUIRE(math::TryMakeRandomKey(fields.Seed, MATERIAL_VARIATION_DOMAIN, key) == math::MathStatus::Success);
     TerrainMaterialWeightSummary summary;
     for (usize sample = 0; sample < samples; ++sample)
     {
@@ -295,10 +400,25 @@ TerrainMaterialStatus TryEvaluateTerrainMaterialWeights(const TerrainFieldGrid& 
         for (usize rule = 0; rule < rules.GetSize(); ++rule)
         {
             const TerrainMaterialRule& current = rules[rule];
-            const float32 weight = current.Weight *
-                                   ComputeMembership(current.ElevationMetres, fields.ElevationMetres[sample]) *
-                                   ComputeMembership(current.Slope, fields.Slope[sample]) *
-                                   ComputeMembership(current.Wetness, fields.Wetness[sample]);
+            const float32 altitude = ComputeMembership(current.ElevationMetres, fields.ElevationMetres[sample]);
+            const float32 slope = ComputeMembership(current.Slope, fields.Slope[sample]);
+            const float32 wetness = ComputeMembership(current.Wetness, fields.Wetness[sample]);
+            const float32 shape = ComputeShapeMembership(current, fields, sample);
+            if (current.PhysicalId != 0 && altitude > 0 && slope > 0 && wetness > 0 && shape > 0)
+            {
+                inoutPhysicalIds[sample] = current.PhysicalId;
+            }
+            float32 weight = (current.Weight / scale) * altitude * slope * wetness * shape;
+            if (current.Variation > 0)
+            {
+                const math::RandomAddress address
+                {
+                    .Scope = sample / grid.Columns,
+                    .Event = static_cast<uint32>(sample % grid.Columns),
+                    .Dimension = current.MaterialId,
+                };
+                weight *= 1 + current.Variation * (2 * math::SampleFloat01(key, address) - 1);
+            }
             outRuleWeights[rule * samples + sample] = weight;
             total += weight;
         }
@@ -348,6 +468,27 @@ TerrainMaterialStatus TryBuildTerrainPatchPalettes(const TerrainFieldGrid& grid,
                                                    BorrowedView<TerrainMaterialWeights> outSampleWeights,
                                                    TerrainPaletteSummary& outSummary) noexcept
 {
+    return TryRefreshTerrainPatchPalettes(grid,
+                                          layout,
+                                          rules,
+                                          ruleWeights,
+                                          {},
+                                          outPalettes,
+                                          outSampleWeights,
+                                          {},
+                                          outSummary);
+}
+
+TerrainMaterialStatus TryRefreshTerrainPatchPalettes(const TerrainFieldGrid& grid,
+                                                     const TerrainPatchLayout& layout,
+                                                     BorrowedView<const TerrainMaterialRule> rules,
+                                                     BorrowedView<const float32> ruleWeights,
+                                                     BorrowedView<const float32> previousWeights,
+                                                     BorrowedView<TerrainPatchPalette> inoutPalettes,
+                                                     BorrowedView<TerrainMaterialWeights> inoutSampleWeights,
+                                                     BorrowedView<TerrainPatchUpdate> outUpdates,
+                                                     TerrainPaletteSummary& outSummary) noexcept
+{
     if (IsTerrainFieldGridValid(grid) == false)
     {
         return TerrainMaterialStatus::InvalidGrid;
@@ -367,8 +508,11 @@ TerrainMaterialStatus TryBuildTerrainPatchPalettes(const TerrainFieldGrid& grid,
     const usize patches = static_cast<usize>(patchesX) * patchesZ;
     const usize patchSamples = GetTerrainPatchSampleCount(layout);
     if (ruleWeights.IsValid() == false || ruleWeights.GetSize() != rules.GetSize() * samples ||
-        outPalettes.IsValid() == false || outPalettes.GetSize() != patches || outSampleWeights.IsValid() == false ||
-        outSampleWeights.GetSize() != patches * patchSamples)
+        previousWeights.IsValid() == false ||
+        (previousWeights.IsEmpty() == false && previousWeights.GetSize() != ruleWeights.GetSize()) ||
+        outUpdates.IsValid() == false || (outUpdates.IsEmpty() == false && outUpdates.GetSize() != patches) ||
+        inoutPalettes.IsValid() == false || inoutPalettes.GetSize() != patches ||
+        inoutSampleWeights.IsValid() == false || inoutSampleWeights.GetSize() != patches * patchSamples)
     {
         return TerrainMaterialStatus::InvalidStorage;
     }
@@ -385,7 +529,19 @@ TerrainMaterialStatus TryBuildTerrainPatchPalettes(const TerrainFieldGrid& grid,
             TerrainPatchPalette palette;
             usize distinct = 0;
             const Footprint footprint = ComputeFootprint(grid, layout, patchX, patchZ);
-            if (TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct) == false)
+            const usize patch = static_cast<usize>(patchZ) * patchesX + patchX;
+            TerrainPatchUpdate update;
+            if (HasChangedWeights(grid, footprint, ruleWeights, previousWeights) == true)
+            {
+                update.HasOverflow =
+                    TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct, update.ActiveRules) ==
+                    false;
+            }
+            if (outUpdates.IsEmpty() == false)
+            {
+                outUpdates[patch] = update;
+            }
+            if (update.HasOverflow == true)
             {
                 if (summary.OverflowPatches == 0)
                 {
@@ -409,9 +565,18 @@ TerrainMaterialStatus TryBuildTerrainPatchPalettes(const TerrainFieldGrid& grid,
             TerrainPatchPalette palette;
             usize distinct = 0;
             const Footprint footprint = ComputeFootprint(grid, layout, patchX, patchZ);
-            (void)TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct);
-            outPalettes[patch] = palette;
-            BorrowedView<TerrainMaterialWeights> patchWeights(outSampleWeights.GetDataOrNull() + patch * patchSamples,
+            if (HasChangedWeights(grid, footprint, ruleWeights, previousWeights) == false)
+            {
+                continue;
+            }
+            if (outUpdates.IsEmpty() == false)
+            {
+                outUpdates[patch].IsRebuilt = true;
+            }
+            uint32 activeRules = 0;
+            (void)TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct, activeRules);
+            inoutPalettes[patch] = palette;
+            BorrowedView<TerrainMaterialWeights> patchWeights(inoutSampleWeights.GetDataOrNull() + patch * patchSamples,
                                                               patchSamples);
             WritePatchWeights(grid,
                               layout,

@@ -22,7 +22,8 @@ public:
                   const WorldDocument& world,
                   foundation::uint64 generation,
                   bool launch,
-                  QObject* parent);
+                  QObject* parent,
+                  const TerrainMaterialCache& previousMaterials);
     ~RenderLoadJob() override;
     [[nodiscard]] foundation::uint64 Generation() const noexcept
     {

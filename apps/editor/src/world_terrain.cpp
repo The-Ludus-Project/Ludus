@@ -1,5 +1,7 @@
 #include "internal/world_terrain.h"
 
+#include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_sampled_heights.h"
 
 #include "internal/render_scene.h"
@@ -33,6 +35,7 @@ constexpr int32 PROCEDURAL_TERRAIN_VERSION = 1;
 constexpr int32 AUTHORED_TERRAIN_VERSION = 2;
 constexpr int32 SCULPT_TERRAIN_VERSION = 3;
 constexpr int32 PAINTED_TERRAIN_VERSION = 5;
+constexpr int32 RULED_TERRAIN_VERSION = 6;
 constexpr QLatin1StringView PAINT_STROKES_FIELD("paintStrokes");
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
@@ -78,6 +81,7 @@ struct TerrainPayload final
     SampledTerrainHeights SampledHeights;
     QList<TerrainStroke> Strokes;
     QList<TerrainStroke> Paint;
+    TerrainRuleSet Materials;
     uint32 Columns = 0;
     uint32 Rows = 0;
     bool ShouldFlipX = false;
@@ -137,6 +141,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(TERRAIN_RULES_FIELD) == true)
+    {
+        return RULED_TERRAIN_VERSION;
+    }
     if (recipe.contains(PAINT_STROKES_FIELD) == true)
     {
         return PAINTED_TERRAIN_VERSION;
@@ -333,7 +341,7 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
             (isPaint == true ? inoutPayload.Paint : inoutPayload.Strokes).append(Move(stroke));
         }
     }
-    return true;
+    return ReadTerrainRules(recipe, inoutPayload.Materials, outError);
 }
 
 } // namespace
@@ -516,7 +524,8 @@ qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
            static_cast<qsizetype>(recipe.contains(SAMPLED_TERRAIN_FIELD)) +
            static_cast<qsizetype>(recipe.contains(FLATTEN_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD)) +
-           static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD));
+           static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(TERRAIN_RULES_FIELD));
 }
 
 void SetTerrainRecipeVersion(QJsonObject& inoutRecipe)
@@ -878,6 +887,9 @@ bool BuildTerrainParts(const QJsonObject& recipe,
     TerrainBuild build;
     if (shouldBuildPresentation == true && recipe.value(SURFACE_FIELD).toString() != PLAIN_SURFACE)
     {
+        build.Materials = outBuild.Materials;
+        const uint32 cellsPerPage = hasSampledSource == true ? payload.SampledHeights.CellsPerPage
+                                                             : ChooseTerrainInspectionPageCells(cellsX, cellsZ);
         math::RandomKey variationKey;
         if (math::TryMakeRandomKey(static_cast<uint64>(recipe.value(QStringLiteral("seed")).toInt()),
                                    TERRAIN_SURFACE_RANDOM_DOMAIN,
@@ -888,7 +900,10 @@ bool BuildTerrainParts(const QJsonObject& recipe,
                                static_cast<float32>(recipe.value(SNOW_LINE_FIELD).toDouble(DEFAULT_SNOW_LINE_METRES)),
                                variationKey,
                                layout,
+                               payload.Materials,
+                               cellsPerPage,
                                payload.Paint,
+                               build.Materials,
                                build.BaseColor,
                                build.BaseColorMean,
                                outError) == false)
@@ -916,13 +931,25 @@ bool BuildTerrain(const QJsonObject& recipe, TerrainBuild& outBuild, QString& ou
     TerrainBuild build;
     build.Mesh.Id = outBuild.Mesh.Id;
     build.Water.Id = outBuild.Water.Id;
+    if (RefreshTerrain(recipe, build, outError) == false)
+    {
+        return false;
+    }
+    outBuild = Move(build);
+    return true;
+}
+
+bool RefreshTerrain(const QJsonObject& recipe, TerrainBuild& inoutBuild, QString& outError)
+{
+    TerrainBuild build;
+    build.Materials = inoutBuild.Materials;
     if (BuildTerrainParts(recipe, true, build, outError) == false)
     {
         return false;
     }
-    build.Mesh.Id = outBuild.Mesh.Id;
-    build.Water.Id = outBuild.Water.Id;
-    outBuild = Move(build);
+    build.Mesh.Id = inoutBuild.Mesh.Id;
+    build.Water.Id = inoutBuild.Water.Id;
+    inoutBuild = Move(build);
     return true;
 }
 

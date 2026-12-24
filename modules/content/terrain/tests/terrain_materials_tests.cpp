@@ -408,3 +408,184 @@ TEST_CASE("terrain patch palette overflow is reported, not dropped", "[content][
         CHECK(patches.Palettes[0].Count == 9);
     }
 }
+
+TEST_CASE("Refreshing a disappearing material clears its channel and reuses unmodified footprints",
+          "[terrain][materials]")
+{
+    Scene scene;
+    const TerrainPatchLayout layout{ .CellsPerPatch = CELLS_PER_PATCH, .HaloSamples = 1 };
+    Patches patches(scene.Grid, layout);
+    Array<TerrainPatchUpdate> updates(patches.Palettes.GetSize());
+    Array<TerrainMaterialRule> rules = MakeRules();
+    scene.Elevation[0] = SNOW_LINE_METRES + 1;
+    TerrainMaterialWeightSummary summary;
+    const Array<float32> initial = EvaluateWeights(scene, rules, summary);
+    REQUIRE(patches.Build(scene.Grid, layout, rules, initial) == TerrainMaterialStatus::Success);
+    REQUIRE(patches.Palettes[0].Count == 2);
+    REQUIRE(patches.Weights[0].Channels[1] > 0);
+
+    rules[3].ElevationMetres.Minimum += 2;
+    const Array<float32> changed = EvaluateWeights(scene, rules, summary);
+    const auto refresh = [&](const Array<float32>& previous) {
+        REQUIRE(TryRefreshTerrainPatchPalettes(scene.Grid,
+                                               layout,
+                                               View(rules),
+                                               changed.AsView(),
+                                               previous.AsView(),
+                                               patches.Palettes.AsView(),
+                                               patches.Weights.AsView(),
+                                               updates.AsView(),
+                                               patches.Summary) == TerrainMaterialStatus::Success);
+    };
+    refresh(initial);
+    CHECK(updates[0].IsRebuilt == true);
+    CHECK(updates[0].ActiveRules == 1);
+    CHECK(updates[1].IsRebuilt == false);
+    CHECK(patches.Palettes[0].Count == 1);
+    CHECK(patches.Palettes[0].MaterialIds[1] == TERRAIN_MATERIAL_NONE);
+    CHECK(patches.Weights[0].Channels[0] == TERRAIN_MATERIAL_WEIGHT_ONE);
+    CHECK(patches.Weights[0].Channels[1] == 0);
+    const Array<float32> repeated = EvaluateWeights(scene, rules, summary);
+    refresh(repeated);
+    for (const TerrainPatchUpdate& update : updates)
+    {
+        CHECK(update.IsRebuilt == false);
+        CHECK(update.ActiveRules == 0);
+    }
+}
+
+TEST_CASE("Terrain rules distinguish compass exposure, ridges and hollows on physical grids", "[terrain][materials]")
+{
+    Scene scene;
+    const usize samples = GetTerrainSampleCount(scene.Grid);
+    Array<TerrainAspectSample> aspect(samples);
+    Array<TerrainCurvatureSample> curvature(samples);
+    Array<TerrainMaterialRule> rules;
+    rules.Add(MakeRule(GRASS, 1, {}, {}, {}));
+    rules.Add(MakeRule(ROCK, 1, {}, MakeRange(0.49F, 0.51F, 0), {}));
+    rules[1].FacingDegrees = 355;
+    rules[1].AspectDistanceDegrees = Below(10, 0);
+    rules.Add(MakeRule(MUD, 1, {}, {}, {}));
+    rules[2].MeanCurvaturePerMetre = Below(-0.001F, 0);
+    rules.Add(MakeRule(SNOW, 1, Above(10, 0), {}, {}));
+    rules[3].MeanCurvaturePerMetre = Above(0.001F, 0);
+    TerrainMaterialWeightSummary summary;
+    Array<float32> weights(samples * rules.GetSize(), -1.0F);
+    REQUIRE(TryEvaluateTerrainMaterialWeights(scene.Grid, View(rules), scene.GetFields(), weights.AsView(), summary) ==
+            TerrainMaterialStatus::InvalidStorage);
+    CHECK(weights[0] == -1);
+    const auto evaluate = [&]() {
+        REQUIRE(TryComputeTerrainSlope(scene.Grid, scene.Elevation.AsView(), scene.Slope.AsView()) ==
+                TerrainFieldStatus::Success);
+        REQUIRE(TryComputeTerrainAspect(scene.Grid, scene.Elevation.AsView(), {}, aspect.AsView()) ==
+                TerrainFieldStatus::Success);
+        REQUIRE(TryComputeTerrainCurvature(scene.Grid, scene.Elevation.AsView(), {}, curvature.AsView()) ==
+                TerrainFieldStatus::Success);
+        TerrainMaterialFields fields = scene.GetFields();
+        fields.Aspect = aspect.AsView();
+        fields.Curvature = curvature.AsView();
+        REQUIRE(TryEvaluateTerrainMaterialWeights(scene.Grid, View(rules), fields, weights.AsView(), summary) ==
+                TerrainMaterialStatus::Success);
+    };
+    for (const float32 spacing : {1.0F, 10.0F})
+    {
+        scene.Grid.SpacingXMetres = spacing;
+        scene.Grid.SpacingZMetres = spacing;
+        for (usize i = 0; i < samples; ++i)
+        {
+            scene.Elevation[i] = 20 + static_cast<float32>(i / TEST_COLUMNS) * spacing * 0.5F;
+        }
+        evaluate();
+        for (usize i = 0; i < samples; ++i)
+        {
+            CHECK(scene.Slope[i] == Catch::Approx(0.5F).margin(0.000001));
+            CHECK(weights[samples + i] == 0.5F);
+        }
+        for (usize i = 0; i < samples; ++i)
+        {
+            scene.Elevation[i] = 20 - static_cast<float32>(i / TEST_COLUMNS) * spacing * 0.5F;
+        }
+        evaluate();
+        CHECK(weights[samples] == 0);
+    }
+    const usize centre = TEST_COLUMNS + 2;
+    for (const float32 sign : {-1.0F, 1.0F})
+    {
+        for (usize i = 0; i < samples; ++i)
+        {
+            const float32 x = static_cast<float32>(i % TEST_COLUMNS) - 2;
+            scene.Elevation[i] = 20 + sign * x * x;
+        }
+        evaluate();
+        CHECK(aspect[centre].IsDefined == false);
+        CHECK(weights[2 * samples + centre] == (sign > 0 ? 0.5F : 0.0F));
+        CHECK(weights[3 * samples + centre] == (sign < 0 ? 0.5F : 0.0F));
+    }
+}
+
+TEST_CASE("Addressed material variation is bounded and repeatable before quantization", "[terrain][materials]")
+{
+    Scene scene;
+    TerrainMaterialFields fields = scene.GetFields();
+    Array<TerrainMaterialRule> rules;
+    rules.Add(MakeRule(GRASS, 1, {}, {}, {}));
+    rules.Add(MakeRule(ROCK, 1, {}, {}, {}));
+    rules[1].Variation = 0.25F;
+    const usize samples = GetTerrainSampleCount(scene.Grid);
+    const auto evaluate = [&](uint64 seed) {
+        fields.Seed = seed;
+        Array<float32> weights(samples * rules.GetSize());
+        TerrainMaterialWeightSummary summary;
+        REQUIRE(TryEvaluateTerrainMaterialWeights(scene.Grid, View(rules), fields, weights.AsView(), summary) ==
+                TerrainMaterialStatus::Success);
+        return weights;
+    };
+    const Array<float32> first = evaluate(42);
+    const Array<float32> second = evaluate(42);
+    const Array<float32> other = evaluate(43);
+    for (usize i = 0; i < samples; ++i)
+    {
+        CHECK(first[samples + i] == second[samples + i]);
+        const float32 relative = first[samples + i] / first[i];
+        CHECK(relative >= 0.75F);
+        CHECK(relative <= 1.25F);
+    }
+    CHECK(other[0] != first[0]);
+    rules[1].Variation = 1.01F;
+    CHECK(ValidateTerrainMaterialRules(View(rules)).Issue == TerrainMaterialIssue::Variation);
+}
+
+TEST_CASE("Only matching explicit physical writes affect soil IDs", "[terrain][materials]")
+{
+    Scene scene;
+    const usize samples = GetTerrainSampleCount(scene.Grid);
+    Array<uint16> soil(samples, 99);
+    Array<float32> weights(2 * samples);
+    Array<TerrainMaterialRule> rules;
+    rules.Add(MakeRule(GRASS, 1, {}, {}, {}));
+    rules.Add(MakeRule(ROCK, 1, Above(1, 0), {}, {}));
+    scene.Elevation[1] = 2;
+    TerrainMaterialWeightSummary summary;
+    const auto evaluate = [&]() {
+        REQUIRE(TryEvaluateTerrainMaterialWeights(scene.Grid,
+                                                  View(rules),
+                                                  scene.GetFields(),
+                                                  weights.AsView(),
+                                                  summary,
+                                                  soil.AsView()) == TerrainMaterialStatus::Success);
+    };
+    evaluate();
+    CHECK(soil[1] == 99);
+    rules[1].PhysicalId = 11;
+    REQUIRE(TryEvaluateTerrainMaterialWeights(scene.Grid, View(rules), scene.GetFields(), weights.AsView(), summary) ==
+            TerrainMaterialStatus::InvalidStorage);
+    evaluate();
+    CHECK(soil[0] == 99);
+    CHECK(soil[1] == 11);
+    rules[0].MaterialId = MUD;
+    rules[0].Weight = 100;
+    rules[1].Variation = 1;
+    evaluate();
+    CHECK(soil[0] == 99);
+    CHECK(soil[1] == 11);
+}

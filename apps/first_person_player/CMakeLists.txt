@@ -286,3 +286,21 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             LABELS "native;renderer;gpu;world-graph-bindings")
     endif()
 endif()
+
+# Replay an Editor-prepared terrain World through the native player renderer on Vulkan.
+# Reuse the cliff trial driver and its graph readback. No Cocoa player UI on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW)
+    add_executable(ludus_terrain_player_trial EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/cliff_world/main.cpp"
+        player_scene.cpp player_renderer.cpp raster_trial.cpp)
+    target_include_directories(ludus_terrain_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_cooked_scene
+        Ludus::GameplayTraversal Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Ludus::Platform
+        Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson
+        Ludus::FoundationLogging Ludus::FoundationThreading Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_terrain_player_trial)
+    ludus_compile_renderer_shaders(TARGET ludus_terrain_player_trial SHADERS renderer_flat renderer_composite renderer_overlay)
+    get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
+    ludus_compile_render_graph(TARGET ludus_terrain_player_trial NAME player_raster
+        MANIFEST "${player_graph}/main.lushader.json")
+endif()
