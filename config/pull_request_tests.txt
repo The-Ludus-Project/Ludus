@@ -102,6 +102,7 @@ ludus_player_switch_tests
 ludus_procedural_architecture_tests
 ludus_procedural_biome_tests
 ludus_procedural_character_tests
+ludus_procedural_climate_tests
 ludus_procedural_core_tests
 ludus_procedural_environment_tests
 ludus_procedural_storage_tests
@@ -139,6 +140,7 @@ ludus_threading_startup_tests
 ludus_ui_allocation_tests
 ludus_ui_tests
 ludus_weather_format_tests
+ludus_climate_play
 ludus_weather_play
 ludus_world_agent_replay
 ludus_world_camera_view_tests

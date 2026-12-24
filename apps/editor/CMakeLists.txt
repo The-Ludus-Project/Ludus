@@ -467,6 +467,13 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/cube.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/plane.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/sphere.mesh.json")
+    # Climate profiles of Ludus::ProceduralClimate, offered by World > Environment > Generate.
+    set(profile_directory "${PROJECT_SOURCE_DIR}/modules/content/procedural/climate/profiles")
+    qt_add_resources(${target} ludus_climate_profiles
+        PREFIX "/climate-profiles" BASE "${profile_directory}"
+        FILES "${profile_directory}/temperate_maritime.climateprofile.json"
+              "${profile_directory}/cold_continental.climateprofile.json"
+              "${profile_directory}/hot_desert.climateprofile.json")
     if(NOT EMSCRIPTEN)
         qt_add_resources(${target} ludus_terrain_geography
             PREFIX "/terrain" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/terrain"
@@ -1037,6 +1044,9 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_celestial_light.h src/world_celestial_light.cpp
     src/internal/world_light_flicker.h src/world_light_flicker.cpp
     src/internal/world_climate.h src/world_climate.cpp
+    src/internal/world_climate_generation.h src/world_climate_generation.cpp
+    src/internal/world_climate_generator.h src/world_climate_generator.cpp
+    src/internal/world_climate_terrain.h src/world_climate_terrain.cpp
     src/internal/world_environment_panel.h src/world_environment_panel.cpp
     src/internal/world_earth_location.h src/world_earth_location.cpp
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
@@ -1218,6 +1228,7 @@ target_link_libraries(ludus_editor_application
         # previews it with the weather runtime.
         Ludus::ContentWeather
         Ludus::GameplayWeather
+        Ludus::ProceduralClimate
         Ludus::FoundationThreading
         ludus_stb_image
         # World documents share the version-2 record constants with their owner (object handles stage 3).
@@ -1845,6 +1856,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_light_switch_tests.cpp
         tests/world_visibility_tests.cpp
         tests/world_climate_tests.cpp
+        tests/world_climate_generation_tests.cpp
         tests/world_environment_tests.cpp
         tests/world_properties_layout_tests.cpp
         tests/world_property_transactions_tests.cpp
@@ -1941,7 +1953,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
-    add_dependencies(ludus_editor_tests ludus_weather_player)
+    add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
+    set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
     set_property(SOURCE tests/world_environment_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/src"
