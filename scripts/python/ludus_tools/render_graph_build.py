@@ -939,6 +939,25 @@ def checked_cache(path, expected):
         return None
 
 
+# Windows refuses to replace a file while another program briefly has it open. The Editor's own file
+# watcher does this; measured refusals cleared within 0.4 seconds.
+REPLACE_RETRY_SECONDS = 2.0 if os.name == 'nt' else 0.0
+REPLACE_RETRY_INTERVAL_SECONDS = 0.01
+
+
+def _replace(source, destination):
+    """Replace a file, waiting out a short sharing refusal on Windows; a lasting refusal is raised."""
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(REPLACE_RETRY_INTERVAL_SECONDS)
+
+
 def atomic(path, data):
     """Same-directory replacement; publication pointer is written last."""
     descriptor, temp = tempfile.mkstemp(prefix='.rg1-', dir=path.parent)
@@ -947,7 +966,7 @@ def atomic(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        _replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
 
