@@ -4528,6 +4528,9 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                     refreshShaders();
                     documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
                 });
+        connect(editor, &RenderGraphPipelineEditor::QueryProviderChoiceRequested, this, [this, editor]() {
+            ChooseQueryProvider(editor);
+        });
         connect(editor, &RenderGraphPipelineEditor::ShaderOpenRequested, this, [this, editor](const QString& shaderId) {
             openNodeShader(shaderId, editor);
         });
@@ -6055,6 +6058,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
     {
         addAvailabilityActions(menu, node);
         addScriptActions(menu, node.value(QStringLiteral("id")).toString());
+        addProviderActions(menu, node);
     }
     else if (isNodeContext == false)
     {

@@ -186,7 +186,14 @@ parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/
 
 ## Algorithm Library
 
-The proposed Library is a searchable view of the project package and
+**Available for scene ray query slots**
+([#3695](https://github.com/The-Ludus-Project/Ludus/issues/3695)): inspect, bind,
+copy, repair and share providers of a `SceneTraversal` slot from the canvas,
+Details, Code or a tool window. See
+[Use the Algorithm Library](../development/render-graph-authoring.md#use-the-algorithm-library).
+**Proposed:** other operations, adapters and browsing without a pass.
+
+The Library is a searchable view of the project package and
 installed SDK. Start at a selected graph slot or browse by operation.
 Offer compatible choices first. Keep rejected choices discoverable with
 the missing interface, role, resource or target requirement and the shortest

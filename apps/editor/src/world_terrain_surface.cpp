@@ -4,6 +4,7 @@
 
 #include "internal/world_terrain_surface.h"
 
+#include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 
 #include <ludus/content/terrain/terrain_materials.h>
@@ -296,7 +297,10 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
                         float32 snowLineMetres,
                         math::RandomKey variationKey,
                         terrain::TerrainNoiseLayout variationLayout,
+                        const TerrainRuleSet& source,
+                        foundation::uint32 cellsPerPage,
                         const QList<TerrainStroke>& paint,
+                        TerrainMaterialLayers& inoutLayers,
                         QImage& outImage,
                         math::Vector3& outMeanLinear,
                         QString& outError)
@@ -319,52 +323,47 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
         outError = FormatFieldFailure();
         return false;
     }
-    const RuleSet rules = MakeRules(snowLineMetres);
-    QList<float32> ruleWeights(static_cast<qsizetype>(RULE_COUNT * samples));
-    terrain::TerrainMaterialWeightSummary weightSummary;
+    TerrainRuleSet effective = source;
+    if (effective.Rules.isEmpty() == true)
+    {
+        for (const terrain::TerrainMaterialRule& rule : MakeRules(snowLineMetres))
+        {
+            effective.Rules.append(rule);
+        }
+    }
     const terrain::TerrainMaterialFields fields
     {
         .ElevationMetres = {elevation.constData(), samples},
         .Slope = {slope.constData(), samples},
         .Wetness = {wetness.constData(), samples},
     };
-    if (terrain::TryEvaluateTerrainMaterialWeights(grid,
-                                                   {rules.GetData(), RULE_COUNT},
-                                                   fields,
-                                                   {ruleWeights.data(), RULE_COUNT * samples},
-                                                   weightSummary) != terrain::TerrainMaterialStatus::Success)
+    if (CookTerrainMaterials(effective, grid, cellsPerPage, paint, positionsMesh, fields, inoutLayers, outError) ==
+        false)
     {
-        outError = FormatFieldFailure();
         return false;
-    }
-    // Paint the authoritative grid just once. An edge or corner has one set of weights even when
-    // multiple pages consume it. A new stroke blends toward a one-hot material distribution.
-    for (const TerrainStroke& stroke : paint)
-    {
-        for (usize sample = 0; sample < samples; ++sample)
-        {
-            const math::Vector3 positionMesh = positionsMesh[static_cast<qsizetype>(sample)];
-            const float32 opacity = stroke.Value * ComputeTerrainStrokeWeight(stroke, {positionMesh.X, positionMesh.Z});
-            if (opacity == 0)
-            {
-                continue;
-            }
-            for (usize rule = 0; rule < RULE_COUNT; ++rule)
-            {
-                float32& weight = ruleWeights[static_cast<qsizetype>(rule * samples + sample)];
-                weight = math::Lerp(weight, rules[rule].MaterialId == stroke.MaterialId ? 1.0F : 0.0F, opacity);
-            }
-        }
     }
     const math::Vector3 riverbed = DecodeSrgb(RIVERBED_SRGB);
     QList<math::Vector3> colours(static_cast<qsizetype>(samples));
     for (usize sample = 0; sample < samples; ++sample)
     {
         math::Vector3 colour{};
-        for (usize rule = 0; rule < RULE_COUNT; ++rule)
+        if (inoutLayers.Weights.isEmpty() == true)
         {
-            colour =
-                colour + GetMaterialLinear(rules[rule].MaterialId) * ruleWeights.constData()[rule * samples + sample];
+            for (usize layer = 0; layer < RULE_COUNT; ++layer)
+            {
+                colour = colour + GetMaterialLinear(static_cast<uint16>(layer + 1)) *
+                                      inoutLayers.Composed.constData()[layer * samples + sample];
+            }
+        }
+        else
+        {
+            const TerrainMaterialSample result = GetTerrainMaterialSample(inoutLayers, sample);
+            for (usize channel = 0; channel < result.Palette.Count; ++channel)
+            {
+                const float32 weight = static_cast<float32>(result.Weights.Channels[channel]) /
+                                       static_cast<float32>(terrain::TERRAIN_MATERIAL_WEIGHT_ONE);
+                colour = colour + GetMaterialLinear(result.Palette.MaterialIds[channel]) * weight;
+            }
         }
         if (waterOrNull != nullptr && waterOrNull->IsWet[static_cast<qsizetype>(sample)] != 0)
         {

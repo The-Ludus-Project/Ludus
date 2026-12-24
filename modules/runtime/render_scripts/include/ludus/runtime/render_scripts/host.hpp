@@ -58,7 +58,7 @@ struct Instance
     bool operator==(const Instance&) const noexcept = default;
 };
 
-/// Scalar inputs passed with one InputsChanged evaluation.
+/// Scalar inputs passed with one evaluation.
 inline constexpr usize MAX_EVENT_INPUTS = 16;
 
 /// Value-only presentation snapshot, never a device or gameplay object.
@@ -80,8 +80,9 @@ struct Event
     /// ResultsReady only: up to MAX_RESULTS finite values in declared field order, borrowed for the dispatch.
     /// Empty delivers the Result scalar alone.
     BorrowedView<const float64> Results{nullptr, 0};
-    /// Frozen scalar inputs of an InputsChanged evaluation in the operation's declared read order.
-    /// Luau receives them as the one-based `event.Inputs` array. Other phases deliver none.
+    /// Frozen scalar inputs of the evaluation in the operation's declared read order. Luau receives them
+    /// as the one-based `event.Inputs` array. Activation takes them from Apply. InputsChanged, HostFrame,
+    /// BeforeRender and ResultsReady take them from the dispatched event. Other phases deliver none.
     StaticArray<float64, MAX_EVENT_INPUTS> Inputs{};
     uint32 InputCount = 0; ///< Active prefix of Inputs, at most MAX_EVENT_INPUTS.
 };
@@ -161,7 +162,8 @@ using Callback = Status (*)(const Event&, Commands&) noexcept;
 struct Program
 {
     Phase Trigger = Phase::Observe; ///< One resolved cadence or an unprivileged host observer.
-    /// Ordered scalar layouts: RS1 graph inputs, or the outputs of an InputsChanged operation.
+    /// Ordered scalar layouts: RS1 graph inputs, then the operation's variables. Submitted,
+    /// AccumulationComplete, Retired and Observe programs write none.
     BorrowedView<const Kind> Ports;
     Callback NativeOrNull = nullptr;    ///< Trusted static function, no dynamic loading.
     BorrowedView<const uint8> Bytecode; ///< Only trusted paired compiler output, never arbitrary files.
@@ -170,7 +172,7 @@ struct Program
 /// Opaque storage owned only by Host.
 struct Generation;
 
-/// Source-build only, enabled with LUDUS_BUILD_RENDER_SCRIPTS.
+/// Built with the Behavior provider or LUDUS_BUILD_RENDER_SCRIPTS. Not part of the installed SDK.
 /// Single-owner presentation loop. No timers, encoding, simulation or device waits.
 class Host final
 {
@@ -185,8 +187,16 @@ public:
     Host& operator=(const Host&) = delete;
 
     /// Load and activate in isolation. Failed candidates leave the current generation live.
-    [[nodiscard]] Status
-    Apply(Instance owner, BorrowedView<const Program> programs, Limits limits, Batch& outBatch) noexcept;
+    /// @param owner Activation key. Its Generation is newer than every earlier one, else the call is Stale.
+    /// @param programs One program per operation, copied before the call returns.
+    /// @param limits Budgets of the generation.
+    /// @param outBatch Output of the Activated programs. Written only on success.
+    /// @param inputs At most MAX_EVENT_INPUTS finite values for the Activated programs, borrowed for the call.
+    [[nodiscard]] Status Apply(Instance owner,
+                               BorrowedView<const Program> programs,
+                               Limits limits,
+                               Batch& outBatch,
+                               BorrowedView<const float64> inputs = {nullptr, 0}) noexcept;
     /// Deliver inputs, presentation, render or completion. The host freezes time and revision
     /// at preparation. Later events name that render by owner, view, frame and render serial.
     /// ResultsReady releases the request once its identity matches, whatever the outcome. It carries the

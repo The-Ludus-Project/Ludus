@@ -65,6 +65,8 @@ Q_SIGNALS:
     void EntryEditRequested(const ShaderEntryEdit& edit);
     /// Open the selected entry point by assignment ID without editing the draft.
     void ShaderOpenRequested(const QString& shaderId);
+    /// Request the Algorithm Library for this ray pass's query provider; no draft edit is made.
+    void QueryProviderChoiceRequested();
     /// Request a package-local include from the owning workspace.
     void SharedShaderFileRequested();
     /// Request renaming or moving the selected row's package-relative source file; no draft edit is made.

@@ -47,6 +47,10 @@ enum class Trigger : uint8
     RunOnce,
 };
 
+/// Selects every operation of a phase. Bit i names the operation at plan position i.
+inline constexpr uint64 ALL_OPERATIONS = ~uint64{0};
+static_assert(ALL_OPERATIONS >> (MAX_OPERATIONS - 1) != 0);
+
 /// Number of Trigger values.
 inline constexpr usize TRIGGER_COUNT = 6;
 
@@ -240,7 +244,11 @@ public:
     /// Forget a destroyed view so its slot can serve another view. Unknown views are Stale.
     [[nodiscard]] Progress CloseView(uint64 view) noexcept;
     /// Run Completion operations once for the view's last admitted render.
-    [[nodiscard]] Progress Finish(uint64 view, uint64 render) noexcept;
+    /// @param view View whose render finished.
+    /// @param render Serial that Prepare admitted for that view.
+    /// @param operations Bit i runs the Completion operation at plan position i. A host leaves out an
+    /// operation whose result is not due. Its outputs keep their last state and version.
+    [[nodiscard]] Progress Finish(uint64 view, uint64 render, uint64 operations = ALL_OPERATIONS) noexcept;
     /// Explicitly evaluate an Activated, InputsChanged or RunOnce operation now, even when current.
     /// A running operation answers Pending, so duplicate requests start nothing.
     [[nodiscard]] Progress Run(uint32 operation) noexcept;
@@ -299,7 +307,7 @@ private:
     void touch(uint32 channel) noexcept;
     void setOutputs(uint32 operation, State status) noexcept;
     void propagate() noexcept;
-    [[nodiscard]] Progress runPhase(Trigger trigger, Reason why, uint64 view, uint64 render) noexcept;
+    [[nodiscard]] Progress runPhase(Trigger trigger, uint64 selection, Reason why, uint64 view, uint64 render) noexcept;
 
     Plan mPlan;
     Evaluator* mEvaluatorOrNull = nullptr;

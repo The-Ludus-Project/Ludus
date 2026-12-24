@@ -23,7 +23,7 @@ namespace ludus::content::terrain
 using foundation::core::uint16;
 
 /// Version of the membership, normalization, palette order and quantization below; store it with cooked data.
-inline constexpr uint32 TERRAIN_MATERIALS_LAYOUT_VERSION = 1;
+inline constexpr uint32 TERRAIN_MATERIALS_LAYOUT_VERSION = 2;
 /// Most rules in one rule set.
 inline constexpr usize MAX_TERRAIN_MATERIAL_RULES = 16;
 /// Render materials one patch can blend; one palette channel each.
@@ -68,6 +68,16 @@ struct TerrainMaterialRule final
     TerrainMaterialRange Slope;
     /// Admitted wetness, 0 through 1.
     TerrainMaterialRange Wetness;
+    /// Admitted mean curvature in inverse metres. Positive on ridges, negative in hollows.
+    TerrainMaterialRange MeanCurvaturePerMetre{};
+    /// Compass bearing clockwise from north (-Z), in degrees. Used only with an aspect range.
+    float32 FacingDegrees = 0;
+    /// Admitted shortest angular distance from FacingDegrees, in degrees. Flats fail a constrained aspect.
+    TerrainMaterialRange AspectDistanceDegrees{};
+    /// Maximum fractional change of the unnormalized strength, in [0, 1]. Zero disables variation.
+    float32 Variation = 0;
+    /// Optional soil/traction ID. Zero leaves the separate physical field alone.
+    uint16 PhysicalId = 0;
 };
 
 /// @brief Fields the rules read; each holds one value per grid sample.
@@ -79,6 +89,12 @@ struct TerrainMaterialFields final
     foundation::BorrowedView<const float32> Slope;
     /// Wetness in [0, 1], as TryComputeTerrainWetness writes it.
     foundation::BorrowedView<const float32> Wetness;
+    /// Required for constrained aspect. Omit only when every rule ignores direction.
+    foundation::BorrowedView<const TerrainAspectSample> Aspect{nullptr, 0};
+    /// Required for constrained curvature. Omit only when every rule ignores curvature.
+    foundation::BorrowedView<const TerrainCurvatureSample> Curvature{nullptr, 0};
+    /// Seed for bounded variation, addressed by grid column, row and stable material ID.
+    uint64 Seed = 0;
 };
 
 /// @brief Outcome of a material operation. Any failure leaves every output view unchanged.
@@ -94,7 +110,7 @@ enum class TerrainMaterialStatus : uint8
     InvalidRule,
     /// The patch layout does not tile the grid's cells.
     InvalidLayout,
-    /// A field sample is NaN or infinite.
+    /// A field sample is NaN or infinite, or a supplied compass bearing is outside its domain.
     NonFiniteInput,
     /// A patch footprint needs more materials than TERRAIN_PATCH_MATERIAL_CHANNELS; see TerrainPaletteSummary.
     PaletteOverflow,
@@ -113,6 +129,8 @@ enum class TerrainMaterialIssue : uint8
     Weight,
     /// A range of the rule has a non-finite bound or width, a reversed interval or a negative width; Index names it.
     Range,
+    /// Variation outside [0,1] or non-finite.
+    Variation,
 };
 
 /// @brief Result of ValidateTerrainMaterialRules.
@@ -146,12 +164,16 @@ struct TerrainMaterialWeightSummary final
 /// @param outRuleWeights Rule-major storage of rules.GetSize() times the sample count; entry
 ///        [rule * samples + sample] is that rule's weight at that sample. Written only on Success.
 /// @param outSummary Unmatched-sample count.
+/// @param inoutPhysicalIds One ID per sample, required only for rules with a nonzero PhysicalId.
+///        The last such rule with positive membership wins, before visual weighting, variation or fallback.
+///        Unmatched IDs and all IDs on failure are preserved. Storage must be disjoint from the other views.
 [[nodiscard]] TerrainMaterialStatus
 TryEvaluateTerrainMaterialWeights(const TerrainFieldGrid& grid,
                                   foundation::BorrowedView<const TerrainMaterialRule> rules,
                                   const TerrainMaterialFields& fields,
                                   foundation::BorrowedView<float32> outRuleWeights,
-                                  TerrainMaterialWeightSummary& outSummary) noexcept;
+                                  TerrainMaterialWeightSummary& outSummary,
+                                  foundation::BorrowedView<uint16> inoutPhysicalIds = {}) noexcept;
 
 /// @brief How the grid's cells divide into render patches.
 struct TerrainPatchLayout final
@@ -202,6 +224,17 @@ struct TerrainPaletteOverflow final
     usize MaterialCount = 0;
 };
 
+/// @brief Dependency and overflow information for a patch in row-major order.
+struct TerrainPatchUpdate final
+{
+    /// Bit i names a positive input rule i anywhere in the footprint, including the halo. Zero on reuse.
+    uint32 ActiveRules = 0;
+    /// Whether more than four distinct IDs participated.
+    bool HasOverflow = false;
+    /// True only for a successfully regenerated patch.
+    bool IsRebuilt = false;
+};
+
 /// @brief Diagnostics of one palette build.
 struct TerrainPaletteSummary final
 {
@@ -236,4 +269,21 @@ TryBuildTerrainPatchPalettes(const TerrainFieldGrid& grid,
                              foundation::BorrowedView<TerrainPatchPalette> outPalettes,
                              foundation::BorrowedView<TerrainMaterialWeights> outSampleWeights,
                              TerrainPaletteSummary& outSummary) noexcept;
+
+/// Refresh only patches whose core or halo weights changed. Supply previous weights in the same rule-major
+/// order, with the same grid, layout and material IDs, and the corresponding palettes and patch bytes.
+/// Pass an empty previous view for a full build (including after an ID or layout change). All views must be
+/// disjoint. Updates, if supplied, hold one entry per patch and identify every overflow and contributing rule.
+/// Failure preserves palettes and weights. PaletteOverflow writes only updates and summary. Maximum error
+/// covers regenerated patches only.
+[[nodiscard]] TerrainMaterialStatus
+TryRefreshTerrainPatchPalettes(const TerrainFieldGrid& grid,
+                               const TerrainPatchLayout& layout,
+                               foundation::BorrowedView<const TerrainMaterialRule> rules,
+                               foundation::BorrowedView<const float32> ruleWeights,
+                               foundation::BorrowedView<const float32> previousWeights,
+                               foundation::BorrowedView<TerrainPatchPalette> inoutPalettes,
+                               foundation::BorrowedView<TerrainMaterialWeights> inoutSampleWeights,
+                               foundation::BorrowedView<TerrainPatchUpdate> outUpdates,
+                               TerrainPaletteSummary& outSummary) noexcept;
 } // namespace ludus::content::terrain

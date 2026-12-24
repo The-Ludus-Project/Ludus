@@ -32,8 +32,10 @@ def validated_jobs(failed=FAILED, promoted=False):
 
 
 class FakeGitHub:
+    RUNNING = f"actions/workflows/{develop_health.BATCH_WORKFLOW}/runs?branch=main&status=in_progress&per_page=5"
+
     def __init__(self):
-        self.responses = {}
+        self.responses = {self.RUNNING: {"workflow_runs": []}}
         self.posts = []
 
     def add_runs(self, workflow, query, runs):
@@ -68,6 +70,37 @@ class FakeGitHub:
 
 
 class HealthTests(unittest.TestCase):
+    def test_a_running_batch_is_red_as_soon_as_a_suite_fails(self):
+        # A rejected batch runs on while no other batch waits; fixes must not wait for its end.
+        client = FakeGitHub()
+        client.add_batches((20, "success", validated_jobs(failed=(), promoted=True)))
+        client.responses[client.RUNNING] = {"workflow_runs": [{"id": 30, "html_url": "https://example.test/runs/30"}]}
+        running = [job("Capture develop candidate", "success"), job("native / ASan and UBSan (1/4)", None)]
+        client.add_jobs(30, running)
+        self.assertEqual(develop_health.read_health(client).run_id, 20)
+        # The aggregate gate alone reports a lost runner, not a failure.
+        client.add_jobs(30, [*running, job("native / Ubuntu Clang", "failure")])
+        self.assertEqual(develop_health.read_health(client).run_id, 20)
+        client.add_jobs(30, [*running, job("windows / MSBuild", "failure")])
+        health = develop_health.read_health(client)
+        self.assertEqual((health.run_id, health.failed_jobs), (30, ("windows / MSBuild",)))
+        client.responses[client.RUNNING] = {}
+        with self.assertRaises(develop_health.HealthError):
+            develop_health.read_health(client)
+
+    def test_a_lost_runner_does_not_hide_the_failures_of_a_batch_that_ran_to_its_end(self):
+        lost = job("native / macOS ASan and UBSan", "cancelled")
+        gate = job("native / Ubuntu Clang", "failure")
+        ended = [*validated_jobs(failed=("windows / MSBuild",)), lost, gate]
+        health = develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, ended)
+        self.assertEqual(health.failed_jobs, ("native / Ubuntu Clang", "windows / MSBuild"))
+        # Lost runners alone prove nothing, and neither does a run that a person cancelled.
+        only_lost = [*validated_jobs(failed=()), lost, gate]
+        self.assertIsNone(develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, only_lost))
+        by_hand = [entry for entry in ended if entry["name"] != "Promote validated candidate"]
+        by_hand.append(job("Promote validated candidate", "cancelled"))
+        self.assertIsNone(develop_health.classify_batch({"id": 5, "conclusion": "cancelled"}, by_hand))
+
     def test_no_op_ticks_are_skipped_and_the_latest_validated_batch_decides(self):
         client = FakeGitHub()
         client.add_batches((30, "success", no_op_jobs()), (20, "failure", validated_jobs()),
@@ -78,8 +111,11 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(health.failed_jobs, tuple(sorted(FAILED)))
 
     def test_cancelled_runs_and_failed_captures_prove_nothing(self):
+        # Cancelling a run cancels its promotion job; only a run that ended by itself skips it.
         cancelled = {"id": 3, "conclusion": "cancelled"}
-        self.assertIsNone(develop_health.classify_batch(cancelled, validated_jobs()))
+        jobs = [dict(entry, conclusion="cancelled") if entry["name"] == batch_ci.PROMOTION_JOB else entry
+                for entry in validated_jobs()]
+        self.assertIsNone(develop_health.classify_batch(cancelled, jobs))
         capture_failed = [job("Capture develop candidate", "failure"), job("native / Classify changes", "skipped")]
         self.assertIsNone(develop_health.classify_batch({"id": 4, "conclusion": "failure"}, capture_failed))
 
@@ -89,7 +125,7 @@ class HealthTests(unittest.TestCase):
                 job("windows / MSVC host and D3D12 / MSBuild", "timed_out"),
                 job("native / ASan and UBSan (1/4)", "cancelled"),
                 job("native / Development and SDK", "success"),
-                job(batch_ci.STOP_JOB, "cancelled"), job("Promote validated candidate", "skipped")]
+                job(batch_ci.STOP_JOB, "cancelled"), job("Promote validated candidate", "cancelled")]
         run = {"id": 7, "conclusion": "cancelled", "html_url": "https://example.test/runs/7"}
         health = develop_health.classify_batch(run, jobs)
         self.assertTrue(health.is_red)
@@ -356,6 +392,14 @@ class WorkflowContractTests(unittest.TestCase):
                                   workflow))
         self.assertEqual(callers, develop_health.BATCH_WORKFLOWS)
         self.assertEqual(set(batch_ci.VALIDATION_JOBS) | {"recovery"}, set(develop_health.BATCH_WORKFLOWS))
+        self.assertEqual(set(batch_ci.RETIRED_SUITE_JOBS), set(develop_health.RETIRED_BATCH_WORKFLOWS))
+
+    def test_a_retired_suite_of_an_earlier_definition_still_turns_develop_red(self):
+        name = "threading / macOS threading race detection"
+        jobs = [job(name, "failure"), job("sdk / Host tooling (ludus_tools) unit tests", "success")]
+        self.assertEqual(develop_health.classify_batch({"id": 6, "conclusion": "failure"}, jobs).failed_jobs, (name,))
+        self.assertEqual(develop_health.dispatch_command("threading", "codex/fix", "macOS threading race detection"),
+                         "gh workflow run threading-platforms.yml --ref codex/fix")
 
     def test_successors_are_jobs_of_the_owning_workflow(self):
         for (suite, job_name), successor in develop_health.PENDING_PROMOTION_SUCCESSORS.items():

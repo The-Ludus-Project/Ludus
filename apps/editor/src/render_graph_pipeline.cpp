@@ -1347,6 +1347,14 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
             publishEdit();
         });
         outForm.addRow(QStringLiteral("Query provider"), provider);
+        QPushButton* choose = new QPushButton(QStringLiteral("Choose from Library…"), this);
+        choose->setObjectName(QStringLiteral("renderGraphChooseProvider"));
+        choose->setToolTip(QStringLiteral("Compare this project's and the SDK's query providers, then bind one or copy "
+                                          "it into the project"));
+        // The button changes focus first, so a typed slot or provider is submitted before the chooser reads the draft.
+        choose->setFocusPolicy(Qt::StrongFocus);
+        connect(choose, &QPushButton::clicked, this, &RenderGraphPipelineEditor::QueryProviderChoiceRequested);
+        outForm.addRow(QString(), choose);
     }
     const bool isDraw = name == QStringLiteral("invocation") &&
                         mNode.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline");

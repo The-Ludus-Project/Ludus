@@ -243,7 +243,7 @@ Q_SIGNALS:
     void
     ProbeSizeCommitted(const QString& id, foundation::int32 axis, foundation::float64 sizeMetres, bool isMinimumFace);
     void TerrainExtentCommitted(const QString& key, foundation::float64 extent);
-    void TerrainHeightPicked(foundation::float32 height);
+    void TerrainPointPicked(foundation::math::Vector3 positionMesh);
     /// The stroke being dragged gained a point: the local XZ pairs since the press, in order.
     /// The first emission of a gesture carries exactly the press point. Finished, Rejected or Cancelled ends it.
     void TerrainStrokeChanged(const QJsonArray& points);

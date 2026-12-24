@@ -83,6 +83,7 @@ private:
     QLineEdit* mId;
     QLineEdit* mSource;
     QComboBox* mCadence;
+    QComboBox* mBuilds;
     QCheckBox* mExampleOrNull = nullptr;
     QTableWidget* mAccess;
     QTableWidget* mOutputs;

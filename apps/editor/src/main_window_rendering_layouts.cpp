@@ -60,6 +60,7 @@ QStringList GetManagedRenderingTools()
         QString(CONTENT_TOOL),
         QString(RENDER_PREVIEW_TOOL),
         QString(SHADER_EXPLORER_TOOL),
+        QString(ALGORITHM_LIBRARY_TOOL),
         QString(SHADER_USAGES_TOOL),
         QString(TIMING_TOOL),
         QString(PROFILING_TOOL),

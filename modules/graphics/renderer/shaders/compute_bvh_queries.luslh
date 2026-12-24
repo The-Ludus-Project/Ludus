@@ -1,9 +1,14 @@
-// A query provider over the renderer's packed BVH. Its control is the ComputeBvh traversal of the
-// same callbacks. It reads the BvhNodes resource, which its manifest declaration names.
+// Ludus.ComputeBvh, an engine query provider of the Algorithm Library (query_providers.json): the
+// closest and opaque triangle queries of scene_triangle_queries.luslh answered by the renderer's packed
+// binned-SAH BVH in ordinary compute. It reads the Triangles and BvhNodes resources. A traversal stack
+// overflow returns QUERY_FAILED_TRIANGLE; no other query is substituted. A package binds it by
+// implementation ID; copy it into a project to change it.
+// See docs/development/render-graph-authoring.md#use-the-algorithm-library.
 #pragma once
 #include "scene_triangle_queries.luslh"
 
-struct BvhTriangleQueries : TriangleQueries
+/// Closest and opaque queries by BVH traversal, for scenes too large to scan.
+struct ComputeBvhQueries : TriangleQueries
 {
     Hit Closest(in float32x3 originWorld,
                 in float32x3 directionWorld,

@@ -239,11 +239,13 @@ jobs:
   macos-documentation-tools:
     # Pull requests build the wiki on Linux; the macOS tool checks run in
     # batches and on main, keeping scarce macOS runners for combined work.
+    # Batches call this job for Intel only; their macOS native job covers ARM.
     if: github.event_name != 'pull_request' && (inputs.batch_sha == '' || inputs.batch_macos_tools_runner != '')
     name: Documentation tools (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     # Intel builds the pinned Doxygen backport from source before the API and offline checks.
-    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 25 || 15 }}
+    # The plan's check has its own 25-minute limit; the rest is setup.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -256,23 +258,9 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12"
-      - run: python -m pip install -r docs/wiki-requirements.txt
-      - run: python -m unittest discover -s scripts/python -p 'test_api*.py' -v
-      - run: python scripts/check-docs
-      - run: python -m mkdocs build --strict
-      - run: python scripts/build-api --bootstrap
-      - name: Verify cached bootstrap without network
-        run: |
-          PYTHONPATH=scripts/python python - <<'PY'
-          import json
-          from pathlib import Path
-          from unittest.mock import patch
-          from api_reference import bootstrap
-          with patch("api_reference.urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
-              bootstrap(Path.cwd(), json.loads(Path("config/doxygen_toolchain.json").read_text()))
-          PY
-      - run: python scripts/check-wiki --documentation-only
-      - run: python scripts/package-docs
+      # The macOS native job owns these commands and runs them on ARM in every batch.
+      - name: Build and check the documentation with the macOS tools
+        run: python scripts/python/ci_checks.py scripts/ci/macos_native.py --only documentation-tools
 
   deploy:
     name: Publish wiki to GitHub Pages

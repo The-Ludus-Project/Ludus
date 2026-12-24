@@ -57,6 +57,8 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/wave_polarization.slang"),
                                             QStringLiteral(":/shader-api/ray_triangle.slang"),
                                             QStringLiteral(":/shader-api/scene_triangle_queries.luslh"),
+                                            QStringLiteral(":/shader-api/triangle_loop_queries.luslh"),
+                                            QStringLiteral(":/shader-api/compute_bvh_queries.luslh"),
                                             QStringLiteral(":/shader-api/spatial_antialiasing.luslh")};
         for (const QString& resource : samplingResources)
         {

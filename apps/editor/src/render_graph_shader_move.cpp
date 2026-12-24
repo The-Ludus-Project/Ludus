@@ -90,6 +90,7 @@ bool ReplaceSourceField(QJsonValue& inoutValue, const QString& key, const QStrin
 } // namespace
 
 RenderGraphDocumentStatus
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the package root, then a folder inside it
 CheckRenderGraphShaderFolder(const QString& packageRoot, const QString& folder, QString& outError)
 {
     outError.clear();
@@ -293,7 +294,8 @@ RenderGraphDocumentStatus MoveRenderGraphShaderSource(RenderGraphSnapshot& inout
             return RenderGraphDocumentStatus::InvalidEdit;
         }
     }
-    // Manifests name program sources, and graphs name Buffer struct sources, by package-relative path.
+    // Manifests name program and query provider sources, and graphs name Buffer struct sources, by package-relative
+    // path.
     const QByteArray sourceName = QFileInfo(source).fileName().toUtf8();
     for (QMap<QString, QByteArray>::iterator file = after.begin(); file != after.end(); ++file)
     {
@@ -320,6 +322,16 @@ RenderGraphDocumentStatus MoveRenderGraphShaderSource(RenderGraphSnapshot& inout
             if (ReplaceSourceField(programs, QStringLiteral("source"), source, destination) == true)
             {
                 manifest.insert(QStringLiteral("programs"), programs);
+                value = manifest;
+                hasChanged = true;
+            }
+            QJsonValue slots = manifest.value(QStringLiteral("query_slots"));
+            const bool hasProvider = ReplaceSourceField(slots, QStringLiteral("source"), source, destination);
+            const bool hasInterface =
+                ReplaceSourceField(slots, QStringLiteral("interface_source"), source, destination);
+            if (hasProvider == true || hasInterface == true)
+            {
+                manifest.insert(QStringLiteral("query_slots"), slots);
                 value = manifest;
                 hasChanged = true;
             }
@@ -359,7 +371,7 @@ RenderGraphDocumentStatus MoveRenderGraphShaderSource(RenderGraphSnapshot& inout
             file.value() = EncodeCanonicalJson(value.toObject());
         }
     }
-    inoutSnapshot.Files = after;
+    inoutSnapshot.Files = foundation::Move(after);
     return RenderGraphDocumentStatus::Ok;
 }
 } // namespace ludus::editor

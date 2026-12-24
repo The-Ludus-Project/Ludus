@@ -16,10 +16,19 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'tests/sdk_consumer/rg2/query_providers'
 HAS_COMPILERS = all(name in os.environ for name in ('LUDUS_RG1_HELPER', 'LUDUS_RG1_SLANG', 'LUDUS_RG1_CROSS'))
 PROVIDER_CONFIGURATIONS = ('ProviderDefault', 'ProviderBvh')
+SDK_SHADERS = ROOT / 'modules/graphics/renderer/shaders'
+# The fixture binds engine implementations. Most tests change provider source, so they start from
+# project-owned copies: the same headers under another type name, as the Algorithm Library makes them.
+PROJECT_COPIES = (('Loop', 'LoopTriangleQueries', 'main_shaders/loop_queries.luslh', 'triangle_loop_queries.luslh',
+                   'TriangleLoopQueries', ('Triangles',)),
+                  ('Bvh', 'BvhTriangleQueries', 'main_shaders/bvh_queries.luslh', 'compute_bvh_queries.luslh',
+                   'ComputeBvhQueries', ('Triangles', 'BvhNodes')))
 
 
 class QuerySlotFixture(unittest.TestCase):
     """A copy of the query provider fixture whose manifest and graph each test may change."""
+
+    uses_project_copies = True
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -32,7 +41,15 @@ class QuerySlotFixture(unittest.TestCase):
             '@RG2_TEST_PROFILES@', '["metal"]'))
         self.graph_path = self.source / 'main.lurender.json'
         self.graph = json.loads(self.graph_path.read_text())
+        if self.uses_project_copies:
+            self.slot['providers'] = [self.copy_provider(*item) for item in PROJECT_COPIES]
         self.write()
+
+    def copy_provider(self, identity, type_name, source, engine_source, engine_type, resources):
+        """Write a project-owned copy of an engine provider and return its declaration."""
+        text = (SDK_SHADERS / engine_source).read_text().replace(engine_type, type_name)
+        (self.source / source).write_text(text)
+        return {'id': identity, 'type': type_name, 'source': source, 'resources': list(resources)}
 
     def write(self):
         self.manifest_path.write_text(json.dumps(self.manifest, indent=2))
