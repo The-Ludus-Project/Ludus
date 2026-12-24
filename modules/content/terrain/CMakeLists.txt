@@ -33,7 +33,8 @@ target_link_libraries(ludus_content_terrain
     PRIVATE Ludus::TerrainFormat)
 ludus_apply_project_defaults(ludus_content_terrain)
 # Keep the canonical decode reproducible and opposite ray edge functions antisymmetric.
-set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp APPEND PROPERTY COMPILE_OPTIONS
+# Keep material membership and rounding independent of fused multiply-add support.
+set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp src/terrain_materials.cpp APPEND PROPERTY COMPILE_OPTIONS
     $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>
     $<$<CXX_COMPILER_ID:MSVC>:/fp:precise>)
 install(TARGETS ludus_content_terrain EXPORT LudusTargets

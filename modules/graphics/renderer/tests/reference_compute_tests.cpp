@@ -12487,7 +12487,15 @@ rhi::TextureHandle CreateStripeTexture(rhi::DeviceHandle device, StripeAxis axis
     upload.Bytes = {bytes.GetData(), bytes.GetSize()};
     upload.Mips = {mips.GetData(), mips.GetSize()};
     rhi::TextureHandle texture;
-    REQUIRE(rhi::CreateTexture(device, description, upload, texture) == S::Ready);
+    // Vulkan and Direct3D 12 copy a mip chain on the queue and return Pending until its fence completes.
+    S status = rhi::CreateTexture(device, description, upload, texture);
+    const uint64 startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < TIMEOUT)
+    {
+        threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        status = rhi::GetStatus(device, texture);
+    }
+    REQUIRE(status == S::Ready);
     return texture;
 }
 /// The part of `plane` between two positions along its tilt axis, facing the camera.

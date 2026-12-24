@@ -55,7 +55,7 @@ suffix gives the precision of **each component**.
 | Type | Components | C++ size | Shader use |
 | --- | --- | --- | --- |
 | `Complex32` | two binary32 | 8 bytes | Portable compute path |
-| `Complex64` | two binary64 | 16 bytes | Offline compilation for native FP64 targets only |
+| `Complex64` | two binary64 | 16 bytes | Vulkan or D3D12 with native float64 enabled |
 
 ```cpp
 namespace math = ludus::foundation::math;
@@ -110,21 +110,47 @@ binary64 GLSL.std.450 transcendental instructions. The FP64 implementation
 uses half-angle reduction for phase, a reduced sine/cosine series for polar
 construction and binary exponent scaling for exp. Supply a phase reduced to
 one turn and a real exponent whose exponential is normal and finite.
-The native RHI has no FP64 admission contract yet. Keep graph programs on
-`Complex32` until [device support is qualified](https://github.com/The-Ludus-Project/Ludus/issues/3932).
-Metal and WebGPU do not support these double operations. There is no automatic
-narrowing or CPU dispatch.
+DXC can lower double `sqrt`, `round` and `ldexp` through single precision.
+The shared implementation seeds Newton iteration from the high word, rounds
+bounded reduction indices by signed truncation after a half-unit shift,
+and restores the exponent with two normal powers of two. Check
+[device admission](../graphics/rhi.md#native-float64-shaders) before using
+`Complex64`. Metal and WebGPU require explicit `Complex32`.
+
+Build `ludus_native_float64_tests` with the pinned shader tools and run
+`ctest --test-dir <build> -V -R '^ludus_native_float64$' --no-tests=error`.
+On Windows this test's software adapter is the packaged WARP 1.0.23. The WARP
+built into Windows Server 2022 removes the device when a shader calls
+`ComputeComplexPhase64`, `ComputeComplexExponential64` or `MakeComplexPolar64`.
+The kernel reads and writes binary64 pairs as four 32-bit words. Its 529
+vectors include both signs of zero, both sides of the negative real axis,
+a phase sweep from −2π to 2π, and exponentials near the normal range limits.
+A sum with increments of 2⁻⁴⁵ must match exactly. Each component must be
+finite and within `2e-14 * max(1, abs(cpu))`, with purely relative checks
+for magnitude, squared magnitude and square root. For the exponential the
+absolute allowance is `1e-13 * exp(real)` to include error in range reduction
+even near a zero crossing. The subnormal imaginary component of exp(−708 − 0.25i)
+may flush to zero. Both components of exp(−708 + πi/4) must stay nonzero.
+These are test limits for this corpus. Reduce
+long phases before calling. Inspect the validation output and disassembly
+for `OpCapability Float64` in SPIR-V and double precision flags in DXIL.
+This kernel needs no binary32 operations or 64-bit integers.
 
 The installed random parity consumer and native renderer exercise the same
 binary32 cases. Each component must be finite and within
 `1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
-fused operations and transcendental approximations. WGSL and Vulkan bound f32
-`sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹. The real and imaginary
-parts of polar and exponential results therefore also accept that error times
-`abs(real) + abs(imaginary)`. The comparison separately counts components outside
-the bound without that allowance. Physical qualification requires that count to
-be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
-for the browser command. See the
+fused operations and transcendental approximations.
+
+WGSL and Vulkan bound f32 `sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹.
+On an Intel UHD Graphics 620, the built-in `cos` put 3 of 120 components outside
+the bound. `MakeComplexPolar32` and `ComputeComplexExponential32` therefore reduce
+the phase to a quarter turn and evaluate a Taylor polynomial from basic
+operations. `EvaluateDoubleFloatPhase` uses the same polynomial. Past one turn,
+the reduction error grows with the phase like its binary32 spacing. Reduce long
+paths first, or use `DoubleFloat`.
+
+See [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
+for the browser command and the
 [GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
 
 ## Double-float (binary32 pair)
@@ -224,12 +250,17 @@ unfused one costs a few `u^2`.
   probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
   to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
   rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
-- **SPIR-V and WGSL:** Slang 2026.1.2 emits un-reassociated
-  `OpFAdd`/`OpFSub`/`OpFMul` with no `NoContraction` or `RelaxedPrecision`
-  decorations. WGSL preserves parenthesized error terms and exact `f32` literals
-  for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the parity corpus has 0
-  mismatches both with fused `fma` (arm64 Mac) and with `fma` rewritten as a
-  rounded product and a sum.
+- **SPIR-V:** without `NoContraction` a driver may simplify `(a + b) - a` to
+  `b`, which makes every error term 0. Mesa's llvmpipe and Intel drivers do.
+  Slang 2026.1.2 ignores `precise` for SPIR-V, so `double_float_target.slang` decorates the sums
+  and products of the error-free transformations with `NoContraction` itself.
+- **HLSL:** the same operations use `precise`.
+- **WGSL:** Slang keeps the operations as written, with parenthesized error terms
+  and exact `f32` literals for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the
+  parity corpus has 0 mismatches both with fused `fma` (arm64 Mac) and with `fma`
+  rewritten as a rounded product and a sum. WGSL has no `NoContraction`, so a browser on
+  Mesa's Vulkan drivers may still simplify the error terms; that pair is
+  [not yet qualified](https://github.com/The-Ludus-Project/Ludus/issues/3975).
 
 ### References
 
@@ -1053,6 +1084,16 @@ random-parity corpus compares it with the CPU function on every GPU backend: the
 hit flag exactly, the distance and barycentrics within `1e-5` relative, because a
 GPU may fuse the products. Its cases stay at least `0.02` from an edge in
 barycentrics, or exactly on one, so rounding cannot move a ray across it.
+
+`ComputeTriangleOffset(point, position0, position1, position2)` returns the
+offset from a point to the nearest point of a triangle, in C++ and Slang; its
+length is their distance. `ComputeSegmentOffset(begin, end)` does the same for a
+segment given relative to the query point. Both work relative to the query point,
+so their rounding error grows with the triangle's extent around it and not with
+its distance from the world origin. A degenerate triangle is its three segments.
+The inputs must be finite. The renderer uses the triangle offset to find a
+surface too close to a diffraction point for a ray to separate them. The
+random-parity corpus compares the two languages within `1e-5` relative.
 
 ## Scalar inference helpers
 

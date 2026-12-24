@@ -15,6 +15,7 @@
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
+#include "internal/shader_features.h"
 #include "internal/storage.h"
 #include "internal/surface.h"
 
@@ -383,6 +384,11 @@ DeviceStatus ValidateDeviceDescription(const DeviceDescription& description) noe
     {
         return DeviceStatus::Unsupported;
     }
+    if (description.Required.HasShaderFloat64 == true && compiled.Vulkan == false && compiled.HasDirect3D12 == false)
+    {
+        internal::ReportShaderFloat64Unavailable();
+        return DeviceStatus::Unsupported;
+    }
     if (description.Required.HasRuntimeTextureArrays == true && compiled.Vulkan == false)
     {
         return DeviceStatus::Unsupported;
@@ -487,6 +493,13 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
         internal::Shutdown();
         ReportAdapterUnavailable(failureOrNull);
         return DeviceStatus::Failed;
+    }
+    if (result == StartStatus::Ready && description.Required.HasShaderFloat64 == true &&
+        internal::GetStartup().Capabilities.HasShaderFloat64 == false)
+    {
+        internal::ReportShaderFloat64Unavailable();
+        internal::Shutdown();
+        return DeviceStatus::Unsupported;
     }
     if (result == StartStatus::Ready && description.Required.RayQueries && backend::RayLimits().InlineQueries == false)
     {
@@ -620,6 +633,8 @@ DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
         info.Enabled.IndirectRendering = info.Supported.IndirectRendering;
         info.Supported.HasAsyncComputeQueue = info.Profile.Queues.AsyncComputeTopology != QueueTopology::Unavailable;
         info.Enabled.HasAsyncComputeQueue = info.Supported.HasAsyncComputeQueue;
+        info.Supported.HasShaderFloat64 = info.Startup.Capabilities.HasShaderFloat64;
+        info.Enabled.HasShaderFloat64 = info.Supported.HasShaderFloat64;
         info.UnmetPreferences =
         {
             .FullscreenRaster =
@@ -638,10 +653,22 @@ DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
                                        info.Enabled.HasRuntimeTextureArrays == false,
             .HasAsyncComputeQueue = GetOwnerRecord().Description.Preferred.HasAsyncComputeQueue == true &&
                                     info.Enabled.HasAsyncComputeQueue == false,
+            .HasShaderFloat64 = GetOwnerRecord().Description.Preferred.HasShaderFloat64 == true &&
+                                info.Enabled.HasShaderFloat64 == false,
         };
         info.UnmetProfilePreference =
             internal::CheckProfile(GetOwnerRecord().Description.PreferredProfile, info.Profile);
     }
+    return state;
+}
+DeviceStatus GetDeviceStatus(DeviceHandle device, bool& outIsFrameOpen) noexcept
+{
+    if (Valid(device) == false)
+    {
+        return DeviceStatus::InvalidHandle;
+    }
+    const DeviceStatus state = State();
+    outIsFrameOpen = state == DeviceStatus::Ready && internal::FrameOpen() == true;
     return state;
 }
 RasterStatus GetMeasurementAdapter(DeviceHandle device, MeasurementAdapter& output) noexcept

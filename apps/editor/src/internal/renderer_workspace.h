@@ -86,6 +86,7 @@ class RenderGraphShaderAssistance;
 class RenderGraphPassBindings;
 struct ErrorListEntry;
 class RayPathInspection;
+class ViewportDebugPanel;
 class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
@@ -651,6 +652,11 @@ public:
     {
         return mPreviewOrNull;
     }
+    /// Shared World graph controls in native GPU builds.
+    [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
+    {
+        return mDebugPanelOrNull;
+    }
     /// Renderer tab texture viewer, or null in builds without the native GPU preview.
     [[nodiscard]] TextureViewer* GetTextureViewerOrNull() noexcept
     {
@@ -1078,7 +1084,8 @@ private:
     CodeFormatter* mSourceFormatter;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
-    RenderGraphPassBindings* mPassBindings;
+    /// On the interface page, which a code area adopts and may destroy before this workspace.
+    QPointer<RenderGraphPassBindings> mPassBindings;
     QSplitter* mSourceSplit;
     QPushButton* mSourceInterfaceToggle;
     QPushButton* mAddShaderBufferAccess;
@@ -1140,6 +1147,7 @@ private:
     RenderPreview* mPreviewSourceOrNull = nullptr;
     ViewportGraphBinding* mBindingOrNull = nullptr;
     RenderGraphPreview* mPreviewOrNull = nullptr;
+    ViewportDebugPanel* mDebugPanelOrNull = nullptr;
     /// Renderer tab texture viewer; null in builds without the native GPU preview.
     TextureViewer* mTextureViewerOrNull = nullptr;
     /// Ray path inspection of mPreviewOrNull; null in builds without the native GPU preview.

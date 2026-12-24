@@ -14,7 +14,8 @@ struct RenderLogicIdentity final
     foundation::uint32 Capture = 0;
 };
 
-/// Clock of one presentation. SimulationSeconds is zero while the World is paused or captured privately.
+/// Clock of one presentation. SimulationSeconds covers the fixed ticks since the
+/// last presentation. It is zero while the World is paused or captured privately.
 struct RenderLogicTiming final
 {
     foundation::float64 PresentationSeconds = 0;

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from pathlib import Path
 import tempfile
 import shutil
@@ -28,6 +29,12 @@ def staged_helper_names(root):
     recipes = json.loads((root / 'modules/graphics/renderer/shaders/recipes.json').read_text(encoding='utf-8'))
     staged |= {recipe['source'] for recipe in recipes.values() if isinstance(recipe, dict) and 'source' in recipe}
     return staged
+
+
+def read_call_arguments(source, callee):
+    """Argument values by parameter name, for each call of `callee` that names its arguments."""
+    calls = re.findall(rf'\b{callee}\(([^()]*(?:<=>|=>)[^()]*)\)', source)
+    return [dict(re.findall(r'(\w+)\s*(?:<=>|=>|=)\s*([^,]+?)\s*(?:,|$)', arguments)) for arguments in calls]
 
 
 def read_dimension_definitions(header):
@@ -876,8 +883,7 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
             source = root.with_name('main_shaders').joinpath(f'{kernel}.lusl').read_text()
             self.assertIn('#include "hit_record.luslh"', source)
             # Neither pass consumes the automatic stream, which every pass of a sequence shares.
-            self.assertNotIn('SampleUniformFloat01(inoutQueries', source)
-            self.assertNotIn('SampleUniformFloat01(inout inoutQueries', source)
+            self.assertNotIn('SampleUniformFloat01(queries <=>', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, inout', source)
             self.assertNotIn('TraceAndShade', source)
@@ -992,10 +998,8 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         for call in ('SampleLight', 'EvaluateLightAlongRay'):
             self.assertRegex(shade, rf'\b{call}\([^;]*\bVEACH_LIGHT_SELECTION_POLICY\b')
         # Only the MIS pass weights its strategies; each single-strategy pass keeps weight one.
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
+        for strategy in ('SampleLightStrategy', 'SampleBsdfStrategy'):
+            self.assertEqual([call['isMisWeighted'] for call in read_call_arguments(shade, strategy)], ['true', 'false'])
         for name in ('Veach', 'Guibas', 'SIGGRAPH 1995', '10.1145/218380.218498'):
             self.assertIn(name, weights)
         # The heuristics are FoundationMath's, not a package copy.
@@ -1559,10 +1563,8 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
         for name in ('Wyman', 'Ray Tracing Gems II', 'chapter 22'):
             self.assertIn(name, resampled)
         # Only the combined pass weights its strategies; each single-strategy pass keeps weight one.
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, inout context, inout passQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout context, inout passQueries)', shade)
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, inout context, inout passQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout context, inout passQueries)', shade)
+        for strategy in ('SampleLightStrategy', 'SampleBsdfStrategy'):
+            self.assertEqual([call['isMisWeighted'] for call in read_call_arguments(shade, strategy)], ['true', 'false'])
 
     def test_random_dimensions_follow_the_review_table(self):
         import re
@@ -1808,10 +1810,12 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
                      'LineDirection::V', 'EvaluateLineDensity'):
             self.assertIn(call, strategy)
         # MIS weights all three strategies in shade; shadeLines drops BSDF sampling.
-        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, inout inoutQueries)', shade)
-        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, false, inout inoutQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
+        self.assertEqual([(call['direction'], call['isBsdfWeighted'])
+                          for call in read_call_arguments(shade, 'SampleLineStrategy')],
+                         [('LineDirection::U', 'true'), ('LineDirection::V', 'true'),
+                          ('LineDirection::U', 'false'), ('LineDirection::V', 'false')])
+        self.assertEqual([call['isLineWeighted'] for call in read_call_arguments(shade, 'SampleBsdfStrategy')],
+                         ['true', 'false'])
         self.assertIn('float32 ComputeMisWeight(in float32 sampledDensity, in float32 otherDensity0, in float32 otherDensity1)', weights)
         # The heuristics are FoundationMath's, not a package copy.
         self.assertIn('ComputeMultipleImportanceWeight', weights)
@@ -1970,7 +1974,7 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         # One pass per estimator, in output order.
         for estimator in ('CLAMPED_OPTIMAL_MIS_ESTIMATOR', 'BALANCE_HEURISTIC_ESTIMATOR',
                           'PROJECTED_SOLID_ANGLE_ESTIMATOR', 'LTC_ESTIMATOR'):
-            self.assertIn(f'ShadeEstimator(resources.Hits.Words, scene, launch, {estimator}, inout inoutQueries)', shade)
+            self.assertIn(estimator, [call['estimator'] for call in read_call_arguments(shade, 'ShadeEstimator')])
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re
@@ -2000,7 +2004,7 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
                          technique['scene_interface']['capture_visibility_queries'])
         shade = shaders.joinpath('shade.lusl').read_text()
         self.assertIn('triangleCount + otherCount > MAX_LIGHT_SAMPLE_SLOTS', shade)
-        self.assertIn('triangleCount * SHADOW_QUERIES_PER_MIS_LIGHT + otherCount > inoutQueries.MaximumVisibilityQueries',
+        self.assertIn('triangleCount * SHADOW_QUERIES_PER_MIS_LIGHT + otherCount > queries.MaximumVisibilityQueries',
                       shade)
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('shade', 'hit_record', 'polygonal_light'):
@@ -2133,7 +2137,8 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
             self.assertIn(citation, luminaire)
         # One pass per estimator, in output order.
         for estimator in ('DefensiveSlice', 'Slice', 'UniformArea'):
-            self.assertIn(f'ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::{estimator}, inout inoutQueries)', shade)
+            self.assertIn(f'SliceSamplingEstimator::{estimator}',
+                          [call['estimator'] for call in read_call_arguments(shade, 'ShadeEstimator')])
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re
@@ -2469,7 +2474,7 @@ class RaoBlackwellMhTemplateTests(unittest.TestCase):
             self.assertEqual(len([operation for operation in restore['passes'] if operation['kind'] == 'RayTracing']), 3)
             self.assertEqual(len([operation for operation in restore['passes'] if operation['kind'] == 'Accumulate']), 3)
             source = root.parent.joinpath('main_shaders/chain.lusl').read_text()
-            self.assertIn('TryAdvanceMetropolisTour(acceptance, inout tour)', source)
+            self.assertIn('TryAdvanceMetropolisTour(acceptance = acceptance, inoutTour <=> tour)', source)
             self.assertIn('ResolveGraphRadiance(result)', source)
             self.assertIn('identity.w == launch.SampleIndex', source)
             self.assertIn('launch.SampleIndex != 0', source)

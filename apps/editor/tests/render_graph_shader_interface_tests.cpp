@@ -98,11 +98,11 @@ TEST_CASE("Buffer access updates existing shader source without replacing its bo
     {
         const QByteArray source = "// #include \"graph_resources.luslh\"\r\n"
                                   "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch,\r\n"
-                                  "    inout RayQueryContext inoutQueries /* comment */) { return float32x3(0); }\r\n";
+                                  "    inout RayQueryContext queries /* comment */) { return float32x3(0); }\r\n";
         const QByteArray updated = AddShaderBufferParameter(source, function, true, error);
         CHECK(error.isEmpty() == true);
         CHECK(updated.startsWith("#include \"graph_resources.luslh\"\r\n") == true);
-        CHECK(updated.contains("inoutQueries, in ShaderMainResources resources /* comment */)") == true);
+        CHECK(updated.contains("queries, in ShaderMainResources resources /* comment */)") == true);
         CHECK(AddShaderBufferParameter(updated, function, true, error) == updated);
     }
     SECTION("An unrecognized signature needs a manual edit")
@@ -247,6 +247,10 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("struct EdgeHit")) == true);
     CHECK(reference.contains(QStringLiteral("MakeEdgeHit")) == true);
     CHECK(reference.contains(QStringLiteral("IsEdgeHitCurrent")) == true);
+    // Visibility from and to such a point (scene_edge_visibility.slang).
+    CHECK(reference.contains(QStringLiteral("TestVisibilityToEdge")) == true);
+    CHECK(reference.contains(QStringLiteral("EdgeHit receiver, IncidentLightSample light")) == true);
+    CHECK(reference.contains(QStringLiteral("EdgeHit receiver, LightSample light")) == true);
     CHECK(reference.contains(QStringLiteral("ScaleWaveWavelengthWorld")) == true);
     CHECK(reference.contains(QStringLiteral("ConvertSpectralRadiance")) == true);
 }

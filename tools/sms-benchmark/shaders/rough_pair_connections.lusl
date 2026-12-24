@@ -62,16 +62,16 @@ PairResult SampleConnection(in LightPool pool,
                             in float32 split,
                             in float32 selector,
                             in bool isGuided,
-                            out uint32 outSlot,
-                            out float32 outMass)
+                            out uint32 slot,
+                            out float32 mass)
 {
     PairResult path = 0;
-    outSlot = 0;
+    slot = 0;
     if (split < 1.0 / float32(SPLIT_COUNT))
     {
         path.FirstPositionWorld = receiverWorld + DrawCosineSlope(uniforms.xy);
-        outSlot = SelectConnection(pool, path.FirstPositionWorld, selector, isGuided);
-        path.SecondPositionWorld = pool.PositionWorld[outSlot];
+        slot = SelectConnection(pool, path.FirstPositionWorld, selector, isGuided);
+        path.SecondPositionWorld = pool.PositionWorld[slot];
         if (IsOnPatch(path.FirstPositionWorld) == true && IsOnPatch(path.SecondPositionWorld) == true)
         {
             float32x3 values = EvaluatePair(path.FirstPositionWorld, path.SecondPositionWorld, receiverWorld);
@@ -83,14 +83,14 @@ PairResult SampleConnection(in LightPool pool,
     {
         path = SamplePair(false, uniforms, split, receiverWorld);
     }
-    outMass = ComputeConnectionMass(pool, path, outSlot, isGuided);
+    mass = ComputeConnectionMass(pool, path, slot, isGuided);
     if (path.Density > 0 && isGuided == true)
     {
         // Balance on (path, remaining candidates). Cancel their common IID density.
         // Only the middle component changes, even when a fresh split was sampled.
         float32 middle = ComputeProjectedDensity(path.FirstPositionWorld - receiverWorld) *
             ComputeProjectedDensity(path.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD);
-        float32 density = path.Density + (float32(CONNECTION_POOL_SIZE) * outMass - 1) * middle / float32(SPLIT_COUNT);
+        float32 density = path.Density + (float32(CONNECTION_POOL_SIZE) * mass - 1) * middle / float32(SPLIT_COUNT);
         path.Radiance *= path.Density / density;
         path.Density = density;
     }
@@ -127,14 +127,14 @@ void AccumulateConnections(in uint32 lane, in bool isGuided)
                                        DrawUniform(lane, sampleIndex, 3));
         uint32 slot;
         float32 mass;
-        PairResult path = SampleConnection(pool,
-                                           receiverWorld,
-                                           uniforms,
-                                           DrawUniform(lane, sampleIndex, SPLIT_DIMENSION),
-                                           DrawUniform(lane, sampleIndex, SELECTION_DIMENSION),
-                                           isGuided,
-                                           out slot,
-                                           out mass);
+        PairResult path = SampleConnection(pool          = pool,
+                                           receiverWorld = receiverWorld,
+                                           uniforms      = uniforms,
+                                           split         = DrawUniform(lane, sampleIndex, SPLIT_DIMENSION),
+                                           selector      = DrawUniform(lane, sampleIndex, SELECTION_DIMENSION),
+                                           isGuided      = isGuided,
+                                           slot          => slot,
+                                           mass          => mass);
         sum += path.Radiance;
         nulls += path.Density > 0 ? 0.0 : 1.0;
     }
@@ -174,8 +174,14 @@ void ProbeConnections(in uint32x3 invocation : DispatchThreadId)
     float32x4 control = probeDraws[start + 1];
     uint32 slot;
     float32 mass;
-    PairResult path = SampleConnection(pool, receivers[lane], probeDraws[start], control.x, control.y,
-                                       control.z > 0, out slot, out mass);
+    PairResult path = SampleConnection(pool          = pool,
+                                       receiverWorld = receivers[lane],
+                                       uniforms      = probeDraws[start],
+                                       split         = control.x,
+                                       selector      = control.y,
+                                       isGuided      = control.z > 0,
+                                       slot          => slot,
+                                       mass          => mass);
     probes[2 * lane] = float32x4(path.FirstPositionWorld, path.SecondPositionWorld);
     probes[2 * lane + 1] = float32x4(path.Density, path.Radiance, mass, float32(slot));
 }

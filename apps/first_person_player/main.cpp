@@ -443,7 +443,8 @@ PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, floa
         return {};
     }
     static_cast<void>(candidate->RenderLogic.BeginRender(candidate->Renderer, RENDER_LOGIC_CAMERA, {}));
-    if (candidate->Renderer.Update(candidate->Scene, view, candidate->Fluids.GetRevision()) != rhi::RasterStatus::Ready)
+    if (candidate->Renderer.Update(candidate->Scene, view, candidate->Simulation.Fluids.GetRevision()) !=
+        rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "The {} graph rejected World {}. Check its materials, lights, graph coverage and GPU budget, "
@@ -510,11 +511,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     float64 simulationSeconds = 0;
     float64 stagedUtcDays = inoutActive->SkyClock.GetUtcDays(simulationSeconds);
     PlayerSkyControl skyControl;
-    const bool hasSkyControls =
-        gSkyControlDirectory.empty() == false && inoutActive->Snapshot.Earth.Lights.IsEmpty() == false;
-    if (hasSkyControls == true && skyControl.Open(gSkyControlDirectory) == false)
+    const bool hasSessionControls =
+        gSkyControlDirectory.empty() == false &&
+        (inoutActive->Snapshot.Earth.Lights.IsEmpty() == false || inoutActive->Simulation.Weather.IsMounted() == true);
+    if (hasSessionControls == true && skyControl.Open(gSkyControlDirectory) == false)
     {
-        LUDUS_LOG_WARN(LOG_PLAYER, "Sky controls could not connect. Restart Play to reopen the controls.");
+        LUDUS_LOG_WARN(LOG_PLAYER, "Session controls could not connect. Restart Play to reopen the controls.");
     }
     const InputAttachment inputAttachment{inoutWindow};
     uint32 width = 0;
@@ -572,7 +574,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool isPaused = skyControl.IsPaused();
         if (isPaused != wasPaused)
         {
-            world.Fluids.SetPaused(isPaused);
+            world.Simulation.SetPaused(isPaused);
         }
         const bool isVisible = native.Width != 0 && native.Height != 0;
         const bool shouldStep = isVisible == true && skyControl.TakeStep() == true;
@@ -580,20 +582,34 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const float64 elapsed = shouldStep == true || shouldVerifyFixture == true || isTrial == true   ? TICK_SECONDS
                                 : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
                                                                                                        : 0;
-        if (shouldSimulate == true)
+        const uint64 previousFluidRevision = world.Simulation.Fluids.GetRevision();
+        const uint64 previousTick = world.Simulation.GetTick();
+        // A scripted fixture presents tick zero first. Real-time frames, including hidden and paused frames,
+        // go through the same bounded World driver so no presentation interval is consumed twice.
+        bool hasAdvanced = true;
+        if (shouldStep == true)
         {
-            world.AdvanceWeather(elapsed);
+            hasAdvanced = world.Simulation.Step();
         }
-        const uint64 previousFluidRevision = world.Fluids.GetRevision();
-        const bool hasUpdatedFluid = shouldStep == true ? world.Fluids.Step() : world.Fluids.Advance({now}, isVisible);
-        if (hasUpdatedFluid == false)
+        else if (shouldVerifyFixture == true || isTrial == true)
+        {
+            if (shouldSimulate == true && (isTrial == true || frames > firstWorldFrame))
+            {
+                hasAdvanced = world.Simulation.AdvanceScriptedTick();
+            }
+        }
+        else
+        {
+            hasAdvanced = world.Simulation.Advance({now}, isVisible);
+        }
+        if (hasAdvanced == false)
         {
             LUDUS_LOG_ERROR(LOG_PLAYER,
-                            "Fluid simulation could not finish its fixed tick. Reduce the pool depth "
-                            "or increase its surface dimensions and prepare the World again.");
+                            "Play could not finish its fixed tick. Check the climate in Environment, reduce the pool "
+                            "depth or increase its surface dimensions, then prepare the World again.");
             return false;
         }
-        const bool hasFluidChange = previousFluidRevision != world.Fluids.GetRevision();
+        const bool hasFluidChange = previousFluidRevision != world.Simulation.Fluids.GetRevision();
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -849,6 +865,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     world.RenderLogic.SetText(nullptr);
                     renderText.SetTarget(native.HostedSurfaceOrNull, worldGeneration, shouldLogRenderText);
                     candidate->RenderLogic.SetText(&renderText);
+                    candidate->Simulation.SetPaused(isPaused);
                     inoutActive = Move(candidate);
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
                     simulationSeconds = 0;
@@ -875,8 +892,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 }
                 ShowDoorPrompt(native, DoorPrompt::Repair);
             }
-            simulationSeconds =
-                shouldVerifyFixture == true ? (frames - firstWorldFrame) * TICK_SECONDS : simulationSeconds + elapsed;
+            simulationSeconds = static_cast<float64>(world.Simulation.GetTick()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
             {
                 stagedPickupOrNull = pickupOrNull;
@@ -923,7 +939,10 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool hasRenderLogicChange = world.RenderLogic.BeginRender(
             world.Renderer,
             renderLogicChanges,
-            { .PresentationSeconds = elapsed, .SimulationSeconds = shouldSimulate == true ? elapsed : 0 });
+            {
+                .PresentationSeconds = elapsed,
+                .SimulationSeconds = static_cast<float64>(world.Simulation.GetTick() - previousTick) * TICK_SECONDS,
+            });
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
             hasFlickerChange == true || hasFluidChange == true || isResized == true || hasPresented == false ||
             world.EyeWorld != priorEyeWorld ||
@@ -938,7 +957,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
                                                               view,
-                                                              world.Fluids.GetRevision(),
+                                                              world.Simulation.Fluids.GetRevision(),
                                                               hasInteractionLightChange == true ||
                                                                   hasFlickerChange == true || hasSkyChange == true,
                                                               hasInstanceChange);
@@ -977,7 +996,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
                 updated = world.Renderer.Update(world.Scene,
                                                 view,
-                                                world.Fluids.GetRevision(),
+                                                world.Simulation.Fluids.GetRevision(),
                                                 hasInteractionLightChange == true || hasFlickerChange == true ||
                                                     hasSkyChange == true,
                                                 hasInstanceChange);
@@ -1083,7 +1102,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                .UtcDays = stagedUtcDays,
                                .Speed = world.SkyClock.GetSpeed(),
                                .SimulationSeconds = simulationSeconds,
-                               .GameplayTick = inputStep,
+                               .GameplayTick = world.Simulation.GetTick(),
                                .EyeWorld = world.EyeWorld,
                            });
         // A standalone capture covers the frame after the first playable one, then ends the session.

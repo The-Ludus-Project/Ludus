@@ -189,6 +189,8 @@ class Snapshot:
         # Slang modules lowered from LUSL during this build; they have no file to re-read.
         self.generated = set()
         self.language_tool = None
+        # luslc's --argument-bindings while a migration reads sources from before its default; None for a build.
+        self.argument_rule = None
         self.language_reports = {}
         self.language_configurations = {}
         self.language_resource_headers = {}
@@ -937,6 +939,25 @@ def checked_cache(path, expected):
         return None
 
 
+# Windows refuses to replace a file while another program briefly has it open. The Editor's own file
+# watcher does this; measured refusals cleared within 0.4 seconds.
+REPLACE_RETRY_SECONDS = 2.0 if os.name == 'nt' else 0.0
+REPLACE_RETRY_INTERVAL_SECONDS = 0.01
+
+
+def _replace(source, destination):
+    """Replace a file, waiting out a short sharing refusal on Windows; a lasting refusal is raised."""
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(REPLACE_RETRY_INTERVAL_SECONDS)
+
+
 def atomic(path, data):
     """Same-directory replacement; publication pointer is written last."""
     descriptor, temp = tempfile.mkstemp(prefix='.rg1-', dir=path.parent)
@@ -945,7 +966,7 @@ def atomic(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        _replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -1274,10 +1295,11 @@ def compile_stages(jobs, stage, schemas, snapshot, helper, tools, cancel, worker
 
 def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, cancel=None, luslc=None,
                                 lusl_style='strict', check_ray_targets=True, allow_resource_upgrades=False,
-                                saved_buffer_layouts=()):
+                                saved_buffer_layouts=(), argument_rule=None):
     """Capture graph connections and their shader interfaces before checking the editable sources."""
     manifest = Path(manifest).resolve()
     snapshot = Snapshot(root if root is not None else manifest.parent)
+    snapshot.argument_rule = argument_rule
     require(manifest.is_relative_to(snapshot.root), 'Source', str(manifest), 'manifest outside root')
     manifest_label = manifest.relative_to(snapshot.root).as_posix()
     value = document(snapshot.load(manifest_label), manifest_label)

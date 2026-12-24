@@ -800,6 +800,36 @@ TEST_CASE("R14b surface admission rejects borrowed targets, capacity and backend
     CHECK(CreateSurface(stale, {}, third) == DeviceStatus::InvalidHandle);
 }
 
+TEST_CASE("Device status query matches the device snapshot through startup, frames and loss", "[rhi][device]")
+{
+    Reset();
+    DeviceHandle device;
+    SurfaceHandle surface;
+    bool isFrameOpen = true;
+    CHECK(GetDeviceStatus(device, isFrameOpen) == DeviceStatus::InvalidHandle);
+    CHECK(isFrameOpen == true);
+    const auto checkMatchesSnapshot = [&](DeviceStatus expected, bool shouldHaveOpenFrame) {
+        DeviceInfo info;
+        CHECK(GetDeviceInfo(device, info) == expected);
+        isFrameOpen = shouldHaveOpenFrame == false;
+        CHECK(GetDeviceStatus(device, isFrameOpen) == expected);
+        CHECK(isFrameOpen == shouldHaveOpenFrame);
+        CHECK(info.FrameOpen == shouldHaveOpenFrame);
+    };
+    REQUIRE(CreateDevice({}, {}, {}, device, surface) == DeviceStatus::Pending);
+    checkMatchesSnapshot(DeviceStatus::Pending, false);
+    Ready();
+    checkMatchesSnapshot(DeviceStatus::Ready, false);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 16, .Height = 16 }) == DeviceStatus::Ready);
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    checkMatchesSnapshot(DeviceStatus::Ready, true);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    checkMatchesSnapshot(DeviceStatus::Ready, false);
+    internal::Fail(backend::PendingToken, StartupError::DeviceLost);
+    checkMatchesSnapshot(DeviceStatus::DeviceLost, false);
+    REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+}
+
 TEST_CASE("R14b losing or destroying one surface leaves the device and other surfaces working",
           "[rhi][device][surface]")
 {
@@ -1175,4 +1205,31 @@ TEST_CASE("Display clock calibration preserves elapsed host time across differen
     CHECK(internal::MapPresentationTime(1000, 50, 1000000, 70) == 0);
     constexpr ludus::foundation::uint64 MAXIMUM = ~ludus::foundation::uint64{0};
     CHECK(internal::MapPresentationTime(MAXIMUM, 1, MAXIMUM, 2) == 0);
+}
+
+TEST_CASE("Required float64 rejects unsupported native and portable devices without publishing owners",
+          "[rhi][device][shader-float64]")
+{
+    for (Backend kind : {Backend::Vulkan, Backend::Direct3D12, Backend::Metal, Backend::WebGPU, Backend::WebGL2})
+    {
+        Reset();
+        backend::ActiveKind = kind;
+        backend::ShouldCompleteDuringStart = true;
+        DeviceHandle device;
+        SurfaceHandle surface;
+        DeviceDescription description;
+        description.Required.HasShaderFloat64 = true;
+        CHECK(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Unsupported);
+        CHECK(GetStartup().State == StartupState::Idle);
+        description.Required.HasShaderFloat64 = false;
+        description.Preferred.HasShaderFloat64 = true;
+        REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+        DeviceInfo info;
+        REQUIRE(GetDeviceInfo(device, info) == DeviceStatus::Ready);
+        CHECK(info.Enabled.HasShaderFloat64 == false);
+        CHECK(info.Supported.HasShaderFloat64 == false);
+        CHECK(info.UnmetPreferences.HasShaderFloat64 == true);
+        REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+    }
+    Reset();
 }

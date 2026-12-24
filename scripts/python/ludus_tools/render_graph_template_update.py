@@ -13,25 +13,40 @@ RESTIR_INITIAL_V1_SHA256 = '9e731a473fb2ff1a140b44b10c857732237040a1a67000b57720
 RESTIR_INITIAL_V2_SHA256 = 'c97c82bf0242b341fae9438e843b109cbb17b263b26a3fd3d3695a252a940ae6'
 # The LUSL callback shipped before its branch body gained braces.
 RESTIR_INITIAL_V3_SHA256 = 'feaf8f7677bb18451a0df6802612655e960a22d7b96784e5ad4b14fad1465ef4'
-RESTIR_SHIPPED_INITIAL_SHA256 = (RESTIR_INITIAL_V1_SHA256, RESTIR_INITIAL_V2_SHA256, RESTIR_INITIAL_V3_SHA256)
+# The LUSL callback shipped before calls named every argument.
+RESTIR_INITIAL_V4_SHA256 = 'b0dc510c6fd7d42ffbfc8592eedde56623eaea6d0f07f961d984ba869b66a53e'
+RESTIR_SHIPPED_INITIAL_SHA256 = (RESTIR_INITIAL_V1_SHA256, RESTIR_INITIAL_V2_SHA256, RESTIR_INITIAL_V3_SHA256,
+                                 RESTIR_INITIAL_V4_SHA256)
 RESTIR_ALIAS_HELPER = 'initial_emitter_sampling.luslh'
-# Exact alias helper revisions before and after the scene sampling API rename.
+# Exact alias helper revisions before and after the scene sampling API rename, and before named arguments.
 RESTIR_ALIAS_HELPER_SHA256 = (
     'b318afa75c31290067fa47808407c49b59e463b9387b217ddbe2dc407656dac1',
     'ff5ca1ddff32a77054993370aa51fc835a7e899b4d575d555931b2ebaa10efb2',
+    'dbde38147d5394c23ba2bff4afcff764163ddc5d2cad90af78f801d35c6ddf70',
 )
 RESTIR_INITIAL_RESERVOIR = 'initial_reservoir.luslh'
-# The initial reservoir helper shipped before the initial candidate proposal binding.
-RESTIR_INITIAL_RESERVOIR_SHA256 = ('00a651e9d7b1441f2a473e5c55fe741caf7cdacd6f7207e9c5b854920e695371',)
+# The initial reservoir helper shipped before the initial candidate proposal binding, and before named arguments.
+RESTIR_INITIAL_RESERVOIR_SHA256 = (
+    '00a651e9d7b1441f2a473e5c55fe741caf7cdacd6f7207e9c5b854920e695371',
+    '08c75f3246807d37ac8ac49fc1acd4cc94da5141fdc1f6787253d8cc8453a411',
+)
+RESTIR_STANDARD_PROPOSAL = 'standard_emitter_proposal.luslh'
+# The default proposal shipped before named arguments.
+RESTIR_STANDARD_PROPOSAL_SHA256 = ('eaae7f43facee609e38b3c3049237897ca29c0b99a14bcdae17eaee60e65eff7',)
 # The project's proposal binding. The upgrade publishes it when missing and never replaces it.
 RESTIR_PROPOSAL_BINDING = 'initial_candidate_proposal.luslh'
-RESTIR_HELPERS = (RESTIR_ALIAS_HELPER, 'standard_emitter_proposal.luslh', RESTIR_PROPOSAL_BINDING,
+RESTIR_HELPERS = (RESTIR_ALIAS_HELPER, RESTIR_STANDARD_PROPOSAL, RESTIR_PROPOSAL_BINDING,
                   RESTIR_INITIAL_RESERVOIR)
 # Exact shipped revisions of each helper that the upgrade may replace, after backing them up.
 RESTIR_SHIPPED_HELPER_SHA256 = {
     RESTIR_ALIAS_HELPER: RESTIR_ALIAS_HELPER_SHA256,
     RESTIR_INITIAL_RESERVOIR: RESTIR_INITIAL_RESERVOIR_SHA256,
+    RESTIR_STANDARD_PROPOSAL: RESTIR_STANDARD_PROPOSAL_SHA256,
 }
+# Authors select the generate pass's sampling modes by editing this helper. The upgrade replaces only its
+# exact shipped revision, from before named arguments, and leaves an edited one to migrate-arguments.
+RESTIR_EMITTER_SAMPLING = 'emitter_sampling.luslh'
+RESTIR_EMITTER_SAMPLING_SHA256 = ('4e406519bc9229495716e338864375a8374863ae7ed750733b2e44e3daf505a9',)
 
 
 def publish_new(path, data):
@@ -57,6 +72,9 @@ def update_restir_sampling(manifest_path, *, apply=False):
     The upgrade also delivers the initial candidate proposal binding: it replaces an unedited
     previous initial reservoir helper, adds the default provider and adds the binding file when
     the package has none. An existing binding file keeps the project's provider.
+
+    The new files name every argument of calls with writable parameters. Run migrate-arguments after
+    this upgrade; it brings the package's other copied helpers and authored calls to the same form.
     """
     from . import render_graph as graph
     manifest_path = Path(manifest_path).resolve()
@@ -95,6 +113,12 @@ def update_restir_sampling(manifest_path, *, apply=False):
                     changes[helper_path] = (previous_helper, helper)
             else:
                 changes[helper_path] = (None, helper)
+        emitter_path = (Path(source).parent / RESTIR_EMITTER_SAMPLING).as_posix()
+        if snapshot.path(emitter_path).exists():
+            previous_emitter = snapshot.load(emitter_path)
+            if hashlib.sha256(previous_emitter).hexdigest() in RESTIR_EMITTER_SAMPLING_SHA256:
+                changes[emitter_path] = (previous_emitter,
+                                         canonical['main_shaders/' + RESTIR_EMITTER_SAMPLING].encode())
         if is_current:
             unchanged.append(source)
         else:
@@ -106,7 +130,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
     lock = snapshot.root / '.ludus-editor-render-graph.lock'
     build.require(not lock.exists(), 'Conflict', str(lock), 'editor Save is active; retry after closing the graph')
     snapshot.verify()
-    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v6')
+    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v7')
     # Prepare every backup before changing any authored bytes. Never replace another backup.
     for relative, (previous, _) in changes.items():
         if previous is None:

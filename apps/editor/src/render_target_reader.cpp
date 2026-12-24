@@ -48,7 +48,8 @@ RenderTargetReadStatus RenderTargetReader::Begin(rhi::DeviceHandle device,
                                                  rhi::TextureAspect aspect,
                                                  uint32 width,
                                                  uint32 height,
-                                                 bool shouldSnapshotSource)
+                                                 bool shouldSnapshotSource,
+                                                 rhi::TextureRegion region)
 {
     Cancel();
     mDevice = device;
@@ -65,8 +66,16 @@ RenderTargetReadStatus RenderTargetReader::Begin(rhi::DeviceHandle device,
         return RenderTargetReadStatus::Undefined;
     }
     mEncoding = isDepth == true ? TexelEncoding::Depth32Float : TexelEncoding::Rgba8Unorm;
-    mWidth = width;
-    mHeight = height;
+    if (region.Width == 0 && region.Height == 0)
+    {
+        region = { .Width = width, .Height = height };
+    }
+    if (region.Mip != 0 || region.Width == 0 || region.Height == 0 || region.X >= width || region.Y >= height ||
+        region.Width > width - region.X || region.Height > height - region.Y)
+    {
+        return RenderTargetReadStatus::Failed;
+    }
+    mRegion = region;
 
     if (isDepth == true)
     {
@@ -81,9 +90,9 @@ RenderTargetReadStatus RenderTargetReader::Begin(rhi::DeviceHandle device,
         description.Width = width;
         description.Height = height;
         description.DeferredInitialization = true;
-        const rhi::TextureRegion region{ .Width = width, .Height = height };
+        const rhi::TextureRegion full{ .Width = width, .Height = height };
         if (rhi::CreateTexture(device, description, {}, mSnapshot) != rhi::RasterStatus::Ready ||
-            rhi::RequestTextureCopy(device, texture, region, mSnapshot, region, mSnapshotCopy) !=
+            rhi::RequestTextureCopy(device, texture, full, mSnapshot, full, mSnapshotCopy) !=
                 rhi::RasterStatus::Pending)
         {
             Cancel();
@@ -92,7 +101,7 @@ RenderTargetReadStatus RenderTargetReader::Begin(rhi::DeviceHandle device,
     }
     else
     {
-        if (mReader.Begin(device, texture, width, height) == false)
+        if (mReader.BeginRegion(device, texture, mRegion) == false)
         {
             return RenderTargetReadStatus::Failed;
         }
@@ -129,7 +138,7 @@ RenderTargetReadStatus RenderTargetReader::Poll(bool shouldRequestBands) noexcep
             static_cast<void>(rhi::Release(mDevice, mSnapshotCopy));
         }
         mIsSnapshotPending = false;
-        if (captured != rhi::RasterStatus::Ready || mReader.Begin(mDevice, mSnapshot, mWidth, mHeight) == false)
+        if (captured != rhi::RasterStatus::Ready || mReader.BeginRegion(mDevice, mSnapshot, mRegion) == false)
         {
             Cancel();
             return RenderTargetReadStatus::Failed;
@@ -150,12 +159,12 @@ RenderTargetReadStatus RenderTargetReader::Poll(bool shouldRequestBands) noexcep
     const QImage image = mReader.TakeImage();
     InspectedTexture texture;
     texture.Encoding = mEncoding;
-    texture.Width = mWidth;
-    texture.Height = mHeight;
+    texture.Width = mRegion.Width;
+    texture.Height = mRegion.Height;
     // Packed depth bytes are already the little-endian binary32 words InspectedTexture stores.
-    const usize rowBytes = static_cast<usize>(mWidth) * PACKED_TEXEL_BYTES;
-    texture.Bytes.resize(static_cast<qsizetype>(rowBytes * mHeight));
-    for (uint32 y = 0; y < mHeight; ++y)
+    const usize rowBytes = static_cast<usize>(mRegion.Width) * PACKED_TEXEL_BYTES;
+    texture.Bytes.resize(static_cast<qsizetype>(rowBytes * mRegion.Height));
+    for (uint32 y = 0; y < mRegion.Height; ++y)
     {
         std::memcpy(texture.Bytes.data() + static_cast<qsizetype>(rowBytes * y),
                     image.constScanLine(static_cast<int32>(y)),

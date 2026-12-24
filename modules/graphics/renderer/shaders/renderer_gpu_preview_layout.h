@@ -56,6 +56,8 @@
 #define LUDUS_PATH_RANDOM_LIGHT_SELECTION_SLOT 0
 #define LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT 1
 #define LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT 2
+// Russian roulette runs after the path moves to its next scattering event, so it reads this slot of event d + 1.
+#define LUDUS_PATH_RANDOM_ROULETTE_SLOT 6
 // Reference sampler version 2 (ReferenceLightSampling::ResampledProjectedSolidAngle) keeps slots 0-7 and widens each
 // bounce to 128 dimensions; renderer_reference_layout.h assigns the new slots.
 #define LUDUS_PATH_RANDOM_VERSION2_DIMENSIONS_PER_BOUNCE 128
@@ -69,6 +71,7 @@
 
 // Shared triangle traversal and linked graph-kernel representation constants.
 #define LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD 8
+#define LUDUS_GPU_PREVIEW_POSITION_ERROR_WORD 9
 #define LUDUS_GPU_PREVIEW_INVALID_TRIANGLE 0xffffffff
 #define LUDUS_GPU_PREVIEW_FAILED_TRIANGLE 0xfffffffe
 // Graph callback entries retain their existing linear grouping.

@@ -1,9 +1,45 @@
 #include "internal/call_binding.hpp"
 
+#include "internal/parameter_name.hpp"
+
 namespace ludus::tooling::shader_language::internal
 {
 using foundation::uint32;
 using foundation::usize;
+
+namespace
+{
+/// No parameter has the name.
+constexpr uint32 NO_PARAMETER = 0xffffffffU;
+
+[[nodiscard]] uint32 FindParameter(foundation::BorrowedView<const ParameterFacts> parameters,
+                                   std::string_view label) noexcept
+{
+    for (usize p = 0; p < parameters.GetSize(); ++p)
+    {
+        if (parameters[p].Name == label)
+        {
+            return static_cast<uint32>(p);
+        }
+    }
+    for (usize p = 0; p < parameters.GetSize(); ++p)
+    {
+        if (IsPrefixedNameOf(label, parameters[p].Name, parameters[p].PrefixDirection, parameters[p].IsBoolean) == true)
+        {
+            return static_cast<uint32>(p);
+        }
+    }
+    for (usize p = 0; p < parameters.GetSize(); ++p)
+    {
+        if (parameters[p].CanOmitPrefix == true &&
+            IsPrefixedNameOf(parameters[p].Name, label, parameters[p].PrefixDirection, parameters[p].IsBoolean) == true)
+        {
+            return static_cast<uint32>(p);
+        }
+    }
+    return NO_PARAMETER;
+}
+} // namespace
 
 bool MatchesInferredArrayLength(foundation::BorrowedView<const SemanticType> types, uint32 from, uint32 to) noexcept
 {
@@ -73,22 +109,15 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
         }
         else
         {
-            bool isFound = false;
-            for (usize p = 0; p < parameters.GetSize(); ++p)
-            {
-                if (parameters[p].Name == argument.Name)
-                {
-                    parameter = static_cast<uint32>(p);
-                    isFound = true;
-                    break;
-                }
-            }
-            if (isFound == false)
+            parameter = FindParameter(parameters, argument.Name);
+            if (parameter == NO_PARAMETER)
             {
                 outResult.Failure = BindingFailure::UnknownName;
                 outResult.FailingArgument = static_cast<uint32>(i);
                 return false;
             }
+            outResult.HasPrefixedLabel =
+                outResult.HasPrefixedLabel == true || parameters[parameter].Name != argument.Name;
         }
         if (isBound[parameter] == true)
         {
@@ -104,6 +133,7 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
             if (target.CanTakeInitializer == false)
             {
                 outResult.Failure = BindingFailure::TypeMismatch;
+                outResult.FailingParameter = parameter;
                 outResult.FailingArgument = static_cast<uint32>(i);
                 return false;
             }
@@ -119,6 +149,7 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
                 (deduced != NO_TYPE && deduced != argument.Type))
             {
                 outResult.Failure = BindingFailure::TypeMismatch;
+                outResult.FailingParameter = parameter;
                 outResult.FailingArgument = static_cast<uint32>(i);
                 return false;
             }
@@ -128,6 +159,7 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
         if (IsImplicitlyConvertible(types, argument.Type, target.Type) == false)
         {
             outResult.Failure = BindingFailure::TypeMismatch;
+            outResult.FailingParameter = parameter;
             outResult.FailingArgument = static_cast<uint32>(i);
             return false;
         }
@@ -180,17 +212,8 @@ void EvaluateCandidateFailure(foundation::BorrowedView<const ArgumentFacts> argu
         }
         else
         {
-            bool isFound = false;
-            for (usize p = 0; p < parameters.GetSize(); ++p)
-            {
-                if (parameters[p].Name == argument.Name)
-                {
-                    parameter = static_cast<uint32>(p);
-                    isFound = true;
-                    break;
-                }
-            }
-            if (isFound == false)
+            parameter = FindParameter(parameters, argument.Name);
+            if (parameter == NO_PARAMETER)
             {
                 if (outSummary.UnknownNameCount == 0)
                 {

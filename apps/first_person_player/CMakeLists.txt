@@ -19,12 +19,17 @@ target_link_libraries(ludus_player_fluid_surface PUBLIC Ludus::FoundationTime Lu
     PRIVATE Ludus::GameplayPlayableWorld)
 ludus_apply_project_defaults(ludus_player_fluid_surface)
 
-# Play's climate-driven cloud layer: advances the mounted climate and moves the coverage map with the wind.
+# Present the mounted climate as a cloud layer when the World has one.
 add_library(ludus_player_cloud_weather STATIC player_cloud_weather.cpp)
 target_include_directories(ludus_player_cloud_weather PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_cloud_weather
     PUBLIC Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
+
+add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp)
+target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather ludus_player_fluid_surface
+    PRIVATE Ludus::SceneFormat Ludus::FoundationFilesystem)
+ludus_apply_project_defaults(ludus_player_simulation)
 
 add_library(ludus_player_sequences STATIC player_sequence.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -155,7 +160,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_player_sequence_tests PROPERTIES LABELS "unit;world;sequence" TIMEOUT 30)
 
     add_executable(ludus_player_fluid_surface_tests tests/player_fluid_surface_tests.cpp)
-    target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_fluid_surface Ludus::GameplayPlayableWorld
+    target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_simulation Ludus::GameplayPlayableWorld
         Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_player_fluid_surface_tests)
     ludus_enable_test_exceptions(ludus_player_fluid_surface_tests)
@@ -186,9 +191,16 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_device_tests COMMAND ludus_first_person_device_tests)
     set_tests_properties(ludus_first_person_device_tests PROPERTIES LABELS "unit")
 
+    add_executable(ludus_weather_player "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/weather_player.cpp")
+    target_link_libraries(ludus_weather_player PRIVATE ludus_player_simulation ludus_weather_golden_corpus
+        Ludus::GameplayPlayableWorld Ludus::FoundationParsingJson)
+    ludus_apply_project_defaults(ludus_weather_player)
+    add_test(NAME ludus_weather_play COMMAND ludus_weather_player)
+    set_tests_properties(ludus_weather_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
+
     add_executable(ludus_player_cloud_weather_tests tests/player_cloud_weather_tests.cpp)
     target_link_libraries(ludus_player_cloud_weather_tests
-        PRIVATE ludus_player_cloud_weather Ludus::ContentWeather Catch2::Catch2WithMain)
+        PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::ContentWeather Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_player_cloud_weather_tests)
     ludus_enable_test_exceptions(ludus_player_cloud_weather_tests)
     add_test(NAME ludus_player_cloud_weather_tests COMMAND ludus_player_cloud_weather_tests)
@@ -204,7 +216,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_render_logic
-        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
+        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
@@ -364,4 +376,22 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
                 LABELS "native;renderer;gpu;world-graph-bindings;render-scripts")
         endif()
     endif()
+endif()
+
+# Replay an Editor-prepared terrain World through the native player renderer on Vulkan.
+# Reuse the cliff trial driver and its graph readback. No Cocoa player UI on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW)
+    add_executable(ludus_terrain_player_trial EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/cliff_world/main.cpp"
+        player_scene.cpp player_renderer.cpp raster_trial.cpp)
+    target_include_directories(ludus_terrain_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_cooked_scene
+        Ludus::GameplayTraversal Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Ludus::Platform
+        Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson
+        Ludus::FoundationLogging Ludus::FoundationThreading Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_terrain_player_trial)
+    ludus_compile_renderer_shaders(TARGET ludus_terrain_player_trial SHADERS renderer_flat renderer_composite renderer_overlay)
+    get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
+    ludus_compile_render_graph(TARGET ludus_terrain_player_trial NAME player_raster
+        MANIFEST "${player_graph}/main.lushader.json")
 endif()

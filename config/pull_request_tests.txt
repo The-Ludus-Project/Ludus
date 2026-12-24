@@ -94,6 +94,7 @@ ludus_platform_hosted_tests
 ludus_platform_native_keymap_tests
 ludus_platform_pacing_tests
 ludus_player_ambience_tests
+ludus_player_cloud_weather_tests
 ludus_player_fluid_surface_tests
 ludus_player_pickup_tests
 ludus_player_render_logic_tests
@@ -139,6 +140,7 @@ ludus_threading_startup_tests
 ludus_ui_allocation_tests
 ludus_ui_tests
 ludus_weather_format_tests
+ludus_weather_play
 ludus_world_agent_replay
 ludus_world_camera_view_tests
 ludus_world_cell_replay

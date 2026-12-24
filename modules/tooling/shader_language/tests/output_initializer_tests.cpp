@@ -47,7 +47,7 @@ enum class Mode : uint32
 };
 )";
 
-CheckOptions MakeOptions(ArgumentRule rule = ArgumentRule::Compatible)
+CheckOptions MakeOptions(ArgumentRule rule = ArgumentRule::Directional)
 {
     CheckOptions options;
     options.Style = StyleSetting::Off;
@@ -60,14 +60,14 @@ std::string MakeSource(std::string_view text)
     return std::string(PRELUDE) + std::string(text) + "\n";
 }
 
-void RequireValid(std::string_view text, ArgumentRule rule = ArgumentRule::Compatible)
+void RequireValid(std::string_view text, ArgumentRule rule = ArgumentRule::Directional)
 {
     const CheckedSource checked(MakeSource(text), MakeOptions(rule));
     INFO(text << "\n" << checked.DescribeDiagnostics());
     CHECK(checked.GetStatus() == Status::Ready);
 }
 
-void RequireError(std::string_view text, DiagnosticCode code, ArgumentRule rule = ArgumentRule::Compatible)
+void RequireError(std::string_view text, DiagnosticCode code, ArgumentRule rule = ArgumentRule::Directional)
 {
     const CheckedSource checked(MakeSource(text), MakeOptions(rule));
     INFO(text << "\n" << checked.DescribeDiagnostics());
@@ -117,7 +117,7 @@ struct Lowered final
     language::LoweringResult Result;
 };
 
-Lowered Lower(std::string_view text, ArgumentRule rule = ArgumentRule::Compatible)
+Lowered Lower(std::string_view text, ArgumentRule rule = ArgumentRule::Directional)
 {
     Snapshot snapshot;
     snapshot.AddFile("main.lusl", MakeSource(text));
@@ -254,13 +254,13 @@ extension Lobe
 };)");
     // A definition may initialize what its earlier declaration leaves bare.
     RequireValid("bool F(out float32 x);\nbool F(out float32 x = 0) { return false; }\n"
-                 "void G() { float32 y; bool isOk = F(out y); }");
+                 "void G() { float32 y; bool isOk = F(x => y); }");
 }
 
 TEST_CASE("LUSL templates check output initializers per instance", "[shader-language][output-initializers]")
 {
     RequireValid("template <typename T> bool TryCopy(in T value, out uint32 count = 0) { return false; }\n"
-                 "void G(in float32 x) { uint32 n; bool isOk = TryCopy(x, out n); }");
+                 "void G(in float32 x) { uint32 n; bool isOk = TryCopy(value = x, count => n); }");
     // A plain template knows no zero of T; the body cannot write `= 0` either.
     RequireError("template <typename T> void Clear(in T value, out T result = 0) { }",
                  DiagnosticCode::InvalidZeroInitializer);
@@ -287,7 +287,7 @@ float32 G(in bool isOn)
     Disk disk = { .Radius = 1.0 };
     Disk copy;
     float32 area;
-    bool isOk = TryCopy(disk, isOn, out copy, out area);
+    bool isOk = TryCopy(value = disk, isOn = isOn, result => copy, area => area);
     return copy.Radius + area;
 })";
     RequireValid(SPECIALIZED);
@@ -454,15 +454,16 @@ bool TrySample(in float32 value, out Ray ray = 0, out float32 density = 0, in fl
                      DiagnosticCode::AliasedArguments,
                      rule);
     }
-    RequireValid(makeCaller("TrySample(1.0, out ray, out density);"));
+    RequireValid(makeCaller("TrySample(1.0, out ray, out density);"), ArgumentRule::Compatible);
 
     // Overload choice reads types and names only.
     constexpr std::string_view OVERLOADS = "void Pick(in float32 value, out float32 x = 0) { }\n"
                                            "void Pick(in float32 value, out uint32 x) { x = 1; }\n"
                                            "void Pick(in float32 value) { }\n";
     const CheckedSource overloads(
-        MakeSource(std::string(OVERLOADS) +
-                   "void G() { float32 a; uint32 b; Pick(1.0, out a); Pick(1.0, out b); Pick(1.0); }"),
+        MakeSource(
+            std::string(OVERLOADS) +
+            "void G() { float32 a; uint32 b; Pick(value = 1.0, x => a); Pick(value = 1.0, x => b); Pick(1.0); }"),
         MakeOptions());
     INFO(overloads.DescribeDiagnostics());
     REQUIRE(overloads.GetStatus() == Status::Ready);
@@ -500,18 +501,18 @@ TEST_CASE("LUSL initialized outputs are assigned on entry", "[shader-language][o
     // Readable at once, whole, in part and as an inout argument.
     RequireValid("void Add(inout float32 x) { x += 1.0; }\n"
                  "void F(out float32 x = 0, out Ray ray = 0, out float32 y)\n"
-                 "{ y = x + ray.Range; ray.Range = 2.0; Add(inout x); }");
+                 "{ y = x + ray.Range; ray.Range = 2.0; Add(x <=> x); }");
     // Early failure, success and a failure after a write leave nothing unassigned.
     RequireValid("bool F(in float32 a, out float32 x = 0, out float32 y = 0)\n"
                  "{ if (a < 0) { return false; } x = a; if (a > 1.0) { return false; } y = a; return true; }");
     // The rules of every other parameter stand.
     RequireError("void F(out float32 x = 0, out float32 y) { x = y; y = 1.0; }", DiagnosticCode::UseBeforeAssignment);
     RequireError("void F(out float32 x = 0, out float32 y) { x = 1.0; }", DiagnosticCode::OutParameterNotAssigned);
-    RequireError("void Add(inout float32 x) { x += 1.0; }\nvoid F(out float32 x = 0) { float32 y; Add(inout y); }",
+    RequireError("void Add(inout float32 x) { x += 1.0; }\nvoid F(out float32 x = 0) { float32 y; Add(x <=> y); }",
                  DiagnosticCode::UseBeforeAssignment);
     // Outside its function, an initialized output writes the destination like any other.
-    RequireValid("void F(out float32 x = 0) { }\nfloat32 G() { float32 y; F(out y); return y; }");
-    RequireError("void F(out float32 x = 0) { }\nfloat32 G() { float32 y; float32 z = y; F(out y); return z; }",
+    RequireValid("void F(out float32 x = 0) { }\nfloat32 G() { float32 y; F(x => y); return y; }");
+    RequireError("void F(out float32 x = 0) { }\nfloat32 G() { float32 y; float32 z = y; F(x => y); return z; }",
                  DiagnosticCode::UseBeforeAssignment);
 }
 

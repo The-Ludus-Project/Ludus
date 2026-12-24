@@ -17,8 +17,14 @@ void ValidateAffineSlice(in uint32x3 threadIndex : DispatchThreadId)
     uint32 accelerationGuide = uint32(inputs[index * INPUT_RECORD_COUNT + 2].x);
     uint32 rootCount;
     float32 totalWeight;
-    float32x4 sample = SampleAffineSlice(
-        first.xy, first.z, first.w, resolution, offset, out rootCount, out totalWeight, accelerationGuide);
+    float32x4 sample = SampleAffineSlice(residual          = first.xy,
+                                         branchUniform     = first.z,
+                                         alpha             = first.w,
+                                         resolution        = resolution,
+                                         offset            = offset,
+                                         rootCount         => rootCount,
+                                         totalWeight       => totalWeight,
+                                         accelerationGuide = accelerationGuide);
     results[index * OUTPUT_RECORD_COUNT] = sample;
     results[index * OUTPUT_RECORD_COUNT + 1] =
         float32x4(float32(rootCount),

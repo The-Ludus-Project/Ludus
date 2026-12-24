@@ -17,9 +17,9 @@ bool TryIntersectBvhBox(BvhRay ray,
                         float32x3 minimumWorld,
                         float32x3 maximumWorld,
                         float32 maximumDistanceWorld,
-                        out float32 outEntryDistanceWorld)
+                        out float32 entryDistanceWorld)
 {
-    outEntryDistanceWorld = 0;
+    entryDistanceWorld = 0;
     if (any(minimumWorld > maximumWorld) == true)
         return false;
     float32 entry = ray.MinimumDistanceWorld;
@@ -47,12 +47,12 @@ bool TryIntersectBvhBox(BvhRay ray,
         if (entry > exit)
             return false;
     }
-    outEntryDistanceWorld = entry;
+    entryDistanceWorld = entry;
     return true;
 }
 
 bool IntersectBvhBox(BvhRay ray, float32x3 minimumWorld, float32x3 maximumWorld, float32 maximumDistanceWorld)
 {
     float32 entryDistanceWorld;
-    return TryIntersectBvhBox(ray, minimumWorld, maximumWorld, maximumDistanceWorld, out entryDistanceWorld);
+    return TryIntersectBvhBox(ray = ray, minimumWorld = minimumWorld, maximumWorld = maximumWorld, maximumDistanceWorld = maximumDistanceWorld, entryDistanceWorld => entryDistanceWorld);
 }

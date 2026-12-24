@@ -437,6 +437,7 @@ private:
     void updateRayPathOverlay();
     /// Pick the clicked output pixel while the inspection waits for one.
     /// @return True when the click was taken by picking.
+    [[nodiscard]] bool pickGraphPixel(QPointF globalPosition);
     [[nodiscard]] bool pickRayPathPixel(QPointF globalPosition);
 };
 } // namespace ludus::editor

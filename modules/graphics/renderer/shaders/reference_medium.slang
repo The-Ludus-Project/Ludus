@@ -154,14 +154,14 @@ bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 
         }
     }
 #line 115 "reference_medium.lusl"
-    float distanceWorld = (((edge.x * depth.x) + (edge.y * depth.y)) + (edge.z * depth.z)) / determinant;
-    if ((IsFiniteBits(distanceWorld) == false) || (distanceWorld <= 0.0f))
+    float hitDistanceWorld = (((edge.x * depth.x) + (edge.y * depth.y)) + (edge.z * depth.z)) / determinant;
+    if ((IsFiniteBits(hitDistanceWorld) == false) || (hitDistanceWorld <= 0.0f))
     {
 #line 117 "reference_medium.lusl"
         return false;
     }
 #line 118 "reference_medium.lusl"
-    outDistanceWorld = distanceWorld;
+    outDistanceWorld = hitDistanceWorld;
     return true;
 }
 #line 124 "reference_medium.lusl"

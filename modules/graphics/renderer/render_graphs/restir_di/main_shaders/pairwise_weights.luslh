@@ -11,12 +11,12 @@ float32 EvaluatePairwiseNeighborMis(in float32 neighborConfidence,
                                     in float32 destinationTarget)
 {
     float32 weight = 0;
-    TryComputePairwiseNeighborMis(neighborConfidence,
-                                  confidenceSum,
-                                  canonicalConfidence,
-                                  sourceTarget,
-                                  destinationTarget,
-                                  inout weight);
+    TryComputePairwiseNeighborMis(neighborConfidence               = neighborConfidence,
+                                  confidenceSum                    = confidenceSum,
+                                  canonicalConfidence              = canonicalConfidence,
+                                  sourceTargetInDestinationMeasure = sourceTarget,
+                                  destinationTarget                = destinationTarget,
+                                  inoutWeight                     <=> weight);
     return weight;
 }
 float32 EvaluatePairwiseCanonicalBeta(in float32 neighborConfidence,
@@ -26,11 +26,11 @@ float32 EvaluatePairwiseCanonicalBeta(in float32 neighborConfidence,
                                       in float32 canonicalTarget)
 {
     float32 weight = 0;
-    TryComputePairwiseCanonicalTerm(neighborConfidence,
-                                    confidenceSum,
-                                    canonicalConfidence,
-                                    neighborTarget,
-                                    canonicalTarget,
-                                    inout weight);
+    TryComputePairwiseCanonicalTerm(neighborConfidence               = neighborConfidence,
+                                    confidenceSum                    = confidenceSum,
+                                    canonicalConfidence              = canonicalConfidence,
+                                    sourceTargetInDestinationMeasure = neighborTarget,
+                                    destinationTarget                = canonicalTarget,
+                                    inoutWeight                     <=> weight);
     return weight;
 }

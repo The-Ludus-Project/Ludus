@@ -30,6 +30,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 #include <QTimer>
 
 QT_BEGIN_NAMESPACE
@@ -135,7 +136,7 @@ private Q_SLOTS:
     void OnDebuggerSetupRequested();
     /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
     /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).
-    void onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message);
+    void onWorldGraphUnavailable(const QString& world, QStringView graph, const QString& message);
     /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
     void OnCiPinOffered(const CiPinOffer& offer);
     void OnCiPinFinished(bool isSuccessful, const QString& text);

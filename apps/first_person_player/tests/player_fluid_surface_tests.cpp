@@ -1,4 +1,4 @@
-#include "player_fluid_surface.h"
+#include "player_simulation.h"
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -15,7 +15,7 @@ namespace renderer = graphics::renderer;
 
 struct Pool final
 {
-    PlayerFluidSurfaces Surfaces;
+    PlayerSimulation Session;
     Array<renderer::RenderGraphMesh> Meshes;
     Array<renderer::RenderGraphItem> Items;
 };
@@ -33,7 +33,8 @@ void OpenPool(Pool& outPool)
     REQUIRE(snapshot.FluidSurfaces.TryAdd(settings) == true);
     REQUIRE(outPool.Meshes.TryResize(1) == true);
     REQUIRE(outPool.Items.TryResize(1) == true);
-    REQUIRE(outPool.Surfaces.Open(snapshot, outPool.Meshes, outPool.Items) == true);
+    REQUIRE(outPool.Session.Fluids.Open(snapshot, outPool.Meshes, outPool.Items) == true);
+    REQUIRE(outPool.Session.Start(snapshot.Atmosphere) == true);
     REQUIRE(outPool.Items[0].MeshIndex == 1);
 }
 
@@ -51,20 +52,20 @@ TEST_CASE("A mounted Play surface publishes fluid geometry at fixed ticks", "[pl
     REQUIRE(startingHeight > 0);
     CHECK(fastMesh.Positions[0].Y < 0);
     CHECK(math::Abs(fastMesh.Positions[0].Y - fastMesh.Positions[fastMesh.VertexCount - 1].Y) < 0.000001F);
-    REQUIRE(fast.Surfaces.Advance({}, true) == true);
-    REQUIRE(slow.Surfaces.Advance({}, true) == true);
-    REQUIRE(fast.Surfaces.Advance({time::Milliseconds(10).Nanoseconds}, true) == true);
-    CHECK(fast.Surfaces.GetRevision() == 1);
+    REQUIRE(fast.Session.Advance({}, true) == true);
+    REQUIRE(slow.Session.Advance({}, true) == true);
+    REQUIRE(fast.Session.Advance({time::Milliseconds(10).Nanoseconds}, true) == true);
+    CHECK(fast.Session.Fluids.GetRevision() == 1);
     for (uint64 millisecond = 20; millisecond <= 300; millisecond += 10)
     {
-        REQUIRE(fast.Surfaces.Advance({time::Milliseconds(millisecond).Nanoseconds}, true) == true);
+        REQUIRE(fast.Session.Advance({time::Milliseconds(millisecond).Nanoseconds}, true) == true);
     }
     for (uint64 millisecond = 50; millisecond <= 300; millisecond += 50)
     {
-        REQUIRE(slow.Surfaces.Advance({time::Milliseconds(millisecond).Nanoseconds}, true) == true);
+        REQUIRE(slow.Session.Advance({time::Milliseconds(millisecond).Nanoseconds}, true) == true);
     }
-    CHECK(fast.Surfaces.GetRevision() == slow.Surfaces.GetRevision());
-    CHECK(fast.Surfaces.GetRevision() > 1);
+    CHECK(fast.Session.Fluids.GetRevision() == slow.Session.Fluids.GetRevision());
+    CHECK(fast.Session.Fluids.GetRevision() > 1);
     CHECK(fastMesh.Positions[center].Y != startingHeight);
     REQUIRE(fastMesh.VertexCount == slowMesh.VertexCount);
     for (usize index = 0; index < fastMesh.VertexCount; ++index)
@@ -73,10 +74,10 @@ TEST_CASE("A mounted Play surface publishes fluid geometry at fixed ticks", "[pl
         CHECK(fastMesh.Normals[index] == slowMesh.Normals[index]);
         CHECK(fastMesh.Normals[index].Y > 0);
     }
-    const uint64 previousRevision = fast.Surfaces.GetRevision();
-    REQUIRE(fast.Surfaces.Advance({time::Seconds(1).Nanoseconds}, false) == true);
-    REQUIRE(fast.Surfaces.Advance({time::Seconds(2).Nanoseconds}, true) == true);
-    CHECK(fast.Surfaces.GetRevision() == previousRevision);
+    const uint64 previousRevision = fast.Session.Fluids.GetRevision();
+    REQUIRE(fast.Session.Advance({time::Seconds(1).Nanoseconds}, false) == true);
+    REQUIRE(fast.Session.Advance({time::Seconds(2).Nanoseconds}, true) == true);
+    CHECK(fast.Session.Fluids.GetRevision() == previousRevision);
 }
 } // namespace
 } // namespace ludus::first_person

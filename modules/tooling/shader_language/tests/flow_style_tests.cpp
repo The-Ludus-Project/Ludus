@@ -17,8 +17,8 @@ using ludus::tooling::shader_language::test::CheckedSource;
 
 /// Declarations shared by the flow tests; their names follow the style rules.
 constexpr std::string_view PRELUDE = R"(static const uint32 COUNT2 = 4;
-void Store(in float32 value, out float32 outValue) { outValue = value; }
-void Swap(inout float32 inoutA, inout float32 inoutB) { float32 t = inoutA; inoutA = inoutB; inoutB = t; }
+void Store(in float32 value, out float32 result) { result = value; }
+void Swap(inout float32 a, inout float32 c) { float32 t = a; a = c; c = t; }
 void Take(in float32x3 value) {}
 )";
 
@@ -90,7 +90,7 @@ TEST_CASE("LUSL flow analysis requires definite assignment", "[shader-language][
     RequireFlowValid("float32 a; a = 1; x = a;");
     RequireFlowValid("float32 a; if (isOn == true) { a = 1; } else { a = 2; } x = a;");
     RequireFlowValid("float32 a; while (true) { a = 1; break; } x = a;");
-    RequireFlowValid("float32 a; Store(1.0, out a); x = a;");
+    RequireFlowValid("float32 a; Store(value = 1.0, result => a); x = a;");
     RequireFlowValid("float32x3 a = void; x = a.x;");
     RequireFlowValid("float32 a; switch (u) { case 1: a = 1; break; default: a = 2; break; } x = a;");
     RequireFlowValid("float32 a; do { a = 1; } while (isOn == true); x = a;");
@@ -101,22 +101,22 @@ TEST_CASE("LUSL flow analysis requires definite assignment", "[shader-language][
                      DiagnosticCode::UseBeforeAssignment);
     RequireFlowError("float32 a; switch (u) { case 1: a = 1; break; } x = a;", DiagnosticCode::UseBeforeAssignment);
     RequireFlowError("float32 a; a += 1;", DiagnosticCode::UseBeforeAssignment);
-    RequireFlowError("float32 a; float32 c = 0; Swap(inout a, inout c);", DiagnosticCode::UseBeforeAssignment);
+    RequireFlowError("float32 a; float32 c = 0; Swap(a <=> a, c <=> c);", DiagnosticCode::UseBeforeAssignment);
     RequireFlowError("float32x3 a; a.x = 1;", DiagnosticCode::UseBeforeAssignment);
     RequireFlowError("float32 a; x = isOn == true ? a : 1;", DiagnosticCode::UseBeforeAssignment);
 }
 
 TEST_CASE("LUSL flow analysis checks out parameters and returns", "[shader-language][flow]")
 {
-    RequireTopLevelValid("void Get(out float32 outValue) { outValue = 1; }\n");
+    RequireTopLevelValid("void Get(out float32 value) { value = 1; }\n");
     RequireTopLevelValid("float32 Pick(bool isOn) { if (isOn == true) { return 1; } return 2; }\n");
     RequireTopLevelValid("float32 Forever() { while (true) {} }\n");
     RequireTopLevelValid("float32 Choose(uint32 u) { switch (u) { case 1: return 1; default: return 2; } }\n");
-    RequireTopLevelValid("void Shade(out float32 outValue) { discard; }\n");
-    RequireTopLevel("void Get(out float32 outValue) {}\n", DiagnosticCode::OutParameterNotAssigned);
-    RequireTopLevel("void Get(bool isOn, out float32 outValue) { if (isOn == true) { return; } outValue = 1; }\n",
+    RequireTopLevelValid("void Shade(out float32 value) { discard; }\n");
+    RequireTopLevel("void Get(out float32 value) {}\n", DiagnosticCode::OutParameterNotAssigned);
+    RequireTopLevel("void Get(bool isOn, out float32 value) { if (isOn == true) { return; } value = 1; }\n",
                     DiagnosticCode::OutParameterNotAssigned);
-    RequireTopLevel("void Get(out float32 outValue) { float32 a = outValue; outValue = a; }\n",
+    RequireTopLevel("void Get(out float32 value) { float32 a = value; value = a; }\n",
                     DiagnosticCode::UseBeforeAssignment);
     RequireTopLevel("float32 Pick(bool isOn) { if (isOn == true) { return 1; } }\n", DiagnosticCode::MissingReturn);
     RequireTopLevel("float32 Choose(uint32 u) { switch (u) { case 1: return 1; } }\n", DiagnosticCode::MissingReturn);
@@ -160,11 +160,11 @@ TEST_CASE("LUSL style rules check names", "[shader-language][style]")
     const std::string_view text = R"(struct hit_record { uint32 count; bool Visible; };
 enum class Mode : uint32 { off };
 static const uint32 maxCount = 4;
-void do_work(in float32 Value, out float32 value, inout uint32 seed, out bool outVisible)
+void do_work(in float32 Value, out float32 Total, inout uint32 inoutSeed, out bool outVisible)
 {
     float32 MyValue = Value;
     bool visible = true;
-    value = MyValue;
+    Total = MyValue;
     outVisible = visible;
 }
 )";
@@ -179,9 +179,8 @@ void do_work(in float32 Value, out float32 value, inout uint32 seed, out bool ou
                                               "'MAX_COUNT'",
                                               "'DoWork'",
                                               "'value'",
-                                              "'outValue'",
-                                              "'inoutSeed'",
-                                              "'outIsVisible'",
+                                              "'total'",
+                                              "'seed'",
                                               "'myValue'",
                                               "'isVisible'"})
     {
@@ -246,10 +245,10 @@ TEST_CASE("LUSL diagnostics carry fixes that repair the source", "[shader-langua
     RequireFix("float32x3 a = 1.0;", DiagnosticCode::TypeMismatch, "float32x3 a = float32x3(1.0);");
     RequireFix("if (i) {}", DiagnosticCode::NonBoolCondition, "if (i != 0) {}");
     RequireFix("if (u + 1) {}", DiagnosticCode::NonBoolCondition, "if (u + 1 != 0) {}");
-    RequireFix("float32 a = 0; Store(1.0, a);", DiagnosticCode::DirectionMismatch, "Store(1.0, out a);");
-    RequireFix("float32 a = 0; float32 c = 0; Swap(out a, inout c);",
+    RequireFix("float32 a = 0; Store(value = 1.0, result = a);", DiagnosticCode::DirectionMismatch, "result => a);");
+    RequireFix("float32 a = 0; float32 c = 0; Swap(a => a, c <=> c);",
                DiagnosticCode::DirectionMismatch,
-               "Swap(inout a, inout c);");
+               "Swap(a <=> a, c <=> c);");
     RequireFix("Take(out v);", DiagnosticCode::DirectionMismatch, "Take(v);");
     RequireFix("float32 a; x = a;", DiagnosticCode::UseBeforeAssignment, "float32 a = 0;");
     RequireFix("float32 w[COUNT2]; x = w[0];", DiagnosticCode::UseBeforeAssignment, "float32 w[COUNT2] = 0;");

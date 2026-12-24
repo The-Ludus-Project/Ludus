@@ -40,8 +40,7 @@ using foundation::usize;
 /// Mismatches recorded in detail by CompareResults; the total count is unbounded.
 inline constexpr usize MAX_REPORTED_MISMATCHES = 16;
 /// Floating-point lanes pass within this multiple of max(1, |CPU result|), and multiple importance
-/// weights within this multiple of the weight. Complex lanes also report against it alone, without the
-/// sine/cosine allowance, in ComplexPrecision.
+/// weights within this multiple of the weight. ComplexPrecision also reports the complex lanes' errors.
 inline constexpr float32 PARITY_RELATIVE_TOLERANCE = 1e-5F;
 
 /// One kernel input: (kind, key low, key high, bound) then a kind-specific operand.
@@ -599,6 +598,30 @@ inline void AddMultipleImportanceCases(ParityCorpus& inoutCorpus) noexcept
         1);
 }
 
+/// The two vertex cases that follow a ray-triangle or triangle-offset case.
+inline void AddTriangleVertexCases(ParityCorpus& inoutCorpus,
+                                   math::Vector3 position0,
+                                   math::Vector3 position1,
+                                   math::Vector3 position2) noexcept
+{
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position0.X)} | (uint64{GetPairwiseBits(position0.Y)} << 32)},
+        .Bound = GetPairwiseBits(position0.Z),
+        .Operand = {{GetPairwiseBits(position1.X), GetPairwiseBits(position1.Y), GetPairwiseBits(position1.Z), 0}},
+        .Expected = {},
+    });
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position2.X)} | (uint64{GetPairwiseBits(position2.Y)} << 32)},
+        .Bound = GetPairwiseBits(position2.Z),
+        .Operand = {},
+        .Expected = {},
+    });
+}
+
 inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
                                math::Vector3 origin,
                                math::Vector3 direction,
@@ -621,22 +644,7 @@ inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
                       GetPairwiseBits(barycentric.Y),
                       isHit == true ? 1U : 0U}},
     });
-    inoutCorpus.Add(
-    {
-        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
-        .Key = math::RandomKey{uint64{GetPairwiseBits(position0.X)} | (uint64{GetPairwiseBits(position0.Y)} << 32)},
-        .Bound = GetPairwiseBits(position0.Z),
-        .Operand = {{GetPairwiseBits(position1.X), GetPairwiseBits(position1.Y), GetPairwiseBits(position1.Z), 0}},
-        .Expected = {},
-    });
-    inoutCorpus.Add(
-    {
-        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
-        .Key = math::RandomKey{uint64{GetPairwiseBits(position2.X)} | (uint64{GetPairwiseBits(position2.Y)} << 32)},
-        .Bound = GetPairwiseBits(position2.Z),
-        .Operand = {},
-        .Expected = {},
-    });
+    AddTriangleVertexCases(inoutCorpus, position0, position1, position2);
 }
 inline void AddComplexCases(ParityCorpus& inoutCorpus, math::Complex32 first, math::Complex32 second) noexcept
 {
@@ -877,6 +885,46 @@ inline void AddWaveCases(ParityCorpus& inoutCorpus, float32 cosine, math::Comple
     StaticArray<float64, 4> mueller{};
     wave_reference::ComputeConductorMueller(cosine64, eta64, mueller);
     add(LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR, mueller);
+}
+
+inline void AddTriangleOffsetCase(ParityCorpus& inoutCorpus,
+                                  math::Vector3 point,
+                                  math::Vector3 position0,
+                                  math::Vector3 position1,
+                                  math::Vector3 position2) noexcept
+{
+    const math::Vector3 offset = math::ComputeTriangleOffset(point, position0, position1, position2);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(point.X)} | (uint64{GetPairwiseBits(point.Y)} << 32)},
+        .Bound = GetPairwiseBits(point.Z),
+        .Operand = {},
+        .Expected = {{GetPairwiseBits(offset.X), GetPairwiseBits(offset.Y), GetPairwiseBits(offset.Z), 0}},
+    });
+    AddTriangleVertexCases(inoutCorpus, position0, position1, position2);
+}
+
+// Points around, on and above a slanted triangle, so every segment, vertex and the interior is nearest at least once.
+// The nearest point is continuous in the inputs, so fused multiply-adds move it only within the tolerance.
+inline void AddTriangleOffsetCases(ParityCorpus& inoutCorpus) noexcept
+{
+    const math::Vector3 position0{-1, -0.5F, 3};
+    const math::Vector3 position1{2, -1, 4};
+    const math::Vector3 position2{0.5F, 2, 3.5F};
+    constexpr usize GRID_COUNT = 5;
+    const StaticArray<float32, GRID_COUNT> offsets{{-3, -0.5F, 0.375F, 1.5F, 4}};
+    for (const float32 x : offsets)
+    {
+        for (const float32 y : offsets)
+        {
+            AddTriangleOffsetCase(inoutCorpus, math::Vector3{x, y, 0}, position0, position1, position2);
+            AddTriangleOffsetCase(inoutCorpus, math::Vector3{x, y, 3.5F}, position0, position2, position1);
+        }
+    }
+    AddTriangleOffsetCase(inoutCorpus, position1, position0, position1, position2);              // On a vertex.
+    AddTriangleOffsetCase(inoutCorpus, math::Vector3{1, 1, 1}, position0, position1, position1); // A segment.
+    AddTriangleOffsetCase(inoutCorpus, math::Vector3{1, 1, 1}, position0, position0, position0); // A point.
 }
 
 // A slanted triangle seen from a grid of origins, every miss class, and hits on an edge and a vertex with exactly
@@ -1121,12 +1169,17 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
     AddPairwiseCases(outCorpus);
     AddMultipleImportanceCases(outCorpus);
     AddRayTriangleCases(outCorpus);
+    AddTriangleOffsetCases(outCorpus);
     AddComplexCases(outCorpus, {0, 0}, {1, 0});
     AddComplexCases(outCorpus, {-2, -0.0F}, {2, -1});
     AddComplexCases(outCorpus, {-1, -2}, {1, 1});
     AddComplexCases(outCorpus, {0, 1}, {0, -1});
     AddComplexCases(outCorpus, {1, -1}, {1e-25F, 1e-25F});
     AddComplexCases(outCorpus, {1, 2}, {1e25F, -1e25F});
+    // Phases beside both ends of (-pi, pi] and past three turns, which the shader reduces to a quarter turn.
+    AddComplexCases(outCorpus, {.25F, 3}, {3, .5F});
+    AddComplexCases(outCorpus, {-.5F, -math::kPiF}, {2, 1});
+    AddComplexCases(outCorpus, {.5F, 20}, {1.5F, -2});
     // Incident cosines from normal to grazing, away from the critical cosine sqrt(1 - 1 / 1.5^2) ~ 0.745 of the
     // inverse glass index, where float32 rounding of 1 - sin^2 / eta^2 decides between transmission and reflection.
     constexpr usize WAVE_COSINE_COUNT = 6;
@@ -1169,9 +1222,8 @@ struct ParityMismatch final
     uint32 Expected = 0;
 };
 
-/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|) alone.
-/// Acceptance also allows the API sine/cosine error on the polar and exponential lanes; this records
-/// whether an adapter needed it, for qualifying physical adapters.
+/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|), the
+/// bound that acceptance also applies. This keeps the margin visible when qualifying physical adapters.
 struct ComplexPrecision final
 {
     /// Complex result components compared.
@@ -1218,7 +1270,9 @@ struct ParityComparison final
                                          kind <= LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT &&
                                          lane < (kind == LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT ? 2 : 3);
             // A GPU may fuse the cross and dot products; the hit flag in lane 3 still compares exactly.
-            const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
+            const bool isRayTriangleFloat =
+                (kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE || kind == LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET) &&
+                lane < 3;
             const bool isComplex =
                 kind >= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM && kind <= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE;
             // Wave results are float32 evaluations of float64 references: no exact word is expected.
@@ -1238,7 +1292,7 @@ struct ParityComparison final
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
                 const float32 scale =
                     isMultipleImportanceWeight == true ? math::Abs(reference) : math::Max(1.0F, math::Abs(reference));
-                float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
+                const float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
                 if (isComplex == true)
                 {
                     ComplexPrecision& precision = comparison.Complex;
@@ -1256,23 +1310,6 @@ struct ParityComparison final
                         precision.MaximumNormalizedError =
                             math::Max(precision.MaximumNormalizedError, math::Abs(value - reference) / scale);
                     }
-                }
-                // Lanes 0 and 1 of the polar and exponential cases are radius * cos and radius * sin of an
-                // angle in [-pi, pi]. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) and
-                // Vulkan ("Precision and Operation of SPIR-V Instructions") bound f32 sin and cos there
-                // only by an absolute error of 2^-11, which SwiftShader's WebGPU reaches; scale it by the
-                // radius, which is at most |real| + |imaginary| of the expected pair.
-                const bool isSineCosine = (kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR ||
-                                           kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS) &&
-                                          lane < 2;
-                if (isSineCosine == true)
-                {
-                    constexpr float32 SINE_COSINE_ABSOLUTE_ERROR = 1.0F / 2048.0F;
-                    float32 real = 0;
-                    float32 imaginary = 0;
-                    std::memcpy(&real, &expected[index].Values[0], sizeof(real));
-                    std::memcpy(&imaginary, &expected[index].Values[1], sizeof(imaginary));
-                    tolerance += SINE_COSINE_ABSOLUTE_ERROR * (math::Abs(real) + math::Abs(imaginary));
                 }
                 if (math::IsFinite(value) == true && math::Abs(value - reference) <= tolerance)
                     continue;

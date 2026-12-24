@@ -1,10 +1,12 @@
 #pragma once
-// Exception-free stand-in for the Catch2 macros that the render variable tests use. Browser presets cannot build
-// Catch2 test targets, so tools/web-render-variables-probe compiles the native test sources unchanged against this
-// header. It shadows <catch2/catch_test_macros.hpp> for that probe only; native tests use Catch2 itself.
+// Exception-free stand-in for the Catch2 macros that natively tested sources use. Browser presets cannot build Catch2
+// test targets, so tools/web-render-variables-probe and tools/web-edge-parity-probe compile the native test sources
+// unchanged against this header. It shadows <catch2/catch_test_macros.hpp> for those probes only; native tests use
+// Catch2 itself.
 //
-// Differences from Catch2: a failed REQUIRE ends the process with a failure status instead of unwinding to the next
-// test case, and SKIP returns from the test case body, so neither may be expected to unwind from a helper function.
+// Differences from Catch2: a failed REQUIRE or a FAIL ends the process with a failure status instead of unwinding to
+// the next test case; SKIP returns from the enclosing function, so it may not be expected to unwind from a helper;
+// CAPTURE evaluates its operands and prints nothing; and test case tags are ignored.
 
 #include <ludus/foundation/base/core.h>
 
@@ -23,11 +25,20 @@ public:
     TestCase* NextOrNull = nullptr;
 };
 
+/// Counts one evaluated assertion and returns whether it held.
+[[nodiscard]] bool CountAssertion(bool hasPassed) noexcept;
+
 /// Records a failed assertion and prints its location and expression.
 void ReportFailure(const char* file, foundation::int32 line, const char* expression) noexcept;
 
 /// Reports a failed REQUIRE and ends the process with a failure status.
 [[noreturn]] void ReportFatalFailure(const char* file, foundation::int32 line, const char* expression) noexcept;
+
+/// Discards the values that Catch2 would print with a later failure.
+template <typename... Values>
+void IgnoreCaptures(const Values&...) noexcept
+{
+}
 
 /// Reports that the current test case does not apply to this platform.
 void ReportSkip(const char* reason) noexcept;
@@ -58,7 +69,7 @@ private:
 #define LUDUS_WEB_TEST_JOIN_EXPANDED(left, right) left##right
 #define LUDUS_WEB_TEST_JOIN(left, right) LUDUS_WEB_TEST_JOIN_EXPANDED(left, right)
 
-#define TEST_CASE(name)                                                                                                \
+#define TEST_CASE(name, ...)                                                                                           \
     static void LUDUS_WEB_TEST_JOIN(RunTestCase, __LINE__)();                                                          \
     static ludus::web_test::TestCase LUDUS_WEB_TEST_JOIN(TEST_CASE_,                                                   \
                                                          __LINE__)(name, LUDUS_WEB_TEST_JOIN(RunTestCase, __LINE__));  \
@@ -67,7 +78,7 @@ private:
 #define CHECK(...)                                                                                                     \
     do                                                                                                                 \
     {                                                                                                                  \
-        if (static_cast<bool>(__VA_ARGS__) == false)                                                                   \
+        if (ludus::web_test::CountAssertion(static_cast<bool>(__VA_ARGS__)) == false)                                  \
         {                                                                                                              \
             ludus::web_test::ReportFailure(__FILE__, __LINE__, #__VA_ARGS__);                                          \
         }                                                                                                              \
@@ -76,11 +87,15 @@ private:
 #define REQUIRE(...)                                                                                                   \
     do                                                                                                                 \
     {                                                                                                                  \
-        if (static_cast<bool>(__VA_ARGS__) == false)                                                                   \
+        if (ludus::web_test::CountAssertion(static_cast<bool>(__VA_ARGS__)) == false)                                  \
         {                                                                                                              \
             ludus::web_test::ReportFatalFailure(__FILE__, __LINE__, #__VA_ARGS__);                                     \
         }                                                                                                              \
     } while (false)
+
+#define FAIL(reason) ludus::web_test::ReportFatalFailure(__FILE__, __LINE__, reason)
+
+#define CAPTURE(...) ludus::web_test::IgnoreCaptures(__VA_ARGS__)
 
 #define SKIP(reason)                                                                                                   \
     do                                                                                                                 \

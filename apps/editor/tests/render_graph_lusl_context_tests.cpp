@@ -1,3 +1,4 @@
+#include "focus_fixture.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
 #include "internal/code_syntax_service.h"
@@ -165,12 +166,12 @@ QMap<QString, QByteArray> MakePackage()
         {QStringLiteral("main.lurender.json"), "{}\n"},
         {MANIFEST, QJsonDocument(manifest).toJson()},
         {HEADER,
-         "#pragma once\n#if IS_OUTPUT\nvoid Load(out uint32 outValue)\n{\n    outValue = 1;\n}\n#else\n"
-         "void Load(inout uint32 inoutValue)\n{\n    inoutValue = inoutValue + 1;\n}\n#endif\n"},
+         "#pragma once\n#if IS_OUTPUT\nvoid Load(out uint32 written)\n{\n    written = 1;\n}\n#else\n"
+         "void Load(inout uint32 updated)\n{\n    updated = updated + 1;\n}\n#endif\n"},
         {SOURCE,
          "#include \"graph_settings.luslh\"\n#include \"load.luslh\"\n"
-         "uint32 Use()\n{\n    uint32 outValue = LIMIT;\n    uint32 inoutValue = LIMIT;\n    Load();\n"
-         "    return outValue + inoutValue;\n}\n"},
+         "uint32 Use()\n{\n    uint32 written = LIMIT;\n    uint32 updated = LIMIT;\n    Load();\n"
+         "    return written + updated;\n}\n"},
     };
 }
 
@@ -587,6 +588,7 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
         QTextCursor cursor(editor.document());
         cursor.setPosition(static_cast<int32>(editor.toPlainText().indexOf(QStringLiteral("Load(")) + 5));
         editor.setTextCursor(cursor);
+        ludus::editor::tests::SettleFocus(editor);
         Q_EMIT editor.AssistanceRequested(false);
         INFO(expected.toStdString() << ": " << assistance.GetStatusLabel()->text().toStdString());
         REQUIRE(QTest::qWaitFor(
@@ -596,17 +598,17 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
             REPLY_WAIT_MILLISECONDS));
     };
     // The first program declares Load's parameter inout, the second out.
-    complete(QStringLiteral("inoutValue <=> inoutValue"));
+    complete(QStringLiteral("updated <=> updated"));
     CHECK(assistance.GetSelectedContext() == QStringLiteral("Reads"));
     CHECK(editor.GetShaderContextState().IsAvailable == true);
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
     QTest::keyClick(&editor, Qt::Key_Escape);
     CHECK(graph.GetDraft(SOURCE) == original);
     assistance.SelectContext(QStringLiteral("Writes"));
-    complete(QStringLiteral("outValue => outValue"));
+    complete(QStringLiteral("written => written"));
     QTest::keyClick(&editor, Qt::Key_Return);
     QByteArray completed = original;
-    completed.replace("Load()", "Load(outValue => outValue)");
+    completed.replace("Load()", "Load(written => written)");
     CHECK(graph.GetDraft(SOURCE) == completed);
     const auto hasTokens = [&editor]() { return editor.GetSemanticTokens().isEmpty() == false; };
     REQUIRE(QTest::qWaitFor(hasTokens, REPLY_WAIT_MILLISECONDS) == true);
@@ -637,7 +639,7 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
 }
 
 TEST_CASE("An edit outside the source regenerates the browser's shader context headers",
-          "[editor][render-graph][assistance][lusl-context]")
+          "[editor][render-graph][assistance][lusl-context][rw3]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -645,7 +647,7 @@ TEST_CASE("An edit outside the source regenerates the browser's shader context h
     RenderGraphDocument graph;
     REQUIRE(graph.Load(package, GRAPH) == RenderGraphDocumentStatus::Ok);
     QByteArray source = graph.GetDraft(SOURCE);
-    source.replace("Load()", "Load(inoutValue <=> inoutValue)");
+    source.replace("Load()", "Load(updated <=> updated)");
     REQUIRE(graph.SetText(SOURCE, source) == RenderGraphDocumentStatus::Ok);
     RenderGraphCodeDocument host(graph);
     host.Bind(SOURCE, 1);
@@ -653,7 +655,19 @@ TEST_CASE("An edit outside the source regenerates the browser's shader context h
     CodeDocumentController controller(editor);
     controller.Bind(&host);
     editor.SetLanguage(CodeLanguage::Lusl);
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+    // Exercise a linked temporary parent even on hosts without macOS's /var alias.
+    const QString staging = temporary.filePath(QStringLiteral("staging"));
+    const QString alias = temporary.filePath(QStringLiteral("linked"));
+    REQUIRE(QDir().mkpath(staging) == true);
+    REQUIRE(QFile::link(staging, alias) == true);
+    const QByteArray previous = qgetenv("TMPDIR");
+    REQUIRE(qputenv("TMPDIR", alias.toLocal8Bit()) == true);
+#endif
     RenderGraphShaderAssistance assistance(graph, editor, controller, {});
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+    REQUIRE((previous.isNull() == true ? qunsetenv("TMPDIR") : qputenv("TMPDIR", previous)) == true);
+#endif
     assistance.SetInProcess(true);
     const auto update = [&]() { assistance.Update(package, 1, MANIFEST, SOURCE, {}); };
     update();

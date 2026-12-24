@@ -277,7 +277,8 @@ def reflected_uses(lowered):
 def _lower(snapshot, helper, build, tool, source, style, budget, binding, operation):
     files = language._collect(snapshot, helper, build, source)
     try:
-        return language._lower(files, build, tool, source, style, budget, [language.SDK_DIRECTORY], {}, False)
+        return language._lower(files, build, tool, source, style, budget, [language.SDK_DIRECTORY], {}, False,
+                               argument_rule=snapshot.argument_rule)
     except build.ToolingError as error:
         slot, provider = binding[-1]
         repair = ('Increase budgets.specializations, or constrain the provider\'s templates by interfaces only so '

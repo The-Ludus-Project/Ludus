@@ -11,6 +11,7 @@
 #include <QDateTime>
 #include <QDateTimeEdit>
 #include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QString>
@@ -119,5 +120,32 @@ TEST_CASE("Time of day keeps presenting the player's instant while it only holds
     const QDateTime later = typed.addSecs(SECONDS_AFTER_SCRUB);
     PresentPaused(directory, command[0], later, 6);
     CHECK(QTest::qWaitFor([&]() { return timeOrNull->text() == FormatUtc(later); }, WAIT_MILLISECONDS) == true);
+    controls.End();
+}
+
+TEST_CASE("A climate with fixed sky offers session controls without Earth edits", "[editor][play][play-sky]")
+{
+    editor::PlaySkyControls controls(nullptr);
+    const QString directory = controls.Begin(false, true);
+    REQUIRE(directory.isEmpty() == false);
+    controls.SetControllable(true);
+    QPushButton* stepOrNull = controls.findChild<QPushButton*>(QStringLiteral("playSkyStep"));
+    QLabel* tickOrNull = controls.findChild<QLabel*>(QStringLiteral("playWeatherTick"));
+    QDateTimeEdit* timeOrNull = controls.findChild<QDateTimeEdit*>(QStringLiteral("playSkyTime"));
+    REQUIRE(stepOrNull != nullptr);
+    REQUIRE(tickOrNull != nullptr);
+    REQUIRE(timeOrNull != nullptr);
+    PresentPaused(directory, 0, MakeUtc(0, 0, 0), 39);
+    REQUIRE(QTest::qWaitFor([&]() { return stepOrNull->isEnabled() == true; }, WAIT_MILLISECONDS) == true);
+    CHECK(timeOrNull->isVisible() == false);
+    CHECK(stepOrNull->isVisible() == true);
+    CHECK(tickOrNull->text() == QStringLiteral("Weather tick 39"));
+    stepOrNull->click();
+    Record<COMMAND_WORDS> command{};
+    REQUIRE(ReadCommand(directory, command) == true);
+    CHECK(command[1] == static_cast<foundation::uint64>(Command::Step));
+    PresentPaused(directory, command[0], MakeUtc(0, 0, 0), 40);
+    CHECK(QTest::qWaitFor([&]() { return tickOrNull->text() == QStringLiteral("Weather tick 40"); },
+                          WAIT_MILLISECONDS) == true);
     controls.End();
 }

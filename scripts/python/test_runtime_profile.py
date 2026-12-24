@@ -190,6 +190,8 @@ class Manifest(unittest.TestCase):
             "option": scenario_entry(cmake_options={"CMAKE_BUILD_TYPE": "Debug"}),
             "repetitions": scenario_entry(repetitions=0),
             "parser": scenario_entry(parser={"kind": "unknown"}),
+            "excluding itself": scenario_entry(trace=True, parser={"kind": "perfetto-scopes", "excluding": {"A": "A"}}),
+            "excluding nothing": scenario_entry(trace=True, parser={"kind": "perfetto-scopes", "excluding": {}}),
             "trace": scenario_entry(trace=False, parser={"kind": "perfetto-scopes"}),
             "csv": scenario_entry(parser={"kind": "csv", "header": "a,b", "key": ["a"], "metrics": ["c"], "ignore": []}),
             "regex": scenario_entry(parser={"kind": "regex", "pattern": "(?P<label>.*)"}),
@@ -559,6 +561,23 @@ class Parsers(unittest.TestCase):
         self.assertEqual(metrics["frames/count"], 3.0)
         self.assertEqual(metrics["frames/interval_median_ns"], 10000.0)
         self.assertNotIn("mark=FrameMark/count", metrics)
+
+    def test_perfetto_excludes_one_nested_scope(self):
+        metrics = runtime_profile.parse_perfetto_scopes(trace_document(), {"Tick": "Motion"})
+        self.assertEqual(metrics["scope=Tick/median_ns"], 4000.0)
+        self.assertEqual(metrics["scope=Tick-without-Motion/median_ns"], 3000.0)
+        self.assertEqual(metrics["scope=Tick-without-Motion/count"], 3.0)
+        # The fixture keeps the total fixed, so a longer excluded scope leaves a shorter remainder.
+        slower = runtime_profile.parse_perfetto_scopes(trace_document(tick_microseconds=2.0), {"Tick": "Motion"})
+        self.assertEqual(slower["scope=Tick-without-Motion/median_ns"], 2000.0)
+        # Recursion counts the outermost excluded instance once.
+        nested = [{"pid": 1, "tid": 0, "ts": ts, "ph": phase, "name": name} for ts, phase, name in (
+            (0, "B", "Tick"), (1, "B", "Water"), (2, "B", "Water"), (4, "E", "Water"), (5, "E", "Water"),
+            (9, "E", "Tick"))]
+        self.assertEqual(runtime_profile.parse_perfetto_scopes(nested, {"Tick": "Water"})
+                         ["scope=Tick-without-Water/median_ns"], 5000.0)
+        with self.assertRaisesRegex(runtime_profile.ProfileError, "no Water scope to exclude from Tick"):
+            runtime_profile.parse_perfetto_scopes(trace_document(), {"Tick": "Water"})
 
     def test_perfetto_maxima_expose_a_spike_hidden_by_p95(self):
         document = trace_document(frame_count=22)

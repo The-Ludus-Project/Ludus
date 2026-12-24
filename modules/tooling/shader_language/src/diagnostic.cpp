@@ -239,6 +239,8 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "unnamed-argument";
         case DiagnosticCode::LegacyArgumentMark:
             return "legacy-argument-mark";
+        case DiagnosticCode::LegacyArgumentName:
+            return "legacy-argument-name";
         case DiagnosticCode::NamingStyle:
             return "naming-style";
         case DiagnosticCode::BareBoolOperand:

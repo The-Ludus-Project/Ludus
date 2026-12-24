@@ -36,12 +36,12 @@ bool ArePairwiseInputsValid(float32 neighborConfidence,
 /// neighbor confidence and to their sum before computing either canonical or neighbor MIS.
 /// @param inoutScale Written on success; preserved on failure.
 /// @return True with a finite result; false for invalid input or FP32 overflow.
-bool TryComputePairwiseConfidenceScale(uint32 drawCount, uint32 neighborCount, inout float32 inoutScale)
+bool TryComputePairwiseConfidenceScale(uint32 drawCount, uint32 neighborCount, inout float32 scale)
 {
     if (drawCount == 0)
         return false;
     float32 value = neighborCount == 0 ? 0 : min(float32(drawCount) / float32(neighborCount), float32(1));
-    inoutScale = value;
+    scale = value;
     return true;
 }
 
@@ -50,13 +50,13 @@ bool TryComputePairwiseConfidenceScale(uint32 drawCount, uint32 neighborCount, i
 /// must be positive. confidenceSum is the sum of scaled noncanonical confidences.
 /// @param inoutWeight Written on success; preserved on failure.
 /// @return True with a finite result; false for invalid input or FP32 overflow.
-bool TryComputePairwiseCanonicalBase(float32 confidenceSum, float32 canonicalConfidence, inout float32 inoutWeight)
+bool TryComputePairwiseCanonicalBase(float32 confidenceSum, float32 canonicalConfidence, inout float32 weight)
 {
     if (ArePairwiseInputsValid(0, confidenceSum, canonicalConfidence, 0, 0) == false)
         return false;
     float32 scale = max(confidenceSum, canonicalConfidence);
     float32 value = (canonicalConfidence / scale) / (confidenceSum / scale + canonicalConfidence / scale);
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 
@@ -75,7 +75,7 @@ bool TryComputePairwiseNeighborMis(float32 neighborConfidence,
                                    float32 canonicalConfidence,
                                    float32 sourceTargetInDestinationMeasure,
                                    float32 destinationTarget,
-                                   inout float32 inoutWeight)
+                                   inout float32 weight)
 {
     if (ArePairwiseInputsValid(neighborConfidence,
                                confidenceSum,
@@ -97,7 +97,7 @@ bool TryComputePairwiseNeighborMis(float32 neighborConfidence,
         if (denominator > 0)
             value = (sum / (sum + canonical)) * (neighbor * source / denominator);
     }
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 
@@ -113,7 +113,7 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
                                      float32 canonicalConfidence,
                                      float32 sourceTargetInDestinationMeasure,
                                      float32 destinationTarget,
-                                     inout float32 inoutWeight)
+                                     inout float32 weight)
 {
     if (ArePairwiseInputsValid(neighborConfidence,
                                confidenceSum,
@@ -135,7 +135,7 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
         if (denominator > 0)
             value = (neighbor / (sum + canonical)) * (canonical * destination / denominator);
     }
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 
@@ -147,7 +147,7 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
 /// @param inoutWeight Written on success; preserved on failure.
 /// @return True with a finite result; false for invalid input or FP32 overflow.
 /// @note No allocation or thread affinity; probability/ticket quantization is caller-owned.
-bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint32 drawCount, inout float32 inoutWeight)
+bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint32 drawCount, inout float32 weight)
 {
     if (IsPairwiseFinite(misWeight) == false || IsPairwiseFinite(selectionPmf) == false)
         return false;
@@ -156,7 +156,7 @@ bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint
     float32 value = (misWeight / float32(drawCount)) / selectionPmf;
     if (IsPairwiseFinite(value) == false)
         return false;
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 
@@ -166,7 +166,7 @@ bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint
 /// @param inoutTarget Written on success; preserved on failure.
 /// @return True with a finite result; false for invalid input or FP32 overflow.
 /// No resource access; callable from any shader invocation.
-bool TryComputePairwiseShiftedTarget(float32 sourceTarget, float32 forwardJacobian, inout float32 inoutTarget)
+bool TryComputePairwiseShiftedTarget(float32 sourceTarget, float32 forwardJacobian, inout float32 target)
 {
     if (IsPairwiseFinite(sourceTarget) == false || IsPairwiseFinite(forwardJacobian) == false)
         return false;
@@ -175,7 +175,7 @@ bool TryComputePairwiseShiftedTarget(float32 sourceTarget, float32 forwardJacobi
     float32 value = forwardJacobian == 0 ? 0 : sourceTarget / forwardJacobian;
     if (IsPairwiseFinite(value) == false)
         return false;
-    inoutTarget = value;
+    target = value;
     return true;
 }
 
@@ -190,7 +190,7 @@ bool TryComputePairwiseResamplingWeight(float32 misWeight,
                                         float32 destinationTarget,
                                         float32 sourceContributionWeight,
                                         float32 forwardJacobian,
-                                        inout float32 inoutWeight)
+                                        inout float32 weight)
 {
     if (IsPairwiseFinite(misWeight) == false || IsPairwiseFinite(destinationTarget) == false ||
         IsPairwiseFinite(sourceContributionWeight) == false || IsPairwiseFinite(forwardJacobian) == false)
@@ -200,7 +200,7 @@ bool TryComputePairwiseResamplingWeight(float32 misWeight,
     float32 value = misWeight * destinationTarget * sourceContributionWeight * forwardJacobian;
     if (IsPairwiseFinite(value) == false)
         return false;
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 
@@ -211,7 +211,7 @@ bool TryComputePairwiseResamplingWeight(float32 misWeight,
 /// @param inoutWeight Written on success; preserved on failure.
 /// @return True with a finite result; false for invalid input or FP32 overflow.
 /// No resource access; callable from any shader invocation.
-bool TryComputePairwiseContributionWeight(float32 weightSum, float32 selectedTarget, inout float32 inoutWeight)
+bool TryComputePairwiseContributionWeight(float32 weightSum, float32 selectedTarget, inout float32 weight)
 {
     if (IsPairwiseFinite(weightSum) == false)
         return false;
@@ -228,6 +228,6 @@ bool TryComputePairwiseContributionWeight(float32 weightSum, float32 selectedTar
         if (IsPairwiseFinite(value) == false)
             return false;
     }
-    inoutWeight = value;
+    weight = value;
     return true;
 }

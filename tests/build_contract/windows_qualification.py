@@ -22,7 +22,7 @@ EDITOR_TEST_TIMEOUT_SECONDS = 75 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
-    "ludus_renderer_tests", "ludus_reference_material_tests", "ludus_metropolis_tests",
+    "ludus_renderer_tests", "ludus_renderer_render_tests", "ludus_reference_material_tests", "ludus_metropolis_tests",
     "ludus_one_more_vertex_oracle_tests", "ludus_reflection_tests",
     "ludus_content_identity_tests", "ludus_geometry_format_tests", "ludus_scene_format_tests",
     "ludus_scene_source_tests", "ludus_content_world_restore_tests",
@@ -48,11 +48,11 @@ TARGET_TESTS = (
 SHARDED_TARGET_TESTS = ("ludus_render_graph_dxil_tests",)
 OTHER_TARGETS = (
     "ludus_world_demo", "ludus_world_frame_renderer_tests", "ludus_rhi_render_tests", "ludus-shader-worker",
-    "ludus_game_host_app", "ludus_cook",
+    "ludus_game_host_app", "ludus_cook", "ludus_native_float64_tests",
 )
 OTHER_TESTS = (
     "ludus_world_packed_room_d3d12", "ludus_world_frame_renderer_pixels", "ludus_shader_worker_protocol",
-    "ludus_shader_reload_gpu", "ludus_render_graph_dxil_skin_parity",
+    "ludus_shader_reload_gpu", "ludus_native_float64", "ludus_render_graph_dxil_skin_parity",
     "ludus_render_graph_dxil_deferred_shadow_parity",
     "ludus_game_host_windows_symbols", "ludus_game_host_windows_supervisor", "ludus_behavior_cook",
     "ludus_behavior_profiles", "ludus_behavior_evidence", "ludus_localization_cooker",

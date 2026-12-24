@@ -153,6 +153,10 @@ and gameplay tick frozen. **Reset to World** restores **1×** and evaluates
 the authored starting time at the current elapsed gameplay time. It keeps the
 current pause state.
 
+Worlds with a [climate](../modules/gameplay/weather.md#author-a-world-climate)
+also show **Weather tick**, **Pause** and **Step** with a fixed sky. Sky edits
+keep the current weather tick and any active override.
+
 The native first-person loop samples the clock after gameplay and before
 building render inputs. The same UTC instant drives Earth lights, the
 Atmosphere disks and the night sky. The clock stops at the final supported

@@ -102,7 +102,7 @@ bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float
         return false;
     }
 #line 132 "ray_bvh_traversal.lusl"
-    float distanceWorld = dot(edge, pz) / determinant;
+    float hitDistanceWorld = dot(edge, pz) / determinant;
     if (any(isConstant) == true)
     {
         uint axis = (isConstant.x == true) ? 0u : ((isConstant.y == true) ? 1u : 2u);
@@ -112,15 +112,15 @@ bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float
             return false;
         }
 #line 138 "ray_bvh_traversal.lusl"
-        distanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
+        hitDistanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
     }
-    if ((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > limitWorld))
+    if ((hitDistanceWorld < ray.MinimumDistanceWorld) || (hitDistanceWorld > limitWorld))
     {
 #line 141 "ray_bvh_traversal.lusl"
         return false;
     }
 #line 142 "ray_bvh_traversal.lusl"
-    outDistanceWorld = distanceWorld;
+    outDistanceWorld = hitDistanceWorld;
 #line 147 "ray_bvh_traversal.lusl"
     float second = saturate(edge.y / determinant);
     float third = min(saturate(edge.z / determinant), 1.0f - second);

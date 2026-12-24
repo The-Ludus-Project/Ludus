@@ -10,13 +10,13 @@ struct AuthoredEmitterProposal : EmitterCandidateProposal
     PreparedCategoricalTable Table;
 
     [mutating]
-    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext inoutQueries)
+    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext queries)
     {
         const uint32 emitterCount = GetEmitterCount(scene);
         if (emitterCount > PREPARED_CATEGORICAL_CAPACITY)
         {
             // One table cannot cover this scene; fail instead of sampling a subset of its emitters.
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
             return false;
         }
         float32 weights[PREPARED_CATEGORICAL_CAPACITY] = 0;
@@ -24,10 +24,12 @@ struct AuthoredEmitterProposal : EmitterCandidateProposal
         {
             weights[emitter] = GetAuthoredEmitterWeight(scene, receiver, emitter);
         }
-        const PreparedCategoricalStatus status = TryPrepareCategorical(weights, emitterCount, out Table);
+        const PreparedCategoricalStatus status = TryPrepareCategorical(weights  = weights,
+                                                                       count    = emitterCount,
+                                                                       outTable => Table);
         if (status == PreparedCategoricalStatus::Invalid)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
         if (status == PreparedCategoricalStatus::Ready)
         {
@@ -36,7 +38,7 @@ struct AuthoredEmitterProposal : EmitterCandidateProposal
             {
                 if (EvaluatePreparedCategoricalPmf(Table, emitter) <= 0)
                 {
-                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                    FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
                     return false;
                 }
             }
@@ -48,20 +50,25 @@ struct AuthoredEmitterProposal : EmitterCandidateProposal
     bool TrySample(in SceneContext scene,
                    in SurfaceHit receiver,
                    in uint32 candidate,
-                   inout RayQueryContext inoutQueries,
-                   out EmitterCandidate outCandidate)
+                   inout RayQueryContext queries,
+                   out EmitterCandidate drawnCandidate)
     {
-        outCandidate = 0;
-        const uint32 ticket = uint32(SampleUniformFloat01(inout inoutQueries) * float32(PREPARED_CATEGORICAL_TICKET_COUNT));
+        drawnCandidate = 0;
+        const uint32 ticket = uint32(SampleUniformFloat01(queries <=> queries) * float32(PREPARED_CATEGORICAL_TICKET_COUNT));
         uint32 emitter = 0;
-        if (inoutQueries.HasFailed == true || TrySelectPreparedCategorical(Table, ticket, inout emitter) == false)
+        if (queries.HasFailed == true || TrySelectPreparedCategorical(table       = Table,
+                                                                      ticket      = ticket,
+                                                                      inoutIndex <=> emitter) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return false;
         }
         InitialEmitterSelection selection = 0;
         selection.EmitterIndex = emitter;
         selection.SelectionPmf = EvaluatePreparedCategoricalPmf(Table, emitter);
-        return TryDrawEmitterPoint(scene, selection, inout inoutQueries, out outCandidate);
+        return TryDrawEmitterPoint(scene     = scene,
+                                   selection = selection,
+                                   queries  <=> queries,
+                                   candidate => drawnCandidate);
     }
 };

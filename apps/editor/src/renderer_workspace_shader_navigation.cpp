@@ -732,7 +732,8 @@ void RendererWorkspace::resetShaderNavigation()
 void RendererWorkspace::refreshShaderNavigation()
 {
     // A same-file visit can change the caller or program without switching Code tabs.
-    if (mPassBindings->GetTarget() != getBindingTarget())
+    // The destructor also comes here, after the code area may have destroyed the interface page.
+    if (mPassBindings.isNull() == false && mPassBindings->GetTarget() != getBindingTarget())
     {
         updateSourceInterfaceContents();
     }

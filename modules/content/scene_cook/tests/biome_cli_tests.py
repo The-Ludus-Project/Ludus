@@ -1,6 +1,7 @@
-"""Headless EG1 biome workflow through `ludus-cook biome` (issue 3459).
+"""Headless EG1 biome workflow and EG2 classification through `ludus-cook biome`.
 
-CTest supplies LUDUS_COOK (the ludus-cook executable) and LUDUS_BIOME_MODULE (the biome module directory, whose
+CTest supplies LUDUS_COOK (the ludus-cook executable), LUDUS_BIOME_CLI_FIXTURES (the tool that cooks the terrain and
+climates to classify) and LUDUS_BIOME_MODULE (the biome module directory, whose
 tests/data holds the fixtures and whose include and src directories hold the engine sources).
 """
 
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 
 DEFINITIONS = ["dry_upland.biome.json", "temperate_lowland.biome.json"]
+RECIPE = "highlands.biomerecipe.json"
 PALETTE = "environment.biomepalette.json"
 
 
@@ -29,6 +31,7 @@ class BiomeCliTests(unittest.TestCase):
         cls.cook = require_environment("LUDUS_COOK")
         module = pathlib.Path(require_environment("LUDUS_BIOME_MODULE"))
         cls.fixtures = module / "tests" / "data"
+        cls.cook_fixtures = require_environment("LUDUS_BIOME_CLI_FIXTURES")
         cls.sources = [module / "include", module / "src"]
 
     def setUp(self):
@@ -59,6 +62,35 @@ class BiomeCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return {name: digest for digest, name in (line.split("  ", 1) for line in result.stdout.splitlines())}
 
+    def cook_inputs(self):
+        for directory in ("terrain", "terrain_hill"):
+            (self.root / directory).mkdir()
+        subprocess.run([self.cook_fixtures, str(self.root)], check=True, timeout=60)
+
+    def classify(self, *arguments, definitions=DEFINITIONS, terrain="terrain", climate="mild.luwth"):
+        result = self.run_biome(
+            "classify", str(self.root), RECIPE, *definitions, "--terrain", terrain, "--climate", climate, *arguments
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def inspect(self, x, z, climate="mild.luwth"):
+        result = self.run_biome(
+            "inspect",
+            str(self.root),
+            RECIPE,
+            *DEFINITIONS,
+            "--terrain",
+            "terrain",
+            "--climate",
+            climate,
+            "--at",
+            str(x),
+            str(z),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
     def test_one_library_binds_to_two_projects(self):
         for project in ("project_a", "project_b"):
             result = self.check(project)
@@ -81,9 +113,9 @@ class BiomeCliTests(unittest.TestCase):
         self.assertEqual(before, self.digests(*DEFINITIONS, "--palette", f"project_b/{PALETTE}"))
 
     def test_definition_sources_are_canonical(self):
-        result = self.run_biome("format", str(self.root), *DEFINITIONS, f"project_a/{PALETTE}", "--check")
+        result = self.run_biome("format", str(self.root), *DEFINITIONS, RECIPE, f"project_a/{PALETTE}", "--check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.count("unchanged"), 3)
+        self.assertEqual(result.stdout.count("unchanged"), 4)
 
     def test_schema_one_upgrades_in_place(self):
         legacy = "legacy_meadow.biome.json"
@@ -134,6 +166,68 @@ class BiomeCliTests(unittest.TestCase):
         result = self.run_biome("check", str(self.root), DEFINITIONS[0])
         self.assertEqual(result.returncode, 1)
         self.assertIn("colour", result.stderr)
+
+    def test_classification_separates_two_biomes_on_one_terrain(self):
+        self.cook_inputs()
+        output = self.classify()
+        self.assertIn("region (-1280.0, -640.0) to (1280.0, 640.0) m, 8385 samples", output)
+        self.assertIn("uncovered samples: 0", output)
+        self.assertIn("locked samples: 121", output)
+        self.assertEqual(output, self.classify(definitions=list(reversed(DEFINITIONS))))
+        self.assertTrue(self.inspect(-800, 0).endswith("region biome.temperate_lowland\n"))
+        self.assertTrue(self.inspect(1200, 0).endswith("region biome.dry_upland\n"))
+        self.assertIn("locked by dry_mesa", self.inspect(-1100, 400))
+
+    def test_inspection_prints_inputs_scores_and_shares(self):
+        self.cook_inputs()
+        output = self.inspect(205, 1)
+        self.assertIn("sample at (200.0, 0.0) m", output)
+        self.assertIn("input terrain.elevation: 800.0 m", output)
+        self.assertIn("input climate.temperature_normal: 14.0 degrees C", output)
+        # Elevation alone separates them here: 1 x 2/3 against 2 x 3/4.
+        self.assertIn("biome biome.dry_upland: score 0.6666666666666666 = weight 1.0", output)
+        self.assertIn("share 30.77%", output)
+        self.assertIn("biome biome.temperate_lowland: score 1.5 = weight 2.0", output)
+        self.assertIn("share 69.23%", output)
+
+    def test_climate_change_names_the_affected_region(self):
+        self.cook_inputs()
+        output = self.classify("--baseline-climate", "mild.luwth", climate="cold.luwth")
+        self.assertIn("changed inputs: climate.temperature_normal\n", output)
+        self.assertIn("  over (-980.0, -180.0) to (-620.0, 180.0) m\n", output)
+        self.assertIn("changed samples: 289\n", output)
+        self.assertIn("uncovered samples: 289\n  first at (-960.0, -160.0) m", output)
+        # The incremental result equals a clean cook of the changed climate.
+        self.assertTrue(output.startswith(self.classify(climate="cold.luwth")))
+        self.assertIn("region none", self.inspect(-800, 0, climate="cold.luwth"))
+
+    def test_terrain_change_matches_a_clean_cook(self):
+        self.cook_inputs()
+        output = self.classify("--baseline-terrain", "terrain", terrain="terrain_hill")
+        self.assertIn("changed inputs: terrain.elevation", output)
+        self.assertTrue(output.startswith(self.classify(terrain="terrain_hill")))
+        unchanged = self.classify("--baseline-climate", "mild.luwth")
+        self.assertIn("changed inputs: none\n", unchanged)
+
+    def test_classification_failures_name_a_next_step(self):
+        self.cook_inputs()
+        path = self.root / RECIPE
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["fallback"] = "biome.absent"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        arguments = ["classify", str(self.root), RECIPE, *DEFINITIONS, "--terrain", "terrain"]
+        result = self.run_biome(*arguments)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{RECIPE}: fallback: No loaded definition is named 'biome.absent'.", result.stderr)
+        self.assertIn("repair: ", result.stderr)
+        (self.root / "terrain" / "pages.bin").write_bytes(b"short")
+        path.write_text((self.fixtures / RECIPE).read_text(encoding="utf-8"), encoding="utf-8")
+        result = self.run_biome(*arguments)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cook the terrain again", result.stderr)
+        # inspect needs a position and classify rejects one.
+        self.assertEqual(self.run_biome(*arguments, "--at", "0", "0").returncode, 2)
+        self.assertEqual(self.run_biome("inspect", *arguments[1:]).returncode, 2)
 
     def test_engine_sources_name_no_project_content(self):
         names = set()

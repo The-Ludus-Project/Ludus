@@ -83,4 +83,7 @@ if(LUDUS_BUILD_TESTS)
     # load 106-151 the parallel probe took 260 s (101 s CPU). This TIMEOUT only
     # catches a hung compiler; parse-time budgets belong to build_budget.json.
     set_tests_properties(ludus_header_self_sufficiency PROPERTIES TIMEOUT 600)
+    # Dozens of small CMake configures (about 31 s CPU): the suite took 94 s at load 55 and once
+    # exceeded 120 s under load. This TIMEOUT only catches a hung configure.
+    set_tests_properties(ludus_dependency_diagnostics PROPERTIES TIMEOUT 300)
 endif()

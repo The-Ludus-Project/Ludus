@@ -543,7 +543,7 @@ bool RenderPanel::Refresh(bool launch)
         return true;
     }
     setStatus(QStringLiteral("Validating World preview and assets… Editing remains available."), StatusKind::Progress);
-    Job_ = new RenderLoadJob(Root_, PreviewWorld_, Generation_, launch, this);
+    Job_ = new RenderLoadJob(Root_, PreviewWorld_, Generation_, launch, this, Preview_.Scene().TerrainMaterials);
     UpdateTintAction();
     Stop_->setEnabled(true);
     connect(Job_, &RenderLoadJob::Finished, this, [this]() {

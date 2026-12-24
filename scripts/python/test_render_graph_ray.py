@@ -2451,27 +2451,29 @@ class LanguageServerSignatureHelpTests(unittest.TestCase):
             self.addCleanup(peer.close)
             uri = payload['uri']
             text = (source / 'main_shaders/callbacks.lusl').read_text(encoding='utf-8')
-            call = 'TestVisibility(scene, inout inoutQueries, '
+            call = 'TestVisibility(scene = scene, queries <=> queries, receiver = '
             receiver = position_after(text[:text.index(call) + len(call) + len('hit')])
             peer.notify('textDocument/didOpen', {'textDocument': {'uri': uri, 'languageId': 'lusl', 'version': 1,
                                                                   'text': text}})
             help = peer.call('textDocument/signatureHelp', {'textDocument': {'uri': uri}, 'position': receiver})
-            # The SDK header's own comment explains the resolved surface receiver; the point origin is listed beside it.
+            # The SDK header's own comment explains the surface receiver; its name leaves out the point origin.
             signature = help['signatures'][help['activeSignature']]
             self.assertEqual(read_expected_type(help), 'SurfaceHit')
             self.assertIn('cannot shadow itself', signature['documentation'])
-            self.assertTrue(any('originWorld' in item['label'] for item in help['signatures']), help)
-            self.assertNotIn('EdgeHit', json.dumps(help))
+            self.assertFalse(any('originWorld' in item['label'] for item in help['signatures']), help)
+            # A checked diffraction point is a receiver too, with its own overload.
+            self.assertTrue(any('EdgeHit receiver' in item['label'] for item in help['signatures']), help)
 
             # A cancelled request is still answered for the text the server read; the reply after the change
             # describes the new text, so a client that drops the cancelled id shows no stale signature.
             peer.send({'id': CANCELLED_REQUEST_ID, 'method': 'textDocument/signatureHelp',
                        'params': {'textDocument': {'uri': uri}, 'position': receiver}})
             peer.notify('$/cancelRequest', {'id': CANCELLED_REQUEST_ID})
-            changed = text.replace(call + 'hit,', call + 'hit.PositionWorld,', 1)
+            point_call = call.replace('receiver', 'originWorld')
+            changed = text.replace(call + 'hit,', point_call + 'hit.PositionWorld,', 1)
             peer.notify('textDocument/didChange', {'textDocument': {'uri': uri, 'version': 2},
                                                    'contentChanges': [{'text': changed}]})
-            point = position_after(changed[:changed.index(call) + len(call) + len('hit.PositionWorld')])
+            point = position_after(changed[:changed.index(point_call) + len(point_call) + len('hit.PositionWorld')])
             help = peer.call('textDocument/signatureHelp', {'textDocument': {'uri': uri}, 'position': point})
             self.assertEqual(read_expected_type(help), 'float32x3')
             signature = help['signatures'][help['activeSignature']]

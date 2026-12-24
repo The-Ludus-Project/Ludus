@@ -1,13 +1,16 @@
 #include "player_world.h"
 
+#include "player_file.h"
 #include "player_view.h"
-#include <ludus/foundation/filesystem/filesystem.hpp>
+
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/weather/weather_simulation.h>
 
 namespace ludus::first_person
 {
@@ -84,28 +87,6 @@ bool MountWeather(const PlayableSnapshot& snapshot,
 
 } // namespace
 
-bool ReadPlayerFile(std::string_view path, usize limit, Array<uint8>& outBytes) noexcept
-{
-    const usize slash = path.rfind('/');
-    const std::string_view root = slash == path.npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
-    filesystem::Directory directory;
-    filesystem::File file;
-    Array<uint8> bytes;
-    if (directory.Open(root).Succeeded() == false ||
-        directory.OpenRead(path.substr(slash + 1), file).Succeeded() == false || file.Size() == 0 ||
-        file.Size() > limit || bytes.TryResize(static_cast<usize>(file.Size())) == false)
-    {
-        return false;
-    }
-    const filesystem::ReadResult read = file.ReadAt(0, {bytes.GetData(), bytes.GetSize()});
-    if (read.Outcome.Succeeded() == false || read.BytesRead != bytes.GetSize())
-    {
-        return false;
-    }
-    outBytes = Move(bytes);
-    return true;
-}
-
 bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept
 {
     PlayableSnapshotDiagnostic diagnostic;
@@ -159,7 +140,7 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
                 LUDUS_LOG_ERROR(LOG_WORLD, "Cannot start at spawn {}. {}", spawnKey, DescribeCollisionRepair(status));
                 return false;
             }
-            return MountWeather(Snapshot, Spawn, Weather);
+            return MountWeather(Snapshot, Spawn, Simulation.Weather);
         }
     }
     LUDUS_LOG_ERROR(LOG_WORLD,
@@ -184,7 +165,7 @@ std::string_view PlayerWorld::GetSource() const noexcept
 
 bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture, PlayerRoute* routeOrNull) noexcept
 {
-    if (Scene.Build(Snapshot) == false || Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
+    if (Scene.Build(Snapshot) == false || Simulation.Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
         Switches.Open(Snapshot, Scene) == false ||
         (routeOrNull != nullptr && Pickups.Open(routeOrNull->GetPickups(), Snapshot, Scene) == false) ||
@@ -227,27 +208,17 @@ bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture, Playe
     mShouldAnimateAurora = Snapshot.Atmosphere.IsEnabled == true && Snapshot.Atmosphere.Aurora.IsEnabled == true &&
                            Snapshot.Atmosphere.Aurora.EmissionPerMetre > 0 && shouldVerifyFixture == false;
     mAuroraTimeSeconds = static_cast<float64>(Snapshot.Atmosphere.Aurora.TimeSeconds);
-    mShouldAnimateClouds = mCloudWeather.Start(Snapshot.Atmosphere, Weather);
-    return true;
+    return Simulation.Start(Snapshot.Atmosphere);
 }
 
 bool PlayerWorld::HasAnimatedAtmosphere() const noexcept
 {
-    return mShouldAnimateClouds == true || mShouldAnimateAurora == true;
+    return Simulation.Clouds.IsActive() == true || mShouldAnimateAurora == true;
 }
 
 bool PlayerWorld::SampleEarthSky(float64 utcDays) noexcept
 {
     return Scene.SampleEarthSky(Snapshot.Earth, utcDays, mAtmosphere);
-}
-
-void PlayerWorld::AdvanceWeather(float64 elapsed) noexcept
-{
-    if (mShouldAnimateClouds == true && mCloudWeather.Advance(elapsed) == false && mHasReportedCloudWeather == false)
-    {
-        LUDUS_LOG_WARN(LOG_WORLD, "The climate could not advance, so the clouds keep their last weather.");
-        mHasReportedCloudWeather = true;
-    }
 }
 
 bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr::ViewDescription& outView) noexcept
@@ -279,7 +250,7 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     view.WorldToClip = viewToClip * worldToView;
     view.Atmosphere = mAtmosphere;
     view.ShouldRenderRasterWater = Scene.HasProceduralWater;
-    mCloudWeather.Apply(view.Atmosphere);
+    Simulation.Clouds.Apply(view.Atmosphere);
     if (mShouldAnimateAurora == true)
     {
         constexpr float64 LOOP_SECONDS = static_cast<float64>(rr::AuroraLayerDescription::LOOP_SECONDS);

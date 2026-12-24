@@ -33,9 +33,9 @@ static const float32 SQRT_2 = 1.41421356237309504880;
 static const float32 INV_SQRT_2 = 0.70710678118654752440;
 
 space LinearRgb;
-
+// Slang 2026.1.2 misrounds longer decimal literals for pi, its reciprocal and ln(2) in SPIR-V and DXIL.
 /// Ratio of a circle's circumference to its diameter in binary64.
-static const float64 PI_F64 = 3.141592653589793238462643383279502884;
+static const float64 PI_F64 = 3.141592653589793;
 /// Full turn in radians in binary64.
 static const float64 TAU_F64 = 2 * PI_F64;
 /// Quarter turn in radians in binary64.
@@ -43,7 +43,7 @@ static const float64 HALF_PI_F64 = 0.5 * PI_F64;
 /// Eighth turn in radians in binary64.
 static const float64 QUARTER_PI_F64 = 0.5 * HALF_PI_F64;
 /// Reciprocal of pi in binary64.
-static const float64 INV_PI_F64 = 0.318309886183790671537767526745028724;
+static const float64 INV_PI_F64 = 0.3183098861837907;
 /// Reciprocal of tau in binary64.
 static const float64 INV_TAU_F64 = 0.5 * INV_PI_F64;
 /// Multiply an angle in degrees by this binary64 factor to obtain radians.
@@ -53,7 +53,7 @@ static const float64 RADIANS_TO_DEGREES_F64 = 57.2957795130823208767981548141051
 /// Base of the natural logarithm in binary64.
 static const float64 E_F64 = 2.718281828459045235360287471352662498;
 /// Natural logarithm of two in binary64.
-static const float64 LN_2_F64 = 0.693147180559945309417232121458176568;
+static const float64 LN_2_F64 = 0.6931471805599453;
 /// Natural logarithm of ten in binary64.
 static const float64 LN_10_F64 = 2.302585092994045684017991454684364208;
 /// Base-two logarithm of e in binary64.
@@ -433,7 +433,7 @@ float32 DecodeSrgb(float32 value)
 // Exact 32x32->64-bit product from 16-bit limbs, because WGSL has no 64-bit
 // integers. Every partial sum stays below 2^32: a limb product is at most
 // (2^16-1)^2 = 2^32-2^17+1 and each added carry/middle term is below 2^16.
-void MultiplyWide(uint32 a, uint32 b, out uint32 outLow, out uint32 outHigh)
+void MultiplyWide(uint32 a, uint32 b, out uint32 low, out uint32 high)
 {
     uint32 aLow = a & 0xffff;
     uint32 aHigh = a >> 16;
@@ -444,10 +444,10 @@ void MultiplyWide(uint32 a, uint32 b, out uint32 outLow, out uint32 outHigh)
     uint32 carry = partial >> 16;
     partial = aHigh * bLow + carry;
     uint32 middle = partial & 0xffff;
-    outHigh = partial >> 16;
+    high = partial >> 16;
     partial = aLow * bHigh + middle;
-    outHigh += aHigh * bHigh + (partial >> 16);
-    outLow = (partial << 16) | lowest;
+    high += aHigh * bHigh + (partial >> 16);
+    low = (partial << 16) | lowest;
 }
 
 // Addressed random v1 for kernels: a bit-exact port of FoundationMath's
@@ -502,8 +502,8 @@ uint32x4 Philox4x32(uint32x4 counter, uint32x2 key)
         uint32 product0High;
         uint32 product1Low;
         uint32 product1High;
-        MultiplyWide(0xd2511f53, counter.x, out product0Low, out product0High);
-        MultiplyWide(0xcd9e8d57, counter.z, out product1Low, out product1High);
+        MultiplyWide(a = 0xd2511f53, b = counter.x, low => product0Low, high => product0High);
+        MultiplyWide(a = 0xcd9e8d57, b = counter.z, low => product1Low, high => product1High);
         counter = uint32x4(product1High ^ counter.y ^ key.x, product1Low, product0High ^ counter.w ^ key.y, product0Low);
         key += uint32x2(0x9e3779b9, 0xbb67ae85);
     }
@@ -551,15 +551,15 @@ extern slang "math_interop.slang"
 
 // CPU TrySampleBounded in [0,bound). Also returns false for an address outside
 // layout v1, so a computed dimension cannot wrap silently here.
-bool TrySampleRandomBounded(uint32x2 key, RandomAddress address, uint32 bound, out uint32 outValue)
+bool TrySampleRandomBounded(uint32x2 key, RandomAddress address, uint32 bound, out uint32 value)
 {
-    outValue = 0;
+    value = 0;
     if (IsRandomAddressInRange(address) == false)
         return false;
     AddressedRandomAttemptSource source = void;
     source.Key = key;
     source.Address = address;
-    return TrySampleRandomBoundedFrom(source, bound, out outValue);
+    return TrySampleRandomBoundedFrom(source = source, bound = bound, outValue => value);
 }
 
 static const uint32 FLOAT_MINIMUM_NORMAL_BITS = 0x00800000;

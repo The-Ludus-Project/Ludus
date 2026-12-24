@@ -3,11 +3,11 @@
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleTemporalResources resources)
+float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResampleTemporalResources resources)
 {
     if (HasCapacity(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     Reservoir current = LoadReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, GetRayLaunchPixelIndex(launch), false);
@@ -16,19 +16,33 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
     result.CandidateCount = 0;
     result.Weight = 0;
     result.TriangleIndex = SCENE_INVALID_INDEX;
-    if (IsCurrentRecord(current, scene, launch, inout inoutQueries) == true)
+    if (IsCurrentRecord(source = current, scene = scene, launch = launch, queries <=> queries) == true)
     {
         Prefix support = LoadSupport(scene, current);
         float32 massSum = 0;
-        MergeReservoir(scene, launch, support, current, 0, inout result, inout massSum, inout inoutQueries);
+        MergeReservoir(scene     = scene,
+                       launch    = launch,
+                       support   = support,
+                       source    = current,
+                       dimension = 0,
+                       result   <=> result,
+                       massSum  <=> massSum,
+                       queries  <=> queries);
         // Consecutive frames only. Scene generation, extent and layout reject stale or resized storage.
         if (IS_CRIS_TEMPORAL_ENABLED == true && HasIdentity(history, scene, launch) == true && launch.SampleIndex > 0 &&
             history.SampleIndex == launch.SampleIndex - 1)
         {
-            MergeReservoir(scene, launch, support, history, 1, inout result, inout massSum, inout inoutQueries);
+            MergeReservoir(scene     = scene,
+                           launch    = launch,
+                           support   = support,
+                           source    = history,
+                           dimension = 1,
+                           result   <=> result,
+                           massSum  <=> massSum,
+                           queries  <=> queries);
         }
-        FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
+        FinalizeReservoir(scene = scene, support = support, massSum = massSum, result <=> result, queries <=> queries);
     }
-    StoreReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true, result, inoutQueries);
+    StoreReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true, result, queries);
     return float32x3(0);
 }

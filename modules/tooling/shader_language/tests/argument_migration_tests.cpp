@@ -231,6 +231,70 @@ float32 Caller(in float32 extent, inout uint32 seed)
 )");
 }
 
+TEST_CASE("LUSL migration rewrites labels of parameters that were renamed before", "[shader-language][migration]")
+{
+    // An older copied project against a newer SDK helper: only the calls still carry the old names.
+    RequireMigrated(R"(bool TryMeasure(in float32 extent, out float32 areaWorld, inout uint32 seed)
+{
+    areaWorld = extent * extent;
+    seed = seed + 1;
+    return areaWorld > 0.0;
+}
+float32 Caller(in float32 extent)
+{
+    uint32 seed = 0;
+    float32 sensorAreaWorld = 0.0;
+    TryMeasure(extent, outAreaWorld = out sensorAreaWorld, inoutSeed = inout seed);
+    TryMeasure(extent = extent, outAreaWorld => sensorAreaWorld, seed <=> seed);
+    return sensorAreaWorld;
+}
+)",
+                    R"(bool TryMeasure(in float32 extent, out float32 areaWorld, inout uint32 seed)
+{
+    areaWorld = extent * extent;
+    seed = seed + 1;
+    return areaWorld > 0.0;
+}
+float32 Caller(in float32 extent)
+{
+    uint32 seed = 0;
+    float32 sensorAreaWorld = 0.0;
+    TryMeasure(extent = extent, areaWorld => sensorAreaWorld, seed <=> seed);
+    TryMeasure(extent = extent, areaWorld => sensorAreaWorld, seed <=> seed);
+    return sensorAreaWorld;
+}
+)");
+}
+
+TEST_CASE("LUSL migration joins updated calls with helpers that keep their prefixes", "[shader-language][migration]")
+{
+    // An updated template file names the current parameters; the package's other copied helper is older.
+    constexpr std::string_view CALLER = R"(float32 Caller(in float32 extent)
+{
+    float32 sensorAreaWorld = 0.0;
+    bool hasArea = false;
+    TryMeasure(extent = extent, areaWorld => sensorAreaWorld, isValid => hasArea);
+    return hasArea == true ? sensorAreaWorld : 0.0;
+}
+)";
+    const std::string caller(CALLER);
+    RequireMigrated("void TryMeasure(in float32 extent, out float32 outAreaWorld, out bool outIsValid)\n"
+                    "{\n    outAreaWorld = extent * extent;\n    outIsValid = true;\n}\n" +
+                        caller,
+                    "void TryMeasure(in float32 extent, out float32 areaWorld, out bool isValid)\n"
+                    "{\n    areaWorld = extent * extent;\n    isValid = true;\n}\n" +
+                        caller);
+    // A helper whose parameter must keep its name gets that name in the label instead.
+    Project project;
+    project.AddFile("main.lusl",
+                    "void Measure(in float32 area, out float32 outArea)\n{\n    outArea = area;\n}\n"
+                    "void Other(out float32 outWidth)\n{\n    float32 width = 1.0;\n    outWidth = width;\n}\n"
+                    "void Caller()\n{\n    float32 size = 0.0;\n    Other(width => size);\n}\n");
+    project.AddProgram("main.lusl");
+    project.Migrate();
+    CHECK(project.GetText(0).find("Other(outWidth => size);") != std::string::npos);
+}
+
 TEST_CASE("LUSL migration skips a program with errors and continues with the others", "[shader-language][migration]")
 {
     constexpr std::string_view BROKEN = "void F(out float32 outValue)\n{\n    outValue = missing;\n}\n";

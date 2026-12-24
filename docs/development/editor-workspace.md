@@ -903,7 +903,7 @@ finish first. Choose **Off** to return to ordinary viewport editing. Press Escap
 focus away during a drag to cancel it and restore the surface. Turn on **Show slope at cursor** while
 using a brush to measure the surface angle in degrees from World horizontal.
 A terrain can keep up to 16 sculpt strokes and 16 paint strokes. The first
-paint stroke saves recipe version 5. The World stores paint in a separate
+paint stroke saves recipe version 5 unless the terrain already uses version 6. The World stores paint in a separate
 ordered layer above the generated material weights, so the same marks reappear
 after a compatible source or sculpt edit. Clearing **Paint surface materials**
 hides the paint without discarding it.
@@ -920,6 +920,45 @@ and elevation computed on the final surface, after sculpt strokes, so a stroke
 that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
+
+To replace the snow line profile, enable **Paint surface materials**, choose
+**Start with example rules** and edit the JSON in the Terrain panel. For
+example, these rules favour exposed rock on steep ground and snow in
+north-facing hollows.
+
+```json
+{
+  "seed": 2717,
+  "rules": [
+    {"name": "Scree", "material": 2, "weight": 1},
+    {"name": "Cliff", "material": 3, "weight": 3, "slope": [1, 100, 0.5], "variation": 0.15},
+    {"name": "Lee snow", "material": 5, "weight": 4, "altitude": [5, 128, 1],
+     "facingDegrees": 0, "aspect": [0, 65, 30], "curvature": [-10, 0, 0.01]}
+  ]
+}
+```
+
+Use 1–16 uniquely named rules, a positive weight and a seed from 0 through
+2147483647. The stable material IDs are Grass (1), Dirt (2), Rock (3), Mud (4)
+and Snow (5). Several rules may feed one material. Each optional range gives
+`[minimum, maximum, feather]`. The feather extends beyond both bounds.
+Use local metres for `altitude`, rise over run for `slope`, 0–1 for `wetness`
+and inverse metres for mean `curvature` (positive ridges, negative gullies).
+Pair `aspect` with `facingDegrees`, clockwise from north (−Z). Aspect measures
+the shortest angular distance in degrees from that bearing. Flat ground has
+no bearing. A `variation` of 0.15 changes the strength by at most 15% before
+normalization. If nothing matches, the first rule supplies the visual material.
+Only an explicit `physicalId` (1–65535) writes the separate soil field.
+
+Choose **Apply Source Changes** to keep the rules as recipe version 6.
+With the brush **Off**, choose **Pick material weights** and click the terrain.
+The nearest sample lists each contributing rule before paint, then the final
+channel bytes by material ID and any physical ID. **Show cooked pages** reports
+how many material pages the last cook rebuilt or reused. If five IDs overlap
+a patch including its halo, narrow one of the listed rules or undo the paint
+that introduced the fifth ID. The previous view stays available. Clear the
+JSON to return to the snow line profile with your paint intact. See the
+[material cook and Lagazuoi comparison](../modules/content/terrain.md#lagazuoi-material-comparison).
 
 **Carve rivers** routes water downhill across the whole terrain and cuts a
 channel wherever enough ground drains to one point. **River sources** is that
@@ -1604,6 +1643,11 @@ depth `0.75`. The cutout discards that fragment, leaving the middle triangle's
 depth of `0.5`. At `(56, 32)`, both frames show the foreground depth of `0.75`.
 The second pixel confirms that the same triangle still covers part of the image.
 
+For a [selected World and Play comparison on Metal](../architecture/graphics-debugging.md#compare-a-missing-draw-with-a-rejected-mask),
+the same green background appears when every foreground fragment fails the
+mask and when the foreground mesh is removed. The three-index draw in the
+material pass distinguishes those frames.
+
 In Sascha Willems's example, the cube's vertex input stays the same between
 captures. Moving the camera outside the cube changes the vertex shader output
 and makes the cube visible again. A clean Vulkan validation log is compatible
@@ -2105,6 +2149,39 @@ project assets. Unsaved inspector buffers are not part of this preference file.
 Browser builds and native builds without `LUDUS_EDITOR_RENDER_PREVIEW` explain
 why rendering is unavailable. The game adapter chooses the trusted preview for
 the open World; it does not introduce another authoring workspace.
+
+### Pause the World graph and inspect a pixel
+
+In a native World viewport, open **Rendering → World Graph**. The same
+commands appear under **World Graph** when you right-click a Renderer canvas
+node or the canvas background. They operate on the configuration drawing the
+World, even with Properties hidden.
+
+1. Choose **Pause**. A frame already submitted finishes first. The viewport
+   keeps its image and opens the pixel inspector. **Inspect Pixel…** also
+   pauses and reopens the inspector if you closed it.
+2. Click inside the rendered image. The panel lists each output and named
+   intermediate texture at that position. Coordinates start at the top left
+   of each texture and account for different target sizes. **Copy all**
+   includes the frame index, generation, World revision and sample count
+   for a ray frame. You can also select individual lines.
+3. Choose **Step** to draw once with the current World, camera, configuration
+   and extent. A progressive graph advances one sample. After an edit that
+   restarts live accumulation, the next step starts a new sequence. The
+   previous image stays visible while the replacement prepares or if it
+   fails. Fix any reported build problem, rebuild and step again.
+4. Choose **Resume** to return to live rendering. Closing the panel alone
+   leaves the graph paused.
+
+Values come from the graph attachments before the viewer applies exposure,
+range mapping or overlays. RGBA8Unorm shows the stored bytes and normalized
+channels. Depth32Float shows depth and its exact bits. A display-encoded
+target already contains the graph's display transform. Inspect a linear
+intermediate to see the values before that transform. Discarded or overwritten
+attachments show a reason and a repair in their row. The native reader
+cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
+an RGBA8Unorm target in the graph and account for its eight-bit precision.
+Buffers have no pixel coordinates. Pixel reads run only while paused.
 
 ### Why pixels turn magenta
 

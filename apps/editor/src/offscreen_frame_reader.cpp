@@ -16,7 +16,15 @@ constexpr usize STAGING_ROW_ALIGNMENT = 256;
 } // namespace
 bool OffscreenFrameReader::Begin(rhi::DeviceHandle device, rhi::TextureHandle texture, uint32 width, uint32 height)
 {
-    if (mIsBusy == true || width == 0 || height == 0)
+    return BeginRegion(device, texture, { .Width = width, .Height = height });
+}
+bool OffscreenFrameReader::BeginRegion(rhi::DeviceHandle device,
+                                       rhi::TextureHandle texture,
+                                       const rhi::TextureRegion& region)
+{
+    const uint32 width = region.Width;
+    const uint32 height = region.Height;
+    if (region.Mip != 0 || mIsBusy == true || width == 0 || height == 0)
     {
         return false;
     }
@@ -39,6 +47,7 @@ bool OffscreenFrameReader::Begin(rhi::DeviceHandle device, rhi::TextureHandle te
     {
         return false;
     }
+    mRegion = region;
     mImage = image;
     mDevice = device;
     mTexture = texture;
@@ -59,7 +68,7 @@ bool OffscreenFrameReader::requestBand(Band& outBand) noexcept
     const rhi::RasterStatus requested = rhi::RequestTextureReadback(
         mDevice,
         mTexture,
-        { .Mip = 0, .X = 0, .Y = mNextRow, .Width = static_cast<uint32>(mImage.width()), .Height = rows },
+        { .Mip = 0, .X = mRegion.X, .Y = mRegion.Y + mNextRow, .Width = mRegion.Width, .Height = rows },
         static_cast<usize>(mImage.bytesPerLine()),
         ticket);
     if (requested == rhi::RasterStatus::NotReady || requested == rhi::RasterStatus::CapacityExceeded)

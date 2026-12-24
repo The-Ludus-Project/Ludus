@@ -21,13 +21,17 @@ namespace
 {
 /// Largest initial height magnitude, as a multiple of the rest depth.
 constexpr float64 MAX_INITIAL_HEIGHT_DEPTHS = 16.0;
-/// Largest initial horizontal displacement magnitude, per axis.
-constexpr float64 MAX_INITIAL_DISPLACEMENT = 12.0;
+/// Largest horizontal displacement magnitude, per axis: admitted initially and kept by transport.
+constexpr float64 MAX_DISPLACEMENT = 12.0;
 /// Smallest and largest stroke radius or spacing, in metres.
 constexpr float64 MIN_STROKE_EXTENT = 1e-6;
 constexpr float64 MAX_STROKE_EXTENT = 2000.0;
 /// Largest stroke strength magnitude, as a velocity change per metre of stroke.
 constexpr float64 MAX_STROKE_STRENGTH = 1000.0;
+/// Largest foam coverage that settling may discard: below one step of an 8-bit display.
+constexpr float64 MAX_SETTLED_FOAM = 1.0 / 512.0;
+/// Largest configurable substep bound for one advance.
+constexpr usize MAX_CONFIGURED_SUBSTEPS = 4096;
 /// Longest single advance, in seconds.
 constexpr float64 MAX_ADVANCE_SECONDS = 0.25;
 using Cell = CellState;
@@ -36,6 +40,12 @@ struct GridSize final
     usize Width;
     usize Height;
 };
+// FoundationMath's Lerp formula, in this translation unit so the solver's innermost loop can inline it.
+// This file and FoundationMath both disable floating-point contraction, so results stay bit-identical.
+[[nodiscard]] LUDUS_INLINE float64 Blend(float64 first, float64 second, float64 weight) noexcept
+{
+    return (1.0 - weight) * first + weight * second;
+}
 // Face/scalar bilinear interpolation. Solid faces are already zeroed.
 [[nodiscard]] float64 Interpolate(const float64* values, GridSize size, Point coordinate) noexcept
 {
@@ -51,9 +61,9 @@ struct GridSize final
     const auto ny = math::Min(iy + 1, height - 1);
     const float64 fx = x - static_cast<float64>(ix);
     const float64 fy = y - static_cast<float64>(iy);
-    return math::Lerp(math::Lerp(values[iy * width + ix], values[iy * width + nx], fx),
-                      math::Lerp(values[ny * width + ix], values[ny * width + nx], fx),
-                      fy);
+    return Blend(Blend(values[iy * width + ix], values[iy * width + nx], fx),
+                 Blend(values[ny * width + ix], values[ny * width + nx], fx),
+                 fy);
 }
 } // namespace
 
@@ -74,6 +84,10 @@ struct Field::Storage final
     float64 Dx = 1.0;
     float64 Dy = 1.0;
     bool Active = false;
+    bool HasPressure = false;
+    bool HasBoundaryFlow = false;
+    /// Simulated seconds of calm since the last forcing or disturbance.
+    float64 CalmSeconds = 0.0;
 
     [[nodiscard]] usize CellIndex(usize x, usize y) const noexcept
     {
@@ -91,10 +105,14 @@ struct Field::Storage final
     {
         return y > 0 && y < Height && Fluid(x, y - 1) && Fluid(x, y);
     }
+    /// Whether a point lies strictly inside the basin; false for a nonfinite coordinate.
+    [[nodiscard]] bool IsInside(Point p) const noexcept
+    {
+        return math::Abs(p.X) < HalfExtent.X && math::Abs(p.Y) < HalfExtent.Y;
+    }
     [[nodiscard]] bool Wet(Point p) const noexcept
     {
-        if (math::IsFinite(p.X) == false || math::IsFinite(p.Y) == false || math::Abs(p.X) >= HalfExtent.X ||
-            math::Abs(p.Y) >= HalfExtent.Y)
+        if (IsInside(p) == false)
         {
             return false;
         }
@@ -102,7 +120,7 @@ struct Field::Storage final
     }
     [[nodiscard]] bool ClearSegment(Point start, Point end) const noexcept
     {
-        if (Wet(start) == false || Wet(end) == false)
+        if (IsInside(start) == false || IsInside(end) == false)
         {
             return false;
         }
@@ -112,6 +130,16 @@ struct Field::Storage final
         auto y = static_cast<foundation::isize>(a.Y);
         const auto endX = static_cast<foundation::isize>(b.X);
         const auto endY = static_cast<foundation::isize>(b.Y);
+        if (Fluid(static_cast<usize>(x), static_cast<usize>(y)) == false ||
+            Fluid(static_cast<usize>(endX), static_cast<usize>(endY)) == false)
+        {
+            return false;
+        }
+        // Most traces stay inside one cell; skip the traversal setup.
+        if (x == endX && y == endY)
+        {
+            return true;
+        }
         const Point delta{b.X - a.X, b.Y - a.Y};
         const foundation::isize sx = delta.X < 0.0 ? -1 : 1;
         const foundation::isize sy = delta.Y < 0.0 ? -1 : 1;
@@ -148,12 +176,21 @@ struct Field::Storage final
         }
         return true;
     }
+    [[nodiscard]] float64 GetVelocityX(Point p) const noexcept
+    {
+        return Interpolate(U.GetData(),
+                           {Width + 1, Height},
+                           {(p.X + HalfExtent.X) / Dx, (p.Y + HalfExtent.Y) / Dy - 0.5});
+    }
+    [[nodiscard]] float64 GetVelocityY(Point p) const noexcept
+    {
+        return Interpolate(V.GetData(),
+                           {Width, Height + 1},
+                           {(p.X + HalfExtent.X) / Dx - 0.5, (p.Y + HalfExtent.Y) / Dy});
+    }
     [[nodiscard]] Point Velocity(Point p) const noexcept
     {
-        const float64 x = (p.X + HalfExtent.X) / Dx;
-        const float64 y = (p.Y + HalfExtent.Y) / Dy;
-        return {Interpolate(U.GetData(), {Width + 1, Height}, {x, y - 0.5}),
-                Interpolate(V.GetData(), {Width, Height + 1}, {x - 0.5, y})};
+        return {GetVelocityX(p), GetVelocityY(p)};
     }
     [[nodiscard]] Cell Material(Point p) const noexcept
     {
@@ -302,9 +339,72 @@ struct Field::Storage final
         }
     }
 
+    [[nodiscard]] bool IsCalm() const noexcept
+    {
+        // Moving water usually fails within the first few faces, so this costs little until it is nearly calm.
+        for (usize i = 0; i < UFaceCount; ++i)
+        {
+            if (math::Abs(U[i]) > Settings.SettleSpeed)
+            {
+                return false;
+            }
+        }
+        for (usize i = 0; i < VFaceCount; ++i)
+        {
+            if (math::Abs(V[i]) > Settings.SettleSpeed)
+            {
+                return false;
+            }
+        }
+        for (usize i = 0; i < CellCount; ++i)
+        {
+            if (math::Abs(Cells[i].Height) > Settings.SettleHeight || Cells[i].Foam > MAX_SETTLED_FOAM)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Stop the field after enough calm. Runs after every substep, so splitting an advance cannot change it.
+    void TrySettle(float64 dt) noexcept
+    {
+        if (Settings.SettleSpeed <= 0.0 || Settings.SettleHeight <= 0.0 || HasPressure == true ||
+            HasBoundaryFlow == true)
+        {
+            return;
+        }
+        if (IsCalm() == false)
+        {
+            CalmSeconds = 0.0;
+            return;
+        }
+        CalmSeconds += dt;
+        if (CalmSeconds < SETTLE_SECONDS)
+        {
+            return;
+        }
+        for (usize i = 0; i < UFaceCount; ++i)
+        {
+            U[i] = 0.0;
+        }
+        for (usize i = 0; i < VFaceCount; ++i)
+        {
+            V[i] = 0.0;
+        }
+        for (usize i = 0; i < CellCount; ++i)
+        {
+            Cells[i].Foam = 0.0;
+        }
+        CalmSeconds = 0.0;
+        Active = false;
+    }
+
     void Step(float64 dt, StepInfo& inoutInfo) noexcept
     {
         const float64 damping = math::Exp(-Settings.MomentumDamping * dt);
+        const float64 materialScale = math::Exp(-Settings.MaterialDecay * dt);
+        const float64 foamScale = math::Exp(-Settings.FoamDecay * dt);
         // Semi-Lagrangian self-advection of staggered momentum, then free-surface
         // pressure. No incompressible projection: divergence must drive height.
         for (usize y = 0; y < Height; ++y)
@@ -318,7 +418,7 @@ struct Field::Storage final
                     const Point p{static_cast<float64>(x) * Dx - HalfExtent.X,
                                   (static_cast<float64>(y) + 0.5) * Dy - HalfExtent.Y};
                     const Point back = Departure(p, dt);
-                    const float64 advected = Velocity(back).X;
+                    const float64 advected = GetVelocityX(back);
                     const usize right = CellIndex(x, y), left = CellIndex(x - 1, y);
                     const float64 gradient = (Cells[right].Height - Cells[left].Height +
                                               (Pressure[right] - Pressure[left]) / Settings.Gravity) /
@@ -340,7 +440,7 @@ struct Field::Storage final
                     const Point p{(static_cast<float64>(x) + 0.5) * Dx - HalfExtent.X,
                                   static_cast<float64>(y) * Dy - HalfExtent.Y};
                     const Point back = Departure(p, dt);
-                    const float64 advected = Velocity(back).Y;
+                    const float64 advected = GetVelocityY(back);
                     const usize top = CellIndex(x, y), bottom = CellIndex(x, y - 1);
                     const float64 gradient = (Cells[top].Height - Cells[bottom].Height +
                                               (Pressure[top] - Pressure[bottom]) / Settings.Gravity) /
@@ -366,14 +466,12 @@ struct Field::Storage final
                     const Point back = Departure(p, dt);
                     const Cell material = Material(back);
                     auto& next = NextCells[index];
-                    next.DisplacementX =
-                        math::Clamp((material.DisplacementX + p.X - back.X) * math::Exp(-Settings.MaterialDecay * dt),
-                                    -12.0,
-                                    12.0);
-                    next.DisplacementY =
-                        math::Clamp((material.DisplacementY + p.Y - back.Y) * math::Exp(-Settings.MaterialDecay * dt),
-                                    -12.0,
-                                    12.0);
+                    next.DisplacementX = math::Clamp((material.DisplacementX + p.X - back.X) * materialScale,
+                                                     -MAX_DISPLACEMENT,
+                                                     MAX_DISPLACEMENT);
+                    next.DisplacementY = math::Clamp((material.DisplacementY + p.Y - back.Y) * materialScale,
+                                                     -MAX_DISPLACEMENT,
+                                                     MAX_DISPLACEMENT);
                     const float64 hx = (Cells[CellIndex(math::Min(x + 1, Width - 1), y)].Height -
                                         Cells[CellIndex(x > 0 ? x - 1 : x, y)].Height) /
                                        (2.0 * Dx);
@@ -382,8 +480,7 @@ struct Field::Storage final
                                        (2.0 * Dy);
                     const float64 breaking = math::Max(math::Sqrt(hx * hx + hy * hy) - 0.25, 0.0) * 2.0;
                     const float64 source = math::Max(-Divergence(x, y) - 0.08, 0.0) * 0.3 + breaking;
-                    next.Foam =
-                        math::Clamp(material.Foam * math::Exp(-Settings.FoamDecay * dt) + source * dt, 0.0, 1.0);
+                    next.Foam = math::Clamp(material.Foam * foamScale + source * dt, 0.0, 1.0);
                 }
             }
         }
@@ -477,7 +574,9 @@ namespace
            c.MinimumDepth <= c.Depth && math::IsFinite(c.MomentumDamping) && c.MomentumDamping >= 0.0 &&
            c.MomentumDamping <= 1000.0 && math::IsFinite(c.FoamDecay) && c.FoamDecay >= 0.0 && c.FoamDecay <= 1000.0 &&
            math::IsFinite(c.MaterialDecay) && c.MaterialDecay >= 0.0 && c.MaterialDecay <= 1000.0 &&
-           c.MaxSubsteps > 0 && c.MaxSubsteps <= 4096;
+           c.MaxSubsteps > 0 && c.MaxSubsteps <= MAX_CONFIGURED_SUBSTEPS && math::IsFinite(c.SettleSpeed) &&
+           c.SettleSpeed >= 0.0 && c.SettleSpeed <= c.MaxSpeed && math::IsFinite(c.SettleHeight) &&
+           c.SettleHeight >= 0.0 && c.SettleHeight <= c.Depth;
 }
 } // namespace
 
@@ -572,14 +671,17 @@ Status Field::TryReset(std::span<const uint8> solids, std::span<const CellState>
         if (math::IsFinite(c.Height) == false || c.Height + s.Settings.Depth < s.Settings.MinimumDepth ||
             math::Abs(c.Height) > s.Settings.Depth * MAX_INITIAL_HEIGHT_DEPTHS || math::IsFinite(c.Foam) == false ||
             c.Foam < 0.0 || c.Foam > 1.0 || math::IsFinite(c.DisplacementX) == false ||
-            math::Abs(c.DisplacementX) > MAX_INITIAL_DISPLACEMENT || math::IsFinite(c.DisplacementY) == false ||
-            math::Abs(c.DisplacementY) > MAX_INITIAL_DISPLACEMENT)
+            math::Abs(c.DisplacementX) > MAX_DISPLACEMENT || math::IsFinite(c.DisplacementY) == false ||
+            math::Abs(c.DisplacementY) > MAX_DISPLACEMENT)
         {
             return Status::InvalidArgument;
         }
     }
     s.BoundaryCount = 0;
     s.Active = false;
+    s.HasPressure = false;
+    s.HasBoundaryFlow = false;
+    s.CalmSeconds = 0.0;
     for (usize i = 0; i < s.UFaceCount; ++i)
     {
         s.U[i] = 0.0;
@@ -638,6 +740,7 @@ Status Field::TrySetVelocity(std::span<const float64> u, std::span<const float64
             s.Active |= s.V[i] != 0.0;
         }
     }
+    s.CalmSeconds = 0.0;
     s.SetBoundaryVelocity();
     return Status::Success;
 }
@@ -684,11 +787,14 @@ Status Field::TrySetBoundaryFaces(foundation::BorrowedView<const BoundaryFace> f
         (location.IsU == true ? storage.U : storage.V)[location.FaceIndex] = 0.0;
     }
     storage.BoundaryCount = faces.GetSize();
+    storage.HasBoundaryFlow = false;
+    storage.CalmSeconds = 0.0;
     for (usize i = 0; i < faces.GetSize(); ++i)
     {
         storage.Boundaries[i] = faces[i];
-        storage.Active |= faces[i].NormalVelocity != 0.0;
+        storage.HasBoundaryFlow |= faces[i].NormalVelocity != 0.0;
     }
+    storage.Active |= storage.HasBoundaryFlow;
     storage.SetBoundaryVelocity();
     return Status::Success;
 }
@@ -711,11 +817,14 @@ Status Field::TrySetPressure(std::span<const float64> pressure) noexcept
             return Status::InvalidArgument;
         }
     }
+    s.HasPressure = false;
     for (usize i = 0; i < s.CellCount; ++i)
     {
         s.Pressure[i] = pressure.empty() || s.Solid[i] != 0 ? 0.0 : pressure[i];
-        s.Active |= s.Pressure[i] != 0.0;
+        s.HasPressure |= s.Pressure[i] != 0.0;
     }
+    s.Active |= s.HasPressure;
+    s.CalmSeconds = 0.0;
     return Status::Success;
 }
 
@@ -812,6 +921,7 @@ Status Field::TryAddStroke(const Stroke& stroke) noexcept
         }
     }
     s.Active |= stroke.Strength != 0.0;
+    s.CalmSeconds = 0.0;
     return Status::Success;
 }
 
@@ -857,8 +967,9 @@ Status Field::TryAdvance(float64 seconds, StepInfo& info) noexcept
         const float64 remaining = seconds - info.AdvancedSeconds;
         const float64 dt = math::Min(remaining, limit);
         mStorage->Step(dt, info);
+        mStorage->TrySettle(dt);
         ++info.Substeps;
-        info.AdvancedSeconds = dt == remaining ? seconds : info.AdvancedSeconds + dt;
+        info.AdvancedSeconds = dt == remaining || IsActive() == false ? seconds : info.AdvancedSeconds + dt;
     }
     return Status::Success;
 }

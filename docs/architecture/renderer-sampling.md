@@ -86,6 +86,73 @@ Keep the BSDF and emitter draws at their original addresses. The four-sample
 comparison can then isolate how the camera pattern affects the error of an
 oblique silhouette or high-contrast edge.
 
+### Pattern pixel and lens samples together
+
+[Thin-lens capture](https://github.com/The-Ludus-Project/Ludus/issues/1423)
+will add two lens coordinates to the two pixel coordinates. RT1 generates
+pinhole rays today, so this rule applies when that work chooses its pattern.
+
+A defocused surface varies with the pixel position plus the blur circle times
+the lens position, so its error depends on how the two pairs are combined.
+Drawing a stratified pixel pair and a stratified lens pair, then shuffling one
+against the other, is often called padding. Padding keeps one-dimensional
+strata across the two pairs and loses the joint ones. Variance from detail
+that depends on both pairs then falls at the independent rate as samples grow.
+
+- Declare the pixel and lens coordinates as one four-dimensional group. Compare
+  a jointly randomized low-discrepancy prefix, such as Owen-scrambled Sobol,
+  with padded pairs and the independent Philox baseline.
+- Do not use a four-dimensional jittered grid as the default. It has two strata
+  per axis at 16 samples, and its variance on in-focus pixels was about 1.9
+  times that of padded jitter in the probe below.
+- Do not shear samples by the blur circle at preview sample counts. Reconsider
+  shearing for captures of 1,024 or more samples per pixel when textured,
+  single-depth defocus dominates the remaining error.
+
+A synthetic CPU probe tested these choices at the World capture presets of 16
+and 128 samples per pixel. Each value is the mean pixel variance over 12
+pattern phases and 320 randomizations, divided by the variance of padded
+2 + 2 jitter. The aperture is a disk, and the blur-circle radius is in pixels.
+**Sheared** is the best stratified or Sobol pattern after shifting the pixel
+coordinates by the exact blur circle, which was supplied at no cost.
+
+| Pixel | Samples | Independent | Padded multi-jitter | Joint Sobol | Sheared |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| In focus, vertical edge | 16 | 3.84 | 0.21 | 0.22 | n/a |
+| In focus, vertical edge | 128 | 17.33 | 0.12 | 0.12 | n/a |
+| In focus, oblique edge | 16 | 3.92 | 0.88 | 0.87 | n/a |
+| In focus, oblique edge | 128 | 13.47 | 0.97 | 0.93 | n/a |
+| Blur 0.4, stripes | 16 | 1.02 | 1.02 | 0.94 | 0.71 |
+| Blur 0.4, stripes | 128 | 1.09 | 0.99 | 0.40 | 0.47 |
+| Blur 2, edge | 16 | 3.60 | 0.83 | 0.80 | 0.92 |
+| Blur 2, edge | 128 | 5.05 | 0.94 | 0.69 | 0.87 |
+| Blur 2, stripes | 16 | 1.10 | 1.04 | 1.02 | 0.94 |
+| Blur 2, stripes | 128 | 1.27 | 1.04 | 0.78 | 0.92 |
+| Blur 8, stripes | 16 | 1.17 | 1.08 | 1.11 | 1.03 |
+| Blur 8, stripes | 128 | 2.26 | 0.96 | 0.91 | 0.88 |
+| Two depths, blur 3 and 2 | 16 | 1.27 | 0.97 | 0.95 | 0.87 |
+| Two depths, blur 3 and 2 | 128 | 1.55 | 0.99 | 0.76 | 0.92 |
+
+At 16 samples, the largest sheared gain over joint Sobol is about 25%, before
+paying for a depth estimate. At 128 samples, shearing loses to joint Sobol in
+four of the five defocus rows. Shearing the lens coordinates instead did better
+on some cases with a square aperture: at 128 samples, the blur 2 stripes fell
+from 0.80 with joint Sobol to 0.31, while the blur 2 edge rose from 0.72 to
+0.99. That shear translates a square lens domain. A circular aperture needs its
+own area-preserving form, which the probe did not test.
+
+The probe integrates procedural stripes and edges. It does not measure Ludus
+rendering, visibility cost or GPU time. The thin-lens issue still owns that
+evidence.
+
+The analysis follows Gurprit Singh and Wojciech Jarosz,
+[*Convergence Analysis for Anisotropic Monte Carlo Sampling Spectra*](https://doi.org/10.1145/3072959.3073656),
+ACM Transactions on Graphics 36(4), Article 137, 2017. Section 5.2 derives the
+padded rates, and sections 6 and 7 shear samples for depth of field using a
+depth map traced with 64 samples per pixel. Section 8 expects no major gain at low
+sample counts. Ludus adopts the dimension-grouping consequence and leaves out
+the shear. Thanks to the authors.
+
 ## Distribution library
 
 | Family | Engine library contract |
@@ -462,8 +529,8 @@ Implement `EmitterCandidateProposal` from `standard_emitter_proposal.luslh`
 to customize the distribution. The graph calls the mutating `TryPrepare`
 once per eligible receiver. Store shared state in the provider. Returning
 false leaves an empty reservoir with count zero. For each requested draw,
-`TrySample` consumes the invocation's random stream and writes an
-`EmitterCandidate` with triangle index, barycentrics and joint density per
+`TrySample` consumes the invocation's random stream and writes
+`drawnCandidate`, an `EmitterCandidate` with triangle index, barycentrics and joint density per
 unit world area. A rejected draw counts once at zero weight. Latch invalid
 inputs with `FailSceneQuery`.
 

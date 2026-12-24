@@ -4,11 +4,16 @@
 #include "graph_payload.luslh"
 #include "initial_reservoir.luslh"
 
-void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload, in ShadeClosestResources resources)
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload, in ShadeClosestResources resources)
 {
-    SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
+    SpecularChain chain = FollowReceiverGlass(scene = scene, launch = payload.Launch, queries <=> queries, hit = hit);
     if (chain.IsSurface == true)
     {
-        GenerateInitialReservoir(resources.History.Words, resources.Reservoir.Words, scene, chain.Hit, inoutPayload.Launch, inout inoutQueries);
+        GenerateInitialReservoir(inputWords  = resources.History.Words,
+                                 outputWords = resources.Reservoir.Words,
+                                 scene       = scene,
+                                 hit         = chain.Hit,
+                                 launch      = payload.Launch,
+                                 queries    <=> queries);
     }
 }
