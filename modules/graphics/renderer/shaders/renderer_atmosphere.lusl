@@ -536,11 +536,11 @@ float32x4 AtmosphereDisplayMain(in DeferredVarying input)
     float32 angularFootprint = max(length(ddx(directionWorld)), length(ddy(directionWorld)));
     float32 sunCoverage = void;
     float32 sunChord = length(directionWorld - sunWorld);
-    float32x3 solarDisk = EvaluateSolarDisk(sunChord,
-                                            atmosphereView.SolarIlluminance.w,
-                                            max(fwidth(sunChord), DIRECTION_EPSILON),
-                                            angularFootprint,
-                                            out sunCoverage);
+    float32x3 solarDisk = EvaluateSolarDisk(chord            = sunChord,
+                                            chordRadius      = atmosphereView.SolarIlluminance.w,
+                                            chordWidth       = max(fwidth(sunChord), DIRECTION_EPSILON),
+                                            angularFootprint = angularFootprint,
+                                            outCoverage      => sunCoverage);
     float32 moonChord = length(directionWorld - moonWorld);
     float32 moonCoverage = ComputeCelestialDiskCoverage(moonChord,
                                                         atmosphereView.LunarRadiance.w,

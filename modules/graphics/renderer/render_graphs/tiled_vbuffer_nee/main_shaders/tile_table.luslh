@@ -74,23 +74,23 @@ uint32 GetWordComponent(in uint32x4 word, in uint32 component)
     return word.w;
 }
 
-void SetWordComponent(inout uint32x4 inoutWord, in uint32 component, in uint32 value)
+void SetWordComponent(inout uint32x4 word, in uint32 component, in uint32 value)
 {
     if (component == 0)
     {
-        inoutWord.x = value;
+        word.x = value;
     }
     else if (component == 1)
     {
-        inoutWord.y = value;
+        word.y = value;
     }
     else if (component == 2)
     {
-        inoutWord.z = value;
+        word.z = value;
     }
     else
     {
-        inoutWord.w = value;
+        word.w = value;
     }
 }
 
@@ -139,16 +139,16 @@ float32 LoadTileBin(in RWStructuredBuffer<uint32x4> inputWords, in uint32 tileIn
 }
 
 /// Load the reconstructed surfaces at the tile's representative pixels. Pixels that miss or
-/// cannot be reconstructed are skipped; outCount may be zero.
+/// cannot be reconstructed are skipped; count may be zero.
 void LoadTileReceivers(in SceneContext scene,
                        in RayLaunch launch,
                        in TileLocation tile,
                        in RayQueryContext queries,
-                       out TileReceiver outReceivers[TILED_NEE_REPRESENTATIVE_COUNT],
-                       out uint32 outCount)
+                       out TileReceiver receivers[TILED_NEE_REPRESENTATIVE_COUNT],
+                       out uint32 count)
 {
-    outReceivers = 0;
-    outCount = 0;
+    receivers = 0;
+    count = 0;
     for (uint32 i = 0; i < TILED_NEE_REPRESENTATIVE_COUNT; ++i)
     {
         uint32x2 cell = uint32x2(i % TILED_NEE_REPRESENTATIVE_GRID, i / TILED_NEE_REPRESENTATIVE_GRID);
@@ -161,7 +161,10 @@ void LoadTileReceivers(in SceneContext scene,
         RayQueryContext probeQueries = queries;
         probeQueries.HasFailed = false;
         SurfaceHit hit = 0;
-        if (LoadVisibilitySurface(scene, probe, inout probeQueries, out hit) != SceneQuery::Surface)
+        if (LoadVisibilitySurface(scene         = scene,
+                                  launch        = probe,
+                                  inoutQueries <=> probeQueries,
+                                  outHit        => hit) != SceneQuery::Surface)
         {
             continue;
         }
@@ -170,9 +173,9 @@ void LoadTileReceivers(in SceneContext scene,
         {
             continue;
         }
-        outReceivers[outCount].PositionWorld = hit.PositionWorld;
-        outReceivers[outCount].NormalWorld = hit.ShadingNormalWorld * rsqrt(normalLengthSquared);
-        ++outCount;
+        receivers[count].PositionWorld = hit.PositionWorld;
+        receivers[count].NormalWorld = hit.ShadingNormalWorld * rsqrt(normalLengthSquared);
+        ++count;
     }
 }
 
@@ -232,11 +235,11 @@ float32 ScoreTileEmitter(in SceneContext scene,
 /// True when this frame's prefix pass published a usable table for the current scene.
 bool TryLoadTileTable(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                       in uint32 tileIndex,
-                      out uint32 outBinCount,
-                      out float32 outTotalWeight)
+                      out uint32 binCount,
+                      out float32 totalWeight)
 {
-    outBinCount = 0;
-    outTotalWeight = 0.0;
+    binCount = 0;
+    totalWeight = 0.0;
     uint32 emitterCount = GetEmitterCount(scene);
     if (emitterCount == 0 || HasTileCapacity(inputWords, tileIndex) == false)
     {
@@ -244,11 +247,11 @@ bool TryLoadTileTable(in RWStructuredBuffer<uint32x4> inputWords, in SceneContex
     }
     uint32x4 header = inputWords[GetTileWord(tileIndex, 0)];
     uint32x4 identity = inputWords[GetTileWord(tileIndex, 1)];
-    outBinCount = header.x;
-    outTotalWeight = asfloat(header.z);
+    binCount = header.x;
+    totalWeight = asfloat(header.z);
     return header.w == TILED_NEE_LAYOUT_TAG && header.y == emitterCount &&
-        outBinCount == GetTileBinCount(emitterCount) && all(identity.xy == scene.Generation) == true &&
-        IsFiniteBits(outTotalWeight) == true && outTotalWeight > 0.0;
+        binCount == GetTileBinCount(emitterCount) && all(identity.xy == scene.Generation) == true &&
+        IsFiniteBits(totalWeight) == true && totalWeight > 0.0;
 }
 
 float32 GetTileBinPmf(in RWStructuredBuffer<uint32x4> inputWords, in uint32 tileIndex, in uint32 bin, in float32 totalWeight)
@@ -264,7 +267,7 @@ uint32 GetTileBinEmitterCount(in uint32 bin, in uint32 binCount, in uint32 emitt
 }
 
 /// Choose an emitter from this tile's CDF, consuming one or two stream dimensions.
-TileEmitterSelection SelectTileEmitter(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in uint32 tileIndex, inout RayQueryContext inoutQueries)
+TileEmitterSelection SelectTileEmitter(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in uint32 tileIndex, inout RayQueryContext queries)
 {
     TileEmitterSelection result = 0;
     uint32 emitterCount = GetEmitterCount(scene);
@@ -274,14 +277,20 @@ TileEmitterSelection SelectTileEmitter(in RWStructuredBuffer<uint32x4> inputWord
     }
     uint32 binCount = 0;
     float32 totalWeight = 0.0;
-    if (TryLoadTileTable(inputWords, scene, tileIndex, out binCount, out totalWeight) == false)
+    if (TryLoadTileTable(inputWords  = inputWords,
+                         scene       = scene,
+                         tileIndex   = tileIndex,
+                         binCount    => binCount,
+                         totalWeight => totalWeight) == false)
     {
-        result.EmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
+        result.EmitterIndex = SampleUniformUInt(queries         <=> queries,
+                                                minimumInclusive = 0,
+                                                maximumExclusive = emitterCount);
         result.SelectionPmf = 1.0 / float32(emitterCount);
-        result.HasSample = inoutQueries.HasFailed == false;
+        result.HasSample = queries.HasFailed == false;
         return result;
     }
-    float32 target = SampleUniformFloat01(inout inoutQueries) * totalWeight;
+    float32 target = SampleUniformFloat01(queries <=> queries) * totalWeight;
     // Thanks to Pharr, Jakob and Humphreys, PBRT 4e, section 2.3, sampling a discrete CDF:
     // https://pbr-book.org/4ed/Monte_Carlo_Integration/Sampling_Using_the_Inversion_Method
     // The first bin whose inclusive prefix exceeds the target owns it.
@@ -307,9 +316,11 @@ TileEmitterSelection SelectTileEmitter(in RWStructuredBuffer<uint32x4> inputWord
         binPmf = GetTileBinPmf(inputWords, tileIndex, first, totalWeight);
     }
     uint32 sharedCount = GetTileBinEmitterCount(first, binCount, emitterCount);
-    result.EmitterIndex = sharedCount > 1 ? first + SampleUniformUInt(inout inoutQueries, 0, sharedCount) : first;
+    result.EmitterIndex = sharedCount > 1 ? first + SampleUniformUInt(queries         <=> queries,
+                                                                      minimumInclusive = 0,
+                                                                      maximumExclusive = sharedCount) : first;
     result.SelectionPmf = binPmf / float32(sharedCount);
-    result.HasSample = inoutQueries.HasFailed == false && result.SelectionPmf > 0.0;
+    result.HasSample = queries.HasFailed == false && result.SelectionPmf > 0.0;
     return result;
 }
 
@@ -323,7 +334,11 @@ float32 EvaluateTileEmitterPmf(in RWStructuredBuffer<uint32x4> inputWords, in Sc
     }
     uint32 binCount = 0;
     float32 totalWeight = 0.0;
-    if (TryLoadTileTable(inputWords, scene, tileIndex, out binCount, out totalWeight) == false)
+    if (TryLoadTileTable(inputWords  = inputWords,
+                         scene       = scene,
+                         tileIndex   = tileIndex,
+                         binCount    => binCount,
+                         totalWeight => totalWeight) == false)
     {
         return 1.0 / float32(emitterCount);
     }

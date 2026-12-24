@@ -186,113 +186,113 @@ float32x2 NormalizeApproximatelyAndFlip(float32x2 value, float32x2 semiCircle)
 }
 // Ellipse vector u = n_xy / n_z for the great circle through two vertices and its kind (supplement A.7,
 // Algorithm 1); a degenerate edge returns a zero vector.
-float32x2 MakeEllipseFromEdge(float32x3 vertex0, float32x3 vertex1, out uint32 outKind)
+float32x2 MakeEllipseFromEdge(float32x3 vertex0, float32x3 vertex1, out uint32 kind)
 {
     float32x3 normal = ComputeStableCross(vertex0, vertex1);
     if (normal.z == 0.0)
     {
-        outKind = PROJECTED_ELLIPSE_DEGENERATE;
+        kind = PROJECTED_ELLIPSE_DEGENERATE;
         return float32x2(0.0);
     }
-    outKind = normal.z < 0.0 ? PROJECTED_ELLIPSE_INNER : PROJECTED_ELLIPSE_OUTER;
+    kind = normal.z < 0.0 ? PROJECTED_ELLIPSE_INNER : PROJECTED_ELLIPSE_OUTER;
     return normal.xy * (1.0 / normal.z);
 }
 // Swap two vertices with their ellipses when the shorter path from left to right is clockwise. Equal angles put a
 // degenerate ellipse first (supplement A.2, rule 3). Callers pass compile-time indices.
-void CompareAndSwap(inout ProjectedSolidAnglePolygon inoutPolygon, uint32 left, uint32 right)
+void CompareAndSwap(inout ProjectedSolidAnglePolygon polygon, uint32 left, uint32 right)
 {
-    float32x2 leftVertex = inoutPolygon.VerticesXy[left];
-    float32x2 rightVertex = inoutPolygon.VerticesXy[right];
+    float32x2 leftVertex = polygon.VerticesXy[left];
+    float32x2 rightVertex = polygon.VerticesXy[right];
     float32 normalZ = ComputeDifferenceOfProducts(leftVertex.x, -rightVertex.y, leftVertex.y, -rightVertex.x);
-    bool shouldSwap = normalZ == 0.0 ? inoutPolygon.EllipseKinds[right] == PROJECTED_ELLIPSE_DEGENERATE : normalZ > 0.0;
-    float32x2 leftEllipse = inoutPolygon.Ellipses[left];
-    float32x2 rightEllipse = inoutPolygon.Ellipses[right];
-    uint32 leftKind = inoutPolygon.EllipseKinds[left];
-    uint32 rightKind = inoutPolygon.EllipseKinds[right];
-    inoutPolygon.VerticesXy[left] = shouldSwap == true ? rightVertex : leftVertex;
-    inoutPolygon.VerticesXy[right] = shouldSwap == true ? leftVertex : rightVertex;
-    inoutPolygon.Ellipses[left] = shouldSwap == true ? rightEllipse : leftEllipse;
-    inoutPolygon.Ellipses[right] = shouldSwap == true ? leftEllipse : rightEllipse;
-    inoutPolygon.EllipseKinds[left] = shouldSwap == true ? rightKind : leftKind;
-    inoutPolygon.EllipseKinds[right] = shouldSwap == true ? leftKind : rightKind;
+    bool shouldSwap = normalZ == 0.0 ? polygon.EllipseKinds[right] == PROJECTED_ELLIPSE_DEGENERATE : normalZ > 0.0;
+    float32x2 leftEllipse = polygon.Ellipses[left];
+    float32x2 rightEllipse = polygon.Ellipses[right];
+    uint32 leftKind = polygon.EllipseKinds[left];
+    uint32 rightKind = polygon.EllipseKinds[right];
+    polygon.VerticesXy[left] = shouldSwap == true ? rightVertex : leftVertex;
+    polygon.VerticesXy[right] = shouldSwap == true ? leftVertex : rightVertex;
+    polygon.Ellipses[left] = shouldSwap == true ? rightEllipse : leftEllipse;
+    polygon.Ellipses[right] = shouldSwap == true ? leftEllipse : rightEllipse;
+    polygon.EllipseKinds[left] = shouldSwap == true ? rightKind : leftKind;
+    polygon.EllipseKinds[right] = shouldSwap == true ? leftKind : rightKind;
 }
 // Counterclockwise sort of the bitonic vertex sequence with the sorting networks of supplement A.6.
-void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon inoutPolygon)
+void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon polygon)
 {
-    uint32 count = inoutPolygon.VertexCount;
+    uint32 count = polygon.VertexCount;
     if (count == 3)
     {
-        CompareAndSwap(inout inoutPolygon, 1, 2);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 2);
     }
     else if (count == 4)
     {
-        CompareAndSwap(inout inoutPolygon, 1, 3);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
     }
     else if (count == 5)
     {
-        CompareAndSwap(inout inoutPolygon, 2, 4);
-        CompareAndSwap(inout inoutPolygon, 1, 3);
-        CompareAndSwap(inout inoutPolygon, 1, 2);
-        CompareAndSwap(inout inoutPolygon, 0, 3);
-        CompareAndSwap(inout inoutPolygon, 3, 4);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 2);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 4);
     }
     else if (count == 6)
     {
-        CompareAndSwap(inout inoutPolygon, 3, 5);
-        CompareAndSwap(inout inoutPolygon, 2, 4);
-        CompareAndSwap(inout inoutPolygon, 1, 5);
-        CompareAndSwap(inout inoutPolygon, 0, 4);
-        CompareAndSwap(inout inoutPolygon, 4, 5);
-        CompareAndSwap(inout inoutPolygon, 1, 3);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
     }
     else if (count == 7)
     {
-        CompareAndSwap(inout inoutPolygon, 2, 5);
-        CompareAndSwap(inout inoutPolygon, 1, 6);
-        CompareAndSwap(inout inoutPolygon, 5, 6);
-        CompareAndSwap(inout inoutPolygon, 3, 4);
-        CompareAndSwap(inout inoutPolygon, 0, 4);
-        CompareAndSwap(inout inoutPolygon, 4, 6);
-        CompareAndSwap(inout inoutPolygon, 1, 3);
-        CompareAndSwap(inout inoutPolygon, 3, 5);
-        CompareAndSwap(inout inoutPolygon, 4, 5);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 5, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
     }
     else if (count == 8)
     {
-        CompareAndSwap(inout inoutPolygon, 2, 6);
-        CompareAndSwap(inout inoutPolygon, 3, 7);
-        CompareAndSwap(inout inoutPolygon, 1, 5);
-        CompareAndSwap(inout inoutPolygon, 0, 4);
-        CompareAndSwap(inout inoutPolygon, 4, 6);
-        CompareAndSwap(inout inoutPolygon, 5, 7);
-        CompareAndSwap(inout inoutPolygon, 6, 7);
-        CompareAndSwap(inout inoutPolygon, 4, 5);
-        CompareAndSwap(inout inoutPolygon, 1, 3);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 5, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 6, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
     }
-    CompareAndSwap(inout inoutPolygon, 0, 2);
+    CompareAndSwap(polygon <=> polygon, left = 0, right = 2);
     if (count >= 4)
     {
-        CompareAndSwap(inout inoutPolygon, 2, 3);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 3);
     }
-    CompareAndSwap(inout inoutPolygon, 0, 1);
+    CompareAndSwap(polygon <=> polygon, left = 0, right = 1);
 }
 // Advance the inner/outer pairing to sector i (paper section 3.7).
-void AdvanceSectorEllipses(ProjectedSolidAnglePolygon polygon, uint32 i, inout SectorEllipses inoutEllipses)
+void AdvanceSectorEllipses(ProjectedSolidAnglePolygon polygon, uint32 i, inout SectorEllipses ellipses)
 {
     if (i == 0)
     {
-        inoutEllipses.Inner = polygon.InnerEllipse0;
-        inoutEllipses.Outer = polygon.Ellipses[0];
-        inoutEllipses.OuterKind = polygon.EllipseKinds[0];
+        ellipses.Inner = polygon.InnerEllipse0;
+        ellipses.Outer = polygon.Ellipses[0];
+        ellipses.OuterKind = polygon.EllipseKinds[0];
     }
     else if (polygon.EllipseKinds[i] == PROJECTED_ELLIPSE_INNER)
     {
-        inoutEllipses.Inner = polygon.Ellipses[i];
+        ellipses.Inner = polygon.Ellipses[i];
     }
     else
     {
-        inoutEllipses.Outer = polygon.Ellipses[i];
-        inoutEllipses.OuterKind = polygon.EllipseKinds[i];
+        ellipses.Outer = polygon.Ellipses[i];
+        ellipses.OuterKind = polygon.EllipseKinds[i];
     }
 }
 // Uniform sample of the area between two ellipses within one sector (supplement A.7, Algorithm 3).
@@ -372,9 +372,9 @@ float32x2 SampleSectorBetweenEllipses(float32x2 randomNumbers,
 // Clip to z >= 0, keeping vertices on the horizon once. Returns the vertex count, zero when fewer than three remain.
 uint32 ClipPolygonToUpperHemisphere(float32x3 positions[MAX_PROJECTED_POLYGON_INPUT_VERTICES],
                                     uint32 vertexCount,
-                                    out float32x3 outPositions[MAX_PROJECTED_POLYGON_VERTICES])
+                                    out float32x3 clippedPositions[MAX_PROJECTED_POLYGON_VERTICES])
 {
-    outPositions = 0;
+    clippedPositions = 0;
     uint32 outCount = 0;
     [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
     {
@@ -386,13 +386,13 @@ uint32 ClipPolygonToUpperHemisphere(float32x3 positions[MAX_PROJECTED_POLYGON_IN
         float32x3 end = positions[i + 1 < vertexCount ? i + 1 : 0];
         if (start.z >= 0.0)
         {
-            outPositions[outCount] = start;
+            clippedPositions[outCount] = start;
             ++outCount;
         }
         if ((start.z > 0.0 && end.z < 0.0) || (start.z < 0.0 && end.z > 0.0))
         {
             float32 t = start.z / (start.z - end.z);
-            outPositions[outCount] =
+            clippedPositions[outCount] =
                 float32x3(MixWithMultiplyAdd(start.x, end.x, t), MixWithMultiplyAdd(start.y, end.y, t), 0.0);
             ++outCount;
         }
@@ -401,7 +401,7 @@ uint32 ClipPolygonToUpperHemisphere(float32x3 positions[MAX_PROJECTED_POLYGON_IN
 }
 // Clip in the receiver frame before an LTC transform. Matches the C++ API; failure preserves output.
 bool TryClipProjectedPolygonToUpperHemisphere(in ProjectedPolygonInput polygon,
-                                              inout ProjectedPolygonInput inoutPolygon)
+                                              inout ProjectedPolygonInput clippedPolygon)
 {
     static const uint32 MINIMUM_VERTEX_COUNT = 3;
     if (polygon.VertexCount < MINIMUM_VERTEX_COUNT || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
@@ -423,7 +423,7 @@ bool TryClipProjectedPolygonToUpperHemisphere(in ProjectedPolygonInput polygon,
     }
     if (maximumMagnitude == 0)
     {
-        inoutPolygon = 0;
+        clippedPolygon = 0;
         return true;
     }
     float32x3 positions[MAX_PROJECTED_POLYGON_INPUT_VERTICES] = void;
@@ -432,7 +432,7 @@ bool TryClipProjectedPolygonToUpperHemisphere(in ProjectedPolygonInput polygon,
         positions[i] = i < polygon.VertexCount ? polygon.PositionsTangent[i] / maximumMagnitude : float32x3(0);
     }
     float32x3 clipped[MAX_PROJECTED_POLYGON_VERTICES];
-    uint32 count = ClipPolygonToUpperHemisphere(positions, polygon.VertexCount, out clipped);
+    uint32 count = ClipPolygonToUpperHemisphere(positions = positions, vertexCount = polygon.VertexCount, clippedPositions => clipped);
     if (count > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
     {
         return false;
@@ -443,7 +443,7 @@ bool TryClipProjectedPolygonToUpperHemisphere(in ProjectedPolygonInput polygon,
     {
         result.PositionsTangent[i] = clipped[i];
     }
-    inoutPolygon = result;
+    clippedPolygon = result;
     return true;
 }
 // Integrate cosine over a convex polygon without constructing importance-sampling state.
@@ -627,9 +627,9 @@ ProjectedSolidAnglePolygon MakeEmptyProjectedSolidAnglePolygon(bool isMirrored)
 }
 // Clip and prepare a polygon. Returns false for a vertex count outside [3, 7] or a nonfinite coordinate, the C++
 // InvalidArgument and NonFiniteInput statuses; an empty or edge-on polygon succeeds with ProjectedSolidAngle == 0.
-bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon outPolygon)
+bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon preparedPolygon)
 {
-    outPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    preparedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
     if (polygon.VertexCount < 3 || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
     {
         return false;
@@ -655,11 +655,11 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
         positions[i].y = isMirrored == true ? -positions[i].y : positions[i].y;
     }
     float32x3 clipped[MAX_PROJECTED_POLYGON_VERTICES];
-    uint32 count = ClipPolygonToUpperHemisphere(positions, polygon.VertexCount, out clipped);
+    uint32 count = ClipPolygonToUpperHemisphere(positions = positions, vertexCount = polygon.VertexCount, clippedPositions => clipped);
     ProjectedSolidAnglePolygon result = MakeEmptyProjectedSolidAnglePolygon(isMirrored);
     if (count == 0)
     {
-        outPolygon = result;
+        preparedPolygon = result;
         return true;
     }
 
@@ -674,7 +674,7 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
         if (i < count)
         {
             result.VerticesXy[i] = clipped[i].xy;
-            ellipses[i] = MakeEllipseFromEdge(clipped[i], clipped[i + 1 < count ? i + 1 : 0], out kinds[i]);
+            ellipses[i] = MakeEllipseFromEdge(vertex0 = clipped[i], vertex1 = clipped[i + 1 < count ? i + 1 : 0], kind => kinds[i]);
         }
     }
     [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
@@ -715,7 +715,7 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
     else
     {
         // Decentral case: VertexCount - 1 sectors, each between an inner and an outer ellipse.
-        SortConvexPolygonVertices(inout result);
+        SortConvexPolygonVertices(polygon <=> result);
         SectorEllipses sector = void;
         sector.Inner = float32x2(0.0);
         sector.Outer = float32x2(0.0);
@@ -726,7 +726,7 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
             {
                 break;
             }
-            AdvanceSectorEllipses(result, i, inout sector);
+            AdvanceSectorEllipses(polygon = result, i = i, ellipses <=> sector);
             result.SectorProjectedSolidAngles[i] = sector.OuterKind == PROJECTED_ELLIPSE_DEGENERATE
                 ? 0.0
                 : ComputeAreaBetweenEllipsesInSector(sector.Inner,
@@ -736,16 +736,16 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
             result.ProjectedSolidAngle += result.SectorProjectedSolidAngles[i];
         }
     }
-    outPolygon = result;
+    preparedPolygon = result;
     return true;
 }
 // Map random numbers in [0, 1]^2 to a unit direction uniform in projected solid angle. Returns false, leaving
 // outDirectionTangent zero, for random numbers outside [0, 1], an empty polygon or a nonfinite sample.
 bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon,
                                          float32x2 randomNumbers,
-                                         out float32x3 outDirectionTangent)
+                                         out float32x3 directionTangent)
 {
-    outDirectionTangent = float32x3(0.0);
+    directionTangent = float32x3(0.0);
     uint32 count = polygon.VertexCount;
     if ((all(randomNumbers >= float32x2(0.0)) == true && all(randomNumbers <= float32x2(1.0)) == true) == false ||
         (polygon.ProjectedSolidAngle > 0.0) == false || count < 3 || count > MAX_PROJECTED_POLYGON_VERTICES)
@@ -771,7 +771,7 @@ bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon,
         float32 area = polygon.SectorProjectedSolidAngles[i];
         if (polygon.IsCentralCase == false)
         {
-            AdvanceSectorEllipses(polygon, i, inout ellipses);
+            AdvanceSectorEllipses(polygon = polygon, i = i, ellipses <=> ellipses);
         }
         if (area > 0.0)
         {
@@ -821,7 +821,7 @@ bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon,
     {
         return false;
     }
-    outDirectionTangent = direction;
+    directionTangent = direction;
     return true;
 }
 // cos(theta) / ProjectedSolidAngle for a direction inside the polygon's solid angle; zero below the horizon, for a

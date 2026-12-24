@@ -296,28 +296,28 @@ void StorePrimaryHitRecord(RWStructuredBuffer<uint32x4> hits, RayLaunch launch, 
 bool TryLoadPrimaryHitRecord(RWStructuredBuffer<uint32x4> hits,
                              SceneContext scene,
                              RayLaunch launch,
-                             out PrimaryHitRecord outRecord)
+                             out PrimaryHitRecord record)
 {
-    outRecord = 0;
+    record = 0;
     uint32 base = GetPrimaryHitRecordBase(launch);
     uint32x4 surfaceWord = hits[base];
     uint32x4 sampleWord = hits[base + 1];
-    outRecord.IsHit = surfaceWord.x != 0;
-    outRecord.TriangleIndex = outRecord.IsHit == true ? surfaceWord.x - 1 : SCENE_INVALID_INDEX;
-    outRecord.DistanceWorld = asfloat(surfaceWord.y);
-    outRecord.Barycentric = asfloat(surfaceWord.zw);
-    outRecord.JitterPixel = asfloat(sampleWord.xy);
-    outRecord.SampleIndex = sampleWord.z;
-    outRecord.IsFrontFace = (sampleWord.w & PRIMARY_HIT_RECORD_FLAG_FRONT_FACE) != 0;
-    outRecord.HasFailed = sampleWord.w != (sampleWord.w & PRIMARY_HIT_RECORD_FLAG_FRONT_FACE);
-    if (outRecord.HasFailed == true || outRecord.SampleIndex != launch.SampleIndex ||
-        IsFiniteBits(outRecord.JitterPixel) == false || any(outRecord.JitterPixel < float32x2(0)) == true ||
-        any(outRecord.JitterPixel >= float32x2(1)) == true)
+    record.IsHit = surfaceWord.x != 0;
+    record.TriangleIndex = record.IsHit == true ? surfaceWord.x - 1 : SCENE_INVALID_INDEX;
+    record.DistanceWorld = asfloat(surfaceWord.y);
+    record.Barycentric = asfloat(surfaceWord.zw);
+    record.JitterPixel = asfloat(sampleWord.xy);
+    record.SampleIndex = sampleWord.z;
+    record.IsFrontFace = (sampleWord.w & PRIMARY_HIT_RECORD_FLAG_FRONT_FACE) != 0;
+    record.HasFailed = sampleWord.w != (sampleWord.w & PRIMARY_HIT_RECORD_FLAG_FRONT_FACE);
+    if (record.HasFailed == true || record.SampleIndex != launch.SampleIndex ||
+        IsFiniteBits(record.JitterPixel) == false || any(record.JitterPixel < float32x2(0)) == true ||
+        any(record.JitterPixel >= float32x2(1)) == true)
         return false;
-    if (outRecord.IsHit == false)
+    if (record.IsHit == false)
         return true;
-    return outRecord.TriangleIndex < GetSceneInfo(scene).TriangleCount && IsFiniteBits(outRecord.DistanceWorld) == true &&
-        outRecord.DistanceWorld >= 0;
+    return record.TriangleIndex < GetSceneInfo(scene).TriangleCount && IsFiniteBits(record.DistanceWorld) == true &&
+        record.DistanceWorld >= 0;
 }
 
 /// Trace this pixel's camera ray, jittered by the two random dimensions from jitterDimensionFirst, and record
@@ -327,12 +327,12 @@ bool TryLoadPrimaryHitRecord(RWStructuredBuffer<uint32x4> hits,
 SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint32x4> hits,
                                    SceneContext scene,
                                    RayLaunch launch,
-                                   inout RayQueryContext inoutQueries,
+                                   inout RayQueryContext queries,
                                    uint32 jitterDimensionFirst)
 {
     if (HasPrimaryHitRecordCapacity(hits, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return SceneQuery::Failure;
     }
     PrimaryHitRecord record = 0;
@@ -340,7 +340,7 @@ SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint32x4> hits,
                                    SampleUniformFloat01(launch, jitterDimensionFirst + 1));
     record.SampleIndex = launch.SampleIndex;
     SurfaceHit hit;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, MakeCameraRay(launch, record.JitterPixel), out hit);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = MakeCameraRay(launch, record.JitterPixel), outHit => hit);
     record.HasFailed = status == SceneQuery::Failure;
     record.IsHit = status == SceneQuery::Surface;
     if (record.IsHit == true)
@@ -362,36 +362,36 @@ SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint32x4> hits,
 SceneQuery LoadPrimaryHitSurface(RWStructuredBuffer<uint32x4> hits,
                                  SceneContext scene,
                                  RayLaunch launch,
-                                 inout RayQueryContext inoutQueries,
-                                 out SurfaceHit outHit)
+                                 inout RayQueryContext queries,
+                                 out SurfaceHit hit)
 {
-    outHit = 0;
+    hit = 0;
     if (HasPrimaryHitRecordCapacity(hits, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return SceneQuery::Failure;
     }
     PrimaryHitRecord record;
-    if (TryLoadPrimaryHitRecord(hits, scene, launch, out record) == false)
+    if (TryLoadPrimaryHitRecord(hits = hits, scene = scene, launch = launch, record => record) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
     Ray cameraRay = MakeCameraRay(launch, record.JitterPixel);
     if (record.IsHit == false)
     {
-        outHit.IncomingRay = cameraRay;
+        hit.IncomingRay = cameraRay;
         return SceneQuery::Miss;
     }
-    outHit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
-    if (outHit.IsValid == false)
+    hit = GetSurfaceHit(scene, record.TriangleIndex, record.Barycentric);
+    if (hit.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_SCENE_DATA);
         return SceneQuery::Failure;
     }
-    outHit.IncomingRay = cameraRay;
-    outHit.DistanceWorld = record.DistanceWorld;
-    outHit.IsFrontFace = record.IsFrontFace;
+    hit.IncomingRay = cameraRay;
+    hit.DistanceWorld = record.DistanceWorld;
+    hit.IsFrontFace = record.IsFrontFace;
     return SceneQuery::Surface;
 }
 
@@ -417,24 +417,24 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint32x4> hits,
                                 SceneContext scene,
                                 RayLaunch launch,
                                 uint32 specularChainDimensionFirst,
-                                inout RayQueryContext inoutQueries,
-                                out PrimaryShadingPoint outPoint,
-                                out float32x3 outRadiance)
+                                inout RayQueryContext queries,
+                                out PrimaryShadingPoint point,
+                                out float32x3 radiance)
 {
-    outPoint = 0;
-    outRadiance = float32x3(0);
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(hits, scene, launch, inout inoutQueries, out outPoint.Hit);
+    point = 0;
+    radiance = float32x3(0);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(hits = hits, scene = scene, launch = launch, queries <=> queries, hit => point.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     if (recordStatus == SceneQuery::Miss)
     {
         // The primary pass traced this exact ray: same launch, camera and stored jitter.
-        outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
+        radiance = EvaluateEnvironment(scene, point.Hit.IncomingRay.DirectionWorld);
         RecordPathDecision(0,
                            RayPathTerm::Environment,
                            RayPathDecision::Accepted,
                            float32x3(1),
-                           outRadiance,
+                           radiance,
                            RayPathLobe::Unavailable,
                            RayPathMeasure::Unavailable,
                            -1,
@@ -456,24 +456,24 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint32x4> hits,
                            -1);
         return false;
     }
-    SpecularChain chain = FollowSpecularChain(scene, launch, inout inoutQueries, outPoint.Hit, specularChainDimensionFirst);
-    outRadiance = chain.Radiance;
+    SpecularChain chain = FollowSpecularChain(scene = scene, launch = launch, queries <=> queries, hit = point.Hit, firstDimension = specularChainDimensionFirst);
+    radiance = chain.Radiance;
     if (chain.IsSurface == false)
         return false;
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.Bounce = chain.Events;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float32 normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
+    point.Hit = chain.Hit;
+    point.Throughput = chain.Throughput;
+    point.Bounce = chain.Events;
+    point.ViewDirectionWorld = chain.ViewDirectionWorld;
+    point.Material = EvaluateMaterial(scene, point.Hit);
+    float32 normalLengthSquared = dot(point.Material.ShadingNormalWorld, point.Material.ShadingNormalWorld);
+    if (point.Material.IsValid == false || normalLengthSquared <= 0)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_SCENE_DATA);
         return false;
     }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    float32x3 emission = outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
-    outRadiance += emission;
+    point.ShadingNormalWorld = point.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
+    float32x3 emission = point.Throughput * EvaluateEmission(scene, point.Hit, point.ViewDirectionWorld);
+    radiance += emission;
     RecordPathDecision(chain.Events,
                        RayPathTerm::Emission,
                        RayPathDecision::Accepted,

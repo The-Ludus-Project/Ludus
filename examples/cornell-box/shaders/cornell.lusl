@@ -42,14 +42,14 @@ struct Hit
 // Analytic rectangle intersection. axis is its normal axis, u/v span the plane.
 void IntersectRectangle(in float32x3 origin, in float32x3 direction, in int32 axis, in float32 plane,
                         in float32x2 low, in float32x2 high, in float32x3 normal, in float32x3 albedo,
-                        inout Hit inoutHit)
+                        inout Hit hit)
 {
     if (abs(direction[axis]) < PARALLEL_TOLERANCE)
     {
         return;
     }
     float32 t = (plane - origin[axis]) / direction[axis];
-    if (t <= MINIMUM_DISTANCE || t >= inoutHit.Distance)
+    if (t <= MINIMUM_DISTANCE || t >= hit.Distance)
     {
         return;
     }
@@ -59,10 +59,10 @@ void IntersectRectangle(in float32x3 origin, in float32x3 direction, in int32 ax
     {
         return;
     }
-    inoutHit.Distance = t;
-    inoutHit.Normal = normal;
-    inoutHit.Albedo = albedo;
-    inoutHit.IsEmitter = axis == 1 && plane > CEILING_TEST_HEIGHT && abs(p.x) < EMITTER_HALF_WIDTH &&
+    hit.Distance = t;
+    hit.Normal = normal;
+    hit.Albedo = albedo;
+    hit.IsEmitter = axis == 1 && plane > CEILING_TEST_HEIGHT && abs(p.x) < EMITTER_HALF_WIDTH &&
         abs(p.z) < EMITTER_HALF_DEPTH;
 }
 
@@ -74,7 +74,7 @@ float32x3 RotateY(in float32x3 p, in float32x2 rotation)
 // Slabs in block-local space. Parallel rays are tested before dividing, avoiding
 // infinities/NaNs on face-aligned rays. Both entry and exit normals are retained.
 void IntersectBlock(in float32x3 origin, in float32x3 direction, in float32x3 center, in float32x3 extent,
-                    in float32x2 rotation, inout Hit inoutHit)
+                    in float32x2 rotation, inout Hit hit)
 {
     float32x3 o = RotateY(origin - center, float32x2(rotation.x, -rotation.y));
     float32x3 d = RotateY(direction, float32x2(rotation.x, -rotation.y));
@@ -114,39 +114,82 @@ void IntersectBlock(in float32x3 origin, in float32x3 direction, in float32x3 ce
         }
     }
     float32 t = nearT > MINIMUM_DISTANCE ? nearT : farT;
-    if (t <= MINIMUM_DISTANCE || t >= inoutHit.Distance)
+    if (t <= MINIMUM_DISTANCE || t >= hit.Distance)
     {
         return;
     }
-    inoutHit.Distance = t;
-    inoutHit.Normal = RotateY(nearT > MINIMUM_DISTANCE ? nearNormal : farNormal, rotation);
-    inoutHit.Albedo = float32x3(0.73, 0.71, 0.67);
-    inoutHit.IsEmitter = false;
+    hit.Distance = t;
+    hit.Normal = RotateY(nearT > MINIMUM_DISTANCE ? nearNormal : farNormal, rotation);
+    hit.Albedo = float32x3(0.73, 0.71, 0.67);
+    hit.IsEmitter = false;
 }
 
-void IntersectBlocks(in float32x3 origin, in float32x3 direction, inout Hit inoutHit)
+void IntersectBlocks(in float32x3 origin, in float32x3 direction, inout Hit hit)
 {
-    IntersectBlock(origin, direction, float32x3(-0.40, 0.36, 0.35), float32x3(0.30, 0.36, 0.30),
-                   float32x2(0.939693, 0.342020), inout inoutHit);
-    IntersectBlock(origin, direction, float32x3(0.38, 0.65, -0.32), float32x3(0.30, 0.65, 0.30),
-                   float32x2(0.965926, -0.258819), inout inoutHit);
+    IntersectBlock(origin    = origin,
+                   direction = direction,
+                   center    = float32x3(-0.40, 0.36, 0.35),
+                   extent    = float32x3(0.30, 0.36, 0.30),
+                   rotation  = float32x2(0.939693, 0.342020),
+                   hit      <=> hit);
+    IntersectBlock(origin    = origin,
+                   direction = direction,
+                   center    = float32x3(0.38, 0.65, -0.32),
+                   extent    = float32x3(0.30, 0.65, 0.30),
+                   rotation  = float32x2(0.965926, -0.258819),
+                   hit      <=> hit);
 }
 
 Hit IntersectScene(in float32x3 origin, in float32x3 direction)
 {
     Hit hit = { .Distance = NO_HIT, .IsEmitter = false };
     float32x3 white = float32x3(0.73, 0.71, 0.67);
-    IntersectRectangle(origin, direction, 0, -1.0, float32x2(0.0, -1.0), float32x2(2.0, 1.0),
-                       float32x3(1.0, 0.0, 0.0), float32x3(0.63, 0.065, 0.05), inout hit);
-    IntersectRectangle(origin, direction, 0, 1.0, float32x2(0.0, -1.0), float32x2(2.0, 1.0),
-                       float32x3(-1.0, 0.0, 0.0), float32x3(0.12, 0.45, 0.09), inout hit);
-    IntersectRectangle(origin, direction, 1, 0.0, float32x2(-1.0), float32x2(1.0), float32x3(0.0, 1.0, 0.0),
-                       white, inout hit);
-    IntersectRectangle(origin, direction, 1, 2.0, float32x2(-1.0), float32x2(1.0), float32x3(0.0, -1.0, 0.0),
-                       white, inout hit);
-    IntersectRectangle(origin, direction, 2, -1.0, float32x2(-1.0, 0.0), float32x2(1.0, 2.0),
-                       float32x3(0.0, 0.0, 1.0), white, inout hit);
-    IntersectBlocks(origin, direction, inout hit);
+    IntersectRectangle(origin    = origin,
+                       direction = direction,
+                       axis      = 0,
+                       plane     = -1.0,
+                       low       = float32x2(0.0, -1.0),
+                       high      = float32x2(2.0, 1.0),
+                       normal    = float32x3(1.0, 0.0, 0.0),
+                       albedo    = float32x3(0.63, 0.065, 0.05),
+                       hit      <=> hit);
+    IntersectRectangle(origin    = origin,
+                       direction = direction,
+                       axis      = 0,
+                       plane     = 1.0,
+                       low       = float32x2(0.0, -1.0),
+                       high      = float32x2(2.0, 1.0),
+                       normal    = float32x3(-1.0, 0.0, 0.0),
+                       albedo    = float32x3(0.12, 0.45, 0.09),
+                       hit      <=> hit);
+    IntersectRectangle(origin    = origin,
+                       direction = direction,
+                       axis      = 1,
+                       plane     = 0.0,
+                       low       = float32x2(-1.0),
+                       high      = float32x2(1.0),
+                       normal    = float32x3(0.0, 1.0, 0.0),
+                       albedo    = white,
+                       hit      <=> hit);
+    IntersectRectangle(origin    = origin,
+                       direction = direction,
+                       axis      = 1,
+                       plane     = 2.0,
+                       low       = float32x2(-1.0),
+                       high      = float32x2(1.0),
+                       normal    = float32x3(0.0, -1.0, 0.0),
+                       albedo    = white,
+                       hit      <=> hit);
+    IntersectRectangle(origin    = origin,
+                       direction = direction,
+                       axis      = 2,
+                       plane     = -1.0,
+                       low       = float32x2(-1.0, 0.0),
+                       high      = float32x2(1.0, 2.0),
+                       normal    = float32x3(0.0, 0.0, 1.0),
+                       albedo    = white,
+                       hit      <=> hit);
+    IntersectBlocks(origin = origin, direction = direction, hit <=> hit);
     return hit;
 }
 
@@ -182,7 +225,7 @@ float32x3 Shade(in float32x3 origin, in float32x3 direction)
             float32 distance = sqrt(distanceSquared);
             float32x3 toLight = delta / distance;
             Hit shadow = { .Distance = distance - SHADOW_TOLERANCE, .IsEmitter = false };
-            IntersectBlocks(point, toLight, inout shadow);
+            IntersectBlocks(origin = point, direction = toLight, hit <=> shadow);
             if (shadow.Distance >= distance - SHADOW_TOLERANCE)
             {
                 illumination += max(dot(hit.Normal, toLight), 0.0) * max(toLight.y, 0.0) / distanceSquared;

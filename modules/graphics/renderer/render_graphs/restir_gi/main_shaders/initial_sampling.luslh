@@ -19,25 +19,29 @@ InitialGiSampleResult ComputeInitialGiSample(in SceneContext scene, in RayLaunch
     record.Sample.TriangleIndex = SCENE_INVALID_INDEX;
     record.SampleIndex = launch.SampleIndex;
     float32x3 directionWorld = float32x3(0.0);
-    float32 sourcePdf = SampleSourceDirection(receiver,
-                                              float32x2(SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST),
-                                                        SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST + 1)),
-                                              out directionWorld);
+    float32 sourcePdf = SampleSourceDirection(receiver       = receiver,
+                                              random         = float32x2(SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST),
+                                                                         SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST + 1)),
+                                              directionWorld => directionWorld);
     SurfaceHit samplePoint = 0;
     if (sourcePdf > 0 &&
-        TraceClosest(scene,
-                     inout queries,
-                     SpawnSurfaceRay(receiver.Hit, directionWorld, TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD),
-                     out samplePoint) == SceneQuery::Surface)
+        TraceClosest(scene    = scene,
+                     queries <=> queries,
+                     ray      = SpawnSurfaceRay(receiver.Hit, directionWorld, TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD),
+                     outHit   => samplePoint) == SceneQuery::Surface)
     {
         record.Sample.TriangleIndex = samplePoint.TriangleIndex;
         record.Sample.Barycentric = samplePoint.Barycentric;
         record.Sample.RadianceOut =
-            EstimateRadianceOut(scene, launch, samplePoint, INITIAL_PATH_DIMENSION_FIRST, inout queries);
+            EstimateRadianceOut(scene          = scene,
+                                launch         = launch,
+                                samplePoint    = samplePoint,
+                                dimensionFirst = INITIAL_PATH_DIMENSION_FIRST,
+                                queries       <=> queries);
         record.SourcePdf = sourcePdf;
         if (IsFiniteBits(record.Sample.RadianceOut) == false || any(record.Sample.RadianceOut < float32x3(0.0)) == true)
         {
-            FailSceneQuery(inout queries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         }
     }
     record.HasFailed = queries.HasFailed;
@@ -48,9 +52,9 @@ InitialGiSampleResult ComputeInitialGiSample(in SceneContext scene, in RayLaunch
     return result;
 }
 
-SampleRecord MakeInitialGiSample(in SceneContext scene, in RayLaunch launch, in Receiver receiver, inout RayQueryContext inoutQueries)
+SampleRecord MakeInitialGiSample(in SceneContext scene, in RayLaunch launch, in Receiver receiver, inout RayQueryContext queries)
 {
-    InitialGiSampleResult result = ComputeInitialGiSample(scene, launch, receiver, inoutQueries);
-    inoutQueries = result.Queries;
+    InitialGiSampleResult result = ComputeInitialGiSample(scene, launch, receiver, queries);
+    queries = result.Queries;
     return result.Record;
 }

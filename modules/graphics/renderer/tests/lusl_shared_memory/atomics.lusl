@@ -28,7 +28,7 @@ groupshared uint32 bins[BIN_COUNT] = 0;
 void Main(in uint32x3 id : DispatchThreadId, in uint32 groupIndex : GroupIndex)
 {
     uint32 ticket = 0;
-    InterlockedAdd(counters[TICKETS], 1, out ticket);
+    InterlockedAdd(destination = counters[TICKETS], value = 1, original => ticket);
     results[ticket] = ticket + 1;
     InterlockedMax(counters[MAXIMUM], id.x);
     InterlockedMin(counters[MINIMUM], id.x);
@@ -38,13 +38,13 @@ void Main(in uint32x3 id : DispatchThreadId, in uint32 groupIndex : GroupIndex)
     InterlockedAnd(counters[AND_BITS], ~bit);
     InterlockedCompareStore(counters[STORED], 0, STORE_VALUE);
     uint32 previous = 0;
-    InterlockedCompareExchange(counters[CLAIMED], 0, CLAIM_VALUE, out previous);
+    InterlockedCompareExchange(destination = counters[CLAIMED], compare = 0, value = CLAIM_VALUE, original => previous);
     if (previous == 0)
     {
         InterlockedAdd(counters[WINNERS], 1);
     }
     uint32 swapped = 0;
-    InterlockedExchange(counters[SWAPPED], SWAP_VALUE, out swapped);
+    InterlockedExchange(destination = counters[SWAPPED], value = SWAP_VALUE, original => swapped);
     InterlockedAdd(counters[SWAPPED_SUM], swapped);
     InterlockedAdd(balances[0], -1);
     InterlockedMin(balances[1], -int32(id.x));

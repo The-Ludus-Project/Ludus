@@ -18,6 +18,7 @@
 #include "internal/graph_comparison_panel.h"
 #include "internal/graph_comparison_run.h"
 #include "internal/graph_display_frames.h"
+#include "internal/graph_pixel_reader.h"
 #include "internal/graph_preview_size.h"
 #include "internal/level_workspace.h"
 #include "internal/main_window.h"
@@ -138,6 +139,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -1494,6 +1496,161 @@ TEST_CASE("RG3b preview publishes only complete frames and matches the live path
     preview.Detach();
 }
 
+TEST_CASE("Pixel inspection explains unavailable attachments without reading stale allocations",
+          "[editor][render-graph][viewport-step]")
+{
+    GraphPixelReader reader;
+    RenderGraphTargetCatalogue catalogue;
+    RenderGraphTarget target;
+    target.Width = WIDTH;
+    target.Height = HEIGHT;
+    target.Name = QStringLiteral("Main/discarded");
+    target.UnavailableReason = QStringLiteral("Discarded by the final pass. Set Store to Store and rebuild.");
+    catalogue.Targets.append(target);
+    target.Name = QStringLiteral("Main/radiance");
+    target.UnavailableReason.clear();
+    target.Encoding = format::ColorEncoding::Rgba16Float;
+    catalogue.Targets.append(target);
+    renderer::RenderGraph graph;
+    reader.Begin({1, 0});
+    CHECK(reader.IsBusy() == false);
+    CHECK(reader.GetReport().contains(QStringLiteral("inside")) == true);
+    reader.Begin({0, 0});
+    reader.Poll({}, {}, graph, catalogue);
+    CHECK(reader.IsBusy() == false);
+    const QString report = reader.GetReport();
+    CHECK(report.contains(QStringLiteral("Main/discarded")) == true);
+    CHECK(report.contains(QStringLiteral("Set Store")) == true);
+    CHECK(report.contains(QStringLiteral("Main/radiance")) == true);
+    CHECK(report.contains(QStringLiteral("RGBA16Float")) == true);
+    CHECK(report.contains(QStringLiteral("Unsupported readback format")) == true);
+    reader.Reset();
+    CHECK(reader.GetReport().isEmpty() == true);
+}
+
+TEST_CASE("World viewport and Renderer canvas share graph controls with Properties hidden",
+          "[editor][render-graph][viewport-step]")
+{
+    RendererWorkspace workspace({});
+    RenderPreview source;
+    PreviewViewport viewport(&source);
+    viewport.UseProjectGraph(workspace);
+    workspace.show();
+    QCoreApplication::processEvents();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    QMenu* debugOrNull = viewport.findChild<QMenu*>(QStringLiteral("viewportDebugMenu"));
+    REQUIRE(debugOrNull != nullptr);
+    QAction* pauseOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportPauseGraph"));
+    QAction* stepOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportStepGraph"));
+    QAction* resumeOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportResumeGraph"));
+    QAction* inspectOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportInspectPixel"));
+    REQUIRE(pauseOrNull != nullptr);
+    REQUIRE(stepOrNull != nullptr);
+    REQUIRE(resumeOrNull != nullptr);
+    REQUIRE(inspectOrNull != nullptr);
+    const QList<QAction*> actions{pauseOrNull, stepOrNull, resumeOrNull, inspectOrNull};
+    REQUIRE(debugOrNull->actions() == actions);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    bool hasSameActions = false;
+    QTimer::singleShot(0, &canvas, [&]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menuOrNull != nullptr)
+        {
+            QMenu* graphOrNull = menuOrNull->findChild<QMenu*>(QStringLiteral("viewportDebugMenu"));
+            hasSameActions = graphOrNull != nullptr && graphOrNull->actions() == actions;
+            menuOrNull->close();
+            pauseOrNull->trigger();
+        }
+    });
+    Q_EMIT canvas.ContextMenuRequested({}, canvas.mapToGlobal(canvas.rect().center()));
+    REQUIRE(hasSameActions == true);
+    REQUIRE(workspace.GetPreviewOrNull()->IsPaused() == true);
+    REQUIRE(stepOrNull->isEnabled() == true);
+    stepOrNull->trigger();
+    QPlainTextEdit* valuesOrNull = workspace.findChild<QPlainTextEdit*>(QStringLiteral("viewportPixelValues"));
+    REQUIRE(valuesOrNull != nullptr);
+    CHECK(valuesOrNull->isReadOnly() == true);
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("Open a drawable World")) == true);
+    CHECK(propertiesOrNull->isHidden() == true);
+    resumeOrNull->trigger();
+    CHECK(workspace.GetPreviewOrNull()->IsPaused() == false);
+    CHECK(stepOrNull->isEnabled() == false);
+}
+
+TEST_CASE("Paused World graph steps exactly once and probes the published attachments",
+          "[editor][render-graph][viewport-step]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(MakeExtraction({.25F, .5F, .75F, 1}, 1));
+    const QString package = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    REQUIRE(preview.Load(package) == RenderGraphPreviewLoad::Staged);
+    QSignalSpy submitted(&preview, &RenderGraphPreview::SubmissionRecorded);
+    QSignalSpy presented(&preview, &RenderGraphPreview::FramePresented);
+    REQUIRE(TickUntil(preview, [&]() { return presented.count() == 1; }) == true);
+    preview.SetPaused(true);
+    const QImage first = preview.GetImage();
+    preview.InspectPixel({0.5, 0.5});
+    REQUIRE(TickUntil(preview, [&]() { return preview.IsReadingPixel() == false; }) == true);
+    const QString values = preview.GetPixelReport();
+    INFO(values.toStdString());
+    CHECK(values.contains(QStringLiteral("Main/color")) == true);
+    CHECK(values.contains(QStringLiteral("RGBA8Unorm")) == true);
+    CHECK(values.contains(QStringLiteral("R 64")) == true);
+    CHECK(values.contains(QStringLiteral("G 128")) == true);
+    CHECK(values.contains(QStringLiteral("B 191")) == true);
+    CHECK(values.contains(QStringLiteral("Main/depth")) == true);
+    CHECK(values.contains(QStringLiteral("Depth32Float")) == true);
+    CHECK(values.contains(QStringLiteral("depth 0.5 (0x3f000000)")) == true);
+    CHECK(submitted.count() == 1);
+    REQUIRE(preview.Step() == true);
+    CHECK(preview.Step() == false);
+    // This later edit belongs to the next step, even if it arrives before submission.
+    preview.SetExtraction(MakeExtraction({1, 0, 0, 1}, 2));
+    REQUIRE(TickUntil(preview, [&]() { return presented.count() == 2; }) == true);
+    CHECK(preview.GetPresentedRevision() == 1);
+    CHECK(preview.GetPresentedRender().Serial == 2);
+    CHECK(preview.GetImage() == first);
+    preview.SetReferenceSize({WIDTH * 2, HEIGHT * 2});
+    REQUIRE(preview.Load(package) == RenderGraphPreviewLoad::Staged);
+    constexpr usize IDLE_TICKS = 16;
+    for (usize tick = 0; tick < IDLE_TICKS; ++tick)
+    {
+        preview.Tick();
+    }
+    CHECK(submitted.count() == 2);
+    CHECK(preview.GetImage() == first);
+    REQUIRE(preview.Step() == true);
+    REQUIRE(TickUntil(preview, [&]() {
+                if (presented.count() == 2)
+                {
+                    CHECK(preview.GetImage() == first);
+                }
+                return presented.count() == 3;
+            }) == true);
+    CHECK(preview.GetPresentedGeneration() == 2);
+    CHECK(preview.GetPresentedRevision() == 2);
+    CHECK(submitted.count() == 3);
+    CheckCenter(preview.GetImage(), 255, 0, 0);
+    const QImage replacement = preview.GetImage();
+    CHECK(preview.Load(QStringLiteral("missing.lurgrt")) == RenderGraphPreviewLoad::Unreadable);
+    CHECK(preview.Step() == false);
+    CHECK(preview.GetImage() == replacement);
+    CHECK(preview.GetDisplayStatus().isEmpty() == false);
+    preview.InspectPixel({0, 0});
+    preview.Tick();
+    preview.Detach();
+    CHECK(preview.IsReadingPixel() == false);
+    CHECK(preview.HasPendingWork() == false);
+}
+
 TEST_CASE("Ray preview advances stochastic samples without a scene edit and raster preview becomes idle",
           "[editor][render-graph][preview][progressive]")
 {
@@ -1535,21 +1692,32 @@ TEST_CASE("Ray preview advances stochastic samples without a scene edit and rast
     REQUIRE(presented.count() >= 1);
     const QImage first = preview.GetImage();
     const uint64 rayGeneration = preview.GetPresentedGeneration();
+    preview.SetPaused(true);
+    const uint32 firstSamples = preview.GetPresentedRender().Samples;
+    REQUIRE(preview.Step() == true);
     REQUIRE(TickUntil(preview, [&]() { return presented.count() >= 2; }) == true);
+    CHECK(preview.GetPresentedRender().Samples == firstSamples + 1);
+    preview.Tick();
+    CHECK(preview.IsStepping() == false);
     const QImage second = preview.GetImage();
     CHECK(second != first);
     CHECK(preview.GetPresentedGeneration() == rayGeneration);
     CHECK(preview.GetPresentedRevision() == 1);
     // Repeating the same extraction revision must not restart history at sample zero.
     preview.SetExtraction(extraction);
+    REQUIRE(preview.Step() == true);
     REQUIRE(TickUntil(preview, [&]() { return presented.count() >= 3; }) == true);
     CHECK(preview.GetImage() != second);
     CHECK(preview.GetPresentedRevision() == 1);
     // Identical inputs isolate a history restart from geometric changes caused by camera movement.
     extraction.Revision = 2;
     preview.SetExtraction(extraction);
+    REQUIRE(preview.Step() == true);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
+    CHECK(preview.GetPresentedRender().Samples == firstSamples);
     CHECK(preview.GetImage() != first);
+    preview.SetPaused(false);
+    REQUIRE(TickUntil(preview, [&]() { return presented.count() > 4; }) == true);
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() != rayGeneration; }) == true);
     const qsizetype rasterFrames = presented.count();

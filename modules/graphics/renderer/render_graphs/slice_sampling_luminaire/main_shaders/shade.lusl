@@ -57,7 +57,7 @@ float32x3 SampleLuminaire(in SceneContext scene,
                           in RayLaunch launch,
                           in PrimaryShadingPoint shadingPoint,
                           in SliceSamplingEstimator estimator,
-                          inout RayQueryContext inoutQueries)
+                          inout RayQueryContext queries)
 {
     uint32 luminaireCount = GetLuminaireCount(scene);
     if (luminaireCount == 0)
@@ -97,7 +97,12 @@ float32x3 SampleLuminaire(in SceneContext scene,
     {
         float32 seedWeight = 0.0;
         float32 guideDensity = 0.0;
-        light = SampleLuminaireSlice(luminaire, receiver, seedSample, branchSample, out seedWeight, out guideDensity);
+        light = SampleLuminaireSlice(luminaire    = luminaire,
+                                     receiver     = receiver,
+                                     seedSample   = seedSample,
+                                     branchSample = branchSample,
+                                     seedWeight   => seedWeight,
+                                     guideDensity => guideDensity);
     }
     else
     {
@@ -110,11 +115,11 @@ float32x3 SampleLuminaire(in SceneContext scene,
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
-    EvaluateStandardBsdf(shadingPoint.Material,
-                         shadingPoint.ViewDirectionWorld,
-                         light.DirectionWorld,
-                         out bsdfValue,
-                         out bsdfDensity);
+    EvaluateStandardBsdf(material            = shadingPoint.Material,
+                         viewDirectionWorld  = shadingPoint.ViewDirectionWorld,
+                         lightDirectionWorld = light.DirectionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
     {
         return float32x3(0);
@@ -128,7 +133,10 @@ float32x3 SampleLuminaire(in SceneContext scene,
     shadowRay.HasFiniteEndpoint = true;
     shadowRay.HasSample = true;
     // An occluded or failed query adds nothing; a failure has latched queries.HasFailed.
-    if (TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, shadowRay) != SceneQuery::Miss)
+    if (TestVisibility(scene    = scene,
+                       queries <=> queries,
+                       receiver = shadingPoint.Hit,
+                       light    = shadowRay) != SceneQuery::Miss)
     {
         return float32x3(0);
     }
@@ -141,9 +149,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
 float32x3 ShadeEstimator(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                          in RayLaunch launch,
                          in SliceSamplingEstimator estimator,
-                         inout RayQueryContext inoutQueries)
+                         inout RayQueryContext queries)
 {
-    RayQueryContext passQueries = inoutQueries;
+    RayQueryContext passQueries = queries;
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
     // The first pass traces and records the camera ray. A failed primary query is recorded too, so every comparison
@@ -151,40 +159,60 @@ float32x3 ShadeEstimator(in RWStructuredBuffer<uint32x4> inputWords, in SceneCon
     bool isPrimary = estimator == SliceSamplingEstimator::DefensiveSlice;
     bool hasRecord =
         isPrimary == false ||
-        TraceAndStorePrimaryHit(inputWords, scene, launch, inout passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
+        TraceAndStorePrimaryHit(hits                 = inputWords,
+                                scene                = scene,
+                                launch               = launch,
+                                inoutQueries        <=> passQueries,
+                                jitterDimensionFirst = PRIMARY_RANDOM_DIMENSION_FIRST) !=
         SceneQuery::Failure;
     // Returns false for a primary miss (radiance is the environment) or a failure (radiance is 0); on success radiance
     // is the surface's emission.
-    if (hasRecord == true && TryLoadPrimaryShadingPoint(inputWords,
-                                                        scene,
-                                                        launch,
-                                                        SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
-                                                        inout passQueries,
-                                                        out shadingPoint,
-                                                        out radiance) == true)
+    if (hasRecord == true && TryLoadPrimaryShadingPoint(hits                        = inputWords,
+                                                        scene                       = scene,
+                                                        launch                      = launch,
+                                                        specularChainDimensionFirst = SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                                        inoutQueries               <=> passQueries,
+                                                        outPoint                    => shadingPoint,
+                                                        outRadiance                 => radiance) == true)
     {
-        radiance += shadingPoint.Throughput * SampleLuminaire(scene, launch, shadingPoint, estimator, inout passQueries);
+        radiance += shadingPoint.Throughput * SampleLuminaire(scene        = scene,
+                                                              launch       = launch,
+                                                              shadingPoint = shadingPoint,
+                                                              estimator    = estimator,
+                                                              queries     <=> passQueries);
         if (IsRadianceFinite(radiance) == false || any(radiance < float32x3(0.0)) == true)
         {
-            FailSceneQuery(inout passQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> passQueries, reason = SCENE_FAILURE_INVALID_RADIANCE);
             radiance = float32x3(0.0);
         }
     }
-    inoutQueries = passQueries;
+    queries = passQueries;
     return radiance;
 }
 
-float32x3 ShadeDefensiveSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeDefensiveSliceSamplingResources resources)
+float32x3 ShadeDefensiveSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeDefensiveSliceSamplingResources resources)
 {
-    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::DefensiveSlice, inout inoutQueries);
+    return ShadeEstimator(inputWords = resources.Hits.Words,
+                          scene      = scene,
+                          launch     = launch,
+                          estimator  = SliceSamplingEstimator::DefensiveSlice,
+                          queries   <=> queries);
 }
 
-float32x3 ShadeSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeSliceSamplingResources resources)
+float32x3 ShadeSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeSliceSamplingResources resources)
 {
-    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::Slice, inout inoutQueries);
+    return ShadeEstimator(inputWords = resources.Hits.Words,
+                          scene      = scene,
+                          launch     = launch,
+                          estimator  = SliceSamplingEstimator::Slice,
+                          queries   <=> queries);
 }
 
-float32x3 ShadeUniformArea(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeUniformAreaResources resources)
+float32x3 ShadeUniformArea(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeUniformAreaResources resources)
 {
-    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::UniformArea, inout inoutQueries);
+    return ShadeEstimator(inputWords = resources.Hits.Words,
+                          scene      = scene,
+                          launch     = launch,
+                          estimator  = SliceSamplingEstimator::UniformArea,
+                          queries   <=> queries);
 }

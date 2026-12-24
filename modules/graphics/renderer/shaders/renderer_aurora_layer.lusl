@@ -67,7 +67,7 @@ float32 GetAuroraShellExit(float32 height, float32 zenithCosine, float32 shellHe
     return projection > 0 ? squaredDifference / (root + projection) : root - projection;
 }
 
-bool ClipAuroraAxis(float32 eye, float32 direction, float32 minimum, float32 maximum, inout float32x2 inoutRange)
+bool ClipAuroraAxis(float32 eye, float32 direction, float32 minimum, float32 maximum, inout float32x2 range)
 {
     if (abs(direction) < DIRECTION_EPSILON)
     {
@@ -75,9 +75,9 @@ bool ClipAuroraAxis(float32 eye, float32 direction, float32 minimum, float32 max
     }
     float32 first = (minimum - eye) / direction;
     float32 second = (maximum - eye) / direction;
-    inoutRange.x = max(inoutRange.x, min(first, second));
-    inoutRange.y = min(inoutRange.y, max(first, second));
-    return inoutRange.x < inoutRange.y;
+    range.x = max(range.x, min(first, second));
+    range.y = min(range.y, max(first, second));
+    return range.x < range.y;
 }
 
 float32 GetAuroraRibbonOffset(float32 alongRibbonKilometres, float32 phase)
@@ -199,11 +199,11 @@ float32x3 IntegrateAuroraLayer(in AuroraLayerParameters aurora,
     float32x2 eyeAurora = radius * float32x2(dot(upWorld, aurora.AxisXWorld.xyz), dot(upWorld, aurora.AxisZWorld.xyz));
     float32x2 directionAurora =
         float32x2(dot(directionWorld, aurora.AxisXWorld.xyz), dot(directionWorld, aurora.AxisZWorld.xyz));
-    if (ClipAuroraAxis(eyeAurora.x,
-                       directionAurora.x,
-                       -AURORA_HALF_LENGTH_KILOMETRES,
-                       AURORA_HALF_LENGTH_KILOMETRES,
-                       inout range) == false)
+    if (ClipAuroraAxis(eye       = eyeAurora.x,
+                       direction = directionAurora.x,
+                       minimum   = -AURORA_HALF_LENGTH_KILOMETRES,
+                       maximum   = AURORA_HALF_LENGTH_KILOMETRES,
+                       range    <=> range) == false)
     {
         return float32x3(0);
     }
@@ -231,11 +231,11 @@ float32x3 IntegrateAuroraLayer(in AuroraLayerParameters aurora,
         float32 extent =
             AURORA_WIDE_FOLD_KILOMETRES + AURORA_NARROW_FOLD_KILOMETRES + AURORA_RIPPLE_KILOMETRES + halfWidth;
         float32x2 ribbonRange = range;
-        if (ClipAuroraAxis(eyeAurora.y,
-                           directionAurora.y,
-                           center - extent,
-                           center + extent + AURORA_ARC_BEND_KILOMETRES,
-                           inout ribbonRange) == false)
+        if (ClipAuroraAxis(eye       = eyeAurora.y,
+                           direction = directionAurora.y,
+                           minimum   = center - extent,
+                           maximum   = center + extent + AURORA_ARC_BEND_KILOMETRES,
+                           range    <=> ribbonRange) == false)
         {
             continue;
         }

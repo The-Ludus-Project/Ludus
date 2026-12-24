@@ -14,11 +14,21 @@
         uint32 observed = 0;
         if (isCaustic == true)
         {
-            CompareExchangeGraphWord(inputWords, address, 1, expected, value, out observed);
+            CompareExchangeGraphWord(words       = inputWords,
+                                     index       = address,
+                                     component   = 1,
+                                     expected    = expected,
+                                     value       = value,
+                                     outPrevious => observed);
         }
         else
         {
-            CompareExchangeGraphWord(inputWords, address, 0, expected, value, out observed);
+            CompareExchangeGraphWord(words       = inputWords,
+                                     index       = address,
+                                     component   = 0,
+                                     expected    = expected,
+                                     value       = value,
+                                     outPrevious => observed);
         }
         if (observed == expected)
         {
@@ -27,9 +37,12 @@
         expected = observed;
     }
 }
-float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResetPhotonMapResources resources)
+float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResetPhotonMapResources resources)
 {
-    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(inputWords = resources.Pool.Words,
+                         scene      = scene,
+                         launch     = launch,
+                         queries   <=> queries) == false)
     {
         return float32x3(0);
     }
@@ -44,14 +57,14 @@ float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQu
                                 in uint32x4 key,
                                 in float32x2 directionUv,
                                 in float32 fluxScale,
-                                inout RayQueryContext inoutQueries,
-                                out Ray outRay,
-                                out float32x3 outFlux)
+                                inout RayQueryContext queries,
+                                out Ray ray,
+                                out float32x3 flux)
 {
-    outRay = 0;
-    outFlux = float32x3(0);
+    ray = 0;
+    flux = float32x3(0);
     LightInfo light = GetLightInfo(scene, lightIndex);
-    outRay.MaxDistanceWorld = FG_MAXIMUM_DISTANCE_WORLD;
+    ray.MaxDistanceWorld = FG_MAXIMUM_DISTANCE_WORLD;
     if (light.Kind == SceneLightKind::Mesh)
     {
         float32x3 shape = SampleFgRandomTriple(key.xy, key.w, key.z, FG_SOURCE_FIRST_DIMENSION);
@@ -87,30 +100,33 @@ float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQu
         }
         // The engine's zero-specular-probability proposal is exactly a cosine hemisphere.
         float32x3 directionWorld = SampleScatteringBsdf(normalWorld, normalWorld, 1, 0, float32x3(0, directionUv));
-        outRay = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
-        outFlux = EvaluateEmission(scene, hit, directionWorld) * (area * PI * faceScale * fluxScale);
+        ray = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
+        flux = EvaluateEmission(scene, hit, directionWorld) * (area * PI * faceScale * fluxScale);
     }
     else if (light.Kind == SceneLightKind::Point || light.Kind == SceneLightKind::Spot)
     {
         float32 cosine = 1 - 2 * directionUv.x;
         float32 radius = sqrt(max(0, 1 - cosine * cosine));
         float32 angle = 2 * PI * directionUv.y;
-        outRay.OriginWorld = light.PositionWorld;
-        outRay.DirectionWorld = float32x3(radius * cos(angle), cosine, radius * sin(angle));
+        ray.OriginWorld = light.PositionWorld;
+        ray.DirectionWorld = float32x3(radius * cos(angle), cosine, radius * sin(angle));
         float32 cone = 1;
         if (light.Kind == SceneLightKind::Spot)
         {
-            cone = saturate((dot(outRay.DirectionWorld, light.DirectionWorld) - light.OuterCos) /
+            cone = saturate((dot(ray.DirectionWorld, light.DirectionWorld) - light.OuterCos) /
                             (light.InnerCos - light.OuterCos));
             cone *= cone;
         }
-        outFlux = light.Intensity * (4 * PI * cone * fluxScale);
+        flux = light.Intensity * (4 * PI * cone * fluxScale);
     }
-    return any(outFlux > float32x3(0.0)) == true;
+    return any(flux > float32x3(0.0)) == true;
 }
-float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in TracePhotonsResources resources)
+float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in TracePhotonsResources resources)
 {
-    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(inputWords = resources.Pool.Words,
+                         scene      = scene,
+                         launch     = launch,
+                         queries   <=> queries) == false)
     {
         return float32x3(0);
     }
@@ -149,7 +165,12 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
         if (IS_FG_GUIDING_ENABLED == true)
         {
             float32 probability = asfloat(resources.Pool.Words[address + 1 + cell].x);
-            counts[cell] = AssignFgDirectionQuota(probability, lightPaths, localPath, cell, inout assigned, inout chosenCell);
+            counts[cell] = AssignFgDirectionQuota(probability = probability,
+                                                  lightPaths  = lightPaths,
+                                                  localPath   = localPath,
+                                                  cell        = cell,
+                                                  assigned   <=> assigned,
+                                                  chosenCell <=> chosenCell);
         }
     }
     uint32 residual = lightPaths - assigned;
@@ -158,7 +179,14 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
     float32 fluxScale = ComputeFgFluxScale(counts[cell], residual);
     Ray ray = 0;
     float32x3 flux = float32x3(0.0);
-    bool hasRay = TryEmitFgPhoton(scene, light, key, directionUv, fluxScale, inout inoutQueries, out ray, out flux);
+    bool hasRay = TryEmitFgPhoton(scene       = scene,
+                                  lightIndex  = light,
+                                  key         = key,
+                                  directionUv = directionUv,
+                                  fluxScale   = fluxScale,
+                                  queries    <=> queries,
+                                  ray         => ray,
+                                  flux        => flux);
     bool isCaustic = false;
     LightInfo source = GetLightInfo(scene, light);
     for (uint32 depth = 0; depth < FG_MAXIMUM_PHOTON_DEPTH; ++depth)
@@ -171,11 +199,15 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
         if (hasRay == true && depth < FG_PHOTON_BOUNCES)
         {
             SurfaceHit hit = 0;
-            hasRay = TraceClosest(scene, inout inoutQueries, ray, out hit) == SceneQuery::Surface;
+            hasRay = TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit) == SceneQuery::Surface;
             FgPoint point = 0;
             if (hasRay == true)
             {
-                hasRay = TryMakeFgPoint(scene, hit, -ray.DirectionWorld, inout inoutQueries, out point);
+                hasRay = TryMakeFgPoint(scene              = scene,
+                                        hit                = hit,
+                                        viewDirectionWorld = -ray.DirectionWorld,
+                                        queries           <=> queries,
+                                        point              => point);
             }
             if (hasRay == true)
             {
@@ -204,11 +236,11 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                     photon.NextGrid = ExchangeFgHead(resources.Pool.Words, FG_HEAD_OFFSET + bucket, false, index);
                     uint32 pixel = 0;
                     float32 jacobian = 0.0;
-                    if (isCaustic == true && TryProjectFgPhoton(launch,
-                                                                hit.PositionWorld,
-                                                                point.Material.ShadingNormalWorld,
-                                                                out pixel,
-                                                                out jacobian) == true)
+                    if (isCaustic == true && TryProjectFgPhoton(launch        = launch,
+                                                                positionWorld = hit.PositionWorld,
+                                                                normalWorld   = point.Material.ShadingNormalWorld,
+                                                                pixel         => pixel,
+                                                                jacobian      => jacobian) == true)
                     {
                         IncidentLightSample camera = 0;
                         camera.DirectionWorld = normalize(launch.CameraPositionWorld - hit.PositionWorld);
@@ -217,7 +249,10 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                         camera.TriangleIndex = FG_INVALID;
                         camera.HasFiniteEndpoint = true;
                         camera.HasSample = true;
-                        if (TestVisibility(scene, inout inoutQueries, hit, camera) == SceneQuery::Miss)
+                        if (TestVisibility(scene    = scene,
+                                           queries <=> queries,
+                                           receiver = hit,
+                                           light    = camera) == SceneQuery::Miss)
                         {
                             photon.NextCaustic = ExchangeFgHead(resources.Pool.Words, FG_HEAD_OFFSET + pixel, true, index);
                         }
@@ -227,14 +262,14 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                 float32x3 directionWorld = float32x3(0.0);
                 float32x3 weight = float32x3(0.0);
                 hasRay = depth + 1 < FG_PHOTON_BOUNCES &&
-                    TrySampleFgBsdf(point,
-                                    SampleFgRandomTriple(key.xy,
-                                                         path,
-                                                         key.z,
-                                                         FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1 +
-                                                         depth * FG_VERTEX_DIMENSIONS),
-                                    out directionWorld,
-                                    out weight) == true;
+                    TrySampleFgBsdf(point          = point,
+                                    samples        = SampleFgRandomTriple(key.xy,
+                                                                          path,
+                                                                          key.z,
+                                                                          FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1 +
+                                                                          depth * FG_VERTEX_DIMENSIONS),
+                                    directionWorld => directionWorld,
+                                    weight         => weight) == true;
                 if (hasRay == true)
                 {
                     flux *= weight;
@@ -244,11 +279,11 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
         }
         if (IsFiniteBits(flux) == false || any(flux < float32x3(0.0)) == true)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
             hasRay = false;
         }
         StoreFgPhoton(resources.Pool.Words, resources.Pool.Words, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS, photon);
     }
-    RecordFgPoolFailure(resources.Pool.Words, inoutQueries);
+    RecordFgPoolFailure(resources.Pool.Words, queries);
     return float32x3(0);
 }

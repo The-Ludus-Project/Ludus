@@ -17,7 +17,12 @@ void ValidateFigure17Solver(in uint32x3 threadIndex : DispatchThreadId)
     float32x4 initial = inputs[record + RAY_ORIGIN_INPUT_RECORD];
     float32x2 coordinatesUv;
     bool hasRoot =
-        SolveTwoStage(receiverWorld, lightWorld, first.xy, initial.xy, initial.zw, out coordinatesUv);
+        SolveTwoStage(receiverWorld = receiverWorld,
+                      lightWorld    = lightWorld,
+                      target        = first.xy,
+                      initialUv     = initial.xy,
+                      normalDraw    = initial.zw,
+                      coordinatesUv => coordinatesUv);
     results[index * OUTPUT_RECORD_COUNT] = float32x4(coordinatesUv, hasRoot == true ? 1.0 : 0.0, 0);
     results[index * OUTPUT_RECORD_COUNT + 1] = 0;
     results[index * OUTPUT_RECORD_COUNT + 2] = 0;

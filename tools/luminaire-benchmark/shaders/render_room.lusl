@@ -35,22 +35,22 @@ bool TryIntersectRoom(in float32x3 originWorld,
                       in float32x3 directionWorld,
                       in uint32 ignoredTriangle,
                       in float32 farDistanceWorld,
-                      out float32 outDistanceWorld,
-                      out float32x3 outNormalWorld,
-                      out uint32 outTriangle)
+                      out float32 distanceWorld,
+                      out float32x3 normalWorld,
+                      out uint32 triangle)
 {
     uint32 records = triangles.GetDimensions();
-    outDistanceWorld = farDistanceWorld;
-    outNormalWorld = 0;
-    outTriangle = ROOM_INVALID_TRIANGLE;
+    distanceWorld = farDistanceWorld;
+    normalWorld = 0;
+    triangle = ROOM_INVALID_TRIANGLE;
     [loop]
-    for (uint32 triangle = 0; triangle < records / ROOM_RECORDS_PER_TRIANGLE; ++triangle)
+    for (uint32 candidateTriangle = 0; candidateTriangle < records / ROOM_RECORDS_PER_TRIANGLE; ++candidateTriangle)
     {
-        if (triangle == ignoredTriangle)
+        if (candidateTriangle == ignoredTriangle)
         {
             continue;
         }
-        uint32 base = triangle * ROOM_RECORDS_PER_TRIANGLE;
+        uint32 base = candidateTriangle * ROOM_RECORDS_PER_TRIANGLE;
         float32x3 firstWorld = triangles[base].xyz;
         float32x3 edgeFirstWorld = triangles[base + 1].xyz - firstWorld;
         float32x3 edgeSecondWorld = triangles[base + 2].xyz - firstWorld;
@@ -66,14 +66,14 @@ bool TryIntersectRoom(in float32x3 originWorld,
         float32x3 secondCrossedWorld = cross(offsetWorld, edgeFirstWorld);
         float32 v = dot(directionWorld, secondCrossedWorld) * inverse;
         float32 t = dot(edgeSecondWorld, secondCrossedWorld) * inverse;
-        if (u >= 0 && v >= 0 && u + v <= 1 && t > ROOM_RAY_EPSILON_WORLD && t < outDistanceWorld)
+        if (u >= 0 && v >= 0 && u + v <= 1 && t > ROOM_RAY_EPSILON_WORLD && t < distanceWorld)
         {
-            outDistanceWorld = t;
-            outNormalWorld = triangles[base + ROOM_RECORDS_PER_TRIANGLE - 1].xyz;
-            outTriangle = triangle;
+            distanceWorld = t;
+            normalWorld = triangles[base + ROOM_RECORDS_PER_TRIANGLE - 1].xyz;
+            triangle = candidateTriangle;
         }
     }
-    return outTriangle != ROOM_INVALID_TRIANGLE;
+    return triangle != ROOM_INVALID_TRIANGLE;
 }
 
 float32 DrawRoomRandom(in uint32x2 pixel, in uint32 sampleIndex, in uint32 dimension)
@@ -106,13 +106,13 @@ void RenderRoomPixel(in uint32x2 pixel, in bool isPureLight)
     float32 distanceWorld;
     float32x3 normalWorld;
     uint32 triangle;
-    bool hasHit = TryIntersectRoom(originWorld,
-                                   directionWorld,
-                                   ROOM_INVALID_TRIANGLE,
-                                   ROOM_CAMERA_DISTANCE_WORLD * ROOM_CAMERA_DISTANCE_WORLD,
-                                   out distanceWorld,
-                                   out normalWorld,
-                                   out triangle);
+    bool hasHit = TryIntersectRoom(originWorld      = originWorld,
+                                   directionWorld   = directionWorld,
+                                   ignoredTriangle  = ROOM_INVALID_TRIANGLE,
+                                   farDistanceWorld = ROOM_CAMERA_DISTANCE_WORLD * ROOM_CAMERA_DISTANCE_WORLD,
+                                   distanceWorld    => distanceWorld,
+                                   normalWorld      => normalWorld,
+                                   triangle         => triangle);
     float32x3 positionWorld = originWorld + distanceWorld * directionWorld;
     Luminaire luminaire = MakeRoomLuminaire();
     LuminaireReceiver receiver = MakeLuminaireReceiver(luminaire, positionWorld);
@@ -151,13 +151,13 @@ void RenderRoomPixel(in uint32x2 pixel, in bool isPureLight)
                     float32x3 visibilityNormalWorld;
                     uint32 visibilityTriangle;
                     float32 maximumWorld = length(light.PositionWorld - positionWorld) - ROOM_RAY_EPSILON_WORLD;
-                    bool isOccluded = TryIntersectRoom(positionWorld + normalWorld * ROOM_RAY_EPSILON_WORLD,
-                                                       light.DirectionWorld,
-                                                       triangle,
-                                                       maximumWorld,
-                                                       out visibilityDistanceWorld,
-                                                       out visibilityNormalWorld,
-                                                       out visibilityTriangle);
+                    bool isOccluded = TryIntersectRoom(originWorld      = positionWorld + normalWorld * ROOM_RAY_EPSILON_WORLD,
+                                                       directionWorld   = light.DirectionWorld,
+                                                       ignoredTriangle  = triangle,
+                                                       farDistanceWorld = maximumWorld,
+                                                       distanceWorld    => visibilityDistanceWorld,
+                                                       normalWorld      => visibilityNormalWorld,
+                                                       triangle         => visibilityTriangle);
                     if (isOccluded == false)
                     {
                         value = light.RadianceOverDensity * (cosine / PI);

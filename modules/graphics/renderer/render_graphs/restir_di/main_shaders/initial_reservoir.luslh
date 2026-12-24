@@ -8,7 +8,7 @@
 
 #include "initial_candidate_proposal.luslh"
 
-void GenerateInitialReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext inoutQueries)
+void GenerateInitialReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext queries)
 {
     Reservoir result = MakeReceiverReservoir(scene, launch, hit);
     float32 weightSum = 0;
@@ -17,13 +17,17 @@ void GenerateInitialReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWS
     if (material.IsValid == true && any(surfaceEmission > float32x3(0.0)) == false && GetEmitterCount(scene) > 0)
     {
         INITIAL_CANDIDATE_PROPOSAL proposal = 0;
-        bool hasCandidates = proposal.TryPrepare(scene, hit, inout inoutQueries);
+        bool hasCandidates = proposal.TryPrepare(scene = scene, receiver = hit, queries <=> queries);
         for (uint32 i = 0; hasCandidates == true && i < RESTIR_INITIAL_CANDIDATE_COUNT; ++i)
         {
             EmitterCandidate candidate = 0;
-            if (proposal.TrySample(scene, hit, i, inout inoutQueries, out candidate) == false)
+            if (proposal.TrySample(scene          = scene,
+                                   receiver       = hit,
+                                   candidate      = i,
+                                   queries       <=> queries,
+                                   drawnCandidate => candidate) == false)
             {
-                if (inoutQueries.HasFailed == true)
+                if (queries.HasFailed == true)
                 {
                     break;
                 }
@@ -34,28 +38,32 @@ void GenerateInitialReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWS
             // The estimator divides by the joint area density, never by the selection mass alone.
             if (IsFiniteBits(candidate.PdfArea) == false || candidate.PdfArea <= 0)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
                 break;
             }
             if (GetSurfaceHit(scene, candidate.TriangleIndex, candidate.Barycentric).IsValid == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_LIGHT_SAMPLE);
                 break;
             }
             float32 weight = EvaluateSampleTarget(scene, hit, candidate.TriangleIndex, candidate.Barycentric) / candidate.PdfArea;
-            StreamReservoir(candidate.TriangleIndex,
-                            candidate.Barycentric,
-                            weight,
-                            1,
-                            SampleUniformFloat01(inout inoutQueries),
-                            inout result,
-                            inout weightSum,
-                            inout inoutQueries);
+            StreamReservoir(triangleIndex  = candidate.TriangleIndex,
+                            barycentric    = candidate.Barycentric,
+                            weight         = weight,
+                            candidateCount = 1,
+                            randomValue    = SampleUniformFloat01(queries <=> queries),
+                            reservoir     <=> result,
+                            weightSum     <=> weightSum,
+                            queries       <=> queries);
         }
-        FinalizeReservoir(scene, hit, weightSum, inout result, inout inoutQueries);
+        FinalizeReservoir(scene      = scene,
+                          receiver   = hit,
+                          weightSum  = weightSum,
+                          reservoir <=> result,
+                          queries   <=> queries);
     }
-    if (inoutQueries.HasFailed == false)
+    if (queries.HasFailed == false)
     {
-        StoreReservoir(inputWords, outputWords, inoutQueries.RandomPixel, false, result);
+        StoreReservoir(inputWords, outputWords, queries.RandomPixel, false, result);
     }
 }

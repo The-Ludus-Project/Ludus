@@ -5,32 +5,37 @@
 
 // Fresh UCW in the source receiver's solid-angle measure, including empty outcomes.
 // No temporal history is used; null initial endpoints still represent one proposal.
-float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in InitializePairwiseGiResources resources)
+float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in InitializePairwiseGiResources resources)
 {
     if (HasRecordCapacity(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, launch, RESERVOIR_RECORD_WORDS, 0) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     Reservoir result = MakeEmptyReservoir(scene, launch);
     Receiver receiver = 0;
-    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true)
+    if (TryTraceReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver) == true)
     {
-        SampleRecord initial = MakeInitialGiSample(scene, launch, receiver, inout inoutQueries);
+        SampleRecord initial = MakeInitialGiSample(scene    = scene,
+                                                   launch   = launch,
+                                                   receiver = receiver,
+                                                   queries <=> queries);
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
         result.ReceiverBarycentric = receiver.Hit.Barycentric;
         result.CandidateCount = 1;
         result.Sample = initial.Sample;
         if (initial.HasFailed == true)
         {
-            FailSceneQuery(inout inoutQueries, initial.FailureReason);
+            FailSceneQuery(queries <=> queries, reason = initial.FailureReason);
         }
         else if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX &&
-                 TryComputePairwiseContributionWeight(1, initial.SourcePdf, inout result.Weight) == false)
+                 TryComputePairwiseContributionWeight(weightSum      = 1,
+                                                      selectedTarget = initial.SourcePdf,
+                                                      inoutWeight   <=> result.Weight) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
     }
-    FinishReservoir(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, FIRST_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, FIRST_BUFFER, launch, result, queries);
     return float32x3(0);
 }

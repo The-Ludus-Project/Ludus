@@ -29,10 +29,10 @@ bool TryShadeAnalyticLights(in SceneContext scene,
                             in SurfaceHit hit,
                             in MaterialSample material,
                             in float32x3 viewDirectionWorld,
-                            inout RayQueryContext inoutQueries,
-                            out float32x3 outRadiance)
+                            inout RayQueryContext queries,
+                            out float32x3 radiance)
 {
-    outRadiance = float32x3(0.0);
+    radiance = float32x3(0.0);
     uint32 shadowRays = 0;
     uint32 lightCount = GetLightCount(scene);
     for (uint32 lightIndex = 0; lightIndex < lightCount; ++lightIndex)
@@ -41,12 +41,12 @@ bool TryShadeAnalyticLights(in SceneContext scene,
         {
             break;
         }
-        IncidentLightSample light = SampleIncidentLight(scene,
-                                                        lightIndex,
-                                                        hit,
-                                                        launch,
-                                                        SHADE_INCIDENT_DIMENSION_FIRST,
-                                                        inout inoutQueries);
+        IncidentLightSample light = SampleIncidentLight(scene          = scene,
+                                                        lightIndex     = lightIndex,
+                                                        receiver       = hit,
+                                                        launch         = launch,
+                                                        firstDimension = SHADE_INCIDENT_DIMENSION_FIRST,
+                                                        inoutQueries  <=> queries);
         if (light.HasSample == false || any(light.IncidentCoefficient > float32x3(0.0)) == false)
         {
             continue;
@@ -55,11 +55,11 @@ bool TryShadeAnalyticLights(in SceneContext scene,
         float32 cosSurface = ComputeStandardBsdfCosine(material, viewDirectionWorld, light.DirectionWorld);
         float32x3 bsdfValue = float32x3(0.0);
         float32 bsdfPdfSolidAngle = 0.0;
-        EvaluateStandardBsdf(material,
-                             viewDirectionWorld,
-                             light.DirectionWorld,
-                             out bsdfValue,
-                             out bsdfPdfSolidAngle);
+        EvaluateStandardBsdf(material            = material,
+                             viewDirectionWorld  = viewDirectionWorld,
+                             lightDirectionWorld = light.DirectionWorld,
+                             outValue            => bsdfValue,
+                             outPdf              => bsdfPdfSolidAngle);
         if (cosSurface <= 0.0 || any(bsdfValue > float32x3(0.0)) == false)
         {
             continue;
@@ -67,7 +67,7 @@ bool TryShadeAnalyticLights(in SceneContext scene,
         if (shadowRays < MAXIMUM_SHADOW_RAYS_PER_SURFACE)
         {
             shadowRays += 1;
-            SceneQuery visibility = TestVisibility(scene, inout inoutQueries, hit, light);
+            SceneQuery visibility = TestVisibility(scene = scene, queries <=> queries, receiver = hit, light = light);
             if (visibility == SceneQuery::Failure)
             {
                 return false;
@@ -77,7 +77,7 @@ bool TryShadeAnalyticLights(in SceneContext scene,
                 continue;
             }
         }
-        outRadiance += bsdfValue * light.IncidentCoefficient * cosSurface;
+        radiance += bsdfValue * light.IncidentCoefficient * cosSurface;
     }
     return true;
 }
@@ -86,17 +86,17 @@ bool TryShadeAnalyticLights(in SceneContext scene,
 /// and latches the failure for invalid scene data.
 bool TryEvaluateUnitMaterial(in SceneContext scene,
                              in SurfaceHit hit,
-                             inout RayQueryContext inoutQueries,
-                             out MaterialSample outMaterial)
+                             inout RayQueryContext queries,
+                             out MaterialSample material)
 {
-    outMaterial = EvaluateMaterial(scene, hit);
-    float32 normalLengthSquared = dot(outMaterial.ShadingNormalWorld, outMaterial.ShadingNormalWorld);
-    if (outMaterial.IsValid == false || normalLengthSquared <= 0.0)
+    material = EvaluateMaterial(scene, hit);
+    float32 normalLengthSquared = dot(material.ShadingNormalWorld, material.ShadingNormalWorld);
+    if (material.IsValid == false || normalLengthSquared <= 0.0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return false;
     }
-    outMaterial.ShadingNormalWorld *= rsqrt(normalLengthSquared);
+    material.ShadingNormalWorld *= rsqrt(normalLengthSquared);
     return true;
 }
 
@@ -106,16 +106,16 @@ bool TryShadeReflection(in SceneContext scene,
                         in RayLaunch launch,
                         in SurfaceHit receiver,
                         in float32x3 directionWorld,
-                        inout RayQueryContext inoutQueries,
-                        out float32x3 outRadiance)
+                        inout RayQueryContext queries,
+                        out float32x3 radiance)
 {
-    outRadiance = float32x3(0.0);
+    radiance = float32x3(0.0);
     Ray ray = SpawnSurfaceRay(receiver, directionWorld, REFLECTION_MAXIMUM_DISTANCE_WORLD);
     SurfaceHit hit = 0;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit);
     if (status == SceneQuery::Miss)
     {
-        outRadiance = EvaluateEnvironment(scene, directionWorld);
+        radiance = EvaluateEnvironment(scene, directionWorld);
         return true;
     }
     if (status != SceneQuery::Surface)
@@ -123,25 +123,31 @@ bool TryShadeReflection(in SceneContext scene,
         return false;
     }
     MaterialSample material = 0;
-    if (TryEvaluateUnitMaterial(scene, hit, inout inoutQueries, out material) == false)
+    if (TryEvaluateUnitMaterial(scene = scene, hit = hit, queries <=> queries, material => material) == false)
     {
         return false;
     }
     float32x3 viewDirectionWorld = -directionWorld;
     float32x3 direct = float32x3(0.0);
-    if (TryShadeAnalyticLights(scene, launch, hit, material, viewDirectionWorld, inout inoutQueries, out direct) ==
+    if (TryShadeAnalyticLights(scene              = scene,
+                               launch             = launch,
+                               hit                = hit,
+                               material           = material,
+                               viewDirectionWorld = viewDirectionWorld,
+                               queries           <=> queries,
+                               radiance           => direct) ==
         false)
     {
         return false;
     }
-    outRadiance = EvaluateEmission(scene, hit, viewDirectionWorld) + direct;
+    radiance = EvaluateEmission(scene, hit, viewDirectionWorld) + direct;
     return true;
 }
 
-float32x3 ShadeReflections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeReflections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     SurfaceHit hit = 0;
-    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    SceneQuery status = LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit);
     if (status == SceneQuery::Miss)
     {
         return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
@@ -152,13 +158,19 @@ float32x3 ShadeReflections(in SceneContext scene, in RayLaunch launch, inout Ray
     }
 
     MaterialSample material = 0;
-    if (TryEvaluateUnitMaterial(scene, hit, inout inoutQueries, out material) == false)
+    if (TryEvaluateUnitMaterial(scene = scene, hit = hit, queries <=> queries, material => material) == false)
     {
         return float32x3(0.0);
     }
     float32x3 viewDirectionWorld = -launch.CameraRay.DirectionWorld;
     float32x3 direct = float32x3(0.0);
-    if (TryShadeAnalyticLights(scene, launch, hit, material, viewDirectionWorld, inout inoutQueries, out direct) ==
+    if (TryShadeAnalyticLights(scene              = scene,
+                               launch             = launch,
+                               hit                = hit,
+                               material           = material,
+                               viewDirectionWorld = viewDirectionWorld,
+                               queries           <=> queries,
+                               radiance           => direct) ==
         false)
     {
         return float32x3(0.0);
@@ -167,25 +179,30 @@ float32x3 ShadeReflections(in SceneContext scene, in RayLaunch launch, inout Ray
 
     // Both draws are taken for every surface, so a pixel's stream addresses do not depend on its material.
     // Separate statements fix the order of the two draws.
-    float32 radiusSample = SampleUniformFloat01(inout inoutQueries);
-    float32 angleSample = SampleUniformFloat01(inout inoutQueries);
+    float32 radiusSample = SampleUniformFloat01(queries <=> queries);
+    float32 angleSample = SampleUniformFloat01(queries <=> queries);
     float32x3 directionWorld =
         SampleStandardSpecularLobe(material, viewDirectionWorld, float32x2(radiusSample, angleSample));
     // A zero direction is the ordinary rejection: no specular lobe, or a reflection below the surface.
-    if (inoutQueries.HasFailed == false && any(directionWorld != float32x3(0.0)) == true)
+    if (queries.HasFailed == false && any(directionWorld != float32x3(0.0)) == true)
     {
         float32x3 lobeValue = float32x3(0.0);
         float32 lobePdfSolidAngle = 0.0;
-        EvaluateStandardSpecularLobe(material,
-                                     viewDirectionWorld,
-                                     directionWorld,
-                                     out lobeValue,
-                                     out lobePdfSolidAngle);
+        EvaluateStandardSpecularLobe(material            = material,
+                                     viewDirectionWorld  = viewDirectionWorld,
+                                     lightDirectionWorld = directionWorld,
+                                     outValue            => lobeValue,
+                                     outPdf              => lobePdfSolidAngle);
         float32 cosSurface = dot(material.ShadingNormalWorld, directionWorld);
         if (lobePdfSolidAngle > 0.0 && cosSurface > 0.0 && any(lobeValue > float32x3(0.0)) == true)
         {
             float32x3 reflected = float32x3(0.0);
-            if (TryShadeReflection(scene, launch, hit, directionWorld, inout inoutQueries, out reflected) == false)
+            if (TryShadeReflection(scene          = scene,
+                                   launch         = launch,
+                                   receiver       = hit,
+                                   directionWorld = directionWorld,
+                                   queries       <=> queries,
+                                   radiance       => reflected) == false)
             {
                 return float32x3(0.0);
             }
@@ -194,7 +211,7 @@ float32x3 ShadeReflections(in SceneContext scene, in RayLaunch launch, inout Ray
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         return float32x3(0.0);
     }
     return radiance;

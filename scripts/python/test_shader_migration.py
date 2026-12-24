@@ -50,25 +50,41 @@ class ShaderMigrationTests(unittest.TestCase):
 
     def test_preview_changes_nothing_and_write_publishes_the_previewed_text(self):
         self.assertGreater(len(self.sources), 2)
-        preview = self.migrate(should_rename=True)
+        preview = self.migrate()
         self.assertEqual((preview['files'], preview['written']), (sorted(self.sources), False), preview['notes'])
         self.assertIn('-    Split(2.0, out half, inout total); // keep\n'
                       '+    Split(value = 2.0, low => half, total <=> total); // keep\n', preview['diff'])
         self.assertEqual({path: self.read(path) for path in self.sources}, self.sources)
-        written = self.migrate(should_rename=True, should_write=True)
+        written = self.migrate(should_write=True)
         self.assertEqual((written['diff'], written['written']), (preview['diff'], True))
         self.assertIn('out float32 low, inout float32 total)', self.read('main_shaders/shared.luslh'))
-        self.assertEqual(self.migrate(should_rename=True, should_write=True)['files'], [])
+        self.assertEqual(self.migrate(should_write=True)['files'], [])
 
-    def test_unchecked_modules_and_the_compatible_rule_keep_header_names(self):
-        compatible = self.migrate()
+    def test_unchecked_modules_and_kept_names_leave_headers_alone(self):
+        compatible = self.migrate(should_rename=False)
         self.assertNotIn('main_shaders/shared.luslh', compatible['files'])
         self.assertIn('+    Split(value = 2.0, outLow => half, inoutTotal <=> total); // keep\n', compatible['diff'])
         (self.package / 'main_shaders/unused.lusl').write_text('#include "shared.luslh"\n', encoding='utf-8')
-        partial = self.migrate(should_rename=True)
+        partial = self.migrate()
         self.assertEqual(partial['unchecked'], ['main_shaders/unused.lusl'])
         self.assertNotIn('main_shaders/shared.luslh', partial['files'])
         self.assertTrue(any('note unavailable-caller: ' in note for note in partial['notes']))
+
+    def test_programs_share_equal_generated_headers(self):
+        """A package with many programs stays within luslc's file limit."""
+        staged = []
+        real = subprocess.run
+
+        def capture(command, **options):
+            if 'migrate' in command:
+                root = Path(command[command.index('--root') + 1])
+                staged.extend((path.name, path.read_bytes()) for path in (root / '_ludus_graph').rglob('*.luslh'))
+            return real(command, **options)
+
+        with patch.object(shader_migration.subprocess, 'run', side_effect=capture):
+            self.assertEqual(self.migrate()['files'], sorted(self.sources))
+        self.assertTrue(staged)
+        self.assertEqual(len(staged), len(set(staged)))
 
     def test_a_file_changed_during_the_migration_stops_publication(self):
         real = shader_migration._publish
@@ -80,7 +96,7 @@ class ShaderMigrationTests(unittest.TestCase):
 
         with patch.object(shader_migration, '_publish', change_then_publish):
             with self.assertRaisesRegex(ToolingError, 'changed during the migration'):
-                self.migrate(should_rename=True, should_write=True)
+                self.migrate(should_write=True)
         self.assertEqual(self.read(victim), '// edited elsewhere\n')
         for path, text in self.sources.items():
             if path != victim:
@@ -106,7 +122,7 @@ class ShaderMigrationTests(unittest.TestCase):
     def test_command_line_previews_and_reports(self):
         command = [sys.executable, '-c', 'import sys; from ludus_tools.cli import main; sys.exit(main())',
                    'render-graph', 'migrate-arguments', str(self.manifest), '--helper', str(self.helper),
-                   '--compiler', 'unused', '--rename-parameters']
+                   '--compiler', 'unused']
         result = subprocess.run(command, capture_output=True, text=True, check=False, cwd=Path(__file__).parent)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('+    Split(value = 2.0, low => half, total <=> total); // keep\n', result.stdout)

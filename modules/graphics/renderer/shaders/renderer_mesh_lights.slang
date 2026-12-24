@@ -903,7 +903,7 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
     MeshLightReceiver receiver = LudusRendererMeshLightsZero6();
     bool hasReceiver = false;
     float3 result = float3(0.0f);
-    float3 diffuse = float3(0.0f);
+    float3 diffuseSum = float3(0.0f);
     uint first = 0u;
 #line 884 "renderer_mesh_lights.lusl"
     uint visibleCaster = 4294967295u;
@@ -951,14 +951,14 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
         if (shouldSeparateDiffuse == true)
         {
             result += (lobes.Emission * lobes.Specular) * visibility;
-            diffuse += (lobes.Emission * lobes.Diffuse) * visibility;
+            diffuseSum += (lobes.Emission * lobes.Diffuse) * visibility;
         }
         else
         {
             result += contribution * visibility;
         }
     }
-    outDiffuse = max(diffuse, float3(0.0f));
+    outDiffuse = max(diffuseSum, float3(0.0f));
     return max(result, float3(0.0f));
 }
 float3 EvaluateRasterMeshLights(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord)

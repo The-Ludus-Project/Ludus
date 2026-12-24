@@ -26,103 +26,122 @@ struct ShadingPoint
 
 /// Rebuild this pixel's recorded surface, following smooth glass to the first surface a line sample can
 /// light (FollowSpecularChain, up to SCENE_SPECULAR_CHAIN_EVENTS surface queries). Returns false when the
-/// pixel needs no strategy: a miss (outIsMiss is set; outPoint.Radiance holds what the camera path
+/// pixel needs no strategy: a miss (isMiss is set; point.Radiance holds what the camera path
 /// reached) or a failure (queries.HasFailed is set).
 bool TryLoadShadingPoint(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                          in RayLaunch launch,
-                         inout RayQueryContext inoutQueries,
-                         out ShadingPoint outPoint,
-                         out bool outIsMiss)
+                         inout RayQueryContext queries,
+                         out ShadingPoint point,
+                         out bool isMiss)
 {
-    outPoint = 0;
-    outIsMiss = false;
-    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
+    point = 0;
+    isMiss = false;
+    SceneQuery recordStatus = LoadPrimaryHitSurface(hits          = inputWords,
+                                                    scene         = scene,
+                                                    launch        = launch,
+                                                    inoutQueries <=> queries,
+                                                    outHit        => point.Hit);
     if (recordStatus == SceneQuery::Failure)
     {
         return false;
     }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = outPoint.Hit.IncomingRay;
-    outPoint.ViewDirectionWorld = -cameraRay.DirectionWorld;
+    Ray cameraRay = point.Hit.IncomingRay;
+    point.ViewDirectionWorld = -cameraRay.DirectionWorld;
     if (recordStatus == SceneQuery::Miss)
     {
-        outPoint.Radiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
-        outIsMiss = true;
+        point.Radiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
+        isMiss = true;
         return false;
     }
     SpecularChain chain =
-        FollowSpecularChain(scene, launch, inout inoutQueries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
-    outPoint.Radiance = chain.Radiance;
+        FollowSpecularChain(scene          = scene,
+                            launch         = launch,
+                            queries       <=> queries,
+                            hit            = point.Hit,
+                            firstDimension = SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
+    point.Radiance = chain.Radiance;
     if (chain.IsSurface == false)
     {
-        outIsMiss = inoutQueries.HasFailed == false;
+        isMiss = queries.HasFailed == false;
         return false;
     }
-    outPoint.Hit = chain.Hit;
-    outPoint.Throughput = chain.Throughput;
-    outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float32 normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
+    point.Hit = chain.Hit;
+    point.Throughput = chain.Throughput;
+    point.ViewDirectionWorld = chain.ViewDirectionWorld;
+    point.Material = EvaluateMaterial(scene, point.Hit);
+    float32 normalLengthSquared = dot(point.Material.ShadingNormalWorld, point.Material.ShadingNormalWorld);
+    if (point.Material.IsValid == false || normalLengthSquared <= 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return false;
     }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
+    point.ShadingNormalWorld = point.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
     return true;
 }
 
 /// Emission plus one line sample in direction U.
-float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeLineSamplingResources resources)
+float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeLineSamplingResources resources)
 {
     ShadingPoint shadingPoint = 0;
     bool isMiss = false;
-    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, inout inoutQueries, out shadingPoint, out isMiss) == false)
+    if (TryLoadShadingPoint(inputWords = resources.Hits.Words,
+                            scene      = scene,
+                            launch     = launch,
+                            queries   <=> queries,
+                            point      => shadingPoint,
+                            isMiss     => isMiss) == false)
     {
         return isMiss == true ? shadingPoint.Radiance : float32x3(0);
     }
     float32x3 radiance = EvaluateEmission(scene, shadingPoint.Hit, shadingPoint.ViewDirectionWorld);
     EmitterLineProposal proposal = 0;
-    if (ProposeLineU(scene,
-                     launch,
-                     shadingPoint.Hit,
-                     shadingPoint.ShadingNormalWorld,
-                     true,
-                     SHADE_LINE_U_DIMENSION_FIRST,
-                     SHADE_LINE_U_POSITION_DIMENSION,
-                     inout inoutQueries,
-                     out proposal) == true)
+    if (ProposeLineU(scene              = scene,
+                     launch             = launch,
+                     receiver           = shadingPoint.Hit,
+                     shadingNormalWorld = shadingPoint.ShadingNormalWorld,
+                     isHorizonTested    = true,
+                     firstDimension     = SHADE_LINE_U_DIMENSION_FIRST,
+                     positionDimension  = SHADE_LINE_U_POSITION_DIMENSION,
+                     queries           <=> queries,
+                     proposal           => proposal) == true)
     {
-        radiance += EstimateLineProposal(scene,
-                                         launch,
-                                         shadingPoint.Hit,
-                                         shadingPoint.Material,
-                                         shadingPoint.ShadingNormalWorld,
-                                         shadingPoint.ViewDirectionWorld,
-                                         proposal,
-                                         inout inoutQueries);
+        radiance += EstimateLineProposal(scene              = scene,
+                                         launch             = launch,
+                                         receiver           = shadingPoint.Hit,
+                                         material           = shadingPoint.Material,
+                                         shadingNormalWorld = shadingPoint.ShadingNormalWorld,
+                                         viewDirectionWorld = shadingPoint.ViewDirectionWorld,
+                                         proposal           = proposal,
+                                         queries           <=> queries);
     }
-    return ValidateSceneRadiance(shadingPoint.Radiance + shadingPoint.Throughput * radiance, inout inoutQueries);
+    return ValidateSceneRadiance(radiance      = shadingPoint.Radiance + shadingPoint.Throughput * radiance,
+                                 inoutQueries <=> queries);
 }
 
 /// The visible fraction L_visible / c of the U chord that ShadeLineSampling builds, as gray.
-float32x3 ShadeVisibleFraction(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeVisibleFractionResources resources)
+float32x3 ShadeVisibleFraction(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeVisibleFractionResources resources)
 {
     ShadingPoint shadingPoint = 0;
     bool isMiss = false;
-    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, inout inoutQueries, out shadingPoint, out isMiss) == false)
+    if (TryLoadShadingPoint(inputWords = resources.Hits.Words,
+                            scene      = scene,
+                            launch     = launch,
+                            queries   <=> queries,
+                            point      => shadingPoint,
+                            isMiss     => isMiss) == false)
     {
         return float32x3(0);
     }
     EmitterLineProposal proposal = 0;
-    ProposeLineU(scene,
-                 launch,
-                 shadingPoint.Hit,
-                 shadingPoint.ShadingNormalWorld,
-                 false,
-                 SHADE_LINE_U_DIMENSION_FIRST,
-                 SHADE_LINE_U_POSITION_DIMENSION,
-                 inout inoutQueries,
-                 out proposal);
-    return ValidateSceneRadiance(float32x3(GetVisibleChordFraction(proposal)), inout inoutQueries);
+    ProposeLineU(scene              = scene,
+                 launch             = launch,
+                 receiver           = shadingPoint.Hit,
+                 shadingNormalWorld = shadingPoint.ShadingNormalWorld,
+                 isHorizonTested    = false,
+                 firstDimension     = SHADE_LINE_U_DIMENSION_FIRST,
+                 positionDimension  = SHADE_LINE_U_POSITION_DIMENSION,
+                 queries           <=> queries,
+                 proposal           => proposal);
+    return ValidateSceneRadiance(radiance = float32x3(GetVisibleChordFraction(proposal)), inoutQueries <=> queries);
 }

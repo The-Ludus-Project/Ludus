@@ -26,11 +26,24 @@ void ValidatePortableFlow(in uint32x3 threadIndex : DispatchThreadId)
     float32 distanceWorld = length(positionWorld - luminaire.CenterWorld);
     float32 thetaCap = asin(PURELIGHT_RADIUS_WORLD / distanceWorld);
     float32 logDensity;
-    float32x2 value = TransformPureLightFlow(luminaire, positionWorld, thetaCap, seed, true, out logDensity);
+    float32x2 value = TransformPureLightFlow(luminaire     = luminaire,
+                                             positionWorld = positionWorld,
+                                             thetaCap      = thetaCap,
+                                             value         = seed,
+                                             isInverse     = true,
+                                             logDensity    => logDensity);
     float32 replayDensity;
-    float32x2 restored = TransformPureLightFlow(luminaire, positionWorld, thetaCap, value, false, out replayDensity);
+    float32x2 restored = TransformPureLightFlow(luminaire     = luminaire,
+                                                positionWorld = positionWorld,
+                                                thetaCap      = thetaCap,
+                                                value         = value,
+                                                isInverse     = false,
+                                                logDensity    => replayDensity);
     float32 densitySolidAngle;
-    float32x3 directionWorld = SamplePureLightCap(luminaire, positionWorld, seed, out densitySolidAngle);
+    float32x3 directionWorld = SamplePureLightCap(luminaire         = luminaire,
+                                                  positionWorld     = positionWorld,
+                                                  seed              = seed,
+                                                  densitySolidAngle => densitySolidAngle);
     LuminaireLightSample light =
         SamplePortablePureLight(luminaire, MakeLuminaireReceiver(luminaire, positionWorld), seed);
     results[index * VALIDATION_OUTPUT_RECORDS] = float32x4(value, logDensity, replayDensity);

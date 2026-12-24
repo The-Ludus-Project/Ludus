@@ -319,7 +319,7 @@ WaveEdgeSide ClassifyFraunhoferSegment(SceneContext scene,
 WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                                     WaveEdgeConnection connection,
                                     WaveInteractionRegion region,
-                                    inout float32x2 inoutField)
+                                    inout float32x2 field)
 {
     float32x3 axisYWorld = cross(connection.DirectionWorld, connection.AxisXWorld);
     for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
@@ -373,14 +373,14 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 uint32 outsideBegin;
                 uint32 outsideEnd;
                 uint32 outsideCount;
-                WaveQuery searched = FindWaveEdgeFacesOutsideRegion(scene,
-                                                                    region,
-                                                                    beginWorld,
-                                                                    endWorld,
-                                                                    out outsideTriangle,
-                                                                    out outsideBegin,
-                                                                    out outsideEnd,
-                                                                    out outsideCount);
+                WaveQuery searched = FindWaveEdgeFacesOutsideRegion(scene          = scene,
+                                                                    region         = region,
+                                                                    beginWorld     = beginWorld,
+                                                                    endWorld       = endWorld,
+                                                                    outTriangle    => outsideTriangle,
+                                                                    outBeginCorner => outsideBegin,
+                                                                    outEndCorner   => outsideEnd,
+                                                                    outCount       => outsideCount);
                 if (searched != WaveQuery::Ready)
                     return searched;
                 // Three or more faces make a non-manifold edge, which is not diffracted.
@@ -544,13 +544,13 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 ? connection.EndpointEscapeWorld + connection.LegBeginWorld * incidentLengthWorld / pointDepthWorld
                 : connection.EndpointEscapeWorld;
             bool isIncidentClear;
-            WaveQuery status = IsWaveSegmentClear(scene,
-                                                  incidentOriginWorld,
-                                                  pointWorld,
-                                                  incidentNearWorld,
-                                                  incidentLengthWorld * (1 - incidentFraction),
-                                                  excluded,
-                                                  out isIncidentClear);
+            WaveQuery status = IsWaveSegmentClear(scene          = scene,
+                                                  beginWorld     = incidentOriginWorld,
+                                                  endWorld       = pointWorld,
+                                                  nearWorld      = incidentNearWorld,
+                                                  farMarginWorld = incidentLengthWorld * (1 - incidentFraction),
+                                                  excluded       = excluded,
+                                                  outIsClear     => isIncidentClear);
             if (status != WaveQuery::Ready)
                 return status;
             if (isIncidentClear == false)
@@ -564,17 +564,17 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 (connection.DistanceWorld - pointDepthWorld)
                 : connection.EndpointEscapeWorld;
             bool isDiffractedClear;
-            status = IsWaveSegmentClear(scene,
-                                        pointWorld,
-                                        connection.ReceiverWorld,
-                                        diffractedLengthWorld * diffractedFraction,
-                                        diffractedMarginWorld,
-                                        excluded,
-                                        out isDiffractedClear);
+            status = IsWaveSegmentClear(scene          = scene,
+                                        beginWorld     = pointWorld,
+                                        endWorld       = connection.ReceiverWorld,
+                                        nearWorld      = diffractedLengthWorld * diffractedFraction,
+                                        farMarginWorld = diffractedMarginWorld,
+                                        excluded       = excluded,
+                                        outIsClear     => isDiffractedClear);
             if (status != WaveQuery::Ready)
                 return status;
             if (isDiffractedClear == true)
-                inoutField += edgeField;
+                field += edgeField;
         }
     }
     return WaveQuery::Ready;

@@ -10,11 +10,11 @@
 
 /// Complete a finite unit normal to a right-handed orthonormal basis: cross(outTangent, outBitangent) == normal.
 /// The basis switches hemispheres across z = 0 and is exact at both poles; other inputs give unspecified axes.
-void MakeOrthonormalBasis(in float32x3 normal, out float32x3 outTangent, out float32x3 outBitangent)
+void MakeOrthonormalBasis(in float32x3 normal, out float32x3 tangent, out float32x3 bitangent)
 {
     float32 orientation = normal.z >= 0 ? 1.0 : -1.0;
     float32 a = -1.0 / (orientation + normal.z);
     float32 b = normal.x * normal.y * a;
-    outTangent = float32x3(1.0 + orientation * normal.x * normal.x * a, orientation * b, -orientation * normal.x);
-    outBitangent = float32x3(b, orientation + normal.y * normal.y * a, -normal.y);
+    tangent = float32x3(1.0 + orientation * normal.x * normal.x * a, orientation * b, -orientation * normal.x);
+    bitangent = float32x3(b, orientation + normal.y * normal.y * a, -normal.y);
 }

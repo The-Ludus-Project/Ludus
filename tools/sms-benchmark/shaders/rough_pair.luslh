@@ -34,7 +34,10 @@ PairResult SampleShiftMixture(in float32x4 uniforms, in float32 component, in fl
     }
     PairResult result = SamplePair(true, uniforms, component, receiverWorld);
     bool hasFailed;
-    float32 weight = ComputeFreshMisWeight(result, receiverWorld, sourceWorld, out hasFailed);
+    float32 weight = ComputeFreshMisWeight(fresh       = result,
+                                           targetWorld = receiverWorld,
+                                           sourceWorld = sourceWorld,
+                                           hasFailed   => hasFailed);
     if (weight > 0)
     {
         result.Density *= 0.5 / weight;

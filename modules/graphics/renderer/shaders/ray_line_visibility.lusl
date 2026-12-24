@@ -111,9 +111,9 @@ bool ClipLineOccluder(float32x3 apexWorld,
                       float32x3 position0World,
                       float32x3 position1World,
                       float32x3 position2World,
-                      out float32x2 outInterval)
+                      out float32x2 interval)
 {
-    outInterval = float32x2(0, 0);
+    interval = float32x2(0, 0);
     float32 distance0 = dot(planeNormalWorld, position0World - apexWorld);
     float32 distance1 = dot(planeNormalWorld, position1World - apexWorld);
     float32 distance2 = dot(planeNormalWorld, position2World - apexWorld);
@@ -192,41 +192,41 @@ bool ClipLineOccluder(float32x3 apexWorld,
     // t = beta / s is projective along the clipped segment, with s > 0, so it is monotonic.
     float32 nearParameter = saturate(nearCoordinates.y / nearFraction);
     float32 farParameter = saturate(farCoordinates.y / farFraction);
-    outInterval = float32x2(min(nearParameter, farParameter), max(nearParameter, farParameter));
-    return outInterval.y > outInterval.x;
+    interval = float32x2(min(nearParameter, farParameter), max(nearParameter, farParameter));
+    return interval.y > interval.x;
 }
 
 /// Insert one occluded interval into the sorted, disjoint set, merging every interval within the
 /// tolerance of it. Returns false when the set would exceed LINE_CLIP_CAPACITY - 1 entries,
 /// so that its visible complement always fits in LINE_CLIP_CAPACITY (design D3).
-bool InsertLineOccludedInterval(inout float32x2 inoutOccluded[LINE_CLIP_CAPACITY],
-                                inout uint32 inoutCount,
+bool InsertLineOccludedInterval(inout float32x2 occluded[LINE_CLIP_CAPACITY],
+                                inout uint32 count,
                                 float32x2 interval)
 {
     uint32 first = 0;
-    while (first < inoutCount && inoutOccluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE < interval.x)
+    while (first < count && occluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE < interval.x)
         ++ first;
     uint32 last = first;
-    while (last < inoutCount && inoutOccluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE <= interval.y)
+    while (last < count && occluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE <= interval.y)
         ++ last;
     if (last == first)
     {
-        if (inoutCount + 1 > LINE_CLIP_CAPACITY - 1)
+        if (count + 1 > LINE_CLIP_CAPACITY - 1)
             return false;
-        for (uint32 i = inoutCount; i > first; --i)
-            inoutOccluded[i] = inoutOccluded[i - 1];
-        inoutOccluded[first] = interval;
-        inoutCount += 1;
+        for (uint32 i = count; i > first; --i)
+            occluded[i] = occluded[i - 1];
+        occluded[first] = interval;
+        count += 1;
         return true;
     }
     // Entries [first, last) overlap the new interval or lie within the tolerance of it.
-    inoutOccluded[first] = float32x2(min(interval.x, inoutOccluded[first].x), max(interval.y, inoutOccluded[last - 1].y));
+    occluded[first] = float32x2(min(interval.x, occluded[first].x), max(interval.y, occluded[last - 1].y));
     uint32 removed = last - first - 1;
     if (removed > 0)
     {
-        for (uint32 i = last; i < inoutCount; ++i)
-            inoutOccluded[i - removed] = inoutOccluded[i];
-        inoutCount -= removed;
+        for (uint32 i = last; i < count; ++i)
+            occluded[i - removed] = occluded[i];
+        count -= removed;
     }
     return true;
 }
@@ -308,19 +308,19 @@ uint32 ClipLineCandidate(uint32 triangle,
                          float32x3 edgeBWorld,
                          float32x3 planeNormalWorld,
                          bool isOpaqueScene,
-                         out float32x2 outInterval)
+                         out float32x2 interval)
 {
     uint32 firstWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
-    if (ClipLineOccluder(apexWorld,
-                         edgeAWorld,
-                         edgeBWorld,
-                         planeNormalWorld,
-                         SceneValue(firstWord).xyz,
-                         SceneValue(firstWord + 1).xyz,
-                         SceneValue(firstWord + 2).xyz,
-                         out outInterval) == false)
+    if (ClipLineOccluder(apexWorld        = apexWorld,
+                         edgeAWorld       = edgeAWorld,
+                         edgeBWorld       = edgeBWorld,
+                         planeNormalWorld = planeNormalWorld,
+                         position0World   = SceneValue(firstWord).xyz,
+                         position1World   = SceneValue(firstWord + 1).xyz,
+                         position2World   = SceneValue(firstWord + 2).xyz,
+                         interval         => interval) == false)
         return LINE_CANDIDATE_NONE;
-    if (IsFiniteBits(outInterval) == false)
+    if (IsFiniteBits(interval) == false)
         return LINE_CANDIDATE_FAILED;
     // An opaque scene never reports masked occluders and never reads the alpha options (PL05).
     if (isOpaqueScene == false && asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0)
@@ -354,11 +354,11 @@ bool TraceLineVisibility(float32x3 apexWorld,
                          float32x3 endWorld,
                          uint32 receiverTriangle,
                          uint32 segmentTriangle,
-                         out LineVisibility outVisibility,
-                         out bool outIsOccluded)
+                         out LineVisibility visibility,
+                         out bool isOccluded)
 {
-    ClearLineVisibility(out outVisibility);
-    outIsOccluded = false;
+    ClearLineVisibility(outVisibility => visibility);
+    isOccluded = false;
     float32x3 edgeAWorld = startWorld - apexWorld;
     float32x3 edgeBWorld = endWorld - apexWorld;
     float32x3 planeNormalWorld = cross(edgeAWorld, edgeBWorld);
@@ -421,22 +421,22 @@ bool TraceLineVisibility(float32x3 apexWorld,
             if (triangle == receiverTriangle || triangle == segmentTriangle)
                 continue;
             float32x2 interval;
-            uint32 candidate = ClipLineCandidate(triangle,
-                                                 apexWorld,
-                                                 edgeAWorld,
-                                                 edgeBWorld,
-                                                 planeNormalWorld,
-                                                 isOpaqueScene,
-                                                 out interval);
+            uint32 candidate = ClipLineCandidate(triangle         = triangle,
+                                                 apexWorld        = apexWorld,
+                                                 edgeAWorld       = edgeAWorld,
+                                                 edgeBWorld       = edgeBWorld,
+                                                 planeNormalWorld = planeNormalWorld,
+                                                 isOpaqueScene    = isOpaqueScene,
+                                                 interval         => interval);
             if (candidate == LINE_CANDIDATE_FAILED)
                 return false;
             if (candidate == LINE_CANDIDATE_MASKED)
                 hasMaskedOccluders = true;
             if (candidate != LINE_CANDIDATE_OCCLUDER)
                 continue;
-            if (InsertLineOccludedInterval(inout outVisibility.Intervals, inout occludedCount, interval) == false)
+            if (InsertLineOccludedInterval(occluded <=> visibility.Intervals, count <=> occludedCount, interval = interval) == false)
                 return false;
-            isFullyOccluded = IsLineFullyOccluded(outVisibility.Intervals[0], occludedCount);
+            isFullyOccluded = IsLineFullyOccluded(visibility.Intervals[0], occludedCount);
         }
     }
     // Gap k lies between occluded intervals k - 1 and k. Going down, each gap reads only entries that
@@ -444,26 +444,26 @@ bool TraceLineVisibility(float32x3 apexWorld,
     for (uint32 gap = occludedCount + 1; gap > 0; --gap)
     {
         uint32 k = gap - 1;
-        float32 start = k == 0 ? 0 : outVisibility.Intervals[k - 1].y;
-        float32 end = k == occludedCount ? 1 : outVisibility.Intervals[k].x;
-        outVisibility.Intervals[k] = float32x2(start, end);
+        float32 start = k == 0 ? 0 : visibility.Intervals[k - 1].y;
+        float32 end = k == occludedCount ? 1 : visibility.Intervals[k].x;
+        visibility.Intervals[k] = float32x2(start, end);
     }
     // Keep the gaps longer than the tolerance, in order; later entries are zero.
     uint32 visibleCount = 0;
     for (uint32 k = 0; k <= occludedCount; ++k)
     {
-        float32x2 gap = outVisibility.Intervals[k];
-        outVisibility.Intervals[k] = float32x2(0, 0);
+        float32x2 gap = visibility.Intervals[k];
+        visibility.Intervals[k] = float32x2(0, 0);
         if (gap.y - gap.x > SCENE_LINE_INTERVAL_MERGE_TOLERANCE)
         {
-            outVisibility.Intervals[visibleCount] = gap;
+            visibility.Intervals[visibleCount] = gap;
             visibleCount += 1;
         }
     }
-    outVisibility.IntervalCount = visibleCount;
+    visibility.IntervalCount = visibleCount;
     // With nothing visible no line point is drawn, so no masked confirmation is needed (PL05); this
     // also keeps the flag independent of where the traversal stopped.
-    outVisibility.HasMaskedOccluders = hasMaskedOccluders == true && visibleCount > 0;
-    outIsOccluded = occludedCount > 0;
+    visibility.HasMaskedOccluders = hasMaskedOccluders == true && visibleCount > 0;
+    isOccluded = occludedCount > 0;
     return true;
 }

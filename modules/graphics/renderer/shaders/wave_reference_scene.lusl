@@ -170,13 +170,13 @@ extern slang "wave_connection.slang"
                                                              float32 wavelengthWorld,
                                                              WaveConnectionOperator distantOperator,
                                                              bool isConducting,
-                                                             out float32x2 outField,
-                                                             out WaveJonesAnisotropy outAnisotropy,
-                                                             out float32x3 outAxisXWorld)
+                                                             out float32x2 field,
+                                                             out WaveJonesAnisotropy anisotropy,
+                                                             out float32x3 axisXWorld)
 {
-    outField = float32x2(0);
-    outAnisotropy = 0;
-    outAxisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
+    field = float32x2(0);
+    anisotropy = 0;
+    axisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
     SceneContext scene = 0;
     WaveConnectionChain chain;
     WaveConnectionOperator connectionOperator = distantOperator;
@@ -192,16 +192,16 @@ extern slang "wave_connection.slang"
         else
             connectionOperator = WaveConnectionOperator::AngularSpectrum;
     }
-    else if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, out chain) == false)
+    else if (TryMakeDistantWaveConnection(scene = scene, receiverWorld = receiverWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outChain => chain) == false)
         return WaveQuery::Invalid;
-    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
-    return EvaluateWaveBoundaryChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     connectionOperator,
-                                     isConducting,
-                                     inout outAnisotropy,
-                                     inout outField);
+    axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    return EvaluateWaveBoundaryChain(scene              = scene,
+                                     chain              = chain,
+                                     wavelengthWorld    = wavelengthWorld,
+                                     connectionOperator = connectionOperator,
+                                     isConducting       = isConducting,
+                                     inoutAnisotropy   <=> anisotropy,
+                                     inoutField        <=> field);
 }
 /// The absorbing EvaluateReferenceWaveBoundaryConnection, whose connection is scalar.
 WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
@@ -211,19 +211,19 @@ WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
                                           float32 distanceWorld,
                                           float32 wavelengthWorld,
                                           WaveConnectionOperator distantOperator,
-                                          out float32x2 outField)
+                                          out float32x2 field)
 {
     WaveJonesAnisotropy ignoredAnisotropy;
     float32x3 ignoredAxisXWorld;
-    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint,
-                                                   sourceWorld,
-                                                   receiverWorld,
-                                                   towardLightWorld,
-                                                   distanceWorld,
-                                                   wavelengthWorld,
-                                                   distantOperator,
-                                                   false,
-                                                   out outField,
-                                                   out ignoredAnisotropy,
-                                                   out ignoredAxisXWorld);
+    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint = hasFiniteEndpoint,
+                                                   sourceWorld       = sourceWorld,
+                                                   receiverWorld     = receiverWorld,
+                                                   towardLightWorld  = towardLightWorld,
+                                                   distanceWorld     = distanceWorld,
+                                                   wavelengthWorld   = wavelengthWorld,
+                                                   distantOperator   = distantOperator,
+                                                   isConducting      = false,
+                                                   field             => field,
+                                                   anisotropy        => ignoredAnisotropy,
+                                                   axisXWorld        => ignoredAxisXWorld);
 }
