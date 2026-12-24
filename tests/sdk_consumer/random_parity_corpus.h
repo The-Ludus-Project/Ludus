@@ -40,8 +40,7 @@ using foundation::usize;
 /// Mismatches recorded in detail by CompareResults; the total count is unbounded.
 inline constexpr usize MAX_REPORTED_MISMATCHES = 16;
 /// Floating-point lanes pass within this multiple of max(1, |CPU result|), and multiple importance
-/// weights within this multiple of the weight. Complex lanes also report against it alone, without the
-/// sine/cosine allowance, in ComplexPrecision.
+/// weights within this multiple of the weight. ComplexPrecision also reports the complex lanes' errors.
 inline constexpr float32 PARITY_RELATIVE_TOLERANCE = 1e-5F;
 
 /// One kernel input: (kind, key low, key high, bound) then a kind-specific operand.
@@ -1177,6 +1176,10 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
     AddComplexCases(outCorpus, {0, 1}, {0, -1});
     AddComplexCases(outCorpus, {1, -1}, {1e-25F, 1e-25F});
     AddComplexCases(outCorpus, {1, 2}, {1e25F, -1e25F});
+    // Phases beside both ends of (-pi, pi] and past three turns, which the shader reduces to a quarter turn.
+    AddComplexCases(outCorpus, {.25F, 3}, {3, .5F});
+    AddComplexCases(outCorpus, {-.5F, -math::kPiF}, {2, 1});
+    AddComplexCases(outCorpus, {.5F, 20}, {1.5F, -2});
     // Incident cosines from normal to grazing, away from the critical cosine sqrt(1 - 1 / 1.5^2) ~ 0.745 of the
     // inverse glass index, where float32 rounding of 1 - sin^2 / eta^2 decides between transmission and reflection.
     constexpr usize WAVE_COSINE_COUNT = 6;
@@ -1219,9 +1222,8 @@ struct ParityMismatch final
     uint32 Expected = 0;
 };
 
-/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|) alone.
-/// Acceptance also allows the API sine/cosine error on the polar and exponential lanes; this records
-/// whether an adapter needed it, for qualifying physical adapters.
+/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|), the
+/// bound that acceptance also applies. This keeps the margin visible when qualifying physical adapters.
 struct ComplexPrecision final
 {
     /// Complex result components compared.
@@ -1290,7 +1292,7 @@ struct ParityComparison final
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
                 const float32 scale =
                     isMultipleImportanceWeight == true ? math::Abs(reference) : math::Max(1.0F, math::Abs(reference));
-                float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
+                const float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
                 if (isComplex == true)
                 {
                     ComplexPrecision& precision = comparison.Complex;
@@ -1308,23 +1310,6 @@ struct ParityComparison final
                         precision.MaximumNormalizedError =
                             math::Max(precision.MaximumNormalizedError, math::Abs(value - reference) / scale);
                     }
-                }
-                // Lanes 0 and 1 of the polar and exponential cases are radius * cos and radius * sin of an
-                // angle in [-pi, pi]. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) and
-                // Vulkan ("Precision and Operation of SPIR-V Instructions") bound f32 sin and cos there
-                // only by an absolute error of 2^-11, which SwiftShader's WebGPU reaches; scale it by the
-                // radius, which is at most |real| + |imaginary| of the expected pair.
-                const bool isSineCosine = (kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR ||
-                                           kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS) &&
-                                          lane < 2;
-                if (isSineCosine == true)
-                {
-                    constexpr float32 SINE_COSINE_ABSOLUTE_ERROR = 1.0F / 2048.0F;
-                    float32 real = 0;
-                    float32 imaginary = 0;
-                    std::memcpy(&real, &expected[index].Values[0], sizeof(real));
-                    std::memcpy(&imaginary, &expected[index].Values[1], sizeof(imaginary));
-                    tolerance += SINE_COSINE_ABSOLUTE_ERROR * (math::Abs(real) + math::Abs(imaginary));
                 }
                 if (math::IsFinite(value) == true && math::Abs(value - reference) <= tolerance)
                     continue;

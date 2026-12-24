@@ -793,6 +793,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
                 "${renderer_shader_directory}/spectral_sensor.slang" "${renderer_shader_directory}/spectral_sensor_layout.h")
+    # The scalar, cone and spectrum cases compile without the scene queries.
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_scalar_parity
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity.slang" COMPUTE WaveScalarParityMain
+        INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
+                "${renderer_shader_directory}/spectral_sensor.slang" "${renderer_shader_directory}/spectral_sensor_layout.h")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_fft_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_tracing_parity.slang" COMPUTE WaveFftParityMain
         INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"

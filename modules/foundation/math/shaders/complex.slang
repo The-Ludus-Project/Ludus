@@ -6,6 +6,10 @@
 // DXC lowers sqrt, round and ldexp through float32. Work on the two binary64 words
 // without requiring 64-bit integer arithmetic. Halving the biased high word and
 // restoring half the bias seeds Newton iteration within 7% for normal inputs.
+// Vulkan and WGSL bound sin and cos only by an absolute 2^-11, so evaluate them from basic operations.
+// Taylor coefficients for cos(theta) and sin(theta) on [-pi/4, pi/4].
+// Omitted terms: cos theta^12 / 12! < 1.2e-10, sin theta^13 / 13! < 7e-12.
+// pi / 2 minus its binary32 rounding HALF_PI.
 // GLSL.std.450 does not admit double Atan2, Exp, Sin or Cos. Use short series after range reduction.
 // Two half angles reduce atan's argument to at most tan(pi/16), so the omitted term is below 1e-17.
 // Reduce a turn to [-pi/2, pi/2]. Through degree 25 the first omitted cosine term is below 1e-21.
@@ -330,38 +334,86 @@ float ComputeComplexPhase32(Complex32 value)
 #line 219 "complex.lusl"
     return atan2(value.Imaginary, value.Real);
 }
-#line 222 "complex.lusl"
+#line 224 "complex.lusl"
+static const float COMPLEX_COS_TERM_2 = (-1.0f) / 2.0f;
+static const float COMPLEX_COS_TERM_4 = 1.0f / 24.0f;
+static const float COMPLEX_COS_TERM_6 = (-1.0f) / 720.0f;
+static const float COMPLEX_COS_TERM_8 = 1.0f / 40320.0f;
+static const float COMPLEX_COS_TERM_10 = (-1.0f) / 3628800.0f;
+static const float COMPLEX_SIN_TERM_3 = (-1.0f) / 6.0f;
+static const float COMPLEX_SIN_TERM_5 = 1.0f / 120.0f;
+static const float COMPLEX_SIN_TERM_7 = (-1.0f) / 5040.0f;
+static const float COMPLEX_SIN_TERM_9 = 1.0f / 362880.0f;
+static const float COMPLEX_SIN_TERM_11 = (-1.0f) / 39916800.0f;
+static const uint COMPLEX_QUADRANT_MASK = 3u;
+#line 237 "complex.lusl"
+Complex32 EvaluateQuadrantPhasor32(float quarterTurns, float angle)
+{
+    float square = angle * angle;
+    float cosinePolynomial = fma(fma(fma(fma(COMPLEX_COS_TERM_10, square, COMPLEX_COS_TERM_8), square, COMPLEX_COS_TERM_6), square, COMPLEX_COS_TERM_4), square, COMPLEX_COS_TERM_2);
+#line 246 "complex.lusl"
+    float cosine = fma(cosinePolynomial, square, 1.0f);
+    float sinePolynomial = fma(fma(fma(fma(COMPLEX_SIN_TERM_11, square, COMPLEX_SIN_TERM_9), square, COMPLEX_SIN_TERM_7), square, COMPLEX_SIN_TERM_5), square, COMPLEX_SIN_TERM_3);
+#line 253 "complex.lusl"
+    float sine = fma(sinePolynomial * square, angle, angle);
+    uint quadrant = uint(int(quarterTurns)) & COMPLEX_QUADRANT_MASK;
+    if (quadrant == 0u)
+    {
+#line 256 "complex.lusl"
+        return MakeComplex32(cosine, sine);
+    }
+#line 257 "complex.lusl"
+    if (quadrant == 1u)
+    {
+#line 258 "complex.lusl"
+        return MakeComplex32(-sine, cosine);
+    }
+#line 259 "complex.lusl"
+    if (quadrant == 2u)
+    {
+#line 260 "complex.lusl"
+        return MakeComplex32(-cosine, -sine);
+    }
+#line 261 "complex.lusl"
+    return MakeComplex32(sine, -cosine);
+}
+#line 265 "complex.lusl"
+static const float COMPLEX_HALF_PI_LOW = -4.371138828673793e-08f;
+#line 268 "complex.lusl"
 Complex32 MakeComplexPolar32(float radius, float phase)
 {
-    return MakeComplex32(radius * cos(phase), radius * sin(phase));
+    float quarterTurns = round(phase / HALF_PI);
+    float angle = phase - (quarterTurns * HALF_PI);
+    angle -= quarterTurns * COMPLEX_HALF_PI_LOW;
+    return ScaleComplex32(EvaluateQuadrantPhasor32(quarterTurns, angle), radius);
 }
-#line 227 "complex.lusl"
+#line 276 "complex.lusl"
 Complex32 ComputeComplexExponential32(Complex32 value)
 {
     return MakeComplexPolar32(exp(value.Real), value.Imaginary);
 }
-#line 234 "complex.lusl"
+#line 283 "complex.lusl"
 static const int COMPLEX_ATAN_TERMS = 12;
 static const int COMPLEX_HALF_ANGLES = 2;
 static const double COMPLEX_ANGLE_MULTIPLIER = 4.0l;
-#line 238 "complex.lusl"
+#line 287 "complex.lusl"
 double ComputeComplexPhase64(Complex64 value)
 {
     if (value.Imaginary == 0.0l)
     {
-#line 241 "complex.lusl"
+#line 290 "complex.lusl"
         return (value.Real < 0.0l) ? PI_F64 : 0.0l;
     }
-#line 242 "complex.lusl"
+#line 291 "complex.lusl"
     double x = abs(value.Real);
     double y = abs(value.Imaginary);
     double ratio = min(x, y) / max(x, y);
     for (int i = 0; i < COMPLEX_HALF_ANGLES; LudusComplexWrap2(i))
     {
-#line 246 "complex.lusl"
+#line 295 "complex.lusl"
         ratio = ratio / (1.0l + ComputeComplexScalarRoot64(1.0l + (ratio * ratio)));
     }
-#line 247 "complex.lusl"
+#line 296 "complex.lusl"
     double term = ratio;
     double angle = term;
     for (int i = 1; i < COMPLEX_ATAN_TERMS; LudusComplexWrap2(i))
@@ -372,31 +424,31 @@ double ComputeComplexPhase64(Complex64 value)
     angle *= COMPLEX_ANGLE_MULTIPLIER;
     if (y > x)
     {
-#line 256 "complex.lusl"
+#line 305 "complex.lusl"
         angle = HALF_PI_F64 - angle;
     }
-#line 257 "complex.lusl"
+#line 306 "complex.lusl"
     if (value.Real < 0.0l)
     {
-#line 258 "complex.lusl"
+#line 307 "complex.lusl"
         angle = PI_F64 - angle;
     }
-#line 259 "complex.lusl"
+#line 308 "complex.lusl"
     return (value.Imaginary < 0.0l) ? (-angle) : angle;
 }
-#line 262 "complex.lusl"
+#line 311 "complex.lusl"
 static const int COMPLEX_CIRCULAR_TERMS = 13;
-#line 264 "complex.lusl"
+#line 313 "complex.lusl"
 Complex64 MakeComplexPolar64(double radius, double phase)
 {
     double angle = phase - (double(RoundComplexReduction64(phase * INV_TAU_F64)) * TAU_F64);
     bool isReflected = abs(angle) > HALF_PI_F64;
     if (isReflected == true)
     {
-#line 269 "complex.lusl"
+#line 318 "complex.lusl"
         angle = ((angle < 0.0l) ? (-PI_F64) : PI_F64) - angle;
     }
-#line 270 "complex.lusl"
+#line 319 "complex.lusl"
     double cosine = 1.0l;
     double sine = angle;
     double cosineTerm = cosine;
@@ -411,9 +463,9 @@ Complex64 MakeComplexPolar64(double radius, double phase)
     }
     return MakeComplex64(radius * ((isReflected == true) ? (-cosine) : cosine), radius * sine);
 }
-#line 285 "complex.lusl"
+#line 334 "complex.lusl"
 static const int COMPLEX_EXPONENTIAL_TERMS = 15;
-#line 287 "complex.lusl"
+#line 336 "complex.lusl"
 Complex64 ComputeComplexExponential64(Complex64 value)
 {
     int exponent = RoundComplexReduction64(value.Real / LN_2_F64);
@@ -421,10 +473,10 @@ Complex64 ComputeComplexExponential64(Complex64 value)
     double radius = 1.0l;
     for (int i = COMPLEX_EXPONENTIAL_TERMS; i > 0; LudusComplexWrap5(i))
     {
-#line 293 "complex.lusl"
+#line 342 "complex.lusl"
         radius = 1.0l + ((reduced * radius) / double(i));
     }
-#line 294 "complex.lusl"
+#line 343 "complex.lusl"
     int halfExponent = exponent / 2;
     double first = asdouble(0u, uint(LudusComplexWrap3(halfExponent, COMPLEX_EXPONENT_BIAS)) << COMPLEX_EXPONENT_SHIFT);
     double second = asdouble(0u, uint(LudusComplexWrap3(LudusComplexWrap6(exponent, halfExponent), COMPLEX_EXPONENT_BIAS)) << COMPLEX_EXPONENT_SHIFT);

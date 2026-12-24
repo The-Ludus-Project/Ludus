@@ -42,7 +42,9 @@ float2 EvaluateWaveCell(ScalarWaveAperture aperture, float2 positionApertureWorl
         weight * exp(-0.5 * dot(positionApertureWorld * positionApertureWorld, 1 / aperture.SigmaWorldSquared));
     float2 offsetWorld = positionApertureWorld - receiverApertureWorld.xy;
     float phase = PI * dot(offsetWorld, offsetWorld) / (aperture.WavelengthWorld * receiverApertureWorld.z);
-    return amplitude * float2(sin(phase), -cos(phase));
+    // Vulkan's sin and cos may be off by 2^-11 for each cell, so use the engine's bounded phasor.
+    Complex32 phasor = MakeComplexPolar32(amplitude, phase);
+    return float2(phasor.Imaginary, -phasor.Real);
 }
 
 /// Inclusive edges; mask union removes shared-edge and overlapping-triangle double counting.
