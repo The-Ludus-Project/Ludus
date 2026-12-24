@@ -23,6 +23,8 @@ file(SHA256 "${behavior_compile}" behavior_compiler)
 file(SHA256 "${behavior_analyze}" behavior_analyzer)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/profile.json"
     "{\"version\":1,\"profile\":\"${behavior_profile}\",\"compiler\":\"${behavior_compiler}\",\"analyzer\":\"${behavior_analyzer}\"}\n")
+# The build tree has the installed layout, share/Ludus/behavior, so render graph cooks use either one.
+file(COPY "${behavior_compile}" "${behavior_analyze}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/bin")
 add_library(ludus_runtime_behavior STATIC src/behavior.cpp src/dialogue.cpp src/references.cpp)
 add_library(Ludus::Behavior ALIAS ludus_runtime_behavior)
 set_target_properties(ludus_runtime_behavior PROPERTIES EXPORT_NAME Behavior)

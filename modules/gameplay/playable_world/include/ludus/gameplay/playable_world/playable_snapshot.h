@@ -47,6 +47,9 @@ struct PlayerBehaviorBinding final
     foundation::uint64 LightSourceId = 0;    ///< Stable source identifier of the light the behavior controls.
     foundation::uint64 Asset = 0;            ///< Behavior package asset identity.
     foundation::uint64 Revision = 0;         ///< Behavior package revision.
+    std::string_view Door; ///< Entity the behavior may open, borrowed from the manifest. Empty without a door.
+    /// Door parts as indices into the decoded scene's objects. Each one has a static collider.
+    foundation::Array<foundation::usize> DoorObjects;
 };
 
 /// One typed On Interact rule, with both identities resolved by preparation.
@@ -152,9 +155,10 @@ inline constexpr foundation::usize MAX_PLAYABLE_RENDERER_NAME_BYTES = 64;
 /// manifest the player cannot draw, distinct from an unreadable file the author must prepare again.
 enum class PlayableSnapshotStatus : foundation::uint8
 {
-    Ok,                  ///< The snapshot decoded; outSnapshot holds it.
-    Unreadable,          ///< The file is missing, truncated, tampered, or otherwise not a valid snapshot.
-    UnsupportedRenderer, ///< The manifest is well-formed but names a renderer the player cannot draw.
+    Ok,                     ///< The snapshot decoded; outSnapshot holds it.
+    Unreadable,             ///< The file is missing, truncated, tampered, or otherwise not a valid snapshot.
+    UnsupportedRenderer,    ///< The manifest is well-formed but names a renderer the player cannot draw.
+    MissingBehaviorPackage, ///< An entity has an Interact Behavior, but the cooked script package is absent.
 };
 
 /// Outcome of DecodePlayableSnapshot. On UnsupportedRenderer, Renderer names the rejected renderer so the

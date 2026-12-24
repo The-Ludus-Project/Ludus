@@ -31,6 +31,14 @@ target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather 
     PRIVATE Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
+# Walks a route through the player's controls and reports where it stops.
+add_library(ludus_player_walk_trial STATIC walk_trial.cpp)
+target_include_directories(ludus_player_walk_trial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_walk_trial
+    PUBLIC Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::Input
+    PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::FoundationParsingJson Ludus::GameplayCamera)
+ludus_apply_project_defaults(ludus_player_walk_trial)
+
 add_library(ludus_player_sequences STATIC player_sequence.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_sequences
@@ -54,11 +62,59 @@ ludus_apply_project_defaults(ludus_player_switches)
 add_library(ludus_player_graph_bindings STATIC player_graph_bindings.cpp)
 target_include_directories(ludus_player_graph_bindings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_graph_bindings PUBLIC Ludus::FoundationParsingJson Ludus::FoundationFilesystem
-    PRIVATE Ludus::Content Ludus::RenderGraphFormat Ludus::FoundationStrings)
+    PRIVATE ludus_player_render_logic Ludus::Content Ludus::RenderGraphFormat Ludus::FoundationStrings)
 ludus_apply_project_defaults(ludus_player_graph_bindings)
+
+# Render scripts and C++ render callbacks of a World's bound graph (RS6). Luau needs the Behavior component.
+add_library(ludus_player_render_logic STATIC player_render_logic_payload.cpp player_render_logic.cpp player_render_script.cpp)
+target_include_directories(ludus_player_render_logic PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_render_logic PUBLIC Ludus::RenderCallbacks Ludus::FoundationContainers
+    PRIVATE Ludus::FoundationHash Ludus::FoundationLogging)
+if(LUDUS_BUILD_BEHAVIOR AND NOT CMAKE_CROSSCOMPILING)
+    # Bytecode is admitted only from the compiler paired with this interpreter (modules/runtime/behavior).
+    file(SHA256 "${PROJECT_SOURCE_DIR}/config/luau_toolchain.json" player_script_profile)
+    target_link_libraries(ludus_player_render_logic PRIVATE Ludus::RenderScripts)
+    target_compile_definitions(ludus_player_render_logic PRIVATE LUDUS_PLAYER_RENDER_SCRIPTS
+        "LUDUS_PLAYER_SCRIPT_PROFILE=\"${player_script_profile}\"")
+    target_compile_definitions(ludus_player_render_logic INTERFACE LUDUS_PLAYER_RENDER_SCRIPTS)
+endif()
+ludus_apply_project_defaults(ludus_player_render_logic)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+
+    if(NOT CMAKE_CROSSCOMPILING)
+        ludus_require_python("Player render logic fixture")
+        set(render_logic_fixture "${CMAKE_CURRENT_BINARY_DIR}/render_logic")
+        set(render_logic_arguments "")
+        if(LUDUS_BUILD_BEHAVIOR)
+            set(render_logic_arguments --script-tools "${PROJECT_BINARY_DIR}/modules/runtime/behavior")
+        endif()
+        set(render_logic_sources "${render_logic_fixture}/generated/registry.cpp")
+        foreach(callback IN ITEMS counter tally unsteady)
+            list(APPEND render_logic_sources "${render_logic_fixture}/native/project/${callback}.cpp")
+        endforeach()
+        file(GLOB render_logic_tooling CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_*.py")
+        add_custom_command(OUTPUT ${render_logic_sources}
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_logic_fixture.py"
+                "${render_logic_fixture}" ${render_logic_arguments}
+            DEPENDS tests/render_logic_fixture.py ${render_logic_tooling}
+                "${PROJECT_SOURCE_DIR}/scripts/python/test_render_graph_logic_cook.py"
+                "${PROJECT_SOURCE_DIR}/scripts/python/test_render_graph_binding_cook.py"
+                "${PROJECT_SOURCE_DIR}/scripts/python/test_render_graph_bindings.py"
+                "${PROJECT_SOURCE_DIR}/tests/fixtures/world_graph_bindings.json"
+            VERBATIM)
+        add_executable(ludus_player_render_logic_tests tests/player_render_logic_tests.cpp ${render_logic_sources})
+        target_include_directories(ludus_player_render_logic_tests PRIVATE "${render_logic_fixture}/generated/include")
+        target_compile_definitions(ludus_player_render_logic_tests
+            PRIVATE "LUDUS_RENDER_LOGIC_FIXTURE=\"${render_logic_fixture}\"")
+        target_link_libraries(ludus_player_render_logic_tests PRIVATE ludus_player_render_logic ludus_test_files
+            Ludus::FoundationStrings Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_player_render_logic_tests)
+        ludus_enable_test_exceptions(ludus_player_render_logic_tests)
+        add_test(NAME ludus_player_render_logic_tests COMMAND ludus_player_render_logic_tests)
+        set_tests_properties(ludus_player_render_logic_tests PROPERTIES LABELS "unit;world;render-graph" TIMEOUT 60)
+    endif()
 
     add_executable(ludus_player_graph_binding_tests tests/player_graph_binding_tests.cpp)
     target_link_libraries(ludus_player_graph_binding_tests PRIVATE ludus_player_graph_bindings ludus_test_files
@@ -127,6 +183,14 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_walking_tests COMMAND ludus_first_person_walking_tests)
     set_tests_properties(ludus_first_person_walking_tests PROPERTIES LABELS "unit;collision")
 
+    add_executable(ludus_player_walk_trial_tests tests/walk_trial_tests.cpp)
+    target_link_libraries(ludus_player_walk_trial_tests PRIVATE ludus_player_walk_trial Ludus::GameplayTraversal
+        Ludus::GameplayCamera Ludus::FoundationParsingJson ludus_test_files Catch2::Catch2WithMain Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_player_walk_trial_tests)
+    ludus_enable_test_exceptions(ludus_player_walk_trial_tests)
+    add_test(NAME ludus_player_walk_trial_tests COMMAND ludus_player_walk_trial_tests)
+    set_tests_properties(ludus_player_walk_trial_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
+
     add_executable(ludus_first_person_view_tests tests/player_view_tests.cpp)
     target_link_libraries(ludus_first_person_view_tests PRIVATE Ludus::FoundationMath Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_first_person_view_tests)
@@ -150,6 +214,14 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_weather_play COMMAND ludus_weather_player)
     set_tests_properties(ludus_weather_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
 
+    # Seasonal climates of environment generation EG5 through the player's session, across region and season boundaries.
+    add_executable(ludus_climate_player "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/climate_player.cpp")
+    target_link_libraries(ludus_climate_player PRIVATE ludus_player_simulation Ludus::ProceduralClimate
+        Ludus::GameplayPlayableWorld Ludus::FoundationParsingJson)
+    ludus_apply_project_defaults(ludus_climate_player)
+    add_test(NAME ludus_climate_play COMMAND ludus_climate_player)
+    set_tests_properties(ludus_climate_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
+
     add_executable(ludus_player_cloud_weather_tests tests/player_cloud_weather_tests.cpp)
     target_link_libraries(ludus_player_cloud_weather_tests
         PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::ContentWeather Catch2::Catch2WithMain)
@@ -162,19 +234,46 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp raster_trial.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp)
+        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp
+        player_render_providers.cpp player_render_results.cpp player_render_text.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
-        route_hitch.h player_graph_selection.h)
+        route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
-        ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings
+        ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_walk_trial ludus_player_render_logic
         ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
+    # RS6: C++ render callbacks of one project plan. The cooked logic names the plan, so another project, World set
+    # or flavor is rejected before its World starts.
+    set(LUDUS_PLAYER_CALLBACKS_PROJECT "" CACHE PATH "Project whose C++ render callbacks the first-person player runs")
+    set(LUDUS_PLAYER_CALLBACKS_WORLD "" CACHE STRING "Project-relative World that selects those callbacks")
+    set(LUDUS_PLAYER_CALLBACKS_GRAPH "" CACHE STRING "Graph key of those callbacks, empty for the World's default")
+    set(LUDUS_PLAYER_CALLBACKS_CONFIGURATION "" CACHE STRING "Configuration of those callbacks, empty for the default")
+    option(LUDUS_PLAYER_CALLBACKS_SHIPPING "Leave Development callbacks out of the first-person player" OFF)
+    if(LUDUS_PLAYER_CALLBACKS_PROJECT)
+        set(player_callbacks PROJECT "${LUDUS_PLAYER_CALLBACKS_PROJECT}" WORLD "${LUDUS_PLAYER_CALLBACKS_WORLD}")
+        foreach(option IN ITEMS GRAPH CONFIGURATION)
+            if(LUDUS_PLAYER_CALLBACKS_${option})
+                list(APPEND player_callbacks ${option} "${LUDUS_PLAYER_CALLBACKS_${option}}")
+            endif()
+        endforeach()
+        if(LUDUS_PLAYER_CALLBACKS_SHIPPING)
+            list(APPEND player_callbacks SHIPPING)
+        endif()
+        include("${PROJECT_SOURCE_DIR}/cmake/LudusRenderCallbacks.cmake")
+        ludus_add_render_callbacks(ludus_player_render_callbacks ${player_callbacks})
+        target_link_libraries(ludus_first_person_player PRIVATE ludus_player_render_callbacks)
+        target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_PLAYER_RENDER_CALLBACKS)
+    endif()
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
         # WB5: the player admits a World's cooked bound graph table (world_release.BOUND_GRAPH_FEATURE).
         ludus_sdk_register_feature(PlayableWorldBoundGraphs)
+        if(LUDUS_BUILD_BEHAVIOR)
+            # RS6: the player runs cooked Luau render scripts (world_release.RENDER_LOGIC_FEATURE).
+            ludus_sdk_register_feature(PlayableWorldRenderLogic)
+        endif()
         # World Release copies the player into Ludus World.app/Contents/MacOS and the SDK runtime libraries it
         # names below into Contents/Frameworks (scripts/python/ludus_tools/world_release.py).
         set_target_properties(ludus_first_person_player PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
@@ -222,30 +321,43 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         set(world_behavior_directory "${CMAKE_CURRENT_BINARY_DIR}/world_behavior")
         set(world_behavior_cooker "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py")
         set(world_behavior_tools "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler")
-        add_custom_command(OUTPUT "${world_behavior_directory}/contract.h"
-            COMMAND "${Python3_EXECUTABLE}" "${world_behavior_cooker}"
-                --contract "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/contract.json"
-                --package "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/package.json"
-                --output "${world_behavior_directory}"
-                --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
-                --compiler "${world_behavior_tools}/luau-compile"
-                --analyzer "${world_behavior_tools}/luau-analyze"
-            DEPENDS "${world_behavior_cooker}" "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
-                behaviors/contract.json behaviors/package.json behaviors/toggle_light.luau
-            VERBATIM)
-        target_sources(ludus_first_person_player PRIVATE "${world_behavior_directory}/contract.h")
+        # The light contract is the first World Interact contract. The door contract adds a counter and OpenDoor.
+        set(world_behavior_light_source "${CMAKE_CURRENT_SOURCE_DIR}/behaviors")
+        set(world_behavior_door_source "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/door")
+        foreach(world_behavior IN ITEMS light door)
+            set(world_behavior_source "${world_behavior_${world_behavior}_source}")
+            file(GLOB world_behavior_scripts CONFIGURE_DEPENDS "${world_behavior_source}/*.luau")
+            add_custom_command(OUTPUT "${world_behavior_directory}/${world_behavior}/contract.h"
+                COMMAND "${Python3_EXECUTABLE}" "${world_behavior_cooker}"
+                    --contract "${world_behavior_source}/contract.json"
+                    --package "${world_behavior_source}/package.json"
+                    --output "${world_behavior_directory}/${world_behavior}"
+                    --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                    --compiler "${world_behavior_tools}/luau-compile"
+                    --analyzer "${world_behavior_tools}/luau-analyze"
+                DEPENDS "${world_behavior_cooker}" "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                    "${world_behavior_source}/contract.json" "${world_behavior_source}/package.json"
+                    ${world_behavior_scripts}
+                VERBATIM)
+            target_sources(ludus_first_person_player PRIVATE "${world_behavior_directory}/${world_behavior}/contract.h")
+        endforeach()
         target_include_directories(ludus_first_person_player PRIVATE "${world_behavior_directory}")
         target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_FIRST_PERSON_BEHAVIOR)
         target_link_libraries(ludus_first_person_player PRIVATE Ludus::Behavior)
         if(LUDUS_BUILD_TESTS)
             add_test(NAME ludus_first_person_world_behavior
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
-                    "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}")
+                    "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light")
             set_tests_properties(ludus_first_person_world_behavior PROPERTIES TIMEOUT 180 LABELS "native;renderer")
+            add_test(NAME ludus_first_person_world_door
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                    --door "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light"
+                    "${world_behavior_directory}/door")
+            set_tests_properties(ludus_first_person_world_door PROPERTIES TIMEOUT 180 LABELS "native;renderer")
             if(LUDUS_BUILD_EDITOR)
                 add_test(NAME ludus_first_person_editor_behavior
                     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
-                        "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}"
+                        "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light"
                         "$<TARGET_FILE:ludus_editor>" "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
                 set_tests_properties(ludus_first_person_editor_behavior PROPERTIES TIMEOUT 180 LABELS "native;editor")
             endif()
@@ -284,6 +396,22 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
                 --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>")
         set_tests_properties(ludus_first_person_world_bound_graphs PROPERTIES TIMEOUT 600
             LABELS "native;renderer;gpu;world-graph-bindings")
+        if(LUDUS_BUILD_BEHAVIOR)
+            # RS6: render scripts in two Worlds that share a graph, for development and shipping players. The hosted
+            # route also needs the Editor tests; without them the relocated and packaged players are compared.
+            set(player_hosted_tests "")
+            if(LUDUS_BUILD_EDITOR)
+                set(player_hosted_tests --hosted-tests "$<TARGET_FILE:ludus_editor_tests>")
+            endif()
+            add_test(NAME ludus_first_person_world_render_logic
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_logic_route_fixture.py"
+                    "$<TARGET_FILE:ludus_first_person_player>" --default-graph "${player_graph}"
+                    --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_first_person_player/player_raster/helper"
+                    --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>"
+                    --script-tools "${PROJECT_BINARY_DIR}/modules/runtime/behavior" ${player_hosted_tests})
+            set_tests_properties(ludus_first_person_world_render_logic PROPERTIES TIMEOUT 900
+                LABELS "native;renderer;gpu;world-graph-bindings;render-scripts")
+        endif()
     endif()
 endif()
 

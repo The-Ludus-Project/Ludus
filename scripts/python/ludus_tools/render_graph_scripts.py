@@ -18,6 +18,8 @@ VERSION = 1
 MAX_BYTES = 256 * 1024
 MAX_ATTACHMENTS = 64
 ALL_ELIGIBLE = "allEligible"
+# RS6. A Development attachment only observes. A shipping cook removes it with everything it alone needs.
+PURPOSES = ("Required", "Development")
 
 
 def _reject(field, cause, repair):
@@ -90,7 +92,12 @@ def _validate_attachment(root, policy, item, field, claimed, version, pending):
             expected.add("cadence")
             if "watch" in item:
                 expected.add("watch")
+    if type(item) is dict and "purpose" in item:
+        expected.add("purpose")
     endpoints.fields(item, expected, FILE_NAME, field)
+    if item.get("purpose", PURPOSES[0]) not in PURPOSES:
+        _reject(field + ".purpose", "unknown purpose",
+                "Choose Required, or Development to remove the attachment from shipping builds.")
     endpoints.identifier(item["id"], FILE_NAME, field + ".id", render_graph, claimed=claimed)
     endpoints.identifier(item["configuration"], FILE_NAME, field + ".configuration", render_graph)
     if type(item["graph"]) is not str or item["graph"] == bindings.RASTER:
@@ -201,8 +208,18 @@ def save(directory, data, *, apply=False, pending=()):
     return document
 
 
-def resolve(directory, kind, target, *, graph=None, configuration=None, check_sources=False):
-    """Return ordered invocations only for the exact admitted target, root and configuration."""
+def is_development(item):
+    return item.get("purpose") == PURPOSES[1]
+
+
+def resolve(directory, kind, target, *, graph=None, configuration=None, check_sources=False, is_shipping=False,
+            is_scheduled=False, plans=None):
+    """Return ordered invocations only for the exact admitted target, root and configuration.
+
+    is_shipping removes Development attachments and the variables only they use, and rejects a Required
+    attachment that depends on one. is_scheduled adds the lifecycle plan even without variable bindings.
+    plans, keyed by (root, configuration), shares compiled graphs between the targets of one cook.
+    """
     root = bindings._project(directory)
     policy = bindings.load_policy(root)
     choice = bindings.resolve_target(root, policy, kind, target, graph=graph, configuration=configuration)
@@ -216,11 +233,43 @@ def resolve(directory, kind, target, *, graph=None, configuration=None, check_so
             current = variables.extract(root, source["path"], field)
             if json.dumps(current, sort_keys=True) != json.dumps(source["variables"], sort_keys=True):
                 _reject(field, "outdated generated declarations", "Preview save-scripts and apply the updated metadata.")
-    return _link(root, choice, (kind, target), document["version"], attachments, slots)
+    key = (choice["root"], choice["configuration"])
+    plan = None if plans is None else plans.get(key)
+    if plans is not None and plan is None and any(
+            (item["graph"], item["configuration"]) == (choice["graph"], choice["configuration"])
+            for _, item, _ in attachments):
+        plan = plans[key] = render_graph.compile_graph(root / key[0], configuration=key[1])
+    return _link(root, choice, (kind, target), document["version"], attachments, slots, plan=plan,
+                 is_shipping=is_shipping, is_scheduled=is_scheduled)
 
 
-def _link(root, choice, target, version, attachments, slots, *, plan=None):
+def _strip_slots(slots, retained, removed):
+    """Keep the variables of the retained attachments, renumbered in ID order.
+
+    A default does not excuse a removed producer: the shipped result would differ from the previewed one.
+    """
+    producers = {request["id"]: item["id"] for item in removed for request in item.get("bindings", [])
+                 if request["access"] == "Write"}
+    used = set()
+    for item in retained:
+        for request in item.get("bindings", []):
+            sources = [request["id"]]
+            if "carry" in slots[request["id"]]:
+                sources.append(slots[request["id"]]["carry"]["from"])
+            used.update(sources)
+            for source in sources:
+                if source in producers:
+                    _reject(item["id"], f"shipping removes {producers[source]}, which produces {source}",
+                            f"Set {producers[source]} to Required, set {item['id']} to Development or remove the "
+                            "dependency.")
+    return {identity: dict(slot, slot=index) for index, (identity, slot)
+            in enumerate((key, slots[key]) for key in sorted(used))}
+
+
+def _link(root, choice, target, version, attachments, slots, *, plan=None, is_shipping=False, is_scheduled=False):
     invocations = []
+    retained = []
+    removed = []
     scripts = {"version": version, "invocations": invocations}
     writers = {}
     grants = None
@@ -230,6 +279,10 @@ def _link(root, choice, target, version, attachments, slots, *, plan=None):
             continue
         if item["graph"] != choice["graph"] or item["configuration"] != choice["configuration"]:
             continue
+        if is_shipping and is_development(item):
+            removed.append(item)
+            continue
+        retained.append(item)
         if grants is None:
             if plan is None:
                 plan = render_graph.compile_graph(root / choice["root"], configuration=choice["configuration"])
@@ -256,8 +309,12 @@ def _link(root, choice, target, version, attachments, slots, *, plan=None):
             invocations[-1]["bindings"] = [dict(request) for request in item["bindings"]]
         if "watch" in item:
             invocations[-1]["watch"] = item["watch"]
-    if version == variables.VERSION:
-        plan = variables.link(slots, invocations, scripts.get("semantic_digest"))
+        if "purpose" in item:
+            invocations[-1]["purpose"] = item["purpose"]
+    if version == variables.VERSION or is_scheduled:
+        if is_shipping:
+            slots = _strip_slots(slots, retained, removed)
+        plan = variables.link(slots, invocations, scripts.get("semantic_digest"), is_scheduled=is_scheduled)
         if plan is not None:
             scripts["variables"] = plan
     return {**choice, "scripts": scripts}

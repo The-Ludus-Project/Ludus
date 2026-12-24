@@ -101,7 +101,15 @@ StartWalking(const PlayableSnapshot& snapshot,
     {
         const resources::SceneObject& object = snapshot.Scene.Objects[index];
         const resources::SceneMesh& mesh = snapshot.Scene.Meshes[object.Mesh];
-        if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform}) == false)
+        uint32 group = 0;
+        for (const PlayerBehaviorBinding& binding : snapshot.Behaviors)
+        {
+            for (const usize door : binding.DoorObjects)
+            {
+                group = door == index ? GetDoorColliderGroup(index) : group;
+            }
+        }
+        if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform, group}) == false)
         {
             return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;
         }

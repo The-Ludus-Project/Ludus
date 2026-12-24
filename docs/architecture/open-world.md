@@ -23,7 +23,7 @@ replacing its controller, starting World or unrelated entities. An empty
 project and independent terrain, foliage and sky tools remain available.
 
 1. **Choose a starting point.** New Project uses the
-   [playable starter](https://github.com/The-Ludus-Project/Ludus/issues/1609)
+   [playable starter](playable-world-workflow.md#start-a-first-person-project)
    to supply controls, collision and a starting World. The landscape template
    [LA0](https://github.com/The-Ludus-Project/Ludus/issues/3471) supplies a usable default without a graph, scripts, network access
    or imported art. The guided dialog [LA1](https://github.com/The-Ludus-Project/Ludus/issues/3472) is optional. Both paths call the
@@ -94,7 +94,7 @@ existing cooks. These examples show where to change a result.
 | --- | --- |
 | Start with regional variation instead of painting each layer | Shared fields [EG0](https://github.com/The-Ludus-Project/Ludus/issues/3458), biome assets [EG1](https://github.com/The-Ludus-Project/Ludus/issues/3459) and automatic classification [EG2](https://github.com/The-Ludus-Project/Ludus/issues/3460) |
 | Populate slopes and valleys | Material, foliage and rock composition [EG3](https://github.com/The-Ludus-Project/Ludus/issues/3461), water and bank constraints [EG4](https://github.com/The-Ludus-Project/Ludus/issues/3462) |
-| Choose a season and inspect the weather | Climate defaults [EG5](https://github.com/The-Ludus-Project/Ludus/issues/3463) and winter surface response [EG9](https://github.com/The-Ludus-Project/Ludus/issues/3467) |
+| Choose a season and inspect the weather | [Generated seasonal climates](../modules/gameplay/weather.md#generate-a-seasonal-climate) ([EG5](https://github.com/The-Ludus-Project/Ludus/issues/3463)) and winter surface response [EG9](https://github.com/The-Ludus-Project/Ludus/issues/3467) |
 | Change the terrain under a hand-edited clearing | Coordinated regeneration [EG6](https://github.com/The-Ludus-Project/Ludus/issues/3464) and an inspectable preview [EG8](https://github.com/The-Ludus-Project/Ludus/issues/3466) |
 | Reuse a custom rule or refine a single area | Recipe graph [EG7](https://github.com/The-Ludus-Project/Ludus/issues/3465) and integrated viewport editing [LA2](https://github.com/The-Ludus-Project/Ludus/issues/3473) |
 

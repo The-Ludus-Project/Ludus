@@ -285,8 +285,11 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
         return StartStatus::GeometryUnavailable;
     }
     usize triangleCount = 0;
-    usize vertexCount = 0;
     constexpr usize MAX_TRIANGLES = collision::MAX_TRIANGLE_MESH_TRIANGLES;
+    if (mColliders.TryAdd({}) == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
     for (const StaticColliderInstance& instance : instances)
     {
         const usize count = instance.TriangleIndices.GetSize();
@@ -300,6 +303,58 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
             return StartStatus::GeometryTooLarge;
         }
         triangleCount += count / TRIANGLE_CORNER_COUNT;
+        bool isKnownGroup = false;
+        for (const ColliderSet& set : mColliders)
+        {
+            isKnownGroup = isKnownGroup == true || set.Group == instance.Group;
+        }
+        if (isKnownGroup == false)
+        {
+            ColliderSet group;
+            group.Group = instance.Group;
+            if (mColliders.TryAdd(Move(group)) == false)
+            {
+                return StartStatus::GeometryUnavailable;
+            }
+        }
+    }
+    if (triangleCount == 0)
+    {
+        return StartStatus::NoGeometry;
+    }
+    float64 lowestWorldY = static_cast<float64>(collision::MAX_COORDINATE_METERS);
+    for (ColliderSet& set : mColliders)
+    {
+        const StartStatus cooked = cookSet(instances, set);
+        if (cooked != StartStatus::Ready)
+        {
+            return cooked;
+        }
+        if (set.Support.IsCooked() == true)
+        {
+            lowestWorldY = math::Min(lowestWorldY, static_cast<float64>(set.Support.GetBoundsMesh().Min.Y));
+        }
+        if (set.Obstacle.IsCooked() == true)
+        {
+            lowestWorldY = math::Min(lowestWorldY, static_cast<float64>(set.Obstacle.GetBoundsMesh().Min.Y));
+        }
+    }
+    mLowestWorldY = lowestWorldY;
+    return StartStatus::Ready;
+}
+
+WalkingController::StartStatus WalkingController::cookSet(BorrowedView<const StaticColliderInstance> instances,
+                                                          ColliderSet& inoutSet) noexcept
+{
+    usize triangleCount = 0;
+    usize vertexCount = 0;
+    for (const StaticColliderInstance& instance : instances)
+    {
+        if (instance.Group != inoutSet.Group)
+        {
+            continue;
+        }
+        triangleCount += instance.TriangleIndices.GetSize() / TRIANGLE_CORNER_COUNT;
         const usize positionCount = instance.PositionsMesh.GetSize();
         // Each instance gets its own world-space copy of its mesh vertices.
         if (positionCount > MAX_COLLISION_VERTICES - vertexCount)
@@ -310,7 +365,7 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
     }
     if (triangleCount == 0)
     {
-        return StartStatus::NoGeometry;
+        return StartStatus::Ready;
     }
     // One shared vertex array and one index array: support triangles fill it from the front and obstacle
     // triangles from the back, so neither partition needs a second reservation.
@@ -325,6 +380,10 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
     usize obstacleBegin = indices.GetSize();
     for (const StaticColliderInstance& instance : instances)
     {
+        if (instance.Group != inoutSet.Group)
+        {
+            continue;
+        }
         const BorrowedView<const math::Vector3> positionsMesh = instance.PositionsMesh;
         const BorrowedView<const uint32> meshIndices = instance.TriangleIndices;
         const uint32 baseVertex = static_cast<uint32>(positionsWorld.GetSize());
@@ -365,30 +424,15 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
     }
     const BorrowedView<const math::Vector3> positionsView(positionsWorld.GetData(), positionsWorld.GetSize());
     const StartStatus support =
-        CookPartition(positionsView, BorrowedView<const uint32>(indices.GetData(), supportEnd), mSupportMesh);
+        CookPartition(positionsView, BorrowedView<const uint32>(indices.GetData(), supportEnd), inoutSet.Support);
     if (support != StartStatus::Ready)
     {
         return support;
     }
-    const StartStatus obstacle =
-        CookPartition(positionsView,
-                      BorrowedView<const uint32>(indices.GetData() + obstacleBegin, indices.GetSize() - obstacleBegin),
-                      mObstacleMesh);
-    if (obstacle != StartStatus::Ready)
-    {
-        return obstacle;
-    }
-    float64 lowestWorldY = static_cast<float64>(collision::MAX_COORDINATE_METERS);
-    if (mSupportMesh.IsCooked() == true)
-    {
-        lowestWorldY = static_cast<float64>(mSupportMesh.GetBoundsMesh().Min.Y);
-    }
-    if (mObstacleMesh.IsCooked() == true)
-    {
-        lowestWorldY = math::Min(lowestWorldY, static_cast<float64>(mObstacleMesh.GetBoundsMesh().Min.Y));
-    }
-    mLowestWorldY = lowestWorldY;
-    return StartStatus::Ready;
+    return CookPartition(
+        positionsView,
+        BorrowedView<const uint32>(indices.GetData() + obstacleBegin, indices.GetSize() - obstacleBegin),
+        inoutSet.Obstacle);
 }
 
 bool WalkingController::HasLineOfSight(math::Vector3d targetWorld) const noexcept
@@ -415,12 +459,60 @@ bool WalkingController::HasLineOfSight(math::Vector3d targetWorld) const noexcep
         return mesh.IsCooked() == false ||
                (mesh.RaycastClosest(ray, hit) == collision::Status::Success && hit.HasHit == false);
     };
-    return hasClearSegment(mSupportMesh) == true && hasClearSegment(mObstacleMesh) == true;
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.IsEnabled == true && (hasClearSegment(set.Support) == false || hasClearSegment(set.Obstacle) == false))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool WalkingController::hasGeometry() const noexcept
 {
-    return mSupportMesh.IsCooked() == true || mObstacleMesh.IsCooked() == true;
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.Support.IsCooked() == true || set.Obstacle.IsCooked() == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WalkingController::SetGroupEnabled(uint32 group, bool isEnabled) noexcept
+{
+    for (ColliderSet& set : mColliders)
+    {
+        if (group == 0 || set.Group != group)
+        {
+            continue;
+        }
+        const bool wasEnabled = set.IsEnabled;
+        set.IsEnabled = isEnabled;
+        if (isEnabled == true && wasEnabled == false && mIsPlaced == true &&
+            castBody(mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions())).IsPenetrating == true)
+        {
+            set.IsEnabled = false;
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+WalkingController::Hit WalkingController::chooseNearest(const Hit& first, const Hit& second) noexcept
+{
+    if (second.HasContact == false || first.IsPenetrating == true)
+    {
+        return first;
+    }
+    if (first.HasContact == false || second.IsPenetrating == true)
+    {
+        return second;
+    }
+    return first.Fraction <= second.Fraction ? first : second;
 }
 
 WalkingController::Hit WalkingController::castMesh(const collision::TriangleMesh& mesh,
@@ -474,8 +566,17 @@ WalkingController::Hit WalkingController::castBody(math::Vector3d centerWorld,
                                                    math::Vector3d movementWorld,
                                                    math::Vector3d halfExtentMetres) const noexcept
 {
-    const Hit support = castMesh(mSupportMesh, centerWorld, movementWorld, halfExtentMetres, true);
-    const Hit obstacle = castMesh(mObstacleMesh, centerWorld, movementWorld, halfExtentMetres, false);
+    Hit support;
+    Hit obstacle;
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.IsEnabled == true)
+        {
+            support = chooseNearest(support, castMesh(set.Support, centerWorld, movementWorld, halfExtentMetres, true));
+            obstacle =
+                chooseNearest(obstacle, castMesh(set.Obstacle, centerWorld, movementWorld, halfExtentMetres, false));
+        }
+    }
     if (support.HasContact == false || obstacle.IsPenetrating == true)
     {
         return obstacle.HasContact == true ? obstacle : support;

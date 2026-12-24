@@ -517,8 +517,8 @@ initializes and builds the trusted tooling checkout, then installs the desktop
 SDK before repairing the game project. This can download dependencies; it
 does not install system packages or execute the game project’s bootstrap hooks.
 Web SDK acquisition remains an explicit engine-tooling step; select an installed
-browser engine in this dialog. New Project asks only for Name and Location, with a Browse button and a
-resulting-folder preview. Choose **Create Project** to select the engine and verify
+browser engine in this dialog. New Project asks for Name, Location and Template, with a Browse button and a
+resulting-folder preview. Minimal is the default template. Choose **Create Project** to select the engine and verify
 the project. **Advanced engine selection** allows a custom Development SDK;
 normal creation requires no SDK path or preparation checkbox. **Add a GitHub Actions
 build and test workflow** also generates the
@@ -527,7 +527,7 @@ pinned to the tooling checkout's commit. It is unavailable, with the reason show
 when Location is inside a Git work tree. All child commands use the existing streaming output,
 Stop, process-group cleanup and single-operation ownership.
 
-New Project creates the bundled minimal v3 native template in a sibling staging
+New Project creates the chosen bundled native template in a sibling staging
 directory, verifies setup/configure/build/tests, then publishes to an absent
 destination and opens it. Failure/cancellation before publication discards the
 stage and leaves the current workspace intact. Staging build artifacts are

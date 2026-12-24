@@ -575,6 +575,8 @@ add_subdirectory(modules/content/procedural/core)
 add_subdirectory(modules/content/procedural/environment)
 # EG1 data-only biome definitions, project palettes, validation and canonical sources; native and web.
 add_subdirectory(modules/content/procedural/biome)
+# EG5 climate profiles and generated weather presets, seasonal schedules and regions; native and web.
+add_subdirectory(modules/content/procedural/climate)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
 add_subdirectory(modules/content/procedural/architecture)
 add_subdirectory(modules/content/procedural/character)
@@ -733,7 +735,7 @@ endif()
 if(LUDUS_BUILD_SCRIPT_INTERACTION OR LUDUS_BUILD_SCRIPT_SESSION OR LUDUS_BUILD_VISUAL_SEQUENCE OR LUDUS_BUILD_BEHAVIOR OR LUDUS_BUILD_RENDER_SCRIPTS)
     add_subdirectory(modules/runtime/scripting)
 endif()
-if(LUDUS_BUILD_RENDER_SCRIPTS OR (LUDUS_BUILD_BEHAVIOR_ACCEPTANCE AND LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING))
+if(LUDUS_BUILD_RENDER_SCRIPTS OR (LUDUS_BUILD_BEHAVIOR AND NOT CMAKE_CROSSCOMPILING))
     enable_testing()
     add_subdirectory(modules/runtime/render_scripts)
 endif()
@@ -800,7 +802,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -965,6 +967,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_callbacks.py
+    scripts/python/ludus_tools/render_graph_strip.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

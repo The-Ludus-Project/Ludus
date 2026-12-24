@@ -1,10 +1,13 @@
 #pragma once
 
+#include "internal/world_climate_generation.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QList>
 #include <QString>
 #include <QWidget>
 
@@ -25,6 +28,9 @@ QT_END_NAMESPACE
 // The draft is validated on every edit by the engine cooker, and failures stay in this panel with their repair.
 namespace ludus::editor
 {
+class ClimateRecordOrigin;
+class WorldClimateGenerator;
+
 /// Environment tab of the World sidebar: domain, presets, schedules and regions of the World climate, a
 /// preview tick and a position inspector. The panel never edits the document; ApplyRequested carries the
 /// draft to WorldDocument::SetClimate.
@@ -48,6 +54,15 @@ public:
     /// The draft climate member; undefined when the draft has no climate.
     [[nodiscard]] QJsonValue GetDraft() const;
 
+    /// Offer the World's terrains to climate generation.
+    void SetTerrains(const QList<WorldClimateTerrain>& terrains);
+
+    /// Generate the draft's seasonal climate, keeping every record the author owns. A failure leaves the draft
+    /// unchanged and shows its repair in this panel.
+    /// @param request Inputs that GenerationRequested carried.
+    /// @param fields Fields of the request's terrain.
+    void GenerateDraft(const WorldClimateRequest& request, const content::procedural::EnvironmentFieldSet& fields);
+
     /// Show a message, such as a refused Apply with its repair, in this panel.
     void ShowStatus(const QString& message);
 
@@ -59,6 +74,8 @@ Q_SIGNALS:
     void AmbienceRequested();
     /// Commit the climate (undefined removes it) in one undoable World edit.
     void ApplyRequested(const QJsonValue& climate);
+    /// Read the request's terrain, then call GenerateDraft.
+    void GenerationRequested(const WorldClimateRequest& request);
     /// The draft changed, so the region overlay should redraw.
     void DraftChanged();
 
@@ -75,7 +92,9 @@ private:
     void removeRecord(QLatin1StringView list);
     void validateDraft();
     void updateInspection();
+    void updateOrigins();
     void confirmRemoval();
+    void requestGeneration(const WorldClimateRequest& request);
     [[nodiscard]] QJsonArray getRecords(QLatin1StringView list) const;
     [[nodiscard]] qsizetype getSelected(QLatin1StringView list) const;
 
@@ -86,9 +105,13 @@ private:
     bool mIsRebuilding = false;
     QString mValidationError;
 
+    ClimateRecordOrigin* mPresetOriginOrNull = nullptr;
+    ClimateRecordOrigin* mScheduleOriginOrNull = nullptr;
+    ClimateRecordOrigin* mRegionOriginOrNull = nullptr;
     QLabel* mStatus;
     QWidget* mEmpty;
     QPushButton* mAddClimate;
+    WorldClimateGenerator* mGenerator;
     QWidget* mEditor;
     QDoubleSpinBox* mDomainMinimumX;
     QDoubleSpinBox* mDomainMinimumZ;

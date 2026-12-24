@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome OPTIONAL_COMPONENTS MissingUiTestComponent)
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate OPTIONAL_COMPONENTS MissingUiTestComponent)
 # Direct CMake exports and CLI/editor project admission must agree. A target can
 # be installed successfully while missing from the identity manifest (#196), so
 # every exported Ludus module must be listed. Bundled third-party libraries are
@@ -94,6 +94,14 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_sdk_weather_player PRIVATE ludus_sdk_weather_corpus Ludus::GameplayPlayableWorld
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson Ludus::PhysicsFluid)
     ludus_apply_app_policy(ludus_sdk_weather_player)
+    add_executable(ludus_sdk_climate_player climate_player.cpp
+        "${player_source}/player_simulation.cpp" "${player_source}/player_cloud_weather.cpp"
+        "${player_source}/player_fluid_surface.cpp" "${player_source}/player_file.cpp")
+    target_include_directories(ludus_sdk_climate_player PRIVATE "${player_source}")
+    target_link_libraries(ludus_sdk_climate_player PRIVATE Ludus::ProceduralClimate Ludus::GameplayPlayableWorld
+        Ludus::GameplayWeather Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson
+        Ludus::PhysicsFluid)
+    ludus_apply_app_policy(ludus_sdk_climate_player)
     add_executable(ludus_sdk_consumer main.cpp reflection.cpp network.cpp policy.cpp world.cpp world_graph.cpp strings.cpp string_dictionary.cpp foliage.cpp terrain.cpp terrain_readback_corpus.cpp world_budget.cpp biome.cpp weather.cpp voxel.cpp voxel_golden_corpus.cpp time.cpp identity.cpp fluid.cpp collision.cpp rigid.cpp rigid_qualification.cpp rigid_p3.cpp rigid_replay.cpp rigid_example.cpp filesystem.cpp pack.cpp async.cpp persistence.cpp ui.cpp containers.cpp threading.cpp parsing.cpp localization.cpp configuration.cpp curves.cpp content.cpp audio.cpp camera.cpp sequencer.cpp animation.cpp animation_codec.cpp denoiser.cpp)
     target_link_libraries(ludus_sdk_consumer PRIVATE consumer_reflection ludus_sdk_weather_corpus Ludus::AudioContent Ludus::Content Ludus::FoundationConfigJson Ludus::RuntimeConfiguration Ludus::NetworkCore Ludus::NetworkReplication Ludus::FoundationParsing Ludus::FoundationParsingJson Ludus::Localization Ludus::StringDictionary Ludus::StringDictionaryWriter Ludus::FoliagePages Ludus::ContentTerrain Ludus::TerrainFormat Ludus::WorldBudget Ludus::ContentWeather Ludus::GameplayWeather Ludus::ContentVoxel Ludus::VoxelFormat Ludus::ProceduralCore Ludus::ProceduralEnvironment Ludus::ProceduralBiome Ludus::FoundationContainers Ludus::FoundationFilesystem Ludus::FoundationStrings Ludus::FoundationBase Ludus::FoundationMath Ludus::FoundationGeometry Ludus::FoundationThreading Ludus::FoundationTime Ludus::FoundationIdentity Ludus::Platform Ludus::GraphicsRhi Ludus::Input Ludus::GameplayWorld Ludus::WorldRestore Ludus::GameplayCamera Ludus::GameplayCameraPhysics Ludus::GameplaySequencer Ludus::Animation Ludus::AnimationCook Ludus::PhysicsFluid Ludus::PhysicsCollision Ludus::PhysicsRigid Ludus::Ui Ludus::GraphicsRenderer)
     target_sources(ludus_sdk_consumer PRIVATE terrain_drainage_fixtures.cpp)

@@ -222,8 +222,57 @@ foliage from it yet; EG3 will consume it. Water has no waves, flow or buoyancy.
 A domain larger than one editor terrain needs the complete height field in
 memory, so rivers across separately loaded World cells remain future work.
 
-Coordinated dressing (EG3), seasonal schedule generation (EG5), override-preserving
-regeneration (EG6–EG9) and geographic evidence (EG10) remain proposed below.
+### Seasonal climates (EG5, implemented)
+
+`Ludus::ProceduralClimate` turns a climate profile and EG0 terrain fields into
+ordinary [weather](../modules/gameplay/weather.md) records: presets, one-year
+schedules and feathered regions. The weather cooker and runtime need no change.
+Authors use it from the
+[Environment tool](../modules/gameplay/weather.md#generate-a-seasonal-climate).
+
+- **Profile (`*.climateprofile.json`, schema 1).** Up to eight seasons, each with
+  up to eight weather states. A state has a `share` of its season, a temperature
+  in °C, wind speeds in m/s, precipitation in mm/h, and humidity, cloud and fog
+  values. `windFrom` is the compass bearing in degrees that the wind blows from;
+  presets store the direction the air moves toward, with −Z north. `normalsSource`
+  and `terrainResponseSource` name where local data came from. Leave them empty
+  when there is none, and the result lists the values as assumptions.
+- **Terrain response.** A zone's temperature is the seasonal value plus
+  `temperaturePerKilometre` times its mean height above `referenceHeight`, plus
+  `temperaturePerExposure` times its mean exposure relative to flat ground.
+  Height also scales wind speed and precipitation. The −6.5 °C per kilometre of the shipped
+  profiles is the ISO 2533:1975 standard-atmosphere rate, not a local measurement.
+- **Regions.** `TryDeriveClimateZones` compares the temperature response of
+  terrain cells on a grid of at most 16 × 16. It takes the rectangle with the
+  largest summed departure from the terrain mean, then repeats up to the region
+  limit. Every cell of a region departs by at least the contrast. The inward
+  feather is a quarter of the shorter side. Ground outside the regions uses the
+  default schedule. Rectangles only approximate a valley or ridge.
+- **Seasons.** Every season lasts the same authored number of ticks, and its
+  states divide it by share. A transition ends each state, so a season boundary
+  has exactly the first state of the new season. The start season changes only
+  the order of the year; presets, regions and long-term normals stay equal.
+- **Provenance.** Each generated preset keeps its seasonal, height and exposure
+  terms, and each zone its mean height and exposure. `GeneratedClimate` lists the
+  assumptions in effect, including equal seasons, uniform moisture and one
+  fixed sun direction.
+- **Limits.** Generation checks the weather format before it writes anything. A
+  failure names the preset, channel, required and allowed values, and a repair,
+  such as the largest region limit that fits.
+- **Identities.** Generated IDs start at 1000000 and depend on the zone,
+  season and state. EG0 fields, EG2 weights and scatter identities do not read
+  the start season or the Play tick, so seasons never move static placements.
+
+The module links neither the weather runtime nor the Editor, and it is an SDK
+component. `ludus_climate_play` generates a winter and a summer start on one
+ridge and walks across a region boundary while the season changes. It compares
+an uninterrupted run with paused, single-stepped, restored and restarted
+sessions tick by tick. `ludus_sdk_climate_player` repeats this against the
+installed SDK. There is no `ludus-cook` command for climates, and moisture does
+not respond to terrain.
+
+Coordinated dressing (EG3), override-preserving regeneration of the other stages
+(EG6–EG9) and geographic evidence (EG10) remain proposed below.
 
 ## Geographic evidence
 

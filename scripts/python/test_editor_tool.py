@@ -627,6 +627,9 @@ class RealProcessTests(unittest.TestCase):
             f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if '--check-bound-graph' in sys.argv: sys.exit(int(os.environ.get('FAKE_CHECK_EXIT', '0')))\n"
             "print('World ready.', flush=True)\n")
+        # As in an SDK install, so that its paired tools stay inside this test's folder.
+        (self.root / "share/players").mkdir(parents=True)
+        player = player.rename(self.root / "share/players/player.py")
         context = self.context(player)
         context.editor_executable = editor
         context.builtin_player = player
@@ -642,11 +645,24 @@ class RealProcessTests(unittest.TestCase):
         self.assertIn("--graph=menu", cook)
         self.assertIn("--configuration=Night", cook)
         self.assertIn("--profile=metal", cook)
+        # RS6: Play keeps Development scripts. This player has no paired Luau tools, so the cook finds the SDK's.
+        self.assertNotIn("--shipping", cook)
+        self.assertFalse([item for item in cook if item.startswith("--script-tools")])
         check, launch = [json.loads(line) for line in calls.read_text().splitlines()]
         graph = ["--bound-graphs", str(package), "--graph", "menu", "--configuration", "Night",
                  "--binding-revision", "ab" * 32]
         self.assertEqual(check[1:], ["start", *graph, "--check-bound-graph"])
         self.assertEqual(launch[1:], ["start", *graph])
+
+        # Tools installed beside the player compile its render scripts.
+        paired = player.parent.parent / "behavior"
+        (paired / "bin").mkdir(parents=True)
+        (paired / "profile.json").write_text("{}")
+        calls.unlink()
+        client = self.client(context)
+        client.send({**self.request("play_world", digest, job="0000000000000006"), **play})
+        self.assertEqual(client.events()[-1]["code"], "Ok")
+        self.assertIn(f"--script-tools={paired}", json.loads(cooked.read_text()))
 
         # A graph that another World allows is denied for this one before anything is cooked or launched.
         calls.unlink()
@@ -1352,6 +1368,24 @@ class GitHubCiRequestTests(unittest.TestCase):
 
     def test_rejects_malformed_or_misplaced_choices(self) -> None:
         for message in ({**self.base(), "github_ci": "yes"}, {**self.base("project_setup"), "github_ci": True}):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
+
+class ProjectTemplateRequestTests(unittest.TestCase):
+    """project_create may name a bundled template."""
+
+    def base(self, operation: str = "project_create") -> dict:
+        return {"protocol": 1, "job": "0123456789abcdef", "operation": operation, "project": "/tmp/new-game",
+                "expected_sha256": "", "sdk": "", "web_sdk": "", "name": "game", "prepare_engine": False}
+
+    def test_accepts_bundled_templates(self) -> None:
+        for template in ("minimal", "first-person"):
+            editor_tool._validate_request({**self.base(), "template": template})
+
+    def test_rejects_unknown_or_misplaced_templates(self) -> None:
+        for message in ({**self.base(), "template": "../other"}, {**self.base(), "template": ["minimal"]},
+                        {**self.base("project_setup"), "template": "minimal"}):
             with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
                 editor_tool._validate_request(message)
 

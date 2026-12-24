@@ -356,9 +356,11 @@ with bounded copies and CPU reductions.
 RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. RS5 adds
 [canvas authoring and live runs in the Rendering workspace](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
-over a separate worker process. The player does not schedule scripts yet.
+over a separate worker process. RS6 cooks the declarations and their schedule
+and [runs them in the player](../development/render-graph-authoring.md#run-render-scripts-in-a-player),
+without development scripts in shipping builds.
 RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
-Automatic scheduling and the remaining editor interactions below
+The remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared
@@ -891,7 +893,7 @@ a blocking wait in a percentile. Use the
 | [DT1 · Debug text](https://github.com/The-Ludus-Project/Ludus/issues/3893) | Text-only gameplay with Stats closed, narrow views, high DPI, flooding and teardown |
 | [RS5 · Editor workflow](https://github.com/The-Ludus-Project/Ludus/issues/3894) | Canvas-only creation, repair, undo, reopen and switching Worlds during a pending read |
 | [UTD · Project example](https://github.com/The-Ludus-Project/Ludus/issues/3895) | Matched CPU and GPU raw flux, replay, clipped receiver and biased estimator controls |
-| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping |
+| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping. [Delivered](../development/render-graph-authoring.md#run-render-scripts-in-a-player) for the macOS player |
 
 Measure a cold activation, 1,000 unchanged presentations, a burst of slit
 edits, one unrelated camera move and a delayed result in two views. Count

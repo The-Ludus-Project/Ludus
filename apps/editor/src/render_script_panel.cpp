@@ -108,6 +108,7 @@ QString DescribeRenderScriptRow(const RenderScriptRow& row)
                      .arg(attachment.IsForAllTargets == true
                               ? QStringLiteral("every World and scene that can use the graph")
                               : targets.join(QStringLiteral(", "))));
+    lines.append(QStringLiteral("Included in: %1").arg(DescribeRenderScriptBuilds(attachment.IsDevelopment)));
     lines.append(QStringLiteral("Configuration: %1").arg(attachment.Configuration));
     lines.append(QStringLiteral("Source: %1").arg(attachment.Source));
     if (attachment.HasVariableBindings == true)

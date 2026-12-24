@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "name": "Temperate maritime",
+  "normalsSource": "",
+  "terrainResponseSource": "",
+  "referenceHeight": 0,
+  "temperaturePerKilometre": -6.5,
+  "temperaturePerExposure": 6,
+  "precipitationGainPerKilometre": 0.5,
+  "windGainPerKilometre": 0.35,
+  "seasons": [
+    {
+      "name": "Winter",
+      "windFrom": 240,
+      "states": [
+        {
+          "name": "Overcast",
+          "share": 0.6,
+          "temperature": 4,
+          "humidity": 0.85,
+          "groundWind": 5,
+          "cloudWind": 14,
+          "cloudCoverage": 0.85,
+          "cloudType": 0.2,
+          "cloudDensity": 1.1,
+          "fogExtinction": 0.0002,
+          "fogScaleHeight": 150,
+          "precipitation": 0
+        },
+        {
+          "name": "Rain",
+          "share": 0.4,
+          "temperature": 6,
+          "humidity": 0.93,
+          "groundWind": 8,
+          "cloudWind": 20,
+          "cloudCoverage": 0.97,
+          "cloudType": 0.25,
+          "cloudDensity": 1.6,
+          "fogExtinction": 0.0004,
+          "fogScaleHeight": 200,
+          "precipitation": 1.8
+        }
+      ]
+    },
+    {
+      "name": "Spring",
+      "windFrom": 230,
+      "states": [
+        {
+          "name": "Fair",
+          "share": 0.65,
+          "temperature": 11,
+          "humidity": 0.68,
+          "groundWind": 4,
+          "cloudWind": 11,
+          "cloudCoverage": 0.45,
+          "cloudType": 0.6,
+          "cloudDensity": 0.9,
+          "fogExtinction": 0.0001,
+          "fogScaleHeight": 150,
+          "precipitation": 0
+        },
+        {
+          "name": "Showers",
+          "share": 0.35,
+          "temperature": 9,
+          "humidity": 0.85,
+          "groundWind": 6,
+          "cloudWind": 13,
+          "cloudCoverage": 0.75,
+          "cloudType": 0.7,
+          "cloudDensity": 1.4,
+          "fogExtinction": 0.0002,
+          "fogScaleHeight": 150,
+          "precipitation": 2.5
+        }
+      ]
+    },
+    {
+      "name": "Summer",
+      "windFrom": 220,
+      "states": [
+        {
+          "name": "Clear",
+          "share": 0.7,
+          "temperature": 20,
+          "humidity": 0.6,
+          "groundWind": 3,
+          "cloudWind": 8,
+          "cloudCoverage": 0.25,
+          "cloudType": 0.7,
+          "cloudDensity": 0.8,
+          "fogExtinction": 5e-05,
+          "fogScaleHeight": 100,
+          "precipitation": 0
+        },
+        {
+          "name": "Thunderstorm",
+          "share": 0.3,
+          "temperature": 23,
+          "humidity": 0.82,
+          "groundWind": 7,
+          "cloudWind": 12,
+          "cloudCoverage": 0.85,
+          "cloudType": 1,
+          "cloudDensity": 2.2,
+          "fogExtinction": 0.0002,
+          "fogScaleHeight": 150,
+          "precipitation": 9
+        }
+      ]
+    },
+    {
+      "name": "Autumn",
+      "windFrom": 250,
+      "states": [
+        {
+          "name": "Mist",
+          "share": 0.4,
+          "temperature": 10,
+          "humidity": 0.95,
+          "groundWind": 1.5,
+          "cloudWind": 7,
+          "cloudCoverage": 0.6,
+          "cloudType": 0.1,
+          "cloudDensity": 0.9,
+          "fogExtinction": 0.003,
+          "fogScaleHeight": 60,
+          "precipitation": 0
+        },
+        {
+          "name": "Rain",
+          "share": 0.6,
+          "temperature": 11,
+          "humidity": 0.9,
+          "groundWind": 7,
+          "cloudWind": 17,
+          "cloudCoverage": 0.9,
+          "cloudType": 0.3,
+          "cloudDensity": 1.5,
+          "fogExtinction": 0.0003,
+          "fogScaleHeight": 200,
+          "precipitation": 2.2
+        }
+      ]
+    }
+  ]
+}

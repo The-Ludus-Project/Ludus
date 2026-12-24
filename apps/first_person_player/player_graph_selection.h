@@ -31,17 +31,25 @@ public:
     /// Whether a cooked table selects each World's graph.
     [[nodiscard]] bool IsEnabled() const noexcept;
     /// Admit a prepared World's choice and give a cooked graph to its renderer before the renderer's first Resize.
-    /// Engine Raster keeps the built-in graph. False, with a logged repair, when the choice is unavailable.
+    /// Its render logic is checked against this player's providers and attached, not started. Engine Raster keeps the
+    /// built-in graph. False, with a logged repair, when the choice is unavailable.
     [[nodiscard]] bool Apply(PlayerWorld& inoutWorld, bool isStart) noexcept;
     /// Apply's checks for the starting World without a device: table membership, payload identity, Metal shaders,
-    /// decoding and the CPU interface. Logs the admitted choice or the repair.
+    /// decoding, the CPU interface and the render logic providers. Logs the admitted choice or the repair.
     [[nodiscard]] bool Check(const PlayerWorld& world) noexcept;
 
 private:
-    [[nodiscard]] bool
-    prepare(const PlayerWorld& world,
-            bool isStart,
-            foundation::core::UniquePtr<graphics::renderer::RenderGraphPackage>& outPackageOrNull) const noexcept;
+    /// What one World draws with. Both are null for Engine Raster.
+    struct Prepared final
+    {
+        foundation::core::UniquePtr<graphics::renderer::RenderGraphPackage> PackageOrNull;
+        foundation::core::UniquePtr<PlayerRenderLogic> LogicOrNull;
+    };
+
+    [[nodiscard]] bool prepare(const PlayerWorld& world, bool isStart, Prepared& outPrepared) const noexcept;
+    [[nodiscard]] bool prepareLogic(const BoundGraphChoice& choice,
+                                    std::string_view source,
+                                    foundation::core::UniquePtr<PlayerRenderLogic>& outLogicOrNull) const noexcept;
     void logChoices(std::string_view source) const noexcept;
 
     PlayerGraphBindings mBindings;

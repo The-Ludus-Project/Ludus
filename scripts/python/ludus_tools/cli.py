@@ -16,7 +16,7 @@ Commands:
     ludus sdk install --archive <sdk-archive> [--repair] [--store <dir>]
     ludus sdk remove --digest <sha256> [--force]
     ludus sdk prune [--apply] [--force]
-    ludus project create <destination> --name <name> --template minimal
+    ludus project create <destination> --name <name> --template minimal|first-person
                          (--engine <release> | --sdk <prefix>)
                          [--platform <platform>]... [--ci github --tools-ref <commit>]
     ludus project configure <project> [--profile <preset>] [--sdk <prefix>]
@@ -43,6 +43,7 @@ from typing import Optional
 
 from . import __version__, create
 from .target_platforms import PLATFORMS
+from .templates import available_templates
 from .errors import (
     EXIT_CANCELLED,
     EXIT_FAILED,
@@ -944,12 +945,19 @@ def _bound_graphs(args) -> int:
                                               spirv_cross=args.spirv_cross, dxc=args.dxc_path, store=_store(args))
             tools.update(detected)
         return tools
+    if args.script_tools:
+        from .render_script_compiler import make_provider
+        script_compiler = make_provider(args.script_tools, is_shipping=args.shipping)
+    else:
+        from .render_graph_project import resolve_script_compiler
+        script_compiler = resolve_script_compiler(args.project, is_shipping=args.shipping, store=_store(args))
     previous = signal.signal(signal.SIGTERM, stop)
     try:
         result = bound.cook(project=args.project, output=args.output, worlds=args.world or (),
                             scenes=args.scene or (), graph=args.graph, configuration=args.configuration,
                             profile=args.profile, presented_generation=args.presented_generation,
-                            tool_resolver=resolve_tools, cancel=lambda: bool(cancelled))
+                            tool_resolver=resolve_tools, cancel=lambda: bool(cancelled),
+                            is_shipping=args.shipping, script_compiler=script_compiler)
     finally:
         signal.signal(signal.SIGTERM, previous)
     _emit(args, {"bound_graphs": result})
@@ -1321,6 +1329,10 @@ def build_parser() -> argparse.ArgumentParser:
                                help="graph generation or build tree the viewport presented; cooks that single choice")
     cook_bindings.add_argument("--profile", choices=("spirv", "wgsl", "metal", "glsl", "dxil"),
                                help="require every cooked artifact to carry this shader profile")
+    cook_bindings.add_argument("--shipping", action="store_true", help="remove Development render scripts and the "
+                               "exports only they read; reject Required ones that depend on them")
+    cook_bindings.add_argument("--script-tools", help="directory with the Luau profile.json and bin of the player's "
+                               "SDK (default: share/Ludus/behavior of the project's SDK)")
     cook_bindings.add_argument("--helper", help="installed SDK shader helper override")
     cook_bindings.add_argument("--compiler", help="pinned Slang executable override")
     cook_bindings.add_argument("--validator", help="pinned spirv-val")
@@ -1510,7 +1522,8 @@ def build_parser() -> argparse.ArgumentParser:
     cr = proj.add_parser("create")
     cr.add_argument("destination")
     cr.add_argument("--name", required=True)
-    cr.add_argument("--template", default="minimal")
+    cr.add_argument("--template", default="minimal", choices=[name for name, _ in available_templates()],
+                    help="minimal: a C++ application; first-person: the same project with a playable room")
     cr.add_argument("--engine", help="exact engine release")
     cr.add_argument("--sdk", help="local SDK prefix (recorded only in ignored local settings)")
     cr.add_argument("--components", help="comma-separated public modules to link")

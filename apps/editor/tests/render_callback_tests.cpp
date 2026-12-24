@@ -471,6 +471,10 @@ TEST_CASE("The Logic window edits declarations through the installed tools", "[r
                             WAIT_MILLISECONDS) == true);
     dialog->findChild<QCheckBox*>(QStringLiteral("renderCallbackExample"))->setChecked(true);
     dialog->findChild<QLineEdit*>(QStringLiteral("renderCallbackId"))->setText(QStringLiteral("exposure"));
+    QComboBox* builds = dialog->findChild<QComboBox*>(QStringLiteral("renderCallbackBuilds"));
+    REQUIRE(builds != nullptr);
+    CHECK(builds->currentData().toString() == QStringLiteral("Required"));
+    builds->setCurrentIndex(builds->findData(QStringLiteral("Development")));
     dialog->Submit();
     const bool isCreated = WaitForRow(panel, QStringLiteral("exposure="));
     INFO((dialog.isNull() == true ? panel.GetStatus() : dialog->GetError()).toStdString());
@@ -479,6 +483,9 @@ TEST_CASE("The Logic window edits declarations through the installed tools", "[r
     REQUIRE(opened.isEmpty() == false);
     CHECK(opened.last().at(0).toString() == project + QStringLiteral("/render/callbacks/exposure.cpp"));
     CHECK(QFileInfo::exists(opened.last().at(0).toString()) == true);
+    QFile sidecar(project + QStringLiteral("/ludus.render-scripts.json"));
+    REQUIRE(sidecar.open(QIODevice::ReadOnly) == true);
+    CHECK(sidecar.readAll().contains("Development") == true);
 
     // Removing asks first, names the change and keeps the source.
     REQUIRE(panel.SelectItem(QStringLiteral("exposure")) == true);
