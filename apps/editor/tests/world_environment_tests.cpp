@@ -298,13 +298,15 @@ TEST_CASE("The saved Environment preview and standalone Play distinguish the rai
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
+    // The workspace refuses paths through a link, and macOS reaches its temporary folder through one.
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
     const QString relative = u"valley.world.json"_s;
-    const QString path = directory.filePath(relative);
+    const QString path = QDir(root).filePath(relative);
     REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
                         path) == true);
     WorldDocument world;
     QString error;
-    REQUIRE(LoadSavedProjectWorld(directory.path(), relative, world, error) == true);
+    REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
     const foundation::usize history = world.GetHistory().GetCount();
     REQUIRE(world.SetClimate(tests::MakeGoldenWorldClimate(), error) == true);
     REQUIRE(world.GetHistory().GetCount() == history + 1);
@@ -315,7 +317,7 @@ TEST_CASE("The saved Environment preview and standalone Play distinguish the rai
     file.close();
 
     WorldWorkspace workspace;
-    workspace.SetProject(directory.path(), 1);
+    workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
     QWidget properties;
     workspace.TakePropertiesPanel(&properties)->hide();
@@ -335,8 +337,8 @@ TEST_CASE("The saved Environment preview and standalone Play distinguish the rai
     CHECK(inspection.contains(u"Default"_s) == true);
     CHECK(inspection.contains(u"precipitation 3.000 mm/h"_s) == true);
 
-    const QString snapshot = directory.filePath(u"valley.luplay"_s);
-    const bool isPrepared = PrepareSavedPlayableWorld(directory.path(), relative, u"raster"_s, snapshot, error);
+    const QString snapshot = QDir(root).filePath(u"valley.luplay"_s);
+    const bool isPrepared = PrepareSavedPlayableWorld(root, relative, u"raster"_s, snapshot, error);
     INFO(error.toStdString());
     REQUIRE(isPrepared == true);
     QProcess player;
