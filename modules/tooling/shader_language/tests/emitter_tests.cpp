@@ -473,11 +473,12 @@ float32 Pick(in Mode mode)
 TEST_CASE("LUSL lowering includes extern slang files relative to the generated module", "[shader-language][emitter]")
 {
     Snapshot snapshot;
-    snapshot.AddFile("shaders/main.lusl",
-                     "#include \"../include/math.luslh\"\n#include \"local.luslh\"\nfloat32 Use(in float32x3 c)\n{\n"
-                     "    return ComputeLuminance(c) + Twice(1.0);\n}\n");
     snapshot.AddFile(
-        "include/math.luslh",
+        "shaders/main.lusl",
+        "#include \"../include/foundation_math.luslh\"\n#include \"local.luslh\"\nfloat32 Use(in float32x3 c)\n{\n"
+        "    return ComputeLuminance(c) + Twice(1.0);\n}\n");
+    snapshot.AddFile(
+        "include/foundation_math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n"
         "extern slang \"math.slang\"\n{\n    float32 Twice(in float32 x);\n};\n");
     snapshot.AddFile("include/math.slang", "float ComputeLuminance(float3 c) { return c.x; }\n");
@@ -612,13 +613,13 @@ float32 Use(in Lobe lobe)
 
 TEST_CASE("LUSL checker rejects overloads that differ only in directions", "[shader-language][emitter]")
 {
-    const Lowered lowered = Lower(R"(void Pick(in float32 a, out float32 outB)
+    const Lowered lowered = Lower(R"(void Pick(in float32 a, out float32 b)
 {
-    outB = a;
+    b = a;
 }
-void Pick(out float32 outA, in float32 b)
+void Pick(out float32 a, in float32 b)
 {
-    outA = b;
+    a = b;
 }
 )");
     CHECK(lowered.Outcome == language::Status::Failed);
@@ -680,9 +681,9 @@ TEST_CASE("LUSL include directories serve #include and extern slang", "[shader-l
 
 TEST_CASE("LUSL lowering spells byte-address record paths", "[shader-language][emitter][byte-address-records]")
 {
-    const Lowered lowered = Lower(WithRecords(R"(void Accumulate(inout float32 inoutWeight, in float32 amount)
+    const Lowered lowered = Lower(WithRecords(R"(void Accumulate(inout float32 weight, in float32 amount)
 {
-    inoutWeight += amount;
+    weight += amount;
 }
 void Write(in Resources resources, in uint32 record, in uint32 edge)
 {
@@ -691,7 +692,7 @@ void Write(in Resources resources, in uint32 record, in uint32 edge)
     EdgesData edges = resources.Source[0];
     resources.Hits[record].Edges[edge].End = edges.Edges[edge].Begin;
     resources.Hits[record].Grid[edge][record] *= 2.0;
-    Accumulate(inout resources.Hits[record].Weights[edge], 0.5);
+    Accumulate(weight <=> resources.Hits[record].Weights[edge], amount = 0.5);
     resources.Hits[record].Edges[edge].Begin.xy = float32x2(1.0, 2.0);
     resources.Hits[record].Edges[edge].End[record] = resources.Source[record].Edges[edge].End.w;
     resources.Hits[record].Count++;
@@ -913,9 +914,9 @@ TEST_CASE("LUSL lowering rejects byte-address record accesses it cannot spell",
     // Slang cannot assign through a subscript of the reference's value, so a matrix row is not writable.
     for (const std::string_view statement : {"resources.Hits[0].Transform[1] = float32x4(0.0);",
                                              "resources.Hits[0].Transform[1][2] += 1.0;",
-                                             "Fill(out resources.Hits[0].Transform[1]);"})
+                                             "Fill(row => resources.Hits[0].Transform[1]);"})
     {
-        std::string body = "void Fill(out float32x4 outRow)\n{\n    outRow = float32x4(1.0);\n}\n"
+        std::string body = "void Fill(out float32x4 row)\n{\n    row = float32x4(1.0);\n}\n"
                            "void Write(in Resources resources)\n{\n    ";
         body += statement;
         body += "\n}\n";

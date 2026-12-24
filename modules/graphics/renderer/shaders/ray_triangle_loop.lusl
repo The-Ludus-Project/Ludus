@@ -1,0 +1,92 @@
+#include "renderer_gpu_preview_layout.luslh"
+#include "foundation_math.luslh"
+extern slang "ray_triangle_capture.slang"
+{
+    void CountRejectedTriangle();
+    uint32x4 Counts;
+    struct Hit
+    {
+        uint32 Triangle;
+        float32 DistanceWorld;
+        float32x2 Barycentric;
+    };
+    float32x4 InterpolateTriangleColor(uint32 triangle, in float32x2 barycentric);
+    uint32x4 Sampling;
+    float32x4 SceneValue(uint32 index);
+    float32x4 Surface(uint32 t, uint32 field);
+    float32x2 TexcoordUv(uint32 t, float32x2 uv);
+    float32x4 Texture(uint32 t, float32x2 uv, uint32 map = 0);
+};
+
+#pragma once
+// Thanks to Tomas Moller and Ben Trumbore, "Fast, Minimum Storage Ray-Triangle
+// Intersection", Journal of Graphics Tools 2(1), 1997, pp. 21-28, section 2:
+// https://doi.org/10.1080/10867651.1997.10487468 . Adapted from the simple
+// compute template's two-sided test to the renderer's packed scene and alpha
+// acceptance contract. Equal-distance hits retain the first packed triangle.
+static const float32 TRIANGLE_PARALLEL_COSINE_TOLERANCE = 0.000001;
+
+/// Trace packed World triangles in the ray interval [nearDistanceWorld, farDistanceWorld).
+/// Return the nearest alpha-accepted hit, or any accepted hit for visibility.
+/// A miss retains farDistanceWorld and the invalid-triangle sentinel.
+Hit TraceTriangleLoop(float32x3 originWorld,
+                      float32x3 directionWorld,
+                      float32 nearDistanceWorld,
+                      float32 farDistanceWorld,
+                      bool isVisibility,
+                      uint32x2 excludedTriangles)
+{
+    Hit hit = void;
+    hit.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    hit.DistanceWorld = farDistanceWorld;
+    hit.Barycentric = 0;
+    for (uint32 triangle = 0; triangle < Counts.x; ++triangle)
+    {
+        if (any(uint32x2(triangle) == excludedTriangles) == true)
+            continue;
+        uint32 firstWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+        float32x3 positionWorld = SceneValue(firstWord).xyz;
+        float32x3 edge1World = SceneValue(firstWord + 1).xyz - positionWorld;
+        float32x3 edge2World = SceneValue(firstWord + 2).xyz - positionWorld;
+        float32x3 crossDirectionWorld = cross(directionWorld, edge2World);
+        float32 determinant = dot(edge1World, crossDirectionWorld);
+        float32 threshold =
+            TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(cross(edge1World, edge2World)) * length(directionWorld);
+        if (IsFiniteBits(determinant) == false || abs(determinant) <= threshold)
+            continue;
+        float32 inverseDeterminant = 1 / determinant;
+        float32x3 offsetWorld = originWorld - positionWorld;
+        float32 u = dot(offsetWorld, crossDirectionWorld) * inverseDeterminant;
+        float32x3 crossOffsetWorld = cross(offsetWorld, edge1World);
+        float32 v = dot(directionWorld, crossOffsetWorld) * inverseDeterminant;
+        float32 distanceWorld = dot(edge2World, crossOffsetWorld) * inverseDeterminant;
+        if (IsFiniteBits(u) == false || IsFiniteBits(v) == false || IsFiniteBits(distanceWorld) == false || u < 0 || v < 0 ||
+            u + v > 1 || distanceWorld < nearDistanceWorld || distanceWorld >= hit.DistanceWorld)
+            continue;
+        float32x2 barycentric = float32x2(u, v);
+        if ((Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) == 0 &&
+            asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0 &&
+            Texture(triangle, TexcoordUv(triangle, barycentric)).w * Surface(triangle, 2).w *
+            InterpolateTriangleColor(triangle, barycentric).w <
+            Surface(triangle, 1).y)
+        {
+            CountRejectedTriangle();
+            continue;
+        }
+        hit.Triangle = triangle;
+        hit.DistanceWorld = distanceWorld;
+        hit.Barycentric = barycentric;
+        if (isVisibility == true)
+            return hit;
+    }
+    return hit;
+}
+
+Hit TraceTriangleLoop(float32x3 originWorld,
+                      float32x3 directionWorld,
+                      float32 nearDistanceWorld,
+                      float32 farDistanceWorld,
+                      bool isVisibility)
+{
+    return TraceTriangleLoop(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, isVisibility, uint32x2(LUDUS_GPU_PREVIEW_INVALID_TRIANGLE));
+}

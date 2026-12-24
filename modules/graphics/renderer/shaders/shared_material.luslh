@@ -1,0 +1,28 @@
+#pragma once
+extern slang "material.h"
+{
+    static const float32 LUDUS_DIELECTRIC_D_LINE_NANOMETERS;
+    static const float32 LUDUS_DIELECTRIC_F_LINE_NANOMETERS;
+    static const float32 LUDUS_DIELECTRIC_C_LINE_NANOMETERS;
+    static const float32 LUDUS_SMOOTH_INTERFACE_ALPHA;
+    static const float32 LUDUS_COATING_MIN_ALPHA;
+    static const uint32 LUDUS_COATING_MAX_DEPTH;
+    static const uint32 LUDUS_COATING_SAMPLES;
+    enum class MaterialModel : uint32
+    {
+        MetallicRoughness = 0,
+        Diffuse = 1,
+        Conductor = 2,
+        CoatedDiffuse = 3,
+        Dielectric = 4,
+        ThinDielectric = 5,
+        DiffuseConductorMix = 6,
+        ProjectBrdf = 8,
+        Program = 9,
+        HairCard = 11,
+        Skin = 12,
+        CoatedConductor = 13,
+        Eye = 14,
+        AnisotropicMetal = 15,
+    };
+};

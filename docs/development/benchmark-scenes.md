@@ -1069,8 +1069,8 @@ meshes with the same RGB wall approximations. The control omitted the
 glass in both renderers. Mitsuba used its Au conductor and default rough
 distributions. Ludus used RGB gold and GGX. Channel means at 1,024 spp
 differ by up to 8.8% relative to Mitsuba. The glass image remains noisy.
-Use these results to check scene setup. A sampling benchmark needs a
-converged target with matching materials.
+Use these results to check scene setup. For a sampling benchmark, use the
+regions with a [difficult lighting target](#difficult-lighting-targets).
 
 ## Import Rough Flower and the double-refractive slab
 
@@ -1094,6 +1094,8 @@ those interfaces leave their distribution unspecified in the source.
 The mesh fixture needs a transport integrator. The analytic panel graph
 cannot sample it directly. Compare methods with identical converted inputs,
 depth and filtering. The SMS paper's path filter is separate from its scene.
+RT1 does not resolve the slab's caustic at a practical budget. See
+[which sampler it needs](#which-sampler-the-sms-slab-needs) before comparing methods.
 
 To verify the checked-in files and all five imports offline, use Python 3.10+
 and a built `ludus-cook`. The optional second command recreates the assets from
@@ -1127,7 +1129,244 @@ per pixel and depth 64. Seed 118453 was selected to exercise a rare filament
 path at zero-based pixel (31, 33). Check that pixel for indirect radiance.
 Do not use this seed to estimate brightness or compare sampling efficiency.
 A separate seed 1 run at 32,768 samples per pixel returned zero throughout.
-A converged image for the converted scene remains unavailable.
+A converged image for the converted scene remains unavailable. The
+[difficult lighting study](#difficult-lighting-targets) measures its escaped light
+and receiver lighting separately.
+
+## Difficult lighting targets
+
+This study decides which parts of the [Glass Chandelier](#glass-chandelier-in-a-cornell-box)
+and [Rough Flower](#import-rough-flower-and-the-double-refractive-slab) have a
+reference that can judge a sampling technique. It ran on 23 December 2026 for
+[#3842](https://github.com/The-Ludus-Project/Ludus/issues/3842).
+
+| Fixture | Decision |
+| --- | --- |
+| Chandelier, exposed bulbs | **Use as a target.** Two different strategies agree on all five walls and the fixture. |
+| Chandelier through glass, walls | **Use as a target.** Light tracing gives each wall within 0.11%. RT1 confirms them to about 1%. |
+| Chandelier through glass, the fixture itself | **Unconfirmed.** RT1 repeats within 0.4%, but no second strategy can see it. |
+| Flower, escaped light | **Use as an energy ledger** for this conversion at depth 64. It says nothing about an image. |
+| Flower, light on the floor and wall | **Unconfirmed.** Light tracing repeats within 0.6%. RT1 finds no light to compare. |
+| Flower, camera image | **Unresolved.** 134 million camera paths returned black. |
+| Flower, bare filament | **RT1 is wrong here.** Do not use it as a target until [#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069) is fixed. |
+
+A target holds for the stated conversion, camera, box filter and depth. It
+does not describe the authors' renders or the light beyond the depth limit.
+
+### How a region qualifies
+
+`ludus_reference_target_study` traces the same cooked scene in two ways. The
+camera strategy runs RT1's own CPU paths. The light strategy starts at the
+emitters, follows the light and connects each matte or metal surface to the
+camera. It cannot connect a glass surface, so it leaves the fixture out when
+glass is present. It is a CPU test diagnostic and does not add an estimator to
+RT1. [#3760](https://github.com/The-Ludus-Project/Ludus/issues/3760) decides
+whether light tracing should become one, on CPU and GPU together.
+
+`config/reference_targets.json` fixed the inputs, seeds, regions and tolerances
+before the measured runs. Every run has 32 independent batches. A region
+becomes a target when it passes both checks:
+
+- **It is precise.** The 95% interval is within 1% of the mean, no single
+  contribution carries more than 1% of the region, and leaving out any batch
+  moves the mean by less than the interval.
+- **The other strategy agrees.** The means differ by at most 3% and 3.5
+  standard errors.
+
+The second check matters. On the bare filament RT1 repeats within 0.1% and is
+still 23% too dark.
+
+Three analysis rules were added after the first results. No tolerance or seed
+changed.
+
+- A target needs both checks. The agreement limits were already fixed.
+- The single-contribution limit also applies to escaped light.
+- Pixels that see the wire are kept apart in the `exposed` control as well as
+  in `bare`.
+
+### Chandelier results
+
+Values are linear luminance means at 128 × 96 and depth 8, with 95% intervals.
+
+| Region | Exposed, RT1 | Exposed, light | Glass, RT1 | Glass, light |
+| --- | --- | --- | --- | --- |
+| Ceiling | 0.4917 ±0.52% | 0.4899 ±0.06% | 0.2256 ±0.96% | 0.2250 ±0.10% |
+| Floor | 0.3854 ±0.43% | 0.3838 ±0.07% | 0.1856 ±1.22% | 0.1862 ±0.11% |
+| Red wall | 0.1378 ±0.43% | 0.1378 ±0.06% | 0.0606 ±0.96% | 0.0609 ±0.09% |
+| Green wall | 0.2477 ±0.55% | 0.2482 ±0.06% | 0.1116 ±1.22% | 0.1115 ±0.10% |
+| Back wall | 0.7711 ±0.28% | 0.7714 ±0.05% | 0.3388 ±0.50% | 0.3396 ±0.09% |
+| Fixture | 4.431 ±0.55% | 4.419 ±0.06% | 2.181 ±0.39% | Not estimated |
+
+**Light tracing is far cheaper on the walls at equal time.** Through glass, RT1
+needs 142 to 711 times the CPU time for the same variance. The smallest lower
+bound of the 95% intervals is 73 times. For exposed bulbs the range is 58 to
+137 times. These ratios cover the walls on one CPU and leave out the fixture,
+which needs camera paths.
+
+**Turning roulette off is inconclusive.** Five of six intervals include no
+difference. One wall favours no roulette by 3.1 times (1.5 to 6.0), which is weak
+evidence across six regions.
+
+Of the light launched inside the glass bulbs, 12.5% leaves the open room, 31.8%
+is absorbed by the walls and 2.7% by the metal. The rough glass model discards
+37.3%, because it follows a single reflection or refraction at each surface.
+Another 15.4% is still travelling at depth 8. A deeper capture would be brighter.
+
+### Flower results
+
+The filament radius is about 3.7 µm. In 64 × 64 captures a random ray almost
+never meets it, and light sampling cannot reach it through glass. A black RT1
+image is therefore expected, and more samples do not fix it in practice.
+
+The three questions have separate answers.
+
+**How much light escapes?** This uses `scene-v4.pbrt`, with no added receivers.
+
+| Outcome | Imported white filament | Authored filament reflectance |
+| --- | --- | --- |
+| Escaped | 29.9% ±0.1 | 28.0% ±0.1 |
+| Discarded by the rough glass model | 41.3% | 38.6% |
+| Absorbed by filament and frame | 14.5% | 20.6% |
+| Lost at bent shading normals | 6.9% | 5.9% |
+| Still travelling at depth 64 | 7.5% | 7.0% |
+
+The launched power matches area × π × radiance to 2 parts in a million, and
+each batch accounts for all of it within 1e-12. The last row is unresolved
+light, so a deeper trace could raise the escaped share. About 0.6% of the launched
+light leaves through open edges in the converted glass and counts as escaped.
+The evidence file also has 32 fixed direction bins with intervals.
+
+**How much reaches the floor and wall?** In `with-receivers.pbrt`, 12.8% of the
+launched light first lands on them. Light tracing gives a mean of 1.126e-5 ±0.57%
+on the wall and 1.897e-5 ±0.41% on the floor.
+
+**What does the camera see?** Nothing usable. Light paths cannot connect
+the petals to the camera, and RT1 found no contributing path.
+
+### The importer changes the filament
+
+The importer gives every PBRT area light a
+[white surface](best-effort-scene-import.md). The Flower filament was authored
+with reflectance 0.85, 0.75 and 0.6. About a quarter of the emitted light hits
+the coil again, so the white surface returns too much. Using the authored
+values lowers the floor and wall by about 7%. Compare methods on the same
+conversion and state which one you used. Pass `emitter=0.85,0.75,0.6` to the
+study tool for the authored surface.
+
+### RT1 loses direct light from the bare filament
+
+Removing the glass and metal leaves a filament that both strategies can sample.
+RT1 is still too dark, for three reasons:
+
+| Difference | Cause |
+| --- | --- |
+| Pixels that see the wire: RT1 finds 0.2% of the light | Camera rays miss a wire this thin. |
+| Floor and wall: RT1 is 23% darker | Light that bounces off the coil first is never found. |
+| Black filament, so nothing bounces: RT1 is still 1.3% to 1.8% darker | Its shadow rays hit the triangle they aimed at. |
+
+The last one is a defect, tracked in
+[#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069). A `float64` check of
+100,018 point pairs against every triangle found that RT1's shadow rays keep 97.8% of the
+direct light. The light strategy keeps 100.001%.
+
+### CPU and GPU comparison
+
+Each pair uses 64 samples per pixel, seed 871, and RT1's GPU compute traversal on
+an Intel UHD Graphics 620. The bare filament uses 256 samples per pixel.
+
+| Scene | GPU compared with CPU | Meaning |
+| --- | --- | --- |
+| Exposed bulbs | −0.09% | The GPU is darker in 1,327 of the 1,335 pixels that differ by more than 0.5%. This fits the same shadow defect. |
+| Through glass | +0.6% ±0.5% | 47 of 12,288 pixels differ by more than 0.5%. A few diverging paths dominate. |
+| Flower with receivers | Identical | Both images are black, so the match proves nothing about the lighting. |
+| Bare filament | −26% | The GPU loses much more direct light than the CPU. |
+
+Metal, D3D12, WebGPU and native ray queries were not run for this study. The
+[GPU coverage ledger](gpu-coverage-ledger.md#ledger) lists them.
+
+### Which sampler the SMS slab needs
+
+The [double-refractive slab](#import-rough-flower-and-the-double-refractive-slab)
+is the showcase for sampling light through smooth glass in Zeltner, Georgiev and
+Jakob's *Specular Manifold Sampling* ([Figure 18 and §§5.5–5.6](https://doi.org/10.1145/3386569.3392408)).
+The paper compares its method with path tracing and an earlier manifold method,
+but not with tracing from the light. This check tests light tracing on the slab.
+
+**Try light tracing first where the camera sees the floor directly.** Consider a
+manifold sampler for the floor seen through the glass. That is 19% of
+the frame, and light paths cannot connect to the camera there.
+
+Values are linear luminance means of the imported scene at 128 × 128 and depth 8,
+with 95% intervals. The two runs used similar CPU time.
+
+| Region | RT1, 384 spp, 31 CPU s | Light, 4.8 million particles, 45 CPU s |
+| --- | --- | --- |
+| Caustic, brightest 10% of the floor | 0.0170 ±71% | 0.03132 ±0.49% |
+| Rest of the floor | 0.00457 ±68% | 0.00451 ±0.40% |
+| Floor seen through the glass | 0.0268 ±100% | Not estimated |
+
+One path supplied a third of RT1's caustic light. Its error is
+too uncertain to quote an exact speedup, but per-pixel variance at equal CPU time was
+thousands of times higher than for light tracing.
+
+RT1 is also too noisy here to confirm the light tracer. A control made the lamp
+10 times wider and 100 times dimmer, so camera paths could find it through the
+same glass:
+
+| Region, wide lamp | RT1 | Light | Difference |
+| --- | --- | --- | --- |
+| Whole floor | 0.1295 ±0.95% | 0.1296 ±0.39% | 0.04% |
+| Same caustic pixels | 0.0252 ±8.8% | 0.0255 ±0.88% | 1.4% |
+
+The control supports the light tracer on this glass. It does not make the
+original slab a target under the [rules above](#how-a-region-qualifies),
+because RT1 never resolved the small lamp. No manifold sampler ran here, so the
+check does not rank one against light tracing.
+[#1956](https://github.com/The-Ludus-Project/Ludus/issues/1956) owns that comparison, and
+[#3760](https://github.com/The-Ludus-Project/Ludus/issues/3760) owns light tracing in RT1.
+
+The check ran on 23 December 2026 at `3188f779a` on an Apple M5 CPU. It is
+exploratory and sits outside the frozen study. The caustic pixels came from a separate pilot
+(seed 900000, 4 batches of 200,000 particles). Costs are process CPU time because
+other work was running. As a tool check, two published chandelier batches
+were reproduced to 1 part in 10⁸.
+
+To repeat it, build the two tools as below, then cook the slab and run each strategy:
+
+```bash
+"$B/modules/content/scene_cook/ludus-cook" pbrt tests/scenes/specular_transport/SMS-Figure18/scene-v4.pbrt out/slab
+mkdir -p out/slab-camera out/slab-light
+"$B/modules/graphics/renderer/ludus_reference_target_study" out/slab out/slab-camera camera \
+  width=128 height=128 depth=8 samples=24 batches=16 seed=1000
+"$B/modules/graphics/renderer/ludus_reference_target_study" out/slab out/slab-light light \
+  width=128 height=128 depth=8 samples=300000 batches=16 seed=2000
+```
+
+For the control, scale the four corners in `light.ply` by 10 about their centre and
+set the radiance to 62.5. It used seeds 3000 and 4000 with 24 samples per pixel
+and 80,000 particles per batch.
+
+### Reproduce the study
+
+Build `ludus_reference_target_study` and `ludus-cook` in Release and set `B` to
+the build directory. The full run took over two hours on a shared
+four-core laptop. It needs no GPU.
+
+```bash
+python3 scripts/python/reference_targets.py run --output out/reference-targets \
+  --tool "$B/modules/graphics/renderer/ludus_reference_target_study" \
+  --cook "$B/modules/content/scene_cook/ludus-cook"
+python3 scripts/python/reference_targets.py analyze --output out/reference-targets
+```
+
+`run` stops if a cooked scene differs from the frozen SHA-256. Finished runs
+are kept, so you can continue after an interruption. Use new seeds
+when you change a tolerance or region.
+
+The [evidence file](../assets/renderer/difficult-lighting-targets.json) records
+the device, revision, settings, batch means, flux and raw file digests. The runs
+used an Intel Core i5-8265U with eight threads. Other work was running on the
+machine, so costs use the median batch time.
 
 ## SMS Figure 17 rough reflector
 

@@ -51,17 +51,18 @@ const std::string_view USAGE =
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
-    "current directory). --argument-bindings directional requires calls with an out or inout parameter to\n"
-    "name every argument: 'name = input', 'name => output', 'name <=> state'; compatible (default) also\n"
-    "accepts positional and marked arguments. --max-specializations is the specialization budget, 1 to 256\n"
+    "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
+    "'name => output', 'name <=> state'. --argument-bindings compatible also accepts the positional and\n"
+    "marked arguments of sources from before that rule. --max-specializations is the specialization budget, 1 to 256\n"
     "(default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
     "bounds-check sites. --byte-address-record names a struct whose StructuredBuffer and\n"
     "RWStructuredBuffer are lowered to byte-address storage, for records larger than Direct3D 12's\n"
     "2,048-byte structured-buffer element; at most 64 names. migrate names the arguments of every call with\n"
     "an out or inout parameter and prints the changes as a diff; --write applies them and --check fails when\n"
-    "there are any. With --argument-bindings directional it also drops the out and inout prefixes of parameter\n"
-    "names, and --all-callers says that SOURCE lists every module that includes their headers. Each group\n"
+    "there are any. It also drops the out and inout prefixes of parameter names, unless --argument-bindings\n"
+    "compatible keeps them; --all-callers says that SOURCE lists every module that includes their headers, so\n"
+    "the names of header parameters change too. Each group\n"
     "checks its modules with its own configuration and include directories. lsp serves the Language Server Protocol "
     "on\n"
     "standard input and output. Without --root it uses the client's workspace root.\n";
@@ -443,6 +444,21 @@ ComposeReport(const Snapshot& snapshot, const language::LoweringResult& result, 
     return true;
 }
 
+/// True when a call is written as the compatible argument rule allowed.
+[[nodiscard]] bool NeedsArgumentMigration(const Array<language::Diagnostic>& diagnostics) noexcept
+{
+    for (const language::Diagnostic& diagnostic : diagnostics)
+    {
+        if (diagnostic.Code == language::DiagnosticCode::UnnamedArgument ||
+            diagnostic.Code == language::DiagnosticCode::LegacyArgumentMark ||
+            diagnostic.Code == language::DiagnosticCode::LegacyArgumentName)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 int RunLowering(const Options& options, const filesystem::Directory& root) noexcept
 {
     Snapshot snapshot;
@@ -479,6 +495,11 @@ int RunLowering(const Options& options, const filesystem::Directory& root) noexc
     }
     if (outcome != language::Status::Ready)
     {
+        if (NeedsArgumentMigration(result.Diagnostics) == true)
+        {
+            WriteError("luslc: this source has calls from before directional arguments; 'ludus render-graph "
+                       "migrate-arguments' rewrites a render graph's sources and 'luslc migrate' other modules\n");
+        }
         return EXIT_FAILED;
     }
     if (options.Command == "check")

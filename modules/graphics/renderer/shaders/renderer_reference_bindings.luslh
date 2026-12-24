@@ -1,5 +1,3 @@
-// Generated from renderer_reference_bindings.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the reference kernels' bindings and Slang libraries (renderer_reference_bindings.slang), for
 // renderer_reference_transport.luslh (LUSL L5d wave 2). The block names the bindings file, so lowering includes it
 // once; it includes every library below, which the kernels reach without further includes.
@@ -310,6 +308,7 @@ extern slang "renderer_reference_bindings.slang"
                                         in float32x4 randomsA,
                                         in float32x2 randomsB);
     BvhHit TraceBvh(in BvhRay ray, in bool isVisibility, in uint32x2 excludedTriangles);
+    BvhHit TraceBvh(in BvhRay ray, in bool isVisibility);
     float32x3 TransformReferenceTangentToWorld(in ReferenceReceiverFrame frame, in float32x3 vectorTangent);
     float32x3 TransportSubsurfaceView(in float32x3 entryViewWorld,
                                       in float32x3 entryNormalWorld,

@@ -1,7 +1,7 @@
 // Thanks to Bram Stolk, "sRGB versus Linear Colour Space",
 // https://stolk.org/blog/srgb-versus-linear-colour-space.html, for explaining how framebuffer
 // encoding replaces a shader transfer. Decode stored SDR codes before that write to avoid encoding twice.
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 extern slang "display_tone_mapping.slang"
 {

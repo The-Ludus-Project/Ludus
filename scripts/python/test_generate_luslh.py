@@ -18,6 +18,10 @@ HELPER = Path(__file__).resolve().parents[2] / 'cmake' / 'shaders' / 'generate_l
 SPECIFICATION = importlib.util.spec_from_file_location('generate_luslh', HELPER)
 generate_luslh = importlib.util.module_from_spec(SPECIFICATION)
 SPECIFICATION.loader.exec_module(generate_luslh)
+SHARED_SPECIFICATION = importlib.util.spec_from_file_location(
+    'generate_shared_shaders', HELPER.with_name('generate_shared_shaders.py'))
+generate_shared_shaders = importlib.util.module_from_spec(SHARED_SPECIFICATION)
+SHARED_SPECIFICATION.loader.exec_module(generate_shared_shaders)
 
 # A stand-in lusl-declarations that prints fixed records and the files it was given.
 RECORDS = '\n'.join([
@@ -197,6 +201,37 @@ class GenerateLuslLayoutsTests(unittest.TestCase):
             self.assertIn('Stale LUSL layout headers', result.stderr)
             self.assertIn(str(header), result.stderr)
             self.assertEqual(header.read_text(encoding='utf-8'), edited)
+
+
+class PublishedParameterNamesTests(unittest.TestCase):
+    def publish(self, body):
+        return generate_shared_shaders.publish_parameter_names(body, 'LudusMath')
+
+    def test_slang_regains_the_direction_prefix(self):
+        self.assertEqual(
+            self.publish('void Split(uint value, out uint low, inout Pair<uint> pair)\n'
+                         '{\n    { low = value; }\n    pair.low = low;\n}\nuint low;\n'),
+            'void Split(uint value, out uint outLow, inout Pair<uint> inoutPair)\n'
+            '{\n    { outLow = value; }\n    inoutPair.low = outLow;\n}\nuint low;\n')
+
+    def test_generic_functions_and_prototypes_are_renamed(self):
+        self.assertEqual(self.publish('bool Read<T : IReader>(T reader, out float value);\n'),
+                         'bool Read<T : IReader>(T reader, out float outValue);\n')
+
+    def test_inputs_published_names_and_private_helpers_are_unchanged(self):
+        for body in ('uint Twice(uint value) { return value * 2; }\n',
+                     'void Load(out uint outValue) { outValue = 1; }\n',
+                     'void LudusMathWrap0(inout int target) { target += 1; }\n'):
+            self.assertEqual(self.publish(body), body)
+
+    def test_an_input_with_the_unprefixed_name_keeps_the_published_output(self):
+        self.assertIn('Polygon polygon, out Prepared outPolygon) { outPolygon.Count = polygon.Count; }', self.publish(
+            'bool TryPrepareProjectedSolidAnglePolygon(Polygon polygon, out Prepared preparedPolygon) '
+            '{ preparedPolygon.Count = polygon.Count; }'))
+
+    def test_a_captured_name_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Split: outLow is already used beside parameter low'):
+            self.publish('void Split(out uint low) { uint outLow = 1; low = outLow; }')
 
 
 if __name__ == '__main__':

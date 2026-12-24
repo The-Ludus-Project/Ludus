@@ -580,7 +580,7 @@ class NativeSceneComputeTests(unittest.TestCase):
             producer = (
                 includes +
                 'float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, '
-                'inout RayQueryContext inoutQueries, in TracePrimaryResources resources)\n'
+                'inout RayQueryContext queries, in TracePrimaryResources resources)\n'
                 '{\n'
                 '    Edge edge = resources.Hits.LoadEdges(0, 1);\n'
                 '    edge.Weight = 9.0;\n'
@@ -591,7 +591,7 @@ class NativeSceneComputeTests(unittest.TestCase):
             consumer = (
                 includes +
                 'float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, '
-                'inout RayQueryContext inoutQueries, in ShadeRecordedHitResources resources)\n'
+                'inout RayQueryContext queries, in ShadeRecordedHitResources resources)\n'
                 '{\n'
                 '    Edge edge = resources.Hits.LoadEdges(0, 1);\n'
                 '    return float32x3(edge.Weight);\n'
@@ -684,14 +684,14 @@ class NativeSceneComputeTests(unittest.TestCase):
                 (shaders / 'primary.lusl').write_text('''#include "scene_shader.luslh"
 #include "graph_resources.luslh"
 
-float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                        in TracePrimaryResources resources)
 {
     resources.Hits.Store(0, uint32x4(1));
     return float32x3(0);
 }
 
-float32x3 WriteEdges(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+float32x3 WriteEdges(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                      in WriteEdgesResources resources)
 {
     ''' + write + '''
@@ -760,7 +760,7 @@ float32x3 WriteEdges(in SceneContext scene, in RayLaunch launch, inout RayQueryC
             includes = '#include "scene_shader.luslh"\n#include "graph_resources.luslh"\n'
             (shaders / 'primary.lusl').write_text(includes + '''
 float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch,
-                       inout RayQueryContext inoutQueries, in TracePrimaryResources resources)
+                       inout RayQueryContext queries, in TracePrimaryResources resources)
 {
     if (launch.PositionPixel.x == 0 && launch.PositionPixel.y == 0)
     {
@@ -772,11 +772,11 @@ float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch,
 ''')
             (shaders / 'shade.lusl').write_text(includes + '''
 float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
-                           inout RayQueryContext inoutQueries, in ShadeRecordedHitResources resources)
+                           inout RayQueryContext queries, in ShadeRecordedHitResources resources)
 {
     EdgesData edges = resources.Hits[0];
     Edge first = edges.Edges[0];
-    uint32 index = SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+    uint32 index = SampleSceneWeightedIndex(queries <=> queries, weights = edges.Weights);
     return index == 42 ? first.Begin.xyz : float32x3(0);
 }
 ''')
@@ -1050,7 +1050,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             # A LUSL header supplies the storage layout to both shader languages.
             nodes['hits']['shader_struct']['source'] = 'main_shaders/edge.luslh'
             (shaders / 'edge.luslh').write_text(
-                '#pragma once\n#include "math.luslh"\n#include "endpoints.luslh"\n'
+                '#pragma once\n#include "foundation_math.luslh"\n#include "endpoints.luslh"\n'
                 'struct Edge { EDGE_VECTOR BeginWorld; EDGE_VECTOR EndWorld; };\n')
             endpoints = shaders / 'endpoints.luslh'
             endpoints.write_text('#pragma once\n#define EDGE_VECTOR float32x3\n')
@@ -1075,7 +1075,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             (shaders / 'primary.lusl').write_text(
                 '#include "scene_shader.luslh"\n#include "graph_resources.luslh"\n'
                 'float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, '
-                'inout RayQueryContext inoutQueries, in TracePrimaryResources resources)\n'
+                'inout RayQueryContext queries, in TracePrimaryResources resources)\n'
                 '{\n'
                 '    uint32 index = launch.WorkItemIndex;\n'
                 '    if (index < resources.Edges.GetCount())\n'
@@ -1091,7 +1091,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             lusl_consumer = (
                 '#include "scene_shader.luslh"\n#include "graph_resources.luslh"\n'
                 'float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, '
-                'inout RayQueryContext inoutQueries, in ShadeRecordedHitResources resources)\n'
+                'inout RayQueryContext queries, in ShadeRecordedHitResources resources)\n'
                 '{\n'
                 '    Edge edge = resources.Edges.Load(0);\n'
                 '    if (resources.Edges.GetByteSize() < 32 || resources.Edges.LoadWord(16) == 0)\n'
@@ -1214,7 +1214,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                     reader_source.write_text(
                         '#include "scene_shader.luslh"\n#include "graph_resources.luslh"\n'
                         'float32x3 ReadDiffraction(in SceneContext scene, in RayLaunch launch, '
-                        'inout RayQueryContext inoutQueries, in ReadDiffractionResources resources)\n'
+                        'inout RayQueryContext queries, in ReadDiffractionResources resources)\n'
                         '{\n'
                         '    return resources.Diffraction.Load(uint32x2(0)).rgb + resources.Weights.Load(uint32x2(0)).rgb;\n'
                         '}\n')
@@ -1232,7 +1232,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                     shader.write_text(
                         '#include "scene_shader.luslh"\n#include "graph_resources.luslh"\n'
                         'float32x3 ProduceDiffraction(in SceneContext scene, in RayLaunch launch, '
-                        'inout RayQueryContext inoutQueries, in ProduceDiffractionResources resources)\n'
+                        'inout RayQueryContext queries, in ProduceDiffractionResources resources)\n'
                         '{\n'
                         '    resources.Diffraction.Store(uint32x2(0), resources.Weights.Load(uint32x2(0)));\n'
                         '    resources.Weights.Store(uint32x2(0), float32x4(1));\n'

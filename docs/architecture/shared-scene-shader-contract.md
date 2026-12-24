@@ -518,8 +518,9 @@ never enter phase, sampling probabilities or attenuation.
   against a matched CPU oracle with declared tolerances.
   Vary numerical offsets with geometry fixed to detect phase drift.
 - Preserve existing overloads, explicit exclusions and copied graph
-  sources. Reflect the Slang owner via `scene_shader.luslh.in`, regenerate
-  `scene_shader.luslh`, and verify Shader API, signature help, source
+  sources. Edit `scene_shader.lusl` and its public imports in
+  `scene_shader.luslh`. [Regenerate the Slang module](shading-language.md#changing-a-shared-helper)
+  and verify reflection, Shader API, signature help, source
   staging and a clean installed SDK consumer. Record evidence and gaps
   [per backend and capability](../development/gpu-coverage-ledger.md).
 

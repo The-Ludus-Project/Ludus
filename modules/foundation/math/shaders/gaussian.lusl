@@ -1,0 +1,41 @@
+#pragma once
+#include "foundation_math.luslh"
+
+/// Correlated displacement axes of a positive semidefinite 3D covariance (gaussian.hpp).
+struct GaussianAxes
+{
+    float32x3 Axis0;
+    float32x3 Axis1;
+    float32x3 Axis2;
+};
+/// Cholesky factorization matching TryComputeGaussianAxes in gaussian.cpp; no output preservation on failure.
+bool TryComputeGaussianAxes(float32x3 diagonal, float32x3 cross, out GaussianAxes axes)
+{
+    static const float32 COVARIANCE_RELATIVE_TOLERANCE = 0.00001;
+    axes = 0;
+    if (IsFiniteBits(diagonal) == false || IsFiniteBits(cross) == false)
+        return false;
+    float32 tolerance = max(max(abs(diagonal.x), abs(diagonal.y)), abs(diagonal.z)) * COVARIANCE_RELATIVE_TOLERANCE;
+    if (any(diagonal < float32x3(-tolerance)) == true)
+        return false;
+    axes.Axis0.x = sqrt(max(diagonal.x, 0));
+    if (axes.Axis0.x > 0)
+        axes.Axis0.yz = cross.xy / axes.Axis0.x;
+    else if (any(abs(cross.xy) > float32x2(tolerance)) == true)
+        return false;
+    float32 varianceY = diagonal.y - axes.Axis0.y * axes.Axis0.y;
+    if (varianceY < -tolerance)
+        return false;
+    axes.Axis1.y = sqrt(max(varianceY, 0));
+    float32 covarianceYz = cross.z - axes.Axis0.y * axes.Axis0.z;
+    if (axes.Axis1.y > 0)
+        axes.Axis1.z = covarianceYz / axes.Axis1.y;
+    else if (abs(covarianceYz) > tolerance)
+        return false;
+    float32 varianceZ = diagonal.z - axes.Axis0.z * axes.Axis0.z - axes.Axis1.z * axes.Axis1.z;
+    if (varianceZ < -tolerance)
+        return false;
+    axes.Axis2.z = sqrt(max(varianceZ, 0));
+    return IsFiniteBits(axes.Axis0) == true && IsFiniteBits(axes.Axis1) == true &&
+        IsFiniteBits(axes.Axis2) == true;
+}

@@ -8,9 +8,12 @@ bool HasPreviousFgPool(in RWStructuredBuffer<uint32x4> inputWords, in SceneConte
     return launch.SampleIndex > 0 && all(inputWords[0] == uint32x4(scene.Generation, launch.ExtentPixel)) == true &&
         all(inputWords[1] == uint32x4(launch.Seed, launch.SampleIndex, FG_VERSION)) == true;
 }
-float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in UpdateGuideDirectionsResources resources)
+float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in UpdateGuideDirectionsResources resources)
 {
-    if (HasFgPoolCapacity(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    if (HasFgPoolCapacity(inputWords = resources.Pool.Words,
+                          scene      = scene,
+                          launch     = launch,
+                          queries   <=> queries) == false)
     {
         return float32x3(0);
     }
@@ -44,9 +47,12 @@ float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inou
 }
 // One serial reduction/prefix over at most FG_MAXIMUM_LIGHTS light entries. The directions
 // update is parallel; the prefix is deliberately simple and bounded, not a performance claim.
-float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in UpdateGuideLightsResources resources)
+float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in UpdateGuideLightsResources resources)
 {
-    if (HasFgPoolCapacity(resources.Pool.Words, scene, launch, inout inoutQueries) == false || GetFgPixel(launch) != 0)
+    if (HasFgPoolCapacity(inputWords = resources.Pool.Words,
+                          scene      = scene,
+                          launch     = launch,
+                          queries   <=> queries) == false || GetFgPixel(launch) != 0)
     {
         return float32x3(0);
     }
@@ -65,7 +71,7 @@ float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout Ra
     uint32 requestedPaths = max(finiteCount, min(FG_PHOTON_PATHS, GetFgPixelCount(launch)));
     if (requestedPaths > GetFgPixelCount(launch))
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PHOTON_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_PHOTON_CAPACITY);
         return float32x3(0);
     }
     uint32 cumulative = 0;

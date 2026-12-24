@@ -160,6 +160,12 @@ void PreviewViewport::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+        pickGraphPixel(event->globalPosition()) == true)
+    {
+        event->accept();
+        return;
+    }
     if (event->type() == QEvent::MouseButtonDblClick && event->button() == Qt::LeftButton &&
         event->buttons() == Qt::LeftButton && event->modifiers() == Qt::NoModifier && mIsFlying == false)
     {

@@ -5,7 +5,7 @@
 // buffer slots in declaration order and the renderer binds the generated renderer_point_neighbors_slots.h
 // constants. A renderer GPU test compares its results with its Slang original, renderer_point_neighbors.slang,
 // which stays as the differential oracle (L5d wave 2).
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "point_search_layout.luslh"
 
 StructuredBuffer<uint32x4> parameters;
@@ -59,7 +59,11 @@ void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
         all(abs(positionWorld) <= float32x3(MAX_COORDINATE)) == true;
     if (isValid == true)
     {
-        isValid = FindPointNeighbors(counts.x, counts.w, positionWorld, neighborCount, out neighbors);
+        isValid = FindPointNeighbors(nodeCount     = counts.x,
+                                     root          = counts.w,
+                                     positionWorld = positionWorld,
+                                     neighborCount = neighborCount,
+                                     outNeighbors  => neighbors);
     }
     for (uint32 i = 0; i < neighborCount; ++i)
     {

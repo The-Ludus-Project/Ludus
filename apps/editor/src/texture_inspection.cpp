@@ -308,18 +308,15 @@ TextureValueRange FindValueRange(const InspectedTexture& texture,
     return range;
 }
 
-QString DescribeTexel(const InspectedTexture& texture, uint32 x, uint32 y)
+namespace
 {
-    TexelValue value;
-    if (ReadTexel(texture, x, y, value) == false)
-    {
-        return {};
-    }
+QString DescribeChannels(const TexelValue& value, TexelEncoding encoding, uint32 x, uint32 y)
+{
     QString text = QStringLiteral("(%1, %2)").arg(x).arg(y);
     for (uint32 channel = 0; channel < value.ChannelCount; ++channel)
     {
-        const QString name = QString::fromLatin1(GetChannelName(texture.Encoding, channel));
-        switch (texture.Encoding)
+        const QString name = QString::fromLatin1(GetChannelName(encoding, channel));
+        switch (encoding)
         {
             case TexelEncoding::Rgba8Unorm:
                 text += QStringLiteral("  %1 %2 (%3)")
@@ -342,6 +339,20 @@ QString DescribeTexel(const InspectedTexture& texture, uint32 x, uint32 y)
         }
     }
     return text;
+}
+
+} // namespace
+
+QString DescribePixel(const InspectedTexture& pixel, uint32 x, uint32 y)
+{
+    TexelValue value;
+    return ReadTexel(pixel, 0, 0, value) == true ? DescribeChannels(value, pixel.Encoding, x, y) : QString{};
+}
+
+QString DescribeTexel(const InspectedTexture& texture, uint32 x, uint32 y)
+{
+    TexelValue value;
+    return ReadTexel(texture, x, y, value) == true ? DescribeChannels(value, texture.Encoding, x, y) : QString{};
 }
 
 QImage MakeDisplayImage(const InspectedTexture& texture,

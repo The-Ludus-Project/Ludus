@@ -274,20 +274,21 @@ def read_github(path: str) -> dict:
     return result
 
 
-def read_same_commit_runs() -> tuple[dict, list] | None:
-    """Read this pull-request run and the runs of its workflow for the same head commit.
+def read_same_commit_runs(event_name: str) -> tuple[dict, list] | None:
+    """Read this run and its workflow's runs for the same event and head commit.
 
-    Raises on unavailable metadata; callers treat any failure as finding no run.
+    Returns None unless this is a standalone run of event_name. Raises on unavailable
+    metadata; callers treat any failure as finding no run.
     """
-    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("LUDUS_CI_BATCH_SHA"):
+    if os.environ.get("GITHUB_EVENT_NAME") != event_name or os.environ.get("LUDUS_CI_BATCH_SHA"):
         return None
     current = read_github(f"actions/runs/{int(os.environ['GITHUB_RUN_ID'])}")
     if (not isinstance(current.get("id"), int) or not isinstance(current.get("workflow_id"), int)
             or re.fullmatch(r"[0-9a-f]{40}", str(current.get("head_sha"))) is None
-            or current.get("event") != "pull_request"):
+            or current.get("event") != event_name):
         return None
     listing = read_github(f"actions/workflows/{current['workflow_id']}/runs"
-                          f"?head_sha={current['head_sha']}&event=pull_request&per_page=100")
+                          f"?head_sha={current['head_sha']}&event={event_name}&per_page=100")
     runs = listing.get("workflow_runs")
     return (current, runs) if isinstance(runs, list) else None
 
@@ -295,8 +296,33 @@ def read_same_commit_runs() -> tuple[dict, list] | None:
 def find_superseding_run() -> dict | None:
     """Look up the replacement of a cancelled pull-request run; any failure finds none."""
     try:
-        found = read_same_commit_runs()
+        found = read_same_commit_runs("pull_request")
         return superseding_run(*found) if found is not None else None
+    except (KeyError, TypeError, ValueError, OSError, urllib.error.URLError):
+        return None
+
+
+def passed_nightly_run(current: dict, runs: list[dict]) -> dict | None:
+    """Return an earlier passing run of the same workflow, event and head commit.
+
+    A night skipped by this rule also passes, but only after a full nightly run of the
+    same commit passed, so any match traces back to one.
+    """
+    for run in runs:
+        if (isinstance(run, dict) and isinstance(run.get("id"), int) and run["id"] < current["id"]
+                and run.get("workflow_id") == current["workflow_id"]
+                and run.get("event") == current["event"]
+                and run.get("head_sha") == current["head_sha"]
+                and run.get("conclusion") == "success"):
+            return run
+    return None
+
+
+def find_passed_nightly_run() -> dict | None:
+    """Look up a passing nightly run of this scheduled run's commit; any failure finds none."""
+    try:
+        found = read_same_commit_runs("schedule")
+        return passed_nightly_run(*found) if found is not None else None
     except (KeyError, TypeError, ValueError, OSError, urllib.error.URLError):
         return None
 
@@ -337,6 +363,14 @@ def main() -> int:
         required, reason, camera = True, "Event metadata unavailable; full validation required.", True
         tier = FULL_TIER
         objcxx, objcxx_editor = False, False
+    # main keeps its commit until the next promotion; repeating a nightly that already
+    # passed on it only takes runners from pull requests and batches.
+    passed = find_passed_nightly_run() if required and tier == NIGHTLY_TIER else None
+    if passed is not None:
+        required = False
+        reason = (f"Nightly run {passed['id']} already passed on this commit. "
+                  "Dispatch ci.yml to run it again.")
+        print(f"::notice title=Nightly validation skipped::{reason}")
     # Only integration PRs run the macOS Objective-C++ job; the gate expects it skipped elsewhere.
     objcxx = objcxx and required and tier == INTEGRATION_TIER
     objcxx_editor = objcxx_editor and objcxx

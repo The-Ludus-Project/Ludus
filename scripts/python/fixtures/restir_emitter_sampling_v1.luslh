@@ -1,0 +1,231 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// Adapted from the user-supplied closest-hit shader. Retains its emitter/triangle proposal modes.
+#define RESTIR_EMITTER_SAMPLING_MODE_UNIFORM (0)
+#define RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED (1)
+#define RESTIR_EMITTER_SAMPLING_MODE RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
+
+// Set to 0 to omit orientation from the emitter-selection heuristic.
+#define RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED_ORIENTATION (1)
+
+#define RESTIR_TRIANGLE_SAMPLING_MODE_UNIFORM (0)
+#define RESTIR_TRIANGLE_SAMPLING_MODE_AREA_WEIGHTED (1)
+#define RESTIR_TRIANGLE_SAMPLING_MODE RESTIR_TRIANGLE_SAMPLING_MODE_AREA_WEIGHTED
+
+#if RESTIR_EMITTER_SAMPLING_MODE != RESTIR_EMITTER_SAMPLING_MODE_UNIFORM &&                                            \
+    RESTIR_EMITTER_SAMPLING_MODE != RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
+#    error "Choose a valid emitter sampling mode"
+#endif
+#if RESTIR_TRIANGLE_SAMPLING_MODE != RESTIR_TRIANGLE_SAMPLING_MODE_UNIFORM &&                                          \
+    RESTIR_TRIANGLE_SAMPLING_MODE != RESTIR_TRIANGLE_SAMPLING_MODE_AREA_WEIGHTED
+#    error "Choose a valid triangle sampling mode"
+#endif
+#if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
+float32 ComputeEmitterWeight(in float32x3 shadingPositionWorld,
+                             in float32x3 emitterCenterWorld,
+                             in float32 emitterRadiusWorld,
+                             in float32 minimumDistanceWorld)
+{
+    const float32x3 offsetWorld = emitterCenterWorld - shadingPositionWorld;
+    float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
+    float32 minimumDistanceSquaredWorld = minimumDistanceWorld * minimumDistanceWorld;
+    float32 radiusSquaredWorld = emitterRadiusWorld * emitterRadiusWorld;
+    return 1.0 / max(distanceSquaredWorld, max(radiusSquaredWorld, minimumDistanceSquaredWorld));
+}
+
+float32 ComputeSceneEmitterWeight(in SceneContext scene, in uint32 emitterIndex, in SurfaceHit receiver)
+{
+    float32 minimumDistanceWorld = 0.001;
+    float32 triangleVertexCount = 3.0;
+#    if RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED_ORIENTATION
+    float32 minimumDistanceSquaredWorld = minimumDistanceWorld * minimumDistanceWorld;
+    float32 angularWeightFloor = 0.001;
+    const float32x3 receiverNormalWorld = normalize(receiver.ShadingNormalWorld);
+#    endif
+    uint32 triangleCount = uint32(GetEmitter(scene, emitterIndex).y);
+    float32 emitterWeight = 0.0;
+    for (uint32 i = 0; i < triangleCount; ++i)
+    {
+        TriangleData triangle = GetEmitterTriangle(scene, emitterIndex, i);
+        if (triangle.IsValid == false || triangle.AreaWorld <= 0.0)
+        {
+            continue;
+        }
+        const float32x3 centerWorld =
+            (triangle.Position0World + triangle.Position1World + triangle.Position2World) / triangleVertexCount;
+        float32 radiusWorld =
+            max(length(triangle.Position0World - centerWorld),
+                max(length(triangle.Position1World - centerWorld), length(triangle.Position2World - centerWorld)));
+        float32 angularWeight = 1.0;
+#    if RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED_ORIENTATION
+        const float32x3 toEmitterWorld = centerWorld - receiver.PositionWorld;
+        float32 distanceSquaredWorld = dot(toEmitterWorld, toEmitterWorld);
+        if (distanceSquaredWorld > minimumDistanceSquaredWorld)
+        {
+            const float32x3 directionWorld = toEmitterWorld * rsqrt(distanceSquaredWorld);
+            const float32x3 emitterNormalWorld = normalize(triangle.GeometricNormalWorld);
+            MaterialSample emitterMaterial = GetMaterial(scene, triangle.MaterialIndex);
+            float32 cosSurface = max(dot(receiverNormalWorld, directionWorld), 0.0);
+            float32 emitterFacing = dot(emitterNormalWorld, -directionWorld);
+            float32 cosEmitter =
+                emitterMaterial.IsEmissionTwoSided == true ? abs(emitterFacing) : max(emitterFacing, 0.0);
+            angularWeight = cosSurface * cosEmitter;
+        }
+        // A centroid approximation must not exclude contributing regions.
+        angularWeight = max(angularWeight, angularWeightFloor);
+#    endif
+        float32 distanceWeight =
+            ComputeEmitterWeight(receiver.PositionWorld, centerWorld, radiusWorld, minimumDistanceWorld);
+        emitterWeight += triangle.AreaWorld * distanceWeight * angularWeight;
+    }
+    return emitterWeight;
+}
+#endif
+
+// The total weight is retained so a BSDF hit can evaluate the same emitter PMF.
+bool TrySelectEmitter(in SceneContext scene,
+                      in SurfaceHit receiver,
+                      inout RayQueryContext inoutQueries,
+                      out uint32 outEmitterIndex,
+                      out float32 outSelectionPmf,
+                      out float32 outTotalEmitterWeight)
+{
+    outEmitterIndex = 0;
+    outSelectionPmf = 0.0;
+    outTotalEmitterWeight = 0.0;
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterCount == 0)
+    {
+        return false;
+    }
+#if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_UNIFORM
+    outEmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
+    outSelectionPmf = 1.0 / float32(emitterCount);
+    outTotalEmitterWeight = float32(emitterCount);
+#else
+    float32 selectedWeight = 0.0;
+    // Thanks to Pharr, Jakob and Humphreys, PBRT 4e, Reservoir Sampling:
+    // https://www.pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling
+    // Adapted single-item weighted reservoir selection for emitter indices.
+    for (uint32 i = 0; i < emitterCount; ++i)
+    {
+        float32 weight = ComputeSceneEmitterWeight(scene, i, receiver);
+        if (IsFiniteBits(weight) == false || weight < 0.0)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        if (weight == 0.0)
+        {
+            continue;
+        }
+        outTotalEmitterWeight += weight;
+        if (IsFiniteBits(outTotalEmitterWeight) == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        float32 randomValue = SampleUniformFloat01(inout inoutQueries);
+        if (inoutQueries.HasFailed == true)
+        {
+            return false;
+        }
+        if (randomValue < weight / outTotalEmitterWeight)
+        {
+            outEmitterIndex = i;
+            selectedWeight = weight;
+        }
+    }
+    if (outTotalEmitterWeight <= 0.0 || selectedWeight <= 0.0)
+    {
+        return false;
+    }
+    outSelectionPmf = selectedWeight / outTotalEmitterWeight;
+#endif
+    return inoutQueries.HasFailed == false;
+}
+
+float32 EvaluateEmitterSelectionPmf(in SceneContext scene, in SurfaceHit receiver, in uint32 emitterIndex, in float32 totalEmitterWeight)
+{
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterIndex >= emitterCount)
+    {
+        return 0.0;
+    }
+#if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_UNIFORM
+    return 1.0 / float32(emitterCount);
+#else
+    return totalEmitterWeight > 0.0 ? ComputeSceneEmitterWeight(scene, emitterIndex, receiver) / totalEmitterWeight
+        : 0.0;
+#endif
+}
+
+float32 EvaluateConditionalEmitterPdfArea(in SceneContext scene, in uint32 emitterIndex, in uint32 triangleIndex)
+{
+    const float32x4 emitter = GetEmitter(scene, emitterIndex);
+#if RESTIR_TRIANGLE_SAMPLING_MODE == RESTIR_TRIANGLE_SAMPLING_MODE_AREA_WEIGHTED
+    return emitter.z > 0.0 ? 1.0 / emitter.z : 0.0;
+#else
+    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    return triangle.IsValid == true && triangle.AreaWorld > 0.0 && emitter.y > 0.0
+        ? 1.0 / (emitter.y * triangle.AreaWorld)
+        : 0.0;
+#endif
+}
+
+bool TrySampleEmitterTriangle(in SceneContext scene,
+                              in uint32 emitterIndex,
+                              inout RayQueryContext inoutQueries,
+                              out TriangleData outTriangle,
+                              out float32 outConditionalPdfArea)
+{
+    outTriangle = 0;
+    outConditionalPdfArea = 0.0;
+    const float32x4 emitter = GetEmitter(scene, emitterIndex);
+    uint32 triangleCount = uint32(emitter.y);
+    if (triangleCount == 0)
+    {
+        return false;
+    }
+#if RESTIR_TRIANGLE_SAMPLING_MODE == RESTIR_TRIANGLE_SAMPLING_MODE_UNIFORM
+    uint32 triangleIndex = SampleUniformUInt(inout inoutQueries, 0, triangleCount);
+    outTriangle = GetEmitterTriangle(scene, emitterIndex, triangleIndex);
+#else
+    float32 totalAreaWorld = emitter.z;
+    if (IsFiniteBits(totalAreaWorld) == false || totalAreaWorld <= 0.0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return false;
+    }
+    float32 targetAreaWorld = SampleUniformFloat01(inout inoutQueries) * totalAreaWorld;
+    float32 cumulativeAreaWorld = 0.0;
+    for (uint32 i = 0; i < triangleCount; ++i)
+    {
+        TriangleData triangle = GetEmitterTriangle(scene, emitterIndex, i);
+        if (triangle.IsValid == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            outTriangle = 0;
+            return false;
+        }
+        if (triangle.AreaWorld <= 0.0)
+        {
+            continue;
+        }
+        // Last positive-area triangle is the cumulative-rounding fallback.
+        outTriangle = triangle;
+        cumulativeAreaWorld += triangle.AreaWorld;
+        if (targetAreaWorld < cumulativeAreaWorld)
+        {
+            break;
+        }
+    }
+#endif
+    if (inoutQueries.HasFailed == true || outTriangle.IsValid == false || outTriangle.AreaWorld <= 0.0)
+    {
+        return false;
+    }
+    outConditionalPdfArea = EvaluateConditionalEmitterPdfArea(scene, emitterIndex, outTriangle.TriangleIndex);
+    return IsFiniteBits(outConditionalPdfArea) == true && outConditionalPdfArea > 0.0;
+}

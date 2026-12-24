@@ -50,16 +50,16 @@ class LowerLuslTests(unittest.TestCase):
             root = Path(directory)
             (root / 'shaders').mkdir()
             (root / 'sdk').mkdir()
-            (root / 'shaders' / 'main.lusl').write_text('#include "common.luslh"\n#include "math.luslh"\n')
+            (root / 'shaders' / 'main.lusl').write_text('#include "common.luslh"\n#include "foundation_math.luslh"\n')
             (root / 'shaders' / 'common.luslh').write_text('extern slang "helpers.slang"\n{\n};\n')
             (root / 'shaders' / 'helpers.slang').write_text('')
-            (root / 'sdk' / 'math.luslh').write_text('')
+            (root / 'sdk' / 'foundation_math.luslh').write_text('')
             (root / 'shaders' / 'unused.luslh').write_text('')
             snapshot = root / 'snapshot'
             directories, files = lower_lusl.stage_snapshot(root, 'shaders/main.lusl', ['sdk'], snapshot)
             self.assertEqual(directories, ['sdk'])
             self.assertEqual(sorted(files),
-                             ['sdk/math.luslh', 'shaders/common.luslh', 'shaders/helpers.slang', 'shaders/main.lusl'])
+                             ['sdk/foundation_math.luslh', 'shaders/common.luslh', 'shaders/helpers.slang', 'shaders/main.lusl'])
 
     def test_external_roots_keep_order_and_remap_the_emitted_slang_include(self):
         with tempfile.TemporaryDirectory() as directory:

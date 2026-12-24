@@ -1,0 +1,35 @@
+// Atomic operations on a storage buffer and on groupshared memory, positional and labeled.
+static const uint32 GROUP_SIZE = 8;
+static const uint32 TICKETS = 0;
+static const uint32 WINNER = 1;
+static const uint32 HITS = 2;
+static const uint32 CLAIMED = 7;
+
+RWStructuredBuffer<uint32> counters;
+RWStructuredBuffer<uint32> results;
+groupshared uint32 hitCount = 0;
+
+/// Take the next ticket and report whether this invocation is the first to claim the winner's slot.
+bool TryClaim(inout uint32 inoutAttempts, out uint32 outTicket)
+{
+    InterlockedAdd(counters[TICKETS], 1, out outTicket);
+    uint32 previous;
+    InterlockedCompareExchange(counters[WINNER], 0, CLAIMED, original = out previous);
+    inoutAttempts += 1;
+    return previous == 0;
+}
+
+[stage(compute), threads(GROUP_SIZE, 1, 1)]
+void Main(in uint32x3 id : DispatchThreadId, in uint32 groupIndex : GroupIndex)
+{
+    uint32 attempts = 0;
+    uint32 ticket;
+    bool isWinner = TryClaim(inout attempts, out ticket);
+    results[ticket] = isWinner == true ? attempts + id.x : attempts;
+    InterlockedAdd(hitCount, 1);
+    barrier groupshared;
+    if (groupIndex == 0)
+    {
+        InterlockedMax(counters[HITS], hitCount);
+    }
+}

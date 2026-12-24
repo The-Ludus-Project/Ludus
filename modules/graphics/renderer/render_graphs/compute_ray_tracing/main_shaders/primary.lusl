@@ -3,9 +3,13 @@
 
 // Pass 1 of 2 (scene compute): trace one jittered camera ray per pixel and record what it hit.
 // The color written here is an intermediate; the shade pass replaces it. One surface query.
-float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in TracePrimaryHitResources resources)
+float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in TracePrimaryHitResources resources)
 {
     // A failed query is recorded too, so the passes reading the record show the error color for this sample.
-    TraceAndStorePrimaryHit(resources.Hits.Words, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST);
+    TraceAndStorePrimaryHit(hits                 = resources.Hits.Words,
+                            scene                = scene,
+                            launch               = launch,
+                            inoutQueries        <=> queries,
+                            jitterDimensionFirst = PRIMARY_RANDOM_DIMENSION_FIRST);
     return float32x3(0.0);
 }

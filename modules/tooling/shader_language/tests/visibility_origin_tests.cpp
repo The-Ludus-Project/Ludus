@@ -46,7 +46,7 @@ const std::string& GetSceneHeader()
 
 const std::string& GetMathHeader()
 {
-    static const std::string TEXT = ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "math.luslh");
+    static const std::string TEXT = ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "foundation_math.luslh");
     return TEXT;
 }
 
@@ -77,7 +77,7 @@ public:
         mSnapshot.AddFile("main.lusl", main);
         mSnapshot.AddFile("shared.luslh", sharedHeader);
         mSnapshot.AddFile("scene_shader.luslh", sceneHeader);
-        mSnapshot.AddFile("math.luslh", GetMathHeader());
+        mSnapshot.AddFile("foundation_math.luslh", GetMathHeader());
         REQUIRE(mSnapshot.Run() == Status::Ready);
         REQUIRE(Parse(mSnapshot.GetRequest(), mSnapshot.GetResult(), mTree) == Status::Ready);
         CheckOptions options;
@@ -243,12 +243,12 @@ TEST_CASE("Preprocess recognizes the SDK scene header by exact content", "[shade
     Snapshot snapshot;
     snapshot.AddFile("main.lusl", "#include \"staged/scene_shader.luslh\"\n#include \"copy/scene_shader.luslh\"\n");
     snapshot.AddFile("staged/scene_shader.luslh", GetSceneHeader());
-    snapshot.AddFile("staged/math.luslh", GetMathHeader());
+    snapshot.AddFile("staged/foundation_math.luslh", GetMathHeader());
     // One byte more than the SDK header: an edited copy is not the SDK's.
     std::string edited = GetSceneHeader();
     edited += '\n';
     snapshot.AddFile("copy/scene_shader.luslh", edited);
-    snapshot.AddFile("copy/math.luslh", GetMathHeader());
+    snapshot.AddFile("copy/foundation_math.luslh", GetMathHeader());
     snapshot.AddFile("unread.luslh", GetSceneHeader());
     // Both copies declare the same names; the lookalike is rejected as a redefinition only by the
     // checker, so preprocessing alone is enough here.
@@ -583,13 +583,15 @@ TEST_CASE("The warning keeps every style setting's outcome, through macros and l
         Snapshot snapshot;
         snapshot.AddFile("main.lusl", main);
         snapshot.AddFile("scene_shader.luslh", sceneHeader);
-        snapshot.AddFile("math.luslh", GetMathHeader());
+        snapshot.AddFile("foundation_math.luslh", GetMathHeader());
         // Lowering resolves the files the math declarations name.
         snapshot.AddFile("math.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "math.slang"));
         snapshot.AddFile("complex.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "complex.slang"));
         snapshot.AddFile("double_float.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "double_float.slang"));
         REQUIRE(snapshot.Run() == Status::Ready);
-        const Status outcome = LowerToSlang(snapshot.GetRequest(), LoweringOptions{}, outResult);
+        LoweringOptions options;
+        options.Check.Arguments = ArgumentRule::Compatible;
+        const Status outcome = LowerToSlang(snapshot.GetRequest(), options, outResult);
         std::string diagnostics;
         for (const Diagnostic& diagnostic : outResult.Diagnostics)
         {

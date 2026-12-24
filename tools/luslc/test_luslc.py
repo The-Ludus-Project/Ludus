@@ -24,15 +24,17 @@ def run(*arguments, root):
 # A shader that starts visibility at the raw position of the hit the SDK loads (LUSL0561).
 VISIBILITY_ORIGIN_SOURCE = (
     '#include "scene_shader.luslh"\n'
-    "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+    "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,\n"
     "              in IncidentLightSample light)\n"
     "{\n"
     "    SurfaceHit hit = void;\n"
-    "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+    "    if (LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit) !=\n"
+    "        SceneQuery::Surface)\n"
     "    {\n"
     "        return 0.0;\n"
     "    }\n"
-    "    return TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light) == SceneQuery::Miss ? 1.0 : 0.0;\n"
+    "    return TestVisibility(scene = scene, queries <=> queries, originWorld = hit.PositionWorld, light = light) ==\n"
+    "        SceneQuery::Miss ? 1.0 : 0.0;\n"
     "}\n")
 
 
@@ -42,7 +44,7 @@ def stage_sdk_scene_headers(root):
     repository = pathlib.Path(REPOSITORY)
     math = repository / "modules/foundation/math/shaders"
     for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
-                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
+                   math / "foundation_math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
         (root / source.name).write_bytes(source.read_bytes())
 
 
@@ -76,11 +78,11 @@ class LuslcTests(unittest.TestCase):
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+        for name in ("foundation_math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
         for width, scalar in ((32, "float"), (64, "double")):
             with self.subTest(width=width):
-                self.write("probe.lusl", f'''#include "math.luslh"
+                self.write("probe.lusl", f'''#include "foundation_math.luslh"
 struct Complex
 {{
     float32 Real;
@@ -110,9 +112,9 @@ void ComputeMain()
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+        for name in ("foundation_math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
-        self.write("probe.lusl", '''#include "math.luslh"
+        self.write("probe.lusl", '''#include "foundation_math.luslh"
 RWStructuredBuffer<float32x4> values;
 [stage(compute), threads(1, 1, 1)]
 void ComputeMain()
@@ -139,7 +141,7 @@ void ComputeMain()
                 checked = run("check", "shade.lusl", "--style", style, root=self.root)
                 self.assertEqual(checked.returncode, 0, checked.stderr)
                 self.assertEqual(checked.stderr.count("warning LUSL0561"), 1, checked.stderr)
-                self.assertIn("shade.lusl:10:54: warning LUSL0561 surface-visibility-origin:", checked.stderr)
+                self.assertIn("shade.lusl:11:77: warning LUSL0561 surface-visibility-origin:", checked.stderr)
                 self.assertIn("'receiver = hit'", checked.stderr)
         warned = run("lower", "shade.lusl", root=self.root)
         self.assertEqual(warned.returncode, 0, warned.stderr)
@@ -182,19 +184,26 @@ void ComputeMain()
         self.write("new.lusl", source % "Split(value = 2.0, low => half, total <=> sum);")
         self.write("old.lusl", (source % "Split(2.0, out half, inout inoutSum);")
                    .replace(" low", " outLow").replace("total", "inoutTotal").replace(" sum", " inoutSum"))
-        # The target rule takes the new call and unprefixed names; its prefix rule is off.
-        accepted = run("check", "new.lusl", *directional, root=self.root)
-        self.assertEqual((accepted.returncode, accepted.stderr), (0, ""))
-        rejected = run("check", "old.lusl", *directional, "--style", "off", root=self.root)
-        self.assertEqual(rejected.returncode, 1)
-        self.assertEqual(rejected.stderr.count("error LUSL0562 unnamed-argument"), 3, rejected.stderr)
-        self.assertIn("write 'outLow => value'", rejected.stderr)
-        # The default keeps existing sources, and lowers the new call the same way.
-        for arguments in ((), ("--argument-bindings", "compatible")):
-            legacy = run("check", "old.lusl", *arguments, root=self.root)
-            self.assertEqual((legacy.returncode, legacy.stderr), (0, ""))
+        # The default takes the new call and unprefixed names, and rejects the old form with its repair.
+        for arguments in ((), directional):
+            accepted = run("check", "new.lusl", *arguments, root=self.root)
+            self.assertEqual((accepted.returncode, accepted.stderr), (0, ""))
+            for command in ("check", "lower"):
+                rejected = run(command, "old.lusl", *arguments, "--style", "off", root=self.root)
+                self.assertEqual(rejected.returncode, 1)
+                self.assertEqual(rejected.stderr.count("error LUSL0562 unnamed-argument"), 3, rejected.stderr)
+                self.assertIn("write 'outLow => value'", rejected.stderr)
+                self.assertIn("ludus render-graph migrate-arguments", rejected.stderr)
+                self.assertIn("luslc migrate", rejected.stderr)
+        # The strict style also asks for names without the direction that every call now states.
+        self.write("prefixed.lusl", (source % "Split(value = 2.0, outLow => half, total <=> sum);").replace(" low", " outLow"))
+        prefixed = run("check", "prefixed.lusl", root=self.root)
+        self.assertIn("LUSL0601", prefixed.stderr)
+        # Older sources still check and lower with the old rule, and the new call lowers the same way.
+        legacy = run("check", "old.lusl", "--argument-bindings", "compatible", root=self.root)
+        self.assertEqual((legacy.returncode, legacy.stderr), (0, ""))
         lowered = [run("lower", "new.lusl", "--style", "off", *arguments, root=self.root)
-                   for arguments in ((), directional)]
+                   for arguments in (("--argument-bindings", "compatible"), directional)]
         self.assertEqual([result.returncode for result in lowered], [0, 0], lowered[0].stderr)
         self.assertEqual(lowered[0].stdout, lowered[1].stdout)
         self.assertIn("Split(2.0f, half, sum);", lowered[0].stdout)
@@ -202,30 +211,50 @@ void ComputeMain()
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("takes compatible or directional", invalid.stderr)
 
+    def test_labels_of_a_renamed_sdk_parameter_name_their_migration(self):
+        """An older copied caller still names a parameter that lost its direction prefix."""
+        self.write("measure.luslh", "#pragma once\nvoid Measure(in float32 extent, out float32 areaWorld)\n{\n"
+                                    "    areaWorld = extent * extent;\n}\n")
+        caller = ('#include "measure.luslh"\nfloat32 Sense()\n{\n    float32 sensorAreaWorld = 0.0;\n'
+                  "    Measure(%s);\n    return sensorAreaWorld;\n}\n")
+        self.write("sense.lusl", caller % "extent = 2.0, outAreaWorld = out sensorAreaWorld")
+        rejected = run("check", "sense.lusl", root=self.root)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("sense.lusl:5:27: error LUSL0564 legacy-argument-name:", rejected.stderr)
+        self.assertIn("write 'areaWorld => value'", rejected.stderr)
+        self.assertIn("luslc migrate", rejected.stderr)
+        older = run("check", "sense.lusl", "--argument-bindings", "compatible", "--style", "off", root=self.root)
+        self.assertEqual((older.returncode, older.stderr), (0, ""))
+        migrated = run("migrate", "--write", "sense.lusl", root=self.root)
+        self.assertEqual(migrated.returncode, 0, migrated.stderr)
+        self.assertEqual((self.root / "sense.lusl").read_text(encoding="utf-8"),
+                         caller % "extent = 2.0, areaWorld => sensorAreaWorld")
+        self.assertEqual(run("check", "sense.lusl", root=self.root).stderr, "")
+
     def test_output_initializers_lower_to_entry_assignments(self):
         signature = "static const uint32 NO_TRIANGLE = 0xffffffff;\n" \
-                    "bool TryFind(in float32 value, out uint32 outTriangle%s, out float32 outDistance%s)\n{\n"
+                    "bool TryFind(in float32 value, out uint32 triangle%s, out float32 distance%s)\n{\n"
         body = "    if (value < 0.0)\n    {\n        return false;\n    }\n" \
-               "    outDistance = value;\n    return true;\n}\n" \
-               "bool Caller()\n{\n    uint32 found;\n    float32 distance;\n    return %s;\n}\n"
-        marked = "TryFind(1.0, out found, out distance)"
-        self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % marked)
+               "    distance = value;\n    return true;\n}\n" \
+               "bool Caller()\n{\n    uint32 found;\n    float32 range;\n    return %s;\n}\n"
+        call = "TryFind(value = 1.0, triangle => found, distance => range)"
+        self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % call)
         lowered = run("lower", "find.lusl", root=self.root)
         self.assertEqual((lowered.returncode, lowered.stderr), (0, ""))
-        self.assertIn("outTriangle = NO_TRIANGLE;", lowered.stdout)
-        self.assertLess(lowered.stdout.index("outTriangle = NO_TRIANGLE;"), lowered.stdout.index("return false;"))
+        self.assertIn("triangle = NO_TRIANGLE;", lowered.stdout)
+        self.assertLess(lowered.stdout.index("triangle = NO_TRIANGLE;"), lowered.stdout.index("return false;"))
         self.assertEqual(run("format", "find.lusl", "--check", root=self.root).returncode, 0)
-        # The same declaration works under the directional rule.
+        # The arguments may be written in another order.
         self.write("arrows.lusl", (signature % (" = NO_TRIANGLE", " = 0") + body % (
-            "TryFind(outDistance => distance, value = 1.0, outTriangle => found)")))
-        arrows = run("check", "arrows.lusl", "--argument-bindings", "directional", "--style", "off", root=self.root)
+            "TryFind(distance => range, value = 1.0, triangle => found)")))
+        arrows = run("check", "arrows.lusl", root=self.root)
         self.assertEqual((arrows.returncode, arrows.stderr), (0, ""))
         # An initialized output is still required, and a run-time value names its repair.
-        self.write("missing.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % "TryFind(1.0, out found)")
+        self.write("missing.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % "TryFind(value = 1.0, triangle => found)")
         missing = run("check", "missing.lusl", root=self.root)
         self.assertEqual(missing.returncode, 1)
         self.assertNotIn("optional", missing.stderr)
-        self.write("runtime.lusl", signature % (" = NO_TRIANGLE", " = value") + body % marked)
+        self.write("runtime.lusl", signature % (" = NO_TRIANGLE", " = value") + body % call)
         runtime = run("check", "runtime.lusl", root=self.root)
         self.assertEqual(runtime.returncode, 1)
         self.assertIn("runtime.lusl:2:", runtime.stderr)
@@ -352,22 +381,22 @@ void ComputeMain()
         self.write("load.luslh", header)
         self.write("a.lusl", module % "First")
         self.write("b.lusl", module % "Second")
-        directional = ("--argument-bindings", "directional", "--all-callers", "a.lusl", "b.lusl")
-        preview = run("migrate", *directional, root=self.root)
+        programs = ("--all-callers", "a.lusl", "b.lusl")
+        preview = run("migrate", *programs, root=self.root)
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertEqual((self.root / "a.lusl").read_text(encoding="utf-8"), module % "First")
         self.assertIn("--- a.lusl\n+++ a.lusl\n@@ -2,6 +2,6 @@\n", preview.stdout)
         self.assertIn("-    Load(1, out word); // keep\n+    Load(index = 1, word => word); // keep\n", preview.stdout)
         self.assertIn(" }\n\\ No newline at end of file\n", preview.stdout)
         self.assertIn("2 calls and 1 parameter names in 3 files would change", preview.stderr)
-        self.assertEqual(run("migrate", "--check", *directional, root=self.root).returncode, 1)
-        written = run("migrate", "--write", *directional, root=self.root)
+        self.assertEqual(run("migrate", "--check", *programs, root=self.root).returncode, 1)
+        written = run("migrate", "--write", *programs, root=self.root)
         self.assertEqual((written.returncode, written.stdout), (0, ""), written.stderr)
         self.assertIn("out uint32 word)\n{\n    word = index;", (self.root / "load.luslh").read_text(encoding="utf-8"))
-        again = run("migrate", "--check", *directional, root=self.root)
+        again = run("migrate", "--check", *programs, root=self.root)
         self.assertEqual((again.returncode, again.stdout), (0, ""), again.stderr)
         for name in ("a.lusl", "b.lusl"):
-            checked = run("check", name, "--argument-bindings", "directional", root=self.root)
+            checked = run("check", name, root=self.root)
             self.assertEqual((checked.returncode, checked.stderr), (0, ""))
 
     def test_migrate_keeps_names_and_owners_it_must_not_change(self):
@@ -379,7 +408,7 @@ void ComputeMain()
         self.write("main.lusl", '#include "made.luslh"\n#include "shared.luslh"\nvoid Main()\n{\n    uint32 word = 0;\n'
                                 "    Make(out word);\n    Twice(out word);\n    Share(out word);\n}\n")
         arguments = ("--include-directory", "_sdk", "main.lusl")
-        result = run("migrate", "--write", "--argument-bindings", "directional", *arguments, root=self.root)
+        result = run("migrate", "--write", *arguments, root=self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("made.luslh:4:22: note generated-file: ", result.stderr)
         self.assertIn("_sdk/sdk.luslh:8:5: note external-file: ", result.stderr)
@@ -387,11 +416,17 @@ void ComputeMain()
         text = (self.root / "main.lusl").read_text(encoding="utf-8")
         for name in ("Make", "Twice", "Share"):
             self.assertIn(f"{name}(outWord => word);", text)
+        # The old rule's names stay when only the calls are to change.
+        self.write("keep.lusl", "void Set(out uint32 outWord)\n{\n    outWord = 1;\n}\n"
+                                "void Main()\n{\n    uint32 word = 0;\n    Set(out word);\n}\n")
+        kept = run("migrate", "--argument-bindings", "compatible", "keep.lusl", root=self.root)
+        self.assertIn("+    Set(outWord => word);", kept.stdout)
+        self.assertNotIn("+void Set(", kept.stdout)
 
     def test_migrate_groups_cover_every_configuration(self):
         self.write("wide.lusl", "void Set(out uint32 outWord)\n{\n#if WIDE\n    outWord = 2;\n#else\n    outWord = 1;\n"
                                 "#endif\n}\n")
-        directional = ("--argument-bindings", "directional", "--define", "WIDE=0", "wide.lusl")
+        directional = ("--define", "WIDE=0", "wide.lusl")
         narrow = run("migrate", *directional, root=self.root)
         self.assertEqual((narrow.returncode, narrow.stdout), (0, ""), narrow.stderr)
         self.assertIn("wide.lusl:4:5: note inactive-code: ", narrow.stderr)
@@ -710,7 +745,7 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(server.close(), 0)
 
     def test_argument_labels_resolve_to_the_called_parameter(self):
-        server = LanguageServer(self.root, "--argument-bindings", "directional")
+        server = LanguageServer(self.root)
         with server.process:
             try:
                 server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
@@ -853,8 +888,8 @@ class LanguageServerTests(unittest.TestCase):
         warning = diagnostics[0]
         self.assertEqual(warning["severity"], 2)
         # The whole authored `hit.PositionWorld`, not only its first word.
-        self.assertEqual(warning["range"], {"start": {"line": 9, "character": 53},
-                                            "end": {"line": 9, "character": 70}})
+        self.assertEqual(warning["range"], {"start": {"line": 10, "character": 76},
+                                            "end": {"line": 10, "character": 93}})
         self.assertIn("'receiver = hit'", warning["message"])
         self.assertEqual(server.close(), 0)
 
@@ -882,12 +917,13 @@ class LanguageServerTests(unittest.TestCase):
                 "diagnostics": [], "only": ["quickfix"]}})["result"]
 
     def test_receiver_fix_matches_a_handwritten_surface_call(self):
-        """Both light types, positional and named over CRLF lines, after text whose UTF-16 and UTF-8 widths differ."""
-        call = "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)"
-        named = ("TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+        """Both light types, on one line and over CRLF lines, after text whose UTF-16 and UTF-8 widths differ."""
+        call = "TestVisibility(scene = scene, queries <=> queries, originWorld = hit.PositionWorld, light = light)"
+        named = ("TestVisibility(scene = scene, queries <=> queries,\n"
                  "        /* \u00e9\U0001F600 */ originWorld = hit.PositionWorld, // keep\n        light = light)")
         cases = [
-            (call, "TestVisibility(scene, inout inoutQueries, hit, light)", "Change `hit.PositionWorld` to `hit`. "),
+            (call, call.replace("originWorld = hit.PositionWorld", "receiver = hit"),
+             "Change `originWorld = hit.PositionWorld` to `receiver = hit`. "),
             (named, named.replace("originWorld = hit.PositionWorld", "receiver = hit"),
              "Change `originWorld = hit.PositionWorld` to `receiver = hit`. "),
         ]
@@ -969,7 +1005,7 @@ class LanguageServerTests(unittest.TestCase):
         (self.root / "shared.luslh").write_text(shared, encoding="utf-8")
         sources = {
             "macro": VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#define ORIGIN hit.PositionWorld\nfloat32 Shade")
-                                             .replace("inoutQueries, hit.PositionWorld", "inoutQueries, ORIGIN"),
+                                             .replace("originWorld = hit.PositionWorld", "originWorld = ORIGIN"),
             "comment": VISIBILITY_ORIGIN_SOURCE.replace("hit.PositionWorld", "hit./* keep */PositionWorld"),
             "included": '#include "shared.luslh"\n',
         }
@@ -987,10 +1023,10 @@ class LanguageServerTests(unittest.TestCase):
 
 
 CARET = "\u2038"
-SCENE_HEADERS = ("modules/graphics/renderer/shaders/scene_shader.luslh", "modules/foundation/math/shaders/math.luslh")
+SCENE_HEADERS = ("modules/graphics/renderer/shaders/scene_shader.luslh", "modules/foundation/math/shaders/foundation_math.luslh")
 SHADE_HEAD = ('#include "scene_shader.luslh"\n'
               "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
-              "                in LightSample legacy, inout RayQueryContext inoutQueries)\n{\n")
+              "                in LightSample legacy, inout RayQueryContext queries)\n{\n")
 SHADE_TAIL = "    return float32x3(0.0);\n}\n"
 # A checked edge receiver, as the diffraction work (#3941, #3942) adds it after the surface overloads.
 EDGE_STRUCT = "    struct EdgeHit\n    {\n        float32x3 PositionWorld;\n    };\n"
@@ -1095,25 +1131,21 @@ class SignatureHelpTests(unittest.TestCase):
 
     def test_explains_surface_and_point_origins_for_complete_calls(self):
         server, _ = self.start()
-        # Positional: the checker resolved the surface overload; the point overload stays listed.
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, h"
-                          + CARET + "it, incident);\n" + SHADE_TAIL)["result"]
+        # Complete: the receiver's name and the light's type leave the surface overload that the checker resolved.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
+                          "receiver = h" + CARET + "it, light = incident);\n" + SHADE_TAIL)["result"]
         labels = [signature["label"] for signature in result["signatures"]]
-        self.assertEqual(len(labels), 2, labels)
-        self.assertTrue(all("in IncidentLightSample light" in label for label in labels), labels)
+        self.assertEqual(len(labels), 1, labels)
+        self.assertIn("in IncidentLightSample light", labels[0])
         signature, parameter, documentation = self.active(result)
         self.assertEqual(parameter, "in SurfaceHit receiver")
         self.assertIn("offset from its triangle by SpawnSurfaceRay", documentation)
         self.assertIn("cannot shadow itself", signature["documentation"])
         self.assertIn("A raw hit.PositionWorld lies on that triangle", signature["documentation"])
-        point = next(item for item in result["signatures"] if "in float32x3 originWorld" in item["label"])
-        self.assertEqual(parameter_label(point, point["activeParameter"]), "in float32x3 originWorld")
-        self.assertIn("no offset is applied", point["parameters"][2]["documentation"])
-        self.assertIn("legacy LightSample", point["parameters"][3]["documentation"])
 
         # Named and reordered: the binding names the parameter; only the legacy surface overload binds.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(light = legacy, receiver = h"
-                          + CARET + "it, queries = inout inoutQueries, scene = scene);\n" + SHADE_TAIL)["result"]
+                          + CARET + "it, queries <=> queries, scene = scene);\n" + SHADE_TAIL)["result"]
         self.assertEqual(len(result["signatures"]), 1, result)
         signature, parameter, _ = self.active(result)
         self.assertIn("in LightSample light", signature["label"])
@@ -1121,24 +1153,28 @@ class SignatureHelpTests(unittest.TestCase):
 
         # Directional labels bind the same way while the value is still missing.
         result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> "
-                          "inoutQueries, receiver = " + CARET)["result"]
+                          "queries, receiver = " + CARET)["result"]
         self.assertEqual(self.active(result)[1], "in SurfaceHit receiver")
 
-        # A deliberate point origin resolves the point overload, with the surface alternative beside it.
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
-                          "hit.Position" + CARET + "World, incident);\n" + SHADE_TAIL)["result"]
-        signature, parameter, _ = self.active(result)
+        # A deliberate point origin resolves the point overload and explains its lights.
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
+                          "originWorld = hit.Position" + CARET + "World, light = incident);\n" + SHADE_TAIL)["result"]
+        signature, parameter, documentation = self.active(result)
         self.assertEqual(parameter, "in float32x3 originWorld")
-        self.assertTrue(any("in SurfaceHit receiver" in item["label"] for item in result["signatures"]))
+        self.assertIn("no offset is applied", documentation)
+        self.assertIn("legacy LightSample", signature["parameters"][3]["documentation"])
 
     def test_lists_viable_overloads_while_the_call_is_unfinished(self):
         server, _ = self.start()
         # At the receiver every form fits: both origins, both light types.
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
                           + CARET)["result"]
         self.assertEqual(len(result["signatures"]), 4, result)
+        # The caret's argument has no name yet, so each form explains the first parameter that nothing names.
         self.assertEqual({parameter_label(item, item["activeParameter"]) for item in result["signatures"]},
                          {"in SurfaceHit receiver", "in float32x3 originWorld"})
+        point = next(item for item in result["signatures"] if "in float32x3 originWorld" in item["label"])
+        self.assertIn("no offset is applied", point["parameters"][2]["documentation"])
         self.assertEqual({item["label"].rsplit(", ", 1)[1] for item in result["signatures"]},
                          {"in IncidentLightSample light)", "in LightSample light)"})
         # The current header has no edge receiver, so nothing advertises one.
@@ -1146,7 +1182,7 @@ class SignatureHelpTests(unittest.TestCase):
         self.assertNotIn("diffraction", json.dumps(result))
 
         # Mixed: a named light of a known type and a named point origin keep one overload.
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
                           "light = incident, originWorld = " + CARET + "\n" + SHADE_TAIL)["result"]
         self.assertEqual(len(result["signatures"]), 1, result)
         signature, parameter, _ = self.active(result)
@@ -1154,34 +1190,36 @@ class SignatureHelpTests(unittest.TestCase):
         self.assertEqual(parameter, "in float32x3 originWorld")
 
         # A surface receiver written before the caret drops the point overloads.
-        result = self.ask(server, SHADE_HEAD + "    if (TestVisibility(scene, inout inoutQueries, hit, " + CARET)["result"]
+        result = self.ask(server, SHADE_HEAD + "    if (TestVisibility(scene = scene, queries <=> queries, receiver = hit, "
+                          + CARET)["result"]
         self.assertEqual(len(result["signatures"]), 2, result)
         self.assertTrue(all("in SurfaceHit receiver" in item["label"] for item in result["signatures"]))
         self.assertEqual(result["activeParameter"], 3)
 
         # The innermost call holds the caret; outer arguments do not move its parameter.
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
                           "SpawnSurfaceRay(hit, " + CARET + ")")["result"]
         signature, parameter, _ = self.active(result)
         self.assertTrue(signature["label"].startswith("Ray SpawnSurfaceRay("), signature)
         self.assertEqual(parameter, "in float32x3 directionWorld")
 
         # UTF-16 positions: a comment with é (one unit) and an emoji (two units) precedes the call.
-        result = self.ask(server, SHADE_HEAD + "    /* é\U0001F600 */ SceneQuery query = TestVisibility(scene, "
-                          "inout inoutQueries, hit, incident" + CARET + ");\n" + SHADE_TAIL)["result"]
+        result = self.ask(server, SHADE_HEAD + "    /* é\U0001F600 */ SceneQuery query = TestVisibility(scene = scene, "
+                          "queries <=> queries, receiver = hit, light = incident" + CARET + ");\n" + SHADE_TAIL)["result"]
         signature, parameter, _ = self.active(result)
         self.assertEqual(parameter, "in IncidentLightSample light")
 
         # No call, a closed call and a comment have no signature.
         for text in (SHADE_HEAD + "    " + CARET + "\n" + SHADE_TAIL,
-                     SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, hit, incident)"
+                     SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
+                     "receiver = hit, light = incident)"
                      + CARET + ";\n" + SHADE_TAIL,
                      SHADE_HEAD + "    // TestVisibility(scene, " + CARET + "\n" + SHADE_TAIL):
             self.assertIsNone(self.ask(server, text)["result"], text)
 
     def test_parameter_labels_are_strings_without_offset_support(self):
         server, _ = self.start(can_use_offsets=False)
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
                           + CARET)["result"]
         for signature in result["signatures"]:
             self.assertEqual(signature["parameters"][0]["label"], "in SceneContext scene")
@@ -1192,7 +1230,7 @@ class SignatureHelpTests(unittest.TestCase):
         extended = self.header[:first] + EDGE_STRUCT + self.header[first:last] + EDGE_OVERLOAD + self.header[last:]
         (self.root / "scene_shader.luslh").write_text(extended, encoding="utf-8")
         server, _ = self.start()
-        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene, inout inoutQueries, "
+        result = self.ask(server, SHADE_HEAD + "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, "
                           + CARET)["result"]
         self.assertEqual(len(result["signatures"]), 5, result)
         edge = next(item for item in result["signatures"] if "in EdgeHit receiver" in item["label"])
@@ -1580,8 +1618,9 @@ class DirectionalServiceTests(unittest.TestCase):
             "void Call(inout float32 total)\n{\n    Forward(outArea => total);\n}\n", encoding="utf-8")
         self.start()
         rename = "Drop the out and inout prefixes of this file's parameters"
-        self.assertEqual(self.show("void Forward(out float32 outArea)\n{\n    outArea = 1;\n}\n"
-                                   '#include "caller.luslh"\n'), [])
+        reported = self.show("void Forward(out float32 outArea)\n{\n    outArea = 1;\n}\n"
+                             '#include "caller.luslh"\n')
+        self.assertEqual([item["code"] for item in reported], ["LUSL0601"])
         blocked = self.actions("out float32 outArea")[rename]
         self.assertNotIn("edit", blocked)
         self.assertIn("caller.luslh", blocked["disabled"]["reason"])

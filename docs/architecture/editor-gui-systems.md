@@ -1745,6 +1745,12 @@ and [Shader Explorer](../development/code-editor.md#shader-explorer). Following
 a Used By row also records the shader location it left, so the code row's Back
 returns to it.
 
+RW3 adds [pass binding navigation and repair](../development/render-graph-authoring.md#follow-a-pass-binding).
+The picker retains the stage target, port direction and document revision.
+The shader context provider retires obsolete language-server inputs on graph
+and manifest changes as it does for changed includes. Details previews callback
+upgrades before the document commits the pipeline and source in one transaction.
+
 ### Build and presentation are separate
 
 Use the [graph edit contract](render-graph-authoring.md#editor-interaction-diagnostics-and-hot-reload)

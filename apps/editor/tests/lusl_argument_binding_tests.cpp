@@ -241,8 +241,6 @@ public:
     bool IsInProcess;
 };
 
-const QStringList DIRECTIONAL{QStringLiteral("--argument-bindings"), QStringLiteral("directional")};
-
 /// Run `check` over the in-process service and, where LUDUS_LUSLC names a build, over `luslc lsp`.
 template <typename Check>
 void ForEachTransport(const Check& check)
@@ -278,7 +276,7 @@ TEST_CASE("LUSL parameters keep their declared direction at every bound use",
 {
     ForEachTransport([](bool isInProcess) {
         const QByteArray source = MakeCaller(BOUND);
-        BindingSession session(source, isInProcess, DIRECTIONAL);
+        BindingSession session(source, isInProcess);
         REQUIRE(session.WaitForTokens(true) == true);
         const QString name = QStringLiteral("queries");
         // The declaration, then the write and the read of the same inout parameter.
@@ -311,7 +309,7 @@ TEST_CASE("LUSL parameters keep their declared direction at every bound use",
 
 TEST_CASE("Parameter directions have distinct colors in every theme", "[editor][code-editor][lusl][argument-bindings]")
 {
-    BindingSession session(MakeCaller(BOUND), true, DIRECTIONAL);
+    BindingSession session(MakeCaller(BOUND), true);
     REQUIRE(session.WaitForTokens(true) == true);
     using design::ThemeColour;
     for (const bool isDark : {false, true})
@@ -393,7 +391,7 @@ TEST_CASE("Accepting a same-name binding replaces only the typed prefix as one e
         const QByteArray typed =
             MakeCaller("\n        quer, // keep\n        reason   = SCENE_FAILURE_INVALID_ARGUMENT");
         const QByteArray completed = MakeCaller(BOUND);
-        BindingSession session(typed, isInProcess, DIRECTIONAL);
+        BindingSession session(typed, isInProcess);
         const int32 caret = session.Find(QStringLiteral("quer,")) + 4;
         QListWidget& popup = session.Complete(caret);
         CHECK(popup.item(0)->text().startsWith(QStringLiteral("queries <=> queries")) == true);
@@ -450,7 +448,7 @@ TEST_CASE("Completion selects each direction and withholds unsuitable bindings b
     for (const Case& entry : cases)
     {
         INFO(entry.Function.constData());
-        BindingSession session(declarations + entry.Function, true, DIRECTIONAL);
+        BindingSession session(declarations + entry.Function, true);
         const QString text = session.Editor.toPlainText();
         // The prefix ends at the argument's own separator, after the declarations.
         const qsizetype call = text.lastIndexOf(QStringLiteral("(")) + 1;
@@ -475,7 +473,7 @@ TEST_CASE("A completion reply for old text or an old context never shows",
 {
     ForEachTransport([](bool isInProcess) {
         const QByteArray typed = MakeCaller("quer, reason = 1");
-        BindingSession session(typed, isInProcess, DIRECTIONAL);
+        BindingSession session(typed, isInProcess);
         REQUIRE(QTest::qWaitFor([&]() { return session.Editor.GetAnalysisDiagnosticCount() > 0; },
                                 REPLY_WAIT_MILLISECONDS));
         const int32 caret = session.Find(QStringLiteral("quer,")) + 4;

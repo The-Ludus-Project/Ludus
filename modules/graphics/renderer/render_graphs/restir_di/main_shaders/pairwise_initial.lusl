@@ -3,31 +3,36 @@
 #include "graph_settings.luslh"
 #include "initial_reservoir.luslh"
 
-float32x3 InitializePairwiseReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in InitializePairwiseReservoirResources resources)
+float32x3 InitializePairwiseReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in InitializePairwiseReservoirResources resources)
 {
     if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     SurfaceHit hit = 0;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => hit);
     if (status == SceneQuery::Surface)
     {
-        SpecularChain chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
+        SpecularChain chain = FollowReceiverGlass(scene = scene, launch = launch, queries <=> queries, hit = hit);
         hit = chain.Hit;
         status = chain.IsSurface == true ? SceneQuery::Surface
-            : inoutQueries.HasFailed == true ? SceneQuery::Failure
+            : queries.HasFailed == true ? SceneQuery::Failure
             : SceneQuery::Miss;
     }
     if (status == SceneQuery::Surface)
     {
-        GenerateInitialReservoir(resources.History.Words, resources.Reservoir.Words, scene, hit, launch, inout inoutQueries);
+        GenerateInitialReservoir(inputWords  = resources.History.Words,
+                                 outputWords = resources.Reservoir.Words,
+                                 scene       = scene,
+                                 hit         = hit,
+                                 launch      = launch,
+                                 queries    <=> queries);
     }
     else if (status == SceneQuery::Miss)
     {
         Reservoir empty = 0;
-        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false, empty);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false, empty);
     }
     return float32x3(0);
 }

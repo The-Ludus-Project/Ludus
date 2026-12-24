@@ -13,7 +13,7 @@ bool IsProvidedRenderGraphLuslHeader(const QString& name)
     return name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("graph_resources.luslh") ||
            name == QStringLiteral("graph_settings.luslh") || name == QStringLiteral("graph_payload.luslh") ||
            name == QStringLiteral("ray_shader.luslh") || name == QStringLiteral("scene_shader.luslh") ||
-           name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("math.luslh") ||
+           name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("foundation_math.luslh") ||
            name == QStringLiteral("scene_triangle_queries.luslh") ||
            name == QStringLiteral("triangle_loop_queries.luslh") ||
            name == QStringLiteral("compute_bvh_queries.luslh") || name == QStringLiteral("spatial_antialiasing.luslh");

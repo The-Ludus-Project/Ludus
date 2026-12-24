@@ -237,34 +237,38 @@ float32 Mix(in float32 low, in float32 high, in float32 weight) { return low + (
 
 TEST_CASE("LUSL checker matches call marks and rejects aliasing", "[shader-language][checker]")
 {
-    const std::string functions = R"(void Store(in float32 value, out float32 outValue) { outValue = value; }
-void Swap(inout float32 inoutA, inout float32 inoutB) { float32 t = inoutA; inoutA = inoutB; inoutB = t; }
-void Fill(out float32x3 outA, out float32x3 outB) { outA = 0; outB = 0; }
+    const std::string functions = R"(void Store(in float32 value, out float32 result) { result = value; }
+void Swap(inout float32 a, inout float32 b) { float32 t = a; a = b; b = t; }
+void Fill(out float32x3 a, out float32x3 b) { a = 0; b = 0; }
 )";
-    RequireTopLevelValid(functions +
-                         "void G(float32x3 v)\n{\n    float32 a = 0;\n    float32 c = 0;\n    Store(1.0, out "
-                         "a);\n    Swap(inout a, inout c);\n    Swap(inout v.x, inout v.y);\n}\n");
-    RequireTopLevelError(functions + "void G() { float32 a = 0; Store(1.0, a); }\n", DiagnosticCode::DirectionMismatch);
-    RequireTopLevelError(functions + "void G() { float32 a = 0; Store(out 1.0, out a); }\n",
+    RequireTopLevelValid(
+        functions + "void G(float32x3 v)\n{\n    float32 a = 0;\n    float32 c = 0;\n    Store(value = 1.0, result => "
+                    "a);\n    Swap(a <=> a, b <=> c);\n    Swap(a <=> v.x, b <=> v.y);\n}\n");
+    RequireTopLevelError(functions + "void G() { float32 a = 0; Store(value = 1.0, result = a); }\n",
                          DiagnosticCode::DirectionMismatch);
-    RequireTopLevelError(functions + "void G() { float32 a = 0; Swap(out a, inout a); }\n",
+    RequireTopLevelError(functions + "void G() { float32 a = 0; Store(value => 1.0, result => a); }\n",
                          DiagnosticCode::DirectionMismatch);
-    RequireTopLevelError(functions + "void G() { Store(1.0, out COUNT2); }\nstatic const float32 COUNT2 = 1;\n",
+    RequireTopLevelError(functions + "void G() { float32 a = 0; Swap(a => a, b <=> a); }\n",
+                         DiagnosticCode::DirectionMismatch);
+    RequireTopLevelError(functions +
+                             "void G() { Store(value = 1.0, result => COUNT2); }\nstatic const float32 COUNT2 = 1;\n",
                          DiagnosticCode::UnknownName);
-    RequireTopLevelError(functions + "static const float32 FIXED = 1;\nvoid G() { Store(1.0, out FIXED); }\n",
+    RequireTopLevelError(functions +
+                             "static const float32 FIXED = 1;\nvoid G() { Store(value = 1.0, result => FIXED); }\n",
                          DiagnosticCode::NotAssignable);
-    RequireTopLevelError(functions + "void G() { float32 a = 0; Swap(inout a, inout a); }\n",
+    RequireTopLevelError(functions + "void G() { float32 a = 0; Swap(a <=> a, b <=> a); }\n",
                          DiagnosticCode::AliasedArguments);
-    RequireTopLevelError(functions + "void G(float32x3 v) { Fill(out v, out v); }\n", DiagnosticCode::AliasedArguments);
-    RequireTopLevelError(functions + "void G(float32x3 v) { Swap(inout v.x, inout v.x); }\n",
+    RequireTopLevelError(functions + "void G(float32x3 v) { Fill(a => v, b => v); }\n",
+                         DiagnosticCode::AliasedArguments);
+    RequireTopLevelError(functions + "void G(float32x3 v) { Swap(a <=> v.x, b <=> v.x); }\n",
                          DiagnosticCode::AliasedArguments);
     RequireTopLevelError(
-        "void Pair(out float32 outA, out float32 outC) { outA = 0; outC = 0; }\nvoid G(uint32 i, uint32 j)\n{\n    "
-        "float32 w[COUNT] = 0;\n    Pair(out w[i], out w[j]);\n}\n",
+        "void Pair(out float32 a, out float32 c) { a = 0; c = 0; }\nvoid G(uint32 i, uint32 j)\n{\n    "
+        "float32 w[COUNT] = 0;\n    Pair(a => w[i], c => w[j]);\n}\n",
         DiagnosticCode::AliasedArguments);
     RequireTopLevelValid(
-        "void Pair(out float32 outA, out float32 outC) { outA = 0; outC = 0; }\nvoid G()\n{\n    float32 w[COUNT] = "
-        "0;\n    Pair(out w[0], out w[1]);\n}\n");
+        "void Pair(out float32 a, out float32 c) { a = 0; c = 0; }\nvoid G()\n{\n    float32 w[COUNT] = "
+        "0;\n    Pair(a => w[0], c => w[1]);\n}\n");
 }
 
 TEST_CASE("LUSL checker resolves built-in functions", "[shader-language][checker]")
@@ -319,8 +323,8 @@ TEST_CASE("LUSL checker binds runtime values to const locals", "[shader-language
     [mutating] void Clear() { Pdf = 0; }
 };
 LightSample SampleIncidentLight(in float32x3 receiver) { return { .Radiance = receiver, .Pdf = 1.0 }; }
-void Scale(inout float32 inoutValue) { inoutValue *= 2.0; }
-void Store(in float32 value, out float32 outValue) { outValue = value; }
+void Scale(inout float32 value) { value *= 2.0; }
+void Store(in float32 value, out float32 result) { result = value; }
 )";
     const std::string open =
         "void G(float32x3 v, uint32 u)\n{\n    const LightSample sample = SampleIncidentLight(v);\n";
@@ -328,7 +332,7 @@ void Store(in float32 value, out float32 outValue) { outValue = value; }
     RequireTopLevelValid(functions + open +
                          "    const float32 pdf = sample.GetPdf();\n    const uint32 index = u + 1;\n"
                          "    LightSample copy = sample;\n    copy.Clear();\n    float32 weight = sample.Weights[0];\n"
-                         "    float32 stored = 0;\n    Store(sample.Radiance.x * pdf, out stored);\n"
+                         "    float32 stored = 0;\n    Store(value = sample.Radiance.x * pdf, result => stored);\n"
                          "    const float32x3 tint = sample.Radiance * float32(index);\n}\n");
     // Constant-initialized locals keep their compile-time uses.
     RequireValid("const uint32 size = COUNT * 2; float32 w[size] = 0; static_assert(size == 8, \"size\");");
@@ -340,8 +344,8 @@ void Store(in float32 value, out float32 outValue) { outValue = value; }
     RequireTopLevelError(functions + open + "    sample.Radiance.x += 1.0;\n}\n", DiagnosticCode::NotAssignable);
     RequireTopLevelError(functions + open + "    sample.Weights[u] = 0;\n}\n", DiagnosticCode::NotAssignable);
     RequireTopLevelError(functions + open + "    sample.Clear();\n}\n", DiagnosticCode::NotAssignable);
-    RequireTopLevelError(functions + open + "    Scale(inout sample.Pdf);\n}\n", DiagnosticCode::NotAssignable);
-    RequireTopLevelError(functions + open + "    Store(1.0, out sample.Weights[0]);\n}\n",
+    RequireTopLevelError(functions + open + "    Scale(value <=> sample.Pdf);\n}\n", DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    Store(value = 1.0, result => sample.Weights[0]);\n}\n",
                          DiagnosticCode::NotAssignable);
     RequireTopLevelError(functions + "void G(uint32 u) { const uint32 index = u; index++; }\n",
                          DiagnosticCode::NotAssignable);
@@ -370,15 +374,15 @@ TEST_CASE("LUSL checker keeps const parameters read-only", "[shader-language][ch
     float32 GetPdf() { return Pdf; }
     [mutating] void Clear() { Pdf = 0; }
 };
-void Scale(inout float32 inoutValue) { inoutValue *= 2.0; }
-void Store(in float32 value, out float32 outValue) { outValue = value; }
+void Scale(inout float32 value) { value *= 2.0; }
+void Store(in float32 value, out float32 result) { result = value; }
 )";
     const std::string open =
         "float32 G(const LightSample sample, const in uniform uint32 mode, const float32x3 v)\n{\n";
     // Reads, value copies, non-mutating methods and `in` arguments; a copy is an ordinary local.
     RequireTopLevelValid(functions + open +
                          "    LightSample copy = sample;\n    copy.Clear();\n    copy.Pdf = sample.GetPdf();\n"
-                         "    float32 stored = 0;\n    Store(sample.Radiance.x * v.y, out stored);\n"
+                         "    float32 stored = 0;\n    Store(value = sample.Radiance.x * v.y, result => stored);\n"
                          "    const float32 weight = sample.Weights[mode];\n    return stored + weight;\n}\n");
 
     // The parameter, its fields, its elements and its components are read-only.
@@ -391,8 +395,9 @@ void Store(in float32 value, out float32 outValue) { outValue = value; }
     RequireTopLevelError(functions + open + "    mode++;\n" + close, DiagnosticCode::NotAssignable);
     RequireTopLevelError(functions + open + "    --mode;\n" + close, DiagnosticCode::NotAssignable);
     RequireTopLevelError(functions + open + "    sample.Clear();\n" + close, DiagnosticCode::NotAssignable);
-    RequireTopLevelError(functions + open + "    Scale(inout sample.Pdf);\n" + close, DiagnosticCode::NotAssignable);
-    RequireTopLevelError(functions + open + "    Store(1.0, out sample.Weights[0]);\n" + close,
+    RequireTopLevelError(functions + open + "    Scale(value <=> sample.Pdf);\n" + close,
+                         DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    Store(value = 1.0, result => sample.Weights[0]);\n" + close,
                          DiagnosticCode::NotAssignable);
 
     // An unqualified or `in` parameter stays a mutable copy.
@@ -420,7 +425,7 @@ TEST_CASE("LUSL checker rejects const on written parameters", "[shader-language]
     for (const std::string_view direction : {"out", "inout"})
     {
         const CheckedSource checked(std::string(PRELUDE) + "void Store(const " + std::string(direction) +
-                                    " float32 outValue) { outValue = 1.0; }\n");
+                                    " float32 value) { value = 1.0; }\n");
         const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull =
             checked.FindDiagnosticOrNull(DiagnosticCode::DirectionMismatch);
         INFO(checked.DescribeDiagnostics());
@@ -777,7 +782,7 @@ SceneLightSample SampleLight(in SceneContext scene,
                              in uint32 selectionDimension,
                              in uint32 incidentDimension,
                              in LightSelectionPolicy policy,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     SceneLightSample sample = {.Weight = 0.0};
     return sample;
@@ -788,7 +793,7 @@ SceneLightSample SampleLight(in SceneContext scene,
                              in uint32 selectionDimension,
                              in uint32 incidentDimension,
                              in LightSelectionPolicy policy,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     SceneLightSample sample = {.Weight = 0.0};
     return sample;
@@ -796,7 +801,7 @@ SceneLightSample SampleLight(in SceneContext scene,
 SceneLightSample SampleLight(in SceneContext scene,
                              in float32x3 positionWorld,
                              in LightSelectionPolicy policy,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     SceneLightSample sample = {.Weight = 0.0};
     return sample;
@@ -804,7 +809,7 @@ SceneLightSample SampleLight(in SceneContext scene,
 SceneLightSample SampleLight(in SceneContext scene,
                              in SurfaceHit shadingHit,
                              in LightSelectionPolicy policy,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     SceneLightSample sample = {.Weight = 0.0};
     return sample;
@@ -825,17 +830,17 @@ SceneLightSample SampleLight(in SceneContext scene,
     {
         const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
                       in SurfaceHit hit,
-                      inout RayQueryContext inoutQueries)
+                      inout RayQueryContext queries)
 {
     return SampleLight(scene=scene,
                        shadingHit=hit,
                        policy=LightSelectionPolicy::Uniform,
-                       queries=inout inoutQueries);
+                       rayQueries<=>queries);
 }
 )";
         const std::string message = checkMessage(source);
         CHECK(message ==
-              "none of the 4 overloads of 'SampleLight' have a parameter 'queries'; did you mean 'inoutQueries'?");
+              "none of the 4 overloads of 'SampleLight' have a parameter 'rayQueries'; did you mean 'queries'?");
     }
 
     SECTION("unknown named argument without a clear match still names the unknown parameter")
@@ -853,12 +858,12 @@ SceneLightSample SampleLight(in SceneContext scene,
     {
         const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
                       in SurfaceHit hit,
-                      inout RayQueryContext inoutQueries)
+                      inout RayQueryContext queries)
 {
     return SampleLight(scene=scene,
                        shadingHit=hit,
                        policy=true,
-                       inoutQueries=inout inoutQueries);
+                       queries<=>queries);
 }
 )";
         const std::string message = checkMessage(source);
@@ -876,19 +881,19 @@ SceneLightSample SampleLight(in SceneContext scene,
 )";
         const std::string message = checkMessage(source);
         CHECK(message == "none of the 4 overloads of 'SampleLight' accept these arguments; closest overload is missing "
-                         "required parameter 'inoutQueries'");
+                         "required parameter 'queries'");
     }
 
     SECTION("single closest overload surfaces duplicate parameter binding")
     {
         const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
                       in SurfaceHit hit,
-                      inout RayQueryContext inoutQueries)
+                      inout RayQueryContext queries)
 {
     return SampleLight(scene,
                        hit,
                        LightSelectionPolicy::Uniform,
-                       inout inoutQueries,
+                       queries,
                        scene=scene);
 }
 )";

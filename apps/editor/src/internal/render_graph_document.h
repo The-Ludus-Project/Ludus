@@ -32,6 +32,7 @@ namespace ludus::editor
 struct QueryProviderChoice;
 struct QueryProviderDraft;
 struct ShaderEntryEdit;
+struct ShaderResourceEdit;
 
 /// Non-authoring cursor hint for the source transaction restored by Undo/Redo.
 struct RenderGraphTextState final
@@ -344,14 +345,15 @@ public:
     /// creates it) and grow budgets.programs within supported build limits.
     /// A larger authored budget is retained. Existing sources keep their language and folder.
     /// Existing programs must match stage and source. Failure preserves all draft files; Save publishes new files
-    /// without replacement.
+    /// without replacement. A confirmed resource upgrade shares this transaction.
     [[nodiscard]] RenderGraphDocumentStatus
     ApplyPipeline(const QString& file,
                   const QString& configuration,
                   const QJsonObject& node,
                   QString* outErrorOrNull = nullptr,
                   RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl,
-                  const QString& newShaderFolder = {});
+                  const QString& newShaderFolder = {},
+                  const ShaderResourceEdit* confirmedRepairOrNull = nullptr);
     /// Unpack full Scene wires touching a node into typed members as one undoable edit.
     /// Preserves the selected scene/data. Failure preserves all draft files. No disk writes.
     [[nodiscard]] RenderGraphDocumentStatus

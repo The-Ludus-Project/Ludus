@@ -98,11 +98,11 @@ TEST_CASE("Buffer access updates existing shader source without replacing its bo
     {
         const QByteArray source = "// #include \"graph_resources.luslh\"\r\n"
                                   "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch,\r\n"
-                                  "    inout RayQueryContext inoutQueries /* comment */) { return float32x3(0); }\r\n";
+                                  "    inout RayQueryContext queries /* comment */) { return float32x3(0); }\r\n";
         const QByteArray updated = AddShaderBufferParameter(source, function, true, error);
         CHECK(error.isEmpty() == true);
         CHECK(updated.startsWith("#include \"graph_resources.luslh\"\r\n") == true);
-        CHECK(updated.contains("inoutQueries, in ShaderMainResources resources /* comment */)") == true);
+        CHECK(updated.contains("queries, in ShaderMainResources resources /* comment */)") == true);
         CHECK(AddShaderBufferParameter(updated, function, true, error) == updated);
     }
     SECTION("An unrecognized signature needs a manual edit")
@@ -170,16 +170,17 @@ TEST_CASE("Scene callback references include query functions and the current pay
     CHECK(closest.contains(QStringLiteral("uint BounceCount;")) == true);
     CHECK(closest.contains(QStringLiteral("MaterialSample EvaluateMaterial(SceneContext scene, SurfaceHit hit);")) ==
           true);
-    CHECK(closest.contains(QStringLiteral("SceneQuery TraceClosest(SceneContext scene, inout RayQueryContext queries, "
-                                          "Ray ray, out SurfaceHit outHit);")) == true);
-    CHECK(
-        closest.contains(QStringLiteral("SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, "
-                                        "SurfaceHit receiver, LightSample light);")) == true);
+    CHECK(closest.contains(
+              QStringLiteral("SceneQuery TraceClosest(SceneContext scene, inout RayQueryContext inoutQueries, "
+                             "Ray ray, out SurfaceHit outHit);")) == true);
+    CHECK(closest.contains(
+              QStringLiteral("SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, "
+                             "SurfaceHit receiver, LightSample light);")) == true);
     // A return type the formatter placed on its own line is listed beside the function name.
     CHECK(closest.contains(QStringLiteral("StandardBsdfTransportSample SampleDielectricTransport(")) == true);
-    CHECK(closest.contains(QStringLiteral("enum SceneQuery : uint")) == true);
-    CHECK(closest.contains(QStringLiteral("    Surface = 1,")) == true);
-    CHECK(closest.contains(QStringLiteral("enum SceneLightKind : uint")) == true);
+    CHECK(closest.contains(QStringLiteral("enum class SceneQuery : uint")) == true);
+    CHECK(closest.contains(QStringLiteral("    Surface = 1u,")) == true);
+    CHECK(closest.contains(QStringLiteral("enum class SceneLightKind : uint")) == true);
     CHECK(closest.contains(QStringLiteral("SceneLightKind Kind;")) == true);
     CHECK(closest.contains(QStringLiteral("static const SceneQuery SCENE_QUERY_SURFACE = SceneQuery::Surface;")) ==
           true);
@@ -398,4 +399,16 @@ TEST_CASE("Shader API normalises hanging indentation and wraps cleanly at narrow
         const QTextLine visualLine = layoutOrNull->lineAt(lineIndex);
         CHECK(visualLine.naturalTextWidth() <= static_cast<qreal>(viewportWidth));
     }
+}
+
+TEST_CASE("Shader API scopes a shared file to the stage's program", "[editor][shader-api]")
+{
+    const QByteArray manifest = QByteArrayLiteral(
+        R"({"programs":[{"id":"First","function":"FirstEntry","source":"kernels.lusl","stage":"compute"},)"
+        R"({"id":"Second","function":"SecondEntry","source":"kernels.lusl","stage":"compute"}]})");
+    const QString source = QStringLiteral("kernels.lusl");
+    const QString selected = DescribeShaderInterface(manifest, source, {}, {}, QStringLiteral("Second"));
+    CHECK(selected.contains(QStringLiteral("SecondEntry")) == true);
+    CHECK(selected.contains(QStringLiteral("FirstEntry")) == false);
+    CHECK(DescribeShaderInterface(manifest, source).contains(QStringLiteral("FirstEntry")) == true);
 }

@@ -1351,12 +1351,74 @@ RenderGraphDocumentStatus RenderGraphDocument::EditShaderEntry(const RenderGraph
     return committed;
 }
 
+namespace
+{
+RenderGraphDocumentStatus PrepareShaderResourceAccess(RenderGraphSnapshot& inoutCandidate,
+                                                      const QString& manifest,
+                                                      const ShaderResourceEdit& edit,
+                                                      QString& outError)
+{
+    const QString& file = edit.File;
+    const QString& function = edit.Function;
+    const QByteArray manifestBytes = inoutCandidate.Files.value(manifest);
+    QStringList callbackPrograms;
+    for (const QJsonValueConstRef entry : FindShaderBufferCallbacks(manifestBytes, file))
+    {
+        const QJsonObject program = entry.toObject();
+        if (program.value(QStringLiteral("function")).toString() == function)
+        {
+            callbackPrograms.append(program.value(QStringLiteral("id")).toString());
+        }
+    }
+    if (callbackPrograms.isEmpty() == true || inoutCandidate.Files.contains(file) == false)
+    {
+        outError = QStringLiteral("This callback is no longer assigned. Reopen the shader and try again.");
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    const QByteArray source = inoutCandidate.Files.value(file);
+    const QByteArray updated =
+        AddShaderBufferParameter(source, function, file.endsWith(QStringLiteral(".lusl")), outError);
+    if (updated.isNull() == true)
+    {
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+
+    QJsonObject manifestObject = QJsonDocument::fromJson(manifestBytes).object();
+    QJsonArray programs = manifestObject.value(QStringLiteral("programs")).toArray();
+    bool hasLegacyOptOut = false;
+    for (qsizetype index = 0; index < programs.size(); ++index)
+    {
+        QJsonObject program = programs.at(index).toObject();
+        if (callbackPrograms.contains(program.value(QStringLiteral("id")).toString()) == true &&
+            program.value(QStringLiteral("graph_resources")) == QJsonValue(false))
+        {
+            program.remove(QStringLiteral("graph_resources"));
+            programs.replace(index, program);
+            hasLegacyOptOut = true;
+        }
+    }
+    if (updated == source && hasLegacyOptOut == false)
+    {
+        outError = QStringLiteral("%1 already has the named Buffer interface.").arg(function);
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    inoutCandidate.Files.insert(file, updated);
+    if (hasLegacyOptOut == true)
+    {
+        manifestObject.insert(QStringLiteral("programs"), programs);
+        inoutCandidate.Files.insert(manifest, QJsonDocument(manifestObject).toJson());
+    }
+    return RenderGraphDocumentStatus::Ok;
+}
+} // namespace
+
 RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file,
                                                              const QString& configuration,
                                                              const QJsonObject& node,
                                                              QString* outErrorOrNull,
                                                              RenderGraphShaderLanguage newShaderLanguage,
-                                                             const QString& newShaderFolder)
+                                                             const QString& newShaderFolder,
+                                                             const ShaderResourceEdit* confirmedRepairOrNull)
 {
     if (outErrorOrNull != nullptr)
     {
@@ -1450,6 +1512,20 @@ RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file
             *outErrorOrNull = optionError;
         }
         return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    if (confirmedRepairOrNull != nullptr)
+    {
+        QString error;
+        const RenderGraphDocumentStatus repair =
+            PrepareShaderResourceAccess(candidate, manifest, *confirmedRepairOrNull, error);
+        if (repair != RenderGraphDocumentStatus::Ok)
+        {
+            if (outErrorOrNull != nullptr)
+            {
+                *outErrorOrNull = error;
+            }
+            return repair;
+        }
     }
     if (outErrorOrNull != nullptr)
     {
@@ -2462,54 +2538,12 @@ RenderGraphDocumentStatus RenderGraphDocument::AddShaderBufferAccess(const QStri
                                                                      const QString& function,
                                                                      QString& outError)
 {
-    const QByteArray manifestBytes = GetDraft(manifest);
-    QStringList callbackPrograms;
-    for (const QJsonValueConstRef entry : FindShaderBufferCallbacks(manifestBytes, file))
-    {
-        const QJsonObject program = entry.toObject();
-        if (program.value(QStringLiteral("function")).toString() == function)
-        {
-            callbackPrograms.append(program.value(QStringLiteral("id")).toString());
-        }
-    }
-    if (callbackPrograms.isEmpty() == true || mDraft.Files.contains(file) == false)
-    {
-        outError = QStringLiteral("This callback is no longer assigned. Reopen the shader and try again.");
-        return RenderGraphDocumentStatus::NotFound;
-    }
-    const QByteArray source = GetDraft(file);
-    const QByteArray updated =
-        AddShaderBufferParameter(source, function, file.endsWith(QStringLiteral(".lusl")), outError);
-    if (updated.isNull() == true)
-    {
-        return RenderGraphDocumentStatus::InvalidEdit;
-    }
-
-    QJsonObject manifestObject = QJsonDocument::fromJson(manifestBytes).object();
-    QJsonArray programs = manifestObject.value(QStringLiteral("programs")).toArray();
-    bool hasLegacyOptOut = false;
-    for (qsizetype index = 0; index < programs.size(); ++index)
-    {
-        QJsonObject program = programs.at(index).toObject();
-        if (callbackPrograms.contains(program.value(QStringLiteral("id")).toString()) == true &&
-            program.value(QStringLiteral("graph_resources")) == QJsonValue(false))
-        {
-            program.remove(QStringLiteral("graph_resources"));
-            programs.replace(index, program);
-            hasLegacyOptOut = true;
-        }
-    }
-    if (updated == source && hasLegacyOptOut == false)
-    {
-        outError = QStringLiteral("%1 already has the named Buffer interface.").arg(function);
-        return RenderGraphDocumentStatus::InvalidEdit;
-    }
     RenderGraphSnapshot candidate = mDraft;
-    candidate.Files.insert(file, updated);
-    if (hasLegacyOptOut == true)
+    const RenderGraphDocumentStatus prepared =
+        PrepareShaderResourceAccess(candidate, manifest, {file, function}, outError);
+    if (prepared != RenderGraphDocumentStatus::Ok)
     {
-        manifestObject.insert(QStringLiteral("programs"), programs);
-        candidate.Files.insert(manifest, QJsonDocument(manifestObject).toJson());
+        return prepared;
     }
     const RenderGraphDocumentStatus status =
         commit(candidate, "Add Resource Access", false, {}, {}, {}, {}, CommitKind::Source);

@@ -243,4 +243,16 @@ float32 Shade(in M material, in Surface hit)
     return Cos(0.0);
 }
 )");
+    // Every binding direction, and the value marks that the compatible argument rule still reads.
+    RequireParsesWithoutErrors(language, R"(
+void Caller(inout RayQueryContext queries)
+{
+    float32 area = 0.0;
+    bool isLess = area <= 1.0;
+    Measure(extent = 2.0, area => area, queries <=> queries, scale = isLess ? 1.0 : 2.0);
+    InterlockedAdd(destination = counters[0], value = 1, original => previous.Count);
+    Measure(2.0, out area, inout queries);
+    Measure(extent = 2.0, outArea = out area, inoutQueries = inout queries);
+}
+)");
 }

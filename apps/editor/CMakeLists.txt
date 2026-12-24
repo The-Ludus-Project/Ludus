@@ -300,6 +300,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
         src/internal/render_target_reader.h src/render_target_reader.cpp
+        src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
+        src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
     list(APPEND editor_viewport_sources src/internal/play_viewport_source.h src/play_viewport_source.cpp)
@@ -441,7 +443,7 @@ function(ludus_editor_add_shader_api target)
               "${shader_directory}/spatial_antialiasing.luslh")
     qt_add_resources(${target} ludus_lusl_sdk_math
         PREFIX "/lusl-sdk" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
-        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh")
+        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/foundation_math.luslh")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -812,6 +814,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_shader_explorer.h src/render_graph_shader_explorer.cpp
     src/internal/render_graph_stage_bar.h src/render_graph_stage_bar.cpp
     src/internal/render_graph_shader_navigation.h src/render_graph_shader_navigation.cpp
+    src/internal/render_graph_pass_bindings.h src/render_graph_pass_bindings.cpp
+    src/internal/render_graph_resource_repair.h src/render_graph_resource_repair.cpp
     src/internal/render_graph_availability.h src/render_graph_availability.cpp
     src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/render_graph_navigation.h src/render_graph_navigation.cpp
@@ -1689,7 +1693,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # The LUSL signature help case serves the SDK scene header and the math header it includes.
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
-        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh\"")
+        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/foundation_math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
@@ -2599,7 +2603,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
     ludus_add_editor_test_shards(ludus_render_graph_configuration_tests "${graph_configuration_shard_count}"
-        "${graph_configuration_timeout}" "editor;render-graph" --order decl)
+        "${graph_configuration_timeout}" "editor;render-graph" --order decl "~[rw3]")
+    add_test(NAME ludus_render_graph_bindings COMMAND ludus_render_graph_configuration_tests "[rw3]")
+    set_tests_properties(ludus_render_graph_bindings PROPERTIES LABELS "editor;render-graph"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
         set(opaque_resolve_validator_arguments)
         if(LUDUS_SPIRV_VALIDATOR)

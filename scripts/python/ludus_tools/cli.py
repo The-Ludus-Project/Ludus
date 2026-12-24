@@ -669,13 +669,13 @@ def cmd_render_graph(args) -> int:
         if not helper or not compiler:
             raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
         result = migrate_arguments(args.manifest, helper=helper, root=args.root, compiler=compiler,
-                                   should_rename=args.rename_parameters, should_write=args.write)
+                                   should_rename=not args.keep_parameter_names, should_write=args.write)
         _emit(args, {"argument_migration": result})
         if not args.json:
             print(result['diff'], end="")
             for note in result['notes']:
                 print(note, file=sys.stderr)
-            if result['unchecked'] and args.rename_parameters:
+            if result['unchecked'] and not args.keep_parameter_names:
                 print("Parameters declared in headers keep their names, because this command does not check: " +
                       ", ".join(result['unchecked']), file=sys.stderr)
             print(f"{len(result['files'])} files {'changed' if result['written'] else 'would change'}", file=sys.stderr)
@@ -1280,12 +1280,12 @@ def build_parser() -> argparse.ArgumentParser:
     update_template.add_argument("--apply", action="store_true", help="back up unedited old sources and publish the upgrade")
     update_template.set_defaults(func=cmd_render_graph)
     migrate_arguments = graphs.add_parser(
-        "migrate-arguments", help="preview directional call arguments in every LUSL program; --write publishes them")
+        "migrate-arguments", help="preview the rewrite of LUSL calls from before directional arguments; --write publishes it")
     migrate_arguments.add_argument("manifest", help="existing .lushader.json; save and close its editor sources first")
     migrate_arguments.add_argument("--write", action="store_true", help="replace the previewed package sources")
-    migrate_arguments.add_argument("--rename-parameters", action="store_true",
-                                   help="also drop the out and inout prefixes of parameter names, for packages that "
-                                        "build with the directional argument rule")
+    migrate_arguments.add_argument("--keep-parameter-names", action="store_true",
+                                   help="rewrite calls only; the strict style then reports the out and inout "
+                                        "prefixes that the package's own parameter names keep")
     migrate_arguments.add_argument("--root")
     migrate_arguments.add_argument("--helper")
     migrate_arguments.add_argument("--compiler")
