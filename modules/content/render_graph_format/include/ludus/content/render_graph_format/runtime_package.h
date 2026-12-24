@@ -130,7 +130,7 @@ inline constexpr foundation::uint32 RASTER_MESH_LIGHT_PACKAGE_VERSION = 26;
 /// First generation whose deferred resolve reads convex emitter polygon records instead of triangles.
 inline constexpr foundation::uint32 RASTER_MESH_LIGHT_POLYGON_PACKAGE_VERSION = 27;
 /// First generation whose ray kernels dispatch the ray uniform's tile region, so a frame capture may split a
-/// sample into row bands (RenderGraph::SetRayTileCount); the record layout is unchanged.
+/// sample into bands (RenderGraph::SetRayTileGrid); the record layout is unchanged.
 inline constexpr foundation::uint32 TILED_RAY_PACKAGE_VERSION = 28;
 /// First generation carrying a display curve per pass and admitting ToneMap on clustered deferred raster output.
 inline constexpr foundation::uint32 RASTER_TONE_MAPPING_PACKAGE_VERSION = 29;

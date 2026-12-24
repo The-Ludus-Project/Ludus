@@ -1,0 +1,113 @@
+{
+  "resources": {
+    "material/27e8e0ac-270f-57aa-8272-e919dba39839": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "032ef031989e1e574d1967c69d8299c7d9385ce70e7f5955dca5372bfa6edd3c",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 578,
+      "dependencies": [
+        "texture/0a8bcdbb-a1e8-5295-92f0-7a87b670fc8a"
+      ],
+      "dependency_keys": {
+        "texture/0a8bcdbb-a1e8-5295-92f0-7a87b670fc8a": "a0c1db005cb4041b2806d597ce82c166f5f308a7931092acd8cb294c0595e728"
+      },
+      "key": "0d38caa5a19bd822d5190eadd0b3546b0395d116c6d5ae5aa3a21c71cff61c4f",
+      "kind": "material",
+      "path": "assets/objects/0d38caa5a19bd822d5190eadd0b3546b0395d116c6d5ae5aa3a21c71cff61c4f.bin",
+      "sha256": "cba1a1a8900fe890e2122ec2256ca0835c7af22e4873a32320033e50344472d1"
+    },
+    "material/4c41f2c0-8a77-591c-bf2a-56eb39686c4a": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "032ef031989e1e574d1967c69d8299c7d9385ce70e7f5955dca5372bfa6edd3c",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 577,
+      "dependencies": [
+        "texture/0a8bcdbb-a1e8-5295-92f0-7a87b670fc8a"
+      ],
+      "dependency_keys": {
+        "texture/0a8bcdbb-a1e8-5295-92f0-7a87b670fc8a": "a0c1db005cb4041b2806d597ce82c166f5f308a7931092acd8cb294c0595e728"
+      },
+      "key": "c56e731ff816b6a898d807493d5ebcdee4fb7b94614d6bc2fd5a22c74def382f",
+      "kind": "material",
+      "path": "assets/objects/c56e731ff816b6a898d807493d5ebcdee4fb7b94614d6bc2fd5a22c74def382f.bin",
+      "sha256": "11aeeedb2544f6a082a0bc54019554f49201ffc71b4762c8963661e8d4d13fd1"
+    },
+    "mesh/70c6e1c3-4ece-59ef-8066-06cacb513b4d": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "032ef031989e1e574d1967c69d8299c7d9385ce70e7f5955dca5372bfa6edd3c",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 224,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "c0ef027df87337f02ca0c59944f8bd434c6be545e9a21ad2d36cc70192a0d58d",
+      "kind": "mesh",
+      "path": "assets/objects/c0ef027df87337f02ca0c59944f8bd434c6be545e9a21ad2d36cc70192a0d58d.bin",
+      "sha256": "adf38fd7d03051f43f4012d3bd0dce251f358bb127e4c2cf654f8f1702327dae"
+    },
+    "mesh/b833cddc-1c08-52a5-9be2-5bd1920cb252": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "032ef031989e1e574d1967c69d8299c7d9385ce70e7f5955dca5372bfa6edd3c",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 224,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "c0ef027df87337f02ca0c59944f8bd434c6be545e9a21ad2d36cc70192a0d58d",
+      "kind": "mesh",
+      "path": "assets/objects/c0ef027df87337f02ca0c59944f8bd434c6be545e9a21ad2d36cc70192a0d58d.bin",
+      "sha256": "adf38fd7d03051f43f4012d3bd0dce251f358bb127e4c2cf654f8f1702327dae"
+    },
+    "texture/0a8bcdbb-a1e8-5295-92f0-7a87b670fc8a": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "032ef031989e1e574d1967c69d8299c7d9385ce70e7f5955dca5372bfa6edd3c",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 76,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "a0c1db005cb4041b2806d597ce82c166f5f308a7931092acd8cb294c0595e728",
+      "kind": "texture",
+      "path": "assets/objects/a0c1db005cb4041b2806d597ce82c166f5f308a7931092acd8cb294c0595e728.bin",
+      "sha256": "7981c764adb03afb4cf688756f882e5109a44f6c70bd98e728f7e9f16338436b"
+    }
+  },
+  "version": 1
+}

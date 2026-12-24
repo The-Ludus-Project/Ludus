@@ -5404,12 +5404,11 @@ rebuilt. **Capture** waits while it builds, and the status line says
 which package the capture uses. Without saved sources, as for the engine's
 prebuilt default, the capture uses the viewport's runtime package.
 
-A sample is split into row bands, each submitted to the GPU on its own. The capture
+A sample is split into bands, each submitted to the GPU on its own. The capture
 shares the viewport's GPU queue, so the Editor waits for the band in flight before it
-draws its next frame. The first sample therefore renders one band per row. Each later
-sample is resized from the measured band times, so no band takes more than about
-33 ms, and the status line reads **Rendering in N bands**. A scene where a single row
-takes longer still holds the Editor for one row at a time. The image and its sample
+draws its next frame. The capture times every band and aims for about 33 ms each: it
+splits a costly row of the image into column tiles and merges cheap rows. After the
+first sample the status line reads **Rendering in N bands**. The image and its sample
 counts are the same as an unbanded capture's. A graph package cooked before banded
 capture fails with a request to rebuild the graph when its capture needs bands. The
 [frame interval measurements](../architecture/render-graph-frame-capture.md#editor-frame-interval-during-captures)

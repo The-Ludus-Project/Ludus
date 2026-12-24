@@ -55,6 +55,8 @@ and [`Ludus::WeatherFormat`](../modules/gameplay/weather.md):
 - **Static climate normals and cache keys.** `TryBuildEnvironmentClimateNormalsFromBlob`
   extracts tick-independent cycle averages from a validated `LUWTH` climate blob
   without reading simulation ticks, event ordinals or live gameplay overrides.
+  Wind normals average the scheduled ground wind; gusts and wind sources are not
+  included.
   `EnvironmentFieldSet::GetStaticCacheKey()` hashes only static descriptors,
   parameters, terrain channel digests and static climate normals.
 - **Tile seams and incremental invalidation.** `TryBuildEnvironmentTileFieldSet`
@@ -122,6 +124,9 @@ It holds no placement: the foliage cooker keeps placement, and
   order, bindings by biome and slot, assets by resource). Definition, library and
   palette digests are SHA-256 over the canonical fields, so they do not depend on
   the order in which an author wrote sets, definitions or bindings.
+
+[Environment packs](open-world.md#environment-packs-la4-implemented) distribute
+definitions, recipes and palettes with the assets they bind.
 
 In the Editor choose **Tools → Biome Definitions…**. The dialog lists the
 project's definitions and palettes; **Add library folder…** adds shared

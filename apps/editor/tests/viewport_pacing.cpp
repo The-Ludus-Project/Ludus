@@ -62,11 +62,19 @@ bool SummarizeViewportPacingWindow(BorrowedView<const uint64> presentedTicks,
                 return false;
             }
         }
-        summary.LongestGap = GetLarger(summary.LongestGap, ticks - previous);
+        if (ticks - previous > summary.LongestGap)
+        {
+            summary.LongestGap = ticks - previous;
+            summary.LongestGapOffset = previous - window.BeginTicks;
+        }
         previous = ticks;
         ++summary.Images;
     }
-    summary.LongestGap = GetLarger(summary.LongestGap, window.EndTicks - previous);
+    if (window.EndTicks - previous > summary.LongestGap)
+    {
+        summary.LongestGap = window.EndTicks - previous;
+        summary.LongestGapOffset = previous - window.BeginTicks;
+    }
     if (intervals.IsEmpty() == false)
     {
         summary.MedianInterval = SortAndGetMedian(intervals);

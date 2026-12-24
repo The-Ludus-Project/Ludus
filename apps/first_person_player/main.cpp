@@ -1177,6 +1177,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                .SimulationSeconds = simulationSeconds,
                                .GameplayTick = world.Simulation.GetTick(),
                                .EyeWorld = world.EyeWorld,
+                               .HasWeather = world.Snapshot.Climate.IsEmpty() == false,
+                               .WindWorld = world.Simulation.SamplePresentedWind(world.EyeWorld),
+                               .CloudDisplacementWorld = world.Simulation.Weather.GetCloudDisplacementWorld(),
                            });
         // A standalone capture covers the frame after the first playable one, then ends the session.
         const PlayerCaptureProgress capture = gCapture.Advance(device, world.GetSource());

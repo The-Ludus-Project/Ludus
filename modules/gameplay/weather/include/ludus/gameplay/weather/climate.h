@@ -21,6 +21,9 @@ using foundation::uint64;
 using foundation::uint8;
 using foundation::usize;
 
+/// Most overrides active at once.
+inline constexpr uint32 MAX_ACTIVE_WEATHER_OVERRIDES = 8;
+
 /// Validated climate records and the fingerprint of the exact blob they came from.
 ///
 /// A Climate is a bounded value type: it owns copies of every record and needs no allocation, so it can
@@ -68,6 +71,20 @@ public:
         return {mRegions.GetData(), mRegions.GetSize()};
     }
 
+    /// Wind heights, speed cap and gust. A climate without authored wind has the default WindProfileRecord: ground wind
+    /// at World Y 0 m, cloud wind at 2000 m, no gust and a cap no climate wind reaches.
+    [[nodiscard]] LUDUS_INLINE const weather_format::WindProfileRecord& GetWindProfile() const noexcept
+    {
+        return mWindProfile;
+    }
+
+    /// Bounded wind sources in ascending ID order; empty without authored wind.
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const weather_format::WindSourceRecord>
+    GetWindSources() const noexcept
+    {
+        return {mWindSources.GetData(), mWindSources.GetSize()};
+    }
+
     /// StableFingerprint128 of the exact blob. Saved weather records it to detect any climate or preset change.
     [[nodiscard]] LUDUS_INLINE foundation::Fingerprint128 GetFingerprint() const noexcept
     {
@@ -90,6 +107,8 @@ private:
     foundation::FixedArray<weather_format::WeatherScheduleEntryRecord, weather_format::MAX_WEATHER_SCHEDULE_ENTRIES>
         mEntries;
     foundation::FixedArray<weather_format::WeatherRegionRecord, weather_format::MAX_WEATHER_REGIONS> mRegions;
+    weather_format::WindProfileRecord mWindProfile{};
+    foundation::FixedArray<weather_format::WindSourceRecord, weather_format::MAX_WIND_SOURCES> mWindSources;
     foundation::Fingerprint128 mFingerprint{};
 };
 

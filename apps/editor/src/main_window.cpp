@@ -25,6 +25,7 @@
 #include "internal/graph_bindings_settings.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/biome_workflow.h"
+#    include "internal/environment_pack_workflow.h"
 #    include "internal/localization_workflow.h"
 #    include "internal/problem_report_dialog.h"
 #endif
@@ -1078,6 +1079,11 @@ void MainWindow::BuildMenus()
     });
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
+    });
+    toolsMenu->addAction(QStringLiteral("Environment Packs…"), this, [this]() {
+        OpenEnvironmentPackWorkflow(*this,
+                                    QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
+                                    {Renderer_->GetResolvedSdk(), Controller_->Tooling().ToolingRoot});
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));

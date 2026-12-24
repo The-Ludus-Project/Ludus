@@ -1255,8 +1255,18 @@ struct RenderGraph::State final
     internal::RenderGraphRayPathCapture RayPathCapture;
     /// Capture-only replacement for every positive authored Accumulate limit; zero keeps the authored limits.
     uint32 AccumulationLimitOverride = 0;
-    /// Capture-only row bands per ray sample (SetRayTileCount), each rendered by its own submission.
-    uint32 RayTileCount = 1;
+    /// Capture-only bands of each ray sample (SetRayTileGrid), each rendered by its own submission.
+    RenderGraphRayTileGrid RayTileGrid{};
+    /// Most cells of RayTileGrid the next ray frame dispatches (SetRayTileCells).
+    uint32 RayTileCells = 1;
+    /// The band the next ray frame dispatches.
+    [[nodiscard]] internal::GpuPreviewTileRegion GetNextRayTile() const noexcept
+    {
+        return internal::MakeGpuPreviewTileRegion(RayTileGrid.Columns,
+                                                  RayTileGrid.Rows,
+                                                  Current->NextRayTileCell,
+                                                  RayTileCells);
+    }
     /// Recording path of later frames (SetExecution) and the latest ordered-graph lowering.
     RenderGraphExecution Execution = RenderGraphExecution::Direct;
     RenderGraphExecutionReport ExecutionReport = MakeExecutionReport(RenderGraphExecution::Direct);
@@ -1333,8 +1343,8 @@ struct RenderGraph::State final
             return;
         }
         Current->HasEncodedModel = true;
-        Current->NextRayTile = Current->NextRayTile + 1 < RayTileCount ? Current->NextRayTile + 1 : 0;
-        if (Current->NextRayTile == 0 && Current->SubmittedRaySamples < GetMaximumAccumulationSamples())
+        Current->NextRayTileCell = internal::GetNextGpuPreviewTileCell(GetNextRayTile());
+        if (Current->NextRayTileCell == 0 && Current->SubmittedRaySamples < GetMaximumAccumulationSamples())
         {
             ++Current->SubmittedRaySamples;
         }
@@ -1414,8 +1424,8 @@ struct RenderGraph::State final
         internal::DirectionalNearFootprint QueuedFootprint{};
         /// Samples whose every band was submitted; one per frame when untiled.
         uint32 SubmittedRaySamples = 0;
-        /// Band the next ray frame dispatches; zero at a sample boundary.
-        uint32 NextRayTile = 0;
+        /// First grid cell of the band the next ray frame dispatches; zero at a sample boundary.
+        uint32 NextRayTileCell = 0;
         ~Scene() noexcept
         {
             if (OwnerOrNull != nullptr)
@@ -1675,7 +1685,7 @@ struct RenderGraph::State final
         Current->Inputs = update.Inputs;
         Current->Revision = update.Revision;
         Current->SubmittedRaySamples = 0;
-        Current->NextRayTile = 0;
+        Current->NextRayTileCell = 0;
         if (Report.SceneRevision == update.Revision)
         {
             Report.IsReady = true;
@@ -2548,17 +2558,30 @@ Status RenderGraph::SetRayTileCount(uint32 tileCount) noexcept
     {
         return Status::InvalidState;
     }
-    State& state = *mState;
     if (tileCount == 0 || tileCount > MAX_RENDER_GRAPH_RAY_TILES)
     {
         return Status::InvalidDescription;
     }
-    if (state.IsReady == false || state.Recording.IsOpen() == true || state.HasExternalRecording == true ||
-        (state.Current.Get() != nullptr && state.Current->NextRayTile != 0))
+    return SetRayTileGrid({ .Columns = 1, .Rows = tileCount });
+}
+Status RenderGraph::SetRayTileGrid(const RenderGraphRayTileGrid& grid) noexcept
+{
+    if (mState.Get() == nullptr)
     {
         return Status::InvalidState;
     }
-    if (tileCount > 1)
+    State& state = *mState;
+    if (grid.Columns == 0 || grid.Rows == 0 || grid.Columns > MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT ||
+        grid.Rows > MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT)
+    {
+        return Status::InvalidDescription;
+    }
+    if (state.IsReady == false || state.Recording.IsOpen() == true || state.HasExternalRecording == true ||
+        (state.Current.Get() != nullptr && state.Current->NextRayTileCell != 0))
+    {
+        return Status::InvalidState;
+    }
+    if (grid.Columns * grid.Rows > 1)
     {
         if (state.Programs.HasRayTiles == false)
         {
@@ -2574,13 +2597,41 @@ Status RenderGraph::SetRayTileCount(uint32 tileCount) noexcept
             }
         }
     }
-    state.RayTileCount = tileCount;
+    state.RayTileGrid = grid;
+    state.RayTileCells = 1;
     if (state.Current.Get() != nullptr)
     {
         // The prepared sequence dispatches the previous band layout.
         state.Current->IsRayGraphPrepared = false;
     }
     return Status::Ready;
+}
+Status RenderGraph::SetRayTileCells(uint32 cells) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    if (cells == 0)
+    {
+        return Status::InvalidDescription;
+    }
+    if (state.IsReady == false || state.Recording.IsOpen() == true || state.HasExternalRecording == true)
+    {
+        return Status::InvalidState;
+    }
+    if (cells != state.RayTileCells && state.Current.Get() != nullptr)
+    {
+        // The prepared sequence dispatches the previous band.
+        state.Current->IsRayGraphPrepared = false;
+    }
+    state.RayTileCells = cells;
+    return Status::Ready;
+}
+uint32 RenderGraph::GetNextRayTileCell() const noexcept
+{
+    return mState.Get() == nullptr || mState->Current.Get() == nullptr ? 0 : mState->Current->NextRayTileCell;
 }
 Status RenderGraph::SetExecution(RenderGraphExecution execution) noexcept
 {
@@ -2729,7 +2780,7 @@ Status RenderGraph::GetAccumulation(uint32 pass, rhi::BufferHandle& outBuffer) c
         return Status::Unsupported;
     }
     // Scene/camera publication resets both counters even when it reuses the same caller revision.
-    const bool hasSubmittedBand = state.Current->SubmittedRaySamples != 0 || state.Current->NextRayTile != 0;
+    const bool hasSubmittedBand = state.Current->SubmittedRaySamples != 0 || state.Current->NextRayTileCell != 0;
     if (hasSubmittedBand == false || state.HasValidOutput == false || state.Producer.IsNull() == true ||
         rhi::GetStatus(state.Device, state.Producer) != Status::Ready)
     {
@@ -5378,12 +5429,10 @@ Status RenderGraph::PrepareEncoding() noexcept
             visibilityOrNull = &visibility;
         }
         // Every pass dispatches the same band in each frame, from a uniform copy prepared for that band.
-        const Status tiles = state.Current->RayPasses[pass].PrepareTiles(state.RayTileCount,
-                                                                         state.Current->NextRayTile,
-                                                                         visibilityOrNull);
-        if (tiles != Status::Ready)
+        const Status tile = state.Current->RayPasses[pass].PrepareTile(state.GetNextRayTile(), visibilityOrNull);
+        if (tile != Status::Ready)
         {
-            return tiles == Status::Pending ? Status::NotReady : tiles;
+            return tile == Status::Pending ? Status::NotReady : tile;
         }
         jobs[count] = state.Current->RayPasses[pass].GetJob();
         targets[count++] = operation.Color == format::ABSENT ? rhi::TextureHandle{} : state.Textures[operation.Color];
@@ -5395,7 +5444,7 @@ Status RenderGraph::PrepareEncoding() noexcept
             state.Contexts[static_cast<usize>(format::Technique::RayTracing)].prepareGpuPreviewGraphSequence(
                 {jobs.GetData(), count},
                 {targets.GetData(), count},
-                state.Current->NextRayTile,
+                state.GetNextRayTile(),
                 state.Current->RayGraph,
                 visibilityOrNull,
                 state.Model.Get() != nullptr && state.Current->HasEncodedModel == false ? &state.Current->Model.Workload

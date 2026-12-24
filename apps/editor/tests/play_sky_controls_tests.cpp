@@ -123,6 +123,30 @@ TEST_CASE("Time of day keeps presenting the player's instant while it only holds
     controls.End();
 }
 
+TEST_CASE("Play shows the wind at the player and the cloud movement with the weather tick", "[editor][play][play-sky]")
+{
+    editor::PlaySkyControls controls(nullptr);
+    const QString directory = controls.Begin(false, true);
+    REQUIRE(directory.isEmpty() == false);
+    controls.SetControllable(true);
+    QLabel* tickOrNull = controls.findChild<QLabel*>(QStringLiteral("playWeatherTick"));
+    REQUIRE(tickOrNull != nullptr);
+    const auto toWord = [](foundation::int64 millimetres) { return static_cast<foundation::uint64>(millimetres); };
+    const Bytes<WEATHER_WORDS> bytes =
+        Encode(Record<WEATHER_WORDS>{{7, toWord(-3000), toWord(0), toWord(4000), toWord(-12500), toWord(250)}});
+    QSaveFile file(directory + QStringLiteral("/") + QString::fromLatin1(WEATHER_FILE));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(reinterpret_cast<const char*>(bytes.GetData()), static_cast<qint64>(bytes.GetSize())) ==
+            static_cast<qint64>(bytes.GetSize()));
+    REQUIRE(file.commit() == true);
+    PresentPaused(directory, 0, MakeUtc(0, 0, 0), 7);
+    REQUIRE(QTest::qWaitFor([&]() { return tickOrNull->text() == QStringLiteral("Weather tick 7 · wind 5.0 m/s"); },
+                            WAIT_MILLISECONDS) == true);
+    CHECK(tickOrNull->toolTip().contains(QStringLiteral("(-3.00, 0.00, 4.00) m/s")) == true);
+    CHECK(tickOrNull->toolTip().contains(QStringLiteral("(-12.50, 0.25) m")) == true);
+    controls.End();
+}
+
 TEST_CASE("A climate with fixed sky offers session controls without Earth edits", "[editor][play][play-sky]")
 {
     editor::PlaySkyControls controls(nullptr);

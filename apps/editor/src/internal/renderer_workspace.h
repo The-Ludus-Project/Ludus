@@ -919,6 +919,8 @@ private:
     void addShaderBufferAccess();
     void populateBufferSizing(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
     void populateNodeNameFields(QFormLayout& outFields, QWidget& inoutParent, QDialog* closeOnRenameOrNull = nullptr);
+    /// Why the selected node cannot be renamed now, with the next step; empty when it can.
+    [[nodiscard]] QString getRenameProblem() const;
     [[nodiscard]] bool renameSelectedNode(const QString& name, QString& outError);
     void promptRenameNode();
     void editGraphSettingsOnCanvas();

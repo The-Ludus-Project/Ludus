@@ -1052,6 +1052,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_climate_generator.h src/world_climate_generator.cpp
     src/internal/world_climate_terrain.h src/world_climate_terrain.cpp
     src/internal/world_environment_panel.h src/world_environment_panel.cpp
+    src/internal/world_wind_fields.h src/world_wind_fields.cpp
+    src/internal/world_wind_preview.h src/world_wind_preview.cpp
     src/internal/world_earth_location.h src/world_earth_location.cpp
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
@@ -1434,6 +1436,12 @@ if(NOT EMSCRIPTEN)
     ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_biome)
+    # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
+    ludus_editor_add_objects(ludus_editor_environment_packs
+        src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp)
+    target_link_libraries(ludus_editor_environment_packs PUBLIC Qt6::Widgets Ludus::EnvironmentPack
+        Ludus::FoundationContainers)
+    list(APPEND editor_application_objects ludus_editor_environment_packs)
     # The Logic window (RV4): project C++ render callbacks, built by the tools and run in their own worker process.
     ludus_editor_add_objects(ludus_editor_render_callbacks
         src/internal/render_callback_generation.h src/render_callback_generation.cpp
@@ -1792,6 +1800,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_enable_test_exceptions(ludus_editor_biome_tests)
         add_test(NAME ludus_editor_biome_tests COMMAND ludus_editor_biome_tests)
         set_tests_properties(ludus_editor_biome_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
+    if(TARGET ludus_editor_environment_packs)
+        add_executable(ludus_editor_environment_pack_tests tests/environment_pack_workflow_tests.cpp)
+        target_include_directories(ludus_editor_environment_pack_tests PRIVATE src)
+        target_compile_definitions(ludus_editor_environment_pack_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_ENVIRONMENT_PACKS_DIR="${PROJECT_SOURCE_DIR}/modules/content/environment_pack/packs")
+        target_link_libraries(ludus_editor_environment_pack_tests PRIVATE
+            ludus_editor_environment_packs ludus_editor_test_main Qt6::Test)
+        ludus_apply_project_defaults(ludus_editor_environment_pack_tests)
+        ludus_enable_test_exceptions(ludus_editor_environment_pack_tests)
+        add_test(NAME ludus_editor_environment_pack_tests COMMAND ludus_editor_environment_pack_tests)
+        set_tests_properties(ludus_editor_environment_pack_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_render_callbacks AND TARGET ludus_render_callbacks_fixture_worker)
