@@ -1,10 +1,10 @@
 # Ludus::ContentTerrain: canonical tiled surface (T0) and serial reference kernels of terrain slice T1
 # (docs/architecture/terrain-generation.md#ordered-pipeline): the addressed
 # gradient-noise elevation recipe, derived slope/drainage/wetness fields and
-# material rules with bounded patch palettes, and the T2 river channel network
-# and carving (terrain_rivers.h), rivers, lakes and
-# shores solved from authored water constraints (terrain_waterways.h), and versioned page cooking into the Ludus::TerrainFormat
-# manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
+# material rules with bounded patch palettes, the T2 river channel network
+# and carving (terrain_rivers.h), rivers, lakes and shores solved from authored
+# water constraints (terrain_waterways.h), and versioned page cooking into the
+# Ludus::TerrainFormat manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
 # native and browser targets. Installed in the SDK, so a consumer cooks and reads the same revision
 # bytes as the Editor (tests/sdk_consumer/terrain_readback_corpus.h).
 add_library(ludus_content_terrain STATIC

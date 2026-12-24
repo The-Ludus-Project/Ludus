@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_surface.h"
+#include "internal/world_terrain_waterways.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
 #include <ludus/content/terrain/terrain_noise.h>
@@ -36,6 +37,7 @@ constexpr int32 AUTHORED_TERRAIN_VERSION = 2;
 constexpr int32 SCULPT_TERRAIN_VERSION = 3;
 constexpr int32 PAINTED_TERRAIN_VERSION = 5;
 constexpr int32 RULED_TERRAIN_VERSION = 6;
+constexpr int32 WATERWAYS_TERRAIN_VERSION = 7;
 constexpr QLatin1StringView PAINT_STROKES_FIELD("paintStrokes");
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
@@ -82,6 +84,7 @@ struct TerrainPayload final
     QList<TerrainStroke> Strokes;
     QList<TerrainStroke> Paint;
     TerrainRuleSet Materials;
+    TerrainWaterwaySettings Waterways;
     uint32 Columns = 0;
     uint32 Rows = 0;
     bool ShouldFlipX = false;
@@ -141,6 +144,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(TERRAIN_WATERWAYS_FIELD) == true)
+    {
+        return WATERWAYS_TERRAIN_VERSION;
+    }
     if (recipe.contains(TERRAIN_RULES_FIELD) == true)
     {
         return RULED_TERRAIN_VERSION;
@@ -341,7 +348,8 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
             (isPaint == true ? inoutPayload.Paint : inoutPayload.Strokes).append(Move(stroke));
         }
     }
-    return ReadTerrainRules(recipe, inoutPayload.Materials, outError);
+    return ReadTerrainWaterways(recipe, inoutPayload.Waterways, outError) == true &&
+           ReadTerrainRules(recipe, inoutPayload.Materials, outError);
 }
 
 } // namespace
@@ -526,7 +534,8 @@ qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
            static_cast<qsizetype>(recipe.contains(FLATTEN_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD)) +
-           static_cast<qsizetype>(recipe.contains(TERRAIN_RULES_FIELD));
+           static_cast<qsizetype>(recipe.contains(TERRAIN_RULES_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(TERRAIN_WATERWAYS_FIELD));
 }
 
 void SetTerrainRecipeVersion(QJsonObject& inoutRecipe)
@@ -759,6 +768,7 @@ namespace
 bool BuildTerrainParts(const QJsonObject& recipe,
                        bool shouldBuildPresentation,
                        TerrainBuild& outBuild,
+                       content::terrain::TerrainWaterwayConflict& outConflict,
                        QString& outError)
 {
     content::terrain::TerrainNoiseLayout layout = content::terrain::TerrainNoiseLayout::CubicFade;
@@ -871,21 +881,32 @@ bool BuildTerrainParts(const QJsonObject& recipe,
         .SpacingXMetres = static_cast<float32>(width / cellsX),
         .SpacingZMetres = static_cast<float32>(depth / cellsZ),
     };
-    // Rivers shape the base before authored strokes, which may still fill or deepen a channel.
+    // The original carve shapes the base before authored strokes, which may still fill or deepen a channel. Authored
+    // water is solved on the sculpted ground instead, so a stroke moves the rivers and shores.
     TerrainWaterLevels water;
+    TerrainBuild build;
     const bool hasRivers = recipe.value(RIVERS_FIELD).toBool(false);
-    if (hasRivers == true &&
-        CarveTerrainRivers(grid,
-                           static_cast<float32>(recipe.value(RIVER_SOURCE_FIELD).toDouble(DEFAULT_RIVER_SOURCE_SHARE)),
-                           mesh.Positions,
-                           water,
-                           outError) == false)
+    const bool hasWaterways = hasRivers == true && recipe.contains(TERRAIN_WATERWAYS_FIELD);
+    const float32 sourceShare =
+        static_cast<float32>(recipe.value(RIVER_SOURCE_FIELD).toDouble(DEFAULT_RIVER_SOURCE_SHARE));
+    if (hasRivers == true && hasWaterways == false &&
+        CarveTerrainRivers(grid, sourceShare, mesh.Positions, water, outError) == false)
     {
         return false;
     }
     ApplyTerrainStrokes(payload.Strokes, columns, rows, mesh.Positions);
+    if (hasWaterways == true && SolveTerrainWaterways(grid,
+                                                      sourceShare,
+                                                      payload.Waterways,
+                                                      mesh.Positions,
+                                                      water,
+                                                      build.Waterways,
+                                                      outConflict,
+                                                      outError) == false)
+    {
+        return false;
+    }
     BuildTerrainNormals(columns, rows, mesh);
-    TerrainBuild build;
     if (shouldBuildPresentation == true && recipe.value(SURFACE_FIELD).toString() != PLAIN_SURFACE)
     {
         build.Materials = outBuild.Materials;
@@ -944,7 +965,8 @@ bool RefreshTerrain(const QJsonObject& recipe, TerrainBuild& inoutBuild, QString
 {
     TerrainBuild build;
     build.Materials = inoutBuild.Materials;
-    if (BuildTerrainParts(recipe, true, build, outError) == false)
+    content::terrain::TerrainWaterwayConflict conflict;
+    if (BuildTerrainParts(recipe, true, build, conflict, outError) == false)
     {
         return false;
     }
@@ -957,7 +979,8 @@ bool RefreshTerrain(const QJsonObject& recipe, TerrainBuild& inoutBuild, QString
 bool BuildTerrainMesh(const QJsonObject& recipe, PreviewMesh& outMesh, QString& outError)
 {
     TerrainBuild build;
-    if (BuildTerrainParts(recipe, false, build, outError) == false)
+    content::terrain::TerrainWaterwayConflict conflict;
+    if (BuildTerrainParts(recipe, false, build, conflict, outError) == false)
     {
         return false;
     }
@@ -972,13 +995,28 @@ bool BuildTerrainMesh(const QJsonObject& recipe,
                       QString& outError)
 {
     TerrainBuild build;
-    if (BuildTerrainParts(recipe, false, build, outError) == false)
+    content::terrain::TerrainWaterwayConflict conflict;
+    if (BuildTerrainParts(recipe, false, build, conflict, outError) == false)
     {
         return false;
     }
     build.Mesh.Id = outMesh.Id;
     outMesh = Move(build.Mesh);
     outGrid = build.Grid;
+    return true;
+}
+
+bool FindTerrainWaterConflict(const QJsonObject& recipe, content::terrain::TerrainWaterwayConflict& outConflict)
+{
+    TerrainBuild build;
+    content::terrain::TerrainWaterwayConflict conflict;
+    QString error;
+    if (BuildTerrainParts(recipe, false, build, conflict, error) == true ||
+        conflict.Kind == content::terrain::TerrainWaterwayConflictKind::None)
+    {
+        return false;
+    }
+    outConflict = conflict;
     return true;
 }
 

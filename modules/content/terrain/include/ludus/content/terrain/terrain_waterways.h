@@ -2,8 +2,8 @@
 
 // Waterways of terrain slice T2: solve rivers, standing water and bank exclusions over one complete drainage domain
 // from authored outlets, lake levels and protected crossings. The solver cuts channels, drains the result again and
-// repeats a bounded number of times until the recomputed rivers run in the water it cut. A constraint it cannot meet
-// is reported by index and leaves every output unchanged. Contracts:
+// repeats a bounded number of times until the recomputed rivers stay in ground it cut or flooded. A constraint it
+// cannot meet is reported by index and leaves every output unchanged. Contracts:
 // docs/architecture/environment-generation.md#rivers-and-shores-eg4-implemented and
 // docs/modules/content/terrain.md#rivers-lakes-and-shores.
 //

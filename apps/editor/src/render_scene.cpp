@@ -210,11 +210,34 @@ void ResolveGiProbeReceiverDraws(RenderScene& inoutScene)
     }
 }
 
+/// Leave the untextured surfaces out of a scene that stays unlit: its preview draws those objects, such as terrain
+/// water, from their tint alone, and an unlit surface always carries a texture.
+void RemoveUntexturedSurfaces(RenderScene& inoutScene)
+{
+    QVector<int32> retainedIndices;
+    QVector<PreviewSurface> retained;
+    for (const PreviewSurface& surface : inoutScene.Surfaces)
+    {
+        const bool isTextured = surface.Texture >= 0;
+        retainedIndices.append(isTextured == true ? static_cast<int32>(retained.size()) : -1);
+        if (isTextured == true)
+        {
+            retained.append(surface);
+        }
+    }
+    for (PreviewObject& object : inoutScene.Objects)
+    {
+        object.Surface = object.Surface >= 0 ? retainedIndices[object.Surface] : -1;
+    }
+    inoutScene.Surfaces = foundation::Move(retained);
+}
+
 /// Carry the authored snapshot's bindings, cameras, luminaires and medium into a composed scene, and fold the authored
 /// identities into its own so that an authored edit is a new scene.
 void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
 {
     inoutScene.TerrainMaterials = authored.TerrainMaterials;
+    inoutScene.TerrainWaterLines = authored.TerrainWaterLines;
     inoutScene.StaticColliderEntityIds = authored.StaticColliderEntityIds;
     inoutScene.RenderableBinding = authored.RenderableBinding;
     inoutScene.TransformBinding = authored.TransformBinding;
@@ -1611,6 +1634,10 @@ bool RenderScene::Load(const QString& root,
                     {
                         return Fail(outError, name + QStringLiteral(": ") + outError);
                     }
+                    if (build.Waterways.LinesMesh.isEmpty() == false)
+                    {
+                        candidate.TerrainWaterLines.insert(id, foundation::Move(build.Waterways.LinesMesh));
+                    }
                     if (build.Materials.Weights.isEmpty() == false)
                     {
                         candidate.TerrainMaterials.insert(id, foundation::Move(build.Materials));
@@ -1876,6 +1903,10 @@ bool RenderScene::Load(const QString& root,
                                 {QStringLiteral("objects"), QJsonArray{}},
                                 {QStringLiteral("camera"), camera}};
         return Merge(candidate, {}, level, outScene, outError, {});
+    }
+    if (shouldComposeLighting == true)
+    {
+        RemoveUntexturedSurfaces(candidate);
     }
     outScene = foundation::Move(candidate);
     outError.clear();

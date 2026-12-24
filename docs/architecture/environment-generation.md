@@ -203,8 +203,26 @@ classifies that input first, updates it and adds the affected region. `biome
 format` also accepts recipes. The command classifies the whole terrain in memory
 at about 40 bytes per sample, besides its fields.
 
-Coordinated dressing (EG3),
-river/shore editing (EG4), seasonal schedule generation (EG5), override-preserving
+### Rivers and shores (EG4, implemented)
+
+[`Ludus::ContentTerrain`](../modules/content/terrain.md#rivers-lakes-and-shores)
+solves authored outlets, lake levels and protected crossings over the complete
+drainage domain. It recomputes the drainage after each carve, for at most 16
+passes, and returns river paths, shorelines, water levels and bank exclusions.
+A constraint that cannot hold is named and nothing is published.
+
+The World editor stores the constraints in the terrain recipe and solves them
+after sculpt strokes; see
+[rivers and lakes](../development/editor-workspace.md#author-rivers-and-lakes).
+The solved ground and the water surface use the terrain's existing mesh, cooked
+pages and water material, so the installed player needs no new format.
+
+The exclusion mask is an output for later stages. Nothing in the editor places
+foliage from it yet; EG3 will consume it. Water has no waves, flow or buoyancy.
+A domain larger than one editor terrain needs the complete height field in
+memory, so rivers across separately loaded World cells remain future work.
+
+Coordinated dressing (EG3), seasonal schedule generation (EG5), override-preserving
 regeneration (EG6–EG9) and geographic evidence (EG10) remain proposed below.
 
 ## Geographic evidence
