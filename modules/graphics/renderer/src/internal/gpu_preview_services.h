@@ -144,7 +144,7 @@ void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& descriptio
     inoutUniform.Dimensions[0] = description.Width;
     inoutUniform.Dimensions[1] = description.Height;
     // The dispatched band covers the whole extent until a tiled capture selects another.
-    internal::SetGpuPreviewTile(inoutUniform, 0, 1);
+    internal::SetGpuPreviewTile(inoutUniform, internal::GpuPreviewTileRegion{});
     inoutUniform.Sampling[TARGET_SAMPLES_COMPONENT] = description.TargetSamples;
 }
 bool SameGpuTexture(const rhi::TextureCpuContent& a, const rhi::TextureCpuContent& b) noexcept
@@ -1271,7 +1271,7 @@ bool SubmitGpuPreviewScenePreparation(GpuPreviewState& inoutState,
 
 namespace ludus::graphics::renderer::internal
 {
-/// Destroy a job's row bands, if any, and return their uniform bytes to the preview budget.
+/// Destroy a job's prepared band, if any, and return its uniform bytes to the preview budget.
 inline void
 ReleaseGpuPreviewTiles(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept
 {
@@ -3197,11 +3197,11 @@ Status Renderer::PrepareGpuPreviewGraphSequence(BorrowedView<const renderer::Gpu
                                                 rhi::OrderedGraph& outGraph,
                                                 const VisibilityRasterPass* visibilityOrNull) noexcept
 {
-    return prepareGpuPreviewGraphSequence(jobs, targets, 0, outGraph, visibilityOrNull);
+    return prepareGpuPreviewGraphSequence(jobs, targets, internal::GpuPreviewTileRegion{}, outGraph, visibilityOrNull);
 }
 Status Renderer::prepareGpuPreviewGraphSequence(BorrowedView<const renderer::GpuPreview> jobs,
                                                 BorrowedView<const rhi::TextureHandle> targets,
-                                                uint32 tile,
+                                                const internal::GpuPreviewTileRegion& region,
                                                 rhi::OrderedGraph& outGraph,
                                                 const VisibilityRasterPass* visibilityOrNull,
                                                 const rhi::ComputeWorkload* prefixOrNull) noexcept
@@ -3251,7 +3251,7 @@ Status Renderer::prepareGpuPreviewGraphSequence(BorrowedView<const renderer::Gpu
         }
         if (jobOrNull->WorkItemCount != 0 || jobOrNull->HasShaderOutputsOnly == true)
         {
-            if (rhi::IsNull(targets[index]) == false || visibilityOrNull != nullptr || tile != 0)
+            if (rhi::IsNull(targets[index]) == false || visibilityOrNull != nullptr || region.IsWhole() == false)
             {
                 return Status::InvalidDescription;
             }
@@ -3260,7 +3260,7 @@ Status Renderer::prepareGpuPreviewGraphSequence(BorrowedView<const renderer::Gpu
         }
         if (rhi::IsNull(jobOrNull->StorageTexture) == false)
         {
-            if (targets[index] != jobOrNull->StorageTexture || visibilityOrNull != nullptr || tile != 0)
+            if (targets[index] != jobOrNull->StorageTexture || visibilityOrNull != nullptr || region.IsWhole() == false)
             {
                 return Status::InvalidDescription;
             }
@@ -3290,7 +3290,7 @@ Status Renderer::prepareGpuPreviewGraphSequence(BorrowedView<const renderer::Gpu
         }
         // A tiled job dispatches only the band it prepared; whole-image jobs ignore the band.
         const internal::GpuPreviewTiles* tilesOrNull = jobOrNull->TilesOrNull.Get();
-        if (tilesOrNull != nullptr && (tile != tilesOrNull->Tile || tilesOrNull->HasBindings == false))
+        if (tilesOrNull != nullptr && (region != tilesOrNull->Region || tilesOrNull->HasBindings == false))
         {
             return Status::InvalidState;
         }

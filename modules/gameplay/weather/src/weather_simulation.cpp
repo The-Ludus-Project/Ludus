@@ -10,10 +10,12 @@
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include "internal/weather_resolve.h"
+#include "internal/wind_resolve.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/gameplay/weather/cloud_deck.h>
 
 namespace ludus::gameplay::weather
 {
@@ -451,6 +453,75 @@ WeatherSimulationStatus SampleState(const Climate& climate,
     outSample = foundation::Move(sample);
     return WeatherSimulationStatus::Success;
 }
+
+/// Resolve the wind of a state at a World position; the shared body of TrySampleWind and TryPreviewWind.
+WeatherSimulationStatus SampleStateWind(const Climate& climate,
+                                        const WeatherSimulationState& state,
+                                        const foundation::math::Vector3d& positionWorld,
+                                        WindSample& outSample) noexcept
+{
+    internal::WindPositionCodes position;
+    WeatherSample weather;
+    if (internal::TryQuantizeWindPosition(positionWorld, climate.GetHeader().DomainWorld, position) == false)
+    {
+        return WeatherSimulationStatus::OutsideDomain;
+    }
+    const WeatherSimulationStatus status = SampleState(climate, state, positionWorld.X, positionWorld.Z, weather);
+    if (status == WeatherSimulationStatus::Success)
+    {
+        outSample = internal::ResolveWind(climate, weather.Channels, state.Tick, position);
+    }
+    return status;
+}
+
+/// Carry the cloud layer with the wind of the state's tick. Returns false when the displacement cannot represent it.
+bool TryAccumulateCloudDisplacement(const Climate& climate, WeatherSimulationState& inoutState) noexcept
+{
+    float64 xWorld = 0;
+    float64 zWorld = 0;
+    GetCloudDeckSamplePosition(climate, xWorld, zWorld);
+    WeatherSample sample;
+    LUDUS_REQUIRE(SampleState(climate, inoutState, xWorld, zWorld, sample) == WeatherSimulationStatus::Success);
+    CloudDisplacementState next;
+    const CloudDisplacementState& current = inoutState.CloudDisplacement;
+    if (foundation::TryAdd(current.X, int64{sample.Channels.Get(WeatherChannel::CloudWindX)}, next.X) == false ||
+        foundation::TryAdd(current.Y, int64{sample.Channels.Get(WeatherChannel::CloudWindY)}, next.Y) == false ||
+        foundation::TryAdd(current.Z, int64{sample.Channels.Get(WeatherChannel::CloudWindZ)}, next.Z) == false)
+    {
+        return false;
+    }
+    inoutState.CloudDisplacement = next;
+    return true;
+}
+
+/// Build the state a preview evaluates.
+WeatherSimulationStatus TryMakePreviewState(const Climate& climate,
+                                            const WeatherSimulationState& live,
+                                            WeatherPreviewMode mode,
+                                            uint64 previewTick,
+                                            WeatherSimulationState& outState) noexcept
+{
+    if (climate.IsEmpty() == true || (mode != WeatherPreviewMode::Authored && mode != WeatherPreviewMode::Projected))
+    {
+        return WeatherSimulationStatus::InvalidArgument;
+    }
+    WeatherSimulationState state;
+    if (mode == WeatherPreviewMode::Authored)
+    {
+        state.Tick = previewTick;
+    }
+    else
+    {
+        if (previewTick < live.Tick)
+        {
+            return WeatherSimulationStatus::PreviewInPast;
+        }
+        state = live;
+        ProjectState(climate, previewTick, state);
+    }
+    outState = foundation::Move(state);
+    return WeatherSimulationStatus::Success;
+}
 } // namespace
 
 WeatherConditions ConvertWeatherChannels(const format::WeatherChannelCodes& channels) noexcept
@@ -573,11 +644,15 @@ WeatherSimulationStatus WeatherSimulation::TryAdvance(uint32 tickCount,
     {
         return WeatherSimulationStatus::TickOverflow;
     }
-    // Step a copy so that an event overflow leaves the simulation unchanged.
+    // Step a copy so that an event or displacement overflow leaves the simulation unchanged.
     WeatherSimulationState state = mState;
     EventCollector events(outEvents, state.NextEventOrdinal);
     while (state.Tick < endTick)
     {
+        if (TryAccumulateCloudDisplacement(mClimate, state) == false)
+        {
+            return WeatherSimulationStatus::TickOverflow;
+        }
         StepTick(mClimate, state, events);
         if (events.HasOverflowed() == true)
         {
@@ -607,25 +682,64 @@ WeatherSimulationStatus WeatherSimulation::TryPreview(WeatherPreviewMode mode,
                                                       WeatherSample& outSample) const noexcept
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    if (IsMounted() == false || (mode != WeatherPreviewMode::Authored && mode != WeatherPreviewMode::Projected))
+    WeatherSimulationState state;
+    const WeatherSimulationStatus status = TryMakePreviewState(mClimate, mState, mode, previewTick, state);
+    return status == WeatherSimulationStatus::Success
+               ? SampleState(mClimate, state, positionXWorld, positionZWorld, outSample)
+               : status;
+}
+
+WeatherSimulationStatus WeatherSimulation::TrySampleWind(const foundation::math::Vector3d& positionWorld,
+                                                         WindSample& outSample) const noexcept
+{
+    return IsMounted() == true ? SampleStateWind(mClimate, mState, positionWorld, outSample)
+                               : WeatherSimulationStatus::InvalidArgument;
+}
+
+WeatherSimulationStatus WeatherSimulation::TryPreviewWind(WeatherPreviewMode mode,
+                                                          uint64 previewTick,
+                                                          const foundation::math::Vector3d& positionWorld,
+                                                          WindSample& outSample) const noexcept
+{
+    WeatherSimulationState state;
+    const WeatherSimulationStatus status = TryMakePreviewState(mClimate, mState, mode, previewTick, state);
+    return status == WeatherSimulationStatus::Success ? SampleStateWind(mClimate, state, positionWorld, outSample)
+                                                      : status;
+}
+
+WeatherSimulationStatus WeatherSimulation::TryCaptureWind(const foundation::math::Vector3d& originWorld,
+                                                          WindSnapshot& outSnapshot) const noexcept
+{
+    if (IsMounted() == false)
     {
         return WeatherSimulationStatus::InvalidArgument;
     }
-    WeatherSimulationState state;
-    if (mode == WeatherPreviewMode::Authored)
+    constexpr int64 LIMIT = format::MAX_DOMAIN_COORDINATE_CODE;
+    internal::WindPositionCodes origin;
+    if (internal::TryQuantizeWindPosition(originWorld, {-LIMIT, -LIMIT, LIMIT, LIMIT}, origin) == false)
     {
-        state.Tick = previewTick;
+        return WeatherSimulationStatus::OutsideDomain;
     }
-    else
+    WindSnapshot snapshot = internal::CaptureWind(mClimate, mState, origin);
+    snapshot.CloudDisplacementWorld = GetCloudDisplacementWorld();
+    outSnapshot = foundation::Move(snapshot);
+    return WeatherSimulationStatus::Success;
+}
+
+foundation::math::Vector3d WeatherSimulation::GetCloudDisplacementWorld() const noexcept
+{
+    if (IsMounted() == false)
     {
-        if (previewTick < mState.Tick)
-        {
-            return WeatherSimulationStatus::PreviewInPast;
-        }
-        state = mState;
-        ProjectState(mClimate, previewTick, state);
+        return {};
     }
-    return SampleState(mClimate, state, positionXWorld, positionZWorld, outSample);
+    const float64 unitsPerMetre =
+        static_cast<float64>(format::LENGTH_CODES_PER_METRE) * mClimate.GetHeader().TicksPerSecond;
+    const CloudDisplacementState& displacement = mState.CloudDisplacement;
+    return {
+        static_cast<float64>(displacement.X) / unitsPerMetre,
+        static_cast<float64>(displacement.Y) / unitsPerMetre,
+        static_cast<float64>(displacement.Z) / unitsPerMetre,
+    };
 }
 
 void WeatherSimulation::ResetToAuthoredBaseline() noexcept
