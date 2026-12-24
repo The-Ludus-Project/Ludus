@@ -12,8 +12,9 @@ namespace ludus::first_person
 /// Presents the session's mounted climate as a weather-driven cloud layer.
 ///
 /// Every tick resolves the cloud deck at GetCloudDeckSamplePosition, as the Editor did when it prepared the World,
-/// and carries the coverage map with the cloud wind. The displacement integrates the wind over Play's simulated time
-/// in binary64 from zero at the first tick, so changing or reversing wind moves the clouds without jumps.
+/// and carries the coverage map by the simulation's cloud displacement, projected onto the layer's axes. The simulation
+/// integrates and saves that displacement, so changing wind, a schedule loop or a restored state moves the clouds
+/// without a jump.
 /// Thread affinity: Play's main thread.
 class PlayerCloudWeather final
 {
@@ -29,7 +30,7 @@ public:
         return mHasDeck;
     }
 
-    /// Carry the map with the preceding wind and resolve the new deck after one accepted session tick.
+    /// Take the simulation's new displacement and resolve the new deck after one accepted session tick.
     [[nodiscard]] bool AdvanceTick(const gameplay::weather::WeatherSimulation& simulation) noexcept;
 
     /// Write the current coverage, deck and displacement into an Atmosphere's cloud layer.
@@ -39,7 +40,6 @@ private:
     bool sampleDeck(const gameplay::weather::WeatherSimulation& simulation) noexcept;
 
     gameplay::weather::CloudDeck mDeck{};
-    foundation::math::Vector3d mCloudWindWorld{};
     foundation::math::Vector3d mAxisXWorld{1, 0, 0};
     foundation::math::Vector3d mAxisZWorld{0, 0, 1};
     foundation::float64 mSampleXWorld = 0;

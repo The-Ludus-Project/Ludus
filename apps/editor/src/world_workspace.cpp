@@ -1513,6 +1513,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::GenerationRequested, this, &WorldWorkspace::generateClimate);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
+    connect(mEnvironmentPanel, &WorldEnvironmentPanel::PreviewChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
     sections->setStretchFactor(0, ENTITY_SECTION_STRETCH);
     sections->setStretchFactor(1, WORLD_LISTS_SECTION_STRETCH);
@@ -3197,10 +3198,15 @@ void WorldWorkspace::generateClimate(const WorldClimateRequest& request)
 }
 void WorldWorkspace::updateClimateOverlay()
 {
-    const QJsonValue climate =
-        mWorldLists->currentWidget() == mEnvironmentPanel ? mEnvironmentPanel->GetDraft() : QJsonValue::Undefined;
-    Render_->GetViewport().GetObjectInteraction().SetClimateOverlay(climate);
-    Scene_->GetViewport().GetObjectInteraction().SetClimateOverlay(climate);
+    QJsonValue climate = QJsonValue::Undefined;
+    QList<QList<foundation::math::Vector3>> windLinesWorld;
+    if (mWorldLists->currentWidget() == mEnvironmentPanel)
+    {
+        climate = mEnvironmentPanel->GetDraft();
+        windLinesWorld = mEnvironmentPanel->GetWindLines();
+    }
+    Render_->GetViewport().GetObjectInteraction().SetClimateOverlay(climate, windLinesWorld);
+    Scene_->GetViewport().GetObjectInteraction().SetClimateOverlay(climate, windLinesWorld);
 }
 void WorldWorkspace::selectLight(const WorldLightRow& row)
 {

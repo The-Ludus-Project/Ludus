@@ -3,11 +3,13 @@
 #include "player_file.h"
 #include "player_simulation.h"
 #include "weather_golden_corpus.h"
+#include "weather_wind_corpus.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
@@ -27,6 +29,12 @@ namespace format = content::weather_format;
 constexpr uint64 PROBE_TICK = 40;
 constexpr float64 PROBE_X_WORLD = -700;
 constexpr float64 PROBE_Z_WORLD = 0;
+// The ground receiver stands in the climate wind; the other one stands where both wind sources overlap.
+constexpr usize RECEIVER_COUNT = 2;
+constexpr StaticArray<math::Vector3d, RECEIVER_COUNT> RECEIVERS_WORLD{
+    math::Vector3d{PROBE_X_WORLD, 2, PROBE_Z_WORLD},
+    math::Vector3d{-200, 2, 100},
+};
 constexpr WeatherOverrideCommand RAIN
 {
     .OverrideId = 5,
@@ -60,6 +68,95 @@ bool LoadFixture(std::string_view path, first_person::PlayableSnapshot& outSnaps
 int32 GetRate(const WeatherSample& sample) noexcept
 {
     return sample.Channels.Get(format::WeatherChannel::Precipitation);
+}
+
+void WriteVector(const math::Vector3d& value, parsing::JsonWriter& inoutReport) noexcept
+{
+    inoutReport.Raw("[");
+    inoutReport.Number(value.X);
+    inoutReport.Raw(",");
+    inoutReport.Number(value.Y);
+    inoutReport.Raw(",");
+    inoutReport.Number(value.Z);
+    inoutReport.Raw("]");
+}
+
+/// Report the gameplay wind at each receiver, checked against what Play presents there, and the cloud tracer.
+bool WriteWind(const first_person::PlayerSimulation& session, parsing::JsonWriter& inoutReport) noexcept
+{
+    constexpr float64 PRESENTATION_TOLERANCE = 0.02;
+    inoutReport.Raw(R"(,"receivers":[)");
+    for (usize i = 0; i < RECEIVER_COUNT; ++i)
+    {
+        WindSample sample;
+        if (session.Weather.TrySampleWind(RECEIVERS_WORLD[i], sample) != WeatherSimulationStatus::Success)
+        {
+            return false;
+        }
+        const math::Vector3d windWorld = ConvertWindVelocity(sample.Velocity);
+        if (math::Length(session.SamplePresentedWind(RECEIVERS_WORLD[i]) - windWorld) > PRESENTATION_TOLERANCE)
+        {
+            return false;
+        }
+        inoutReport.Raw(i == 0 ? "" : ",");
+        WriteVector(windWorld, inoutReport);
+    }
+    inoutReport.Raw(R"(],"cloudTracer":)");
+    WriteVector(session.Weather.GetCloudDisplacementWorld(), inoutReport);
+    return true;
+}
+
+/// Report how long the reference gust takes to reach a downwind and an across-wind point.
+bool WriteGustDelay(parsing::JsonWriter& inoutReport) noexcept
+{
+    Array<uint8> bytes;
+    Climate climate;
+    if (testing::TryCookGustClimate(bytes) == false ||
+        TryLoadClimate(bytes.AsView(), climate) != format::WeatherFormatStatus::Success)
+    {
+        return false;
+    }
+    struct NamedMode final
+    {
+        std::string_view Name;
+        testing::GustProbeMode Mode;
+    };
+    constexpr usize MODE_COUNT = 3;
+    constexpr StaticArray<NamedMode, MODE_COUNT> MODES{
+        NamedMode{R"("tick":)", testing::GustProbeMode::Tick},
+        NamedMode{R"(,"rebased":)", testing::GustProbeMode::RebasedSnapshot},
+        NamedMode{R"(,"farClock":)", testing::GustProbeMode::FarClock},
+    };
+    inoutReport.Raw(R"(,"gust":{)");
+    for (const NamedMode& mode : MODES)
+    {
+        testing::GustDelayReport gust;
+        if (testing::TryMeasureGustDelay(climate, mode.Mode, gust) == false ||
+            testing::IsGustDelayAsAuthored(gust) == false)
+        {
+            return false;
+        }
+        inoutReport.Raw(mode.Name);
+        inoutReport.Raw(R"({"authoredSeconds":)");
+        inoutReport.Number(gust.AuthoredDelaySeconds);
+        inoutReport.Raw(R"(,"peakSeconds":)");
+        inoutReport.Number(gust.PeakDelaySeconds);
+        inoutReport.Raw(R"(,"lagSeconds":)");
+        inoutReport.Number(gust.CorrelationDelaySeconds);
+        inoutReport.Raw(R"(,"correlation":)");
+        inoutReport.Number(gust.Correlation);
+        inoutReport.Raw(R"(,"acrossLagSeconds":)");
+        inoutReport.Number(gust.AcrossWindDelaySeconds);
+        inoutReport.Raw(R"(,"acrossCorrelation":)");
+        inoutReport.Number(gust.AcrossWindCorrelation);
+        inoutReport.Raw(R"(,"upwindPeak":)");
+        inoutReport.Number(gust.UpwindPeakMetresPerSecond);
+        inoutReport.Raw(R"(,"downwindPeak":)");
+        inoutReport.Number(gust.DownwindPeakMetresPerSecond);
+        inoutReport.Raw("}");
+    }
+    inoutReport.Raw("}");
+    return true;
 }
 
 bool Play(const first_person::PlayableSnapshot& snapshot, bool shouldRain, parsing::JsonWriter& inoutReport) noexcept
@@ -129,6 +226,10 @@ bool Play(const first_person::PlayableSnapshot& snapshot, bool shouldRain, parsi
     inoutReport.Integer(static_cast<uint64>(GetRate(projected)));
     inoutReport.Raw(R"(,"observedUmPerHour":)");
     inoutReport.Integer(static_cast<uint64>(GetRate(observed)));
+    if (WriteWind(session, inoutReport) == false)
+    {
+        return false;
+    }
     inoutReport.Raw(R"(,"override":)");
     if (shouldRain == true)
     {
@@ -175,7 +276,7 @@ int main(int argumentCount, char** arguments)
         std::fputs("Check the valley storm handoff against the golden route in the weather guide.\n", stderr);
         return 1;
     }
-    constexpr usize REPORT_BYTES = 1024;
+    constexpr usize REPORT_BYTES = 4096;
     StaticArray<uint8, REPORT_BYTES> storage;
     parsing::JsonWriter report({storage.GetData(), storage.GetSize()});
     report.Raw(R"({"climate":)");
@@ -196,6 +297,11 @@ int main(int argumentCount, char** arguments)
     report.Raw(R"(,"rain":)");
     if (Play(snapshot, true, report) == false)
     {
+        return 1;
+    }
+    if (WriteGustDelay(report) == false)
+    {
+        std::fputs("The travelling gust missed its authored delay. Compare it with the weather guide.\n", stderr);
         return 1;
     }
     report.Raw("}");

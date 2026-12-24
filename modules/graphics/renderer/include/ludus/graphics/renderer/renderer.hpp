@@ -118,6 +118,7 @@ struct OrderedViewDraws;
 /// Private access to renderer logical identities.
 struct Access;
 class RenderGraphRayPass;
+struct GpuPreviewTileRegion;
 } // namespace internal
 /// Renderer-owned mesh incarnation; copies do not transfer ownership.
 struct Mesh final
@@ -1170,25 +1171,24 @@ private:
     [[nodiscard]] rhi::RasterStatus pollGpuPreviewCamera(GpuPreview handle) noexcept;
     void commitGpuPreviewCamera(GpuPreview handle) noexcept;
     void discardGpuPreviewCamera(GpuPreview handle) noexcept;
-    // Band `tile` of `count` of a tiled capture (RenderGraph::SetRayTileCount): create, or keep, its uniform copy
-    // and binding set from the committed camera, replacing another band's. Count one releases them. Ready once
-    // the band is bound. Pass the visibility producer that prepareGpuPreviewGraphSequence will receive: a job
-    // that reads one has no bindings to copy until its views are attached, which this does for the first band.
-    [[nodiscard]] rhi::RasterStatus prepareGpuPreviewTiles(GpuPreview handle,
-                                                           foundation::uint32 count,
-                                                           foundation::uint32 tile,
-                                                           const VisibilityRasterPass* visibilityOrNull) noexcept;
+    // One band of a tiled capture (RenderGraph::SetRayTileGrid): create, or keep, its uniform copy and binding set
+    // from the committed camera, replacing another band's. The whole image releases them. Ready once the band is
+    // bound. Pass the visibility producer that prepareGpuPreviewGraphSequence will receive: a job that reads one has
+    // no bindings to copy until its views are attached, which this does for the first band.
+    [[nodiscard]] rhi::RasterStatus prepareGpuPreviewTile(GpuPreview handle,
+                                                          const internal::GpuPreviewTileRegion& region,
+                                                          const VisibilityRasterPass* visibilityOrNull) noexcept;
     // Emissive triangles plus analytic lights of a ready job's scene.
     [[nodiscard]] foundation::uint32 getGpuPreviewLightCount(GpuPreview handle) const noexcept;
     // Borrow a job's failure summary of its current camera history; Unsupported when its kernel declares none.
     [[nodiscard]] rhi::RasterStatus getGpuPreviewFailures(GpuPreview handle,
                                                           rhi::BufferHandle& outBuffer) const noexcept;
-    // PrepareGpuPreviewGraphSequence for band `tile` of jobs prepared with prepareGpuPreviewTiles; untiled jobs
+    // PrepareGpuPreviewGraphSequence for the band that prepareGpuPreviewTile prepared for each job; untiled jobs
     // dispatch their whole image.
     [[nodiscard]] rhi::RasterStatus
     prepareGpuPreviewGraphSequence(foundation::BorrowedView<const GpuPreview> jobs,
                                    foundation::BorrowedView<const rhi::TextureHandle> targets,
-                                   foundation::uint32 tile,
+                                   const internal::GpuPreviewTileRegion& region,
                                    rhi::OrderedGraph& outGraph,
                                    const VisibilityRasterPass* visibilityOrNull,
                                    const rhi::ComputeWorkload* prefixOrNull = nullptr) noexcept;

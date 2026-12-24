@@ -554,10 +554,9 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
     GpuPreviewUniform region{};
     region.Dimensions[0] = job.Width;
     region.Dimensions[1] = job.Height;
-    SetGpuPreviewTile(region,
-                      tilesOrNull != nullptr ? tilesOrNull->Tile : 0,
-                      tilesOrNull != nullptr ? tilesOrNull->Count : 1);
-    // An empty band, when bands outnumber rows, still dispatches one group row whose threads all return.
+    SetGpuPreviewTile(region, tilesOrNull != nullptr ? tilesOrNull->Region : GpuPreviewTileRegion{});
+    // An empty band, when the grid is finer than the image, still dispatches one group whose threads all return.
+    const uint32 columns = region.Tile[GPU_PREVIEW_TILE_END_X] - region.Tile[GPU_PREVIEW_TILE_ORIGIN_X];
     const uint32 rows = region.Tile[GPU_PREVIEW_TILE_END_Y] - region.Tile[GPU_PREVIEW_TILE_ORIGIN_Y];
     if (state.HasFailureSummary == true)
     {
@@ -580,7 +579,7 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
                                           GRAPH_FAILURE_BYTES,
                                           rhi::RasterVisibility::Compute};
     }
-    const uint32 dispatchWidth = isBufferDispatch == true ? GetSceneWorkRowWidth(job.WorkItemCount) : job.Width;
+    const uint32 dispatchWidth = isBufferDispatch == true ? GetSceneWorkRowWidth(job.WorkItemCount) : columns;
     const uint32 dispatchRows = isBufferDispatch == true ? GetSceneWorkRowCount(job.WorkItemCount) : rows;
     const bool hasProgramKernel = job.HasNativeRayInvocation == false &&
                                   job.RayProgram < content::render_graph_format::MAX_RAY_PROGRAMS &&
@@ -591,7 +590,7 @@ Status AppendGpuGraph(rhi::DeviceHandle device,
                                                                                      : state.ComputePipeline;
     const rhi::ComputeDispatch dispatch{pipeline,
                                         tilesOrNull != nullptr ? tilesOrNull->Bindings : job.ComputeBindings,
-                                        {(dispatchWidth - 1) / state.WorkgroupWidth + 1,
+                                        {dispatchWidth == 0 ? 1 : (dispatchWidth - 1) / state.WorkgroupWidth + 1,
                                          dispatchRows == 0 ? 1 : (dispatchRows - 1) / state.WorkgroupHeight + 1,
                                          1}};
     rhi::GraphPassDescription compute;

@@ -38,6 +38,8 @@ using weather_format::WeatherPresetRecord;
 using weather_format::WeatherRegionRecord;
 using weather_format::WeatherScheduleEntryRecord;
 using weather_format::WeatherScheduleRecord;
+using weather_format::WindProfileRecord;
+using weather_format::WindSourceRecord;
 
 constexpr std::string_view DEFAULT_TERRAIN_SOURCE_NAME = "terrain.heightfield";
 constexpr std::string_view DEFAULT_CLIMATE_SOURCE_NAME = "climate.long_term_normals";
@@ -2324,11 +2326,12 @@ EnvironmentFieldStatus TryBuildEnvironmentClimateNormalsFromBlob(BorrowedView<co
     };
     const ClimateHeaderRecord header = weather_format::ReadClimateHeader(reader);
     if (reader.HasFailed == true || weather_format::HasClimateMagic(header) == false ||
-        header.FormatVersion != weather_format::FORMAT_VERSION ||
+        weather_format::IsClimateVersionSupported(header.FormatVersion) == false ||
         header.PresetCount > weather_format::MAX_WEATHER_PRESETS ||
         header.ScheduleCount > weather_format::MAX_WEATHER_SCHEDULES ||
         header.ScheduleEntryCount > weather_format::MAX_WEATHER_SCHEDULE_ENTRIES ||
-        header.RegionCount > weather_format::MAX_WEATHER_REGIONS)
+        header.RegionCount > weather_format::MAX_WEATHER_REGIONS ||
+        header.WindSourceCount > weather_format::MAX_WIND_SOURCES)
     {
         return EnvironmentFieldStatus::InvalidClimate;
     }
@@ -2366,6 +2369,22 @@ EnvironmentFieldStatus TryBuildEnvironmentClimateNormalsFromBlob(BorrowedView<co
             return EnvironmentFieldStatus::InvalidClimate;
         }
     }
+    // The normals average the authored ground wind. The gust averages zero and sources are local, so the wind records
+    // are validated with the climate and add nothing here.
+    const bool hasWind = weather_format::HasWindRecords(header.FormatVersion);
+    WindProfileRecord windProfile;
+    FixedArray<WindSourceRecord, weather_format::MAX_WIND_SOURCES> windSources;
+    if (hasWind == true)
+    {
+        windProfile = weather_format::ReadWindProfile(reader);
+        for (uint32 index = 0; index < header.WindSourceCount; ++index)
+        {
+            if (windSources.TryAdd(weather_format::ReadWindSource(reader)) == false)
+            {
+                return EnvironmentFieldStatus::InvalidClimate;
+            }
+        }
+    }
     if (reader.HasFailed == true || reader.GetRemaining() != 0)
     {
         return EnvironmentFieldStatus::InvalidClimate;
@@ -2378,6 +2397,8 @@ EnvironmentFieldStatus TryBuildEnvironmentClimateNormalsFromBlob(BorrowedView<co
         .Schedules = std::span<const WeatherScheduleRecord>(schedules.GetData(), schedules.GetSize()),
         .Entries = std::span<const WeatherScheduleEntryRecord>(entries.GetData(), entries.GetSize()),
         .Regions = std::span<const WeatherRegionRecord>(regions.GetData(), regions.GetSize()),
+        .WindProfileOrNull = hasWind == true ? &windProfile : nullptr,
+        .WindSources = std::span<const WindSourceRecord>(windSources.GetData(), windSources.GetSize()),
     };
     if (weather_format::ValidateClimateRecords(records) != WeatherFormatStatus::Success)
     {
