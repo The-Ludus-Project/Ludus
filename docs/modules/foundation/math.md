@@ -242,12 +242,15 @@ unfused one costs a few `u^2`.
   probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
   to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
   rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
-- **SPIR-V and WGSL:** Slang 2026.1.2 emits un-reassociated
-  `OpFAdd`/`OpFSub`/`OpFMul` with no `NoContraction` or `RelaxedPrecision`
-  decorations. WGSL preserves parenthesized error terms and exact `f32` literals
-  for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the parity corpus has 0
-  mismatches both with fused `fma` (arm64 Mac) and with `fma` rewritten as a
-  rounded product and a sum.
+- **SPIR-V:** without `NoContraction` a driver may simplify `(a + b) - a` to
+  `b`, which makes every error term 0. Mesa's llvmpipe does. Slang 2026.1.2
+  ignores `precise` for SPIR-V, so `double_float_target.slang` decorates the sums
+  and products of the error-free transformations with `NoContraction` itself.
+- **HLSL:** the same operations use `precise`.
+- **WGSL:** Slang keeps the operations as written, with parenthesized error terms
+  and exact `f32` literals for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the
+  parity corpus has 0 mismatches both with fused `fma` (arm64 Mac) and with `fma`
+  rewritten as a rounded product and a sum.
 
 ### References
 
