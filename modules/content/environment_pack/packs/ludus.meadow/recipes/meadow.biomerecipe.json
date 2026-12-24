@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "id": "recipe.meadow",
+  "revision": 1,
+  "biomes": ["biome.meadow"],
+  "fallback": "biome.meadow"
+}
