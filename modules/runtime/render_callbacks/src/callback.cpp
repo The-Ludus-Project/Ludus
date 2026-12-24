@@ -32,7 +32,7 @@ Status Fail(Outcome code, std::string_view message, const char* file, uint32 lin
     return status;
 }
 
-Trace::Trace(TraceSink& inoutSink) noexcept : mSink(inoutSink) {}
+Trace::Trace(TraceSink& inoutSink) noexcept : mSinkOrNull(&inoutSink) {}
 
 void Trace::write(const TraceRecord& record) noexcept
 {
@@ -42,11 +42,15 @@ void Trace::write(const TraceRecord& record) noexcept
         return;
     }
     ++mCount;
-    mSink.Write(record);
+    mSinkOrNull->Write(record);
 }
 
 void Trace::Report(std::string_view label, float64 value, const char* file, uint32 line) noexcept
 {
+    if (mSinkOrNull == nullptr)
+    {
+        return;
+    }
     TraceRecord record;
     AssignPrefix(record.Label, label);
     record.Value = value;
@@ -58,6 +62,10 @@ void Trace::Report(std::string_view label, float64 value, const char* file, uint
 
 void Trace::Print(std::string_view message, const char* file, uint32 line) noexcept
 {
+    if (mSinkOrNull == nullptr)
+    {
+        return;
+    }
     TraceRecord record;
     AssignPrefix(record.Label, message);
     AssignPrefix(record.File, GetFileView(file));

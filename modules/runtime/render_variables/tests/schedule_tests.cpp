@@ -327,6 +327,29 @@ TEST_CASE("RV2 coalesces a burst, follows undo and stops at unchanged outputs")
     CHECK(aperture.Values[LAMP] == 6);
 }
 
+TEST_CASE("RV2 finishes only the completion operations a host selects")
+{
+    Tables tables = MakeAperture();
+    Aperture aperture;
+    Schedule schedule;
+    REQUIRE(schedule.Activate(tables.Finish(CHANNELS), aperture) == Progress::Ready);
+    REQUIRE(schedule.Present(1) == Progress::Ready);
+    REQUIRE(schedule.Prepare(1, 1) == Progress::Ready);
+    const float64 before = aperture.Values[HISTORY];
+    uint64 version = 0;
+    const State state = schedule.GetState(HISTORY, version);
+    REQUIRE(schedule.Finish(1, 1, 0) == Progress::Ready);
+    CHECK(aperture.Values[HISTORY] == before);
+    uint64 unchanged = 0;
+    CHECK(schedule.GetState(HISTORY, unchanged) == state);
+    CHECK(unchanged == version);
+    // The render is finished, so its results cannot arrive twice.
+    CHECK(schedule.Finish(1, 1) == Progress::Stale);
+    REQUIRE(schedule.Prepare(1, 2) == Progress::Ready);
+    REQUIRE(schedule.Finish(1, 2) == Progress::Ready);
+    CHECK(aperture.Values[HISTORY] != before);
+}
+
 TEST_CASE("RV2 serves two views, reuses retried renders and pauses with time")
 {
     Tables tables = MakeAperture();

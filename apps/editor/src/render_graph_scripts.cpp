@@ -31,6 +31,8 @@ const QString CADENCE = QStringLiteral("cadence");
 const QString EVERY = QStringLiteral("every");
 const QString EVERY_PREFIX = QStringLiteral("every:");
 const QString ALL_ELIGIBLE = QStringLiteral("allEligible");
+const QString PURPOSE = QStringLiteral("purpose");
+const QString DEVELOPMENT = QStringLiteral("Development");
 
 bool ReadDocument(const RenderGraphScriptFiles& files, QJsonObject& outDocument, QString& outError)
 {
@@ -153,6 +155,15 @@ QJsonObject WriteAttachment(const RenderScriptAttachment& attachment, const QJso
     row.insert(QStringLiteral("root"), attachment.Root);
     row.insert(QStringLiteral("configuration"), attachment.Configuration);
     row.insert(PORTS, attachment.Ports);
+    if (attachment.IsDevelopment == true)
+    {
+        row.insert(PURPOSE, DEVELOPMENT);
+    }
+    else if (row.value(PURPOSE) == DEVELOPMENT)
+    {
+        // Required is the default and stays unwritten.
+        row.remove(PURPOSE);
+    }
     if (attachment.IsForAllTargets == true)
     {
         row.insert(QStringLiteral("targets"), ALL_ELIGIBLE);
@@ -230,6 +241,7 @@ bool ReadAttachment(const QJsonObject& row, RenderScriptAttachment& outAttachmen
     attachment.Configuration = row.value(QStringLiteral("configuration")).toString();
     attachment.Ports = row.value(PORTS).toArray();
     attachment.HasVariableBindings = row.contains(QStringLiteral("bindings"));
+    attachment.IsDevelopment = row.value(PURPOSE) == DEVELOPMENT;
     const QJsonValue targets = row.value(QStringLiteral("targets"));
     attachment.IsForAllTargets = targets.toString() == ALL_ELIGIBLE;
     if (attachment.Id.isEmpty() == true || (attachment.IsForAllTargets == false && targets.isArray() == false) ||
@@ -423,6 +435,11 @@ QString DescribeRenderScriptTrigger(const QString& trigger)
         return QStringLiteral("Once after accumulation");
     }
     return trigger == QStringLiteral("EveryRender") ? QStringLiteral("After every render") : trigger;
+}
+
+QString DescribeRenderScriptBuilds(bool isDevelopment)
+{
+    return isDevelopment == true ? QStringLiteral("Development builds only") : QStringLiteral("Every build");
 }
 
 int64 GetRenderScriptPortBytes(const QJsonObject& port)

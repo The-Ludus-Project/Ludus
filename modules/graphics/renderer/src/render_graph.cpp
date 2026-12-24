@@ -4558,6 +4558,11 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
         for (usize pass = 0; pass < state.Header.PassCount; ++pass)
         {
+            // An upscale pass reads a finished image, as Initialize admits.
+            if (format::IsImageTechnique(state.Passes[pass].Program) == true)
+            {
+                continue;
+            }
             if ((state.Passes[pass].Program != format::Technique::ColorAndDepth &&
                  (state.Programs.HasClusteredForward == false ||
                   state.Passes[pass].Program != format::Technique::DepthOnly)) ||

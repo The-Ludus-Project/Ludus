@@ -241,6 +241,9 @@ public:
     /// editor, which has no compiler worker or shader source tree.
     [[nodiscard]] PreviewShaderReload* GetShaderReloadOrNull() const noexcept;
     [[nodiscard]] foundation::uint64 PresentedFrames() const noexcept;
+    /// Pixels of the surface below the toolbar, at the selected viewport size. Empty before the surface exists and in
+    /// the browser editor.
+    [[nodiscard]] QSize GetDrawableSize() const noexcept;
     /// Lighting provenance of the shown World image. Empty for an image from a non-World source.
     [[nodiscard]] WorldLightingFrame GetPresentedWorldLightingFrame() const;
     /// True when either the shared-device or the offscreen readback path can show frames.

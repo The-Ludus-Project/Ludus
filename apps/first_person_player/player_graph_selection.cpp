@@ -1,5 +1,7 @@
 #include "player_graph_selection.h"
 
+#include "player_render_providers.h"
+
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -19,6 +21,27 @@ constexpr std::string_view PLAYER_PROFILE = "metal";
 constexpr std::string_view ENGINE_RASTER_NAME = "Engine Raster";
 // Choices named in one rejection; the full list stays in the table.
 constexpr usize MAX_LISTED_CHOICES = 16;
+
+/// Whether a lowercase hex digest names these bytes.
+[[nodiscard]] bool IsDigest(const RenderLogicDigest& digest, std::string_view hex) noexcept
+{
+    constexpr std::string_view DIGITS = "0123456789abcdef";
+    constexpr usize DIGITS_PER_BYTE = 2;
+    constexpr usize BASE = 16;
+    if (hex.size() != digest.GetSize() * DIGITS_PER_BYTE)
+    {
+        return false;
+    }
+    for (usize i = 0; i < digest.GetSize(); ++i)
+    {
+        if (hex[DIGITS_PER_BYTE * i] != DIGITS[digest[i] / BASE] ||
+            hex[DIGITS_PER_BYTE * i + 1] != DIGITS[digest[i] % BASE])
+        {
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 bool PlayerGraphSelection::Open(const PlayerGraphRequest& request) noexcept
@@ -93,9 +116,7 @@ void PlayerGraphSelection::logChoices(std::string_view source) const noexcept
     LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS, "World {} may use {}.", source, list.GetView());
 }
 
-bool PlayerGraphSelection::prepare(const PlayerWorld& world,
-                                   bool isStart,
-                                   core::UniquePtr<rr::RenderGraphPackage>& outPackageOrNull) const noexcept
+bool PlayerGraphSelection::prepare(const PlayerWorld& world, bool isStart, Prepared& outPrepared) const noexcept
 {
     const std::string_view source = world.GetSource();
     if (source.empty() == true)
@@ -139,7 +160,8 @@ bool PlayerGraphSelection::prepare(const PlayerWorld& world,
                        source,
                        ENGINE_RASTER_NAME,
                        mBindings.GetBindingRevision());
-        outPackageOrNull.Reset();
+        outPrepared.PackageOrNull.Reset();
+        outPrepared.LogicOrNull.Reset();
         return true;
     }
     if (mBindings.HasProfile(choice, PLAYER_PROFILE) == false)
@@ -195,6 +217,11 @@ bool PlayerGraphSelection::prepare(const PlayerWorld& world,
         logChoices(source);
         return false;
     }
+    core::UniquePtr<PlayerRenderLogic> logic;
+    if (prepareLogic(choice, source, logic) == false)
+    {
+        return false;
+    }
     LUDUS_LOG_INFO(LOG_PLAYER_GRAPHS,
                    "World graph {}#{} for {} (artifact {}, binding {}).",
                    choice.Graph,
@@ -202,7 +229,60 @@ bool PlayerGraphSelection::prepare(const PlayerWorld& world,
                    source,
                    choice.Artifact,
                    mBindings.GetBindingRevision());
-    outPackageOrNull = Move(package);
+    outPrepared.PackageOrNull = Move(package);
+    outPrepared.LogicOrNull = Move(logic);
+    return true;
+}
+
+/// Admit the choice's render scripts and callbacks. PlayerRenderLogic logs what this player cannot run.
+bool PlayerGraphSelection::prepareLogic(const BoundGraphChoice& choice,
+                                        std::string_view source,
+                                        core::UniquePtr<PlayerRenderLogic>& outLogicOrNull) const noexcept
+{
+    if (choice.HasLogic() == false)
+    {
+        outLogicOrNull.Reset();
+        return true;
+    }
+    Array<uint8> bytes;
+    const BoundGraphStatus read = mBindings.ReadLogic(choice, bytes);
+    if (read != BoundGraphStatus::Ok)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS,
+                        "[render-logic:{}] The render scripts of {}#{} for World {} are missing or differ from their "
+                        "content identity. Cook the bound graphs again.",
+                        read == BoundGraphStatus::Damaged ? std::string_view{"Damaged"}
+                                                          : std::string_view{"Unreadable"},
+                        choice.Graph,
+                        choice.Configuration,
+                        source);
+        return false;
+    }
+    core::UniquePtr<PlayerRenderLogic> logic;
+    logic.Reset(new (std::nothrow) PlayerRenderLogic);
+    if (logic.Get() == nullptr)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS,
+                        "[render-logic:Capacity] The render scripts need more memory. Close other apps and restart "
+                        "Play.");
+        return false;
+    }
+    if (logic->Prepare(Move(bytes), GetBuiltRenderLogicProviders()) != RenderLogicStatus::Ready)
+    {
+        return false;
+    }
+    const RenderLogicPayload& payload = logic->GetPayload();
+    if (IsDigest(payload.GetArtifact(), choice.Artifact) == false || payload.IsShipping() != mBindings.IsShipping())
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS,
+                        "[render-logic:Stale] The render scripts of {}#{} for World {} were cooked for another graph "
+                        "build. Cook the bound graphs again.",
+                        choice.Graph,
+                        choice.Configuration,
+                        source);
+        return false;
+    }
+    outLogicOrNull = Move(logic);
     return true;
 }
 
@@ -212,18 +292,20 @@ bool PlayerGraphSelection::Apply(PlayerWorld& inoutWorld, bool isStart) noexcept
     {
         return true;
     }
-    core::UniquePtr<rr::RenderGraphPackage> package;
-    if (prepare(inoutWorld, isStart, package) == false)
+    Prepared prepared;
+    if (prepare(inoutWorld, isStart, prepared) == false)
     {
         return false;
     }
-    if (package.Get() != nullptr && inoutWorld.Renderer.UseCookedGraph(Move(package)) == false)
+    if (prepared.PackageOrNull.Get() != nullptr &&
+        inoutWorld.Renderer.UseCookedGraph(Move(prepared.PackageOrNull)) == false)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS,
                         "[bound-graph:Unavailable] The renderer of World {} already draws. Restart Play.",
                         inoutWorld.GetSource());
         return false;
     }
+    inoutWorld.RenderLogic.Attach(Move(prepared.LogicOrNull));
     return true;
 }
 
@@ -234,7 +316,7 @@ bool PlayerGraphSelection::Check(const PlayerWorld& world) noexcept
         LUDUS_LOG_INFO(LOG_PLAYER_GRAPHS, "World graph {} for {}.", ENGINE_RASTER_NAME, world.GetSource());
         return true;
     }
-    core::UniquePtr<rr::RenderGraphPackage> package;
-    return prepare(world, true, package);
+    Prepared prepared;
+    return prepare(world, true, prepared);
 }
 } // namespace ludus::first_person

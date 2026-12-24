@@ -46,6 +46,14 @@ public:
 
     [[nodiscard]] bool
     ReadFixturePixel(foundation::uint32 x, foundation::uint32 y, foundation::uint32& outRgb) noexcept;
+    /// Replace a pass's exposure or sample limit from the next Update on (RenderGraph::SetPassInputs).
+    [[nodiscard]] graphics::rhi::RasterStatus
+    SetPassInputs(foundation::uint32 pass, const graphics::renderer::RenderGraphPassInputs& inputs) noexcept;
+    /// Accepted Updates. Each one starts a new accumulation epoch.
+    [[nodiscard]] foundation::uint32 GetUpdateCount() const noexcept;
+    /// The World's graph, for reading completed results between frames.
+    [[nodiscard]] const graphics::renderer::RenderGraph& GetGraph() const noexcept;
+    [[nodiscard]] graphics::rhi::DeviceHandle GetDevice() const noexcept;
     [[nodiscard]] graphics::renderer::RenderGraphReport GetReport() const noexcept;
     [[nodiscard]] graphics::renderer::SkyVisibilityReport GetSkyVisibility() const noexcept;
 
@@ -71,6 +79,7 @@ private:
     foundation::uint64 mViewRevision = 0;
     foundation::uint64 mLightRevision = 1;
     foundation::uint64 mInstanceRevision = 1;
+    foundation::uint32 mUpdateCount = 0;
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
     bool mIsSrgbExport = true;

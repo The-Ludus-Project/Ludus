@@ -59,10 +59,13 @@ void WriteRoom(const QDir& directory, renderer::testing::Shutter shutter)
             positions.append(
                 QJsonArray{static_cast<double>(point.X), static_cast<double>(point.Y), static_cast<double>(point.Z)});
         }
+        // Append the face: MSVC copies a single array braced inside another instead of nesting it.
+        QJsonArray polygons;
+        polygons.append(QJsonArray{0, 1, 2, 3});
         objects.append(QJsonObject{{QStringLiteral("name"), QStringLiteral("Panel %1").arg(i)},
                                    {QStringLiteral("material"), QStringLiteral("Matte")},
                                    {QStringLiteral("positions"), positions},
-                                   {QStringLiteral("polygons"), QJsonArray{QJsonArray{0, 1, 2, 3}}}});
+                                   {QStringLiteral("polygons"), polygons}});
     }
     const QJsonObject camera{{QStringLiteral("eye"), QJsonArray{-0.0625, 2, -3.5}},
                              {QStringLiteral("target"), QJsonArray{-0.0625, 0, 0.5}},
