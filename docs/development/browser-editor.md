@@ -174,7 +174,7 @@ project folder opened from disk is mounted in place. **Import scene…** offers 
 scene folder, read in place like a [project folder](#project-folders-on-disk),
 or **Scene files or .zip…**, which copies an archive or an entry and its
 flat companion files into MEMFS. The file picker accepts `.pbrt`, `.gltf`,
-`.glb`, `.obj` and `.luscene.json` entries. Use a folder or a ZIP for assets
+`.glb`, `.obj`, `.vox`, `.luvox.json` and `.luscene.json` entries. Use a folder or a ZIP for assets
 that reference subdirectories. ZIP entries may be stored or deflated, with
 no ZIP64. See the [scene picker and desktop handoff guide](../wiki/guides/browser-editor.md#import-a-static-gltf-scene-and-hand-it-off).
 The linked SceneCook importer then cooks the scene to LUSCN in process, exactly
