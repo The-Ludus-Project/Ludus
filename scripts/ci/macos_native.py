@@ -333,6 +333,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_project_tooling.p
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_build.py \
   --cli "$PWD/out/project-tooling-venv/bin/ludus" --sdk "$PWD/out/install/macos-clang-development" \
   --slang "$PWD/out/shader-tools/slang/bin/slangc" --cxx "$PWD/out/host-tools/bin/clang++" \
+  --spirv-cross "$PWD/out/shader-tools/spirv-cross/bin/spirv-cross" \
   --profiles metal wgsl --sanitize --output out/rg1-macos
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.py \
   --cli "$PWD/out/project-tooling-venv/bin/ludus" --sdk "$PWD/out/install/macos-clang-development" \
@@ -449,7 +450,10 @@ out/host-tools/venv/bin/python tests/sdk_consumer/depth_separation/verify.py \
   --consumer out/depth-separation-sdk/ludus_sdk_depth_separation --output out/depth-separation-evidence
 cat out/depth-separation-evidence/report.json
 """),
-    Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
+    # The journeys build LUSL graphs; CTest passes the build tree's luslc, a direct run must do so itself.
+    Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',),
+          env={'QT_QPA_PLATFORM': 'cocoa',
+               'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/build/macos-clang-development/tools/luslc/luslc'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-native],[.level-native]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.authored-pooling-viewport]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-script-journey]'

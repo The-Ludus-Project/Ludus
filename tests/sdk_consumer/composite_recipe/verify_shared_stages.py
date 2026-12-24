@@ -128,7 +128,7 @@ def qualify(args, work):
     if lower(compiler, library, 'math') != (sdk / MODULE).read_text():
         raise RuntimeError('the SDK did not ship the source build of math.lusl')
     owner = library / 'math.lusl'
-    edit_once(owner, 'outHigh = partial >> 16;', 'outHigh = (partial >> 16) + 1;')
+    edit_once(owner, '    high = partial >> 16;', '    high = (partial >> 16) + 1;')
     updated = lower(compiler, library, 'math')
     # Link the change directly from the scratch source tree first. The second
     # build gets no source include path and must find the installed copy.
