@@ -11,6 +11,7 @@
 #include "player_sky_protocol.h"
 #include "player_world.h"
 #include "route_hitch.h"
+#include "walk_trial.h"
 #if defined(LUDUS_ROUTE_DRAWABLE_TEST)
 #    include "tests/route_drawable.h"
 #endif
@@ -189,6 +190,55 @@ void NameCapturedWorld(rhi::HostedGraphicsCapture& inoutCapture, const PlayerWor
         LUDUS_LOG_WARN(LOG_PLAYER, "Captures of World {} will not name it: its path cannot be recorded.", source);
         static_cast<void>(inoutCapture.SetWorld({}));
     }
+}
+
+constexpr std::string_view WALK_OPTION = "--verify-walk";
+WalkTrial gWalk;
+
+/// Press the player's own keys, so the walk also checks the input map.
+void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::RelativePointerMotion& outMotion) noexcept
+{
+    const auto drive = [&inoutControls](input::Key key, bool isDown) {
+        if (inoutControls.IsDown[static_cast<usize>(key)] != isDown)
+        {
+            Record(&inoutControls,
+                   {
+                       .Transition = isDown == true ? input::KeyTransition::Down : input::KeyTransition::Up,
+                       .PhysicalKey = key,
+                   });
+        }
+    };
+    drive(input::Key::KeyW, walk.IsForwardDown);
+    drive(input::Key::Space, walk.IsJumpDown);
+    drive(input::Key::KeyE, walk.IsInteractDown);
+    outMotion = walk.Look;
+}
+
+/// Report a finished walk and save its path. True when the player reached the end of the plan.
+[[nodiscard]] bool FinishWalk(const math::Vector3d& eyeWorld) noexcept
+{
+    if (gWalk.Publish(eyeWorld) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "No walk result saved. Start again with an empty writable directory.");
+        return false;
+    }
+    const WalkOutcome outcome = gWalk.GetOutcome();
+    if (outcome == WalkOutcome::Reached)
+    {
+        LUDUS_LOG_INFO(LOG_PLAYER, "Walk reached its destination at {} {} {}.", eyeWorld.X, eyeWorld.Y, eyeWorld.Z);
+        return true;
+    }
+    LUDUS_LOG_ERROR(LOG_PLAYER,
+                    "Walk {} at step {} of {}, eye {} {} {}. Compare the plan with the World's Static Colliders there.",
+                    outcome == WalkOutcome::Stalled  ? "stalled"
+                    : outcome == WalkOutcome::Missed ? "missed its destination"
+                                                     : "ran out of time",
+                    gWalk.GetStep(),
+                    gWalk.GetStepCount(),
+                    eyeWorld.X,
+                    eyeWorld.Y,
+                    eyeWorld.Z);
+    return false;
 }
 
 constexpr uint32 SWITCH_FIXTURE_END = 12;
@@ -579,7 +629,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool isVisible = native.Width != 0 && native.Height != 0;
         const bool shouldStep = isVisible == true && skyControl.TakeStep() == true;
         const bool shouldSimulate = isVisible == true && (isPaused == false || shouldStep == true);
-        const float64 elapsed = shouldStep == true || shouldVerifyFixture == true || isTrial == true   ? TICK_SECONDS
+        const bool isTickScripted = isTrial == true || gWalk.IsEnabled() == true;
+        const float64 elapsed = shouldStep == true || shouldVerifyFixture == true || isTickScripted == true
+                                    ? TICK_SECONDS
                                 : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
                                                                                                        : 0;
         const uint64 previousFluidRevision = world.Simulation.Fluids.GetRevision();
@@ -591,9 +643,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             hasAdvanced = world.Simulation.Step();
         }
-        else if (shouldVerifyFixture == true || isTrial == true)
+        else if (shouldVerifyFixture == true || isTickScripted == true)
         {
-            if (shouldSimulate == true && (isTrial == true || frames > firstWorldFrame))
+            if (shouldSimulate == true && (isTickScripted == true || frames > firstWorldFrame))
             {
                 hasAdvanced = world.Simulation.AdvanceScriptedTick();
             }
@@ -665,7 +717,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool shouldVerifyBehavior = shouldVerifyFixture == true && world.Snapshot.Behaviors.IsEmpty() == false;
         const bool shouldVerifyFlicker = shouldVerifyFixture == true && shouldVerifyRoute == false &&
                                          world.Scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
-        if (shouldVerifyRoute == true)
+        if (gWalk.IsEnabled() == true)
+        {
+            motion = {};
+            if (hasPresented == true)
+            {
+                const WalkPose pose
+                {
+                    .EyeWorld = world.EyeWorld,
+                    .Yaw = world.Aim.Yaw,
+                    .SpeedMetresPerSecond = world.Spawn.Speed,
+                };
+                DriveWalk(gWalk.Sample(pose), controls, motion);
+                if (gWalk.GetOutcome() != WalkOutcome::Walking)
+                {
+                    return FinishWalk(world.EyeWorld);
+                }
+            }
+        }
+        else if (shouldVerifyRoute == true)
         {
             if (routeOrNull->GetPickups().IsEmpty() == false)
             {
@@ -737,7 +807,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const math::Vector3d priorEyeWorld = world.EyeWorld;
         PickupBinding* stagedPickupOrNull = nullptr;
         bool hasSequenceChange = false;
-        bool hasBehaviorChange = false;
+        BehaviorStage behaviorStage;
         bool hasSwitchChange = false;
         if (shouldSimulate == true)
         {
@@ -802,16 +872,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             constexpr float64 MAX_INTERACT_REACH =
                 static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
             constexpr float64 MAX_INTERACT_REACH_SQUARED = MAX_INTERACT_REACH * MAX_INTERACT_REACH;
-            const float64 behaviorDistanceSquared =
-                hasUnclaimedEntityPress == true || switchProbe.Decision == SwitchDecision::Ready
-                    ? world.Behavior.GetReachableDistanceSquared(world.EyeWorld)
-                    : MAX_INTERACT_REACH_SQUARED + 1;
+            const float64 behaviorDistanceSquared = hasPresented == true
+                                                        ? world.Behavior.GetReachableDistanceSquared(world.EyeWorld)
+                                                        : MAX_INTERACT_REACH_SQUARED + 1;
             const bool isSwitchReachable =
                 switchProbe.Decision == SwitchDecision::Ready && switchProbe.DistanceSquared <= behaviorDistanceSquared;
-            const DoorPrompt nextPrompt = doorwayOrNull != nullptr    ? DoorPrompt::Interact
-                                          : pickupOrNull != nullptr   ? DoorPrompt::Pickup
-                                          : isSwitchReachable == true ? DoorPrompt::ToggleLight
-                                                                      : DoorPrompt::None;
+            const bool hasProjectBehavior = behaviorDistanceSquared <= MAX_INTERACT_REACH_SQUARED;
+            const DoorPrompt nextPrompt = doorwayOrNull != nullptr     ? DoorPrompt::Interact
+                                          : pickupOrNull != nullptr    ? DoorPrompt::Pickup
+                                          : isSwitchReachable == true  ? DoorPrompt::ToggleLight
+                                          : hasProjectBehavior == true ? DoorPrompt::UseBehavior
+                                                                       : DoorPrompt::None;
             if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
             {
                 ShowDoorPrompt(native, nextPrompt);
@@ -908,24 +979,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                         isSwitchReachable == true ? switchProbe.DistanceSquared : behaviorDistanceSquared,
                 }) == true;
             const bool hasUnclaimedPress = hasUnclaimedEntityPress == true && hasSequenceInteraction == false;
-            const bool hasProjectBehavior = behaviorDistanceSquared <= MAX_INTERACT_REACH_SQUARED;
             hasSwitchChange = hasUnclaimedPress == true && (isSwitchReachable == true || hasProjectBehavior == false) &&
                               world.Switches.Stage(switchProbe, inputStep, world.Scene) == true;
-            hasBehaviorChange = hasUnclaimedPress == true && isSwitchReachable == false &&
-                                world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
+            if (hasUnclaimedPress == true && isSwitchReachable == false)
+            {
+                behaviorStage = world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
+            }
             hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
         }
-        const bool hasInteractionLightChange = hasSwitchChange == true || hasBehaviorChange == true;
+        const bool hasInteractionLightChange = hasSwitchChange == true || behaviorStage.HasLightChange == true;
         const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
-        const bool hasSkyChange =
-            world.Snapshot.Earth.Lights.IsEmpty() == false && (utcDays != stagedUtcDays || hasBehaviorChange == true);
+        const bool hasSkyChange = world.Snapshot.Earth.Lights.IsEmpty() == false &&
+                                  (utcDays != stagedUtcDays || behaviorStage.HasLightChange == true);
         if (hasSkyChange == true && world.SampleEarthSky(utcDays) == false)
         {
             return false;
         }
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
-        const bool hasInstanceChange = stagedPickupOrNull != nullptr || hasSequenceChange == true;
+        const bool hasInstanceChange =
+            stagedPickupOrNull != nullptr || hasSequenceChange == true || behaviorStage.HasDoorChange == true;
         const bool hasLightChange =
             hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true;
         const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
@@ -961,9 +1034,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                               hasInteractionLightChange == true ||
                                                                   hasFlickerChange == true || hasSkyChange == true,
                                                               hasInstanceChange);
-            if (hasBehaviorChange == true)
+            if (behaviorStage.HasLightChange == true || behaviorStage.HasDoorChange == true)
             {
-                world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+                world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
             }
             if (hasSwitchChange == true)
             {
@@ -1063,7 +1136,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             previous = time::NowTicks();
             hasPresented = true;
-            if (shouldVerifyFixture == true || gTrial.IsScripted() == true)
+            if (shouldVerifyFixture == true || gTrial.IsScripted() == true || gWalk.IsEnabled() == true)
             {
                 controls.Actions.RequestReset(input::ResetReason::FocusEntered, { .Focused = true });
             }
@@ -1299,7 +1372,7 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
     }
     inoutWorld.Reset();
     rhi::Shutdown();
-    if (isSuccessful == false)
+    if (isSuccessful == false && gWalk.GetOutcome() == WalkOutcome::Walking)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Play could not finish. Check the Metal device and the cooked World, then try again.");
@@ -1543,6 +1616,17 @@ int main(int argc, char** argv)
         gSkyControlDirectory = argv[argc - 1];
         argc -= SKY_OPTION_ARGUMENTS;
     }
+    constexpr int WALK_OPTION_ARGUMENTS = 3;
+    if (argc > WALK_OPTION_ARGUMENTS && std::string_view(argv[argc - WALK_OPTION_ARGUMENTS]) == WALK_OPTION)
+    {
+        if (gWalk.Open(argv[argc - 2], argv[argc - 1]) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Use {} <plan.json> <existing empty directory>.", WALK_OPTION);
+            logging::LogSystem::Shutdown();
+            return 1;
+        }
+        argc -= WALK_OPTION_ARGUMENTS;
+    }
     const std::string_view option = argc == REQUIRED_ARGUMENTS + 1 ? argv[REQUIRED_ARGUMENTS] : "";
     const bool shouldVerifyFixture = option == "--verify-fixture";
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
@@ -1604,7 +1688,8 @@ int main(int argc, char** argv)
                         "<directory> to capture one frame and exit. Add --bound-graphs <cooked generation> "
                         "[--graph <key>] [--configuration <id>] [--binding-revision <sha256|legacy>] to draw each "
                         "World with its bound render graph, and --check-bound-graph to check the starting World's "
-                        "choice and exit. Add --trace-render-logic to log the values of its render scripts.");
+                        "choice and exit. Add --verify-walk <plan.json> <empty directory> to walk a planned route. "
+                        "Add --trace-render-logic to log the values of its render scripts.");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

@@ -341,6 +341,41 @@ void AddBuiltInDisplayHints(QJsonArray& inoutComponents)
         inoutComponents[i] = component;
     }
 }
+/// Add Interact Behavior's optional Door after its target Light, in memory only like the display hints.
+void AddBuiltInBehaviorDoor(QJsonArray& inoutComponents)
+{
+    const QString behaviorId = QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data());
+    for (qsizetype i = 0; i < inoutComponents.size(); ++i)
+    {
+        QJsonObject component = inoutComponents[i].toObject();
+        if (component.value(QStringLiteral("id")) != QJsonValue(behaviorId))
+        {
+            continue;
+        }
+        QJsonArray properties = component.value(QStringLiteral("properties")).toArray();
+        qsizetype position = 0;
+        while (position < properties.size() &&
+               properties[position].toObject().value(QStringLiteral("id")) != QJsonValue(QStringLiteral("light")))
+        {
+            ++position;
+        }
+        properties.insert(
+            qMin(position + 1, properties.size()),
+            QJsonObject{
+                {QStringLiteral("id"), QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data())},
+                {QStringLiteral("label"), QStringLiteral("Door")},
+                {QStringLiteral("type"), QStringLiteral("entity")},
+                {QStringLiteral("default"), QString()},
+                {QStringLiteral("unit"), QString()},
+                {QStringLiteral("help"),
+                 QStringLiteral("Optional. Choose a visible entity with a Static Collider that the "
+                                "script can open. Opening removes it until Play restarts.")},
+            });
+        component.insert(QStringLiteral("properties"), properties);
+        inoutComponents[i] = component;
+        return;
+    }
+}
 bool ValidateEncodedObject(const QByteArray& bytes, foundation::int64 limit, QString& outError)
 {
     namespace parsing = foundation::parsing;
@@ -674,6 +709,7 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             AddBuiltInDisplayHints(components);
+            AddBuiltInBehaviorDoor(components);
             const QJsonArray celestialProperties = MakeWorldCelestialProperties();
             for (qsizetype i = 0; i < components.size(); ++i)
             {
@@ -1425,11 +1461,16 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true &&
                         c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()) &&
                         property == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_PROCEDURAL_WATER);
+                    // A behavior saved before doors existed opens none.
+                    const bool isOptionalDoor =
+                        HasBuiltInSchema() == true &&
+                        c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()) &&
+                        property == QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data());
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
                     if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
-                        isNewProbeVolumeField == true || isOptionalProceduralWater == true ||
+                        isNewProbeVolumeField == true || isOptionalProceduralWater == true || isOptionalDoor == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||

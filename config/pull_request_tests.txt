@@ -100,6 +100,7 @@ ludus_player_pickup_tests
 ludus_player_render_logic_tests
 ludus_player_sequence_tests
 ludus_player_switch_tests
+ludus_player_walk_trial_tests
 ludus_procedural_architecture_tests
 ludus_procedural_biome_tests
 ludus_procedural_character_tests

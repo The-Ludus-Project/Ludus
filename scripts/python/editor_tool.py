@@ -1296,7 +1296,8 @@ class Operation:
                                                                environ=engine_setup_environment(root, self._context.engine),
                                                                cancel_check=self._check_release_cancel))
                 self._writer.output(self._stage, "stdout", f"Selected Development engine: {sdk}\n")
-                create_project(self._project_path, name=self._options["name"], template_id="minimal",
+                create_project(self._project_path, name=self._options["name"],
+                               template_id=self._options.get("template", "minimal"),
                                engine_version="", local_sdk_prefix=sdk, cancel_check=self._check_release_cancel,
                                verify_staged=lambda staged: repair_project(staged, sdk=sdk, web_sdk=web, **options),
                                ci=ci, tools_ref=tools_ref, platforms=platforms)
@@ -1873,6 +1874,10 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
             raise ProtocolError("disable_web must be boolean")
         if not isinstance(message.get("github_ci", False), bool) or (operation != "project_create" and "github_ci" in message):
             raise ProtocolError("github_ci must be a project_create boolean")
+        if "template" in message:
+            from ludus_tools.templates import available_templates
+            if operation != "project_create" or message["template"] not in [name for name, _ in available_templates()]:
+                raise ProtocolError("template must name a bundled project template for project_create")
         if message.get("disable_web") and message.get("web_sdk"):
             raise ProtocolError("Choose browser setup or desktop-only repair, not both")
     if "platforms" in message or operation == "project_platforms":

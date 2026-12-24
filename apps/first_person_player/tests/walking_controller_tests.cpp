@@ -156,6 +156,51 @@ TEST_CASE("One cook tests several spawns and finds the floor each one lands on",
     CHECK(eyeWorld.Y == Catch::Approx(EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
 }
 
+TEST_CASE("A collider group opens without interrupting the walk and never closes on the player", "[first-person]")
+{
+    constexpr uint32 DOOR_GROUP = 7;
+    const Vector3d behindWallWorld{WALL_DISTANCE_METRES * 2, EYE_HEIGHT_METRES, 0};
+    StaticColliderInstance door = MakeWall();
+    door.Group = DOOR_GROUP;
+    const StaticColliderInstance instances[]{MakeFloor(), door};
+    WalkingController controller;
+    REQUIRE(controller.Start({instances}, SPAWN_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    Vector3d eyeWorld{};
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = controller.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X < WALL_DISTANCE_METRES - BODY_RADIUS_METRES + CONTACT_MARGIN_METRES);
+    CHECK(controller.HasLineOfSight(behindWallWorld) == false);
+
+    // Permanent geometry and unknown groups cannot be removed.
+    CHECK(controller.SetGroupEnabled(0, false) == false);
+    CHECK(controller.SetGroupEnabled(DOOR_GROUP + 1, false) == false);
+
+    // Open in mid-jump: the jump continues from the same pose.
+    eyeWorld = controller.Advance({}, FRAME_SECONDS, true);
+    REQUIRE(eyeWorld.Y > EYE_HEIGHT_METRES);
+    REQUIRE(controller.SetGroupEnabled(DOOR_GROUP, false) == true);
+    CHECK(controller.HasLineOfSight(behindWallWorld) == true);
+    const Vector3d risingWorld = controller.Advance({}, FRAME_SECONDS, false);
+    CHECK(risingWorld.X == eyeWorld.X);
+    CHECK(risingWorld.Y > eyeWorld.Y);
+
+    // The doorway cannot close on a body standing in it.
+    while (eyeWorld.X < WALL_DISTANCE_METRES)
+    {
+        eyeWorld = controller.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(controller.SetGroupEnabled(DOOR_GROUP, true) == false);
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = controller.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X > WALL_DISTANCE_METRES + BODY_RADIUS_METRES);
+    CHECK(controller.SetGroupEnabled(DOOR_GROUP, true) == true);
+    CHECK(controller.HasLineOfSight({0, EYE_HEIGHT_METRES, 0}) == false);
+}
+
 TEST_CASE("Crouch retains footing and standing requires clearance", "[first-person][traversal]")
 {
     const traversal::Room room;

@@ -31,6 +31,14 @@ target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather 
     PRIVATE Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
+# Walks a route through the player's controls and reports where it stops.
+add_library(ludus_player_walk_trial STATIC walk_trial.cpp)
+target_include_directories(ludus_player_walk_trial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_walk_trial
+    PUBLIC Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::Input
+    PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::FoundationParsingJson Ludus::GameplayCamera)
+ludus_apply_project_defaults(ludus_player_walk_trial)
+
 add_library(ludus_player_sequences STATIC player_sequence.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_sequences
@@ -175,6 +183,14 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_walking_tests COMMAND ludus_first_person_walking_tests)
     set_tests_properties(ludus_first_person_walking_tests PROPERTIES LABELS "unit;collision")
 
+    add_executable(ludus_player_walk_trial_tests tests/walk_trial_tests.cpp)
+    target_link_libraries(ludus_player_walk_trial_tests PRIVATE ludus_player_walk_trial Ludus::GameplayTraversal
+        Ludus::GameplayCamera Ludus::FoundationParsingJson ludus_test_files Catch2::Catch2WithMain Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_player_walk_trial_tests)
+    ludus_enable_test_exceptions(ludus_player_walk_trial_tests)
+    add_test(NAME ludus_player_walk_trial_tests COMMAND ludus_player_walk_trial_tests)
+    set_tests_properties(ludus_player_walk_trial_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
+
     add_executable(ludus_first_person_view_tests tests/player_view_tests.cpp)
     target_link_libraries(ludus_first_person_view_tests PRIVATE Ludus::FoundationMath Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_first_person_view_tests)
@@ -215,7 +231,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
         route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
-        ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_render_logic
+        ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_walk_trial ludus_player_render_logic
         ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
@@ -297,30 +313,43 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         set(world_behavior_directory "${CMAKE_CURRENT_BINARY_DIR}/world_behavior")
         set(world_behavior_cooker "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py")
         set(world_behavior_tools "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler")
-        add_custom_command(OUTPUT "${world_behavior_directory}/contract.h"
-            COMMAND "${Python3_EXECUTABLE}" "${world_behavior_cooker}"
-                --contract "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/contract.json"
-                --package "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/package.json"
-                --output "${world_behavior_directory}"
-                --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
-                --compiler "${world_behavior_tools}/luau-compile"
-                --analyzer "${world_behavior_tools}/luau-analyze"
-            DEPENDS "${world_behavior_cooker}" "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
-                behaviors/contract.json behaviors/package.json behaviors/toggle_light.luau
-            VERBATIM)
-        target_sources(ludus_first_person_player PRIVATE "${world_behavior_directory}/contract.h")
+        # The light contract is the first World Interact contract. The door contract adds a counter and OpenDoor.
+        set(world_behavior_light_source "${CMAKE_CURRENT_SOURCE_DIR}/behaviors")
+        set(world_behavior_door_source "${CMAKE_CURRENT_SOURCE_DIR}/behaviors/door")
+        foreach(world_behavior IN ITEMS light door)
+            set(world_behavior_source "${world_behavior_${world_behavior}_source}")
+            file(GLOB world_behavior_scripts CONFIGURE_DEPENDS "${world_behavior_source}/*.luau")
+            add_custom_command(OUTPUT "${world_behavior_directory}/${world_behavior}/contract.h"
+                COMMAND "${Python3_EXECUTABLE}" "${world_behavior_cooker}"
+                    --contract "${world_behavior_source}/contract.json"
+                    --package "${world_behavior_source}/package.json"
+                    --output "${world_behavior_directory}/${world_behavior}"
+                    --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                    --compiler "${world_behavior_tools}/luau-compile"
+                    --analyzer "${world_behavior_tools}/luau-analyze"
+                DEPENDS "${world_behavior_cooker}" "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
+                    "${world_behavior_source}/contract.json" "${world_behavior_source}/package.json"
+                    ${world_behavior_scripts}
+                VERBATIM)
+            target_sources(ludus_first_person_player PRIVATE "${world_behavior_directory}/${world_behavior}/contract.h")
+        endforeach()
         target_include_directories(ludus_first_person_player PRIVATE "${world_behavior_directory}")
         target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_FIRST_PERSON_BEHAVIOR)
         target_link_libraries(ludus_first_person_player PRIVATE Ludus::Behavior)
         if(LUDUS_BUILD_TESTS)
             add_test(NAME ludus_first_person_world_behavior
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
-                    "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}")
+                    "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light")
             set_tests_properties(ludus_first_person_world_behavior PROPERTIES TIMEOUT 180 LABELS "native;renderer")
+            add_test(NAME ludus_first_person_world_door
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                    --door "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light"
+                    "${world_behavior_directory}/door")
+            set_tests_properties(ludus_first_person_world_door PROPERTIES TIMEOUT 180 LABELS "native;renderer")
             if(LUDUS_BUILD_EDITOR)
                 add_test(NAME ludus_first_person_editor_behavior
                     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
-                        "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}"
+                        "$<TARGET_FILE:ludus_first_person_player>" "${world_behavior_directory}/light"
                         "$<TARGET_FILE:ludus_editor>" "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
                 set_tests_properties(ludus_first_person_editor_behavior PROPERTIES TIMEOUT 180 LABELS "native;editor")
             endif()

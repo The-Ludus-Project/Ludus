@@ -166,6 +166,7 @@ struct ToolLaunch
     QString SetupSdk;
     QString SetupWebSdk;
     QString ProjectName;
+    QString ProjectTemplate;
     bool PrepareEngine = false;
     bool DisableWeb = false;
     /// ProjectCreate only: also generate the GitHub Actions build/test workflow.
