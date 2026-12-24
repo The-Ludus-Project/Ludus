@@ -131,6 +131,7 @@ bool IsResourceIdText(std::string_view value, std::string_view kind) noexcept
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the node, then the number it must hold.
 bool IsNumberEqual(const JsonTree& tree, JsonIndex node, int64 expected) noexcept
 {
     PythonNumber value;

@@ -812,20 +812,17 @@ private:
         return true;
     }
 
-    /// Whether a restricted credit covers an asset of a binding or one of its dependencies.
-    [[nodiscard]] bool findRestrictedCredit(usize pack,
-                                            const EnvironmentBinding& binding,
-                                            usize& outCredit,
-                                            bool& outIsRestricted) noexcept
+    /// Find the restricted credit that covers an asset of a binding or one of its dependencies.
+    /// @param outCredit Index of the credit, or the pack's credit count when none is restricted.
+    [[nodiscard]] bool findRestrictedCredit(usize pack, const EnvironmentBinding& binding, usize& outCredit) noexcept
     {
         const EnvironmentPackManifest& manifest = mPlan.Packs[pack].GetManifest();
-        outIsRestricted = false;
+        outCredit = manifest.Credits.GetSize();
         const auto test = [&](std::string_view asset) noexcept {
             const usize credit = FindCredit(manifest, asset);
             if (manifest.Credits[credit].Redistribution == PackRedistribution::Restricted)
             {
                 outCredit = credit;
-                outIsRestricted = true;
             }
         };
         if (binding.Assets.IsEmpty() == true && binding.Provider == pack)
@@ -892,12 +889,11 @@ private:
             for (const EnvironmentBinding& binding : mPlan.Bindings)
             {
                 usize credit = 0;
-                bool isRestricted = false;
-                if (findRestrictedCredit(pack, binding, credit, isRestricted) == false)
+                if (findRestrictedCredit(pack, binding, credit) == false)
                 {
                     return false;
                 }
-                if (isRestricted == true && addRestriction(pack, credit, binding.Name) == false)
+                if (credit < manifest.Credits.GetSize() && addRestriction(pack, credit, binding.Name) == false)
                 {
                     return false;
                 }

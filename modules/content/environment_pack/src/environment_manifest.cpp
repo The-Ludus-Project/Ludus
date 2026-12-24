@@ -24,9 +24,9 @@ constexpr std::string_view CLIMATE_COVER_PREFIX = "climate/";
 /// Append an element, reporting an allocation failure.
 template <typename ElementType>
 [[nodiscard]] bool
-TryAppend(foundation::Array<ElementType>& inoutItems, ElementType&& other, FindingCollector& inoutFindings) noexcept
+TryAppend(foundation::Array<ElementType>& inoutItems, ElementType element, FindingCollector& inoutFindings) noexcept
 {
-    if (inoutItems.TryAdd(std::move(other)) == false)
+    if (inoutItems.TryAdd(std::move(element)) == false)
     {
         inoutFindings.FailAllocation();
         return false;
@@ -108,7 +108,7 @@ template <typename ElementType, typename GetType>
         return inoutReader.CheckMembers(element, path, {"id", "version"}) == true &&
                inoutReader.ReadIdentifier(element, path, "id", requirement.Id) == true &&
                inoutReader.ReadVersion(element, path, "version", requirement.Minimum) == true &&
-               TryAppend(outRequirements, std::move(requirement), findings) == true;
+               TryAppend(outRequirements, requirement, findings) == true;
     };
     return ReadElements(inoutReader, root, {}, member, false, MAX_PACK_REQUIREMENTS, read) == true &&
            AreUnique(
@@ -127,7 +127,7 @@ ReadClimates(SourceReader& inoutReader, JsonValue root, foundation::Array<PackCl
         return inoutReader.CheckMembers(element, path, {"id", "path"}) == true &&
                inoutReader.ReadIdentifier(element, path, "id", climate.Id) == true &&
                inoutReader.ReadPath(element, path, "path", true, CLIMATE_SUFFIX, climate.Path) == true &&
-               TryAppend(outClimates, std::move(climate), findings) == true;
+               TryAppend(outClimates, climate, findings) == true;
     };
     return ReadElements(inoutReader, root, {}, "climates", false, MAX_PACK_CLIMATES, read) == true &&
            AreUnique(
@@ -145,7 +145,7 @@ ReadClimates(SourceReader& inoutReader, JsonValue root, foundation::Array<PackCl
         return inoutReader.CheckMembers(element, path, {"id", "resource"}) == true &&
                inoutReader.ReadIdentifier(element, path, "id", audio.Id) == true &&
                inoutReader.ReadResource(element, path, "resource", audio.Resource) == true &&
-               TryAppend(outAudio, std::move(audio), findings) == true;
+               TryAppend(outAudio, audio, findings) == true;
     };
     return ReadElements(inoutReader, root, {}, "audio", false, MAX_PACK_AUDIO, read) == true &&
            AreUnique(
@@ -174,7 +174,7 @@ ReadClimates(SourceReader& inoutReader, JsonValue root, foundation::Array<PackCl
                                   {"Write the file's path below the pack directory with '/' separators."});
             return false;
         }
-        return TryAppend(outPaths, std::move(file), findings);
+        return TryAppend(outPaths, file, findings);
     };
     return ReadElements(inoutReader, root, {}, member, false, MAX_PACK_FILES, read) == true &&
            AreUnique(
@@ -199,7 +199,7 @@ ReadProfiles(SourceReader& inoutReader, JsonValue root, foundation::Array<PackId
                                   {"Use a World budget profile such as ", DEFAULT_ENVIRONMENT_PROFILE, "."});
             return false;
         }
-        return TryAppend(outProfiles, std::move(profile), findings);
+        return TryAppend(outProfiles, profile, findings);
     };
     return ReadElements(inoutReader, root, {}, "profiles", true, MAX_PACK_PROFILES, read) == true &&
            AreUnique(
@@ -264,7 +264,7 @@ ReadMaterials(SourceReader& inoutReader, JsonValue root, foundation::Array<PackM
         return inoutReader.CheckMembers(element, path, {"mesh", "material"}) == true &&
                inoutReader.ReadResource(element, path, "mesh", entry.Mesh) == true &&
                inoutReader.ReadResource(element, path, "material", entry.Material) == true &&
-               TryAppend(outMaterials, std::move(entry), findings) == true;
+               TryAppend(outMaterials, entry, findings) == true;
     };
     return ReadElements(inoutReader, root, {}, "materials", false, MAX_PACK_MATERIALS, read) == true &&
            AreUnique(
@@ -341,7 +341,7 @@ ReadCredit(SourceReader& inoutReader, JsonValue element, std::string_view path, 
                                   {"Copy the ID from the pack's catalog."});
             return false;
         }
-        return TryAppend(outCredit.Covers, std::move(asset), findings);
+        return TryAppend(outCredit.Covers, asset, findings);
     };
     return ReadElements(inoutReader, element, path, "covers", false, MAX_PACK_CREDIT_COVERS, read);
 }

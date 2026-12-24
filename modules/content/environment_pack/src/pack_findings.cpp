@@ -129,6 +129,7 @@ PackStatus FindingCollector::GetStatus() const noexcept
 
 void FindingCollector::add(PackFindingCode code,
                            bool isBlocking,
+                           // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the order of PackFinding's members.
                            TextParts binding,
                            TextParts message,
                            TextParts repair) noexcept

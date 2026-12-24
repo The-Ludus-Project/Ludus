@@ -111,8 +111,8 @@ struct PackLodLevel final
 /// @brief The coarser levels of one bound mesh. The mesh itself is level zero.
 struct PackLodChain final
 {
-    content::ResourceId Mesh{};                                         ///< Mesh a palette binds.
-    foundation::FixedArray<PackLodLevel, MAX_PACK_LOD_LEVELS> Levels{}; ///< One or more coarser levels.
+    content::ResourceId Mesh{};                                       ///< Mesh a palette binds.
+    foundation::FixedArray<PackLodLevel, MAX_PACK_LOD_LEVELS> Levels; ///< One or more coarser levels.
 };
 
 /// @brief The material that draws one bound mesh. A cooked mesh names no material itself.
