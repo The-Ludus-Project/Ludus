@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ludus_tools import cli, create, release, release_model as model
+from ludus_tools.environment_credits import stage_environment_credits
 from ludus_tools.errors import ToolingError
 from ludus_tools.package_native import executable_identity, validate_native, POLICY
 from ludus_tools.package_verify import extract_archive, file_digest, inventory, verify_package
@@ -93,6 +94,71 @@ class ReleaseModelTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which(CLANG_CXX) and shutil.which("readelf"), f"requires Clang {PINNED_LLVM_MAJOR} and readelf")
+class EnvironmentCreditsTests(unittest.TestCase):
+    """LA4: every packager stages pack credits through one function."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.project, self.payload = Path(temp.name) / "project", Path(temp.name) / "payload"
+        self.payload.mkdir()
+        self.packs = self.project / "environment-packs"
+        for name, text in (("credits/CREDITS.txt", "Meadow by Ludus\n"), ("credits/ludus.meadow/ludus.txt", "MIT\n"),
+                           ("biomes/meadow.biome.json", "{}\n")):
+            path = self.packs / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.credit = {"pack": "ludus.meadow", "id": "ludus", "title": "Meadow", "license": "MIT",
+                       "redistribution": "with_notice"}
+
+    def lock(self, **changes):
+        files = [{"path": path.relative_to(self.packs).as_posix(), "sha256": file_digest(path)}
+                 for path in sorted(self.packs.rglob("*")) if path.is_file() and path.name != "environment.lock.json"]
+        (self.packs / "environment.lock.json").write_text(
+            json.dumps({"schema": 1, "files": files, "credits": [self.credit], **changes}))
+
+    def reject(self, text):
+        with self.assertRaises(ToolingError) as caught:
+            stage_environment_credits(self.project, self.payload)
+        self.assertIn(text, str(caught.exception))
+        self.assertFalse((self.payload / "licenses/Environment/CREDITS.txt").exists())
+
+    def test_project_without_packs_is_unchanged(self):
+        shutil.rmtree(self.packs)
+        self.assertFalse(stage_environment_credits(self.project, self.payload))
+        self.assertEqual(list(self.payload.iterdir()), [])
+
+    def test_credits_and_notices_are_packaged(self):
+        self.lock()
+        self.assertTrue(stage_environment_credits(self.project, self.payload))
+        self.assertEqual([record["path"] for record in inventory(self.payload)],
+                         ["licenses/Environment/CREDITS.txt", "licenses/Environment/ludus.meadow/ludus.txt"])
+        self.assertEqual((self.payload / "licenses/Environment/CREDITS.txt").read_text(), "Meadow by Ludus\n")
+
+    def test_restricted_binding_is_named(self):
+        self.credit.update(redistribution="restricted", restricted_bindings=["palette[meadow/grass]"])
+        self.lock()
+        self.reject("palette[meadow/grass] uses 'Meadow' (MIT) from pack ludus.meadow")
+
+    def test_unknown_terms_are_not_permission(self):
+        self.credit["redistribution"] = "maybe"
+        self.lock()
+        self.reject("may not be redistributed")
+
+    def test_edited_missing_and_unsafe_files_fail(self):
+        self.lock()
+        (self.packs / "biomes/meadow.biome.json").write_text("{ }\n")
+        self.reject("biomes/meadow.biome.json differs from its lock")
+        self.lock(files=[{"path": "../outside.txt", "sha256": "0" * 64}])
+        self.reject("unsafe path")
+        self.lock(files=[])
+        self.reject("lists no credits")
+        self.lock(schema=2)
+        self.reject("does not match schema 1")
+        (self.packs / "environment.lock.json").unlink()
+        self.reject("is missing or unreadable")
+
+
 class ArchiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

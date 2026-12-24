@@ -46,10 +46,15 @@ void WriteUnsigned(int descriptor, usize value) noexcept
 
 void WriteDigest(const procedural::GenerationDigest& digest) noexcept
 {
-    for (const uint8 byte : digest.Data)
+    WriteHexadecimal(1, digest.Data);
+}
+
+void WriteHexadecimal(int descriptor, foundation::BorrowedView<const uint8> bytes) noexcept
+{
+    for (const uint8 byte : bytes)
     {
         const char text[2] = {HEX_DIGITS[(byte >> HEX_DIGIT_BITS) & HEX_DIGIT_MASK], HEX_DIGITS[byte & HEX_DIGIT_MASK]};
-        WriteAll(1, std::string_view(text, 2));
+        WriteAll(descriptor, std::string_view(text, 2));
     }
 }
 

@@ -594,6 +594,8 @@ add_subdirectory(modules/content/scene_cook)
 # Cooked curves/surfaces geometry codecs, loading and publication (G5).
 add_subdirectory(modules/geometry/content)
 add_subdirectory(modules/audio/content)
+# Versioned environment packs over the biome, scene cook and audio content stores (LA4).
+add_subdirectory(modules/content/environment_pack)
 # Audio configuration schema and Live mix owner; links Audio and FoundationConfig.
 add_subdirectory(modules/audio/configuration)
 add_subdirectory(modules/runtime/resources)
@@ -848,6 +850,10 @@ if(TARGET Ludus::Text)
     ludus_sdk_register_dependency(harfbuzz "14.5.1" "MIT-modern" bundled)
 endif()
 
+if(TARGET Ludus::EnvironmentPack)
+    ludus_sdk_register_component(EnvironmentPack)
+    ludus_sdk_register_feature(EnvironmentPack)
+endif()
 if(TARGET Ludus::SceneCook)
     ludus_sdk_register_component(SceneCook)
     ludus_sdk_register_feature(SceneCook)

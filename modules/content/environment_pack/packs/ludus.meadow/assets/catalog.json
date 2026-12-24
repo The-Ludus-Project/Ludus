@@ -1,0 +1,201 @@
+{
+  "resources": {
+    "material/1dc11b79-d50e-52b1-a67e-991c54a8f716": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 566,
+      "dependencies": [
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181"
+      ],
+      "dependency_keys": {
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181": "7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac"
+      },
+      "key": "f9c04d517bbbce74af36fcd107cce2850c4e1ef744d50a1cbed03faa2d60ee7f",
+      "kind": "material",
+      "path": "assets/objects/f9c04d517bbbce74af36fcd107cce2850c4e1ef744d50a1cbed03faa2d60ee7f.bin",
+      "sha256": "81ab5bd5694a84046c71063da851fc701fc278b5f0111628424a15ad3de1667e"
+    },
+    "material/25dea454-d373-54e7-8f0b-e9064aa32c70": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 570,
+      "dependencies": [
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181"
+      ],
+      "dependency_keys": {
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181": "7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac"
+      },
+      "key": "8f29b7928d58aeab768778b6d7c00adf148d5d5ae827b7cab7326517b2c0f528",
+      "kind": "material",
+      "path": "assets/objects/8f29b7928d58aeab768778b6d7c00adf148d5d5ae827b7cab7326517b2c0f528.bin",
+      "sha256": "75b166ac5cd611e5459ee2ceea3246fe3a08e3bae3a87766501189706bd96da2"
+    },
+    "material/944ea5b6-a645-5e24-a58d-e5305d757d88": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 577,
+      "dependencies": [
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181"
+      ],
+      "dependency_keys": {
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181": "7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac"
+      },
+      "key": "94f2ca2fd79238de4b256794b9ae38af5608e08b1202b9287e23738a6e6a8fbe",
+      "kind": "material",
+      "path": "assets/objects/94f2ca2fd79238de4b256794b9ae38af5608e08b1202b9287e23738a6e6a8fbe.bin",
+      "sha256": "44875f0e60233d3dbf3cc9478c7d35664766fb76a4702aa52ea311adc40be85d"
+    },
+    "material/9d928357-3938-59e9-8216-96f467441abe": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 577,
+      "dependencies": [
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181"
+      ],
+      "dependency_keys": {
+        "texture/e495e383-3b12-528a-b292-6f654ad7c181": "7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac"
+      },
+      "key": "9565049bbd0b7836f50e60cb2ab51b1a619a8af521b7d8561a2b1a2807463183",
+      "kind": "material",
+      "path": "assets/objects/9565049bbd0b7836f50e60cb2ab51b1a619a8af521b7d8561a2b1a2807463183.bin",
+      "sha256": "9a10b404831dcdc2ce02531003a99d05ba7239ec2d74a37c744ba085eb1939ed"
+    },
+    "mesh/4868935a-dbea-5c61-99ab-46466a05a482": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 6560,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "f5d479d4cf743d945137578df41a14dc1f6d80e3f22b74581a61a2799810ec1e",
+      "kind": "mesh",
+      "path": "assets/objects/f5d479d4cf743d945137578df41a14dc1f6d80e3f22b74581a61a2799810ec1e.bin",
+      "sha256": "98676204338c4fed47f076fee628840594468b31ffb7fa70400ddd4212144178"
+    },
+    "mesh/6fdd7527-777c-54c2-9c8e-164f1e124eb5": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 1568,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "071f1a928d8b115e147176985ba2f49a511c958550a348154cfb5b1599a3d13f",
+      "kind": "mesh",
+      "path": "assets/objects/071f1a928d8b115e147176985ba2f49a511c958550a348154cfb5b1599a3d13f.bin",
+      "sha256": "3571bf5aa2b0fc2a1dd4377e849196cbda4dfe3277c2eecd5c31beaf2c602c06"
+    },
+    "mesh/96b34593-3140-56d5-bc4b-0b7369f7066d": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 1688,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "6d3f4cb3fed8568c14f8045ddbe45bceac7d72a2adb671e69690c204bfbd53ea",
+      "kind": "mesh",
+      "path": "assets/objects/6d3f4cb3fed8568c14f8045ddbe45bceac7d72a2adb671e69690c204bfbd53ea.bin",
+      "sha256": "94ecd79967297613c976c6264dfb0ed6625a2c639dd24d660655df0455eb02a2"
+    },
+    "mesh/f4c8e8be-efa2-507e-94b9-c3ebb36464f2": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 7496,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "684182c69410ac4846fdc8c3652ab4aaf6a3fd3f7d0dac209aebd5492c169372",
+      "kind": "mesh",
+      "path": "assets/objects/684182c69410ac4846fdc8c3652ab4aaf6a3fd3f7d0dac209aebd5492c169372.bin",
+      "sha256": "d28155570e2a9a0ca98825e243f5001828235c0604dcb60c590c673de213903c"
+    },
+    "texture/e495e383-3b12-528a-b292-6f654ad7c181": {
+      "build": {
+        "importer": "ludus-scene-v1",
+        "publisher_sha256": "ba9bd32092878c5ba7e06d1c8472ddabb805e51e6a72c5a460cfb5a87f3c96e1",
+        "schema": 2,
+        "settings": {
+          "import_options": {},
+          "profile": "resident-reference-v1"
+        },
+        "source_inputs_sha256": "d053342ffebeef78cf7e9029a982312001b4a68c8374982782e6ff78a97292ca",
+        "target": "portable-rgba8-f32-le-v6"
+      },
+      "bytes": 76,
+      "dependencies": [],
+      "dependency_keys": {},
+      "key": "7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac",
+      "kind": "texture",
+      "path": "assets/objects/7281351cf2bafae7e46e2696cbc1c7b4a2bf45c9f3b3fa37af63a71d9b9f82ac.bin",
+      "sha256": "7981c764adb03afb4cf688756f882e5109a44f6c70bd98e728f7e9f16338436b"
+    }
+  },
+  "version": 1
+}

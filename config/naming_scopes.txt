@@ -14,6 +14,7 @@ modules/content/procedural/character
 modules/content/procedural/core
 modules/content/procedural/environment
 modules/content/procedural/biome
+modules/content/environment_pack
 modules/content/procedural/climate
 modules/content/procedural/storage
 modules/content/terrain

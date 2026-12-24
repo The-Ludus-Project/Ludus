@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "ludus.ground",
+  "version": "1.0.0",
+  "name": "Ludus ground materials",
+  "profiles": [
+    "native-desktop-1080p60"
+  ],
+  "credits": [
+    {
+      "id": "ludus",
+      "title": "Ground materials",
+      "attribution": "The Ludus Project",
+      "source": "https://github.com/The-Ludus-Project/Ludus",
+      "license": "MIT",
+      "redistribution": "with_notice",
+      "notice": "notices/LICENSE.txt"
+    }
+  ]
+}
