@@ -22,6 +22,8 @@
 //   ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]
 //                             [--baseline-terrain DIR] [--baseline-climate FILE]
 //   ludus-cook biome inspect  ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z
+//   ludus-cook pack check --library DIR [--library DIR]...
+//   ludus-cook pack {resolve|install} PROJECT --library DIR [--library DIR]...
 //
 // `cook` writes OUTPUT/scene.luscn, OUTPUT/manifest.json and OUTPUT/LICENSE.txt
 // and prints the manifest. `pbrt`, `gltf`, `obj` and `import` write
@@ -48,10 +50,13 @@
 // a recipe and prints digests and coverage; with a baseline it classifies that first, updates it and prints the
 // affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are relative to ROOT
 // (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
-// #biome-classification-eg2-implemented). Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130
-// cancelled.
+// #biome-classification-eg2-implemented). `pack check` resolves every pack of the libraries in each profile it
+// declares; `pack resolve` resolves PROJECT's ludus.environment.json and reports what an installation would change,
+// without writing; `pack install` publishes it (docs/architecture/open-world.md#environment-packs-la4-implemented).
+// Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
 
 #include "biome_command.h"
+#include "pack_command.h"
 #include "tool_output.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
@@ -169,7 +174,9 @@ int PrintUsage() noexcept
              "       ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]\n"
              "       ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]"
              " [--baseline-terrain DIR] [--baseline-climate FILE]\n"
-             "       ludus-cook biome inspect ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z\n");
+             "       ludus-cook biome inspect ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z\n"
+             "       ludus-cook pack check --library DIR [--library DIR]...\n"
+             "       ludus-cook pack {resolve|install} PROJECT --library DIR [--library DIR]...\n");
     return EXIT_USAGE;
 }
 
@@ -703,6 +710,11 @@ int RunCommand(int argc, char** argv) noexcept
     if (argc >= 2 && std::string_view(argv[1]) == "biome")
     {
         const int status = ludus::tools::cook::RunBiome(argc, argv);
+        return status == EXIT_USAGE ? PrintUsage() : status;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "pack")
+    {
+        const int status = ludus::tools::cook::RunPack(argc, argv);
         return status == EXIT_USAGE ? PrintUsage() : status;
     }
     return PrintUsage();

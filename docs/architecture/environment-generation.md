@@ -123,6 +123,9 @@ It holds no placement: the foliage cooker keeps placement, and
   palette digests are SHA-256 over the canonical fields, so they do not depend on
   the order in which an author wrote sets, definitions or bindings.
 
+[Environment packs](open-world.md#environment-packs-la4-implemented) distribute
+definitions, recipes and palettes with the assets they bind.
+
 In the Editor choose **Tools → Biome Definitions…**. The dialog lists the
 project's definitions and palettes; **Add library folder…** adds shared
 definitions. **Check** validates the library and each palette against the

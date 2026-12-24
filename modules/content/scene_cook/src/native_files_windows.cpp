@@ -428,6 +428,63 @@ private:
     (void)FindClose(search);
     return status;
 }
+
+/// Add the files below the directory named by inoutPath to inoutCount without following reparse points;
+/// inoutPath is restored before returning.
+[[nodiscard]] Status
+CountDirectoryFiles(WidePath& inoutPath, usize length, uint32 depth, usize maximum, usize& inoutCount) noexcept
+{
+    if (depth > MAX_REMOVE_DEPTH || length + SEARCH_SUFFIX_UNITS > inoutPath.GetSize())
+    {
+        return Status::IoError;
+    }
+    inoutPath[length] = L'\\';
+    inoutPath[length + 1] = L'*';
+    inoutPath[length + 2] = L'\0';
+    WIN32_FIND_DATAW entry{};
+    const HANDLE search =
+        FindFirstFileExW(inoutPath.GetData(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, 0);
+    inoutPath[length] = L'\0';
+    if (search == INVALID_HANDLE_VALUE)
+    {
+        return IsMissingError(GetLastError()) == true ? Status::Ok : Status::IoError;
+    }
+    Status status = Status::Ok;
+    do
+    {
+        const std::wstring_view name(entry.cFileName);
+        if (name == L"." || name == L"..")
+        {
+            continue;
+        }
+        const bool isDirectory = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool isReparsePoint = (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if (isDirectory == false || isReparsePoint == true)
+        {
+            ++inoutCount;
+            status = inoutCount > maximum ? Status::Limit : Status::Ok;
+        }
+        else if (length + 1 + name.size() + 1 > inoutPath.GetSize())
+        {
+            status = Status::IoError;
+        }
+        else
+        {
+            inoutPath[length] = L'\\';
+            std::memcpy(inoutPath.GetData() + length + 1, name.data(), name.size() * sizeof(wchar_t));
+            const usize childLength = length + 1 + name.size();
+            inoutPath[childLength] = L'\0';
+            status = CountDirectoryFiles(inoutPath, childLength, depth + 1, maximum, inoutCount);
+            inoutPath[length] = L'\0';
+        }
+    } while (status == Status::Ok && FindNextFileW(search, &entry) != FALSE);
+    if (status == Status::Ok && GetLastError() != ERROR_NO_MORE_FILES)
+    {
+        status = Status::IoError;
+    }
+    (void)FindClose(search);
+    return status;
+}
 } // namespace
 
 Status ResolveDirectory(std::string_view path, foundation::String& outPath) noexcept
@@ -864,6 +921,23 @@ Status MakeTemporaryDirectory(std::string_view parent, std::string_view prefix, 
         }
     }
     return Status::IoError;
+}
+
+Status CountTreeFiles(std::string_view path, usize maximum, usize& outCount) noexcept
+{
+    WidePath wide;
+    if (TryMakeWidePath(path, wide) == false)
+    {
+        return Status::Invalid;
+    }
+    usize count = 0;
+    const usize length = std::wstring_view(wide.GetData()).size();
+    const Status status = CountDirectoryFiles(wide, length, 0, maximum, count);
+    if (status == Status::Ok)
+    {
+        outCount = count;
+    }
+    return status;
 }
 
 Status RemoveTree(std::string_view path) noexcept
