@@ -118,6 +118,24 @@
       "input": "RayLaunch",
       "output": "Radiance",
       "bindings": []
+    },
+    {
+      "id": "RunEdgeVisibilityCaseRecords",
+      "stage": "compute",
+      "source": "main_shaders/edge_visibility_records.slang",
+      "function": "RunEdgeVisibilityCaseRecords",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
+    },
+    {
+      "id": "ResolveEdgeVisibilityCaseRecords",
+      "stage": "compute",
+      "source": "main_shaders/edge_visibility_records.slang",
+      "function": "ResolveEdgeVisibilityCaseRecords",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": []
     }
   ],
   "techniques": [

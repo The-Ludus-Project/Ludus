@@ -68,6 +68,39 @@ The probe loads the emitted WGSL directly into Chromium. Its scope is
 [output initialization](../../modules/tooling/shader-language.md#output-initializers)
 and copy-out on WebGPU. The packaged player and browser RHI have separate tests.
 
+## Edge record parity on WebGPU
+
+WebGPU cooks a scene-compute kernel only when the graph passes its records
+through an ordered structured Buffer. The `edge_hit` and `edge_visibility`
+fixtures therefore have `Records` configurations (and `RecordsLoop` for the
+triangle loop) beside their word-buffer ones. `tools/web-edge-parity-probe`
+compiles the native test source, `render_graph_edge_record_tests.cpp`, to Wasm
+with the CPU twin. It draws the cooked graphs through the engine's WebGPU
+backend, reads the records back and makes the same comparisons as the Vulkan,
+Metal and Direct3D 12 suites. `tools/web-catch2` stands in for Catch2.
+
+The cook needs the host shader tools and `luslc`, so the probe is off by
+default. After building the native tests and installing the browser
+dependencies above, run these commands from the repository root:
+
+```sh
+cmake --preset web-emscripten-development -DLUDUS_BUILD_WEB_EDGE_PARITY=ON \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross" \
+  -DLUDUS_LUSLC="$PWD/out/build/linux-clang-debug/tools/luslc/luslc"
+cmake --build out/build/web-emscripten-development --target ludus_web_edge_parity_probe
+node tools/web-browser-tests/edge_parity.mjs out/build/web-emscripten-development
+LUDUS_QA_GPU=hardware node tools/web-browser-tests/edge_parity.mjs out/build/web-emscripten-development
+```
+
+The first Node command requires SwiftShader and the second rejects fallback
+adapters. Set `LUDUS_QA_BROWSER` to use an installed Chromium instead of the
+pinned one. The browser must support WebAssembly JavaScript Promise
+Integration, because the tests wait for the GPU inside Wasm. The report prints
+the browser version, adapter and assertion count for the
+[GPU coverage ledger](../gpu-coverage-ledger.md). CI does not run this probe.
+
 ## Browser editor viewport
 
 After building the [browser editor payload](../browser-editor.md), run its actual

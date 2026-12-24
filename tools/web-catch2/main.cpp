@@ -1,5 +1,5 @@
-// Runs the RV1 and RV2 render variable tests in Wasm. The test sources are the native ones; see catch2/ beside this
-// file and docs/development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events.
+// Runs the test cases of a Wasm probe that compiles native test sources against catch2/ beside this file, and prints
+// one LUDUS_WEB_TEST_RESULT line.
 #include <catch2/catch_test_macros.hpp>
 
 #include <cinttypes>
@@ -12,6 +12,7 @@ namespace
 {
 TestCase* FirstOrNull = nullptr;
 TestCase* LastOrNull = nullptr;
+foundation::uint32 AssertionCount = 0;
 foundation::uint32 FailureCount = 0;
 bool IsSkipped = false;
 } // namespace
@@ -27,6 +28,12 @@ TestCase::TestCase(const char* name, void (*run)()) noexcept : Name(name), Run(r
         LastOrNull->NextOrNull = this;
     }
     LastOrNull = this;
+}
+
+bool CountAssertion(bool hasPassed) noexcept
+{
+    ++AssertionCount;
+    return hasPassed;
 }
 
 void ReportFailure(const char* file, foundation::int32 line, const char* expression) noexcept
@@ -95,10 +102,12 @@ bool RunTestCases() noexcept
             ++passed;
         }
     }
-    std::printf("LUDUS_WEB_RENDER_VARIABLES_RESULT passed=%" PRIu32 " failed=%" PRIu32 " skipped=%" PRIu32 "\n",
+    std::printf("LUDUS_WEB_TEST_RESULT passed=%" PRIu32 " failed=%" PRIu32 " skipped=%" PRIu32 " assertions=%" PRIu32
+                "\n",
                 passed,
                 failed,
-                skipped);
+                skipped,
+                AssertionCount);
     return failed == 0 && passed > 0;
 }
 } // namespace
