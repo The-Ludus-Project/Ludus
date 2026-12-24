@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/transform.hpp>
@@ -19,6 +20,9 @@ struct StaticColliderInstance final
     foundation::BorrowedView<const foundation::uint32> TriangleIndices;
     /// Transform applied to positions during cooking.
     foundation::math::Affine3 MeshToWorld{};
+    /// Zero for permanent geometry. Instances sharing a nonzero value, such as the parts of one door, form a group
+    /// that SetGroupEnabled takes out of collision and puts back.
+    foundation::uint32 Group = 0;
 };
 
 /// Upright square-footprint collision box and camera offset, in metres.
@@ -217,6 +221,14 @@ public:
     /// Test the open segment between the active eye and a point in world metres against cooked static surfaces.
     /// Returns false for an unplaced player or an invalid query. The endpoint may lie on a surface.
     [[nodiscard]] bool HasLineOfSight(foundation::math::Vector3d targetWorld) const noexcept;
+    /// Take a collider group out of collision, or put it back, without cooking again. Pose, velocity and pending
+    /// input continue, so a door can open while the player moves. Every group starts enabled after Start or Cook, and
+    /// a later Place keeps the current choice.
+    /// @param group Nonzero StaticColliderInstance::Group of the cooked instances.
+    /// @param isEnabled False removes the group from walking and line-of-sight queries. True puts it back.
+    /// @return False, with collision unchanged, for an unknown group or when a surface of the group would overlap the
+    /// placed body.
+    [[nodiscard]] bool SetGroupEnabled(foundation::uint32 group, bool isEnabled) noexcept;
     /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
     void Reset() noexcept;
     /// Preview the assisted step from the accepted pose with the supplied current game eligibility.
@@ -246,10 +258,24 @@ private:
         bool IsWalkable = false;
     };
 
+    /// World-space triangles of the permanent geometry or of one collider group.
+    struct ColliderSet final
+    {
+        /// Triangles whose face can support the player (floors, treads, slopes up to 45 degrees). Uncooked for none.
+        physics::collision::TriangleMesh Support;
+        /// Every other admitted triangle (walls, risers, steep slopes). Uncooked for none.
+        physics::collision::TriangleMesh Obstacle;
+        foundation::uint32 Group = 0;
+        bool IsEnabled = true;
+    };
+
     /// @endcond
 
     [[nodiscard]] StartStatus build(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    [[nodiscard]] static StartStatus cookSet(foundation::BorrowedView<const StaticColliderInstance> instances,
+                                             ColliderSet& inoutSet) noexcept;
     [[nodiscard]] bool hasGeometry() const noexcept;
+    [[nodiscard]] static Hit chooseNearest(const Hit& first, const Hit& second) noexcept;
     [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,
                                       foundation::math::Vector3d centerWorld,
                                       foundation::math::Vector3d movementWorld,
@@ -270,11 +296,8 @@ private:
     void walk(foundation::math::Vector3d movementWorld) noexcept;
     [[nodiscard]] JumpResult tick(foundation::math::Vector3d velocityWorld, bool shouldJump) noexcept;
 
-    /// Static Collider triangles, in world space, whose face can support the player (floors, treads, slopes up
-    /// to 45 degrees). Uncooked when the World has none.
-    physics::collision::TriangleMesh mSupportMesh;
-    /// Every other admitted Static Collider triangle (walls, risers, steep slopes). Uncooked when the World has none.
-    physics::collision::TriangleMesh mObstacleMesh;
+    /// The permanent geometry, then one set per collider group.
+    foundation::Array<ColliderSet> mColliders;
     foundation::math::Vector3d mSpawnCenterWorld{};
     foundation::math::Vector3d mCenterWorld{};
     /// Lowest collider point; falling this far below it returns the player to the spawn.

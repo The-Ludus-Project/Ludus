@@ -6,6 +6,7 @@
 
 QT_BEGIN_NAMESPACE
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -26,6 +27,8 @@ private:
     QLineEdit* Name_ = nullptr;
     QLineEdit* Location_ = nullptr;
     QLineEdit* Sdk_ = nullptr;
+    QComboBox* mTemplateOrNull = nullptr;
+    QLabel* mTemplateNoteOrNull = nullptr;
     QCheckBox* mGitHubCiOrNull = nullptr;
     QLabel* mGitHubCiNoteOrNull = nullptr;
     TargetPlatformChooser* mPlatformsOrNull = nullptr;

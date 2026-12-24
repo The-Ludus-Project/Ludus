@@ -2114,6 +2114,11 @@ struct BundleParts final
     {
         return inoutFailure.FailInvalid("Unsupported cooked scene version");
     }
+    if (format::HasAnalyticSurfaces(version) == true)
+    {
+        // Only a composed World carries them; the content closure has no artifact for a surface without a mesh.
+        return inoutFailure.FailInvalid("Cooked scene has analytic surfaces: author them in the World instead");
+    }
     const format::BundleLimits& limits =
         version >= format::VERSION_5 ? importLimits : format::RESIDENT_REFERENCE_LIMITS;
     if (data.size() > limits.BundleBytes || meshCount < 1 || meshCount > limits.Meshes || materialCount < 1 ||

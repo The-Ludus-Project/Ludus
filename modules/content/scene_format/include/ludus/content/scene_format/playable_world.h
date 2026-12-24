@@ -78,6 +78,8 @@ inline constexpr foundation::float32 PLAYABLE_FLUID_PLANE_TOLERANCE = 0.0001F;
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
+/// Optional Interact Behavior field naming the entity its script may open. Absent for a light-only behavior.
+inline constexpr std::string_view PLAYABLE_BEHAVIOR_DOOR = "door";
 /// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
 /// Authored and cooked entity field for an On Interact rule.

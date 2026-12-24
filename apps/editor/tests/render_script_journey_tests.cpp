@@ -131,8 +131,10 @@ TEST_CASE("A project script drives a template graph live through edits, failures
 
     // 1. Template: a new graph from the shipped raster starter draws World A.
     REQUIRE(renderer.CreateGraph(QStringLiteral("Main"), QStringLiteral("raster")) == true);
-    REQUIRE(waitFor([&]() { return renderer.IsJobActive() == false && renderer.IsUsingDefaultRenderer() == false; }) ==
-            true);
+    const bool isGraphBuilt =
+        waitFor([&]() { return renderer.IsJobActive() == false && renderer.IsUsingDefaultRenderer() == false; });
+    INFO(renderer.GetStatusText().toStdString());
+    REQUIRE(isGraphBuilt == true);
     REQUIRE(world.Open(project.filePath(WORLD_A)) == true);
     world.ResumePreview();
     RenderGraphPreview& graph = *renderer.GetPreviewOrNull();

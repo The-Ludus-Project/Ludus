@@ -1,6 +1,6 @@
 # Create your first project
 
-This walkthrough uses the desktop editor and the bundled minimal native template.
+This walkthrough uses the desktop editor and the bundled native templates.
 Prepare and launch Ludus using [Install and launch](install.md).
 
 ## 1. Choose a name and location
@@ -10,6 +10,8 @@ Select **New Project** on Welcome or from the **File** menu.
 - **Name** becomes the new project folder's name.
 - **Location** is its parent folder. Use **Browse** to select another location.
 - **New folder** previews the full destination before creation.
+- **Template** is **Minimal**, a small native program, or **First Person**, the
+  same program plus a room you can walk through with **Play** on macOS.
 
 Choose a destination that does not already exist. A new project never overwrites
 an existing folder. Normally, leave **Advanced engine selection** collapsed.
@@ -45,6 +47,10 @@ next Configure establishes a build tree at the final location.
 Review **Project settings**, then choose **Launch** (**Build → Build and
 Launch**). The selected executable runs in its own window. For scene placement and viewport navigation,
 open a World with the [World authoring walkthrough](../../development/editor-workspace.md#try-a-3d-authoring-workflow).
+
+In a **First Person** project, choose **Play** first. See
+[Start a first-person project](../../architecture/playable-world-workflow.md#start-a-first-person-project)
+for the controls and the route through the room.
 
 ## 4. Close and reopen
 

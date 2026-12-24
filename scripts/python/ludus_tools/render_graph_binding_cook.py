@@ -18,7 +18,11 @@ Publication follows the device demo contract: a verified generation is named by 
 identity, and `current.json`, written last, names it and the previous good generation. Missing,
 stale, mixed, malformed, unsupported and out-of-scope requests fail before publication and keep
 both. `verify_package` and `select_choice` check a moved generation without project files, caches
-or tools. See docs/architecture/render-graph-authoring.md, "World and scene graph bindings".
+or tools.
+
+When a choice has render scripts or callbacks (RS6), the table is version 2 and names one logic
+payload per such choice (render_logic_cook). A shipping cook also removes Development attachments
+and the exports only they read. A project without render scripts keeps the version 1 table. See docs/architecture/render-graph-authoring.md, "World and scene graph bindings".
 """
 from __future__ import annotations
 
@@ -32,17 +36,22 @@ from . import render_graph
 from . import render_graph_bindings as bindings
 from . import render_graph_build as build
 from . import render_graph_execution as execution
+from . import render_graph_scripts as scripts
+from . import render_graph_strip as strip
+from . import render_logic_cook as logic_cook
 from .buildlock import BuildTreeLock
 from .errors import ToolingError
 
 FORMAT = 'LudusBoundGraphs'
 TREE_FORMAT = 'LudusBoundGraphsTree'
 VERSION = 1
+LOGIC_VERSION = 2
 MANIFEST = 'bindings.json'
 POINTER = 'current.json'
 GENERATIONS = 'generations'
 BUILD_TREES = 'graph-build'
 ARTIFACTS = 'graphs'
+LOGIC = 'logic'
 RUNTIME_SUFFIX = '.lurgrt'
 NAMES_SUFFIX = execution.RESOURCE_NAMES_SUFFIX
 STAGING_PREFIX = '.bound-'
@@ -63,8 +72,9 @@ MAX_RUNTIME_BYTES = execution.MAX_RUNTIME_BYTES
 MAX_NAMES_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_POINTER_BYTES = 4 * 1024
-MAX_PAYLOADS = 2 * MAX_ARTIFACTS
-MAX_PAYLOAD_BYTES = MAX_ARTIFACTS * (MAX_RUNTIME_BYTES + MAX_NAMES_BYTES)
+MAX_LOGIC = 256  # The player's JSON reader admits 256 members per object.
+MAX_PAYLOADS = 2 * MAX_ARTIFACTS + MAX_LOGIC
+MAX_PAYLOAD_BYTES = MAX_ARTIFACTS * (MAX_RUNTIME_BYTES + MAX_NAMES_BYTES) + MAX_LOGIC * logic_cook.MAX_BYTES
 # Characters of the root path digest naming a root's reusable build tree; short for Windows paths.
 BUILD_TREE_NAME_CHARACTERS = 16
 HASH_CHUNK_BYTES = 1024 * 1024
@@ -191,11 +201,12 @@ def binding_revision(project):
 # --- Root builds -------------------------------------------------------------
 
 
-def compile_root(*, manifest, package_root, output, configurations, work, tools, cancel):
+def compile_root(*, manifest, package_root, output, configurations, work, tools, cancel, dropped_exports=None):
     """Build one root with RG1 and cook each configuration with RG3 into work.
 
     Returns the generation, its source closure and tool identities, and per configuration the
-    runtime and names sidecar paths with the interface identity and cooked profiles.
+    runtime and names sidecar paths with the interface identity, cooked profiles and script interface.
+    dropped_exports lists, per configuration, the diagnostic exports a shipping cook removes.
     """
     extra_cancel = tools.pop('cancel', None)
 
@@ -208,10 +219,11 @@ def compile_root(*, manifest, package_root, output, configurations, work, tools,
     artifacts = {}
     for index, configuration in enumerate(configurations):
         destination = Path(work) / f'{index}{RUNTIME_SUFFIX}'
-        cooked = execution.cook_runtime(generation, destination, configuration=configuration)
+        cooked = execution.cook_runtime(generation, destination, configuration=configuration,
+                                        dropped_exports=(dropped_exports or {}).get(configuration, ()))
         artifacts[configuration] = {'runtime': destination, 'names': execution.resource_names_path(destination),
                                     'interface_identity': cooked['interface_identity'],
-                                    'profiles': cooked['profiles']}
+                                    'profiles': cooked['profiles'], 'script_interface': cooked['script_interface']}
         checkpoint(is_cancelled)
     return {'generation': generation.name, 'sources': package['provenance'], 'tools': package['tools'],
             'cache_hits': report.get('cache_hits', 0), 'cache_misses': report.get('cache_misses', 0),
@@ -274,6 +286,71 @@ def _check_sources(root, graph_root, package_root, sources, frozen):
                 'Save it and cook again.', location={'source': graph_root})
 
 
+# --- Render logic ------------------------------------------------------------
+
+
+def _resolve_scripts(root, rows, is_shipping):
+    """Resolve every included choice against the sidecar before any graph is built.
+
+    Returns the choices with active scripts and, for a shipping cook, the exports to drop per root and
+    configuration. An export stays while a script of any included target still reads it.
+    """
+    if not (root / scripts.FILE_NAME).exists() and not (root / scripts.FILE_NAME).is_symlink():
+        return {}, {}
+    selected, plans, retained = {}, {}, {}
+    for row in rows:
+        for key, item in row['choices']:
+            if key == RASTER:
+                continue
+            choice = scripts.resolve(root, row['kind'], row['path'], graph=key, configuration=item, check_sources=True,
+                                     is_shipping=is_shipping, is_scheduled=True, plans=plans)
+            reads = retained.setdefault((choice['root'], item), set())
+            for invocation in choice['scripts']['invocations']:
+                reads.update(port['resource'] for port in invocation['ports'] if port['kind'] == 'Export')
+            if choice['scripts']['invocations']:
+                selected[row['kind'], row['path'], key, item] = choice
+    dropped = {}
+    for (graph_root, item), reads in retained.items() if is_shipping else ():
+        plan = plans.get((graph_root, item)) or render_graph.compile_graph(root / graph_root, configuration=item)
+        exports = strip.droppable_exports(plan, reads)
+        if exports:
+            dropped.setdefault(graph_root, {})[item] = exports
+    return selected, dropped
+
+
+def _cook_scripts(root, package, selected, interfaces, artifact_of, *, is_shipping, script_compiler):
+    """Write each choice's logic payload once and return its records, choice references and source digests."""
+    provider = None
+
+    def compile_source(text):
+        return provider[0](text)
+    records, chosen, sources = {}, {}, {scripts.FILE_NAME: logic_cook.source_digest(root, scripts.FILE_NAME)}
+    profile = bytes(logic_cook.DIGEST_BYTES).hex()
+    for identity, choice in selected.items():
+        if provider is None and any(item['source'].endswith('.luau') for item in choice['scripts']['invocations']):
+            require(script_compiler is not None, 'Provider', f'{identity[1]} uses Luau render scripts, and this cook has '
+                    'no Luau compiler. Install an SDK with the Behavior component, or use C++ render callbacks.')
+            provider = script_compiler()
+            profile = provider[1]
+        artifact = artifact_of[identity[2:]]
+        data, summary = logic_cook.cook_logic(root, choice, interfaces[identity[2:]], artifact=artifact,
+                                              is_shipping=is_shipping, compile_source=compile_source, profile=profile)
+        for source, digest in summary['sources'].items():
+            require(sources.setdefault(source, digest) == digest, 'Stale', f'{source} changed during the cook. Save it '
+                    'and cook again.', location={'source': source})
+        name = build.digest(data)
+        path = f'{LOGIC}/{name}{logic_cook.SUFFIX}'
+        if name not in records:
+            (package / LOGIC).mkdir(exist_ok=True)
+            (package / path).write_bytes(data)
+            records[name] = {'path': path, 'artifact': artifact, 'plan': summary['plan'],
+                             'registry': summary['registry'], 'operations': summary['operations']}
+        chosen[identity] = name
+    require(len(records) <= MAX_LOGIC, 'Capacity', f'The included targets cook more than {MAX_LOGIC} distinct script '
+            'selections. Cook fewer targets.')
+    return records, chosen, dict(sorted(sources.items()))
+
+
 # --- Manifest, verification and selection ------------------------------------
 
 
@@ -300,19 +377,43 @@ def verify_package(path, *, expected_identity=None):
         fail('Package', f'The bound graph table is unreadable: {error.message} Cook the package again.')
     require(type(manifest) is dict and manifest.get('format') == FORMAT, 'Package',
             f'{path} is not a bound graph package.')
-    require(manifest.get('version') == VERSION, 'Package', f'Bound graph package version {manifest.get("version")} '
-            f'is not supported; this tool reads version {VERSION}. Cook the package again.')
+    version = manifest.get('version')
+    require(type(version) is int and version in (VERSION, LOGIC_VERSION), 'Package', f'Bound graph package version '
+            f'{version} is not supported; this tool reads versions {VERSION} and {LOGIC_VERSION}. Cook the package '
+            'again.')
     require(manifest.keys() == {'format', 'version', 'scope', 'binding', 'profile', 'targets', 'graphs', 'artifacts',
-                                'payloads'}, 'Package', 'The bound graph table has unexpected fields.')
+                                'payloads'} | ({'flavor', 'logic', 'scripts'} if version == LOGIC_VERSION else set()),
+            'Package', 'The bound graph table has unexpected fields.')
     identity = build.digest(data)
     require(expected_identity is None or identity == expected_identity, 'Package',
             'The bound graph table does not match its published identity.')
-    payloads = _verify_inventory(path, manifest['payloads'])
+    payloads = _verify_inventory(path, manifest['payloads'], has_logic=version == LOGIC_VERSION)
+    if version == LOGIC_VERSION:
+        _verify_logic(path, manifest, payloads)
     _verify_table(manifest, payloads)
     return {**manifest, 'identity': identity}
 
 
-def _verify_inventory(path, payloads):
+def _verify_logic(path, manifest, payloads):
+    """Each logic payload states the flavor and the graph artifact it was cooked for."""
+    require(manifest['flavor'] in logic_cook.FLAVORS and type(manifest['logic']) is dict and
+            0 < len(manifest['logic']) <= MAX_LOGIC and type(manifest['scripts']) is dict and
+            scripts.FILE_NAME in manifest['scripts'] and
+            all(is_digest(value) for value in manifest['scripts'].values()), 'Package',
+            'The bound graph table lists malformed render logic.')
+    for name, record in manifest['logic'].items():
+        require(is_digest(name) and type(record) is dict and
+                record.keys() == {'path', 'artifact', 'plan', 'registry', 'operations'} and
+                record['path'] == f'{LOGIC}/{name}{logic_cook.SUFFIX}' and
+                payloads.get(record['path'], {}).get('sha256') == name, 'Package', f'Render logic {name} is not carried '
+                'with its content identity.')
+        header = logic_cook.read_header(read_bounded(path / record['path'], logic_cook.MAX_BYTES, 'render logic'))
+        require(header['flavor'] == manifest['flavor'] and
+                all(header[key] == record[key] for key in ('artifact', 'plan', 'registry', 'operations')), 'Package',
+                f'Render logic {name} was cooked for another graph or build. Cook the package again.')
+
+
+def _verify_inventory(path, payloads, *, has_logic=False):
     require(type(payloads) is list and len(payloads) <= MAX_PAYLOADS, 'Package',
             'The bound graph payload inventory is malformed or too large.')
     expected = {}
@@ -322,7 +423,7 @@ def _verify_inventory(path, payloads):
                 type(payload['path']) is str and type(payload['bytes']) is int and payload['bytes'] >= 0 and
                 is_digest(payload['sha256']), 'Package', 'A bound graph payload entry is malformed.')
         parts = payload['path'].split('/')
-        require(len(parts) == 2 and parts[0] == ARTIFACTS and parts[1] not in ('', '.', '..') and
+        require(len(parts) == 2 and parts[0] in ((ARTIFACTS, LOGIC) if has_logic else (ARTIFACTS,)) and parts[1] not in ('', '.', '..') and
                 payload['path'] not in expected, 'Package', f'Invalid payload path {payload["path"]!r}.')
         total += payload['bytes']
         require(total <= MAX_PAYLOAD_BYTES, 'Capacity', 'The bound graph payloads exceed their byte limit.')
@@ -331,7 +432,7 @@ def _verify_inventory(path, payloads):
     visited = 0
     for item in path.rglob('*'):
         visited += 1
-        require(visited <= 2 * MAX_PAYLOADS + 2, 'Capacity', 'The bound graph directory holds too many entries.')
+        require(visited <= 2 * MAX_PAYLOADS + 3, 'Capacity', 'The bound graph directory holds too many entries.')
         require(not item.is_symlink(), 'Package', f'{item.relative_to(path).as_posix()} is a link; bound graph '
                 'packages contain only files.')
         if item.is_file():
@@ -388,12 +489,16 @@ def _verify_table(manifest, payloads):
                 f'Artifact {artifact} is not carried with its content identity.')
         require(manifest['profile'] is None or manifest['profile'] in record['profiles'], 'Package',
                 f'Artifact {artifact} lacks the package profile.')
-    require(len(payloads) == 2 * len(artifacts), 'Package', 'The bound graph table carries unreferenced payloads.')
+    logic = manifest.get('logic', {})
+    require(len(payloads) == 2 * len(artifacts) + len(logic), 'Package', 'The bound graph table carries unreferenced '
+            'payloads.')
     targets = manifest['targets']
     require(type(targets) is list and 0 < len(targets) <= MAX_TARGETS, 'Package',
             'The bound graph table lists no targets or too many.')
     used_graphs = set()
     used_artifacts = set()
+    used_logic = set()
+    choice_keys = {'graph', 'configuration', 'artifact'} | ({'logic'} if logic else set())
     previous = None
     for row in targets:
         require(type(row) is dict and row.keys() == {'kind', 'path', 'source', 'default', 'choices'} and
@@ -408,7 +513,7 @@ def _verify_table(manifest, payloads):
                 f'{row["path"]} lists no choices or too many.')
         seen = set()
         for choice in choices:
-            require(type(choice) is dict and choice.keys() == {'graph', 'configuration', 'artifact'} and
+            require(type(choice) is dict and choice.keys() == choice_keys and
                     choice['graph'] in graphs and type(choice['configuration']) is str and
                     _choice_key(choice) not in seen, 'Package', f'{row["path"]} lists a malformed choice.')
             seen.add(_choice_key(choice))
@@ -418,13 +523,17 @@ def _verify_table(manifest, payloads):
             else:
                 require(choice['artifact'] in artifacts, 'Package', f'{row["path"]} names a missing artifact.')
                 used_artifacts.add(choice['artifact'])
+            if choice.get('logic') is not None:
+                require(choice['logic'] in logic and logic[choice['logic']]['artifact'] == choice['artifact'], 'Package',
+                        f'{row["path"]} names render logic of another graph.')
+                used_logic.add(choice['logic'])
             used_graphs.add(choice['graph'])
         default = row['default']
         require(type(default) is dict and default.keys() == {'graph', 'configuration'} and
                 (default['graph'], default['configuration']) in seen, 'Package',
                 f'The default of {row["path"]} is not one of its choices.')
-    require(used_graphs == set(graphs) and used_artifacts == set(artifacts), 'Package',
-            'The bound graph table carries graphs or artifacts that no target can select.')
+    require(used_graphs == set(graphs) and used_artifacts == set(artifacts) and used_logic == set(logic), 'Package',
+            'The bound graph table carries graphs, artifacts or render logic that no target can select.')
     if manifest['scope'] == 'choice':
         require(len(targets) == 1 and len(targets[0]['choices']) == 1, 'Package',
                 'A single-choice package carries exactly one target and one choice.')
@@ -453,7 +562,8 @@ def select_choice(manifest, kind, path, *, graph=None, configuration=None):
             location={'source': path})
     artifact = None if choice['artifact'] is None else manifest['artifacts'][choice['artifact']]
     return {'kind': kind, 'path': path, 'graph': graph, 'configuration': configuration,
-            'artifact': choice['artifact'], 'runtime': None if artifact is None else artifact['runtime']}
+            'artifact': choice['artifact'], 'runtime': None if artifact is None else artifact['runtime'],
+            'logic': choice.get('logic')}
 
 
 def _changes(previous, manifest):
@@ -523,7 +633,8 @@ def _publish(output, staged, identity, pointer, cancel):
 
 
 def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=None, profile=None,
-         presented_generation=None, tool_resolver=None, cancel=None, root_compiler=None):
+         presented_generation=None, tool_resolver=None, cancel=None, root_compiler=None, is_shipping=False,
+         script_compiler=None):
     """Cook the bound graph choices of the included targets and publish one verified generation.
 
     worlds and scenes name project-relative targets; without either, every saved World and every
@@ -531,7 +642,9 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
     target; presented_generation (an RG1 generation or build tree the viewport presented) also does,
     and must match the cooked root's sources. profile requires every artifact to carry that shader
     profile. tool_resolver(manifest) returns build_package tool options for one root; root_compiler
-    replaces compile_root in tests.
+    replaces compile_root in tests. is_shipping removes Development scripts with the exports only they
+    read. script_compiler() returns (compile(text) -> bytecode, profile) and is called only when an
+    included choice has a Luau script.
     """
     root = bindings.project_root(project)
     output = Path(output).absolute()
@@ -561,6 +674,7 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
                 roots.setdefault(info['root'], {'key': key, 'info': info, 'configurations': []})
                 if item not in roots[info['root']]['configurations']:
                     roots[info['root']]['configurations'].append(item)
+    selected, dropped = _resolve_scripts(root, rows, is_shipping)
     expected_sources = None
     if presented_generation is not None:
         require(rows[0]['default'][0] != RASTER, 'Mixed', f'{RASTER} has no presented graph generation. Omit '
@@ -588,6 +702,7 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
             graphs = {}
             artifact_of = {}
             artifacts = {}
+            interfaces = {}
             hits = 0
             misses = 0
             frozen = {graph_root: _snapshot((root / graph_root).parent) for graph_root in sorted(roots)}
@@ -597,9 +712,10 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
                 manifest, package_root, tree = _root_build(root, graph_root, profile, output)
                 work = staging / 'work' / str(index)
                 work.mkdir(parents=True)
+                stripping = {'dropped_exports': dropped[graph_root]} if graph_root in dropped else {}
                 compiled = root_compiler(manifest=manifest, package_root=package_root, output=tree,
                                          configurations=list(entry['configurations']), work=work,
-                                         tools=dict(tool_resolver(manifest)), cancel=cancel)
+                                         tools=dict(tool_resolver(manifest)), cancel=cancel, **stripping)
                 checkpoint(cancel)
                 hits += compiled['cache_hits']
                 misses += compiled['cache_misses']
@@ -627,9 +743,16 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
                                                'interface_identity': cooked['interface_identity'],
                                                'profiles': sorted(cooked['profiles'])}
                     artifact_of[entry['key'], item] = artifact
+                    interfaces[entry['key'], item] = cooked.get('script_interface')
             require(len(artifacts) <= MAX_ARTIFACTS, 'Capacity', f'The included targets cook more than '
                     f'{MAX_ARTIFACTS} distinct graph artifacts. Cook fewer targets.')
             checkpoint(cancel)
+            logic, logic_of, script_sources = {}, {}, {}
+            if selected:
+                logic, logic_of, script_sources = _cook_scripts(
+                    root, package, selected, interfaces, artifact_of, is_shipping=is_shipping,
+                    script_compiler=script_compiler)
+                checkpoint(cancel)
             # Freeze: every root's sources, the binding revision and the targets are unchanged.
             for record in graphs.values():
                 _check_sources(root, record['root'], record.pop('package_root'), record['sources'],
@@ -640,10 +763,14 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
                     'cook again.', location={'source': bindings.FILE_NAME})
             for kind, path in targets:
                 bindings.check_target(root, kind, path)
+            for source, digest in script_sources.items():
+                require(logic_cook.source_digest(root, source) == digest, 'Stale', f'{source} changed during the cook. '
+                        'Save it and cook again.', location={'source': source})
             table_rows = []
             for row in rows:
                 choices = [{'graph': key, 'configuration': item,
-                            'artifact': None if key == RASTER else artifact_of[key, item]}
+                            'artifact': None if key == RASTER else artifact_of[key, item],
+                            **({'logic': logic_of.get((row['kind'], row['path'], key, item))} if logic else {})}
                            for key, item in row['choices']]
                 table_rows.append({'kind': row['kind'], 'path': row['path'], 'source': row['source'],
                                    'default': {'graph': row['default'][0], 'configuration': row['default'][1]},
@@ -657,9 +784,11 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
                     payload_digest, size = digest_file(item, MAX_PAYLOAD_BYTES, 'staged payload')
                     payloads.append({'path': item.relative_to(package).as_posix(), 'bytes': size,
                                      'sha256': payload_digest})
-            table = {'format': FORMAT, 'version': VERSION, 'scope': scope, 'binding': _revision_record(revision),
-                     'profile': profile, 'targets': table_rows, 'graphs': graphs, 'artifacts': artifacts,
-                     'payloads': payloads}
+            table = {'format': FORMAT, 'version': LOGIC_VERSION if logic else VERSION, 'scope': scope,
+                     'binding': _revision_record(revision), 'profile': profile, 'targets': table_rows,
+                     'graphs': graphs, 'artifacts': artifacts, 'payloads': payloads}
+            if logic:
+                table.update(flavor=logic_cook.FLAVORS[is_shipping], logic=logic, scripts=script_sources)
             data = build.encoded(table)
             require(len(data) <= MAX_MANIFEST_BYTES, 'Capacity', 'The bound graph table exceeds its byte limit. '
                     'Cook fewer targets.')
@@ -672,4 +801,5 @@ def cook(*, project, output, worlds=(), scenes=(), graph=None, configuration=Non
             'scope': scope, 'binding': table['binding'], 'targets': len(table_rows), 'graphs': sorted(graphs),
             'artifacts': len(artifacts), 'choices': sum(len(row['choices']) for row in table_rows),
             'invalidated': _changes(previous_package, table), 'graph_cache_hits': hits,
-            'graph_cache_misses': misses}
+            'graph_cache_misses': misses, 'logic': len(logic), 'flavor': logic_cook.FLAVORS[is_shipping],
+            'stripped_exports': sum(len(names) for item in dropped.values() for names in item.values())}

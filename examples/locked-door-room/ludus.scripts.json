@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "locked_door",
+  "contract": "scripts/contract.json",
+  "package": "scripts/package.json"
+}

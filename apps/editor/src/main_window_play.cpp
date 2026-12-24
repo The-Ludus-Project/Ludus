@@ -389,6 +389,19 @@ bool MainWindow::openProjectWorld(const QString& relativeWorld)
     return World_->ConfirmDiscard() == true && World_->Open(path) == true;
 }
 
+void MainWindow::openStartingWorld()
+{
+    const QString root = GetProjectRoot(*Controller_);
+    PlayStartSettings settings;
+    QString error;
+    if (ReadPlayStartSettings(root, settings, error) == PlayStartReadStatus::Ok &&
+        QFileInfo::exists(QDir(root).filePath(settings.World)) == true)
+    {
+        // A World that cannot be read reports its cause in the World document.
+        static_cast<void>(openProjectWorld(settings.World));
+    }
+}
+
 void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, foundation::uint64 generation)
 {
 #if !defined(Q_OS_WASM)

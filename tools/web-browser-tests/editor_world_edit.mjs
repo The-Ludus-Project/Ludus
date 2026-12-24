@@ -376,10 +376,10 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         await page.mouse.dblclick(101, 854, {delay: 50});
         // Collapse the bottom panel again, so the viewport keeps the full height the marker offsets assume (about
         // 99 pixels per world unit with the panel open, too few for the final edit's window).
-        await click(page, 119, 124); // View menu.
-        // Bottom Panel follows Toolbars, one 27-pixel row lower since View gained Shader Explorer (#3774); 558 now
-        // opens the Toolbars submenu and leaves the menu over the viewport.
-        await click(page, 176, 586); // Bottom Panel.
+        // Use the shortcut: each tool window added to View moves the Bottom Panel row down, and a click at its old
+        // place opened the Toolbars submenu and left the menu over the viewport.
+        await page.keyboard.press('ControlOrMeta+j', {delay: 50}); // View > Bottom Panel.
+        await page.waitForTimeout(200);
         await rendered(page);
         assert.equal(await canvas(page).getAttribute('data-api'), api);
         return {page, opening};

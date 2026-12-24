@@ -212,6 +212,7 @@ void ToolProcess::SendRequest()
     if (Launch_.Operation == ToolOperation::ProjectCreate)
     {
         request.insert(QStringLiteral("github_ci"), Launch_.ShouldAddGitHubCi);
+        request.insert(QStringLiteral("template"), Launch_.ProjectTemplate);
     }
     if (Launch_.Operation == ToolOperation::ProjectPlatforms ||
         (Launch_.Operation == ToolOperation::ProjectCreate && Launch_.Platforms.isEmpty() == false))

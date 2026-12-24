@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "world": "worlds/locked-door.world.json",
+  "controller": "firstPerson",
+  "spawn": "player.spawn",
+  "renderer": "raster"
+}

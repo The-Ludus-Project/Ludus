@@ -733,6 +733,44 @@ frame identity and presentation acknowledgement are tracked in the
 `ludus_game_host_world_tests` checks the catalog, admission, the provider, a headless session,
 and the drawn wall colour of two fixture Worlds.
 
+## Start a first-person project
+
+Choose **New Project**, enter a name and location, and set **Template** to
+**First Person**. The project opens with its room in World. Choose **Play**. The
+player starts at **Player Spawn** with these controls:
+
+| Input | Action |
+| --- | --- |
+| Click the view, or Enter | Capture the pointer |
+| Mouse | Look |
+| W, A, S, D | Walk |
+| Space | Jump |
+| E | Use the yellow switch within reach |
+| Escape, or Shift+F1 | Release the pointer |
+
+The project's `FIRST_PERSON.md` repeats this table. The green marker at the far
+end is the destination and is visible from the spawn. An orange block beside the
+route is a practice jump. It is optional, and a missed jump leaves the player on
+the same floor. An orange barrier then crosses the whole room, so the route needs
+the same jump once. The yellow switch on the marker turns the lamp on.
+
+A Sun and a clear **Atmosphere** light the room, so surfaces in shadow stay
+readable. The **Sky** entity sits one metre below the floor because its height is
+the sky's ground: a surface below that ground receives no Sun. Keep it below your
+lowest floor when you extend the room.
+
+Move or turn **Player Spawn** in World to change where Play and an exported game
+start. Each project owns its copy of the World, so an edit never reaches another
+project made from the template. The room uses the native **On Interact** rule and
+built-in meshes. It needs no script, imported asset or Behavior provider, and it
+packages with **macos-world-release** on macOS.
+
+The same template is available from the command line:
+
+```sh
+ludus project create ./MyRoom --name "My Room" --template first-person --engine 0.1.0
+```
+
 ## Set up Play for a project
 
 In a project without a custom Live Play game (no `ludus.play.json`), the toolbar
@@ -873,13 +911,19 @@ and logs the reason. Its GPU resources are retired after their work completes.
 Every entry into a World starts fresh history, even when both Worlds share a
 root.
 
+A graph with render scripts also starts its scripts at each entry. See
+[Run render scripts in a player](../development/render-graph-authoring.md#run-render-scripts-in-a-player)
+for what ships, the `[render-logic:Status]` messages and the limits.
+
 **Release.** For `macos-world-release`, the selected macOS Release SDK must list
 `PlayableWorldBoundGraphs` when the Starting World's default is not Engine
 Raster. Release cooks that one choice for `metal` into
 `Ludus World.app/Contents/Resources/bound-graphs`. `build-info.json` records
 the graph, configuration, binding revision and table identity, and package
 verification admits exactly that choice from the moved archive. A Starting
-World that defaults to Engine Raster ships no table.
+World that defaults to Engine Raster ships no table. A graph with required
+Luau scripts also needs an SDK that lists `PlayableWorldRenderLogic`.
+Development scripts are removed.
 
 **Run the player directly.** The player accepts a cooked generation from
 [`cook-bindings`](../development/render-graph-authoring.md#cook-bound-graph-choices):
@@ -1265,6 +1309,39 @@ the change. For a standalone run, prepare the World with the paired cook's
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
 
+### Open a locked door with a project script
+
+`examples/locked-door-room` is a complete project whose script counts presses and
+opens a door. Open it in an Editor built with the Behavior provider and choose
+**Play**. Press **E** at the yellow panel. The first press switches the lamp. The
+second opens the red door. Walk through it to the green marker.
+
+To need three presses, open **Scripts → open_door.luau**, change
+`INTERACTIONS_TO_OPEN` to 3, save and choose **Play** again. Package with
+**macos-world-release** to hand the same rule to someone else.
+
+To add a door to your own project:
+
+1. Copy `contract.json`, `package.json` and `open_door.luau` from
+   `examples/locked-door-room/scripts`, and point `ludus.scripts.json` at them.
+2. Select the entity the player uses, add **Interact Behavior** and choose its
+   **Light**, script asset and **Reach**.
+3. Set **Door** to a visible entity with a **Static Collider**. Preparation names
+   the repair when the chosen entity has no visible geometry or collider, or has
+   an **Interact Sequence**.
+
+The door contract adds two things to the World Interact contract: an
+`Interactions` count beside `IsOpen` in the binding's state, and `OpenDoor`.
+`OpenDoor` applies to the binding's own Door and returns `MissingCapability` when
+the binding has none. An accepted call removes the door from the picture and
+from the player's collision in the same update. If Raster rejects the change, the
+door, light and script state all keep their previous values. **Restart** closes
+the door again. The door does not animate, and it cannot close during a session.
+
+Projects cooked against the earlier light-only contract keep working. A World
+that sets a Door with such a package stops before the first frame and says which
+binding needs the door contract.
+
 ### Show project debug text in Play
 
 Use the [World interaction setup](#attach-a-luau-interaction-to-a-world-entity)
@@ -1468,6 +1545,59 @@ batch **Verify Play in the World viewport** check runs it with the other
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[first-play-fixture]'
 ```
 
+## Walk a route without a participant
+
+The macOS player can walk an authored route through its own controls and report
+whether it arrives. Use it after a layout edit to check that collision, the input
+map and the route still agree. It does not show whether a person understands the
+route.
+
+Write the route as steps, in World metres:
+
+```json
+{"version": 1, "steps": [
+  {"walkTo": [0, -3.6], "within": 0.3},
+  {"interact": 2},
+  {"walkTo": [0, -9], "within": 0.5}
+]}
+```
+
+`walkTo` is an X and Z destination with an arrival distance. `interact` presses E
+that many times, released between presses. Add the plan and an existing empty
+directory to a prepared World or to a packaged app:
+
+```sh
+ludus_first_person_player world.luplay player.spawn --verify-walk plan.json result
+"Ludus World.app/Contents/MacOS/ludus_first_person_player" --verify-walk plan.json result
+```
+
+Each tick, the walk reads the last presented pose, turns toward the destination,
+holds W and presses the player's own keys. It jumps when its progress slows. The
+player exits with 0 on arrival and saves `result/walk.json` with the outcome, step,
+final eye position and sampled path:
+
+| Outcome | Meaning |
+| --- | --- |
+| `reached` | Every step finished. |
+| `stalled` | Over 1.5 seconds, the average displacement stayed under a quarter of the requested speed. |
+| `timed-out` | One step kept moving for 30 seconds without arriving. |
+| `missed` | A fixed input timeline ended away from its destination. |
+
+A stall is reported and never worked around, because a blocked route is the
+result the check looks for. The rule is the one in
+[agent simulation](gameplay-foundations.md#real-time-agent-simulation).
+
+For comparison, `{"walkTo": [0, -11], "within": 0.5, "holdForwardTicks": 168,
+"jumpAtTicks": [90]}` holds W for a fixed number of 60 Hz ticks and jumps at the
+listed ones. It breaks when an obstacle moves, which the steered walk does not.
+
+Steering from the presented pose generalizes the `agent-route`
+[input trial](#measure-first-person-input-response). Thanks to Jonas Gillberg (EA),
+[*AI for Testing at EA: From 'Star Wars' to 'Apex' and Beyond*](https://gdcvault.com/play/1028718/AI-Summit-AI-for-Testing),
+GDC 2023 AI Summit, slides 57 and 126–140, for test bots that drive the player's
+controls toward each next objective and are compared with other playthroughs.
+Ludus reports a stall where that talk's bots fall back to input spam.
+
 ## Measure Play start-up
 
 The hidden macOS editor case `[.play-start-timing]` measures the time from
@@ -1619,6 +1749,12 @@ before another request can fire. Keep look, helper availability, hand
 availability, and cues in the game. Explore as Player and the built-in walking
 controls continue to use ordinary walk, automatic stairs and jump.
 
+To open a door without cooking collision again, give its instances one nonzero
+`StaticColliderInstance::Group`. `SetGroupEnabled(group, false)` removes them
+from walking and line-of-sight queries while the body keeps its pose and
+velocity. Enabling the group again returns false, with collision unchanged, while
+the body stands in the way.
+
 ### Installed SDK traversal fixture
 
 Configure the sample against a macOS Development SDK with the same compiler
@@ -1750,7 +1886,7 @@ CTests. The macOS batch runs them against the installed Development SDK.
 | 2. Animate and inspect lighting | Enable an authored 60-second Earth day. Capture matched observations while stationary and while walking. Verify both light directions, sky disks and direct shadows change, and verify Pause, Step, scrub and reset with known timestamps. Compare editor-hosted and standalone observations at matched times and camera, within renderer tolerances. Confirm no World write, shader rebuild or collision rebuild during the cycle. Keep the chosen renderer/profile visible when the sky is unsupported. |
 | 3. Author and test one mechanic | Place a switch and author **On Interact → Toggle Light** in editor controls. Test one edge, held input, reach and line-of-sight cases, stale/deleted targets, Restart and focus loss. Verify that a failed edit links back to the rule and keeps the last accepted play result available. Observe whether designers can diagnose a wrong target using the trace. |
 | 4. Export and hand off | Export the walkthrough and switch fixture through Release, launch it from a moved clean extraction without editor tooling, and exercise start, movement, sky and the switch. Record platform, content and package identities. Use a small redistributable fixture for public evidence. Run the Sponza journey locally when the project assets are available. |
-| 5. Extend with a second app | Use a named second app to qualify an additional controller or behavior provider and decide how to expose reusable recipes. Extend platform support only after the same editor-to-export path passes on that target. |
+| 5. Extend with a second app | Use a named second app to qualify an additional controller or behavior provider and decide how to expose reusable recipes. Extend platform support only after the same editor-to-export path passes on that target. The [First Person starter](#start-a-first-person-project) and the [Locked Door Room](#second-app-locked-door-room) deliver this slice on macOS. |
 
 Start with macOS Metal because it is the observed workflow. Run the prototype
 with first-time and repeat users. Give them the outcome “walk through this
@@ -1773,6 +1909,132 @@ and the authored-rule qualification in
 streaming, advanced behavior qualification and baked GI shipping can be
 qualified against later apps. Use real implementation dependencies when
 sequencing the milestone.
+
+### Check a saved interaction through Play and a clean export
+
+Use this recipe after changing an interaction, for any app that plays with the
+built-in player.
+
+1. Save the World and any script. Note the World's SHA-256.
+2. Choose **Play**. Make the presses the rule needs, and one fewer as a control.
+   The control must leave the result unchanged.
+3. Package with **macos-world-release**, then move the extracted folder away from
+   the project before opening the app.
+4. Repeat both cases in the moved app. The result must match Play.
+5. Record the World digest from `build-info.json` and the archive's SHA-256.
+
+One step depends on the app. When the World has an **Interact Behavior**, also
+record the cooked `behavior.lupack` digest, and select a Release SDK that includes
+the Behavior provider. An app that uses only **On Interact** skips this step and
+packages with any `PlayableWorldRaster` SDK.
+
+To repeat the presses without a person, write them as a
+[route walk](#walk-a-route-without-a-participant) and pass the same plan to Play
+and to the moved app.
+
+### Second app: Locked Door Room
+
+The second app is the [Locked Door Room](#open-a-locked-door-with-a-project-script)
+in `examples/locked-door-room`. It was chosen because it uses a different behavior
+provider from the starter. The starter's switch is a native **On Interact** rule.
+The door is a project script with its own counter, cooked by the paired Behavior
+tools and carried in the packaged World. The test edit is one an author would
+make: change the required presses from two to three.
+
+The prototype first ran on the player as it was before this work (commit
+`5351caa78`), in two steps:
+
+1. **The count, kept in the app.** The script held its presses in a local
+   variable and used the existing contract. This worked. The first press left the
+   light unchanged and the second one switched it, so choosing two or three needs
+   no engine change.
+2. **The door.** The same project then asked to open a door. Its script cooked
+   against a contract with an `OpenDoor` operation, and the player refused the
+   package: "Cook the project scripts against the World Interact contract and
+   prepare Play again."
+
+Opening the door is therefore the first missing handoff. The earlier contract
+admitted only `ToggleLight`, the World had nowhere to name the door, and the
+player could not take an object out of its collision.
+
+| Need | Shown by | Decision |
+| --- | --- | --- |
+| Choose the number of presses | Locked Door Room | **App.** The script owns it. Neither the player nor the World format knows it. |
+| Keep the count between presses | Locked Door Room | **App, with a declared field.** A script local works, but every binding of that script shares it, and it keeps counting when Raster rejects a change. The second contract declares `Interactions`, which belongs to one binding and publishes with the accepted result. |
+| Open the door from the script | Locked Door Room | **Player contract and World schema.** `OpenDoor` and an optional **Door** on **Interact Behavior**. |
+| Stop colliding with an open door | Locked Door Room | **Shared.** `WalkingController::SetGroupEnabled`. A project cannot reach the player's cooked collision. |
+| Check a route after a layout edit | Both apps | **Player.** `--verify-walk` uses the same plan format in Play and in an export. |
+| Package a World whose script changed | Both paths already worked | **No change.** The Release job cooks the saved script as Play does. |
+| Start a room without a script | Starter | **Template.** The starter stays native, so the provider remains optional. |
+
+General script-defined contracts, animated doors and doors that close are not
+part of this decision. Scope them from an app that needs them.
+
+### Starter and second-app evidence
+
+`apps/first_person_player/tests/starter_fixture.py` creates the starter projects,
+edits them, and compares Play with a packaged app that it extracts and moves away
+from the project. It takes the Editor and two installed Release SDKs: one built
+with the Behavior provider and one without it.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --editor <ludus_editor> --sdk <SDK with Behavior> \
+  --native-sdk <SDK without Behavior> --workspace <new directory>
+```
+
+These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
+Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not
+measure performance. In every pair, Play and the moved Release app gave the same
+outcome, tick count and final position.
+
+| Case | Provider | Play and Release |
+| --- | --- | --- |
+| Starter as created | Absent | Reached the marker and turned on the lamp in 197 ticks. A second Release run without network access gave the same result. |
+| Starter, practice block moved onto the route | Absent | The same steps jumped over it and arrived in 215 ticks. The fixed timeline stopped at the barrier (checked in Play). |
+| Starter, route closed | Absent | Stalled at the obstacle (checked in Play). |
+| Two projects, one with **Player Spawn** moved and turned | Absent | Each started at its own saved pose. The other project's World did not change. |
+| Locked Door Room, two presses required | Present | Two presses and three presses both opened the door. |
+| Locked Door Room, script changed to three | Present | Two presses stalled at the closed door. Three opened it. |
+| Locked Door Room, script package removed from the export | Present | Refused before the first frame, naming the missing script package. Restoring it opened the door again. |
+
+| Identity | World SHA-256 | Archive SHA-256 | Script package SHA-256 |
+| --- | --- | --- | --- |
+| Starter | `93ebda70169c…` | `95744992e6ff…` | None |
+| Door, two presses | `8443c69de7d5…` | `830150718494…` | `81bb77981f26…` |
+| Door, three presses | `8443c69de7d5…` | `1cfc466f63ff…` | `39d471fdab8a…` |
+
+The door's World digest stays the same because only the script changed.
+
+Three automated checks keep these paths working:
+
+- The hidden macOS editor case `[first-person-starter]` creates a project with
+  the command **New Project** uses, opens it and chooses **Play** until the game
+  takes input. The macOS batch runs it with the other `[.play-native]` cases.
+- `ludus_first_person_world_door` checks the closed door, the opened door and
+  both refused packages on Metal.
+- `ludus_player_walk_trial_tests` checks the route walk's rules without a GPU.
+
+**Trials with people have not been run.** The checks above show that the route,
+collision, input map and packages agree. They do not show whether a person
+understands the starter. These questions from
+[issue 1609](https://github.com/The-Ludus-Project/Ludus/issues/1609) stay open:
+
+- Does a first-time player find the first action without coaching, with the
+  controls reference alone or with a cue at the obstacle?
+- Do players use the practice block, and does that practice help at the barrier or
+  at an unfamiliar obstacle? Do obstacle width, a landing cue, rehearsal or
+  watching first change that?
+- Does the green marker give a reason to jump, and is a refused action explained
+  well enough to recover from?
+- At the locked door, does a player notice that a press counted, find the
+  multi-press rule and predict the next result? Does a hint or a progress cue
+  help?
+- Can another contributor follow the starter export and the interaction recipe,
+  and can a creator hand over the door app, without help from a maintainer?
+
+Until those trials exist, the starter adds no hint, landing cue or changed
+obstacle. Do not change it on the evidence of the automated walk.
 
 ## Reference decisions
 

@@ -10,9 +10,11 @@
 #include <ludus/platform/hosted_surface.h>
 
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
-#    include "contract.h"
+#    include "door/contract.h"
+#    include "light/contract.h"
 
 #    include <new>
+#    include <span>
 #endif
 
 namespace ludus::first_person
@@ -27,7 +29,14 @@ constexpr float64 UNREACHABLE_DISTANCE_SQUARED = MAXIMUM_REACH * MAXIMUM_REACH +
 
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
 namespace behavior = runtime::behavior;
-namespace contract = interact_behavior;
+// Both World Interact contracts give ToggleLight the same identity, phase and capability. The door contract adds a
+// counter and OpenDoor. Packages cooked against the earlier light contract keep loading.
+namespace light = interact_behavior;
+namespace door = door_behavior;
+constexpr behavior::Operation TOGGLE_LIGHT = light::Operations[0];
+constexpr behavior::Operation OPEN_DOOR = door::Operations[1];
+static_assert(door::Operations[0].Id == TOGGLE_LIGHT.Id && door::Operations[0].Phase == TOGGLE_LIGHT.Phase &&
+              door::Operations[0].Capability == TOGGLE_LIGHT.Capability && OPEN_DOOR.Phase == TOGGLE_LIGHT.Phase);
 
 struct PlayerBehavior::State final
 {
@@ -39,6 +48,21 @@ struct PlayerBehavior::State final
         behavior::Record PublishedState;
         bool HasDebugText = false;
     };
+
+    /// Two bindings may share a door, so the scene and not the binding holds whether it is open.
+    static bool IsDoorOpen(const Binding& binding, const PlayerScene& scene) noexcept
+    {
+        return binding.Source->DoorObjects.IsEmpty() == false &&
+               scene.Items[binding.Source->DoorObjects[0]].IsIntentionallyExcluded == true;
+    }
+
+    static void SetDoorVisible(const Binding& binding, bool isVisible, PlayerScene& inoutScene) noexcept
+    {
+        for (const usize object : binding.Source->DoorObjects)
+        {
+            inoutScene.Items[object].IsIntentionallyExcluded = isVisible == false;
+        }
+    }
 
     Binding* FindNearest(math::Vector3d eyeWorld, float64& outDistanceSquared) noexcept
     {
@@ -85,6 +109,7 @@ struct PlayerBehavior::State final
     Array<Binding> Bindings;
     behavior::Record CandidateState;
     Binding* PendingOrNull = nullptr;
+    BehaviorStage Stage;
     float32 PreviousIntensity = 0;
     bool WasEarthLightEnabled = false;
 };
@@ -124,14 +149,35 @@ bool PlayerBehavior::Open(const PlayableSnapshot& snapshot, [[maybe_unused]] con
             return false;
         }
         if (mState->Bindings.TryAdd(
-                {&source, lightIndex, scene.Lights[lightIndex].Intensity, contract::MakeState({})}) == false)
+        {
+            .Source = &source,
+            .LightIndex = lightIndex,
+            .AuthoredIntensity = scene.Lights[lightIndex].Intensity,
+            .PublishedState = door::MakeState({}),
+        }) == false)
         {
             return false;
         }
     }
-    const behavior::Status loaded =
-        mState->Provider.Load(contract::SCHEMA,
-                              {snapshot.BehaviorPackage.GetData(), snapshot.BehaviorPackage.GetSize()});
+    const std::span<const uint8> package{snapshot.BehaviorPackage.GetData(), snapshot.BehaviorPackage.GetSize()};
+    behavior::Status loaded = mState->Provider.Load(door::SCHEMA, package);
+    if (loaded != behavior::Status::Completed)
+    {
+        loaded = mState->Provider.Load(light::SCHEMA, package);
+        for (State::Binding& binding : mState->Bindings)
+        {
+            binding.PublishedState = light::MakeState({});
+            if (loaded == behavior::Status::Completed && binding.Source->DoorObjects.IsEmpty() == false)
+            {
+                LUDUS_LOG_ERROR(LOG_BEHAVIOR,
+                                "{} / Interact Behavior: this script package cannot open Door {}. Clear Door, or cook "
+                                "the scripts against the door contract from the Interact Behavior guide.",
+                                binding.Source->Entity,
+                                binding.Source->Door);
+                return false;
+            }
+        }
+    }
     if (loaded == behavior::Status::Completed)
     {
         LUDUS_LOG_INFO(LOG_BEHAVIOR, "Press E near an Interact Behavior to run its project script.");
@@ -183,24 +229,24 @@ float64 PlayerBehavior::GetReachableDistanceSquared([[maybe_unused]] math::Vecto
     return distanceSquared;
 }
 
-bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
-                              [[maybe_unused]] uint64 tick,
-                              [[maybe_unused]] PlayerScene& inoutScene) noexcept
+BehaviorStage PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
+                                       [[maybe_unused]] uint64 tick,
+                                       [[maybe_unused]] PlayerScene& inoutScene) noexcept
 {
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
     if (mState.Get() == nullptr || mState->PendingOrNull != nullptr)
     {
-        return false;
+        return {};
     }
     float64 distanceSquared = 0;
     State::Binding* nearestOrNull = mState->FindNearest(eyeWorld, distanceSquared);
     if (nearestOrNull == nullptr)
     {
-        return false;
+        return {};
     }
 
     // A doorway replaces the World within the same hosted Play session.
-    const behavior::EntityRef light
+    const behavior::EntityRef target
     {
         .World = 1,
         .Session = 1,
@@ -213,17 +259,19 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
         .Asset = nearestOrNull->Source->Asset,
         .Revision = nearestOrNull->Source->Revision,
         .Instance = static_cast<uint64>(nearestOrNull - mState->Bindings.GetData()) + 1,
-        .World = light.World,
-        .Session = light.Session,
-        .Execution = light.Execution,
+        .World = target.World,
+        .Session = target.Session,
+        .Execution = target.Execution,
         .Tick = tick,
-        .Phase = contract::Operations[0].Phase,
-        .Capabilities = contract::Operations[0].Capability,
-        .Config = contract::MakeConfig({}),
+        .Phase = TOGGLE_LIGHT.Phase,
+        // A binding without a door refuses OpenDoor as MissingCapability, which the script can read.
+        .Capabilities = TOGGLE_LIGHT.Capability |
+                        (nearestOrNull->Source->DoorObjects.IsEmpty() == false ? OPEN_DOOR.Capability : 0),
+        .Config = light::MakeConfig({}),
         .State = nearestOrNull->PublishedState,
-        .Event = contract::MakeEvent({ .Light = light }),
+        .Event = light::MakeEvent({ .Light = target }),
     };
-    uint32 lightSlot = light.Slot;
+    uint32 lightSlot = target.Slot;
     const behavior::Services services
     {
         .User = &lightSlot,
@@ -242,11 +290,23 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
                        invocation.Asset,
                        static_cast<uint32>(diagnostic.Code),
                        std::string_view(diagnostic.Message));
-        return false;
+        return {};
     }
-    if (outcome.Count == 0 || outcome.Count % 2 == 0)
+    BehaviorStage stage;
+    for (uint32 index = 0; index < outcome.Count; ++index)
     {
-        // The fixed contract admits only ToggleLight on this binding's one live target. Even toggles cancel.
+        // Every toggle names this binding's one live target, so an even number cancels.
+        if (outcome.Commands[index].Operation == TOGGLE_LIGHT.Id)
+        {
+            stage.HasLightChange = stage.HasLightChange == false;
+        }
+        else if (outcome.Commands[index].Operation == OPEN_DOOR.Id)
+        {
+            stage.HasDoorChange = State::IsDoorOpen(*nearestOrNull, inoutScene) == false;
+        }
+    }
+    if (stage.HasLightChange == false && stage.HasDoorChange == false)
+    {
         nearestOrNull->PublishedState = outcome.State;
         nearestOrNull->HasDebugText = nearestOrNull->HasDebugText == true || outcome.Debug.GetUpdates().GetSize() != 0;
         mState->Publish(outcome.Debug);
@@ -254,13 +314,22 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
                        "{} / Interact Behavior asset {} completed. The light kept its intensity.",
                        nearestOrNull->Source->Entity,
                        invocation.Asset);
-        return false;
+        return {};
     }
-    graphics::renderer::DirectLight& target = inoutScene.Lights[nearestOrNull->LightIndex];
+    graphics::renderer::DirectLight& directLight = inoutScene.Lights[nearestOrNull->LightIndex];
     mState->CandidateState = outcome.State;
     mState->CandidateText = outcome.Debug;
     mState->PendingOrNull = nearestOrNull;
-    mState->PreviousIntensity = target.Intensity;
+    mState->Stage = stage;
+    mState->PreviousIntensity = directLight.Intensity;
+    if (stage.HasDoorChange == true)
+    {
+        State::SetDoorVisible(*nearestOrNull, false, inoutScene);
+    }
+    if (stage.HasLightChange == false)
+    {
+        return stage;
+    }
     if (PlayerScene::EarthLightState* earthOrNull = inoutScene.FindEarthLightOrNull(nearestOrNull->LightIndex);
         earthOrNull != nullptr)
     {
@@ -269,15 +338,17 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
     }
     else
     {
-        TogglePlayerLight(nearestOrNull->AuthoredIntensity, target);
+        TogglePlayerLight(nearestOrNull->AuthoredIntensity, directLight);
     }
-    return true;
+    return stage;
 #else
-    return false;
+    return {};
 #endif
 }
 
-void PlayerBehavior::Finish([[maybe_unused]] bool hasAcceptedScene, [[maybe_unused]] PlayerScene& inoutScene) noexcept
+void PlayerBehavior::Finish([[maybe_unused]] bool hasAcceptedScene,
+                            [[maybe_unused]] PlayerScene& inoutScene,
+                            [[maybe_unused]] gameplay::traversal::WalkingController& inoutWalk) noexcept
 {
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
     if (mState.Get() == nullptr || mState->PendingOrNull == nullptr)
@@ -285,28 +356,48 @@ void PlayerBehavior::Finish([[maybe_unused]] bool hasAcceptedScene, [[maybe_unus
         return;
     }
     State::Binding& binding = *mState->PendingOrNull;
-    graphics::renderer::DirectLight& light = inoutScene.Lights[binding.LightIndex];
+    graphics::renderer::DirectLight& directLight = inoutScene.Lights[binding.LightIndex];
     if (hasAcceptedScene == true)
     {
         binding.PublishedState = mState->CandidateState;
         binding.HasDebugText = binding.HasDebugText == true || mState->CandidateText.GetUpdates().GetSize() != 0;
         mState->Publish(mState->CandidateText);
-        LUDUS_LOG_INFO(LOG_BEHAVIOR,
-                       "{} / Interact Behavior asset {}: light intensity {}.",
-                       binding.Source->Entity,
-                       binding.Source->Asset,
-                       light.Intensity);
+        if (mState->Stage.HasLightChange == true)
+        {
+            LUDUS_LOG_INFO(LOG_BEHAVIOR,
+                           "{} / Interact Behavior asset {}: light intensity {}.",
+                           binding.Source->Entity,
+                           binding.Source->Asset,
+                           directLight.Intensity);
+        }
+        if (mState->Stage.HasDoorChange == true)
+        {
+            for (const usize object : binding.Source->DoorObjects)
+            {
+                static_cast<void>(inoutWalk.SetGroupEnabled(GetDoorColliderGroup(object), false));
+            }
+            LUDUS_LOG_INFO(LOG_BEHAVIOR,
+                           "{} / Interact Behavior asset {}: opened Door {}.",
+                           binding.Source->Entity,
+                           binding.Source->Asset,
+                           binding.Source->Door);
+        }
     }
     else
     {
-        light.Intensity = mState->PreviousIntensity;
+        directLight.Intensity = mState->PreviousIntensity;
+        if (mState->Stage.HasDoorChange == true)
+        {
+            State::SetDoorVisible(binding, true, inoutScene);
+        }
         if (PlayerScene::EarthLightState* earthOrNull = inoutScene.FindEarthLightOrNull(binding.LightIndex);
-            earthOrNull != nullptr)
+            earthOrNull != nullptr && mState->Stage.HasLightChange == true)
         {
             earthOrNull->IsEnabled = mState->WasEarthLightEnabled;
         }
         LUDUS_LOG_WARN(LOG_BEHAVIOR,
-                       "{} / Interact Behavior asset {}: Raster rejected the light change. Check the target Light.",
+                       "{} / Interact Behavior asset {}: Raster rejected the change. Check the target Light and "
+                       "Door, then press E to retry.",
                        binding.Source->Entity,
                        binding.Source->Asset);
     }

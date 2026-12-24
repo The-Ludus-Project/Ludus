@@ -101,20 +101,39 @@ bool PlayerRenderer::Resize(uint32 width, uint32 height) noexcept
                 ? mCookedGraphOrNull->GetPrograms(shaders::renderer_composite::Vertex(),
                                                   shaders::renderer_composite::Fragment())
                 : graph::MakePrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
-        if (WaitReady(mGraph.Initialize(mDevice, plan, programs, nullptr, width, height),
-                      [&] { return mGraph.Poll(); }) == false)
+        const Status prepared = AwaitStatus(mGraph.Initialize(mDevice, plan, programs, nullptr, width, height),
+                                            [&] { return mGraph.Poll(); });
+        if (prepared != Status::Ready && mCookedGraphOrNull.Get() != nullptr)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "{}",
+                            prepared == Status::Unsupported
+                                ? "This device cannot run the World's render graph. Preview the graph in the Editor, "
+                                  "repair the pass that it reports, or bind another graph in World > Render Graphs."
+                                : "The World's render graph did not become ready. Cook the bound graphs again, and "
+                                  "close other GPU apps if it continues.");
+        }
+        if (prepared != Status::Ready)
         {
             return false;
         }
         bool hasColorExport = false;
+        // Present the first color export that follows the view size, else the first. A fixed export beside it holds
+        // a result for a render script. render_graph_strip.presented_export keeps the same image when it cooks.
         for (usize i = 0; i < plan.Resources.GetSize(); ++i)
         {
-            if (plan.Resources[i].IsExported != 0 &&
-                plan.Resources[i].Kind == content::render_graph_format::Aspect::Color)
+            const content::render_graph_format::Resource& resource = plan.Resources[i];
+            const bool isViewScaled = resource.ViewNumerator != 0;
+            if (resource.IsExported == 0 || resource.Kind != content::render_graph_format::Aspect::Color ||
+                (hasColorExport == true && isViewScaled == false))
             {
-                mColorResource = static_cast<uint32>(i);
-                mIsSrgbExport = plan.Resources[i].Encoding == content::render_graph_format::ColorEncoding::Rgba8Unorm;
-                hasColorExport = true;
+                continue;
+            }
+            mColorResource = static_cast<uint32>(i);
+            mIsSrgbExport = resource.Encoding == content::render_graph_format::ColorEncoding::Rgba8Unorm;
+            hasColorExport = true;
+            if (isViewScaled == true)
+            {
                 break;
             }
         }
@@ -212,8 +231,17 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                             "Procedural Water requires Engine Raster on an HDR-capable Metal or Vulkan device. "
                             "To play without it, turn off Procedural Water on the Fluid Surface.");
         }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::AnalyticSurfaceProvider)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has analytic spheres or planes that the graph's closest-hit and visibility "
+                            "queries cannot intersect. Add \"Analytic\" to scene_interface.scene_query_providers in "
+                            "its shader manifest, or disable those entities.");
+        }
         return updated;
     }
+    ++mUpdateCount;
+    mUpdateCount += mUpdateCount == 0 ? 1U : 0U;
     // The graph publishes replacement attachments only with a drawable scene at the new size.
     return mShouldPreparePresentation == false || preparePresentation() == true ? Status::Ready : Status::Failed;
 }
@@ -402,6 +430,26 @@ bool PlayerRenderer::ReadFixturePixel(uint32 x, uint32 y, uint32& outRgb) noexce
                  (static_cast<uint32>(pixel[1]) << CHANNEL_BITS) | static_cast<uint32>(pixel[2]);
     }
     return isRead;
+}
+
+Status PlayerRenderer::SetPassInputs(uint32 pass, const rr::RenderGraphPassInputs& inputs) noexcept
+{
+    return mGraph.SetPassInputs(pass, inputs);
+}
+
+uint32 PlayerRenderer::GetUpdateCount() const noexcept
+{
+    return mUpdateCount;
+}
+
+const rr::RenderGraph& PlayerRenderer::GetGraph() const noexcept
+{
+    return mGraph;
+}
+
+rhi::DeviceHandle PlayerRenderer::GetDevice() const noexcept
+{
+    return mDevice;
 }
 
 rr::RenderGraphReport PlayerRenderer::GetReport() const noexcept

@@ -201,6 +201,11 @@ candidate:
   and the job summary lists every result. The job fails once, at the end, if any
   check failed.
 
+`threading-races`, `project-tooling-cli` (with `butler-install`) and `documentation-tools`
+use no build product and need nothing, so a failed build does not hide them. The first and
+last also run outside batches with `--only`: from `threading-platforms.yml` for pull requests
+that change the threading module, and from `wiki.yml` on Intel.
+
 Add or change a macOS native command in the plan, not in `ci.yml`; the change
 takes effect in the next batch. Give it the narrowest `needs`: most checks need
 `build`, installed-SDK checks need `sdk-install`, and consumer checks need the
@@ -582,8 +587,10 @@ To submit a fix while develop is red:
 
    The prefix selects the workflow: `native` is `ci.yml`, `sdk` is
    `project-sdk.yml`, `wiki` is `wiki.yml`, `browser` is `webgpu-probe.yml`,
-   `wiki-macos` and `wiki-macos-intel` also use `wiki.yml`. Both `threading` and
-   `threading-windows` use `threading-platforms.yml`. The `windows` workflow is
+   `wiki-macos-intel` also uses `wiki.yml` and `threading-windows` uses
+   `threading-platforms.yml`. The retired suites `wiki-macos` and `threading`, which batches
+   report until the [change that removed them](#macos-runner-images) is promoted, use the
+   same two workflows. The `windows` workflow is
    `windows-direct3d12.yml` and `recovery` is `filesystem-recovery.yml`.
    Branch dispatches never deploy the wiki or promote.
    For browser compile-and-package evidence, use `-f compile_and_package_only=true`.
@@ -1034,17 +1041,23 @@ native job reaches batches only after promotion, so `ci_scope.py` lists it in
 The nightly analyzer uses an explicit status
 condition so a sanitizer failure does not suppress its evidence; cancelling the
 workflow still stops it. All required results remain part of the promotion gate.
+A batch asks for exactly those three ARM runners. ThreadSanitizer race detection, the
+pinned butler installation and the ARM documentation tools used to be three more jobs of
+about 4, 0.5 and 2 minutes, mostly repeated setup. In seven batches from 2026-12-22 to
+2026-12-24, 18 of 41 ARM jobs found no runner, and one lost short job is enough to keep a
+batch from promoting. They are now checks of the macOS native job, which was 29 minutes
+shorter than the reference oracle job in batch 51206300424, so they do not lengthen the
+batch. Two consequences follow. A fix for one of them dispatches the whole native job as
+evidence. A documentation-only batch, which skips the native jobs, checks the documentation
+on Linux and Intel macOS but not on ARM.
+
 Hosted ARM capacity can still run out; see
-[retry jobs that found no runner](#retry-jobs-that-found-no-runner). The short ARM-owning workflows run in order beside
-native: macOS threading, installed host tooling, then ARM documentation tools, so
-the batch holds at most three ARM runners. They used to wait for native, which put
-their ten minutes after the longest job (batch 44859003421 ended at 147 minutes,
-136 of them on the macOS chain). The Linux wiki call, Intel documentation tools and Windows threading
-start at candidate capture alongside the browser, Windows and recovery
-workflows. Intel documentation tools have 25 minutes for the cold Doxygen
+[retry jobs that found no runner](#retry-jobs-that-found-no-runner). Host tooling, the Linux
+wiki call, Intel documentation tools and Windows threading start at candidate capture
+alongside the browser, Windows and recovery workflows. Intel documentation tools have 25 minutes for the cold Doxygen
 source build and the same reference and offline checks as ARM. The Linux call builds and verifies the public API
 and the browser editor, checks sample playback and uploads the Pages artifact.
-Promotion waits for all three wiki calls and both threading checks. Only the
+Promotion waits for both wiki calls and Windows threading. Only the
 post-promotion job deploys the candidate wiki.
 
 #### Retry jobs that found no runner
@@ -1160,8 +1173,9 @@ Display throughput follows the separate
 
 `.github/workflows/threading-platforms.yml` runs the Windows threading build and the
 macOS ThreadSanitizer run of `Ludus::FoundationThreading`
-([threading milestone T3](../architecture/threading.md#milestones)). Every batch
-calls it, and promotion requires it. Integration PRs run it only when they change
+([threading milestone T3](../architecture/threading.md#milestones)). Every batch calls its
+Windows job, and runs the same ThreadSanitizer commands as the `threading-races` check of
+its macOS native job. Promotion requires both. Integration PRs run it only when they change
 the threading module or the workflow itself. The Windows Conan profile and the
 Windows FoundationBase diagnostics backend also build in the
 [Direct3D 12 lane](#windows-direct3d-12-lane), so changes to them reach Windows in

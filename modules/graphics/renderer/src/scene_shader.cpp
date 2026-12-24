@@ -146,6 +146,94 @@ bool IsMaterialValid(const SceneShaderMaterial& material) noexcept
            math::IsFinite(material.UvTransform) && IsTextureValid(material.ColorTexture, false) &&
            IsTextureValid(material.SurfaceTexture, true) && IsTextureValid(material.EmissionTexture, false);
 }
+/// Constant, opaque and non-emissive: everything an analytic surface can evaluate without a triangle.
+bool IsAnalyticMaterialSupported(const SceneShaderMaterial& material) noexcept
+{
+    const bool hasEmission = material.Emission.X > 0 || material.Emission.Y > 0 || material.Emission.Z > 0;
+    return material.IsAlphaMasked == false && material.ColorTexture.Bytes == nullptr &&
+           material.SurfaceTexture.Bytes == nullptr && material.EmissionTexture.Bytes == nullptr &&
+           (hasEmission == false || material.IsEmissionDisplayOnly == true);
+}
+/// Append the scene's analytic surfaces, each with its own material entry after the mesh surfaces, so GetMaterial
+/// reads it by index. No triangle, BVH leaf or scene bound is made for them.
+Status AppendAnalyticSurfaces(const RenderGraphSceneDescription& input,
+                              const Array<SceneShaderMaterial>& materials,
+                              bool hasMaterials,
+                              usize& inoutSurfaceIndex,
+                              ReferenceJob& inoutJob,
+                              SceneShaderDiagnostics& inoutDiagnostics) noexcept
+{
+    const auto report = [&inoutDiagnostics](AnalyticSurfaceError error, const AnalyticSurface& surface) noexcept {
+        if (inoutDiagnostics.AnalyticError == AnalyticSurfaceError::None)
+        {
+            inoutDiagnostics.AnalyticError = error;
+            inoutDiagnostics.ErrorSourceId = surface.SourceId;
+            inoutDiagnostics.ErrorMaterial = surface.MaterialIndex;
+        }
+    };
+    for (usize i = 0; i < input.Inputs.AnalyticSurfaces.GetSize(); ++i)
+    {
+        ReferenceAnalyticSurface admitted;
+        admitted.Surface = input.Inputs.AnalyticSurfaces[i];
+        const AnalyticSurface& analytic = admitted.Surface;
+        if (IsAnalyticSurfaceValid(analytic) == false ||
+            math::TryNormalMatrix(analytic.ShapeToWorld, {}, admitted.NormalWorldMatrix) != math::MathStatus::Success)
+        {
+            report(AnalyticSurfaceError::Shape, analytic);
+            return Status::InvalidDescription;
+        }
+        SceneShaderMaterial material;
+        admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_DEFAULT;
+        if (hasMaterials == true && analytic.MaterialIndex != DEFAULT_SCENE_MATERIAL)
+        {
+            AnalyticSurfaceError error = AnalyticSurfaceError::None;
+            if (analytic.MaterialIndex >= materials.GetSize() || materials[analytic.MaterialIndex].HasError == true)
+            {
+                error = AnalyticSurfaceError::MissingMaterial;
+            }
+            else if (IsAnalyticMaterialSupported(materials[analytic.MaterialIndex]) == false)
+            {
+                error = AnalyticSurfaceError::UnsupportedMaterial;
+            }
+            if (error == AnalyticSurfaceError::None)
+            {
+                material = materials[analytic.MaterialIndex];
+                admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_ASSIGNED;
+            }
+            else
+            {
+                report(error, analytic);
+                inoutDiagnostics.ErrorBindings += 1;
+                if (input.AreErrorsAllowed == false)
+                {
+                    return error == AnalyticSurfaceError::MissingMaterial ? Status::InvalidDescription
+                                                                          : Status::Unsupported;
+                }
+                material.BaseColor = {1, 0, 1};
+                admitted.MaterialKind = LUDUS_SCENE_MATERIAL_KIND_ERROR;
+            }
+        }
+        inoutDiagnostics.DefaultBindings += admitted.MaterialKind == LUDUS_SCENE_MATERIAL_KIND_DEFAULT ? 1U : 0U;
+        admitted.Instance = static_cast<uint32>(input.Items.GetSize() + i);
+        admitted.SurfaceIndex = static_cast<uint32>(inoutSurfaceIndex);
+        ReferenceSurfaceData& surface = inoutJob.FlatSurfaces[inoutSurfaceIndex];
+        surface.Bsdf = {material.BaseColor,
+                        material.Metallic,
+                        material.Roughness,
+                        content::scene_format::GetSurfaceReflectionScattering(material.Scattering)};
+        surface.Program = material.Program;
+        ReferenceInstance& instance = inoutJob.Scene.Instances[inoutSurfaceIndex];
+        instance.Surface = &surface;
+        instance.SourceId = analytic.SourceId;
+        instance.FirstTriangle = inoutJob.Scene.Triangles.GetSize();
+        if (inoutJob.AnalyticSurfaces.TryAdd(admitted) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        ++inoutSurfaceIndex;
+    }
+    return Status::Ready;
+}
 } // namespace
 bool IsSceneShaderMaterialValid(const SceneShaderMaterial& material) noexcept
 {
@@ -190,7 +278,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     constexpr usize MAX_SLOTS = content::render_graph_format::MAX_ITEMS;
     if (outJob.Get() != nullptr || input.Meshes.IsValid() == false || input.Items.IsValid() == false ||
         input.Inputs.Materials.IsValid() == false || input.Inputs.Lights.IsValid() == false ||
-        input.Inputs.Luminaires.IsValid() == false || input.Inputs.EnvironmentPixels.IsValid() == false ||
+        input.Inputs.Luminaires.IsValid() == false || input.Inputs.AnalyticSurfaces.IsValid() == false ||
+        input.Inputs.EnvironmentPixels.IsValid() == false ||
         uint64(input.Inputs.EnvironmentWidth) * input.Inputs.EnvironmentHeight !=
             input.Inputs.EnvironmentPixels.GetSize() ||
         ((input.Inputs.EnvironmentWidth == 0) != (input.Inputs.EnvironmentHeight == 0)) ||
@@ -204,8 +293,13 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return Status::InvalidDescription;
     }
+    if (input.Inputs.AnalyticSurfaces.GetSize() > MAX_ANALYTIC_SURFACES)
+    {
+        diagnostics.AnalyticError = AnalyticSurfaceError::Capacity;
+        return Status::CapacityExceeded;
+    }
     usize triangleCapacity = 0;
-    usize surfaceCapacity = 0;
+    usize surfaceCapacity = input.Inputs.AnalyticSurfaces.GetSize();
     // Each distinct texture freezes once, already in the packed GPU texel layout, so PackGpuScene uploads the
     // frozen words in place instead of holding a second copy of every texel next to the scene.
     usize textureWords = 0;
@@ -309,6 +403,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         TryAddSceneAllocation(input.AtmosphereSkyTable.GetSize() + input.AerialPerspectiveTable.GetSize(),
                               sizeof(math::Vector4),
                               peak) == false ||
+        TryAddSceneAllocation(input.Inputs.AnalyticSurfaces.GetSize(), sizeof(ReferenceAnalyticSurface), peak) ==
+            false ||
         TryAddSceneAllocation(surfaceCapacity,
                               sizeof(ReferenceInstance) + sizeof(ReferenceSurfaceData) + sizeof(math::Vector4) +
                                   sizeof(ReferenceEmitterBounds),
@@ -404,6 +500,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         candidate->Scene.Emitters.TryEnsureCapacity(triangleCapacity) == false ||
         candidate->ShaderEmitters.TryEnsureCapacity(surfaceCapacity) == false ||
         candidate->ShaderEmitterBounds.TryEnsureCapacity(surfaceCapacity) == false ||
+        candidate->AnalyticSurfaces.TryEnsureCapacity(input.Inputs.AnalyticSurfaces.GetSize()) == false ||
         candidate->ShaderTexelWords.TryResize(textureWords) == false)
     {
         return Status::OutOfMemory;
@@ -707,6 +804,16 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
             }
             ++surfaceIndex;
         }
+    }
+    status = AppendAnalyticSurfaces(input,
+                                    materials,
+                                    hasMaterials == true || hasLights == true,
+                                    surfaceIndex,
+                                    *candidate,
+                                    diagnostics);
+    if (status != Status::Ready)
+    {
+        return status;
     }
     candidate->Scene.InstanceCount = surfaceIndex;
     // World-feature tables are uploaded beside the scene words for the kernels that read them.

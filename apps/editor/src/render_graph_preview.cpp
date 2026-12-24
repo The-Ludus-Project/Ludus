@@ -116,12 +116,51 @@ bool IsAccepted(rhi::RasterStatus status)
 {
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
 }
+
+/// Name the analytic surface a graph refused, the query roles or property at fault, and the repair. Empty for None.
+QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
+{
+    constexpr int32 HEXADECIMAL = 16;
+    const QString name =
+        sourceName.isEmpty() == false
+            ? QStringLiteral("'%1'").arg(sourceName)
+            : QStringLiteral("source %1").arg(diagnostics.ErrorSourceId, HEXADECIMAL, HEXADECIMAL, QLatin1Char('0'));
+    switch (diagnostics.AnalyticError)
+    {
+        case renderer::AnalyticSurfaceError::None:
+            return {};
+        case renderer::AnalyticSurfaceError::MissingProvider:
+            return QStringLiteral("The graph's closest-hit and visibility queries cannot intersect the analytic "
+                                  "surface %1, so its rays would pass through it. Add \"Analytic\" to "
+                                  "scene_interface.scene_query_providers in the graph's shader manifest and build "
+                                  "again, or turn off Enabled on %1.")
+                .arg(name);
+        case renderer::AnalyticSurfaceError::Capacity:
+            return QStringLiteral("The World has more than %1 analytic surfaces. Disable or remove some of them.")
+                .arg(renderer::MAX_ANALYTIC_SURFACES);
+        case renderer::AnalyticSurfaceError::Shape:
+            return QStringLiteral("The analytic surface %1 has a Transform that cannot be inverted. Set nonzero "
+                                  "scales and finite values.")
+                .arg(name);
+        case renderer::AnalyticSurfaceError::MissingMaterial:
+        case renderer::AnalyticSurfaceError::UnsupportedMaterial:
+            return QStringLiteral("The analytic surface %1 needs an opaque material with constant values and no "
+                                  "emission. Set its colour, Metallic and Roughness.")
+                .arg(name);
+    }
+    return {};
+}
 } // namespace
 
 QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
                                              const renderer::SceneShaderDiagnostics& diagnostics,
-                                             foundation::BorrowedView<const renderer::SceneShaderMaterial> materials)
+                                             foundation::BorrowedView<const renderer::SceneShaderMaterial> materials,
+                                             const QString& sourceName)
 {
+    if (diagnostics.AnalyticError != renderer::AnalyticSurfaceError::None)
+    {
+        return DescribeAnalyticSurfaceFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
+    }
     if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
         materials[diagnostics.ErrorMaterial].CliffRepeatMetres > 0)
     {
@@ -230,6 +269,8 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
                 .arg(format::MAX_UNIFORM_SETS)
                 .arg(objects);
         }
+        case renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider:
+            return DescribeAnalyticSurfaceFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "
                                   "would seal their cut-out holes. Remove the depth-only prepass from the graph "
@@ -1665,6 +1706,17 @@ bool RenderGraphPreview::HasRasterRecovery() const
 }
 QString RenderGraphPreview::GetRejectedObjectName(const renderer::RenderGraphReport& report) const
 {
+    if (report.SceneDiagnostics.AnalyticError != renderer::AnalyticSurfaceError::None)
+    {
+        for (const PreviewAnalyticSurface& surface : mState->Extraction.Scene.AnalyticSurfaces)
+        {
+            if (surface.SourceId == report.SceneDiagnostics.ErrorSourceId)
+            {
+                return surface.Name.isEmpty() == true ? surface.Id : surface.Name;
+            }
+        }
+        return {};
+    }
     const uint64 sourceId = report.UnsupportedTransparent != 0 ? report.TransparentSourceId : report.UniformSetSourceId;
     // Items carry SourceId = object index + 1 (see the extraction's item construction).
     const QVector<PreviewObject>& objects = mState->Extraction.Scene.Objects;
@@ -2831,7 +2883,8 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                                         QStringLiteral(" The shown frame is kept; repair the inputs and preview again.")
                                   : DescribeRenderGraphExtractionFailure(updated,
                                                                          graphReport.SceneDiagnostics,
-                                                                         state.Extraction.ShaderInputs.Materials));
+                                                                         state.Extraction.ShaderInputs.Materials,
+                                                                         GetRejectedObjectName(graphReport)));
                 }
             }
             Q_EMIT Changed();

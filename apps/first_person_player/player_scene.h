@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
+
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -36,6 +38,12 @@ struct PlayerScene final : cooked_scene::CookedSceneInputs
     // Geometry and texture bytes borrow the immutable decoded snapshot.
     [[nodiscard]] bool Build(const PlayableSnapshot& snapshot) noexcept;
 };
+
+/// Collider group of one door part in the player's walking controller. Zero is the permanent geometry.
+[[nodiscard]] LUDUS_INLINE foundation::uint32 GetDoorColliderGroup(foundation::usize sceneObject) noexcept
+{
+    return static_cast<foundation::uint32>(sceneObject) + 1;
+}
 
 [[nodiscard]] gameplay::traversal::WalkingController::StartStatus
 StartWalking(const PlayableSnapshot& snapshot,

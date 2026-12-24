@@ -71,6 +71,7 @@ class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
+struct WorldClimateRequest;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
 struct TerrainCookedInspection;
@@ -500,6 +501,8 @@ private:
     /// Commit the Environment tool's climate (undefined removes it) as one undoable edit; a refusal stays in the
     /// Environment tab with its repair.
     void applyClimateChange(const QJsonValue& climate);
+    /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
+    void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
     /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
     /// which then resynchronises from the unchanged World.

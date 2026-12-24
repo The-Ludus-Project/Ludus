@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "namespace": "ludus::first_person::door_behavior",
+  "config": [],
+  "state": [
+    {"id": 1, "name": "Interactions", "type": "uint32", "min": 0, "max": 1000000, "default": 0},
+    {"id": 2, "name": "IsOpen", "type": "bool", "default": false}
+  ],
+  "event": [
+    {"id": 1, "name": "Light", "type": "EntityRef"}
+  ],
+  "operations": [
+    {
+      "id": 1,
+      "name": "ToggleLight",
+      "phase": 1,
+      "capability": 1,
+      "arguments": [
+        {"id": 1, "name": "Light", "type": "EntityRef"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "OpenDoor",
+      "phase": 1,
+      "capability": 2,
+      "arguments": []
+    }
+  ]
+}

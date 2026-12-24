@@ -103,8 +103,13 @@ TEST_CASE("World terrain recooks only affected visual pages and keeps paint abov
                              .object();
     recipe.insert(TERRAIN_RULES_FIELD, source);
     SetTerrainRecipeVersion(recipe);
-    const QJsonArray points{QJsonArray{0, 0}};
-    REQUIRE(AppendTerrainStroke(recipe, points, 2, TerrainBrush::Paint, 1, error, terrain_palette::SNOW) == true);
+    // MSVC copies the inner array when a single array is braced inside another, which loses the point.
+    QJsonArray points;
+    points.append(QJsonArray{0, 0});
+    const bool hasPainted =
+        AppendTerrainStroke(recipe, points, 2, TerrainBrush::Paint, 1, error, terrain_palette::SNOW);
+    INFO(error.toStdString());
+    REQUIRE(hasPainted == true);
     const QJsonValue paint = recipe.value("paintStrokes"_L1);
     QString key;
     REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), {}, recipe, key, error) == true);

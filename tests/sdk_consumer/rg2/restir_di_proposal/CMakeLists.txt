@@ -51,7 +51,7 @@ function(stage_proposal name)
         # emitter random coordinate is fixed. The reservoir still draws its own selection coin.
         set(provider "${shaders}/authored_emitter_proposal.luslh")
         file(READ "${provider}" original)
-        string(REPLACE "uint32(SampleUniformFloat01(inout inoutQueries) * float32(PREPARED_CATEGORICAL_TICKET_COUNT))"
+        string(REPLACE "uint32(SampleUniformFloat01(queries <=> queries) * float32(PREPARED_CATEGORICAL_TICKET_COUNT))"
             "candidate == 0 ? 0 : PREPARED_CATEGORICAL_TICKET_COUNT - 1" fixed "${original}")
         if(fixed STREQUAL original)
             message(FATAL_ERROR "Cannot locate the categorical ticket draw for the two-light oracle.")

@@ -120,8 +120,8 @@ def implementation_line(root, path):
     return 1
 
 
-def compile_plan(root, choice):
-    """Numeric tables shared by the native plan and the Editor manifest."""
+def compile_plan(root, choice, *, requires_native=True):
+    """Numeric tables shared by the native plan, the Editor manifest and the player's cooked logic."""
     plan = choice["scripts"].get("variables")
     if plan is None:
         reject("bindings", "no active callback", "Create a callback for this target or select another target.")
@@ -159,7 +159,7 @@ def compile_plan(root, choice):
             "channels": {key: entry[key] for key in ("inputs", "previous", "outputs")}})
         if [channels[channel] for channel in entry["outputs"]] != operations[-1]["outputs"]:
             reject(item["id"], "inconsistent output order", "Report this generator defect.")
-    if not any(operation["native"] for operation in operations):
+    if requires_native and not any(operation["native"] for operation in operations):
         reject("attachments", "no C++ callback for this target", "Choose New C++ callback or select another target.")
     tables = {"slots": [{key: slot[key] for key in ("contract", "offset", "bytes", "nodes", "has_default", "default",
                                                     "bounds")} for slot in slots],
@@ -448,10 +448,14 @@ def generate(root, choice):
     return plan, contents
 
 
-def write(directory, output, kind, target, *, graph=None, configuration=None):
-    """Update changed files only, so an unchanged declaration rebuilds nothing. Returns the plan."""
+def write(directory, output, kind, target, *, graph=None, configuration=None, is_shipping=False):
+    """Update changed files only, so an unchanged declaration rebuilds nothing. Returns the plan.
+
+    is_shipping generates the registry of a shipping cook, without Development attachments.
+    """
     root = bindings.project_root(directory)
-    choice = scripts.resolve(root, kind, target, graph=graph, configuration=configuration, check_sources=True)
+    choice = scripts.resolve(root, kind, target, graph=graph, configuration=configuration, check_sources=True,
+                             is_shipping=is_shipping)
     plan, contents = generate(root, choice)
     output = Path(output)
     try:
@@ -479,11 +483,12 @@ def main(arguments=None):
     target.add_argument("--scene")
     parser.add_argument("--graph")
     parser.add_argument("--configuration")
+    parser.add_argument("--shipping", action="store_true")
     options = parser.parse_args(arguments)
     kind = "world" if options.world is not None else "scene"
     try:
         write(options.project, options.output, kind, getattr(options, kind), graph=options.graph,
-              configuration=options.configuration)
+              configuration=options.configuration, is_shipping=options.shipping)
     except ToolingError as error:
         print(error.message, file=sys.stderr)
         return 1
