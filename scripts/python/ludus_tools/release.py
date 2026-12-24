@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 from . import __version__, descriptor, operations, world_release
 from .buildlock import BuildTreeLock
+from .environment_credits import stage_environment_credits
 from .package_native import POLICY, executable_identity, validate_native
 from .package_verify import MAX_MANIFEST, file_digest, inventory, verify_package
 from .release_model import canonical, fail, load_release, sha256, string
@@ -180,6 +181,7 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
                 payload=payload, scratch=Path(temp), name=resolved.descriptor.name, runner=runner, env=env)
         else:
             artifact = _install_cmake_project(resolved, selected, payload, runner, env)
+        stage_environment_credits(root, payload)
         records = inventory(payload)
         if macos:
             sign_payload(payload, selected.entry_point, runner, env, cancel_check)

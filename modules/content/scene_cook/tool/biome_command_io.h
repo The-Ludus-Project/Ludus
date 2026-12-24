@@ -19,6 +19,8 @@ void WriteUnsigned(int descriptor, foundation::core::usize value) noexcept;
 void WriteNumber(int descriptor, foundation::core::float64 value) noexcept;
 /// Print a digest on standard output in lower-case hexadecimal.
 void WriteDigest(const content::procedural::GenerationDigest& digest) noexcept;
+/// Print bytes in lower-case hexadecimal.
+void WriteHexadecimal(int descriptor, foundation::BorrowedView<const foundation::core::uint8> bytes) noexcept;
 /// Print a finding as "file: property: message" and its repair on the next line.
 void WriteDiagnostic(int descriptor,
                      std::string_view file,

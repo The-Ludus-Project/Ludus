@@ -1,0 +1,26 @@
+{
+  "schema": 2,
+  "id": "biome.meadow",
+  "revision": 1,
+  "name": "Meadow",
+  "weight": 1.0,
+  "transition_width_metres": 40.0,
+  "suitability": [
+    {
+      "field": "terrain.slope",
+      "units": "slope_degrees",
+      "points": [[0.0, 1.0], [25.0, 1.0], [40.0, 0.0]]
+    }
+  ],
+  "transitions": [],
+  "slots": [
+    {"id": "autumn_ground", "kind": "seasonal_appearance"},
+    {"id": "grass", "kind": "species", "density_limit_per_square_metre": 4.0},
+    {"id": "ground", "kind": "material"},
+    {"id": "shrubs", "kind": "species", "density_limit_per_square_metre": 0.1},
+    {"id": "stones", "kind": "rock_variant"}
+  ],
+  "seasons": [
+    {"season": "autumn", "slot": "autumn_ground"}
+  ]
+}

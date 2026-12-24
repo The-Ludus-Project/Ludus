@@ -6,6 +6,10 @@
 // A0 Earth shell dimensions in kilometres, from Hillaire's SetupEarthAtmosphere.
 #define LUDUS_ATMOSPHERE_GROUND_KILOMETRES 6360.0
 #define LUDUS_ATMOSPHERE_HEIGHT_KILOMETRES 100.0
+// Surfaces at most this many metres below the ground count as lying on it (GetAtmosphereLocalFrame). A resolve rebuilds
+// heights from depth, so a floor at the ground's height lands on both sides of it: by micrometres in reverse-Z, and by
+// up to about a third of a metre at 120 m in conventional depth with a centimetre near plane.
+#define LUDUS_ATMOSPHERE_GROUND_TOLERANCE_METRES 0.5
 #define LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH 256
 #define LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT 64
 #define LUDUS_ATMOSPHERE_SKY_WIDTH 192
