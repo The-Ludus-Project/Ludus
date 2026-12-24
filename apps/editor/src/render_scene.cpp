@@ -789,7 +789,7 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     {
         return Fail(outError, QStringLiteral("invalid Analytic Surface Transform."));
     }
-    outSurface = surface;
+    outSurface = foundation::Move(surface);
     return true;
 }
 

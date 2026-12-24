@@ -22,6 +22,7 @@ namespace ludus::graphics::renderer::testing
 struct MixedQueryScene final
 {
     /// Entries of the material table.
+    // NOLINTNEXTLINE(performance-enum-size): 32-bit material table index.
     enum Material : foundation::uint32
     {
         Floor,
@@ -60,6 +61,8 @@ struct MixedQueryScene final
     foundation::StaticArray<RenderGraphMesh, MESH_COUNT> Meshes{};
     foundation::StaticArray<RenderGraphItem, MESH_COUNT> Items{};
     foundation::StaticArray<SceneShaderMaterial, MaterialCount> Materials{};
+    // The constructor sets every kind.
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     foundation::StaticArray<AnalyticSurface, ANALYTIC_COUNT> Surfaces{};
     DirectLight Sun;
     SceneShaderInputs Inputs;
@@ -113,6 +116,7 @@ struct MixedQueryScene final
     MixedQueryScene& operator=(const MixedQueryScene&) = delete;
 
 private:
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): table binding, then source identity.
     void setItem(foundation::usize index, const foundation::uint32& binding, foundation::uint64 sourceId)
     {
         Meshes[index].MaterialBindings = {&binding, 1};

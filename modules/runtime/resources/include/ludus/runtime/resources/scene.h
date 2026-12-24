@@ -117,6 +117,7 @@ struct SceneEnvironment final
     foundation::Array<foundation::math::Vector3> Pixels; ///< Width*Height finite nonnegative RGB nits, north-to-south.
 };
 /// Shape of a SceneAnalyticSurface, with the LUSCN record tags.
+// NOLINTNEXTLINE(performance-enum-size): 32-bit LUSCN record tag.
 enum class SceneAnalyticSurfaceKind : uint32
 {
     Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.

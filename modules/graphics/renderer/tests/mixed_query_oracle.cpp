@@ -277,7 +277,8 @@ MixedPathOracleSample TraceMixedPathOracle(const internal::ReferenceSceneData& s
     MixedPathOracleSample result;
     const PathRandom random(item, stream);
     const float64 column = item % MIXED_PATH_GRID_X;
-    const float64 row = item / MIXED_PATH_GRID_X;
+    const uint32 rowIndex = item / MIXED_PATH_GRID_X;
+    const float64 row = rowIndex;
     const float64 screenX = (column + static_cast<float64>(random.Draw(0))) / MIXED_PATH_GRID_X * 2 - 1;
     const float64 screenY = (row + static_cast<float64>(random.Draw(1))) / MIXED_PATH_GRID_Y * 2 - 1;
     const float64 directionX = screenX * MIXED_PATH_HALF_WIDTH;

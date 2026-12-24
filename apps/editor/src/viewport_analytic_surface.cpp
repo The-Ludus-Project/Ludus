@@ -92,7 +92,7 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
     {
         pick.DistanceWorld = math::Distance(hit.PositionWorld, cameraWorld);
     }
-    outPick = pick;
+    outPick = foundation::Move(pick);
     return true;
 }
 

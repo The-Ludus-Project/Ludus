@@ -851,7 +851,7 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     const QRectF framePixel = resolveFrame(outerFramePixel);
     math::Vector3 hitMesh;
     float64 distance = UNBOUNDED_PICK_DISTANCE;
-    const QString meshId = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance);
+    QString meshId = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance);
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;

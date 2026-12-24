@@ -20,6 +20,7 @@ inline constexpr foundation::uint32 MAX_ANALYTIC_SURFACES = content::scene_forma
 /// AnalyticSurfaceHit::Index of a miss.
 inline constexpr foundation::uint32 INVALID_ANALYTIC_SURFACE = ~foundation::uint32{0};
 /// Shape of an analytic surface in its local space. Values are the shader's ScenePrimitiveKind tags.
+// NOLINTNEXTLINE(performance-enum-size): 32-bit shader tag.
 enum class AnalyticSurfaceKind : foundation::uint32
 {
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< The unit sphere around the origin; its outside is the front.

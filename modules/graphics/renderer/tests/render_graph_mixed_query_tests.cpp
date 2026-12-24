@@ -185,6 +185,7 @@ struct FixtureOutput final
 Array<uint32> ReadBuffer(rhi::DeviceHandle device,
                          renderer::RenderGraph& inoutGraph,
                          const renderer::RenderGraphPlan& plan,
+                         // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): elements, then words of each.
                          uint32 workItems,
                          usize words)
 {
@@ -269,6 +270,7 @@ struct CaseExpectation final
     float64 DistanceSlack = 0; ///< Extra allowance for a ray that starts at an offset origin.
 };
 constexpr float64 SPAWN_SLACK = 1e-3;
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): source identity, kind, then distance.
 CaseExpectation ExpectSurface(uint64 source, uint32 kind, float64 distanceWorld, bool isFrontFace = true)
 {
     CaseExpectation result;
@@ -278,6 +280,7 @@ CaseExpectation ExpectSurface(uint64 source, uint32 kind, float64 distanceWorld,
     result.IsFrontFace = isFrontFace;
     return result;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): status, then the query counts in record order.
 CaseExpectation ExpectStatus(uint32 status, uint32 surfaceQueries, uint32 visibilityQueries)
 {
     CaseExpectation result;
@@ -286,6 +289,7 @@ CaseExpectation ExpectStatus(uint32 status, uint32 surfaceQueries, uint32 visibi
     result.VisibilityQueries = visibilityQueries;
     return result;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): failure reason, then query count.
 CaseExpectation ExpectFailure(uint32 reason, uint32 surfaceQueries)
 {
     CaseExpectation result = ExpectStatus(RESULT_FAILURE, surfaceQueries, 0);
@@ -369,6 +373,7 @@ math::Vector3d ToDouble(math::Vector3 value)
 }
 
 // MixedQueryCaseRecord's vectors.
+// NOLINTNEXTLINE(performance-enum-size): indexes the record's vectors.
 enum CaseVector : usize
 {
     CaseDiagnostics,
@@ -444,6 +449,7 @@ void CheckCase(const testing::MixedQueryScene& source,
 }
 
 // MixedPathRecord's vectors.
+// NOLINTNEXTLINE(performance-enum-size): indexes the record's vectors.
 enum PathVector : usize
 {
     PathRadiance,

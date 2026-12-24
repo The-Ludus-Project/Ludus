@@ -117,6 +117,7 @@ bool IsAnalyticSurfaceValid(const AnalyticSurface& surface) noexcept
 bool TryTraceAnalyticSurfaces(BorrowedView<const AnalyticSurface> surfaces,
                               math::Vector3d originWorld,
                               math::Vector3d directionWorld,
+                              // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): start, then end, of one interval.
                               float64 minimumDistanceWorld,
                               float64 maximumDistanceWorld,
                               AnalyticSurfaceHit& outHit) noexcept
