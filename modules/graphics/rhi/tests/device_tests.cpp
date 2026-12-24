@@ -800,6 +800,36 @@ TEST_CASE("R14b surface admission rejects borrowed targets, capacity and backend
     CHECK(CreateSurface(stale, {}, third) == DeviceStatus::InvalidHandle);
 }
 
+TEST_CASE("Device status query matches the device snapshot through startup, frames and loss", "[rhi][device]")
+{
+    Reset();
+    DeviceHandle device;
+    SurfaceHandle surface;
+    bool isFrameOpen = true;
+    CHECK(GetDeviceStatus(device, isFrameOpen) == DeviceStatus::InvalidHandle);
+    CHECK(isFrameOpen == true);
+    const auto checkMatchesSnapshot = [&](DeviceStatus expected, bool shouldHaveOpenFrame) {
+        DeviceInfo info;
+        CHECK(GetDeviceInfo(device, info) == expected);
+        isFrameOpen = shouldHaveOpenFrame == false;
+        CHECK(GetDeviceStatus(device, isFrameOpen) == expected);
+        CHECK(isFrameOpen == shouldHaveOpenFrame);
+        CHECK(info.FrameOpen == shouldHaveOpenFrame);
+    };
+    REQUIRE(CreateDevice({}, {}, {}, device, surface) == DeviceStatus::Pending);
+    checkMatchesSnapshot(DeviceStatus::Pending, false);
+    Ready();
+    checkMatchesSnapshot(DeviceStatus::Ready, false);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 16, .Height = 16 }) == DeviceStatus::Ready);
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    checkMatchesSnapshot(DeviceStatus::Ready, true);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    checkMatchesSnapshot(DeviceStatus::Ready, false);
+    internal::Fail(backend::PendingToken, StartupError::DeviceLost);
+    checkMatchesSnapshot(DeviceStatus::DeviceLost, false);
+    REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+}
+
 TEST_CASE("R14b losing or destroying one surface leaves the device and other surfaces working",
           "[rhi][device][surface]")
 {

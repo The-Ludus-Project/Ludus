@@ -644,6 +644,16 @@ DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
     }
     return state;
 }
+DeviceStatus GetDeviceStatus(DeviceHandle device, bool& outIsFrameOpen) noexcept
+{
+    if (Valid(device) == false)
+    {
+        return DeviceStatus::InvalidHandle;
+    }
+    const DeviceStatus state = State();
+    outIsFrameOpen = state == DeviceStatus::Ready && internal::FrameOpen() == true;
+    return state;
+}
 RasterStatus GetMeasurementAdapter(DeviceHandle device, MeasurementAdapter& output) noexcept
 {
     if (Valid(device) == false)
