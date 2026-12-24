@@ -98,7 +98,7 @@ existing item that covers the work.
   documentation checks. Changes that require native validation also run the Linux
   Editor and shader-worker build, its quick unit and Editor tests
   (`config/pull_request_tests.txt`) and Clang static analysis. The batch coordinator
-  captures one `develop` commit every 30 minutes and runs the full native,
+  captures one `develop` commit at a time and runs the full native,
   sanitizer, editor, browser and SDK suites once for the combined changes. Only
   the promotion workflow advances `main`, to exactly the validated commit, with
   an explicit lease and no history rewrite. Failed/cancelled validation leaves
@@ -106,7 +106,8 @@ existing item that covers the work.
   as full platform qualification.
 - While the latest validated batch is red, the **Develop health** check admits
   only documentation-only changes and proven fixes. An agent fixing a failed
-  batch job declares `Batch-Fix: <failed batch job>` in the PR description,
+  batch job declares `Batch-Fix: <failed batch job>` in the PR description
+  (the next batch starts once merged PRs declare every failed job fixed),
   merges current `develop`, runs the dispatch command Develop health prints (it
   runs only the failed job where the workflow can; never dispatch a full suite
   to prove one job) and re-runs the check. Do not declare jobs the change does not fix, edit a job to

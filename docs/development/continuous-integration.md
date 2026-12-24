@@ -101,19 +101,19 @@ the batch must reject it before `main` advances. Inspect failed batch diagnostic
 revert through a `develop` PR, as described in [recovery](#recover-a-failed-batch).
 Do not bypass full qualification to clear a backlog.
 
-`.github/workflows/batch-ci.yml` wakes at minutes 13 and 43 of each hour. Merging
-into `develop` does not start a batch; the next tick picks up every change merged
-since the last one. A tick that held back for a [runner retry](#retry-jobs-that-found-no-runner)
-is replaced by one dispatched batch when the retry ends, and so is one that waited while
-`main` advanced. When `BATCH_CI_ENABLED` is `true`, it captures the current
+`.github/workflows/batch-ci.yml` is scheduled at minutes 13 and 43 of each hour, but
+GitHub starts only a few of those ticks each day. `batch-start.yml` therefore
+[requests a batch](#start-the-next-batch) when `develop` needs one and none is waiting.
+Each batch picks up every change merged since the last one. A tick that held back for a
+[runner retry](#retry-jobs-that-found-no-runner) is replaced by one dispatched batch when
+the retry ends, and so is one that waited while `main` advanced. When `BATCH_CI_ENABLED` is `true`, it captures the current
 `main` and `develop` commit SHAs.
 If they differ and `develop` descends from `main`, it records the candidate in
 `ci/last-batch-attempt` and invokes the existing validation workflows with that
 exact SHA. The original workflow definitions come from `main`; source, local
 build actions and tests come from the captured candidate. Changed workflows are
 syntax-checked before admission and take effect as coordinator definitions after
-promotion. Periodic workflows can start late when GitHub is busy; 30 minutes is
-the intended cadence, not a completion deadline.
+promotion.
 
 A batch that promotes coordinator edits still executes its original workflow
 revision through the last job. Verify changed coordinator behavior with a later
@@ -261,6 +261,39 @@ merge to `develop`. For qualification time, use the capture step completion and
 the promotion completion or the first failed required job. Report time spent
 collecting diagnostics after a rejection separately.
 
+### Start the next batch
+
+From 2026-12-17 to 2026-12-24 GitHub started a scheduled tick every 3 to 10 hours, and
+merged work waited about 53 of 172 hours with no batch running. `batch-start.yml` runs
+`scripts/python/batch_start.py` after each push to `develop` and after each completed
+batch run. It requests one batch on `main` unless:
+
+- `develop` equals `main`, was already attempted or does not descend from `main`;
+- a batch run is already waiting to capture `develop`;
+- the running batch has no failed suite job, so it may still pass;
+- the last batch lost jobs for lack of a runner and the
+  [runner retry](#retry-jobs-that-found-no-runner) is about to re-run them;
+- the running or last batch is red, and some failed job has no fix;
+- the completed run was cancelled by hand, or captured nothing although it used
+  current `main`.
+
+A failed job has a fix when a pull request merged into `develop` after that batch's
+capture declares it with a `Batch-Fix:` line ([develop health](#develop-health)).
+Different pull requests can fix different jobs, and **Ubuntu Clang** needs no line of
+its own. Without this condition each merge would start a batch that fails the same way:
+the same three Windows Editor assertions failed four batches in a row on 2026-12-23
+and 24. The script trusts the declaration and does not check its evidence again. If a
+fix was merged without a declaration, or a failure needs no code change, wait for the
+schedule or dispatch the coordinator by hand.
+
+An earlier workflow requested a batch on every push and was retired on 2026-11-13: each
+request replaced the waiting run, and the run list filled with cancelled runs. This one
+reads the run list first, evaluates one event at a time, and waits until its request
+appears in the list. The job summary gives the reason for every decision. The push
+trigger works as soon as this workflow is on `develop`; the completion trigger uses
+`main`'s definition, so it starts after promotion. It adds no pull-request check, but
+batches run for more hours of the day and share the hosted runners with pull requests.
+
 ### Read the batch outcome report
 
 From the coordinator's **Summary**, follow **Batch outcome reports** and open
@@ -285,9 +318,10 @@ that job's failure. The stop log records when GitHub CLI confirmed that it
 submitted the cancellation request. The report reconstructs results and running
 jobs at that point from job timestamps, and labels queue state from the last
 watcher poll. Artifacts are linked at run scope. Missing timestamps and expired
-logs can leave individual fields unknown. The [runner retry](#retry-jobs-that-found-no-runner)
-and the replacement of a stale tick dispatch as the same bot actor, as did the
-develop wake retired on 2026-11-13, so the actor alone cannot distinguish them.
+logs can leave individual fields unknown. The [batch starter](#start-the-next-batch),
+the [runner retry](#retry-jobs-that-found-no-runner) and the replacement of a stale tick
+dispatch as the same bot actor, as did the develop wake retired on 2026-11-13, so the
+actor alone cannot distinguish them.
 
 Replay the three historical runs and the rerun fixtures with
 `PYTHONPATH=scripts/python python3 -m unittest test_batch_outcome`. After the
@@ -304,14 +338,18 @@ suites and polls the run's jobs every minute. When a suite job (`native / ...`,
 running get 30 minutes from that first failure to report (`STOP_GRACE_SECONDS` in
 `scripts/python/batch_ci.py`). The native **Ubuntu Clang** aggregate gate does not
 start that period by itself: every real failure it reports is a failed job of its
-own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). Then **Cancel failed batch** cancels the run, so the
-next tick can validate a candidate containing the fix instead of waiting for the
-longest sanitizer and macOS jobs. In measured batches, deterministic failures
+own, and a job that only found no runner is [retried](#retry-jobs-that-found-no-runner). After that, **Cancel failed batch**
+cancels the run as soon as another batch run waits for its place and `develop` has
+changes that no batch attempted, so a candidate containing the fix does not wait for the
+longest sanitizer and macOS jobs. While none waits, the batch keeps running and reports
+those jobs. Batches used to stop even with nothing to follow them: from 2026-12-23 09:00
+to 2026-12-24 03:00 UTC none finished its Linux sanitizer or macOS native jobs.
+In measured batches, deterministic failures
 appeared within 3-13 minutes and every job except the sanitizers and macOS native
 backends ended within about 45, so most failures still appear in one run.
 
 A batch whose first failure comes 75 minutes or more after its suites started
-(`LATE_FAILURE_SECONDS`) is not stopped. By then only the longest jobs are still
+(`LATE_FAILURE_SECONDS`) is not stopped, even for a waiting batch. By then only the longest jobs are still
 running, and stopping would discard results that took hours to produce; a failure
 in one of them would then wait for another batch to appear. Of 55 batches that failed
 between 2026-12-09 and 2026-12-22, 16 had their first failure that late. The first
@@ -322,8 +360,8 @@ it, are the batch failures: [develop health](#develop-health) treats it as red a
 fix PRs name those jobs. Jobs that had not started, such as installed host tooling
 and macOS documentation tools waiting for native validation, report only on a
 later candidate. The watcher
-fails open: if job listings stay unavailable or it reaches its 330-minute limit,
-the batch finishes normally. **Prune superseded caches** still runs after a stop.
+fails open: if job listings stay unavailable, it cannot tell whether a batch is waiting
+or it reaches its 330-minute limit, the batch finishes normally. **Prune superseded caches** still runs after a stop.
 
 After validation, a separate job checks out the original trusted `main` revision
 and mints a fresh repository-scoped GitHub App credential. The trusted snapshot
@@ -466,7 +504,7 @@ Finish them after the migration PR lands, before accepting ordinary PRs into dev
    job uses the main-only environment to mint its own short-lived App token. The
    App credential remains restricted to snapshot and promotion.
 7. Set repository variable `BATCH_CI_ENABLED=true`. Retarget remaining feature
-   PRs to develop. The next real develop change starts full validation at the next tick;
+   PRs to develop. The next real develop change starts full validation;
    use **Actions → Batched integration and promotion → Run workflow**, selecting
    main, to start sooner. Confirm the first candidate, all required suites, exact
    promoted SHA and Pages deployment in that run before declaring rollout proven.
@@ -490,8 +528,11 @@ request targeting `develop`, alone in its workflow (see
 newest first, and uses the latest *validated* batch: one whose suites ran. Ticks
 that captured nothing, failed captures and ordinary cancellations are skipped.
 A batch [stopped early](#stop-a-failed-batch-early) by **Cancel failed batch** is
-red. If GitHub marks a running job cancelled and annotates it with an execution
-timeout, Develop health counts that job as failed. A batch
+red. A batch that is still running is red as soon as a suite job fails, because it can
+go on for hours; its list of failed jobs then grows until it ends. If GitHub marks a
+running job cancelled and annotates it with an execution timeout, Develop health counts
+that job as failed. GitHub also marks a whole run cancelled when one job found no runner;
+such a batch is red if it ran to its end and another suite job failed. A batch
 whose suites all passed is green even if its promotion then failed. If no
 validated batch appears within the scan bound, develop is treated as open. If
 GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
@@ -1043,8 +1084,9 @@ coordinator once, only when a tick's notice names the batch it retried and no ne
 batch has started. The dispatched batch captures `develop` as a tick would and
 captures nothing if `develop` has not changed since the last attempt. If the retry
 cannot start it, **Retry jobs that found no runner** fails and says so; dispatch the
-coordinator by hand. The only other automatic dispatch replaces a tick that waited
-while `main` advanced, described under
+coordinator by hand. Two other automatic dispatches exist: the
+[batch starter](#start-the-next-batch), and the replacement of a tick that waited while
+`main` advanced, described under
 [Integrate changes and promote a validated batch](#integrate-changes-and-promote-a-validated-batch).
 
 The retry does not run when another job

@@ -11,7 +11,7 @@ import re
 import sys
 import urllib.request
 
-from batch_ci import (BatchError, GitHub, SUITE_JOBS, STOP_JOB, failed_suite_jobs,
+from batch_ci import (BatchError, GitHub, SUITE_JOBS, STOP_JOB, failed_suite_jobs, has_run_to_end,
                       is_suite_job, list_run_jobs, parse_time)
 
 
@@ -115,9 +115,10 @@ def launch_source(run: dict, attempt: int) -> str:
     if run.get("event") == "workflow_dispatch":
         actor = run.get("actor") or {}
         if actor.get("login") == "github-actions[bot]":
-            # The runner retry, the stale-tick replacement and the retired develop
-            # wake use this same token, so the run cannot say which one started it.
-            return "automatic dispatch (runner retry or stale-tick replacement; before 2026-11-14, a develop wake)"
+            # The batch starter, the runner retry, the stale-tick replacement and the
+            # retired develop wake use this same token, so the run cannot say which one started it.
+            return ("automatic dispatch (batch starter, runner retry or stale-tick replacement; "
+                    "before 2026-11-14, a develop wake)")
         if actor.get("type") == "User":
             return "maintainer dispatch (user account)"
     return UNKNOWN
@@ -200,6 +201,8 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     no_batch = bool(skip_reason or ran(find_job(jobs, NO_VALIDATION)))
     promoted = promotion.get("conclusion") == "success"
     cancelled = run.get("conclusion") == "cancelled"
+    # One job that found no runner also concludes a batch that ran to its end as cancelled.
+    was_cut_short = cancelled and not has_run_to_end(jobs)
     if promoted:
         outcome, reason = "Promoted", "The trusted promotion job succeeded."
     elif no_batch:
@@ -208,7 +211,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
     elif failures:
         outcome = "Rejected"
         reason = ("A required job failed and the coordinator requested an early stop." if cancel_at else
-                  "A required job failed. The cancellation request is unknown." if cancelled else
+                  "A required job failed. The cancellation request is unknown." if was_cut_short else
                   "A required job failed.")
     elif inherited_promotion and ran(publish) and not ran(promotion):
         outcome = "Previously promoted"
@@ -267,7 +270,7 @@ def render_report(repository: str, run: dict, jobs: list[dict], logs: dict[int, 
             observation += f" The watcher log confirms it had seen the failure by {show_time(confirmed_at)}."
         lines.append(observation)
         lines.append(f"3. GitHub CLI confirmed submission of the cancellation request: {show_time(cancel_at)}.")
-        if cancelled or cancel_at is not None:
+        if was_cut_short or cancel_at is not None:
             lines.extend(["", *describe_stop(jobs, run_url, cancel_at, watch_log)])
         diagnostics = [item for item in artifacts if item.get("expired") is False
                        and isinstance(item.get("id"), int)
