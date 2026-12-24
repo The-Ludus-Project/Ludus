@@ -34,7 +34,9 @@ enum class SyntaxKind : foundation::uint8
     /// Function or method. Token: the name. Children: Attribute*, the return Type, Parameter*, then
     /// the body Block? (absent for a declaration that ends in `;`).
     FunctionDeclaration,
-    /// Function parameter. Token: the name. Children: Type, ArraySize*, Semantic?, default value?.
+    /// Function parameter. Token: the name. Children: Type, ArraySize*, Semantic?, then the
+    /// initializer expression? (VoidInitializer for `= void`, which Check rejects): an input's default
+    /// or the constant an `out` parameter starts with.
     /// SyntaxNode::Direction says `in`, `out` or `inout`, SyntaxNode::IsUniform marks `uniform` and
     /// SyntaxNode::IsConst marks a leading `const`.
     Parameter,

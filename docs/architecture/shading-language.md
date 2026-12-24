@@ -243,9 +243,11 @@ LUSL keeps a C preprocessor, run before parsing:
 
 #### Control flow blocks
 
-**Planned syntax.** The current parser still accepts unbraced statements.
-[Migrate existing shaders and fixtures](https://github.com/The-Ludus-Project/Ludus/issues/4004)
-before [enforcing blocks in the compiler and Editor](https://github.com/The-Ludus-Project/Ludus/issues/4005).
+**Planned syntax.** The current parser still accepts unbraced statements. The
+shaders, templates and fixtures in this repository already use blocks. The
+[compiler and Editor change](https://github.com/The-Ludus-Project/Ludus/issues/4005)
+will reject unbraced bodies. For shaders in your own project, see
+[Brace copied shaders](../modules/tooling/shader-language.md#brace-copied-shaders).
 
 Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
 requires a braced body. This makes the extent of a branch explicit even when
@@ -520,11 +522,12 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
 
 #### Output parameter initializers
 
-**Proposed in [#4014](https://github.com/The-Ludus-Project/Ludus/issues/4014).**
-The [current compiler](../modules/tooling/shader-language.md#calls) requires
-the first assignment in the body. The proposal lets a LUSL function or method
-with a body declare a constant entry value for an `out` parameter. The caller
-still supplies a destination.
+**Designed in [#4014](https://github.com/The-Ludus-Project/Ludus/issues/4014);
+implemented in the compiler by [#4015](https://github.com/The-Ludus-Project/Ludus/issues/4015).**
+A LUSL function or method with a body can declare a constant entry value for an
+`out` parameter. The caller still supplies a destination. The
+[language reference](../modules/tooling/shader-language.md#output-initializers)
+lists the rules and diagnostics.
 
 For example, given a finite density, a diffraction sampler can reject a
 candidate before publishing either result. This example keeps today's
@@ -564,7 +567,7 @@ probability in `TrySelectEmissiveTriangle`. Leave the output bare when a
 missing assignment should be a compile error. Keep input-dependent values
 such as the original position in `TryOffsetOrigin` in the body.
 
-**Compiler rules** ([#4015](https://github.com/The-Ludus-Project/Ludus/issues/4015))
+**Compiler rules**
 
 - Check the expression against the output type using the existing constant
   expression and literal-zero rules. Reject `= void`, run-time values and
@@ -577,14 +580,16 @@ such as the original position in `TryOffsetOrigin` in the body.
   the existing checks for every other output.
 - Keep entry values separate from optional arguments in overload resolution
   and binding. Preserve evaluation order, writable destination and overlap
-  checks, copy-out and reflection. For the example, pass `out ray` today
-  or bind `ray => ray` under the [directional proposal](#directional-argument-bindings)
-  after renaming the parameter to `ray`. Both forms require the destination.
+  checks, copy-out and reflection. For the example, pass `out ray` or bind
+  `outRay => ray`. Both [forms](#directional-argument-bindings) require the
+  destination.
 
-Compare early failure, success and failure after a write with equivalent
-body assignments in generated Slang and an installed SDK shader. Check
-[Editor signature help](code-editor.md#lusl-output-initializers) and the
-missing-destination diagnostic in [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016).
+Target tests compare the artifacts and reflection of initialized outputs with
+those of equivalent body assignments. A GPU test compares early failure, success
+and failure after a write with explicit Slang assignments.
+[#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016) covers the
+[Editor display](code-editor.md#lusl-output-initializers), the missing-destination
+diagnostic there and an installed SDK shader.
 
 #### Directional argument bindings
 

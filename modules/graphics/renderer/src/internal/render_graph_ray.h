@@ -57,13 +57,19 @@ public:
                                                                           rhi::BufferHandle& outBuffer) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
     // Prepare one band of a tiled capture from the committed camera; the whole image releases the band. Ready once
-    // it is bound, Pending while its uniform or bindings are created.
-    [[nodiscard]] rhi::RasterStatus PrepareTile(const GpuPreviewTileRegion& region) noexcept;
+    // it is bound, Pending while its uniform or bindings are created. A pass that reads a visibility buffer needs its
+    // producer here: the band copies bindings that read the producer's image.
+    [[nodiscard]] rhi::RasterStatus PrepareTile(const GpuPreviewTileRegion& region,
+                                                const VisibilityRasterPass* visibilityOrNull) noexcept;
     // Emissive triangles plus analytic lights of the ready job's scene.
     [[nodiscard]] foundation::uint32 GetLightCount() const noexcept;
     // Borrow the job's failure summary for the current camera history. Unsupported when the kernel declares none.
     [[nodiscard]] rhi::RasterStatus GetFailures(rhi::BufferHandle& outBuffer) const noexcept;
-    [[nodiscard]] rhi::RasterStatus PrepareCamera(const ViewDescription& camera, foundation::uint64 revision) noexcept;
+    // Stage a camera with the pass's effective display exposure and sample limit; zero disables either.
+    [[nodiscard]] rhi::RasterStatus PrepareCamera(const ViewDescription& camera,
+                                                  foundation::uint64 revision,
+                                                  foundation::float32 toneMappingExposure,
+                                                  foundation::uint32 accumulationSamples) noexcept;
     [[nodiscard]] rhi::RasterStatus PollCamera() noexcept;
     void CommitCamera() noexcept;
     void DiscardCamera() noexcept;

@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
+#include "internal/code_change_markers.h"
 #include "internal/code_latency_probe.h"
 #include "internal/code_multi_cursor.h"
 
@@ -37,7 +38,10 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class CodeEditorDocumentLayout;
 class CodeEditorGutter;
+class CodeOverviewRuler;
+struct DiagnosticCallout;
 class CodeSyntaxHighlighter;
 class CodeSyntaxService;
 class CodeSyntaxToken;
@@ -259,6 +263,25 @@ public:
     [[nodiscard]] LUDUS_INLINE const QList<CodeBreakpointMarker>& GetBreakpointMarkers() const noexcept
     {
         return mBreakpointMarkers;
+    }
+    /// Update the Git change markers shown in the gutter and overview ruler (CE18).
+    /// Passing an empty list clears them. Text and history are unchanged.
+    void SetChangeMarkers(const QList<CodeChangeHunk>& hunks);
+    [[nodiscard]] LUDUS_INLINE const QList<CodeChangeHunk>& GetChangeMarkers() const noexcept
+    {
+        return mChangeHunks;
+    }
+    /// Update the 0-based find-match lines displayed in the overview ruler (CE07).
+    void SetFindMatchLines(const QList<foundation::int32>& lines);
+    /// Open the change-marker peek popup for the hunk overlapping a 0-based line.
+    /// Returns false when no hunk covers that line.
+    bool PeekChangeAtLine(foundation::int32 zeroBasedLine);
+    /// Announce a status message to assistive technology where supported (CE19).
+    void AnnounceAccessible(const QString& message);
+    /// The overview ruler mounted along the right edge of the editor.
+    [[nodiscard]] LUDUS_INLINE CodeOverviewRuler& GetOverviewRuler() const noexcept
+    {
+        return *mOverviewRuler;
     }
     /// Mark the one-based current statement and its copied values. Zero clears the decoration.
     void SetDebugLocation(foundation::int32 line, const QString& values);
@@ -520,6 +543,8 @@ Q_SIGNALS:
     /// and their bindings are registered now so the keymap profiles cover them.
     void ToggleBreakpointRequested();
     void BreakpointLineRequested(foundation::int32 line);
+    /// The user activated Revert Change in the change-marker peek popup (CE18).
+    void RevertChangeRequested(foundation::int32 hunkIndex);
 
 private:
     QListWidget* mCompletionList;
@@ -559,6 +584,10 @@ private:
     void updateInlayHintPresentation();
     [[nodiscard]] QRect getFoldPlaceholderRect(const QTextBlock& block) const;
     void paintDiagnosticCallout();
+    /// Measure the callout the caret's line shows, if any.
+    [[nodiscard]] DiagnosticCallout getDiagnosticCallout() const;
+    /// Keep the space reserved below the caret's line in step with its callout.
+    void updateDiagnosticCalloutSpace();
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void handleKeyPress(QKeyEvent* event);
@@ -604,6 +633,10 @@ private:
     void refreshVisibleSyntax();
     void updateFoldPresentation();
     [[nodiscard]] bool toggleGutterBreakpoint(const QPoint& position);
+    [[nodiscard]] bool openGutterChangeMarker(const QPoint& position);
+    [[nodiscard]] foundation::int32 findChangeHunkAtLine(foundation::int32 line, foundation::int32 lastLine) const;
+    void updateOverviewDiagnostics();
+    void updateOverviewViewport();
     void paintDebugValues();
     [[nodiscard]] bool toggleGutterFold(const QPoint& position);
     [[nodiscard]] bool showGutterToolTip(const QHelpEvent& help);
@@ -623,6 +656,7 @@ private:
         bool IsLineOnly = false;
     };
     CodeEditorGutter* mGutter;
+    CodeOverviewRuler* mOverviewRuler;
     CodeSyntaxService* mSyntax;
     CodeSyntaxHighlighter* mHighlighter;
     CodeStructureView* mStructure;
@@ -631,6 +665,8 @@ private:
     QString mLanguageServerDetail;
     CodeShaderContextState mShaderContextState;
     QList<CodeBreakpointMarker> mBreakpointMarkers;
+    QList<CodeChangeHunk> mChangeHunks;
+    QWidget* mChangePopupOrNull = nullptr;
     bool mIsBreakpointLaneEnabled = false;
     foundation::int32 mDebugLine = 0;
     QString mDebugValues;
@@ -643,6 +679,7 @@ private:
     QPoint mScrubPress;
     QTimer mSelectionUpdate;
     QTimer mVisibleSyntaxUpdate;
+    CodeEditorDocumentLayout* mLayoutOrNull = nullptr;
     QList<DiagnosticMarker> mDiagnostics;
     QList<DiagnosticMarker> mAnalysis;
     QString mAnalysisSource;

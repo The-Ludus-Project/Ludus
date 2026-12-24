@@ -371,6 +371,26 @@ ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString&
     return names;
 }
 
+int32 FindPlanPass(const RenderGraphTargetCatalogue& catalogue, const QString& operation)
+{
+    // The cooked plan keeps these kinds only, in this order (render_graph_execution.runtime_operations).
+    int32 pass = 0;
+    for (const RenderGraphOperation& candidate : catalogue.Operations)
+    {
+        if (candidate.Kind != QStringLiteral("Raster") && candidate.Kind != QStringLiteral("RayTracing") &&
+            candidate.Kind != QStringLiteral("Upscale"))
+        {
+            continue;
+        }
+        if (candidate.Id == operation)
+        {
+            return pass;
+        }
+        ++pass;
+    }
+    return -1;
+}
+
 QString DescribeTarget(const RenderGraphTarget& target)
 {
     const QString formatName = target.IsDepth == true                                  ? QStringLiteral("Depth32Float")

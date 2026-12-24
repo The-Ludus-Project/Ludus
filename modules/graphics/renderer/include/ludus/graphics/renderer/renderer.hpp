@@ -1158,16 +1158,26 @@ private:
                             rhi::RasterTarget target = rhi::RasterTarget::Surface) noexcept;
     /// Grants graph camera transactions access to staged GPU preview parameters.
     friend class internal::RenderGraphRayPass;
-    [[nodiscard]] rhi::RasterStatus
-    prepareGpuPreviewCamera(GpuPreview handle, const ViewDescription& camera, foundation::uint64 revision) noexcept;
+    /// Values that the samples of one staged camera use.
+    struct GpuPreviewCameraInputs final
+    {
+        foundation::float32 ToneMappingExposure = 1.0F; ///< Display exposure multiplier.
+        foundation::uint32 AccumulationSamples = 0;     ///< Sample limit; 0 keeps the job's current one.
+    };
+    [[nodiscard]] rhi::RasterStatus prepareGpuPreviewCamera(GpuPreview handle,
+                                                            const ViewDescription& camera,
+                                                            foundation::uint64 revision,
+                                                            const GpuPreviewCameraInputs& inputs) noexcept;
     [[nodiscard]] rhi::RasterStatus pollGpuPreviewCamera(GpuPreview handle) noexcept;
     void commitGpuPreviewCamera(GpuPreview handle) noexcept;
     void discardGpuPreviewCamera(GpuPreview handle) noexcept;
     // One band of a tiled capture (RenderGraph::SetRayTileGrid): create, or keep, its uniform copy and binding set
     // from the committed camera, replacing another band's. The whole image releases them. Ready once the band is
-    // bound.
+    // bound. Pass the visibility producer that prepareGpuPreviewGraphSequence will receive: a job that reads one has
+    // no bindings to copy until its views are attached, which this does for the first band.
     [[nodiscard]] rhi::RasterStatus prepareGpuPreviewTile(GpuPreview handle,
-                                                          const internal::GpuPreviewTileRegion& region) noexcept;
+                                                          const internal::GpuPreviewTileRegion& region,
+                                                          const VisibilityRasterPass* visibilityOrNull) noexcept;
     // Emissive triangles plus analytic lights of a ready job's scene.
     [[nodiscard]] foundation::uint32 getGpuPreviewLightCount(GpuPreview handle) const noexcept;
     // Borrow a job's failure summary of its current camera history; Unsupported when its kernel declares none.

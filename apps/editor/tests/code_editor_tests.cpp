@@ -58,6 +58,11 @@ void TriggerAction(CodeEditor& inoutEditor, const QString& label)
     FAIL("Missing code editor action");
 }
 
+constexpr int32 CALLOUT_TEST_RED_EXCESS = 15;
+constexpr int32 WIDE_EDITOR_WIDTH = 1100;
+constexpr int32 NARROW_EDITOR_WIDTH = 320;
+constexpr int32 EDITOR_HEIGHT = 400;
+
 void FinishHighlighting()
 {
     // Qt queues the first highlight and then the coalesced selection update.
@@ -593,6 +598,87 @@ TEST_CASE("the caret line's diagnostic message is drawn under the line until tha
     editor.GoToLine(4, 1);
     FinishHighlighting();
     CHECK(editor.viewport()->grab(below).toImage() == plain);
+}
+
+TEST_CASE("the diagnostic callout reserves its full height below its line and leaves the lines below alone",
+          "[editor][text][diagnostics]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Slang);
+    editor.setPlainText(
+        QStringLiteral("float a;\nSampleLight(scene=scene, queries=queries);\nSampleLight(scene=scene);\n}\n"));
+    const QList<CodeDiagnostic> diagnostics{
+        {
+            .Line = 2,
+            .Column = 1,
+            .Length = 11,
+            .Message = QStringLiteral(
+                "error LUSL0510 no matching overload; none of the 4 overloads of 'SampleLight' accept these arguments"),
+        },
+    };
+    const auto nextLineTop = [&editor]() {
+        return editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(2))).top();
+    };
+    const auto lineHeight = [&editor]() {
+        return editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(2))).height();
+    };
+
+    SECTION("a wide editor shows the message on one line")
+    {
+        editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    SECTION("a narrow editor wraps the message onto several lines")
+    {
+        editor.resize(NARROW_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    editor.show();
+    FinishHighlighting();
+    editor.GoToLine(4, 1);
+    FinishHighlighting();
+    const int32 plainTop = nextLineTop();
+    const int32 height = lineHeight();
+
+    editor.SetDiagnostics(diagnostics, true);
+    editor.GoToLine(2, 1);
+    FinishHighlighting();
+    const int32 reservedTop = nextLineTop();
+    // The lines below moved down by the callout, which is taller than the line it follows.
+    CHECK(reservedTop - plainTop > height);
+
+    // The callout fills the reserved space and stops above the next source line.
+    const QImage image = editor.viewport()->grab().toImage();
+    const qreal ratio = image.devicePixelRatio();
+    const auto isCalloutFill = [&image, ratio](int32 x, int32 y) {
+        const QColor colour = image.pixelColor(qRound(x * ratio), qRound(y * ratio));
+        return colour.red() > colour.green() + CALLOUT_TEST_RED_EXCESS;
+    };
+    bool hasCalloutAboveNextLine = false;
+    for (int32 y = plainTop; y < reservedTop; ++y)
+    {
+        for (int32 x = 0; x < editor.viewport()->width(); ++x)
+        {
+            hasCalloutAboveNextLine = hasCalloutAboveNextLine || isCalloutFill(x, y);
+        }
+    }
+    CHECK(hasCalloutAboveNextLine == true);
+    // Compare the next two source lines with the same lines drawn without a callout. Their colors cannot tell the two
+    // apart: Windows' subpixel text smoothing gives glyph edges a red fringe too.
+    const int32 nextLinesHeight = 2 * height;
+    REQUIRE(reservedTop + nextLinesHeight <= editor.viewport()->height());
+    const QRect nextLinesArea(0, reservedTop, editor.viewport()->width(), nextLinesHeight);
+    const QImage nextLinesWithCallout = editor.viewport()->grab(nextLinesArea).toImage();
+
+    // Moving the caret off the line gives the space back.
+    editor.GoToLine(4, 1);
+    FinishHighlighting();
+    CHECK(nextLineTop() == plainTop);
+
+    // The caret waits above both lines, so neither has the caret line's highlight.
+    editor.SetDiagnostics({}, true);
+    editor.GoToLine(1, 1);
+    FinishHighlighting();
+    const QRect plainLinesArea(0, nextLineTop(), editor.viewport()->width(), nextLinesHeight);
+    CHECK(nextLinesWithCallout == editor.viewport()->grab(plainLinesArea).toImage());
 }
 
 TEST_CASE("diagnostic hover shows escaped messages over text and gutter", "[editor][text][diagnostics]")

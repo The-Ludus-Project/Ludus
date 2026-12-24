@@ -67,6 +67,26 @@ class RestirTemplateUpdateTests(unittest.TestCase):
             upgrade.update_restir_sampling(self.manifest, apply=True)
         self.assertEqual(self.reservoir_helper.read_bytes(), b'// authored initial reservoir helper')
 
+    def test_unbraced_callback_gains_its_block_beside_an_older_backup(self):
+        block = (b'    {\n        GenerateInitialReservoir(', b'inout inoutQueries);\n    }\n')
+        self.assertEqual([self.updated.count(part) for part in block], [1, 1])
+        previous = self.updated.replace(block[0], b'        GenerateInitialReservoir(').replace(
+            block[1], b'inout inoutQueries);\n')
+        self.assertEqual(hashlib.sha256(previous).hexdigest(), upgrade.RESTIR_INITIAL_V3_SHA256)
+        # A package that already took the previous upgrade keeps that backup of its first callback.
+        older_backup = self.root / 'out/template-updates/restir-initial-sampling-v5/main_shaders/initial.lusl'
+        older_backup.parent.mkdir(parents=True)
+        older_backup.write_bytes(self.previous)
+        self.initial.write_bytes(previous)
+        preview = upgrade.update_restir_sampling(self.manifest)
+        self.assertIn('main_shaders/initial.lusl', preview['updates'])
+        self.assertEqual(preview['custom_sources_preserved'], [])
+        self.assertEqual(self.initial.read_bytes(), previous)
+        result = upgrade.update_restir_sampling(self.manifest, apply=True)
+        self.assertEqual(self.initial.read_bytes(), self.updated)
+        self.assertEqual((Path(result['backup']) / 'main_shaders/initial.lusl').read_bytes(), previous)
+        self.assertEqual(older_backup.read_bytes(), self.previous)
+
     def test_custom_callback_and_conflicting_helper_are_preserved(self):
         custom = self.previous + b'// authored change\n'
         self.initial.write_bytes(custom)
@@ -177,7 +197,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
 
     def test_nested_backup_symlink_cannot_write_outside_package(self):
-        backup = self.root / 'out/template-updates/restir-initial-sampling-v5'
+        backup = self.root / 'out/template-updates/restir-initial-sampling-v6'
         backup.mkdir(parents=True)
         outside = Path(self.directory.name) / 'outside'
         outside.mkdir()

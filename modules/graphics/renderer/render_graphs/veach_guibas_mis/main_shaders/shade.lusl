@@ -217,7 +217,9 @@ float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, in
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance += SampleLightStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
     return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
@@ -235,7 +237,9 @@ float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout R
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance += SampleLightStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
     return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
 }
@@ -252,7 +256,9 @@ float32x3 ShadeBsdfSampling(in SceneContext scene, in RayLaunch launch, inout Ra
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
     return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
 }

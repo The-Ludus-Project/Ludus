@@ -1101,6 +1101,9 @@ struct RenderGraphCanvas::NodeView final
     QGraphicsSimpleTextItem* AvailabilityLabelOrNull = nullptr;
     QString AvailabilityText;
     bool IsUnavailable = false;
+    /// Badge below the card naming the render scripts bound to the node; hidden without one.
+    QGraphicsRectItem* ScriptBadgeOrNull = nullptr;
+    QGraphicsSimpleTextItem* ScriptLabelOrNull = nullptr;
     QHash<QString, QGraphicsSimpleTextItem*> InputLabels;
     QHash<QString, QGraphicsSimpleTextItem*> OutputLabels;
     QGraphicsSimpleTextItem* ActivityLabelOrNull = nullptr;
@@ -1665,6 +1668,16 @@ void RenderGraphCanvas::SetDeviceProfile(const RenderGraphDeviceProfile& profile
     refreshFeedback();
 }
 
+void RenderGraphCanvas::SetScriptNotes(const QMap<QString, RenderGraphScriptNote>& notes)
+{
+    if (notes == mScriptNotes)
+    {
+        return;
+    }
+    mScriptNotes = notes;
+    refreshFeedback();
+}
+
 RenderGraphAvailabilityFeedback RenderGraphCanvas::GetNodeAvailability(const QString& node) const
 {
     return mAvailability.Nodes.value(node);
@@ -1956,6 +1969,27 @@ void RenderGraphCanvas::updateSemanticZoom(bool shouldForce)
             view->AvailabilityBadgeOrNull->setRect(0, 0, NODE_WIDTH, badgeHeight);
             view->AvailabilityBadgeOrNull->setPos(0, view->Frame->rect().height() + NODE_PADDING);
             view->AvailabilityLabelOrNull->setPos(NODE_PADDING, NODE_PADDING / 2);
+        }
+        if (view->ScriptBadgeOrNull != nullptr && view->ScriptLabelOrNull != nullptr)
+        {
+            const QString label = mScriptNotes.value(view->Id).Label;
+            view->ScriptBadgeOrNull->setVisible(label.isEmpty() == false && hasReadableCards == true);
+            SetScaledLabel(*view->ScriptLabelOrNull,
+                           label,
+                           viewScale,
+                           CanvasLabelRole::Annotation,
+                           NODE_WIDTH - 2 * NODE_PADDING);
+            const float64 badgeHeight =
+                view->ScriptLabelOrNull->boundingRect().height() * view->ScriptLabelOrNull->scale() + NODE_PADDING;
+            const bool isBelowAvailability =
+                view->AvailabilityBadgeOrNull != nullptr && view->AvailabilityBadgeOrNull->isVisible() == true;
+            view->ScriptBadgeOrNull->setRect(0, 0, NODE_WIDTH, badgeHeight);
+            view->ScriptBadgeOrNull->setPos(0,
+                                            isBelowAvailability == true
+                                                ? view->AvailabilityBadgeOrNull->pos().y() +
+                                                      view->AvailabilityBadgeOrNull->rect().height() + NODE_PADDING
+                                                : view->Frame->rect().height() + NODE_PADDING);
+            view->ScriptLabelOrNull->setPos(NODE_PADDING, NODE_PADDING / 2);
         }
         if (view->TitleLabelOrNull != nullptr)
         {
@@ -2249,6 +2283,11 @@ void RenderGraphCanvas::Rebuild()
         view->AvailabilityLabelOrNull = new QGraphicsSimpleTextItem(view->AvailabilityBadgeOrNull);
         view->AvailabilityLabelOrNull->setBrush(GetWarningColour());
         view->AvailabilityBadgeOrNull->hide();
+        view->ScriptBadgeOrNull = new QGraphicsRectItem(view->Frame);
+        view->ScriptBadgeOrNull->setBrush(GetNodeBackground());
+        view->ScriptBadgeOrNull->setData(0, QStringLiteral("#script-badge:") + identity);
+        view->ScriptLabelOrNull = new QGraphicsSimpleTextItem(view->ScriptBadgeOrNull);
+        view->ScriptBadgeOrNull->hide();
         view->ActivityLabelOrNull = new QGraphicsSimpleTextItem(view->Frame);
         view->SizeLabelOrNull = new QGraphicsSimpleTextItem(view->Frame);
         for (QGraphicsSimpleTextItem* annotation : {view->ActivityLabelOrNull, view->SizeLabelOrNull})
@@ -2462,6 +2501,13 @@ void RenderGraphCanvas::refreshFeedback()
         if (view->AvailabilityBadgeOrNull != nullptr)
         {
             view->AvailabilityBadgeOrNull->setToolTip(availability.Explanation);
+        }
+        if (view->ScriptBadgeOrNull != nullptr && view->ScriptLabelOrNull != nullptr)
+        {
+            const RenderGraphScriptNote note = mScriptNotes.value(view->Id);
+            view->ScriptBadgeOrNull->setPen(QPen(note.IsProblem == true ? GetWarningColour() : GetNodeBorder()));
+            view->ScriptBadgeOrNull->setToolTip(note.Explanation);
+            view->ScriptLabelOrNull->setBrush(note.IsProblem == true ? GetWarningColour() : GetLabelColour());
         }
         QString explanation = isInterface == true
                                   ? QStringLiteral("Configuration interface. Library inspection assumes all exposed "

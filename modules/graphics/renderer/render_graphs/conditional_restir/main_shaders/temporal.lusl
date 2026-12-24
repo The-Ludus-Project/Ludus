@@ -24,7 +24,9 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         // Consecutive frames only. Scene generation, extent and layout reject stale or resized storage.
         if (IS_CRIS_TEMPORAL_ENABLED == true && HasIdentity(history, scene, launch) == true && launch.SampleIndex > 0 &&
             history.SampleIndex == launch.SampleIndex - 1)
+        {
             MergeReservoir(scene, launch, support, history, 1, inout result, inout massSum, inout inoutQueries);
+        }
         FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
     }
     StoreReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true, result, inoutQueries);

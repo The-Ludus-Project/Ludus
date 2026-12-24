@@ -15,6 +15,8 @@ struct RenderGraphRecoveryCheckpoint final
 {
     RenderGraphSnapshot Draft;
     QMap<QString, QByteArray> SavedHashes;
+    /// SHA-256 of the saved render-script sidecar the draft started from.
+    QByteArray SavedScriptsHash;
     QByteArray Digest;
     bool IsBuiltIn = false;
 };

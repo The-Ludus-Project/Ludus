@@ -558,6 +558,9 @@ submission: one `RenderGraph::Render`, one command buffer.
   its completed producer. One pair per band would not scale to 128 bands: the RHI
   bounds live buffers and binding descriptors per kind, by default 128 records and
   512 descriptors. A camera commit releases the pair.
+- A ray pass that reads a visibility buffer gets its bindings only once the raster
+  producer's color and depth views are attached to its job. Preparing a band attaches
+  them first, so a capture can start with any band count.
 - A sample counts once its last band is submitted. This applies to
   `GetSubmittedRaySamples`, `HasPendingSamples` and the capture's
   `SubmittedSamples`. The band layout changes only at a sample boundary.
@@ -585,6 +588,9 @@ submission: one `RenderGraph::Render`, one command buffer.
   of 64 rows, bit for bit.
 - "A tiled render graph counts a sample once every band was submitted" checks the
   counters and the per-pixel counts after one round.
+- "A render graph capture bands a ray pass that starts from a visibility buffer"
+  captures the `visibility_secondary_rays` and `tiled_vbuffer_nee` templates whole, in
+  two bands and in automatic bands, bit for bit.
 - Further cases cover the refusal of bands from an untiled package, and the band
   estimate.
 

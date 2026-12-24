@@ -5,6 +5,8 @@
 #include "internal/render_graph_options.h"
 #include "internal/render_graph_pipeline_node.h"
 #include "internal/render_graph_scene_bundle.h"
+#include "internal/render_graph_script_storage.h"
+#include "internal/render_graph_scripts.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
 #include "internal/render_graph_shader_entries.h"
@@ -931,6 +933,8 @@ void RenderGraphDocument::adopt(const QString& packageRoot,
 {
     mPackageRoot = packageRoot;
     mRootGraph = rootGraph;
+    mScriptProject.clear();
+    mCreatedScripts.clear();
     mSaved = snapshot;
     mSavedRevision = 0;
     mDraft = snapshot;
@@ -946,12 +950,49 @@ void RenderGraphDocument::Reset()
     mIsBuiltIn = false;
     mPackageRoot.clear();
     mRootGraph.clear();
+    mScriptProject.clear();
+    mCreatedScripts.clear();
     mSaved = {};
     mSavedRevision = 0;
     mDraft = {};
     mLastMove.clear();
     mLastTextFile.clear();
     mHistory.Reset();
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::SetScriptProject(const QString& projectRoot)
+{
+    const QString root = QFileInfo(projectRoot).canonicalFilePath();
+    if (IsLoaded() == false || root.isEmpty() == true || mHistory.CanUndo() == true || mHistory.CanRedo() == true)
+    {
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    RenderGraphScriptFiles scripts;
+    const RenderGraphDocumentStatus status = ReadRenderGraphScriptFiles(root, scripts);
+    if (status == RenderGraphDocumentStatus::Ok)
+    {
+        mScriptProject = root;
+        mSaved.Scripts = scripts;
+        mDraft.Scripts = scripts;
+    }
+    return status;
+}
+
+QString RenderGraphDocument::GetScriptRootPath() const
+{
+    return mScriptProject.isEmpty() == true
+               ? QString()
+               : QDir(mScriptProject).relativeFilePath(QDir(mPackageRoot).filePath(mRootGraph));
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::CommitScripts(const RenderGraphSnapshot& candidate, const char* name)
+{
+    if (IsLoaded() == false || mScriptProject.isEmpty() == true)
+    {
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    BreakTextGroup();
+    return candidate == mDraft ? RenderGraphDocumentStatus::Ok : commit(candidate, name, false);
 }
 
 QStringList RenderGraphDocument::GetFiles(RenderGraphSource source) const
@@ -2166,7 +2207,11 @@ RenderGraphDocumentStatus RenderGraphDocument::RefreshFromDisk(bool& outHasChang
         return RenderGraphDocumentStatus::Conflict;
     }
     RenderGraphSnapshot candidate;
-    const RenderGraphDocumentStatus status = ReadPackage(mPackageRoot, mRootGraph, candidate);
+    RenderGraphDocumentStatus status = ReadPackage(mPackageRoot, mRootGraph, candidate);
+    if (status == RenderGraphDocumentStatus::Ok && mScriptProject.isEmpty() == false)
+    {
+        status = ReadRenderGraphScriptFiles(mScriptProject, candidate.Scripts);
+    }
     if (status != RenderGraphDocumentStatus::Ok || candidate == mSaved)
     {
         return status;
@@ -2410,8 +2455,14 @@ RenderGraphSnapshot RenderGraphDocument::CaptureRecoverySnapshot(RenderGraphSour
 
 RenderGraphDocumentStatus RenderGraphDocument::RestoreRecoverySnapshot(const RenderGraphSnapshot& snapshot,
                                                                        const QMap<QString, QByteArray>& savedHashes,
-                                                                       bool isBuiltIn)
+                                                                       bool isBuiltIn,
+                                                                       const QByteArray& savedScriptsHash)
 {
+    if ((snapshot.Scripts == mSaved.Scripts) == false &&
+        savedScriptsHash != QCryptographicHash::hash(mSaved.Scripts.Metadata, QCryptographicHash::Sha256).toHex())
+    {
+        return RenderGraphDocumentStatus::Conflict;
+    }
     if (IsLoaded() == false || IsDirty() == true || isBuiltIn != mIsBuiltIn ||
         savedHashes.size() != mSaved.Files.size())
     {
@@ -2430,7 +2481,10 @@ RenderGraphDocumentStatus RenderGraphDocument::RestoreRecoverySnapshot(const Ren
     {
         RenderGraphSnapshot disk;
         if (QFileInfo(mPackageRoot).canonicalFilePath() != mPackageRoot ||
-            ReadPackage(mPackageRoot, mRootGraph, disk) != RenderGraphDocumentStatus::Ok || disk != mSaved)
+            ReadPackage(mPackageRoot, mRootGraph, disk) != RenderGraphDocumentStatus::Ok ||
+            (mScriptProject.isEmpty() == false &&
+             ReadRenderGraphScriptFiles(mScriptProject, disk.Scripts) != RenderGraphDocumentStatus::Ok) ||
+            disk != mSaved)
         {
             return RenderGraphDocumentStatus::Conflict;
         }
@@ -2466,9 +2520,21 @@ RenderGraphDocumentStatus RenderGraphDocument::Save(QStringList& outSavedFiles, 
     {
         return RenderGraphDocumentStatus::NotFound;
     }
+    QString scriptError;
+    const RenderGraphDocumentStatus scriptStatus =
+        CheckRenderGraphScriptFiles(mScriptProject, mSaved.Scripts, mDraft.Scripts, mCreatedScripts, scriptError);
+    if (scriptStatus != RenderGraphDocumentStatus::Ok)
+    {
+        if (outErrorOrNull != nullptr)
+        {
+            *outErrorOrNull = scriptError;
+        }
+        return scriptStatus;
+    }
     if (mIsBuiltIn == true)
     {
-        return createPackage(outSavedFiles);
+        const RenderGraphDocumentStatus created = createPackage(outSavedFiles);
+        return created == RenderGraphDocumentStatus::Ok ? saveScripts(outSavedFiles, outErrorOrNull) : created;
     }
     QLockFile lock(QDir(mPackageRoot).filePath(LOCK_NAME));
     if (lock.tryLock(0) == false)
@@ -2591,7 +2657,35 @@ RenderGraphDocumentStatus RenderGraphDocument::Save(QStringList& outSavedFiles, 
         mSaved.Files.remove(file);
         outSavedFiles.append(file);
     }
-    mSavedRevision = mHistory.Revision();
+    const RenderGraphDocumentStatus scripts = saveScripts(outSavedFiles, outErrorOrNull);
+    if (scripts == RenderGraphDocumentStatus::Ok)
+    {
+        mSavedRevision = mHistory.Revision();
+    }
+    return scripts;
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::saveScripts(QStringList& outSavedFiles, QString* outErrorOrNull)
+{
+    if (mDraft.Scripts == mSaved.Scripts)
+    {
+        return RenderGraphDocumentStatus::Ok;
+    }
+    // Last, after the endpoints it requests: an interrupted Save leaves an unused endpoint, never a script that
+    // asks for one the saved graph does not expose.
+    QString error;
+    const RenderGraphDocumentStatus status =
+        WriteRenderGraphScriptFiles(mScriptProject, mSaved.Scripts, mDraft.Scripts, mCreatedScripts, error);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        if (outErrorOrNull != nullptr)
+        {
+            *outErrorOrNull = error;
+        }
+        return status;
+    }
+    mSaved.Scripts = mDraft.Scripts;
+    outSavedFiles.append(GetRenderScriptsFileName());
     return RenderGraphDocumentStatus::Ok;
 }
 
@@ -2650,7 +2744,7 @@ RenderGraphDocumentStatus RenderGraphDocument::createPackage(QStringList& outSav
         created.append(file.key());
     }
     // The package root keeps the destination's spelling, so project-relative paths are unchanged.
-    mSaved = mDraft;
+    mSaved.Files = mDraft.Files;
     mSavedRevision = mHistory.Revision();
     mIsBuiltIn = false;
     outSavedFiles = created;

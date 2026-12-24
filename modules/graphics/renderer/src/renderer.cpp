@@ -6680,7 +6680,10 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
 }
 } // namespace
 
-Status Renderer::prepareGpuPreviewCamera(GpuPreview handle, const ViewDescription& camera, uint64 revision) noexcept
+Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
+                                         const ViewDescription& camera,
+                                         uint64 revision,
+                                         const GpuPreviewCameraInputs& inputs) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
@@ -6697,8 +6700,11 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle, const ViewDescriptio
     {
         return Status::CapacityExceeded;
     }
+    internal::GpuPreviewUniform uniform = job.Uniform;
+    uniform.Options.Y = inputs.ToneMappingExposure;
+    uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = inputs.AccumulationSamples;
     const Status status = job.CameraUpdate.Prepare(mState->Device,
-                                                   job.Uniform,
+                                                   uniform,
                                                    camera,
                                                    revision,
                                                    GetGpuComputeLayout(*mState->GpuPreview, job),
@@ -6731,6 +6737,8 @@ void Renderer::commitGpuPreviewCamera(GpuPreview handle) noexcept
     job.HasPendingCamera = false;
     job.GpuBytes -= sizeof(internal::GpuPreviewUniform);
     mState->GpuPreview->GpuBytes -= sizeof(internal::GpuPreviewUniform);
+    const uint32 sampleLimit = job.Uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT];
+    job.Info.TargetSamples = sampleLimit != 0 ? sampleLimit : job.Info.TargetSamples;
     job.Info.CompletedSamples = 0;
     job.Info.Complete = false;
 }
@@ -6745,7 +6753,9 @@ void Renderer::discardGpuPreviewCamera(GpuPreview handle) noexcept
     }
     job.CameraUpdate.Reset();
 }
-Status Renderer::prepareGpuPreviewTile(GpuPreview handle, const internal::GpuPreviewTileRegion& region) noexcept
+Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
+                                       const internal::GpuPreviewTileRegion& region,
+                                       const VisibilityRasterPass* visibilityOrNull) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
@@ -6764,7 +6774,23 @@ Status Renderer::prepareGpuPreviewTile(GpuPreview handle, const internal::GpuPre
     {
         return Status::Ready;
     }
-    if (job.Setup != Status::Ready || job.HasPendingCamera == true || job.ComputeBindingsCreated == false)
+    if (state.HasVisibilityBuffer != (visibilityOrNull != nullptr))
+    {
+        return Status::InvalidDescription;
+    }
+    // A band copies the job's bindings. Those of a job that reads a visibility buffer exist only once the producer's
+    // views are attached, which the sequence does after every band is ready: attach them here for the first band.
+    // Polling advances pending bindings and reports a failed setup.
+    Status attached = PollGpuJob(mState->Device, state, job);
+    if (attached == Status::Ready && visibilityOrNull != nullptr)
+    {
+        attached = PrepareVisibilityInput(mState->Device, state, job, *visibilityOrNull);
+    }
+    if (attached != Status::Ready)
+    {
+        return attached;
+    }
+    if (job.HasPendingCamera == true || job.ComputeBindingsCreated == false)
     {
         return Status::NotReady;
     }

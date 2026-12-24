@@ -1,5 +1,6 @@
 #include "internal/code_document_tab.h"
 
+#include "internal/code_change_markers.h"
 #include "internal/code_conflict_banner.h"
 #include "internal/code_editor_panel.h"
 #include "internal/code_file_document.h"
@@ -47,7 +48,8 @@ CodeDocumentTab::CodeDocumentTab(CodeFileDocument* hostOrNull,
                                  QWidget* parentOrNull,
                                  bool shouldStageOpening)
     : QWidget(parentOrNull), mEditor(new CodeEditor(this)), mController(new CodeDocumentController(*mEditor, this)),
-      mBanner(new CodeConflictBanner(this)), mHostOrNull(hostOrNull), mPath(absolutePath)
+      mBanner(new CodeConflictBanner(this)), mChangeMarkers(new CodeChangeMarkerService(this)), mHostOrNull(hostOrNull),
+      mPath(absolutePath)
 {
     setObjectName(QStringLiteral("codeDocumentTab"));
     QVBoxLayout* layout = new QVBoxLayout(this);
@@ -62,11 +64,29 @@ CodeDocumentTab::CodeDocumentTab(CodeFileDocument* hostOrNull,
     mEditor->SetLanguage(CodeLanguageRegistry::Get().ClassifyFileName(
         BorrowedView<const char>(pathUtf8.constData(), static_cast<foundation::usize>(pathUtf8.size()))));
 
+    connect(mChangeMarkers, &CodeChangeMarkerService::HunksChanged, mEditor, &CodeEditor::SetChangeMarkers);
+    connect(mChangeMarkers, &CodeChangeMarkerService::HunkReverted, this, [this](const QString& description) {
+        mEditor->AnnounceAccessible(description);
+        RefreshHistoryAvailability();
+        Q_EMIT Edited();
+    });
+    connect(mEditor, &CodeEditor::RevertChangeRequested, this, [this](int32 hunkIndex) {
+        if (mHostOrNull != nullptr && mController != nullptr)
+        {
+            static_cast<void>(mChangeMarkers->RevertHunk(hunkIndex, *mController));
+        }
+    });
     connect(mController, &CodeDocumentController::TextAccepted, this, [this]() {
         // A first edit promotes a preview tab to permanent (CE01) and must mirror
         // to every sibling view of the same host.
         MakePermanent();
         RefreshHistoryAvailability();
+        if (mHostOrNull != nullptr && mHostOrNull->GetProfile().SizeMode == CodeFileSizeMode::Normal)
+        {
+            const CodeDocumentSnapshot snapshot = mHostOrNull->GetSnapshot();
+            mChangeMarkers->ScheduleDiff(
+                QByteArray(snapshot.Text.GetDataOrNull(), static_cast<isize>(snapshot.Text.GetSize())));
+        }
         Q_EMIT Edited();
     });
     connect(mController, &CodeDocumentController::Failed, this, &CodeDocumentTab::Failed);
@@ -281,6 +301,17 @@ void CodeDocumentTab::bindHost(const CodeDocumentIdentity* projectedIdentityOrNu
             // Large-file degraded mode carries an explanation but stays editable.
             mBanner->ShowExplanation(mHostOrNull->GetExplanation());
         }
+        if (mHostOrNull->GetProfile().SizeMode == CodeFileSizeMode::Normal && mPath.isEmpty() == false)
+        {
+            const CodeDocumentSnapshot snapshot = mHostOrNull->GetSnapshot();
+            mChangeMarkers->LoadForFile(
+                mPath,
+                QByteArray(snapshot.Text.GetDataOrNull(), static_cast<isize>(snapshot.Text.GetSize())));
+        }
+        else
+        {
+            mChangeMarkers->Clear();
+        }
     }
     RefreshHistoryAvailability();
 }
@@ -348,6 +379,12 @@ void CodeDocumentTab::MirrorFromHost()
     // Re-read the shared host into this view's projection. Synchronize keeps the
     // view's own scroll and cursor and guards against re-emitting the delta.
     mController->Synchronize();
+    if (mHostOrNull != nullptr && mHostOrNull->GetProfile().SizeMode == CodeFileSizeMode::Normal)
+    {
+        const CodeDocumentSnapshot snapshot = mHostOrNull->GetSnapshot();
+        mChangeMarkers->ScheduleDiff(
+            QByteArray(snapshot.Text.GetDataOrNull(), static_cast<isize>(snapshot.Text.GetSize())));
+    }
     RefreshHistoryAvailability();
 }
 

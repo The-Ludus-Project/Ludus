@@ -16,6 +16,7 @@
 #include "internal/graph_display_frames.h"
 #include "internal/ray_path_capture.h"
 #include "internal/render_graph_extraction.h"
+#include "internal/render_graph_result_reader.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_scene.h"
 #include "internal/texture_inspection.h"
@@ -25,9 +26,11 @@
 
 #include <QByteArray>
 #include <QImage>
+#include <QJsonArray>
 #include <QObject>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace ludus::editor
@@ -120,6 +123,13 @@ enum class RenderGraphPreviewLoad : foundation::uint8
     Unsupported,     ///< Decoded, but the plan has no exported color result the editor can show.
     RestartRequired, ///< The CPU interface differs from this editor's compiled interface.
     Failed,          ///< Staging failed on the device; the drawing generation is unchanged.
+};
+
+/// Live replacement of one named pass's authored inputs, for render scripts.
+struct RenderGraphPassValue final
+{
+    QString Pass; ///< Expanded operation ID, for example "Main/map".
+    graphics::renderer::RenderGraphPassInputs Inputs;
 };
 
 // RG3b trusted in-editor preview of a cooked render-graph generation. It owns one
@@ -233,6 +243,16 @@ public:
     [[nodiscard]] RenderGraphUniformRepair GetUniformRepair() const;
     /// Replace only the camera and publication revision of the retained extraction.
     void SetCamera(const graphics::renderer::ViewDescription& view, foundation::uint64 revision);
+    /// Replace the live pass values of render scripts. They take effect with the next extraction or camera revision and
+    /// follow a replacement generation, which draws only once they are in place. Passes absent here use their authored
+    /// inputs. No shader, resource or scene is rebuilt.
+    void SetPassValues(const QVector<RenderGraphPassValue>& values);
+    /// Passes whose latest value the drawing generation lacks or refused; they draw with their authored inputs.
+    [[nodiscard]] const QStringList& GetRefusedPassValues() const noexcept;
+    /// Order a copy of render-script results while handling ResultsReadable. See RenderGraphResultReader::Request.
+    [[nodiscard]] bool RequestResults(foundation::uint64 request, const QJsonArray& ports, QString& outProblem);
+    /// Drop one outstanding copy; ResultsRead is never emitted for it.
+    void CancelResults(foundation::uint64 request);
     /// Queue the owning viewport's drawable size (physical pixels before rendering scale).
     /// Applied between output consumers; zero suspends new submissions and keeps the image.
     void SetReferenceSize(const QSize& size);
@@ -451,6 +471,14 @@ public:
     }
 
 Q_SIGNALS:
+    /// A replacement generation became the drawing one. A new camera revision set in this signal is its first frame.
+    void GenerationActivated(quint64 generation);
+    /// No frame is open: the drawing generation's outputs hold this completed render until the next submission.
+    void ResultsReadable(const ludus::editor::RenderGraphCompletedRender& completed);
+    /// A copy ordered with RequestResults finished or failed.
+    void ResultsRead(const ludus::editor::RenderGraphResultValues& values);
+    /// Every outstanding copy was dropped with its device or target.
+    void ResultsDropped();
     void PreparingSubmission();
     /// Exact cooked-package SHA-256 of the graph that submitted this frame.
     void SubmissionRecorded(const QByteArray& runtimeIdentity);
@@ -479,6 +507,11 @@ private:
     /// Read the failure summaries of the active generation's ray passes in turn and name the main reason.
     void pollFailures();
     void advance(bool shouldSubmitFrame);
+    /// Hand SetPassValues to the drawing generation before its next update.
+    void applyPassValues();
+    /// Deliver finished result copies.
+    void serviceResults();
+    void dropResults();
     void submitFrame(graphics::renderer::RenderGraph& inoutGraph,
                      foundation::uint64 generation,
                      foundation::uint64 drawableRevision);

@@ -131,7 +131,10 @@ a floated one. Restore off-screen panes to the primary display on disconnect.
 
 ### Author render logic in the editor
 
-**View > Logic** implements steps 1, 3 and 5 for
+**Implemented first steps.** The
+[Scripts view](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
+adds, edits, runs and repairs render scripts from the canvas, node Details and
+its own list. **View > Logic** implements steps 1, 3 and 5 for
 [C++ callbacks](../development/render-graph-authoring.md#write-a-render-callback-in-c),
 including build, retention and repair. The remaining steps are proposed.
 

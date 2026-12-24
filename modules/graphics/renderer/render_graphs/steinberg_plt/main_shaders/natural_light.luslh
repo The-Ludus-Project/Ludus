@@ -32,9 +32,13 @@ static const float32 WORLD_UNITS_PER_MILLIMETER = 1e-3;
 float32 ComputeNaturalSourceAngularRadius(in float32 radiusWorld, in float32 distanceWorld)
 {
     if (radiusWorld <= 0)
+    {
         return 0;
+    }
     if (distanceWorld <= radiusWorld)
+    {
         return NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS;
+    }
     return min(asin(radiusWorld / distanceWorld), NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS);
 }
 
@@ -59,7 +63,9 @@ float32 ComputeAngleBetween(in float32x3 firstWorld, in float32x3 secondWorld)
 float32 EvaluateNaturalSourceProfile(in float32 angleFromCenter, in float32 angularRadius)
 {
     if (angularRadius <= 0 || angleFromCenter >= angularRadius)
+    {
         return 0;
+    }
     float32 ratio = angleFromCenter / angularRadius;
     float32 radiusSquared = angularRadius * angularRadius;
     // 2 pi integral of sqrt(1 - (q / q0)^2) sin(q) dq over [0, q0], to fourth order in q0.

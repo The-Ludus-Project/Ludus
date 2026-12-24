@@ -14,6 +14,7 @@ namespace ludus::editor
 {
 class CodeFileDocument;
 class CodeConflictBanner;
+class CodeChangeMarkerService;
 
 /// One open view of a file: a CodeEditor bound to a shared file host, with its
 /// own scroll, cursors, wrap and preview state (CE01, CE02). Two tabs over the
@@ -97,6 +98,11 @@ public:
     {
         return *mBanner;
     }
+    /// Git change-marker service for this tab (CE18).
+    [[nodiscard]] CodeChangeMarkerService& GetChangeMarkers() const noexcept
+    {
+        return *mChangeMarkers;
+    }
 
     /// Serialize this tab's per-project view state: path, preview flag, and the
     /// caret/scroll so a project restore reopens it where the user left off.
@@ -125,6 +131,7 @@ private:
     CodeEditor* mEditor;
     CodeDocumentController* mController;
     CodeConflictBanner* mBanner;
+    CodeChangeMarkerService* mChangeMarkers;
     CodeFileDocument* mHostOrNull;
     CodeDocumentHost* mSessionHostOrNull = nullptr;
     QString mPath;

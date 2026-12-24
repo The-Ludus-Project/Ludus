@@ -149,6 +149,11 @@ def link(declaration, source, compiler):
     for index, port in enumerate(declaration["ports"]):
         field = f"script_endpoints.ports[{index}]"
         producer, name = port["producer"], port["port"]
+        # A disabled node, or one inside a disabled Subgraph, runs no pass and keeps its authored endpoint.
+        disabled = next((node for node in compiler.disabled_nodes if (producer + "/").startswith(node + "/")), None)
+        if disabled:
+            reject(source, field + ".producer", f"{disabled} is disabled",
+                   "Enable the node, or rebind or remove the script that uses this endpoint.")
         if port["cadence"] == "AfterAccumulation" and not has_accumulation:
             reject(source, field + ".cadence", "no retained accumulation", "Add Accumulate or choose another trigger.")
         if port["kind"] == "Input":

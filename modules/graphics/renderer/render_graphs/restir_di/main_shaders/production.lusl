@@ -45,7 +45,9 @@ ProductionReservoir MakeProductionCandidate(in RWStructuredBuffer<uint32x4> inpu
     // Section 7.2: only fresh-candidate visibility enters the reservoir weights. Never multiply the temporal or
     // spatiotemporal reservoir weight by a new visibility result, which would compound darkening bias.
     if (result.IsVisible == false)
+    {
         result.Value.Weight = 0;
+    }
     return result;
 }
 
@@ -59,8 +61,10 @@ void MergeProductionCandidate(in SceneContext scene,
 {
     float32 weight = 0;
     if (source.Value.TriangleIndex != SCENE_INVALID_INDEX && source.Value.CandidateCount > 0)
+    {
         weight = EvaluateSampleTarget(scene, receiver, source.Value.TriangleIndex, source.Value.Barycentric) *
-        source.Value.Weight * float32(source.Value.CandidateCount);
+            source.Value.Weight * float32(source.Value.CandidateCount);
+    }
     StreamReservoir(source.Value.TriangleIndex,
                     source.Value.Barycentric,
                     weight,
@@ -94,12 +98,16 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
         const int32x2 offsetPixel = direction < 2 ? int32x2(direction == 0 ? -1 : 1, 0) : int32x2(0, direction == 2 ? -1 : 1);
         const int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
         if (any(positionPixel < int32x2(0)) == true || any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
+        {
             continue;
+        }
         ProductionReservoir neighbor =
             LoadProductionHistory(outputWords, launch, uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x));
         if (HasProductionHistory(neighbor, scene, launch) == false ||
             CanReuseSpatialReceiver(scene, receiver, neighbor.Value) == false)
+        {
             continue;
+        }
         neighbor.VisibilityReceiverWorld =
             GetSurfaceHit(scene, neighbor.Value.ReceiverTriangleIndex, neighbor.Value.ReceiverBarycentric)
             .PositionWorld;
@@ -121,7 +129,9 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
             dot(differenceWorld, differenceWorld) <=
             RESTIR_PRODUCTION_VISIBILITY_DISTANCE_WORLD * RESTIR_PRODUCTION_VISIBILITY_DISTANCE_WORLD;
         if (canReuseVisibility == false)
+        {
             result.IsVisible = TestProductionVisibility(scene, receiver, result.Value, inout inoutQueries);
+        }
     }
     return result;
 }
@@ -144,7 +154,9 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
     SurfaceHit receiver = 0;
     SpecularChain chain = 0;
     if (TraceClosest(scene, inout inoutQueries, launch.CameraRay, out receiver) == SceneQuery::Surface)
+    {
         chain = FollowReceiverGlass(scene, launch, inout inoutQueries, receiver);
+    }
     if (chain.IsSurface == true)
     {
         receiver = chain.Hit;
@@ -157,7 +169,9 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
             ProductionReservoir temporal = LoadProductionHistory(resources.History.Words, launch, pixel);
             if (IS_RESTIR_TEMPORAL_ENABLED == false || HasProductionHistory(temporal, scene, launch) == false ||
                 HasMatchingTemporalReceiver(temporal.Value, result.Value) == false)
+            {
                 temporal = 0;
+            }
             ProductionReservoir spatial = MakeProductionSpatial(resources.History.Words, scene, launch, receiver, inout inoutQueries);
             // The conditional expectation of shading a resampled sample: its selection probability times the
             // finalized RIS estimate. With Z=sum(M), this simplifies to sum(f_i V_i W_i M_i)/sum(M_i).
@@ -199,7 +213,9 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
         radiance = chain.Radiance + chain.Throughput * radiance;
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     StoreProductionHistory(resources.History.Words, launch, result, inoutQueries);
     return radiance;
 }

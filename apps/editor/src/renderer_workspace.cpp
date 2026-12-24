@@ -17,6 +17,7 @@
 #include "internal/code_navigation.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/item_selection.h"
 #include "internal/lusl_formatting.h"
 #include "internal/path_text.h"
@@ -37,6 +38,7 @@
 #include "internal/render_graph_reroutes.h"
 #include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_resources.h"
+#include "internal/render_graph_scripts.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
@@ -47,6 +49,9 @@
 #include "internal/render_graph_stage_bar.h"
 #include "internal/render_graph_template_registry.h"
 #include "internal/render_graph_upscale_node.h"
+#include "internal/render_script_actions.h"
+#include "internal/render_script_controller.h"
+#include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
 #include "internal/theme_colour.h"
 
@@ -1137,6 +1142,9 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mTextureViewerOrNull = new TextureViewer(this);
     mViews->insertTab(TEXTURES_VIEW, mTextureViewerOrNull, QStringLiteral("Textures"));
 #endif
+    createScriptPreview();
+    setupScripts();
+    mViews->addTab(mScriptPanelOrNull, QStringLiteral("Scripts"));
     // The views are chosen from the header's segmented control, not from a tab bar under the document.
     if (QTabBar* tabBarOrNull = mViews->findChild<QTabBar*>(QString(), Qt::FindDirectChildrenOnly))
     {
@@ -1656,6 +1664,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             SetConfiguration(mBindingOrNull->GetConfiguration());
         }
         renderStatus();
+        refreshScriptContext();
         Q_EMIT RenderProblemChanged();
         Q_EMIT CommandsChanged();
     });
@@ -1694,6 +1703,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         }
         renderPreview();
     });
+    connectScriptPreview();
     mTextureViewerOrNull->SetPreview(mPreviewOrNull);
     connect(mPreviewOrNull, &RenderGraphPreview::TargetsChanged, this, &RendererWorkspace::updateResourceInspection);
     connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, &RendererWorkspace::updateResourceInspection);
@@ -1873,6 +1883,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         }
     });
     connect(mViews, &QTabWidget::currentChanged, this, [this]() { updateChromeVisibility(); });
+    connect(&mCanvas->GetHistory(), &RenderGraphHistory::Changed, this, &RendererWorkspace::refreshScriptNotes);
     renderStatus();
     renderPreview();
 }
@@ -2039,6 +2050,13 @@ bool RendererWorkspace::RestoreSourceViewState(const QJsonObject& state)
 
 RendererWorkspace::~RendererWorkspace()
 {
+    // The panel and actions read the controller, which reads the document and preview.
+    delete mScriptPanelOrNull;
+    mScriptPanelOrNull = nullptr;
+    delete mScriptActionsOrNull;
+    mScriptActionsOrNull = nullptr;
+    delete mScriptsOrNull;
+    mScriptsOrNull = nullptr;
     resetShaderCodeTabs();
     EndViewportTrace(mQueuedGraphEditStage, "workspace closed");
     EndViewportTrace(mQueuedGraphEdit.Lifetime, "workspace closed");
@@ -2297,6 +2315,9 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mCanvas->ShowConfiguration({}, {});
     mResourceInspectorOrNull->Reset();
     mDocument = document;
+    const bool hasReadScripts = mDocument.SetScriptProject(mProjectRoot) == RenderGraphDocumentStatus::Ok;
+    // Another document may repeat the previous one's revision.
+    mHasUncheckedScripts = true;
     mBuildProblem.clear();
     mSourceProblem.clear();
     mExtractionProblem.clear();
@@ -2316,6 +2337,13 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     renderTree();
     renderSource();
     renderStatus();
+    if (hasReadScripts == false)
+    {
+        mStatus->setText(QStringLiteral("%1 could not be read, so render scripts are off. Repair or restore the file, "
+                                        "then open the graph again.")
+                             .arg(GetRenderScriptsFileName()));
+    }
+    refreshScriptContext();
     if (mIsWorldRenderingEnabled == true)
     {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2352,6 +2380,7 @@ bool RendererWorkspace::ConfirmDiscard()
     if (answer == QMessageBox::Discard)
     {
         mRecovery->DiscardCurrent();
+        mScriptsOrNull->GetSources().Discard();
         return true;
     }
     return false;
@@ -2359,14 +2388,13 @@ bool RendererWorkspace::ConfirmDiscard()
 
 bool RendererWorkspace::IsDirty() const
 {
-    return mDocument.IsDirty();
+    return mDocument.IsDirty() == true || mScriptsOrNull->GetSources().IsDirty() == true;
 }
 
 bool RendererWorkspace::CanSave() const
 {
     return mDocument.IsLoaded() == true &&
-           (mDocument.IsDirty() == true ||
-            IsNodeFieldControl(*this, *mInspector, QApplication::focusWidget()) == true ||
+           (IsDirty() == true || IsNodeFieldControl(*this, *mInspector, QApplication::focusWidget()) == true ||
             mSourceEditDebounce.isActive() == true);
 }
 
@@ -2544,8 +2572,18 @@ bool RendererWorkspace::writeDocument()
         Q_EMIT DocumentChanged();
         return false;
     }
+    // The graph save created the files of new scripts; their edited text goes over it.
+    QString scriptError;
+    const bool hasSavedScripts = mScriptsOrNull->GetSources().Save(scriptError);
     renderTree();
     renderStatus();
+    if (hasSavedScripts == false)
+    {
+        mStatus->setText(scriptError);
+        mScriptPanelOrNull->ShowProblem(scriptError);
+        Q_EMIT DocumentChanged();
+        return false;
+    }
     if (wasBuiltIn == true)
     {
         // Say where the copy went; from now on the project's graph replaces the default.
@@ -4789,6 +4827,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             outFields.addRow(name, line);
         }
     }
+    populateScriptFields(mSelectedNode, outFields, inoutParent);
 }
 
 void RendererWorkspace::populateGraphSettings(QFormLayout& outFields, QWidget& inoutParent)
@@ -5959,6 +5998,11 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         mSelectedConfiguration == mCanvas->GetConfiguration())
     {
         addAvailabilityActions(menu, node);
+        addScriptActions(menu, node.value(QStringLiteral("id")).toString());
+    }
+    else if (isNodeContext == false)
+    {
+        addScriptActions(menu, {});
     }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Subgraph"))
     {
@@ -6769,6 +6813,12 @@ void RendererWorkspace::ShowStatus(const QString& message)
 void RendererWorkspace::SetGraphBindings(const GraphBindingsDocument* bindingsOrNull)
 {
     mGraphBindingsOrNull = bindingsOrNull;
+    mScriptActionsOrNull->SetGraphBindings(bindingsOrNull);
+    if (bindingsOrNull != nullptr)
+    {
+        connect(bindingsOrNull, &GraphBindingsDocument::Changed, this, &RendererWorkspace::refreshScriptContext);
+    }
+    refreshScriptContext();
 }
 
 QString RendererWorkspace::GetProjectRootGraphPath() const
@@ -7126,6 +7176,122 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
 #endif
 }
 
+bool RendererWorkspace::isDrawingShownGraph() const
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    return mPreviewOrNull != nullptr && mIsWorldRenderingEnabled == true && mDocument.IsBuiltIn() == false &&
+           mBindingOrNull->Matches(mDocument, GetConfiguration()) == true;
+#else
+    return false;
+#endif
+}
+
+/// Script values and results over the workspace's one live graph. Two viewports show the same rendered graph, so a
+/// script runs once per render however many of them present it.
+class RendererWorkspace::ScriptPreview final : public RenderScriptPreview
+{
+public:
+    explicit ScriptPreview(RendererWorkspace& inoutWorkspace) : mWorkspace(inoutWorkspace) {}
+
+    [[nodiscard]] uint64 RenderPassValues(const QVector<RenderScriptValue>& values) override
+    {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mWorkspace.mPreviewOrNull == nullptr)
+        {
+            return 0;
+        }
+        QVector<RenderGraphPassValue> passes;
+        for (const RenderScriptValue& value : values)
+        {
+            RenderGraphPassValue pass;
+            pass.Pass = value.Pass;
+            qsizetype index = passes.size();
+            for (qsizetype candidate = 0; candidate < passes.size(); ++candidate)
+            {
+                index = passes.at(candidate).Pass == value.Pass ? candidate : index;
+            }
+            if (index == passes.size())
+            {
+                passes.append(pass);
+            }
+            if (value.Port == QStringLiteral("exposure"))
+            {
+                passes[index].Inputs.ToneMappingExposure = static_cast<float32>(value.Value);
+            }
+            else
+            {
+                passes[index].Inputs.AccumulationSamples = static_cast<uint32>(value.Value);
+            }
+        }
+        mWorkspace.mPreviewOrNull->SetPassValues(passes);
+        if (mWorkspace.mPreviewRevision == 0 || mWorkspace.mPreviewSceneIdentity.isEmpty() == true)
+        {
+            return 0;
+        }
+        mWorkspace.mPreviewOrNull->SetCamera(mWorkspace.mScriptView, ++mWorkspace.mPreviewRevision);
+        mWorkspace.mPreviewPump.Wake();
+        return mWorkspace.mPreviewRevision;
+#else
+        static_cast<void>(values);
+        return 0;
+#endif
+    }
+
+    [[nodiscard]] bool RequestResults(uint64 request, const QJsonArray& ports, QString& outProblem) override
+    {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        return mWorkspace.mPreviewOrNull != nullptr &&
+               mWorkspace.mPreviewOrNull->RequestResults(request, ports, outProblem) == true;
+#else
+        static_cast<void>(request);
+        static_cast<void>(ports);
+        outProblem = QStringLiteral("This Editor has no live graph preview. Read results in a desktop Editor.");
+        return false;
+#endif
+    }
+
+    void CancelResults(uint64 request) override
+    {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mWorkspace.mPreviewOrNull != nullptr)
+        {
+            mWorkspace.mPreviewOrNull->CancelResults(request);
+        }
+#else
+        static_cast<void>(request);
+#endif
+    }
+
+    void Wake() override
+    {
+        mWorkspace.mPreviewPump.Wake();
+    }
+
+private:
+    RendererWorkspace& mWorkspace;
+};
+
+void RendererWorkspace::createScriptPreview()
+{
+    mScriptPreview.reset(new ScriptPreview(*this));
+}
+
+void RendererWorkspace::connectScriptPreview()
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    connect(mPreviewOrNull, &RenderGraphPreview::GenerationActivated, this, [this](quint64 generation) {
+        mScriptGeneration = generation;
+        mScriptsOrNull->AcceptGeneration(generation);
+    });
+    connect(mPreviewOrNull,
+            &RenderGraphPreview::ResultsReadable,
+            mScriptsOrNull,
+            &RenderScriptController::OfferResults);
+    connect(mPreviewOrNull, &RenderGraphPreview::ResultsRead, mScriptsOrNull, &RenderScriptController::AcceptResults);
+    connect(mPreviewOrNull, &RenderGraphPreview::ResultsDropped, mScriptsOrNull, &RenderScriptController::DropResults);
+#endif
+}
+
 void RendererWorkspace::ServicePreview()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -7267,6 +7433,8 @@ void RendererWorkspace::ServicePreview()
                 }
                 if (hasUpdatedInputs == true)
                 {
+                    mScriptView = view;
+                    mScriptsOrNull->PrepareRender(mPreviewRevision, mScriptGeneration);
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;

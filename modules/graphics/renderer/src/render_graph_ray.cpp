@@ -222,9 +222,16 @@ rhi::RasterStatus RenderGraphRayPass::Poll() noexcept
 
 namespace ludus::graphics::renderer::internal
 {
-rhi::RasterStatus RenderGraphRayPass::PrepareCamera(const ViewDescription& camera, foundation::uint64 revision) noexcept
+rhi::RasterStatus RenderGraphRayPass::PrepareCamera(const ViewDescription& camera,
+                                                    foundation::uint64 revision,
+                                                    foundation::float32 toneMappingExposure,
+                                                    foundation::uint32 accumulationSamples) noexcept
 {
-    return mContextOrNull->prepareGpuPreviewCamera(mJob, camera, revision);
+    return mContextOrNull->prepareGpuPreviewCamera(
+        mJob,
+        camera,
+        revision,
+        { .ToneMappingExposure = toneMappingExposure, .AccumulationSamples = accumulationSamples });
 }
 rhi::RasterStatus RenderGraphRayPass::PollCamera() noexcept
 {
@@ -238,9 +245,10 @@ void RenderGraphRayPass::DiscardCamera() noexcept
 {
     mContextOrNull->discardGpuPreviewCamera(mJob);
 }
-rhi::RasterStatus RenderGraphRayPass::PrepareTile(const GpuPreviewTileRegion& region) noexcept
+rhi::RasterStatus RenderGraphRayPass::PrepareTile(const GpuPreviewTileRegion& region,
+                                                  const VisibilityRasterPass* visibilityOrNull) noexcept
 {
-    return mContextOrNull->prepareGpuPreviewTile(mJob, region);
+    return mContextOrNull->prepareGpuPreviewTile(mJob, region, visibilityOrNull);
 }
 foundation::uint32 RenderGraphRayPass::GetLightCount() const noexcept
 {

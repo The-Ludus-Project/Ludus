@@ -270,6 +270,77 @@ private:
     bool mIsDue = false;
 };
 
+// Inline: a script host decides its reads without linking the GPU service.
+inline ReadbackStatus ReadbackSchedule::Configure(ReadbackCadence cadence, foundation::uint32 interval) noexcept
+{
+    if (cadence > ReadbackCadence::EveryNRenders ||
+        (cadence == ReadbackCadence::EveryNRenders &&
+         (interval < MIN_READBACK_INTERVAL || interval > MAX_READBACK_INTERVAL)))
+    {
+        return ReadbackStatus::InvalidRequest;
+    }
+    *this = {};
+    mCadence = cadence;
+    mInterval = cadence == ReadbackCadence::EveryNRenders ? interval : 0;
+    return ReadbackStatus::Ready;
+}
+
+inline ReadbackStatus ReadbackSchedule::Demand(bool isInFlight) noexcept
+{
+    if (mCadence != ReadbackCadence::OnDemand)
+    {
+        return ReadbackStatus::Unsupported;
+    }
+    if (mIsDue == true || isInFlight == true)
+    {
+        return ReadbackStatus::Busy;
+    }
+    mIsDue = true;
+    return ReadbackStatus::Pending;
+}
+
+inline bool ReadbackSchedule::ShouldRead(const ReadbackOpportunity& opportunity) noexcept
+{
+    if (mCadence == ReadbackCadence::AfterAccumulation)
+    {
+        // Latch only when the read is issued, so an epoch completing while a set is in flight still reads once.
+        if (opportunity.IsEpochComplete == false || opportunity.Epoch == 0 || opportunity.Epoch == mLatchedEpoch ||
+            opportunity.IsInFlight == true)
+        {
+            return false;
+        }
+        mLatchedEpoch = opportunity.Epoch;
+        return true;
+    }
+    if (mCadence != ReadbackCadence::OnDemand && opportunity.HasRendered == true)
+    {
+        bool isDue = mCadence == ReadbackCadence::EveryRender;
+        if (mCadence == ReadbackCadence::EveryNRenders)
+        {
+            ++mRenders;
+            isDue = mRenders >= mInterval;
+            mRenders = isDue == true ? 0 : mRenders;
+        }
+        if (isDue == true)
+        {
+            // A newer due render replaces one still waiting for the in-flight set: coalesce to the latest.
+            mSkipped += mIsDue == true ? 1 : 0;
+            mIsDue = true;
+        }
+    }
+    if (mIsDue == false || opportunity.IsInFlight == true)
+    {
+        return false;
+    }
+    mIsDue = false;
+    return true;
+}
+
+inline foundation::uint64 ReadbackSchedule::GetSkippedReads() const noexcept
+{
+    return mSkipped;
+}
+
 /// Graph result kinds a script may read. Transient attachments are not readable: export them first.
 enum class GraphReadbackKind : foundation::uint8
 {

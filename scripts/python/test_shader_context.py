@@ -79,6 +79,22 @@ class ShaderContextTests(unittest.TestCase):
         changed = self.export()
         self.assertIn('RenamedField', changed['prefix'])
 
+    def test_repeated_export_leaves_staged_files_a_language_server_reads_untouched(self):
+        path = self.manifest.parent / self.source
+        path.with_name('draft_api.slang').write_text('float ProjectValue() { return 1; }\n')
+        path.write_text('#include "draft_api.slang"\n' + path.read_text())
+        unit = Path(unquote(urlparse(self.export()['uri']).path))
+        dependency = unit.with_name('draft_api.slang')
+        written = dependency.read_bytes()
+        for staged in (unit, dependency):
+            os.utime(staged, (1, 1))
+        self.export()
+        self.assertEqual([unit.stat().st_mtime, dependency.stat().st_mtime], [1, 1])
+        # A cancelled export can leave a partial file, which the next one repairs.
+        dependency.write_bytes(b'')
+        self.export()
+        self.assertEqual(dependency.read_bytes(), written)
+
     def test_missing_context_escaping_source_and_output_inside_snapshot_are_rejected(self):
         with self.assertRaisesRegex(ToolingError, 'context no longer includes'):
             self.export(context='MissingProgram')

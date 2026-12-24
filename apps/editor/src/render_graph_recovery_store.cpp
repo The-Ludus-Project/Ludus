@@ -27,9 +27,55 @@ constexpr qsizetype MAX_ENVELOPE_BYTES = 2 * RenderGraphDocument::MAX_TOTAL_BYTE
 constexpr qsizetype BASE64_GROUP_BYTES = 3;
 constexpr qsizetype BASE64_GROUP_CHARACTERS = 4;
 
+const QString SCRIPTS = QStringLiteral("scripts");
+
 QByteArray GetDigest(const QByteArray& bytes)
 {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+}
+
+QJsonObject EncodeScripts(const RenderGraphScriptFiles& draft, const RenderGraphScriptFiles& saved)
+{
+    QJsonObject sources;
+    for (QMap<QString, QByteArray>::const_iterator source = draft.NewSources.constBegin();
+         source != draft.NewSources.constEnd();
+         ++source)
+    {
+        sources.insert(source.key(), QString::fromLatin1(source.value().toBase64()));
+    }
+    return {
+        {QStringLiteral("saved"), QString::fromLatin1(GetDigest(saved.Metadata))},
+        {QStringLiteral("isPresent"), draft.IsPresent},
+        {QStringLiteral("metadata"), QString::fromLatin1(draft.Metadata.toBase64())},
+        {QStringLiteral("sources"), sources},
+    };
+}
+
+/// Save checks callback paths again before creating a file, so a checkpoint cannot place one outside the project.
+bool DecodeScripts(const QJsonObject& record, RenderGraphRecoveryCheckpoint& outCheckpoint)
+{
+    const QByteArray saved = record.value(QStringLiteral("saved")).toString().toLatin1();
+    const QJsonObject sources = record.value(QStringLiteral("sources")).toObject();
+    RenderGraphScriptFiles scripts;
+    scripts.IsPresent = record.value(QStringLiteral("isPresent")).toBool();
+    scripts.Metadata = QByteArray::fromBase64(record.value(QStringLiteral("metadata")).toString().toLatin1());
+    if (saved.size() != HASH_HEX_BYTES || scripts.Metadata.size() > RenderGraphDocument::MAX_FILE_BYTES ||
+        static_cast<usize>(sources.size()) > RenderGraphDocument::MAX_FILES)
+    {
+        return false;
+    }
+    for (QJsonObject::const_iterator source = sources.constBegin(); source != sources.constEnd(); ++source)
+    {
+        const QByteArray bytes = QByteArray::fromBase64(source.value().toString().toLatin1());
+        if (bytes.size() > RenderGraphDocument::MAX_FILE_BYTES)
+        {
+            return false;
+        }
+        scripts.NewSources.insert(source.key(), bytes);
+    }
+    outCheckpoint.Draft.Scripts = scripts;
+    outCheckpoint.SavedScriptsHash = saved;
+    return true;
 }
 
 bool ReadEnvelope(const QString& path, QByteArray& outPayload, QByteArray& outDigest)
@@ -165,15 +211,19 @@ bool RenderGraphRecoveryStore::Write(const RenderGraphDocument& document, QStrin
     {
         hashes.insert(file.key(), QString::fromLatin1(GetDigest(file.value())));
     }
-    const QByteArray payload = QJsonDocument(QJsonObject{
-                                                 {QStringLiteral("version"), RECOVERY_VERSION},
-                                                 {QStringLiteral("package"), document.GetPackageRoot()},
-                                                 {QStringLiteral("root"), document.GetRootGraph()},
-                                                 {QStringLiteral("builtIn"), document.IsBuiltIn()},
-                                                 {QStringLiteral("saved"), hashes},
-                                                 {QStringLiteral("draft"), files},
-                                             })
-                                   .toJson(QJsonDocument::Compact);
+    QJsonObject record{
+        {QStringLiteral("version"), RECOVERY_VERSION},
+        {QStringLiteral("package"), document.GetPackageRoot()},
+        {QStringLiteral("root"), document.GetRootGraph()},
+        {QStringLiteral("builtIn"), document.IsBuiltIn()},
+        {QStringLiteral("saved"), hashes},
+        {QStringLiteral("draft"), files},
+    };
+    if ((draft.Scripts == saved.Scripts) == false)
+    {
+        record.insert(SCRIPTS, EncodeScripts(draft.Scripts, saved.Scripts));
+    }
+    const QByteArray payload = QJsonDocument(record).toJson(QJsonDocument::Compact);
     const QByteArray envelope = GetDigest(payload) + '\n' + payload;
     const QString path = GetPath(document);
     if (envelope.size() > MAX_ENVELOPE_BYTES || QFileInfo(mDirectory).isSymLink() == true ||
@@ -270,6 +320,12 @@ bool RenderGraphRecoveryStore::Read(const QString& path,
         candidate.SavedHashes.insert(hash.key(), value);
     }
     candidate.IsBuiltIn = object.value(QStringLiteral("builtIn")).toBool();
+    // A checkpoint without script edits keeps whatever the project saves now.
+    candidate.Draft.Scripts = document.CaptureRecoverySnapshot(RenderGraphSource::Saved).Scripts;
+    if (object.contains(SCRIPTS) == true && DecodeScripts(object.value(SCRIPTS).toObject(), candidate) == false)
+    {
+        return false;
+    }
     outCheckpoint = candidate;
     outError.clear();
     return true;

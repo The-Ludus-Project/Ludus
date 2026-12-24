@@ -13,6 +13,7 @@
 #include <QGraphicsView>
 #include <QHash>
 #include <QJsonObject>
+#include <QMap>
 #include <QPointF>
 #include <QSet>
 #include <QSize>
@@ -119,6 +120,18 @@ struct RenderGraphLinkCheck final
                                                                   const QString& to,
                                                                   const QString& type);
 
+/// @brief Render scripts bound to one displayed node, as its badge states them.
+struct RenderGraphScriptNote final
+{
+    /// One line, such as "meter → exposure · Live".
+    QString Label;
+    QString Explanation;
+    /// A script needs a repair or stopped.
+    bool IsProblem = false;
+
+    [[nodiscard]] bool operator==(const RenderGraphScriptNote& other) const = default;
+};
+
 // RG3b visual node canvas over one configuration of a RenderGraphDocument draft. The canvas
 // owns no graph state: it renders the draft and emits typed edit requests that the Renderer
 // workspace applies through the same document operations as the inspector, so undo, save and
@@ -155,6 +168,12 @@ public:
     [[nodiscard]] LUDUS_INLINE const RenderGraphDeviceProfile& GetDeviceProfile() const noexcept
     {
         return mDeviceProfile;
+    }
+    /// Show which render scripts are bound to displayed nodes, by node ID. View only, like SetDeviceProfile.
+    void SetScriptNotes(const QMap<QString, RenderGraphScriptNote>& notes);
+    [[nodiscard]] LUDUS_INLINE const QMap<QString, RenderGraphScriptNote>& GetScriptNotes() const noexcept
+    {
+        return mScriptNotes;
     }
     /// Availability of a displayed node; Available for unknown IDs and nodes that can run.
     [[nodiscard]] RenderGraphAvailabilityFeedback GetNodeAvailability(const QString& node) const;
@@ -463,6 +482,7 @@ private:
     /// Cards shown away from their saved position by the last rebuild.
     qsizetype mNudgedCardCount = 0;
     RenderGraphDeviceProfile mDeviceProfile;
+    QMap<QString, RenderGraphScriptNote> mScriptNotes;
     RenderGraphConfigurationAvailability mAvailability;
     foundation::float64 mPresentedScale = 0;
     /// Whether the presented zoom is the overview (no port labels), where resting wires recede further.

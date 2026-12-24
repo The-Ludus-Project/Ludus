@@ -210,8 +210,14 @@ struct Symbol final
     /// True for a parameter declared `uniform`: every invocation that makes a call passes the same
     /// value, so the body may decide on it before a derivative operation.
     bool IsUniform = false;
-    /// True for a function parameter with a default value.
+    /// True for an input Parameter with a default value, which a call may leave out, and for a Field
+    /// with a default. False for every `out` and `inout` Parameter: a call supplies their arguments.
     bool HasDefault = false;
+    /// True for an `out` Parameter declared with a constant initializer, such as `out Ray outRay = 0`.
+    /// Its function assigns the constant before its first statement, so the body may read the
+    /// parameter at once and need not write it. It is not a default: a call still supplies the
+    /// destination, and overload choice, redeclarations and conformance ignore it.
+    bool HasEntryValue = false;
     /// True when IntegerValue holds the value of an integer or enumerator constant.
     bool HasIntegerValue = false;
     /// True for a function with a body.

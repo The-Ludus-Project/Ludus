@@ -73,10 +73,37 @@ struct BindingResult final
                                            foundation::uint32 from,
                                            foundation::uint32 to) noexcept;
 
+/// Full diagnostic breakdown of how one candidate overload failed to match a call.
+struct CandidateFailureSummary final
+{
+    foundation::uint32 MatchedArguments = 0;
+    foundation::uint32 UnknownNameCount = 0;
+    foundation::uint32 DuplicateCount = 0;
+    foundation::uint32 TooManyCount = 0;
+    foundation::uint32 TypeMismatchCount = 0;
+    foundation::uint32 MissingRequiredCount = 0;
+    foundation::uint32 FirstUnknownArgument = 0;
+    foundation::uint32 FirstDuplicateArgument = 0;
+    foundation::uint32 FirstDuplicateParameter = 0;
+    foundation::uint32 FirstTooManyArgument = 0;
+    foundation::uint32 FirstTypeMismatchArgument = 0;
+    foundation::uint32 FirstTypeMismatchParameter = 0;
+    foundation::uint32 FirstMissingParameter = 0;
+    foundation::StaticArray<bool, MAX_FUNCTION_PARAMETERS> IsParameterBound{};
+};
+
 /// @brief Bind arguments to a candidate's parameters: positional first, then by name.
 /// @pre At most MAX_FUNCTION_PARAMETERS arguments and parameters.
 [[nodiscard]] bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
                                  foundation::BorrowedView<const ParameterFacts> parameters,
                                  foundation::BorrowedView<const SemanticType> types,
                                  BindingResult& outResult) noexcept;
+
+/// @brief Evaluate every argument and required parameter against one candidate without stopping at
+/// the first failure, so multi-overload diagnostics can rank near-miss candidates.
+/// @pre At most MAX_FUNCTION_PARAMETERS arguments and parameters.
+void EvaluateCandidateFailure(foundation::BorrowedView<const ArgumentFacts> arguments,
+                              foundation::BorrowedView<const ParameterFacts> parameters,
+                              foundation::BorrowedView<const SemanticType> types,
+                              CandidateFailureSummary& outSummary) noexcept;
 } // namespace ludus::tooling::shader_language::internal

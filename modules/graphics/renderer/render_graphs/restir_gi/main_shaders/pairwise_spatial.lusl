@@ -27,7 +27,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         uint32x4 cell = LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel);
         if (AreSameReceiver(current, receiver) == false || cell.z < current.CandidateCount ||
             IsPairwiseFinite(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        }
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
         result.ReceiverBarycentric = receiver.Hit.Barycentric;
         uint32x2 extentPixel = GetReuseCellExtent(launch);
@@ -35,7 +37,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         uint32 canonicalSlot = GetReuseCanonicalSlot(launch);
         float32 scale = 0;
         if (TryComputePairwiseConfidenceScale(RESTIR_PAIRWISE_SAMPLES, neighborCount, inout scale) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        }
         float32 confidenceSum = IS_RESTIR_GI_SPATIAL_ENABLED == true ? float32(cell.z - current.CandidateCount) * scale : 0;
         float32 canonicalConfidence = float32(current.CandidateCount);
         float32 canonicalTarget = asfloat(cell.y);
@@ -45,7 +49,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         {
             float32 mis = 0;
             if (TryComputePairwiseCanonicalBase(confidenceSum, canonicalConfidence, inout mis) == false)
+            {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            }
             SurfaceHit samplePoint = LoadGiPairwiseSamplePoint(scene, current.Sample);
             for (uint32 draw = 0; confidenceSum > 0 && draw < RESTIR_PAIRWISE_CANONICAL_SAMPLES; ++draw)
             {
@@ -53,11 +59,15 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                 slot += slot >= canonicalSlot ? 1 : 0;
                 Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, GetReuseCellPixel(launch, slot));
                 if (neighbor.CandidateCount == 0)
+                {
                     continue;
+                }
                 Receiver other = LoadGiPairwiseReceiver(scene, launch, neighbor);
                 TargetContext source = 0;
                 if (TryMakeTargetContext(scene, other, inout inoutQueries, out source) == false)
+                {
                     continue;
+                }
                 float32 proxy = ComputeGiPairwiseProxy(scene, source, receiver, current.Sample, samplePoint, inout inoutQueries);
                 float32 term = 0;
                 float32 corrected = 0;
@@ -71,12 +81,16 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                                                   1 / float32(neighborCount),
                                                   RESTIR_PAIRWISE_CANONICAL_SAMPLES,
                                                   inout corrected) == false)
+                {
                     FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                }
                 mis += corrected;
             }
             float32 weight = 0;
             if (TryComputePairwiseResamplingWeight(mis, canonicalTarget, current.Weight, 1, inout weight) == false)
+            {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            }
             uint32 canonicalCoinDimension = 32;
             StreamCandidate(current.Sample,
                             weight,
@@ -109,7 +123,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
             Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixel);
             if (neighbor.CandidateCount == 0 || neighbor.Sample.TriangleIndex == SCENE_INVALID_INDEX ||
                 neighbor.Weight == 0)
+            {
                 continue;
+            }
             Receiver other = LoadGiPairwiseReceiver(scene, launch, neighbor);
             SurfaceHit samplePoint = LoadGiPairwiseSamplePoint(scene, neighbor.Sample);
             float32 destinationTarget = EvaluateGiPairwiseTarget(target, neighbor.Sample, samplePoint);
@@ -117,7 +133,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                 ComputeReconnectionJacobian(other.Hit.PositionWorld, receiver.Hit.PositionWorld, samplePoint);
             if (destinationTarget <= 0 || jacobian <= 0 ||
                 CanGenerateSample(scene, receiver, samplePoint, true, inout inoutQueries) == false)
+            {
                 continue;
+            }
             float32 proxy = 0;
             float32 mis = 0;
             float32 corrected = 0;
@@ -134,7 +152,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                 TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout corrected) == false ||
                 TryComputePairwiseResamplingWeight(corrected, destinationTarget, neighbor.Weight, jacobian, inout weight) ==
                 false)
+            {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            }
             StreamCandidate(neighbor.Sample,
                             weight,
                             0,
@@ -151,7 +171,9 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
             float32 selectedTarget =
                 EvaluateGiPairwiseTarget(target, result.Sample, LoadGiPairwiseSamplePoint(scene, result.Sample));
             if (TryComputePairwiseContributionWeight(weightSum, selectedTarget, inout result.Weight) == false)
+            {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            }
         }
     }
     FinishReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);

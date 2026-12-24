@@ -386,6 +386,14 @@ private:
         FlowState state;
         if (makeState(state) == true)
         {
+            for (const uint32 parameter : outParameters)
+            {
+                // The function assigns an initialized output before its first statement.
+                if (mInputs.Model.Symbols[parameter].HasEntryValue == true)
+                {
+                    setAssigned(state, getTracked(parameter), true);
+                }
+            }
             visitStatement(body, state);
             const uint32 returnType = mInputs.Model.Symbols[function].Type;
             if (state.IsReachable == true)

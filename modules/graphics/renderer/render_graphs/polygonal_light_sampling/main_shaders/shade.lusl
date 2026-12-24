@@ -55,11 +55,15 @@ struct ShadingPoint
     if (isPrimary == true &&
         TraceAndStorePrimaryHit(inputWords, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
         SceneQuery::Failure)
+    {
         return false;
+    }
     // The first pass traced this exact ray: same launch, camera and stored jitter.
     SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
+    {
         return false;
+    }
     if (recordStatus == SceneQuery::Miss)
     {
         outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
@@ -71,7 +75,9 @@ struct ShadingPoint
         FollowSpecularChain(scene, launch, inout inoutQueries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
     outRadiance = chain.Radiance;
     if (chain.IsSurface == false)
+    {
         return false;
+    }
     outPoint.Hit = chain.Hit;
     outPoint.Throughput = chain.Throughput;
     outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
@@ -87,8 +93,10 @@ struct ShadingPoint
     // Only a front face is clipped: a one-sided surface seen from behind keeps a zero BSDF, as in the other templates,
     // because a normal clipped towards the viewer would light it from the far side of the surface.
     if (outPoint.Hit.IsFrontFace == true)
+    {
         outPoint.Material.ShadingNormalWorld =
-        ClipShadingNormalToOutgoingHemisphere(outPoint.Material.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+            ClipShadingNormalToOutgoingHemisphere(outPoint.Material.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+    }
     outPoint.Receiver = MakePolygonalLightReceiver(outPoint.Hit.PositionWorld,
                                                    outPoint.Material.ShadingNormalWorld,
                                                    outPoint.ViewDirectionWorld,
@@ -113,7 +121,9 @@ struct ShadingPoint
     PolygonalLightSample lightSample = 0;
     if (UsesPolygonalLightTechnique(estimator, technique) == false ||
         TrySamplePolygonalLight(shadingPoint.Receiver, light, technique, randomSample, out lightSample) == false)
+    {
         return float32x3(0);
+    }
     float32x3 throughput = EstimatePolygonalLightSample(estimator,
                                                         technique,
                                                         shadingPoint.Material,
@@ -122,7 +132,9 @@ struct ShadingPoint
                                                         lightSample,
                                                         PROJECTED_SOLID_ANGLE_MIS_VISIBILITY);
     if (any(throughput > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     SurfaceHit emitterHit = GetSurfaceHit(scene, triangle.TriangleIndex, lightSample.Barycentric);
     if (emitterHit.IsValid == false)
     {
@@ -131,7 +143,9 @@ struct ShadingPoint
     }
     float32x3 emission = EvaluateEmission(scene, emitterHit, -lightSample.DirectionWorld);
     if (any(emission > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     IncidentLightSample shadowRay = 0;
     shadowRay.TriangleIndex = triangle.TriangleIndex;
     shadowRay.Barycentric = lightSample.Barycentric;
@@ -142,7 +156,9 @@ struct ShadingPoint
     shadowRay.HasSample = true;
     // An occluded or failed query adds nothing; a failure has latched queries.HasFailed.
     if (TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, shadowRay) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return throughput * emission;
 }
 
@@ -156,16 +172,22 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
 {
     IncidentLightSample light = SampleIncidentLight(scene, sourceIndex, shadingPoint.Hit, launch, dimension, inout inoutQueries);
     if (light.HasSample == false || light.ConditionalProbability <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 cosine =
         ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld);
     if (cosine <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 value = float32x3(0.0);
     float32 density = 0.0;
     EvaluateStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld, out value, out density);
     if (any(value > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return value * light.IncidentCoefficient * (cosine / light.ConditionalProbability);
 }
 
@@ -190,9 +212,13 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
     {
         LightInfo source = GetLightInfo(scene, sourceIndex);
         if (source.Kind == SceneLightKind::Mesh)
+        {
             triangleCount += uint32(GetEmitter(scene, source.EmitterIndex).y);
+        }
         else
+        {
             ++otherCount;
+        }
     }
     if (triangleCount + otherCount > MAX_LIGHT_SAMPLE_SLOTS ||
         triangleCount * SHADOW_QUERIES_PER_MIS_LIGHT + otherCount > inoutQueries.MaximumVisibilityQueries)
@@ -238,7 +264,9 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
             }
             // A triangle below the horizon or a one-sided emitter seen from behind needs no shadow ray.
             if (any(polygonalLight.DiffuseCoefficient > float32x3(0.0)) == false)
+            {
                 continue;
+            }
             uint32 dimension = POLYGONAL_LIGHT_DIMENSION_FIRST + currentTriangleSlot * POLYGONAL_LIGHT_DIMENSIONS_PER_LIGHT;
             for (uint32 technique = 0; technique < POLYGONAL_LIGHT_TECHNIQUE_COUNT; ++technique)
             {

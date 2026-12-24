@@ -148,7 +148,9 @@ struct TargetContext
 uint32 GetBufferWords(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in bool isSecond)
 {
     if (isSecond == true)
+    {
         return outputWords.GetDimensions();
+    }
     return inputWords.GetDimensions();
 }
 
@@ -157,7 +159,9 @@ bool HasRecordCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStructur
 {
     if (launch.ExtentPixel.x == 0 || launch.ExtentPixel.y == 0 || launch.ExtentPixel.x > MAXIMUM_EXTENT_PIXELS ||
         launch.ExtentPixel.y > MAXIMUM_EXTENT_PIXELS)
+    {
         return false;
+    }
     bool hasFirst = launch.ExtentPixel.x <= GetBufferWords(inputWords, outputWords, FIRST_BUFFER) / firstWords / launch.ExtentPixel.y;
     bool hasSecond =
         secondWords == 0 || launch.ExtentPixel.x <= GetBufferWords(inputWords, outputWords, SECOND_BUFFER) / secondWords / launch.ExtentPixel.y;
@@ -172,9 +176,13 @@ uint32x4 LoadWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuf
 void StoreWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in bool isSecond, in uint32 address, in uint32x4 value)
 {
     if (isSecond == true)
+    {
         outputWords[address] = value;
+    }
     else
+    {
         inputWords[address] = value;
+    }
 }
 
 /// The `samples` Buffer is always the first Buffer input of the passes that use it.
@@ -199,11 +207,15 @@ void StoreSampleRecord(in RWStructuredBuffer<uint32x4> inputWords, in uint32 pix
     uint32 address = pixel * SAMPLE_RECORD_WORDS;
     bool hasSample = record.HasFailed == false && record.Sample.TriangleIndex != SCENE_INVALID_INDEX;
     if (record.HasFailed == true)
+    {
         inputWords[address] = uint32x4(SCENE_INVALID_INDEX, record.FailureReason, 0, SAMPLE_FAILED_WORD);
+    }
     else
+    {
         inputWords[address] = uint32x4(hasSample == true ? record.Sample.TriangleIndex : SCENE_INVALID_INDEX,
                                        asuint(record.Sample.Barycentric),
                                        hasSample == true ? asuint(record.SourcePdf) : 0);
+    }
     inputWords[address + 1] = uint32x4(asuint(record.Sample.RadianceOut), record.SampleIndex);
 }
 
@@ -318,7 +330,9 @@ float32 ComputeViewDepth(in RayLaunch launch, in float32x3 positionWorld)
 bool AreReceiversSimilar(in RayLaunch launch, in Receiver current, in Receiver other)
 {
     if (current.IsValid == false || other.IsValid == false)
+    {
         return false;
+    }
     float32 currentDepth = ComputeViewDepth(launch, current.Hit.PositionWorld);
     float32 otherDepth = ComputeViewDepth(launch, other.Hit.PositionWorld);
     return dot(current.NormalWorld, other.NormalWorld) >= SIMILARITY_NORMAL_COSINE &&
@@ -340,7 +354,9 @@ float32 SampleSourceDirection(in Receiver receiver, in float32x2 random, out flo
     outDirectionWorld = NormalizeOrZero(tangentWorld * (sinTheta * cos(phi)) + bitangentWorld * (sinTheta * sin(phi)) +
                                         receiver.NormalWorld * cosTheta);
     if (cosTheta <= 0 || any(outDirectionWorld != float32x3(0.0)) == false)
+    {
         return 0;
+    }
     return isCosineWeighted == true ? cosTheta / PI : 1 / (2 * PI);
 }
 
@@ -356,9 +372,13 @@ bool CanGenerateSample(in SceneContext scene,
     float32 distanceWorld = length(offsetWorld);
     if (receiver.IsValid == false || samplePoint.IsValid == false || distanceWorld <= 0 ||
         dot(receiver.NormalWorld, offsetWorld) <= 0)
+    {
         return false;
+    }
     if (shouldTestVisibility == false)
+    {
         return true;
+    }
     IncidentLightSample connection = 0;
     connection.TriangleIndex = samplePoint.TriangleIndex;
     connection.Barycentric = samplePoint.Barycentric;
@@ -380,11 +400,15 @@ float32 ComputeReconnectionJacobian(in float32x3 sourceReceiverWorld, in float32
     float32 sourceDistanceSquared = dot(sourceOffsetWorld, sourceOffsetWorld);
     float32 destinationDistanceSquared = dot(destinationOffsetWorld, destinationOffsetWorld);
     if (sourceDistanceSquared <= 0 || destinationDistanceSquared <= 0)
+    {
         return 0;
+    }
     float32 sourceCosine = abs(dot(normalWorld, sourceOffsetWorld)) * rsqrt(sourceDistanceSquared);
     float32 destinationCosine = abs(dot(normalWorld, destinationOffsetWorld)) * rsqrt(destinationDistanceSquared);
     if (sourceCosine <= 0)
+    {
         return 0;
+    }
     float32 jacobian = (destinationCosine / sourceCosine) * (sourceDistanceSquared / destinationDistanceSquared);
     return IsFiniteBits(jacobian) == true ? jacobian : 0;
 }
@@ -410,13 +434,19 @@ float32 EvaluateScatteredGiTarget(in TargetContext target, in GiSample sample, i
 float32 EvaluateTarget(in TargetContext target, in GiSample sample, in SurfaceHit samplePoint)
 {
     if (sample.TriangleIndex == SCENE_INVALID_INDEX || samplePoint.IsValid == false)
+    {
         return 0;
+    }
     float32x3 offsetWorld = samplePoint.PositionWorld - target.Point.Hit.PositionWorld;
     float32 distanceSquared = dot(offsetWorld, offsetWorld);
     if (distanceSquared <= 0 || dot(target.Point.NormalWorld, offsetWorld) <= 0)
+    {
         return 0;
+    }
     if (IS_RESTIR_GI_TARGET_SCATTERED == false)
+    {
         return max(ComputeSceneLinearLuminance(sample.RadianceOut), 0);
+    }
     return EvaluateScatteredGiTarget(target, sample, offsetWorld, distanceSquared);
 }
 
@@ -438,7 +468,9 @@ void StreamCandidate(in GiSample sample,
         return;
     }
     if (weight == 0)
+    {
         return;
+    }
     inoutWeightSum += weight;
     if (IsFiniteBits(inoutWeightSum) == false)
     {
@@ -462,21 +494,29 @@ float32 ComputeShiftedWeight(in SceneContext scene,
                              inout RayQueryContext inoutQueries)
 {
     if (source.Sample.TriangleIndex == SCENE_INVALID_INDEX || source.CandidateCount == 0 || source.Weight <= 0)
+    {
         return 0;
+    }
     SurfaceHit samplePoint = GetSurfaceHit(scene, source.Sample.TriangleIndex, source.Sample.Barycentric);
     float32 targetValue = EvaluateTarget(target, source.Sample, samplePoint);
     if (targetValue <= 0)
+    {
         return 0;
+    }
     float32 jacobian = isSameReceiver == true ? 1
         : ComputeReconnectionJacobian(sourceReceiver.Hit.PositionWorld,
                                       target.Point.Hit.PositionWorld,
                                       samplePoint);
     if (jacobian <= 0)
+    {
         return 0;
+    }
     // Algorithm 4 lines 12-13. A sample from this very visible point was visible when it was traced or merged.
     if (isSameReceiver == false && IS_RESTIR_GI_UNBIASED == true &&
         CanGenerateSample(scene, target.Point, samplePoint, true, inout inoutQueries) == false)
+    {
         return 0;
+    }
     return targetValue * jacobian * source.Weight * float32(source.CandidateCount);
 }
 
@@ -508,7 +548,9 @@ void FinalizeReservoir(in SceneContext scene,
     // Section 5 limits M after normalization, so W keeps its finalized scale.
     inoutReservoir.CandidateCount = min(inoutReservoir.CandidateCount, maxCandidates);
     if (IsFiniteBits(inoutReservoir.Weight) == false || inoutReservoir.Weight < 0)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
 }
 
 /// Trace this pixel's camera ray to its visible point, following smooth glass to the first surface past it
@@ -521,14 +563,20 @@ bool TryTraceReceiver(in SceneContext scene, in RayLaunch launch, inout RayQuery
     SurfaceHit hit = 0;
     SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
     if (status == SceneQuery::Miss)
+    {
         outReceiver.Radiance = EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
+    }
     if (status != SceneQuery::Surface)
+    {
         return false;
+    }
     SpecularChain chain =
         FollowSpecularChain(scene, launch, inout inoutQueries, hit, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
     outReceiver.Radiance = chain.Radiance;
     if (chain.IsSurface == false)
+    {
         return false;
+    }
     float32x3 radiance = outReceiver.Radiance;
     outReceiver = MakeReceiver(chain.Hit);
     outReceiver.Throughput = chain.Throughput;
@@ -550,7 +598,9 @@ bool TryMakeTargetContext(in SceneContext scene,
     outTarget = 0;
     outTarget.Point = receiver;
     if (IS_RESTIR_GI_TARGET_SCATTERED == false)
+    {
         return true;
+    }
     return TryMakeShadingPoint(scene,
                                receiver.Hit,
                                -receiver.Hit.IncomingRay.DirectionWorld,

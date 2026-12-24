@@ -32,11 +32,15 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
             int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
             if (all(offsetPixel == int32x2(0)) == true || any(positionPixel < int32x2(0)) == true ||
                 any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
+            {
                 continue;
+            }
             uint32 pixel = uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x);
             Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, pixel, false);
             if (HasIdentity(neighbor, scene, launch) == false || neighbor.SampleIndex != launch.SampleIndex)
+            {
                 continue;
+            }
             uint32 coinDimension = 1 + 2 * MAXIMUM_NEIGHBORS + i;
             MergeReservoir(scene, launch, support, neighbor, coinDimension, inout result, inout massSum, inout inoutQueries);
         }

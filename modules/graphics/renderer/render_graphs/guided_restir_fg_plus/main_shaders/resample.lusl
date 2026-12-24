@@ -17,14 +17,20 @@
     outJacobian = 0;
     outTarget = 0;
     if (source.Photon.Triangle == FG_INVALID || source.Weight <= 0)
+    {
         return shifted;
+    }
     float32x3 emission = float32x3(0.0);
     FgPoint receiver = TraceFgCamera(scene, launch, source.RandomKey, inout inoutQueries, out emission);
     if (receiver.IsValid == false || receiver.Depth != GetFgCameraDepth(source))
+    {
         return shifted;
+    }
     FgPoint oldReceiver = LoadFgReceiver(scene, source, inout inoutQueries);
     if (oldReceiver.IsValid == false)
+    {
         return shifted;
+    }
     outJacobian = 1;
     if ((source.Flags & FG_RADIANCE_FLAG) == 0)
     {
@@ -50,7 +56,9 @@ FgPathReservoir MergeFgPathsBody(in SceneContext scene,
                                  inout RayQueryContext inoutQueries)
 {
     if (other.Confidence == 0 || own.Confidence == 0)
+    {
         return own;
+    }
     FgPoint ownReceiver = LoadFgReceiver(scene, own, inout inoutQueries);
     FgPoint otherReceiver = LoadFgReceiver(scene, other, inout inoutQueries);
     float32 ownTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene, own, ownReceiver, false, inout inoutQueries));
@@ -125,12 +133,14 @@ float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout
     {
         FgPathReservoir history = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, pixel);
         if (HasFgIdentity(history.Identity, scene, launch, true) == true && (history.Flags >> FG_FAILURE_SHIFT) == 0)
+        {
             result = MergeFgPaths(scene,
                                   launch,
                                   result,
                                   history,
                                   SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION),
                                   inout inoutQueries);
+        }
     }
     FinishFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, scene, launch, result, inout inoutQueries);
     return float32x3(0);
@@ -156,12 +166,14 @@ float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout 
             uint32 neighbor = uint32(neighborPixel.y) * launch.ExtentPixel.x + uint32(neighborPixel.x);
             FgPathReservoir candidate = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, neighbor);
             if (IsCurrentFgPath(candidate, scene, launch, inout inoutQueries) == true)
+            {
                 result = MergeFgPaths(scene,
                                       launch,
                                       result,
                                       candidate,
                                       SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION + 2),
                                       inout inoutQueries);
+            }
         }
     }
     FinishFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, true, scene, launch, result, inout inoutQueries);

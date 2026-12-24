@@ -652,12 +652,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)
     endif()
-    # LUSL L5a GPU evidence: resource queries, atomics and barriers, each beside its Slang
-    # equivalent (docs/modules/tooling/shader-language.md#resources-and-bindings). Slang's direct
+    # LUSL GPU evidence: L5a's resource queries, atomics and barriers, and output parameters
+    # initialized on entry, each beside its Slang equivalent
+    # (docs/modules/tooling/shader-language.md#resources-and-bindings, #output-initializers). Slang's direct
     # Metal backend has no buffer-length query, so Apple builds compile the buffer queries through
     # SPIR-V and SPIRV-Cross, whose buffer-size table the Metal RHI binds.
     target_sources(ludus_renderer_render_tests PRIVATE tests/lusl_shared_memory_tests.cpp)
-    foreach(kernel IN ITEMS queries buffer_queries atomics barriers)
+    foreach(kernel IN ITEMS queries buffer_queries atomics barriers outputs)
         set(kernel_profile)
         if(kernel STREQUAL "buffer_queries" AND APPLE)
             set(kernel_profile SOFTWARE_RAY_QUERIES)

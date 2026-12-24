@@ -93,7 +93,9 @@ GeometryStatistics GetTriangleStatistics(in SceneContext scene, in uint32 triang
     MaterialSample material = EvaluateMaterial(scene, hit);
     GeometryStatistics result = 0;
     if (triangle.IsValid == false || material.IsValid == false || triangle.AreaWorld <= 0)
+    {
         return result;
+    }
     // Coordinates relative to the scene bounds' centre keep raw second moments well conditioned.
     float32x3 aWorld = triangle.Position0World - originWorld;
     float32x3 bWorld = triangle.Position1World - originWorld;
@@ -124,6 +126,8 @@ bool HasGeometryStatistics(in RWStructuredBuffer<uint32x4> inputWords, in SceneC
     uint32 count = GetGeometryHierarchyNodeCount(scene);
     if (wordCount < OMV_HEADER_WORDS || count > (wordCount - OMV_HEADER_WORDS) / OMV_STATISTIC_WORDS ||
         GetSceneInfo(scene).TriangleCount > wordCount - OMV_HEADER_WORDS - count * OMV_STATISTIC_WORDS)
+    {
         return false;
+    }
     return all(inputWords[0] == uint32x4(scene.Generation, count, OMV_STATISTIC_VERSION)) == true;
 }
