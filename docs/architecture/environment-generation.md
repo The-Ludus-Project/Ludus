@@ -55,6 +55,8 @@ and [`Ludus::WeatherFormat`](../modules/gameplay/weather.md):
 - **Static climate normals and cache keys.** `TryBuildEnvironmentClimateNormalsFromBlob`
   extracts tick-independent cycle averages from a validated `LUWTH` climate blob
   without reading simulation ticks, event ordinals or live gameplay overrides.
+  Wind normals average the scheduled ground wind; gusts and wind sources are not
+  included.
   `EnvironmentFieldSet::GetStaticCacheKey()` hashes only static descriptors,
   parameters, terrain channel digests and static climate normals.
 - **Tile seams and incremental invalidation.** `TryBuildEnvironmentTileFieldSet`
