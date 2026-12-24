@@ -94,7 +94,7 @@ WorldCellsDialog::~WorldCellsDialog()
 
 bool WorldCellsDialog::IsCooking() const
 {
-    return mWatcher.isRunning();
+    return mIsCooking;
 }
 
 void WorldCellsDialog::Cook(const Request& request)
@@ -133,6 +133,7 @@ void WorldCellsDialog::ShowProblem(const QString& text)
 
 void WorldCellsDialog::showState(const QString& text, bool isCooking)
 {
+    mIsCooking = isCooking;
     mStatusOrNull->setText(text);
     mProgressOrNull->setVisible(isCooking);
     mPinsLabelOrNull->hide();

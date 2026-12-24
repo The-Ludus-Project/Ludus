@@ -69,6 +69,8 @@ private:
     Request mRequest;
     QStringList mPinKeys;
     QSharedPointer<QAtomicInt> mCancellation;
+    /// Set until the outcome is shown: the worker finishes before its result reaches this thread.
+    bool mIsCooking = false;
     QFutureWatcher<Outcome> mWatcher;
     QLabel* mStatusOrNull = nullptr;
     QProgressBar* mProgressOrNull = nullptr;
