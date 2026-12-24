@@ -195,7 +195,9 @@ TEST_CASE("Corrupt, unsupported and inconsistent tables are rejected and preserv
         BoundGraphStatus Status;
     };
     const Mutation mutations[] = {
-        {R"("version":1)", R"("version":2)", BoundGraphStatus::UnsupportedVersion},
+        {R"("version":1)", R"("version":3)", BoundGraphStatus::UnsupportedVersion},
+        // Version 2 adds sections and one choice field.
+        {R"("version":1)", R"("version":2)", BoundGraphStatus::Malformed},
         {R"("format":"LudusBoundGraphs")", R"("format":"LudusDeviceDemo")", BoundGraphStatus::UnsupportedVersion},
         {R"("scope":"project")", R"("scope":"project","extra":1)", BoundGraphStatus::Malformed},
         {R"("scope":"project")", R"("scope":"everything")", BoundGraphStatus::Malformed},
@@ -268,6 +270,105 @@ TEST_CASE("Runtimes are read only with their recorded size and content identity"
 
     WriteRuntime(package.Path, MAIN, "short");
     CHECK(bindings.ReadRuntime(gallery, damaged) == BoundGraphStatus::Damaged);
+}
+
+namespace
+{
+constexpr std::string_view LOGIC_BYTES = "main-default-logic";
+constexpr std::string_view LOGIC = "5617841a577dfae9797f56e15d83b5362dacaddbcca40bed2ee7820af44c4705";
+
+/// The table as a cook with render scripts on Main writes it.
+String MakeLogicTable()
+{
+    String table = Replace(TABLE, R"("version":1)", R"("version":2)");
+    String logic;
+    const std::string_view choice[] = {R"(224f","logic":")", LOGIC, R"("},)"};
+    REQUIRE(logic.TryAppendMany(choice) == StringStatus::Ok);
+    table = Replace(table.GetView(), R"(224f"},)", logic.GetView());
+    // Every other choice states that it has none.
+    table = Replace(table.GetView(), R"(ab7e"},)", R"(ab7e","logic":null},)");
+    table = Replace(table.GetView(), R"(c111"}]},)", R"(c111","logic":null}]},)");
+    table = Replace(table.GetView(), R"(c111"},)", R"(c111","logic":null},)");
+    table = Replace(table.GetView(), R"("artifact":null})", R"("artifact":null,"logic":null})");
+    String sections;
+    const std::string_view parts[] = {
+        R"(,"flavor":"shipping","logic":{")",
+        LOGIC,
+        R"(":{"path":"logic/)",
+        LOGIC,
+        R"(.lurlogic","artifact":")",
+        MAIN,
+        R"(","plan":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","registry":null,"operations":2}},)",
+        R"("scripts":{"ludus.render-scripts.json":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},)",
+        R"("payloads":[{"path":"logic/)",
+        LOGIC,
+        R"(.lurlogic","bytes":18,"sha256":")",
+        LOGIC,
+        R"("},)"};
+    REQUIRE(sections.TryAppendMany(parts) == StringStatus::Ok);
+    return Replace(table.GetView(),
+                   R"(,
+"payloads":[)",
+                   sections.GetView());
+}
+} // namespace
+
+TEST_CASE("Render logic belongs to its choice and is read with its content identity", "[world-graph-bindings]")
+{
+    PackageDirectory package;
+    const String table = MakeLogicTable();
+    WriteText(package.Path, BOUND_GRAPH_TABLE, table.GetView());
+    String directory;
+    const std::string_view parts[] = {package.Path.GetView(), "/logic"};
+    REQUIRE(directory.TryAppendMany(parts) == StringStatus::Ok);
+    REQUIRE(test_support::CreateDirectories(directory.GetView()) == true);
+    String relative;
+    const std::string_view name[] = {"logic/", LOGIC, ".lurlogic"};
+    REQUIRE(relative.TryAppendMany(name) == StringStatus::Ok);
+    WriteText(package.Path, relative.GetView(), LOGIC_BYTES);
+
+    PlayerGraphBindings bindings;
+    REQUIRE(bindings.Load(package.Path.GetView()) == BoundGraphStatus::Ok);
+    CHECK(bindings.IsShipping() == true);
+    BoundGraphChoice title;
+    REQUIRE(bindings.SelectWorld(TITLE, {}, title) == BoundGraphStatus::Ok);
+    CHECK(title.HasLogic() == false);
+    foundation::Array<uint8> bytes;
+    CHECK(bindings.ReadLogic(title, bytes) == BoundGraphStatus::Unreadable);
+    BoundGraphChoice gallery;
+    REQUIRE(bindings.SelectWorld(GALLERY, {}, gallery) == BoundGraphStatus::Ok);
+    REQUIRE(gallery.HasLogic() == true);
+    REQUIRE(bindings.ReadLogic(gallery, bytes) == BoundGraphStatus::Ok);
+    CHECK(std::string_view(reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()) == LOGIC_BYTES);
+    WriteText(package.Path, relative.GetView(), "main-DEFAULT-logic");
+    CHECK(bindings.ReadLogic(gallery, bytes) == BoundGraphStatus::Damaged);
+}
+
+TEST_CASE("A table with inconsistent render logic is rejected", "[world-graph-bindings]")
+{
+    const String table = MakeLogicTable();
+    PlayerGraphBindings bindings;
+    REQUIRE(bindings.Decode(table.GetView()) == BoundGraphStatus::Ok);
+    const std::string_view mutations[][2] = {
+        {R"("flavor":"shipping",)", ""},
+        {R"("flavor":"shipping")", R"("flavor":"debug")"},
+        {R"("ludus.render-scripts.json":)", R"("meter.luau":)"},
+        {R"("operations":2)", R"("operations":0)"},
+        {R"("registry":null)", R"("registry":"none")"},
+        {R"("path":"logic/)", R"("path":"graphs/)"},
+        {R"("bytes":18,)", R"("bytes":-1,)"},
+        // A choice names the logic of another graph, or no choice names it.
+        {R"(ab7e","logic":null})",
+         R"(ab7e","logic":"5617841a577dfae9797f56e15d83b5362dacaddbcca40bed2ee7820af44c4705"})"},
+        {R"("logic":"5617841a577dfae9797f56e15d83b5362dacaddbcca40bed2ee7820af44c4705")", R"("logic":null)"},
+        {R"("artifact":null,"logic":null)", R"("artifact":null)"},
+    };
+    for (const std::string_view(&mutation)[2] : mutations)
+    {
+        INFO(mutation[1]);
+        const String mutated = Replace(table.GetView(), mutation[0], mutation[1]);
+        CHECK(bindings.Decode(mutated.GetView()) == BoundGraphStatus::Malformed);
+    }
 }
 
 TEST_CASE("A missing or unreadable table is reported without a loaded table", "[world-graph-bindings]")

@@ -14,13 +14,13 @@ on:
         required: true
         type: string
       batch_platform:
-        description: Select windows or macos in a batch call. Empty runs both.
+        description: Batches pass windows; their macOS native job detects the races. Empty runs both.
         type: string
         default: ''
   workflow_dispatch:
   # Targeted lanes for changes to the threading backends they alone execute;
-  # every batch also runs them. Windows Conan profile and FoundationBase
-  # Windows sources also build in the Direct3D 12 lane, so the batch owns them.
+  # every batch also runs them, the macOS checks inside its native job. Windows
+  # Conan profile and FoundationBase Windows sources also build in the Direct3D 12 lane, so the batch owns them.
   # Other integration PRs keep the inexpensive checks only.
   pull_request:
     paths:
@@ -141,25 +141,9 @@ jobs:
           brew install "llvm@$llvm" "lld@$llvm"
           ./init.sh --cli --preset macos-clang-development --preset-only --locked --with-tests --no-system-install
           git diff --exit-code -- conan.lock
-      - name: Configure and build the threading kernel with TSan
-        run: |
-          sw_vers
-          out/host-tools/venv/bin/cmake --preset macos-clang-development -B out/build/threading-tsan \
-            -DLUDUS_ENABLE_TSAN=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
-          out/host-tools/venv/bin/cmake --build out/build/threading-tsan --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" \
-            --target ludus_tsan_control_child ludus_foundation_threading_tests ludus_threading_startup_tests \
-            ludus_threading_profiling_tests
-      - name: Prove TSan detection before race acceptance
-        run: out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --label-regex sanitizer-control --output-on-failure --no-tests=error --repeat until-fail:16
-      - name: Test dependencies, publication, cancellation and startup with TSan
-        run: |
-          out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --output-on-failure --no-tests=error \
-            --tests-regex '^ludus_(foundation_threading|threading_startup|threading_profiling)_tests$'
-          out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --output-on-failure --no-tests=error \
-            --tests-regex '^ludus_(foundation_threading|threading_startup)_tests$' --repeat until-fail:10
-          for suite in ludus_foundation_threading_tests ludus_threading_startup_tests ludus_threading_profiling_tests; do
-            out/build/threading-tsan/modules/foundation/threading/"$suite" | tail -n 2
-          done
+      # The macOS native job owns these commands and runs them in every batch.
+      - name: Detect threading races with TSan
+        run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py --only threading-races
       - name: Preserve race-detection diagnostics
         if: always()
         uses: actions/upload-artifact@v4

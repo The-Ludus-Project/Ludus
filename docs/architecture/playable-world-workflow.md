@@ -873,13 +873,19 @@ and logs the reason. Its GPU resources are retired after their work completes.
 Every entry into a World starts fresh history, even when both Worlds share a
 root.
 
+A graph with render scripts also starts its scripts at each entry. See
+[Run render scripts in a player](../development/render-graph-authoring.md#run-render-scripts-in-a-player)
+for what ships, the `[render-logic:Status]` messages and the limits.
+
 **Release.** For `macos-world-release`, the selected macOS Release SDK must list
 `PlayableWorldBoundGraphs` when the Starting World's default is not Engine
 Raster. Release cooks that one choice for `metal` into
 `Ludus World.app/Contents/Resources/bound-graphs`. `build-info.json` records
 the graph, configuration, binding revision and table identity, and package
 verification admits exactly that choice from the moved archive. A Starting
-World that defaults to Engine Raster ships no table.
+World that defaults to Engine Raster ships no table. A graph with required
+Luau scripts also needs an SDK that lists `PlayableWorldRenderLogic`.
+Development scripts are removed.
 
 **Run the player directly.** The player accepts a cooked generation from
 [`cook-bindings`](../development/render-graph-authoring.md#cook-bound-graph-choices):

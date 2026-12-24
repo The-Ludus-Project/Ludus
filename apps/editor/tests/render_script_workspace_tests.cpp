@@ -206,8 +206,13 @@ TEST_CASE("Node Details edits the same script; removal confirms and names what c
                 RenderScriptCard& card = Find<RenderScriptCard>(inoutDetails, "renderScriptCard");
                 CHECK(card.GetScript() == DRIVER);
                 CHECK(Find<QLabel>(card, "renderScriptFacts").text().contains(WORLD_A) == true);
+                CHECK(Find<QLabel>(card, "renderScriptFacts").text().contains(DescribeRenderScriptBuilds(false)) ==
+                      true);
 
                 OnNextModal<QDialog>(workspace, [](QDialog& inoutEdit) {
+                    QComboBox& builds = Find<QComboBox>(inoutEdit, "renderScriptBuilds");
+                    CHECK(builds.currentData().toBool() == false);
+                    builds.setCurrentIndex(builds.findData(true));
                     QComboBox& trigger = Find<QComboBox>(inoutEdit, "renderScriptTrigger");
                     trigger.setCurrentIndex(trigger.findData(QStringLiteral("Activated")));
                     REQUIRE(trigger.currentData().toString() == QStringLiteral("Activated"));
@@ -222,6 +227,8 @@ TEST_CASE("Node Details edits the same script; removal confirms and names what c
     fixture.Choose(DETAILS_ACTION);
     REQUIRE(fixture.GetScripts().size() == 1);
     CHECK(GetRenderScriptIdentity(fixture.GetScripts().first()).Trigger.endsWith(QStringLiteral("Activated")) == true);
+    CHECK(fixture.GetScripts().first().IsDevelopment == true);
+    CHECK(workspace.GetDocument().GetScripts().Metadata.contains("\"purpose\":\"Development\"") == true);
 
     const uint64 revision = workspace.GetDocument().GetRevision();
     const auto remove = [&fixture, &workspace](bool isConfirmed) {

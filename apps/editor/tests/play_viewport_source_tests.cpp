@@ -370,6 +370,82 @@ TEST_CASE("An imported World viewport presents Metal game frames and returns to 
     REQUIRE(AwaitCondition([&] { return viewport.PresentedFrames() > stopped; }));
     preview.Stop();
 }
+
+// Hidden: apps/first_person_player/tests/render_logic_route_fixture.py starts it with the World route and the cooked
+// graph to play, and compares the log with a relocated player's.
+TEST_CASE("A hosted player runs the World route of its caller", "[.][native-hosted-render-logic]")
+{
+    if (IsSharedDisplay() == false)
+    {
+        SKIP("[capability-unavailable:surface-presentation] Run with the Cocoa desktop and shared GPU viewport.");
+    }
+    const QJsonObject request =
+        QJsonDocument::fromJson(qEnvironmentVariable("LUDUS_HOSTED_RENDER_LOGIC").toUtf8()).object();
+    if (request.isEmpty() == true)
+    {
+        SKIP("Run render_logic_route_fixture.py, which names the route in LUDUS_HOSTED_RENDER_LOGIC.");
+    }
+    // The player's own window size, so both routes draw the same view.
+    constexpr int32 PLAYER_WIDTH = 640;
+    constexpr int32 PLAYER_HEIGHT = 480;
+    constexpr int32 ROUTE_MILLISECONDS = 120000;
+    rhi::Shutdown();
+    RenderPreview preview;
+    PreviewViewport viewport(&preview, nullptr, false);
+    QObject::connect(&preview, &RenderPreview::FrameReady, &viewport, &PreviewViewport::ShowFrame);
+    viewport.resize(PLAYER_WIDTH, PLAYER_HEIGHT);
+    viewport.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
+    RenderScene scene;
+    scene.Identity = QByteArrayLiteral("render-logic-host");
+    scene.AssetsIdentity = scene.Identity;
+    PreviewMesh mesh;
+    mesh.Positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    mesh.Uvs = {{0, 0}, {1, 0}, {.5F, 1}};
+    mesh.Indices = {0, 1, 2};
+    scene.Meshes.append(mesh);
+    scene.Objects.append(PreviewObject{});
+    REQUIRE(preview.SetScene(scene) == true);
+    REQUIRE(preview.Start() == true);
+    REQUIRE(AwaitCondition([&viewport] { return viewport.PresentedFrames() != 0; }));
+    // The toolbar takes part of the viewport. Grow it until the game draws as many pixels as in its own window.
+    const QSize playerSize = QSize(PLAYER_WIDTH, PLAYER_HEIGHT) * viewport.devicePixelRatioF();
+    const int32 toolbarHeight =
+        PLAYER_HEIGHT - qRound(viewport.GetDrawableSize().height() / viewport.devicePixelRatioF());
+    viewport.resize(PLAYER_WIDTH, PLAYER_HEIGHT + toolbarHeight);
+    REQUIRE(AwaitCondition([&] { return viewport.GetDrawableSize() == playerSize; }));
+
+    RenderPanel panel;
+    const PlayViewportStartResult started = panel.BeginPlayOn(viewport, preview);
+    INFO(started.Reason.toStdString());
+    REQUIRE(started.Address.isEmpty() == false);
+    QProcess game;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QString::fromLatin1(ludus::platform::HOSTED_WINDOW_ENVIRONMENT_VARIABLE), started.Address);
+    game.setProcessEnvironment(environment);
+    game.setProcessChannelMode(QProcess::MergedChannels);
+    game.setStandardOutputFile(request.value(QStringLiteral("log")).toString());
+    QStringList arguments;
+    for (const QJsonValue argument : request.value(QStringLiteral("arguments")).toArray())
+    {
+        arguments.append(argument.toString());
+    }
+    game.start(request.value(QStringLiteral("player")).toString(), arguments);
+    REQUIRE(game.waitForStarted() == true);
+    // The player ends the route by itself. The viewport shows its frames until then.
+    bool hasShownFrames = false;
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    hasShownFrames = hasShownFrames == true || panel.IsShowingPlayFrames() == true;
+                    return game.state() == QProcess::NotRunning;
+                },
+                ROUTE_MILLISECONDS) == true);
+    CHECK(hasShownFrames == true);
+    CHECK(game.exitStatus() == QProcess::NormalExit);
+    CHECK(game.exitCode() == 0);
+    panel.EndPlay();
+    preview.Stop();
+}
 #endif
 
 #if (defined(LUDUS_HOSTED_PRODUCER) || defined(LUDUS_WORLD_DEMO_PLAYER)) && LUDUS_PROFILING_ENABLED
