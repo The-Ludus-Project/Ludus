@@ -13,6 +13,7 @@ provides a reading path.
 | --- | --- |
 | Connect a landscape to settlements, wildlife and a playable route | [World-building workflow](../../architecture/world-building.md) |
 | Plan a playable landscape from an empty project | [Outdoor World creation and qualification](../../architecture/open-world.md) |
+| Add versioned biome, mesh and material packs to a project, or write one | [Environment packs](../../architecture/open-world.md#environment-packs-la4-implemented) |
 | Generate biomes, water and dressing while protecting artist edits | [Environment generation](../../architecture/environment-generation.md) |
 | Coordinate loading, collision and distant representations | [World partition](../../architecture/world-partition.md) |
 | Check a landscape against its memory, I/O and frame budgets | [Landscape budgets](../../architecture/world-budgets.md) |

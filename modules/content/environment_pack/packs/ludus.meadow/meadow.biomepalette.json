@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "palette.meadow",
+  "revision": 1,
+  "bindings": [
+    {
+      "biome": "biome.meadow",
+      "slot": "autumn_ground",
+      "assets": [
+        {
+          "resource": "material/27e8e0ac-270f-57aa-8272-e919dba39839",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.meadow",
+      "slot": "grass",
+      "assets": [
+        {
+          "resource": "mesh/96b34593-3140-56d5-bc4b-0b7369f7066d",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.meadow",
+      "slot": "ground",
+      "assets": [
+        {
+          "resource": "material/4c41f2c0-8a77-591c-bf2a-56eb39686c4a",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.meadow",
+      "slot": "shrubs",
+      "assets": [
+        {
+          "resource": "mesh/f4c8e8be-efa2-507e-94b9-c3ebb36464f2",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.meadow",
+      "slot": "stones",
+      "assets": [
+        {
+          "resource": "mesh/4868935a-dbea-5c61-99ab-46466a05a482",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

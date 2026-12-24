@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDialog>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -114,6 +115,27 @@ void OpenSelectionPackage(RendererWorkspace& inoutWorkspace, const QTemporaryDir
     inoutWorkspace.show();
     QCoreApplication::processEvents();
     REQUIRE(inoutWorkspace.SelectNode(ROOT, DEFAULT, {}) == true);
+}
+
+/// Leave an unsaved configuration in the draft and rewrite the root graph on disk, as another program does.
+/// Returns the bytes now on disk; ReloadSourcesFromDisk then reports the conflict.
+QByteArray ChangeSourceOnBothSides(RendererWorkspace& inoutWorkspace, const QTemporaryDir& project)
+{
+    REQUIRE(inoutWorkspace.CreateConfiguration(QStringLiteral("Local")) == true);
+    REQUIRE(inoutWorkspace.SelectNode(ROOT, DEFAULT, {}) == true);
+    QFile file(QDir(project.path()).filePath(QStringLiteral("graphs/") + ROOT));
+    REQUIRE(file.open(QIODevice::ReadWrite) == true);
+    const QByteArray bytes = file.readAll() + '\n';
+    REQUIRE(file.seek(0) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+    return bytes;
+}
+
+/// Report the waiting conflict directly instead of waiting for the source watch.
+void FindSourceConflict(RendererWorkspace& inoutWorkspace)
+{
+    REQUIRE(inoutWorkspace.ReloadSourcesFromDisk() == false);
+    REQUIRE(inoutWorkspace.GetRenderProblem().contains(QStringLiteral("External sources changed")) == true);
 }
 } // namespace
 
@@ -333,6 +355,147 @@ TEST_CASE("Canvas keyboard copy paste and group deletion share document history"
     CHECK(canvas.GetNodeCount() == 6);
     workspace.Undo();
     CHECK(canvas.GetNodeCount() == 3);
+}
+
+TEST_CASE("Every way of deleting nodes edits the draft while an external source conflict waits",
+          "[editor][render-graph][selection][source-conflict]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenSelectionPackage(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    QTreeWidget* tree = workspace.findChild<QTreeWidget*>(QStringLiteral("renderGraphTree"));
+    REQUIRE(properties != nullptr);
+    REQUIRE(tree != nullptr);
+    const QByteArray external = ChangeSourceOnBothSides(workspace, project);
+    FindSourceConflict(workspace);
+    const QByteArray before = workspace.GetDocument().GetDraft(ROOT);
+    const uint64 revision = workspace.GetDocument().GetRevision();
+    const auto select = [&canvas](const QStringList& nodes) {
+        canvas.SelectNodes(nodes);
+        Q_EMIT canvas.NodesSelected(nodes);
+        REQUIRE(canvas.GetSelectedNodes().size() == nodes.size());
+    };
+    const auto removeFromMenu = [&workspace, &canvas](const QString& node) {
+        QTimer::singleShot(0, &workspace, [&workspace]() {
+            QMenu* menuOrNull = workspace.findChild<QMenu*>(QStringLiteral("renderGraphNodeMenu"));
+            REQUIRE(menuOrNull != nullptr);
+            QAction* removeOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphRemoveNodeAction"));
+            REQUIRE(removeOrNull != nullptr);
+            CHECK(removeOrNull->isEnabled() == true);
+            menuOrNull->close();
+            removeOrNull->trigger();
+        });
+        Q_EMIT canvas.ContextMenuRequested(node, canvas.mapToGlobal(QPoint()));
+    };
+    QStringList removed = GROUP;
+    SECTION("canvas Delete with one node")
+    {
+        properties->hide();
+        removed = {GROUP.first()};
+        select(removed);
+        QTest::keyClick(&canvas, Qt::Key_Delete);
+    }
+    SECTION("canvas Delete with a group")
+    {
+        properties->hide();
+        select(removed);
+        QTest::keyClick(&canvas, Qt::Key_Delete);
+    }
+    SECTION("canvas menu with one node")
+    {
+        properties->hide();
+        removed = {GROUP.first()};
+        select(removed);
+        removeFromMenu(removed.first());
+    }
+    SECTION("canvas menu with a group")
+    {
+        properties->hide();
+        select(removed);
+        removeFromMenu(removed.first());
+    }
+    SECTION("tree Delete with a group")
+    {
+        properties->hide();
+        QTreeWidgetItem* first = FindNode(*tree, ROOT, GROUP.first());
+        QTreeWidgetItem* last = FindNode(*tree, ROOT, GROUP.last());
+        REQUIRE(first != nullptr);
+        REQUIRE(last != nullptr);
+        tree->setCurrentItem(first);
+        last->setSelected(true);
+        REQUIRE(tree->selectedItems().size() == GROUP.size());
+        tree->setFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(tree, Qt::Key_Delete);
+    }
+    SECTION("Properties button")
+    {
+        select(removed);
+        QPushButton* buttonOrNull = properties->findChild<QPushButton*>(QStringLiteral("renderGraphRemoveNode"));
+        REQUIRE(buttonOrNull != nullptr);
+        buttonOrNull->click();
+    }
+    for (const QString& node : removed)
+    {
+        CHECK(canvas.HasNode(node) == false);
+    }
+    CHECK(canvas.HasNode(QStringLiteral("camera")) == true);
+    CHECK(workspace.GetDocument().GetRevision() == revision + 1);
+    // The conflict still protects both sides: Save refuses, and replaces neither the draft nor the file.
+    const QByteArray after = workspace.GetDocument().GetDraft(ROOT);
+    CHECK(workspace.GetRenderProblem().contains(QStringLiteral("External sources changed")) == true);
+    CHECK(workspace.Save() == false);
+    CHECK(workspace.GetDocument().GetDraft(ROOT) == after);
+    QFile file(QDir(project.path()).filePath(QStringLiteral("graphs/") + ROOT));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    CHECK(file.readAll() == external);
+    workspace.Undo();
+    CHECK(workspace.GetDocument().GetDraft(ROOT) == before);
+}
+
+TEST_CASE("Rename Node explains a source conflict found while its menu is open",
+          "[editor][render-graph][rename][source-conflict]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenSelectionPackage(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    properties->hide();
+    static_cast<void>(ChangeSourceOnBothSides(workspace, project));
+    const QString node = GROUP.first();
+    canvas.SelectNode(node);
+    Q_EMIT canvas.NodesSelected({node});
+    const QByteArray before = workspace.GetDocument().GetDraft(ROOT);
+    bool hasOpenedDialog = false;
+    QTimer::singleShot(0, &workspace, [&]() {
+        QMenu* menuOrNull = workspace.findChild<QMenu*>(QStringLiteral("renderGraphNodeMenu"));
+        REQUIRE(menuOrNull != nullptr);
+        QAction* renameOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphRenameNodeAction"));
+        REQUIRE(renameOrNull != nullptr);
+        REQUIRE(renameOrNull->isEnabled() == true);
+        // The source watch can report from the open menu's event loop, after the menu enabled its actions.
+        FindSourceConflict(workspace);
+        menuOrNull->close();
+        QTimer::singleShot(0, &workspace, [&hasOpenedDialog]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (dialogOrNull != nullptr)
+            {
+                hasOpenedDialog = true;
+                dialogOrNull->reject();
+            }
+        });
+        renameOrNull->trigger();
+    });
+    Q_EMIT canvas.ContextMenuRequested(node, canvas.mapToGlobal(QPoint()));
+    QCoreApplication::processEvents();
+    CHECK(hasOpenedDialog == false);
+    CHECK(workspace.GetStatusText().contains(QStringLiteral("before renaming a node")) == true);
+    CHECK(workspace.GetStatusText().contains(QStringLiteral("Undo local edits or reopen the graph")) == true);
+    CHECK(workspace.GetDocument().GetDraft(ROOT) == before);
 }
 
 TEST_CASE("Pasting into another package shares identical shaders and imports a changed one",

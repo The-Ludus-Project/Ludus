@@ -87,6 +87,8 @@ set(Ludus_COMPILER_VERSION "@LUDUS_COMPILER_VERSION@")
 set(Ludus_CXX_RUNTIME_ABI "@LUDUS_CXX_RUNTIME_ABI@")
 set(Ludus_SOURCE_REVISION "@LUDUS_GIT_REVISION@")
 set(Ludus_SDK_MANIFEST "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/Ludus/LudusSdkManifest.json")
+# Library of the environment packs that ship with this SDK (LA4); it holds environment.packs.json.
+set(Ludus_ENVIRONMENT_PACKS_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/Ludus/environment_packs")
 
 # Toolchain compatibility gate for direct CMake consumers that bypass the CLI
 # (design "Resolution and CMake integration": preserve export compatibility
