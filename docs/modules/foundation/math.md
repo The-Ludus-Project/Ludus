@@ -119,9 +119,9 @@ and restores the exponent with two normal powers of two. Check
 
 Build `ludus_native_float64_tests` with the pinned shader tools and run
 `ctest --test-dir <build> -V -R '^ludus_native_float64$' --no-tests=error`.
-On Windows this test's software adapter is the packaged WARP 1.0.23. The WARP built into Windows Server 2022 removes the device when a
-shader calls `ComputeComplexPhase64`, `ComputeComplexExponential64` or
-`MakeComplexPolar64`.
+On Windows this test's software adapter is the packaged WARP 1.0.23. The WARP
+built into Windows Server 2022 removes the device when a shader calls
+`ComputeComplexPhase64`, `ComputeComplexExponential64` or `MakeComplexPolar64`.
 The kernel reads and writes binary64 pairs as four 32-bit words. Its 529
 vectors include both signs of zero, both sides of the negative real axis,
 a phase sweep from −2π to 2π, and exponentials near the normal range limits.
