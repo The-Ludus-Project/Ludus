@@ -6411,9 +6411,9 @@ ray passes draws the rest of the World and lists the surfaces under
 
 Limits of this release:
 
-- Only v2 queries see analytic surfaces. A v1 query, such as `TraceClosest`, fails
-  with `InterfaceVersion` in a package that declares `Analytic`. The built-in
-  templates use v1.
+- Only v2 queries see analytic surfaces. A v1 query, such as `TraceClosest` or a
+  visibility test at an `EdgeHit`, fails with `InterfaceVersion` in a package that
+  declares `Analytic`. The built-in templates use v1.
 - Raster passes, the CPU reference capture, wave power and World power budgets do
   not draw or measure analytic surfaces. The captures refuse such a World and
   name the surface.
