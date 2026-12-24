@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/hash/hash.hpp>
+#include <ludus/gameplay/weather/climate.h>
 
 // Golden weather route shared by ludus_gameplay_weather_tests, tools/web-weather-probe, the Editor tests and the
 // installed SDK consumer, so every build checks one digest. Exception-free; Catch2 stays in the tests.
@@ -35,6 +36,18 @@ bool TryCookGoldenClimate(bool isReordered,
 /// submission) and write the shared digest when all of them agree.
 bool TryComputeWeatherGoldenDigest(foundation::Fingerprint128& outDigest) noexcept;
 
-/// Whether every route agrees and the digest equals EXPECTED_WEATHER_GOLDEN_DIGEST.
+/// Digest of the World-space turn through the valley feather, including events and saved state.
+inline constexpr foundation::Fingerprint128 EXPECTED_HANDOFF_DIGEST
+{
+    .Low = 0x602427af2c6288b1ULL,
+    .High = 0xf8e7b98ff78baefaULL,
+};
+/// Verify the interrupted route across camera positions, step sizes and restoration.
+bool TryComputeHandoffDigest(foundation::Fingerprint128& outDigest) noexcept;
+
+/// Run the same checks directly on the climate in a prepared Play snapshot.
+bool TryComputeHandoffDigest(const Climate& climate, foundation::Fingerprint128& outDigest) noexcept;
+
+/// Whether both routes reproduce their recorded digests.
 bool RunWeatherGoldenCorpus() noexcept;
 } // namespace ludus::gameplay::weather::testing
