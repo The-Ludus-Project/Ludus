@@ -141,9 +141,8 @@ struct WindSnapshot final
 /// least 10 m, the two agree to 0.02 m/s per component. The error grows with the distance from the origin and with
 /// steeper edges, so capture near the consumer.
 /// @param snapshot Snapshot from WeatherSimulation::TryCaptureWind.
-/// @param offsetFromOrigin Finite World-axis offset from WindSnapshot::OriginWorld, in metres. The climate domain is
-/// not
-///        checked; outside it the default schedule continues.
+/// @param offsetFromOrigin Finite World-axis offset from WindSnapshot::OriginWorld, in metres.
+///        The climate domain is not checked; outside it the default schedule continues.
 [[nodiscard]] foundation::math::Vector3 SampleWind(const WindSnapshot& snapshot,
                                                    foundation::math::Vector3 offsetFromOrigin) noexcept;
 } // namespace ludus::gameplay::weather

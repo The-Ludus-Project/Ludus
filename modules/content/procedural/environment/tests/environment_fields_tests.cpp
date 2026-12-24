@@ -160,6 +160,8 @@ struct TestClimateSpec
     };
     const weather_cook::ClimateWindDescription wind
     {
+        .CloudHeightMetres = 1000,
+        .MaximumSpeedMetresPerSecond = 40,
         .Gust = { .Strength = 0.5, .DirectionX = 1, .TravelSpeedMetresPerSecond = 10, .WavelengthMetres = 100 },
         .Sources = windSources,
     };
