@@ -139,8 +139,13 @@ struct AtmosphereLocalFrame
     float32 Height;
 };
 
+// The local up and height of positionWorld, which a resolve usually rebuilds from depth. Rounding scatters the heights
+// of a floor at the ground over both sides of it, so a height at most the ground tolerance below zero is zero. A
+// height that stays negative is under the ground, which blocks the light.
 AtmosphereLocalFrame GetAtmosphereLocalFrame(in float32x3 positionWorld)
 {
+    static const float32 GROUND_TOLERANCE_KILOMETRES =
+        LUDUS_ATMOSPHERE_GROUND_TOLERANCE_METRES * ATMOSPHERE_KILOMETRES_PER_METRE;
     float32x3 offsetWorld = (positionWorld - deferredView.AtmosphereCameraWorld.xyz) * ATMOSPHERE_KILOMETRES_PER_METRE;
     float32 height = deferredView.AtmosphereRadialUpWorld.w;
     float32 radius = GROUND_RADIUS + height;
@@ -150,6 +155,10 @@ AtmosphereLocalFrame GetAtmosphereLocalFrame(in float32x3 positionWorld)
     frame.UpWorld = radiusWorld / max(localRadius, DIRECTION_EPSILON);
     frame.Height = height + dot(offsetWorld, 2 * radius * deferredView.AtmosphereRadialUpWorld.xyz + offsetWorld) /
         (localRadius + radius);
+    if (frame.Height < 0 && frame.Height >= -GROUND_TOLERANCE_KILOMETRES)
+    {
+        frame.Height = 0;
+    }
     return frame;
 }
 
@@ -179,7 +188,8 @@ float32 EvaluateAtmosphereCloudTransmittance(in float32x3 positionWorld, in floa
 }
 
 // The matched direct light of the Atmosphere's Sun or Moon (isMoon) at positionWorld: its illuminance above the air
-// along unit lightWorld, through the air (transmittance table, zero below the horizon) and through the cloud layer.
+// along unit lightWorld, through the air (transmittance table, zero below the horizon or under the ground) and through
+// the cloud layer.
 // Geometric shadowing stays with the light's shadow map, so each visibility term applies once to this one light.
 float32x3 EvaluateAtmosphereDirectLight(in float32x3 positionWorld, in float32x3 lightWorld, in float32x3 illuminance, bool isMoon)
 {

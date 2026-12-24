@@ -3072,6 +3072,17 @@ used for the sky. The deferred resolve attenuates that light at each receiver
 and applies its existing shadow visibility. Other lights retain their authored
 inputs.
 
+The Atmosphere entity's height is the height of the planet's ground, which hides
+the Sun and Moon from surfaces below it. A floor at that height is lit. The resolve
+rebuilds a surface's height from depth, so rounding puts such a floor on either side
+of the ground. Surfaces at most 0.5 m below the ground
+(`LUDUS_ATMOSPHERE_GROUND_TOLERANCE_METRES`) therefore count as lying on it and
+receive the light that reaches height zero. Lower surfaces receive none, so place the
+entity at or below the lowest floor that should be sunlit
+([#4121](https://github.com/The-Ludus-Project/Ludus/issues/4121)). The tolerance
+applies to surfaces. A camera below the ground still gets no atmosphere, because its
+altitude comes from the camera position rather than from depth.
+
 A 32 × 32 table stores isotropic multiple scattering by altitude and solar
 zenith. The raster model follows Hillaire §5.5 with 32 angular samples and 24
 steps per ray. It estimates the higher orders by repeatedly returning the
@@ -3229,7 +3240,9 @@ does. Both RT1 paths bilinearly reconstruct its radiance on primary misses, with
 longitude wrap and latitude clamp. The capture also gives the `SunSourceId`
 directional light that illuminance.
 The CPU oracle and GPU compute therefore sample one input through their existing
-environment and directional-light estimators. Other lights are unchanged. A camera
+environment and directional-light estimators. Other lights are unchanged. Both
+light every surface with the Sun resolved at the camera, so neither has the raster's
+[ground cutoff per surface](#opaque-raster-lighting). A camera
 below the ground or above the shell, or an Atmosphere that does not light the scene,
 leaves the capture's inputs unchanged.
 
