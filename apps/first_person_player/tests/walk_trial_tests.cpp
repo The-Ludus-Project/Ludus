@@ -44,19 +44,26 @@ constexpr math::Vector3 CUBE_POSITIONS_MESH[]{
 constexpr uint32 CUBE_INDICES[]{4, 5, 6, 4, 6, 7, 1, 0, 3, 1, 3, 2, 5, 1, 2, 5, 2, 6,
                                 0, 4, 7, 0, 7, 3, 7, 6, 2, 7, 2, 3, 0, 1, 5, 0, 5, 4};
 
-StaticColliderInstance MakeBox(math::Vector3 centerWorld, math::Vector3 size, uint32 group = 0)
+struct Box final
+{
+    math::Vector3 CenterWorld;
+    math::Vector3 Size;
+    uint32 Group = 0;
+};
+
+StaticColliderInstance MakeBox(const Box& box)
 {
     math::Affine3 meshToWorld;
-    meshToWorld.Columns[0] = {size.X, 0, 0};
-    meshToWorld.Columns[1] = {0, size.Y, 0};
-    meshToWorld.Columns[2] = {0, 0, size.Z};
-    meshToWorld.Translation = centerWorld;
+    meshToWorld.Columns[0] = {box.Size.X, 0, 0};
+    meshToWorld.Columns[1] = {0, box.Size.Y, 0};
+    meshToWorld.Columns[2] = {0, 0, box.Size.Z};
+    meshToWorld.Translation = box.CenterWorld;
     return
     {
         .PositionsMesh = CUBE_POSITIONS_MESH,
         .TriangleIndices = CUBE_INDICES,
         .MeshToWorld = meshToWorld,
-        .Group = group,
+        .Group = box.Group,
     };
 }
 
@@ -64,9 +71,9 @@ StaticColliderInstance MakeBox(math::Vector3 centerWorld, math::Vector3 size, ui
 Array<StaticColliderInstance> MakeStarterRoom(math::Vector3 practiceBlockWorld = {-2.2F, 0.25F, -3})
 {
     Array<StaticColliderInstance> room;
-    room.Add(MakeBox({0, -0.5F, -6}, {8, 1, 16}));
-    room.Add(MakeBox(practiceBlockWorld, {1.4F, 0.5F, 1}));
-    room.Add(MakeBox({0, 0.3F, -7}, {8, 0.6F, 0.3F}));
+    room.Add(MakeBox({{0, -0.5F, -6}, {8, 1, 16}}));
+    room.Add(MakeBox({practiceBlockWorld, {1.4F, 0.5F, 1}}));
+    room.Add(MakeBox({{0, 0.3F, -7}, {8, 0.6F, 0.3F}}));
     return room;
 }
 
@@ -79,17 +86,22 @@ struct WalkResult final
     math::Vector3d EyeWorld;
 };
 
-/// Drive the controller from the trial's controls, as the player does. A door group opens on the given press.
-WalkResult
-Walk(BorrowedView<const StaticColliderInstance> room, std::string_view plan, float32 yaw = 0, usize pressesToOpen = 0)
+struct WalkSetup final
 {
-    constexpr usize MAX_TICKS = 60 * 120;
+    float32 Yaw = 0;
+    usize PressesToOpen = 0;
+};
+
+/// Drive the controller from the trial's controls, as the player does. A door group opens on the given press.
+WalkResult Walk(BorrowedView<const StaticColliderInstance> room, std::string_view plan, const WalkSetup& setup = {})
+{
+    constexpr usize MAX_TICKS = usize{60} * 120;
     WalkTrial trial;
     WalkingController controller;
     WalkResult result{ .EyeWorld = {0, 1.6, 0} };
     REQUIRE(trial.ReadPlan(plan) == true);
     REQUIRE(controller.Start(room, result.EyeWorld) == WalkingController::StartStatus::Ready);
-    camera::CameraControlView aim{ .Yaw = yaw };
+    camera::CameraControlView aim{ .Yaw = setup.Yaw };
     bool wasInteractDown = false;
     bool wasJumpDown = false;
     while (trial.GetOutcome() == WalkOutcome::Walking && result.Ticks < MAX_TICKS)
@@ -99,7 +111,7 @@ Walk(BorrowedView<const StaticColliderInstance> room, std::string_view plan, flo
         if (controls.IsInteractDown == true && wasInteractDown == false)
         {
             ++result.InteractPresses;
-            if (result.InteractPresses == pressesToOpen)
+            if (result.InteractPresses == setup.PressesToOpen)
             {
                 REQUIRE(controller.SetGroupEnabled(DOOR_GROUP, false) == true);
             }
@@ -141,7 +153,7 @@ TEST_CASE("A walk crosses the starter's required jump and reaches the destinatio
     CHECK(math::Abs(straight.EyeWorld.Z + 11) <= 0.6);
 
     // Start facing away from the route. The walk turns before it holds forward.
-    const WalkResult turned = Walk(room.AsView(), STARTER_PLAN, 3);
+    const WalkResult turned = Walk(room.AsView(), STARTER_PLAN, { .Yaw = 3, .PressesToOpen = 0 });
     CHECK(turned.Outcome == WalkOutcome::Reached);
     CHECK(turned.Ticks > straight.Ticks);
 }
@@ -163,7 +175,7 @@ TEST_CASE("A walk reports a blocked doorway as a stall with its step and positio
 {
     Array<StaticColliderInstance> room = MakeStarterRoom();
     constexpr float32 DOOR_Z = -3.5F;
-    room.Add(MakeBox({0, 1.5F, DOOR_Z}, {8, 3, 0.2F}, DOOR_GROUP));
+    room.Add(MakeBox({{0, 1.5F, DOOR_Z}, {8, 3, 0.2F}, DOOR_GROUP}));
 
     const WalkResult blocked = Walk(room.AsView(), DOOR_PLAN);
     CHECK(blocked.Outcome == WalkOutcome::Stalled);
@@ -172,7 +184,7 @@ TEST_CASE("A walk reports a blocked doorway as a stall with its step and positio
     CHECK(blocked.EyeWorld.Z == Catch::Approx(static_cast<float64>(DOOR_Z) + 0.1 + 0.24).margin(0.02));
 
     // The same plan passes once the second fresh press opens the door.
-    const WalkResult opened = Walk(room.AsView(), DOOR_PLAN, 0, 2);
+    const WalkResult opened = Walk(room.AsView(), DOOR_PLAN, { .Yaw = 0, .PressesToOpen = 2 });
     CHECK(opened.Outcome == WalkOutcome::Reached);
     CHECK(opened.InteractPresses == 2);
 }
