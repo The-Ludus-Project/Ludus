@@ -65,6 +65,10 @@ command) before building. Configure and build do not download or repair tools.
 - Missing Catch2, volk, FreeType or HarfBuzz package metadata: prepare the selected preset with
   `init.sh`; tests need `--with-tests`. Custom builds can set the package's `_DIR`
   setting or `CMAKE_PREFIX_PATH` to an existing compatible installation.
+- A tool reported as `Cannot run` with `Process terminated due to timeout`: it did not
+  answer its version check within 120 seconds. Run the printed path with `-version`
+  or `--version`; if it answers, the host was overloaded, so configure again. Each
+  configure checks a tool once, however many shader targets use it.
 - Missing shader compiler/validator: run `./scripts/shader-probe bootstrap` from
   the Ludus source repository. Browser GLSL ES and translated Metal compute also need
   `./scripts/bootstrap-spirv-cross`. If tools moved, update

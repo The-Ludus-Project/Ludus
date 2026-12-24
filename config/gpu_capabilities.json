@@ -112,6 +112,18 @@
       ]
     },
     {
+      "pattern": "^ludus_render_graph_ray: (Checked edge construction|Edge visibility) (records match the CPU (twin|answers) with the (compute BVH|triangle loop) strategy|structured records match the CPU (twin|answers).*)$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_ray: (Checked edge construction|Edge visibility) records match the CPU (twin|answers) with the native query strategy$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
       "pattern": "^ludus_sdk_ray_storage_(lusl|slang|sensitivity)$",
       "capabilities": [
         "inline-ray-queries"
