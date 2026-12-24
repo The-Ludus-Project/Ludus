@@ -604,7 +604,9 @@ TEST_CASE("The bindings draft saves through the project tools and survives exter
     CHECK(document.GetDraft().FindRowOrNull(World(TITLE_WORLD)) != nullptr);
     REQUIRE(document.Redo() == true);
     CHECK(document.GetDraft() == draft);
-    REQUIRE(document.SaveAndWait(true) == true);
+    const bool hasReplaced = document.SaveAndWait(true);
+    INFO(document.GetMessage().toStdString());
+    REQUIRE(hasReplaced == true);
     CHECK(document.HasExternalChange() == false);
     CHECK(document.IsDirty() == false);
 
