@@ -90,9 +90,9 @@ struct TerrainMaterialFields final
     /// Wetness in [0, 1], as TryComputeTerrainWetness writes it.
     foundation::BorrowedView<const float32> Wetness;
     /// Required for constrained aspect. Omit only when every rule ignores direction.
-    foundation::BorrowedView<const TerrainAspectSample> Aspect{};
+    foundation::BorrowedView<const TerrainAspectSample> Aspect{nullptr, 0};
     /// Required for constrained curvature. Omit only when every rule ignores curvature.
-    foundation::BorrowedView<const TerrainCurvatureSample> Curvature{};
+    foundation::BorrowedView<const TerrainCurvatureSample> Curvature{nullptr, 0};
     /// Seed for bounded variation, addressed by grid column, row and stable material ID.
     uint64 Seed = 0;
 };

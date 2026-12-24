@@ -217,7 +217,7 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
     REQUIRE(RenderScene::Load(root.path(), world, original, error, false) == true);
     REQUIRE(original.Objects.size() == 1);
     const PreviewMesh& originalMesh = original.Meshes[original.Objects[0].Mesh];
-    const foundation::uint32 samples = static_cast<foundation::uint32>(recipe.value(QStringLiteral("samples")).toInt());
+    const qsizetype samples = recipe.value(QStringLiteral("samples")).toInt();
     CHECK(originalMesh.Positions.size() == samples * samples);
     CHECK(originalMesh.Normals.size() == originalMesh.Positions.size());
     CHECK(originalMesh.Indices.size() == 6 * (samples - 1) * (samples - 1));
@@ -228,15 +228,16 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
         CHECK(normal.Y > 0);
     }
 
-    recipe.insert(QStringLiteral("samples"), 17);
+    constexpr qsizetype COARSE_SAMPLES = 17;
+    recipe.insert(QStringLiteral("samples"), static_cast<foundation::int32>(COARSE_SAMPLES));
     PreviewMesh coarse;
     REQUIRE(BuildTerrainMesh(recipe, coarse, error) == true);
-    REQUIRE(coarse.Positions.size() == 17 * 17);
-    for (foundation::uint32 z = 0; z < 17; ++z)
+    REQUIRE(coarse.Positions.size() == COARSE_SAMPLES * COARSE_SAMPLES);
+    for (qsizetype z = 0; z < COARSE_SAMPLES; ++z)
     {
-        for (foundation::uint32 x = 0; x < 17; ++x)
+        for (qsizetype x = 0; x < COARSE_SAMPLES; ++x)
         {
-            CHECK(coarse.Positions[z * 17 + x] == originalMesh.Positions[2 * z * samples + 2 * x]);
+            CHECK(coarse.Positions[z * COARSE_SAMPLES + x] == originalMesh.Positions[2 * z * samples + 2 * x]);
         }
     }
     recipe.insert(QStringLiteral("seed"), 9);
@@ -244,12 +245,13 @@ TEST_CASE("Terrain extraction is seeded, resolution independent and safe at the 
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == true);
     CHECK(reseeded.Positions != coarse.Positions);
 
-    recipe.insert(QStringLiteral("samples"), 64);
+    constexpr qsizetype MAX_SAMPLES = MAX_TERRAIN_SAMPLES_PER_AXIS;
+    recipe.insert(QStringLiteral("samples"), MAX_TERRAIN_SAMPLES_PER_AXIS);
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == true);
-    CHECK(reseeded.Positions.size() == 64 * 64);
-    recipe.insert(QStringLiteral("samples"), 65);
+    CHECK(reseeded.Positions.size() == MAX_SAMPLES * MAX_SAMPLES);
+    recipe.insert(QStringLiteral("samples"), MAX_TERRAIN_SAMPLES_PER_AXIS + 1);
     REQUIRE(BuildTerrainMesh(recipe, reseeded, error) == false);
-    CHECK(reseeded.Positions.size() == 64 * 64);
+    CHECK(reseeded.Positions.size() == MAX_SAMPLES * MAX_SAMPLES);
 
     const QJsonObject applied = world.Draft();
     recipe.insert(QStringLiteral("minimumElevation"), 12);

@@ -493,7 +493,8 @@ TEST_CASE("Terrain rules distinguish compass exposure, ridges and hollows on phy
         scene.Grid.SpacingZMetres = spacing;
         for (usize i = 0; i < samples; ++i)
         {
-            scene.Elevation[i] = 20 + static_cast<float32>(i / TEST_COLUMNS) * spacing * 0.5F;
+            const usize row = i / TEST_COLUMNS;
+            scene.Elevation[i] = 20 + static_cast<float32>(row) * spacing * 0.5F;
         }
         evaluate();
         for (usize i = 0; i < samples; ++i)
@@ -503,7 +504,8 @@ TEST_CASE("Terrain rules distinguish compass exposure, ridges and hollows on phy
         }
         for (usize i = 0; i < samples; ++i)
         {
-            scene.Elevation[i] = 20 - static_cast<float32>(i / TEST_COLUMNS) * spacing * 0.5F;
+            const usize row = i / TEST_COLUMNS;
+            scene.Elevation[i] = 20 - static_cast<float32>(row) * spacing * 0.5F;
         }
         evaluate();
         CHECK(weights[samples] == 0);

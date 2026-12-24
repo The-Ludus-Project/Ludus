@@ -385,7 +385,8 @@ void RelaxTerrainSlope(const TerrainStroke& stroke, uint32 columns, QList<math::
         weights.append(ComputeTerrainStrokeWeight(stroke, {positionMesh.X, positionMesh.Z}));
     }
     QList<float32> change(inoutPositions.size(), 0);
-    const auto exchange = [&](qsizetype first, qsizetype second, float32 distance) {
+    const auto exchange = [&](qsizetype first, qsizetype second, float32 math::Vector3::* axis) {
+        const float32 distance = inoutPositions[first].*axis - inoutPositions[second].*axis;
         const float32 difference = inoutPositions[first].Y - inoutPositions[second].Y;
         const float32 excess = math::Abs(difference) - stroke.Value * math::Abs(distance);
         if (excess > 0)
@@ -408,11 +409,11 @@ void RelaxTerrainSlope(const TerrainStroke& stroke, uint32 columns, QList<math::
         }
         if (i % columnCount != 0)
         {
-            exchange(i, i - 1, inoutPositions[i].X - inoutPositions[i - 1].X);
+            exchange(i, i - 1, &math::Vector3::X);
         }
         if (i >= columnCount)
         {
-            exchange(i, i - columnCount, inoutPositions[i].Z - inoutPositions[i - columnCount].Z);
+            exchange(i, i - columnCount, &math::Vector3::Z);
         }
     }
     for (qsizetype i = 0; i < inoutPositions.size(); ++i)

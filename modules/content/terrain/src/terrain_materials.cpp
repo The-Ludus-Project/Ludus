@@ -160,8 +160,8 @@ ComputeFootprint(const TerrainFieldGrid& grid, const TerrainPatchLayout& layout,
                                     const Footprint& footprint,
                                     BorrowedView<const TerrainMaterialRule> rules,
                                     BorrowedView<const float32> ruleWeights,
-                                    TerrainPatchPalette& outPalette,
                                     usize& outDistinct,
+                                    TerrainPatchPalette& outPalette,
                                     uint32& outActiveRules) noexcept
 {
     foundation::StaticArray<uint16, MAX_TERRAIN_MATERIAL_RULES> present = {};
@@ -534,7 +534,7 @@ TerrainMaterialStatus TryRefreshTerrainPatchPalettes(const TerrainFieldGrid& gri
             if (HasChangedWeights(grid, footprint, ruleWeights, previousWeights) == true)
             {
                 update.HasOverflow =
-                    TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct, update.ActiveRules) ==
+                    TryGatherPalette(grid, footprint, rules, ruleWeights, distinct, palette, update.ActiveRules) ==
                     false;
             }
             if (outUpdates.IsEmpty() == false)
@@ -574,7 +574,7 @@ TerrainMaterialStatus TryRefreshTerrainPatchPalettes(const TerrainFieldGrid& gri
                 outUpdates[patch].IsRebuilt = true;
             }
             uint32 activeRules = 0;
-            (void)TryGatherPalette(grid, footprint, rules, ruleWeights, palette, distinct, activeRules);
+            (void)TryGatherPalette(grid, footprint, rules, ruleWeights, distinct, palette, activeRules);
             inoutPalettes[patch] = palette;
             BorrowedView<TerrainMaterialWeights> patchWeights(inoutSampleWeights.GetDataOrNull() + patch * patchSamples,
                                                               patchSamples);

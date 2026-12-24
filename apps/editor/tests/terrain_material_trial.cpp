@@ -151,7 +151,7 @@ TEST_CASE("Lagazuoi material rules and current baked colour in World and native 
     REQUIRE(authored.Textures.size() == 1);
     REQUIRE(authored.Objects.size() == 1);
     PreviewMesh& terrainMesh = authored.Meshes[authored.Objects.first().Mesh];
-    REQUIRE(terrainMesh.Uvs.size() == 25 * 25);
+    REQUIRE(terrainMesh.Uvs.size() == build.Mesh.Positions.size());
     const QJsonObject level{
         {"id"_L1, saved.Draft().value("document"_L1)},
         {"camera"_L1, MakeStartViewJson({ .EyeWorld = {0, 0, 1}, .TargetWorld = {0, 0, 0}, .VerticalFov = 1 })}};

@@ -284,7 +284,7 @@ bool CookTerrainMaterials(const TerrainRuleSet& source,
         layers.PhysicalIds.fill(0, static_cast<qsizetype>(samples));
     }
     const usize count = static_cast<usize>(source.Rules.size());
-    layers.Generated.resize(static_cast<qsizetype>(count * samples));
+    layers.Generated.resize(source.Rules.size() * static_cast<qsizetype>(samples));
     terrain::TerrainMaterialWeightSummary summary;
     if (terrain::TryEvaluateTerrainMaterialWeights(
             grid,
@@ -299,14 +299,13 @@ bool CookTerrainMaterials(const TerrainRuleSet& source,
         return false;
     }
     // Merge rules by ID before applying any stroke, including paint for an ID with no rule.
-    layers.Composed.fill(0, static_cast<qsizetype>(MATERIAL_COUNT * samples));
+    layers.Composed.fill(0, static_cast<qsizetype>(MATERIAL_COUNT) * static_cast<qsizetype>(samples));
     for (usize rule = 0; rule < count; ++rule)
     {
         const usize layer = source.Rules[static_cast<qsizetype>(rule)].MaterialId - 1U;
         for (usize sample = 0; sample < samples; ++sample)
         {
-            layers.Composed[static_cast<qsizetype>(layer * samples + sample)] +=
-                layers.Generated.constData()[rule * samples + sample];
+            layers.Composed.data()[layer * samples + sample] += layers.Generated.constData()[rule * samples + sample];
         }
     }
     for (const TerrainStroke& stroke : paint)
@@ -321,7 +320,7 @@ bool CookTerrainMaterials(const TerrainRuleSet& source,
             }
             for (usize layer = 0; layer < MATERIAL_COUNT; ++layer)
             {
-                float32& weight = layers.Composed[static_cast<qsizetype>(layer * samples + sample)];
+                float32& weight = layers.Composed.data()[layer * samples + sample];
                 weight = math::Lerp(weight, layer + 1 == stroke.MaterialId ? 1.0F : 0.0F, opacity);
             }
         }
@@ -344,8 +343,8 @@ TerrainMaterialSample GetTerrainMaterialSample(const TerrainMaterialLayers& laye
     const uint32 column = math::Min(x / cells, columns - 1);
     const uint32 row = math::Min(z / cells, rows - 1);
     const uint32 patch = row * columns + column;
-    const usize index = patch * terrain::GetTerrainPatchSampleCount(layers.Layout) + (z - row * cells) * (cells + 1) +
-                        (x - column * cells);
+    const usize index = patch * terrain::GetTerrainPatchSampleCount(layers.Layout) +
+                        static_cast<usize>(z - row * cells) * (cells + 1) + (x - column * cells);
     return {layers.Palettes[patch], layers.Weights[static_cast<qsizetype>(index)]};
 }
 
