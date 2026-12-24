@@ -735,7 +735,7 @@ endif()
 if(LUDUS_BUILD_SCRIPT_INTERACTION OR LUDUS_BUILD_SCRIPT_SESSION OR LUDUS_BUILD_VISUAL_SEQUENCE OR LUDUS_BUILD_BEHAVIOR OR LUDUS_BUILD_RENDER_SCRIPTS)
     add_subdirectory(modules/runtime/scripting)
 endif()
-if(LUDUS_BUILD_RENDER_SCRIPTS OR (LUDUS_BUILD_BEHAVIOR_ACCEPTANCE AND LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING))
+if(LUDUS_BUILD_RENDER_SCRIPTS OR (LUDUS_BUILD_BEHAVIOR AND NOT CMAKE_CROSSCOMPILING))
     enable_testing()
     add_subdirectory(modules/runtime/render_scripts)
 endif()
@@ -967,6 +967,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_callbacks.py
+    scripts/python/ludus_tools/render_graph_strip.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

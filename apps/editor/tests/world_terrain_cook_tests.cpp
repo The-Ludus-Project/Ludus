@@ -423,7 +423,10 @@ TEST_CASE("Sampled terrain import rejects fields it cannot represent", "[editor]
     QString expected;
     SECTION("Too few rows")
     {
-        invalid.insert(QStringLiteral("rows"), QJsonArray{QJsonArray{0, 1}});
+        // Append the row: MSVC copies a single array braced inside another instead of nesting it.
+        QJsonArray rows;
+        rows.append(QJsonArray{0, 1});
+        invalid.insert(QStringLiteral("rows"), rows);
         expected = QStringLiteral("2–%1 samples on each axis").arg(MAX_TERRAIN_SAMPLES_PER_AXIS);
     }
     SECTION("Spacing would be rounded")

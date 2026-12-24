@@ -47,7 +47,7 @@ public:
 
     /// Open Add Render Script over inoutSurface, starting at an endpoint when producer names one.
     void Add(QWidget& inoutSurface, const QString& producer = {}, const QString& port = {});
-    /// Change a script's trigger, targets or source.
+    /// Change a script's trigger, targets, source or builds.
     void Edit(QWidget& inoutSurface, const QString& id);
     /// Point a script's endpoint at another producer. An empty port takes the one its problem names, or the first.
     void Rebind(QWidget& inoutSurface, const QString& id, const QString& port = {});
@@ -143,6 +143,7 @@ private:
     QComboBox* mTrigger;
     QSpinBox* mInterval;
     QComboBox* mTargets;
+    QComboBox* mBuilds;
     QComboBox* mFieldType;
     QSpinBox* mCount;
     QLabel* mSummary;

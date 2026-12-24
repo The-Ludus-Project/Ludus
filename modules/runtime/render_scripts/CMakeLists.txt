@@ -1,4 +1,4 @@
-# Source-tree host. Installed player packaging is tracked in RS6.
+# The Luau host of render scripts. The Editor's worker and the first-person player link it. It is not installed.
 add_library(ludus_render_scripts STATIC src/host.cpp src/luau.cpp)
 add_library(Ludus::RenderScripts ALIAS ludus_render_scripts)
 target_sources(ludus_render_scripts PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
@@ -8,6 +8,9 @@ target_link_libraries(ludus_render_scripts PUBLIC Ludus::FoundationContainers PR
     Ludus::FoundationMath ludus_runtime_scripting Luau.VM)
 ludus_apply_project_defaults(ludus_render_scripts)
 
+if(NOT LUDUS_BUILD_RENDER_SCRIPTS AND NOT (LUDUS_BUILD_BEHAVIOR_ACCEPTANCE AND LUDUS_BUILD_TESTS))
+    return()
+endif()
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 add_executable(ludus_render_script_tests tests/host_tests.cpp)
 target_link_libraries(ludus_render_script_tests PRIVATE Ludus::RenderScripts Ludus::RenderVariables Ludus::FoundationTime

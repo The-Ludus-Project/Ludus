@@ -67,6 +67,8 @@ struct RenderScriptAttachment final
     QJsonArray Ports;
     /// Variable operations (RV1/RV2) are shown but edited in the sidecar; the Variables view owns them.
     bool HasVariableBindings = false;
+    /// Runs in the Editor and development builds only. A shipping cook removes it with the exports only it reads (RS6).
+    bool IsDevelopment = false;
 
     /// True when the attachment runs for this outermost target.
     [[nodiscard]] bool IsEligible(const GraphBindingScope& target) const;
@@ -96,6 +98,8 @@ ParseRenderScripts(const RenderGraphScriptFiles& files, QVector<RenderScriptAtta
 [[nodiscard]] QJsonValue MakeRenderScriptCadence(const QString& trigger);
 /// Readable trigger, such as "Before each render" or "Every 16 renders".
 [[nodiscard]] QString DescribeRenderScriptTrigger(const QString& trigger);
+/// Readable builds that run an attachment.
+[[nodiscard]] QString DescribeRenderScriptBuilds(bool isDevelopment);
 /// Transfer size of one port request.
 [[nodiscard]] foundation::int64 GetRenderScriptPortBytes(const QJsonObject& port);
 /// Readable "exposure ← gain" or "power → result" line of a port.

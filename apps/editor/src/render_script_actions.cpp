@@ -391,7 +391,7 @@ void RenderScriptActions::AddMenu(QMenu& inoutMenu, QWidget& inoutSurface, const
         QAction* code = menu->addAction(QStringLiteral("Edit Code"));
         code->setObjectName(QStringLiteral("renderScriptCodeAction"));
         connect(code, &QAction::triggered, this, [this, id]() { GoToCode(id); });
-        QAction* edit = menu->addAction(QStringLiteral("Edit Trigger, Targets and Source..."));
+        QAction* edit = menu->addAction(QStringLiteral("Edit Trigger, Targets, Source and Builds..."));
         edit->setObjectName(QStringLiteral("renderScriptEditAction"));
         connect(edit, &QAction::triggered, this, [this, surfaceAddress, id]() { Edit(*surfaceAddress, id); });
         if (row.Action != QStringLiteral("Rebind"))
@@ -416,7 +416,8 @@ RenderScriptDialog::RenderScriptDialog(RenderScriptActions& inoutActions,
       mWantedProducer(producer), mWantedPort(port), mForm(new QFormLayout), mStatus(new QLabel(this)),
       mEndpoint(new QComboBox(this)), mImplementation(new QComboBox(this)), mName(new QLineEdit(this)),
       mTrigger(new QComboBox(this)), mInterval(new QSpinBox(this)), mTargets(new QComboBox(this)),
-      mFieldType(new QComboBox(this)), mCount(new QSpinBox(this)), mSummary(new QLabel(this)), mSetup(new QLabel(this)),
+      mBuilds(new QComboBox(this)), mFieldType(new QComboBox(this)), mCount(new QSpinBox(this)),
+      mSummary(new QLabel(this)), mSetup(new QLabel(this)),
       mCopyStub(new QPushButton(QStringLiteral("Copy C++ Stub"), this)), mError(new QLabel(this)), mAccept(nullptr)
 {
     setObjectName(QStringLiteral("renderScriptDialog"));
@@ -440,6 +441,12 @@ RenderScriptDialog::RenderScriptDialog(RenderScriptActions& inoutActions,
     mInterval->setPrefix(QStringLiteral("Every "));
     mInterval->setSuffix(QStringLiteral(" renders"));
     mTargets->setObjectName(QStringLiteral("renderScriptTargets"));
+    mBuilds->setObjectName(QStringLiteral("renderScriptBuilds"));
+    mBuilds->addItem(DescribeRenderScriptBuilds(false), false);
+    mBuilds->addItem(DescribeRenderScriptBuilds(true), true);
+    mBuilds->setCurrentIndex(attachment.IsDevelopment == true ? 1 : 0);
+    mBuilds->setToolTip(QStringLiteral("A shipping build removes a development script, with the results and exports "
+                                       "that only it reads."));
     mFieldType->setObjectName(QStringLiteral("renderScriptFieldType"));
     mFieldType->addItems({QStringLiteral("Float32"), QStringLiteral("UInt32"), QStringLiteral("Int32")});
     mCount->setObjectName(QStringLiteral("renderScriptCount"));
@@ -479,9 +486,10 @@ RenderScriptDialog::RenderScriptDialog(RenderScriptActions& inoutActions,
         mForm->addRow(QStringLiteral("Trigger"), mTrigger);
         mForm->addRow(QStringLiteral("Interval"), mInterval);
         mForm->addRow(QStringLiteral("Runs for"), mTargets);
+        mForm->addRow(QStringLiteral("Included in"), mBuilds);
     }
     for (QWidget* unused : std::initializer_list<
-             QWidget*>{mEndpoint, mImplementation, mName, mFieldType, mCount, mTrigger, mInterval, mTargets})
+             QWidget*>{mEndpoint, mImplementation, mName, mFieldType, mCount, mTrigger, mInterval, mTargets, mBuilds})
     {
         if (mForm->indexOf(unused) < 0)
         {
@@ -797,6 +805,7 @@ void RenderScriptDialog::refreshSummary()
         mForm->setRowVisible(mTrigger, isJoin == false && isNative == false);
         mForm->setRowVisible(mInterval, isJoin == false && isNative == false && mTrigger->currentData() == EVERY);
         mForm->setRowVisible(mTargets, isJoin == false && isNative == false);
+        mForm->setRowVisible(mBuilds, isJoin == false && isNative == false);
     }
     if (mPurpose == Purpose::Add)
     {
@@ -915,6 +924,7 @@ bool RenderScriptDialog::commitAdd(QString& outError)
         attachment.Graph = context.Graph;
         attachment.Root = context.Root;
         attachment.Configuration = context.Configuration;
+        attachment.IsDevelopment = mBuilds->currentData().toBool();
         if (readTargets(attachment, outError) == false)
         {
             return false;
@@ -989,6 +999,7 @@ bool RenderScriptDialog::commitEdit(QString& outError)
         trigger = EVERY_PREFIX + QString::number(mInterval->value());
     }
     attachment.Source = getImplementation().mid(FILE_PREFIX.size());
+    attachment.IsDevelopment = mBuilds->currentData().toBool();
     if (readTargets(attachment, outError) == false)
     {
         return false;

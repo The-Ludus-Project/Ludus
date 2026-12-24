@@ -4,6 +4,7 @@
 #include "player_graph_selection.h"
 #include "player_pickup.h"
 #include "player_prompt.h"
+#include "player_render_text.h"
 #include "player_renderer.h"
 #include "player_route.h"
 #include "player_sky_control.h"
@@ -65,6 +66,9 @@ constexpr std::string_view CHECK_BOUND_GRAPH_OPTION = "--check-bound-graph";
 constexpr std::string_view PACKAGED_BOUND_GRAPHS = "/bound-graphs";
 PlayerGraphSelection gGraphs;
 bool shouldCheckBoundGraph = false;
+// Render scripts (RS6): write each activation's values to the log, and development reports with them.
+constexpr std::string_view TRACE_RENDER_LOGIC_OPTION = "--trace-render-logic";
+RenderLogicTrace gRenderLogicTrace = RenderLogicTrace::Off;
 
 // The supervisor requests a normal main-thread shutdown. The handler only latches it.
 void RequestStop(int) noexcept
@@ -341,8 +345,25 @@ bool ReportRouteFrame(PlayerWorld& inoutWorld,
     return true;
 }
 
+/// Start a World's render logic under the identity of its activation.
+[[nodiscard]] bool
+ActivateRenderLogic(PlayerWorld& inoutWorld, uint64 worldGeneration, const PlayerWorld* outgoingOrNull) noexcept
+{
+    const RenderLogicIdentity identity
+    {
+        .Generation = static_cast<uint32>(worldGeneration),
+        .Capture = gCapture.IsRequested() == true ? 1U : 0U,
+    };
+    return inoutWorld.RenderLogic.Activate(identity,
+                                           outgoingOrNull != nullptr ? &outgoingOrNull->RenderLogic : nullptr,
+                                           gRenderLogicTrace);
+}
+
 struct TransitionFrame final
 {
+    /// The World on screen. Its compatible Project render values continue in the next one.
+    const PlayerWorld& Outgoing;
+    uint64 Generation = 0;
     rhi::DeviceHandle Device;
     rhi::SurfaceHandle Surface;
     rhi::FrameTarget Target;
@@ -378,6 +399,22 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
     return world;
 }
 
+/// Present the updated view, waiting a bounded time for a free buffer. An Editor viewport can hold every buffer for a
+/// moment. A skipped frame encodes nothing, so the same view is presented again. NotReady means that the wait ended.
+[[nodiscard]] rhi::RasterStatus
+PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, float32 fadeOpacity) noexcept
+{
+    constexpr uint64 WAIT = time::NANOSECONDS_PER_SECOND;
+    const uint64 start = time::NowTicks();
+    rhi::RasterStatus presented = inoutRenderer.Present(surface, fadeOpacity);
+    while (presented == rhi::RasterStatus::NotReady && time::NowTicks() - start < WAIT)
+    {
+        threading::SleepFor(time::Milliseconds(1));
+        presented = inoutRenderer.Present(surface, fadeOpacity);
+    }
+    return presented;
+}
+
 [[nodiscard]] core::UniquePtr<PlayerWorld> EnterDoorway(PlayerRoute& inoutRoute,
                                                         WorldDestination destination,
                                                         const TransitionFrame& frame,
@@ -401,6 +438,11 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
         return {};
     }
     static_cast<void>(candidate->Scene.SampleLightFlicker(0));
+    if (ActivateRenderLogic(*candidate, frame.Generation, &frame.Outgoing) == false)
+    {
+        return {};
+    }
+    static_cast<void>(candidate->RenderLogic.BeginRender(candidate->Renderer, RENDER_LOGIC_CAMERA, {}));
     if (candidate->Renderer.Update(candidate->Scene, view, candidate->Simulation.Fluids.GetRevision()) !=
         rhi::RasterStatus::Ready)
     {
@@ -411,13 +453,14 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
                         destination.World);
         return {};
     }
-    if (candidate->Renderer.Present(frame.Surface, frame.FadeOpacity) != rhi::RasterStatus::Ready)
+    if (PresentWhenReady(candidate->Renderer, frame.Surface, frame.FadeOpacity) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Cannot present World {}. Keep the game window visible and press E to retry.",
                         destination.World);
         return {};
     }
+    candidate->RenderLogic.OnPresented(candidate->Renderer);
     return candidate;
 }
 
@@ -431,7 +474,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
           bool shouldRunProjectBehavior,
           RouteHitchTrial* hitchTrialOrNull) noexcept
 {
-    if (inoutActive->Open(device, shouldVerifyFixture, routeOrNull) == false)
+    uint64 worldGeneration = 1;
+    if (inoutActive->Open(device, shouldVerifyFixture, routeOrNull) == false ||
+        ActivateRenderLogic(*inoutActive, worldGeneration, nullptr) == false)
     {
         return false;
     }
@@ -451,8 +496,11 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     }
 #endif
     NameCapturedWorld(inoutHostedCapture, *inoutActive);
-    uint64 worldGeneration = 1;
     inoutActive->Behavior.SetDebugTarget(inoutWindow.GetNativeWindowInfo().HostedSurfaceOrNull, worldGeneration);
+    PlayerRenderText renderText;
+    const bool shouldLogRenderText = gRenderLogicTrace == RenderLogicTrace::On;
+    renderText.SetTarget(inoutWindow.GetNativeWindowInfo().HostedSurfaceOrNull, worldGeneration, shouldLogRenderText);
+    inoutActive->RenderLogic.SetText(&renderText);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
         controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
@@ -535,6 +583,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                 : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
                                                                                                        : 0;
         const uint64 previousFluidRevision = world.Simulation.Fluids.GetRevision();
+        const uint64 previousTick = world.Simulation.GetTick();
         // A scripted fixture presents tick zero first. Real-time frames, including hidden and paused frames,
         // go through the same bounded World driver so no presentation interval is consumed twice.
         bool hasAdvanced = true;
@@ -794,7 +843,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             const WorldDestination* destinationOrNull = transition.TakeDestinationOrNull();
             if (destinationOrNull != nullptr)
             {
-                const TransitionFrame frame{device,
+                const TransitionFrame frame{world,
+                                            worldGeneration + 1,
+                                            device,
                                             surface,
                                             { .Width = width, .Height = height },
                                             transition.GetOpacity()};
@@ -811,6 +862,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     world.Behavior.SetDebugTarget(nullptr, worldGeneration);
                     ++worldGeneration;
                     candidate->Behavior.SetDebugTarget(native.HostedSurfaceOrNull, worldGeneration);
+                    world.RenderLogic.SetText(nullptr);
+                    renderText.SetTarget(native.HostedSurfaceOrNull, worldGeneration, shouldLogRenderText);
+                    candidate->RenderLogic.SetText(&renderText);
                     candidate->Simulation.SetPaused(isPaused);
                     inoutActive = Move(candidate);
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
@@ -872,8 +926,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
         const bool hasInstanceChange = stagedPickupOrNull != nullptr || hasSequenceChange == true;
-        if (hasInstanceChange == true || hasInteractionLightChange == true || hasFlickerChange == true ||
-            hasFluidChange == true || isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
+        const bool hasLightChange =
+            hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true;
+        const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
+                                     (shouldSimulate == true && (motion.Horizontal != 0 || motion.Vertical != 0));
+        const uint32 renderLogicChanges = (shouldSimulate == true ? RENDER_LOGIC_TIME : 0) |
+                                          (hasCameraChange == true ? RENDER_LOGIC_CAMERA : 0) |
+                                          (hasLightChange == true ? RENDER_LOGIC_LIGHTS : 0) |
+                                          (hasInstanceChange == true ? RENDER_LOGIC_INSTANCES : 0) |
+                                          (hasFluidChange == true ? RENDER_LOGIC_GEOMETRY : 0);
+        // Scripts see every presented frame, also one that repeats the last view.
+        const bool hasRenderLogicChange = world.RenderLogic.BeginRender(
+            world.Renderer,
+            renderLogicChanges,
+            {
+                .PresentationSeconds = elapsed,
+                .SimulationSeconds = static_cast<float64>(world.Simulation.GetTick() - previousTick) * TICK_SECONDS,
+            });
+        if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
+            hasFlickerChange == true || hasFluidChange == true || isResized == true || hasPresented == false ||
+            world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
@@ -949,7 +1021,10 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             stagedUtcDays = utcDays;
         }
-        const rhi::RasterStatus presented = world.Renderer.Present(surface, transition.GetOpacity());
+        // A route repeats its fixed steps in every player, so a skipped frame must not step the World again.
+        const rhi::RasterStatus presented = shouldVerifyRoute == true
+                                                ? PresentWhenReady(world.Renderer, surface, transition.GetOpacity())
+                                                : world.Renderer.Present(surface, transition.GetOpacity());
         if (isTrial == true)
         {
             if (presented != rhi::RasterStatus::Ready)
@@ -982,6 +1057,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             return true;
         }
+        world.RenderLogic.OnPresented(world.Renderer);
         transition.OnPresented();
         if (hasPresented == false)
         {
@@ -1377,6 +1453,11 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
             shouldCheckBoundGraph = true;
             continue;
         }
+        if (argument == TRACE_RENDER_LOGIC_OPTION)
+        {
+            gRenderLogicTrace = RenderLogicTrace::On;
+            continue;
+        }
         std::string_view* valueOrNull = argument == BOUND_GRAPHS_OPTION       ? &request.Directory
                                         : argument == GRAPH_OPTION            ? &request.Graph
                                         : argument == CONFIGURATION_OPTION    ? &request.Configuration
@@ -1523,7 +1604,7 @@ int main(int argc, char** argv)
                         "<directory> to capture one frame and exit. Add --bound-graphs <cooked generation> "
                         "[--graph <key>] [--configuration <id>] [--binding-revision <sha256|legacy>] to draw each "
                         "World with its bound render graph, and --check-bound-graph to check the starting World's "
-                        "choice and exit.");
+                        "choice and exit. Add --trace-render-logic to log the values of its render scripts.");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;
