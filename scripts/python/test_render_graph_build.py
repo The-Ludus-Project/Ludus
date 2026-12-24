@@ -1407,6 +1407,37 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(prior, self.manifest.read_bytes())
 
 
+class AtomicReplaceTests(unittest.TestCase):
+    def test_a_short_refusal_is_waited_out(self):
+        replace = os.replace
+        refusals = [PermissionError(13, 'Access is denied'), PermissionError(13, 'Access is denied')]
+
+        def refuse_twice(source, destination):
+            if refusals:
+                raise refusals.pop()
+            replace(source, destination)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'saved.json'
+            path.write_bytes(b'before')
+            with patch.object(build, 'REPLACE_RETRY_SECONDS', 30.0), patch('os.replace', side_effect=refuse_twice):
+                build.atomic(path, b'after')
+            self.assertEqual(path.read_bytes(), b'after')
+            self.assertEqual([item.name for item in Path(directory).iterdir()], ['saved.json'])
+
+    def test_a_lasting_refusal_is_reported_and_keeps_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'saved.json'
+            path.write_bytes(b'before')
+            with patch.object(build, 'REPLACE_RETRY_SECONDS', 0.05), \
+                    patch('os.replace', side_effect=PermissionError(13, 'Access is denied')) as replace:
+                with self.assertRaises(PermissionError):
+                    build.atomic(path, b'after')
+            self.assertGreater(replace.call_count, 1)
+            self.assertEqual(path.read_bytes(), b'before')
+            self.assertEqual([item.name for item in Path(directory).iterdir()], ['saved.json'])
+
+
 @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG for pinned compiler acceptance')
 class CompilerAcceptance(unittest.TestCase):
     def test_real_metal_debug_request_preserves_the_ordinary_artifact(self):
