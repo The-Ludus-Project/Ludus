@@ -572,6 +572,12 @@ if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
         ludus_configure_win32_target(ludus_native_float64_tests)
         ludus_attach_d3d12_agility(ludus_native_float64_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+        # The hosted runners' system WARP removes the device when a shader takes a float64 phase, exponential or
+        # polar form; the packaged 1.0.23 runs them. It has its own directory, because every executable beside a
+        # WARP folder loads it.
+        set_target_properties(ludus_native_float64_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native-float64")
+        ludus_attach_d3d12_warp(ludus_native_float64_tests)
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_native_float64_tests)
     ludus_compile_shader(TARGET ludus_native_float64_tests NAME native_float64 NATIVE_FLOAT64
