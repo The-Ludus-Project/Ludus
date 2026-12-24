@@ -9544,7 +9544,9 @@ each required script when a World starts, before each render and after its
 results arrive. The line holds the activation, the capture identity, the render
 number, the state and the exact output bytes. A development player also logs
 `[render-text]` lines. Traced runs wait for every result, so two runs of the same
-route produce the same lines.
+route produce the same lines. A player built in the Release configuration leaves
+out informational logs and prints neither kind of line; trace with a Development
+or Profile SDK.
 
 **When scripts run**
 
