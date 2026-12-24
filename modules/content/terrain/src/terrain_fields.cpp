@@ -197,24 +197,45 @@ struct DrainageScratch final
     return true;
 }
 
-/// Priority-Flood from the border: filled[n] = max(elevation[n], filled[parent]) in pop order.
-void FillDepressions(const TerrainFieldGrid& grid,
-                     BorrowedView<const float32> elevationMetres,
-                     DrainageScratch& inoutScratch) noexcept
+/// Seed the flood with one sample that drains out of the domain; false when it already is a seed.
+[[nodiscard]] bool TrySeedFlood(uint32 sample,
+                                BorrowedView<const float32> elevationMetres,
+                                DrainageScratch& inoutScratch,
+                                FloodQueue& inoutQueue) noexcept
+{
+    if (inoutScratch.IsVisited[sample] != 0)
+    {
+        return false;
+    }
+    inoutScratch.FilledElevation[sample] = elevationMetres[sample];
+    inoutScratch.IsVisited[sample] = 1;
+    inoutQueue.Push(sample);
+    return true;
+}
+
+/// Priority-Flood from the outlets, or from the whole border without any: filled[n] = max(elevation[n],
+/// filled[parent]) in pop order. False when an outlet is off the border or listed twice.
+[[nodiscard]] bool FillDepressions(const TerrainFieldGrid& grid,
+                                   BorrowedView<const float32> elevationMetres,
+                                   BorrowedView<const uint32> outletSamples,
+                                   DrainageScratch& inoutScratch) noexcept
 {
     FloodQueue queue(inoutScratch.Queue, inoutScratch.FilledElevation);
-    for (uint32 z = 0; z < grid.Rows; ++z)
+    for (usize outlet = 0; outlet < outletSamples.GetSize(); ++outlet)
     {
-        for (uint32 x = 0; x < grid.Columns; ++x)
+        const uint32 sample = outletSamples[outlet];
+        if (sample >= GetTerrainSampleCount(grid) ||
+            IsBorderSample(grid, sample % grid.Columns, sample / grid.Columns) == false ||
+            TrySeedFlood(sample, elevationMetres, inoutScratch, queue) == false)
         {
-            if (IsBorderSample(grid, x, z) == false)
-            {
-                continue;
-            }
-            const uint32 sample = z * grid.Columns + x;
-            inoutScratch.FilledElevation[sample] = elevationMetres[sample];
-            inoutScratch.IsVisited[sample] = 1;
-            queue.Push(sample);
+            return false;
+        }
+    }
+    for (uint32 sample = 0; outletSamples.GetSize() == 0 && sample < GetTerrainSampleCount(grid); ++sample)
+    {
+        if (IsBorderSample(grid, sample % grid.Columns, sample / grid.Columns) == true)
+        {
+            (void)TrySeedFlood(sample, elevationMetres, inoutScratch, queue);
         }
     }
     while (queue.IsEmpty() == false)
@@ -235,6 +256,7 @@ void FillDepressions(const TerrainFieldGrid& grid,
             queue.Push(neighbour);
         }
     }
+    return true;
 }
 
 /// D8 on the filled surface; a sample without a strictly lower neighbour follows its flood parent.
@@ -392,12 +414,29 @@ TerrainFieldStatus TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
                                              BorrowedView<uint32> outAccumulation,
                                              TerrainDrainageSummary& outSummary) noexcept
 {
+    return TryComputeTerrainOutletDrainage(grid,
+                                           elevationMetres,
+                                           {},
+                                           outFilledElevationMetres,
+                                           outFlowDirection,
+                                           outAccumulation,
+                                           outSummary);
+}
+
+TerrainFieldStatus TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
+                                                   BorrowedView<const float32> elevationMetres,
+                                                   BorrowedView<const uint32> outletSamples,
+                                                   BorrowedView<float32> outFilledElevationMetres,
+                                                   BorrowedView<TerrainFlowDirection> outFlowDirection,
+                                                   BorrowedView<uint32> outAccumulation,
+                                                   TerrainDrainageSummary& outSummary) noexcept
+{
     if (IsTerrainFieldGridValid(grid) == false)
     {
         return TerrainFieldStatus::InvalidGrid;
     }
     const usize samples = GetTerrainSampleCount(grid);
-    if (HoldsOnePerSample(elevationMetres, samples) == false ||
+    if (HoldsOnePerSample(elevationMetres, samples) == false || outletSamples.IsValid() == false ||
         HoldsOnePerSample(outFilledElevationMetres, samples) == false ||
         HoldsOnePerSample(outFlowDirection, samples) == false || HoldsOnePerSample(outAccumulation, samples) == false)
     {
@@ -412,7 +451,10 @@ TerrainFieldStatus TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
     {
         return TerrainFieldStatus::AllocationFailed;
     }
-    FillDepressions(grid, elevationMetres, scratch);
+    if (FillDepressions(grid, elevationMetres, outletSamples, scratch) == false)
+    {
+        return TerrainFieldStatus::InvalidArgument;
+    }
     RouteFlow(grid, scratch);
     const usize processed = AccumulateFlow(grid, scratch);
     // The D8 edges strictly descend and the parent edges form the flood's forest, so the routing is acyclic.

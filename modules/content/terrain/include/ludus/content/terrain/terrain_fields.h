@@ -221,6 +221,29 @@ TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
                           foundation::BorrowedView<uint32> outAccumulation,
                           TerrainDrainageSummary& outSummary) noexcept;
 
+/// @brief Drain the domain only through declared outlets instead of its whole border.
+///
+/// Every other border sample acts as a closed wall, so ground that would have drained across it fills to the lowest
+/// path toward an outlet. Filling, routing, tie order and accumulation otherwise follow TryComputeTerrainDrainage.
+/// Moving an outlet can change any sample, so always solve the whole domain again.
+/// @param grid The complete drainage domain.
+/// @param elevationMetres One finite elevation per sample, in metres.
+/// @param outletSamples Border samples water may leave through, in any order. Empty opens the whole border.
+/// @param outFilledElevationMetres The depression-filled surface; at least the input elevation.
+/// @param outFlowDirection Where each sample drains.
+/// @param outAccumulation Contributing samples including the sample itself, at least one.
+/// @param outSummary Fill and outlet diagnostics.
+/// @return Success, or a failure that leaves every output unchanged. InvalidArgument also covers an outlet that is
+/// outside the grid, off its border or listed twice.
+[[nodiscard]] TerrainFieldStatus
+TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
+                                foundation::BorrowedView<const float32> elevationMetres,
+                                foundation::BorrowedView<const uint32> outletSamples,
+                                foundation::BorrowedView<float32> outFilledElevationMetres,
+                                foundation::BorrowedView<TerrainFlowDirection> outFlowDirection,
+                                foundation::BorrowedView<uint32> outAccumulation,
+                                TerrainDrainageSummary& outSummary) noexcept;
+
 /// Default wetness index mapped to 0: a one-sample catchment on a 1:7 slope at one metre spacing.
 inline constexpr float32 DEFAULT_TERRAIN_WETNESS_MINIMUM_INDEX = 2;
 /// Default wetness index mapped to 1: roughly a 160,000 m catchment on a 1:1 slope at one metre spacing.
