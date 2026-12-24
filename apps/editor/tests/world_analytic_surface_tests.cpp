@@ -8,6 +8,7 @@
 #include "internal/viewport_analytic_surface.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_document.h"
+#include "viewport_project_graph.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -16,7 +17,9 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSize>
 #include <QTemporaryDir>
+#include <QTest>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -57,7 +60,12 @@ QString AddPreset(WorldDocument& inoutWorld, const QString& preset)
 {
     QString key;
     QString error;
-    const bool isCreated = CreateWorldObject(inoutWorld, tests::MakeFixedEntropySource(), preset, key, error);
+    // Each entity needs its own identity: start from the byte that the World's entity count selects.
+    tests::SequentialEntropy entropy;
+    const QJsonArray entities = inoutWorld.Draft().value(QStringLiteral("entities")).toArray();
+    entropy.NextByte = static_cast<foundation::uint8>(entities.size() + 1);
+    const bool isCreated =
+        CreateWorldObject(inoutWorld, tests::MakeSequentialEntropySource(entropy), preset, key, error);
     INFO(error.toStdString());
     REQUIRE(isCreated == true);
     return key;
@@ -375,4 +383,45 @@ TEST_CASE("A graph without the Analytic provider is refused with the missing rol
         DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported, diagnostics, {});
     CHECK(unnamed.contains(QStringLiteral("source 0000000000000abc")) == true);
 }
+
+#ifdef LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE
+TEST_CASE("A viewport ray graph without the Analytic provider names the surface of the saved World it refuses",
+          "[editor][render-graph][world][analytic-surface][gpu]")
+{
+    constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
+    const MixedWorld mixed = MakeMixedWorld();
+    WorldDocument reopened;
+    QString error;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(mixed.World.Encode(), error) == true);
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(reopened));
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("No offscreen viewport GPU adapter");
+    }
+    tests::ViewportProjectGraph project;
+    const bool isStaged = project.TryStage(preview,
+                                           QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE),
+                                           false,
+                                           QSize(VIEW_PIXELS, VIEW_PIXELS),
+                                           error);
+    INFO(error.toStdString());
+    REQUIRE(isStaged == true);
+    RenderGraphPreview& graph = *project.GetWorkspace().GetPreviewOrNull();
+    const bool isRefused = QTest::qWaitFor(
+        [&graph]() {
+            graph.Tick();
+            return graph.GetDisplayStatus().contains(QStringLiteral("'Analytic Sphere'"));
+        },
+        TIMEOUT_MILLISECONDS);
+    const QString status = graph.GetDisplayStatus();
+    INFO(status.toStdString());
+    REQUIRE(isRefused == true);
+    CHECK(status.contains(QStringLiteral("closest-hit and visibility queries")) == true);
+    CHECK(status.contains(QStringLiteral("scene_interface.scene_query_providers")) == true);
+    CHECK(graph.GetPresentedRevision() == 0);
+}
+#endif
 } // namespace ludus::editor
