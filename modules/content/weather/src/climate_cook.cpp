@@ -3,6 +3,7 @@
 #include <ludus/foundation/containers/fixed_array.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <span>
 
@@ -21,6 +22,7 @@ using PresetRecords = FixedArray<format::WeatherPresetRecord, format::MAX_WEATHE
 using ScheduleRecords = FixedArray<format::WeatherScheduleRecord, format::MAX_WEATHER_SCHEDULES>;
 using EntryRecords = FixedArray<format::WeatherScheduleEntryRecord, format::MAX_WEATHER_SCHEDULE_ENTRIES>;
 using RegionRecords = FixedArray<format::WeatherRegionRecord, format::MAX_WEATHER_REGIONS>;
+using WindSourceRecords = FixedArray<format::WindSourceRecord, format::MAX_WIND_SOURCES>;
 
 /// Largest feather distance a region record can carry, in millimetre codes.
 constexpr int64 MAX_FEATHER_CODE = 0xffffffff;
@@ -277,6 +279,216 @@ ClimateCookResult CookRegions(const ClimateSource& source,
     return {};
 }
 
+ClimateCookResult MakeWindFailure(ClimateWindField field) noexcept
+{
+    return MakeFailure(ClimateCookStatus::ValueOutOfRange, ClimateCookSubject::Wind, 0, static_cast<uint32>(field));
+}
+
+/// Cook the travelling gust into phase steps. Only addition, multiplication, division and square root are used, which
+/// IEEE 754 rounds identically on every target.
+ClimateCookResult
+CookGust(const WindGustDescription& source, uint32 ticksPerSecond, format::WindProfileRecord& inoutProfile) noexcept
+{
+    constexpr float64 MAX_TRAVEL_SPEED = 150;
+    constexpr float64 MIN_WAVELENGTH = 1;
+    constexpr float64 MAX_WAVELENGTH = 100000;
+    constexpr float64 MIN_PERIOD_TICKS = 8;
+    // One turn in the record's units of 2^-64 turns.
+    constexpr float64 PHASE_TURN = 18446744073709551616.0;
+    int64 strength = 0;
+    if (format::TryQuantizeWeatherCode(source.Strength, format::FRACTION_ONE, 0, format::FRACTION_ONE, strength) ==
+        false)
+    {
+        return MakeWindFailure(ClimateWindField::GustStrength);
+    }
+    if (strength == 0)
+    {
+        return {};
+    }
+    // Scale by the larger component first, so squaring cannot overflow or vanish.
+    const float64 absoluteX = source.DirectionX < 0 ? -source.DirectionX : source.DirectionX;
+    const float64 absoluteZ = source.DirectionZ < 0 ? -source.DirectionZ : source.DirectionZ;
+    const float64 largest = absoluteX > absoluteZ ? absoluteX : absoluteZ;
+    if (foundation::math::IsFinite(source.DirectionX) == false ||
+        foundation::math::IsFinite(source.DirectionZ) == false || (largest > 0) == false)
+    {
+        return MakeWindFailure(ClimateWindField::GustDirection);
+    }
+    if ((source.TravelSpeedMetresPerSecond > 0 && source.TravelSpeedMetresPerSecond <= MAX_TRAVEL_SPEED) == false)
+    {
+        return MakeWindFailure(ClimateWindField::GustTravelSpeed);
+    }
+    if ((source.WavelengthMetres >= MIN_WAVELENGTH && source.WavelengthMetres <= MAX_WAVELENGTH) == false)
+    {
+        return MakeWindFailure(ClimateWindField::GustWavelength);
+    }
+    const float64 turnsPerTick = source.TravelSpeedMetresPerSecond / source.WavelengthMetres / ticksPerSecond;
+    if (turnsPerTick * MIN_PERIOD_TICKS > 1)
+    {
+        return MakeWindFailure(ClimateWindField::GustPeriod);
+    }
+    const float64 ratioX = source.DirectionX / largest;
+    const float64 ratioZ = source.DirectionZ / largest;
+    const float64 squaredX = ratioX * ratioX;
+    const float64 squaredZ = ratioZ * ratioZ;
+    const float64 length = foundation::math::Sqrt(squaredX + squaredZ);
+    const float64 turnsPerMillimetre = 1.0 / source.WavelengthMetres / format::LENGTH_CODES_PER_METRE;
+    inoutProfile.GustStrength = static_cast<uint32>(strength);
+    inoutProfile.GustWaveX = static_cast<int64>(ratioX / length * turnsPerMillimetre * PHASE_TURN);
+    inoutProfile.GustWaveZ = static_cast<int64>(ratioZ / length * turnsPerMillimetre * PHASE_TURN);
+    inoutProfile.GustPhaseStep = static_cast<uint64>(turnsPerTick * PHASE_TURN);
+    // A gust slower than one phase unit per tick would never move.
+    return inoutProfile.GustPhaseStep == 0 ? MakeWindFailure(ClimateWindField::GustTravelSpeed) : ClimateCookResult{};
+}
+
+ClimateCookResult CookWindProfile(const ClimateWindDescription& source,
+                                  uint32 ticksPerSecond,
+                                  format::WindProfileRecord& outProfile) noexcept
+{
+    constexpr int64 HEIGHT_LIMIT = format::MAX_DOMAIN_COORDINATE_CODE;
+    const float64 length = format::LENGTH_CODES_PER_METRE;
+    format::WindProfileRecord profile;
+    int64 maximumSpeed = 0;
+    if (format::TryQuantizeWeatherCode(source.GroundHeightMetres,
+                                       length,
+                                       -HEIGHT_LIMIT,
+                                       HEIGHT_LIMIT,
+                                       profile.GroundHeight) == false ||
+        format::TryQuantizeWeatherCode(source.CloudHeightMetres,
+                                       length,
+                                       -HEIGHT_LIMIT,
+                                       HEIGHT_LIMIT,
+                                       profile.CloudHeight) == false ||
+        profile.CloudHeight <= profile.GroundHeight ||
+        profile.CloudHeight - profile.GroundHeight > format::MAX_WIND_LAYER_SPAN_CODE)
+    {
+        return MakeWindFailure(ClimateWindField::Heights);
+    }
+    if (format::TryQuantizeWeatherCode(source.MaximumSpeedMetresPerSecond,
+                                       length,
+                                       1,
+                                       format::MAX_WIND_SPEED_CODE,
+                                       maximumSpeed) == false)
+    {
+        return MakeWindFailure(ClimateWindField::MaximumSpeed);
+    }
+    profile.MaximumSpeed = static_cast<uint32>(maximumSpeed);
+    const ClimateCookResult result = CookGust(source.Gust, ticksPerSecond, profile);
+    if (result.Status == ClimateCookStatus::Success)
+    {
+        outProfile = profile;
+    }
+    return result;
+}
+
+bool TryQuantizeVelocity(float64 metresPerSecond, int32& outCode) noexcept
+{
+    int64 code = 0;
+    if (format::TryQuantizeWeatherCode(metresPerSecond,
+                                       format::LENGTH_CODES_PER_METRE,
+                                       -format::MAX_WIND_COMPONENT_CODE,
+                                       format::MAX_WIND_COMPONENT_CODE,
+                                       code) == false)
+    {
+        return false;
+    }
+    outCode = static_cast<int32>(code);
+    return true;
+}
+
+ClimateCookResult CookWindSource(const WindSourceDescription& source,
+                                 const format::WeatherBoundsWorld& domain,
+                                 format::WindSourceRecord& outRecord) noexcept
+{
+    const auto fail = [&source](ClimateCookStatus status, ClimateWindField field) noexcept {
+        return MakeFailure(status, ClimateCookSubject::WindSource, source.Id, static_cast<uint32>(field));
+    };
+    const float64 length = format::LENGTH_CODES_PER_METRE;
+    constexpr int64 HEIGHT_LIMIT = format::MAX_DOMAIN_COORDINATE_CODE;
+    if (source.Id == 0 ||
+        (source.Kind != format::WindSourceKind::Directional && source.Kind != format::WindSourceKind::Radial))
+    {
+        return fail(ClimateCookStatus::InvalidArgument, ClimateWindField::Record);
+    }
+    format::WindSourceRecord record{ .Id = source.Id, .Kind = source.Kind };
+    if (format::TryQuantizeWeatherCode(source.CenterWorld.X,
+                                       length,
+                                       domain.MinimumX,
+                                       domain.MaximumX,
+                                       record.CenterX) == false ||
+        format::TryQuantizeWeatherCode(source.CenterWorld.Y, length, -HEIGHT_LIMIT, HEIGHT_LIMIT, record.CenterY) ==
+            false ||
+        format::TryQuantizeWeatherCode(source.CenterWorld.Z,
+                                       length,
+                                       domain.MinimumZ,
+                                       domain.MaximumZ,
+                                       record.CenterZ) == false)
+    {
+        return fail(ClimateCookStatus::InvalidBounds, ClimateWindField::Center);
+    }
+    int64 radius = 0;
+    int64 falloff = 0;
+    if (format::TryQuantizeWeatherCode(source.RadiusMetres, length, 1, format::MAX_WIND_SOURCE_RADIUS_CODE, radius) ==
+        false)
+    {
+        return fail(ClimateCookStatus::ValueOutOfRange, ClimateWindField::Radius);
+    }
+    if (format::TryQuantizeWeatherCode(source.FalloffMetres, length, 1, radius, falloff) == false)
+    {
+        return fail(ClimateCookStatus::ValueOutOfRange, ClimateWindField::Falloff);
+    }
+    record.Radius = static_cast<uint32>(radius);
+    record.Falloff = static_cast<uint32>(falloff);
+    const bool isVelocityValid =
+        source.Kind == format::WindSourceKind::Radial
+            ? TryQuantizeVelocity(source.RadialSpeedMetresPerSecond, record.RadialSpeed) == true
+            : TryQuantizeVelocity(source.VelocityWorld.X, record.VelocityX) == true &&
+                  TryQuantizeVelocity(source.VelocityWorld.Y, record.VelocityY) == true &&
+                  TryQuantizeVelocity(source.VelocityWorld.Z, record.VelocityZ) == true;
+    if (isVelocityValid == false)
+    {
+        return fail(ClimateCookStatus::ValueOutOfRange, ClimateWindField::Velocity);
+    }
+    outRecord = record;
+    return {};
+}
+
+ClimateCookResult CookWindSources(const ClimateWindDescription& source,
+                                  const format::WeatherBoundsWorld& domain,
+                                  WindSourceRecords& outSources) noexcept
+{
+    if (source.Sources.IsValid() == false)
+    {
+        return MakeFailure(ClimateCookStatus::InvalidArgument, ClimateCookSubject::Wind);
+    }
+    if (source.Sources.GetSize() > format::MAX_WIND_SOURCES)
+    {
+        return MakeFailure(ClimateCookStatus::CapacityExceeded, ClimateCookSubject::Wind);
+    }
+    for (const WindSourceDescription& windSource : source.Sources)
+    {
+        format::WindSourceRecord record;
+        const ClimateCookResult result = CookWindSource(windSource, domain, record);
+        if (result.Status != ClimateCookStatus::Success)
+        {
+            return result;
+        }
+        for (const format::WindSourceRecord& existing : outSources)
+        {
+            if (existing.Id == record.Id)
+            {
+                return MakeFailure(ClimateCookStatus::DuplicateId, ClimateCookSubject::WindSource, record.Id);
+            }
+        }
+        LUDUS_REQUIRE(outSources.TryAdd(record) == true);
+    }
+    foundation::Sort(
+        outSources.GetData(),
+        outSources.GetSize(),
+        [](const format::WindSourceRecord& left, const format::WindSourceRecord& right) { return left.Id < right.Id; });
+    return {};
+}
+
 ClimateCookStatus MapFormatStatus(format::WeatherFormatStatus status) noexcept
 {
     switch (status)
@@ -357,10 +569,26 @@ ClimateCookResult TryCookClimate(const ClimateSource& source, foundation::Array<
     {
         return MakeFailure(ClimateCookStatus::MissingReference, ClimateCookSubject::Climate);
     }
+    format::WindProfileRecord windProfile;
+    WindSourceRecords windSources;
+    if (source.WindOrNull != nullptr)
+    {
+        header.FormatVersion = format::FORMAT_VERSION_2;
+        result = CookWindProfile(*source.WindOrNull, source.TicksPerSecond, windProfile);
+        if (result.Status == ClimateCookStatus::Success)
+        {
+            result = CookWindSources(*source.WindOrNull, header.DomainWorld, windSources);
+        }
+        if (result.Status != ClimateCookStatus::Success)
+        {
+            return result;
+        }
+    }
     header.PresetCount = static_cast<uint32>(presets.GetSize());
     header.ScheduleCount = static_cast<uint32>(schedules.GetSize());
     header.ScheduleEntryCount = static_cast<uint32>(entries.GetSize());
     header.RegionCount = static_cast<uint32>(regions.GetSize());
+    header.WindSourceCount = static_cast<uint32>(windSources.GetSize());
 
     const format::ClimateRecordsView records
     {
@@ -369,6 +597,8 @@ ClimateCookResult TryCookClimate(const ClimateSource& source, foundation::Array<
         .Schedules = std::span<const format::WeatherScheduleRecord>(schedules.GetData(), schedules.GetSize()),
         .Entries = std::span<const format::WeatherScheduleEntryRecord>(entries.GetData(), entries.GetSize()),
         .Regions = std::span<const format::WeatherRegionRecord>(regions.GetData(), regions.GetSize()),
+        .WindProfileOrNull = source.WindOrNull != nullptr ? &windProfile : nullptr,
+        .WindSources = std::span<const format::WindSourceRecord>(windSources.GetData(), windSources.GetSize()),
     };
     const format::WeatherFormatStatus validation = format::ValidateClimateRecords(records);
     if (validation != format::WeatherFormatStatus::Success)
@@ -398,6 +628,14 @@ ClimateCookResult TryCookClimate(const ClimateSource& source, foundation::Array<
     for (const format::WeatherRegionRecord& region : regions)
     {
         format::WriteWeatherRegion(writer, region);
+    }
+    if (source.WindOrNull != nullptr)
+    {
+        format::WriteWindProfile(writer, windProfile);
+        for (const format::WindSourceRecord& windSource : windSources)
+        {
+            format::WriteWindSource(writer, windSource);
+        }
     }
     LUDUS_REQUIRE(writer.HasFailed == false && writer.Offset == bytes.GetSize());
     outBytes = foundation::Move(bytes);

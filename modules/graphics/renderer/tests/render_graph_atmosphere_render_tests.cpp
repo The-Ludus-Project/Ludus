@@ -498,6 +498,139 @@ TEST_CASE("Perspective atmosphere horizon stays aligned through small pitch chan
     }
 }
 
+TEST_CASE("A floor at the Atmosphere's height keeps its Sun light", "[render-graph][atmosphere][gpu][ground-height]")
+{
+    // Issue 4121: an Atmosphere and a plane both default to height zero. The resolve rebuilds the floor's height from
+    // depth, so rounding puts its pixels on either side of the ground, where a strict sign test cut the Sun raggedly.
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    constexpr usize QUAD_VERTEX_COUNT = 4;
+    constexpr usize QUAD_INDEX_COUNT = 6;
+    constexpr float32 HALF_EXTENT_METRES = 40;
+    const StaticArray<math::Vector3, QUAD_VERTEX_COUNT> positions{{{-HALF_EXTENT_METRES, 0, HALF_EXTENT_METRES},
+                                                                   {HALF_EXTENT_METRES, 0, HALF_EXTENT_METRES},
+                                                                   {HALF_EXTENT_METRES, 0, -HALF_EXTENT_METRES},
+                                                                   {-HALF_EXTENT_METRES, 0, -HALF_EXTENT_METRES}}};
+    const StaticArray<math::Vector3, QUAD_VERTEX_COUNT> normals{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}};
+    const StaticArray<uint32, QUAD_INDEX_COUNT> indices{{0, 1, 2, 0, 2, 3}};
+    fixture.Meshes[0].Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+    fixture.Meshes[0].Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.BaseColor = {0.5F, 0.5F, 0.5F};
+    material.ShouldRegisterRasterMeshLight = false;
+    constexpr float32 SOLAR_ILLUMINANCE = 3;
+    constexpr float32 SOLAR_SINE = 0.8F;
+    const math::Vector3 sunWorld{std::sqrt(1 - SOLAR_SINE * SOLAR_SINE), SOLAR_SINE, 0};
+    renderer::DirectLight sun;
+    sun.SourceId = 1;
+    sun.Direction = -sunWorld;
+    sun.Color = {1, 1, 1};
+    sun.Intensity = SOLAR_ILLUMINANCE;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {&sun, 1};
+
+    // First-person eyes with the player's near and far planes. How the rebuilt heights round depends on the pose, so
+    // several are drawn: a strict sign test darkened 20% to 98% of the floor in each of them on Apple M5.
+    struct FloorView final
+    {
+        math::Vector3 EyeWorld;
+        math::Vector3 ForwardWorld;
+    };
+    constexpr usize VIEW_COUNT = 4;
+    const StaticArray<FloorView, VIEW_COUNT> views{{{{0, 1.6F, 0}, {0.3F, 0, -1}},
+                                                    {{0, 1.65F, 0}, {0.3F, -0.5F, -1}},
+                                                    {{0.37F, 1.6F, 0.185F}, {0, -1.2F, -1}},
+                                                    {{3.7F, 1.8F, 1.85F}, {0.3F, -0.5F, -1}}}};
+    constexpr float32 FIELD_OF_VIEW_RADIANS = 1;
+    constexpr float32 NEAR_METRES = 0.05F;
+    constexpr float32 FAR_METRES = 10000;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryPerspectiveReverseZ(FIELD_OF_VIEW_RADIANS,
+                                         static_cast<float32>(WIDTH) / HEIGHT,
+                                         NEAR_METRES,
+                                         FAR_METRES,
+                                         viewToClip) == math::MathStatus::Success);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.OrthographicCamera = false;
+    camera.Depth = renderer::DepthConvention::ReverseZ;
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = true;
+    camera.Atmosphere.DirectionToSunWorld = sunWorld;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    uint64 revision = 0;
+    const auto draw = [&](float32 groundHeightMetres, float32 sunIntensity) {
+        camera.Atmosphere.SurfaceAnchorWorld = {0, groundHeightMetres, 0};
+        camera.Atmosphere.SunSourceId = sunIntensity > 0 ? sun.SourceId : 0;
+        sun.Intensity = sunIntensity;
+        renderer::RenderGraphReport report;
+        ++revision;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                         {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                         {&camera, 1},
+                                                         revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs,
+                                                         revision)) == rhi::RasterStatus::Ready);
+        // The first frame draws the sky visibility maps; the second reads them.
+        ReadAtmosphereFrame(fixture);
+        ReadAtmosphereFrame(fixture);
+        Array<uint8> pixels;
+        REQUIRE(pixels.TryAddRange({fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
+        return pixels;
+    };
+    const auto countDifferent = [](const Array<uint8>& first, const Array<uint8>& second) {
+        constexpr int32 READBACK_CODES = 2;
+        usize count = 0;
+        for (uint32 y = 0; y < HEIGHT; ++y)
+        {
+            for (uint32 x = 0; x < WIDTH; ++x)
+            {
+                const usize pixel = GetPixel(x, y);
+                const int32 difference = static_cast<int32>(first[pixel]) - static_cast<int32>(second[pixel]);
+                count += difference > READBACK_CODES || difference < -READBACK_CODES ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    for (const FloorView& view : views)
+    {
+        camera.CameraPosition = view.EyeWorld;
+        REQUIRE(math::TryNormalize(view.ForwardWorld, camera.CameraForward) == math::MathStatus::Success);
+        math::Matrix4 worldToView;
+        REQUIRE(
+            math::TryLookAt(view.EyeWorld, view.EyeWorld + camera.CameraForward, math::Vector3{0, 1, 0}, worldToView) ==
+            math::MathStatus::Success);
+        camera.WorldToClip = viewToClip * worldToView;
+        // With the ground a metre below the floor no rounding reaches it, and the air changes by less than a code.
+        constexpr float32 CLEAR_OF_GROUND_METRES = 1;
+        const Array<uint8> lit = draw(-CLEAR_OF_GROUND_METRES, SOLAR_ILLUMINANCE);
+        const Array<uint8> ambient = draw(-CLEAR_OF_GROUND_METRES, 0);
+        // The Sun reaches every floor pixel; the floor covers at least the lower third of each view.
+        const usize floorPixels = countDifferent(lit, ambient);
+        REQUIRE(floorPixels > static_cast<usize>(WIDTH) * HEIGHT / 3);
+        CAPTURE(view.EyeWorld.X, view.EyeWorld.Y, view.ForwardWorld.Y, floorPixels);
+        CHECK(countDifferent(draw(0, SOLAR_ILLUMINANCE), lit) == 0);
+        // A floor within the ground tolerance below the ground counts as lying on it.
+        constexpr float32 GROUND_TOLERANCE_METRES = LUDUS_ATMOSPHERE_GROUND_TOLERANCE_METRES;
+        CHECK(countDifferent(draw(GROUND_TOLERANCE_METRES / 2, SOLAR_ILLUMINANCE), lit) == 0);
+        // A floor clearly below the ground receives no Sun.
+        static_assert(CLEAR_OF_GROUND_METRES > GROUND_TOLERANCE_METRES);
+        CHECK(countDifferent(draw(CLEAR_OF_GROUND_METRES, SOLAR_ILLUMINANCE), ambient) == 0);
+    }
+}
+
 TEST_CASE("Atmosphere and clouds accept a perspective-flagged view with an affine WorldToClip",
           "[render-graph][atmosphere][gpu][horizon]")
 {

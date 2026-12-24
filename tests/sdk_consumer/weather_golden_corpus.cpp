@@ -1,5 +1,7 @@
 #include "weather_golden_corpus.h"
 
+#include "weather_wind_corpus.h"
+
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
@@ -44,6 +46,12 @@ constexpr usize POSITION_COUNT = 6;
 constexpr uint64 PREVIEW_LEAD_TICKS = 37;
 constexpr usize COMMAND_COUNT = 6;
 constexpr usize CHUNK_PATTERN_COUNT = 3;
+
+// Heights of the wind checks: the ground receiver, and halfway to the cloud wind.
+constexpr float64 RECEIVER_HEIGHT_METRES = 2;
+constexpr float64 CLOUD_WIND_HEIGHT_METRES = 1500;
+constexpr usize WIND_HEIGHT_COUNT = 2;
+constexpr StaticArray<float64, WIND_HEIGHT_COUNT> WIND_HEIGHTS{RECEIVER_HEIGHT_METRES, CLOUD_WIND_HEIGHT_METRES / 2};
 
 struct Position final
 {
@@ -229,6 +237,24 @@ public:
         }
     }
 
+    void WriteVelocity(const WindVelocityCodes& velocity) noexcept
+    {
+        WriteSigned(velocity.X);
+        WriteSigned(velocity.Y);
+        WriteSigned(velocity.Z);
+    }
+
+    void WriteWind(const WindSample& sample) noexcept
+    {
+        WriteUnsigned(sample.Tick);
+        WriteVelocity(sample.Velocity);
+        WriteVelocity(sample.Mean);
+        WriteVelocity(sample.Gust);
+        WriteVelocity(sample.Sources);
+        WriteUnsigned(sample.SourceCount);
+        WriteUnsigned(sample.IsCapped == true ? 1 : 0);
+    }
+
     [[nodiscard]] foundation::Fingerprint128 GetDigest() const noexcept
     {
         return foundation::StableFingerprint128(std::span<const uint8>(mBytes.GetData(), mBytes.GetSize()));
@@ -292,6 +318,23 @@ bool TryRecordCheckpoint(const WeatherSimulation& simulation, uint32 interval, D
         }
         inoutDigest.WriteSample(projected);
         inoutDigest.WriteSample(authored);
+        for (const float64 height : WIND_HEIGHTS)
+        {
+            const foundation::math::Vector3d positionWorld{position.XWorld, height, position.ZWorld};
+            WindSample wind;
+            WindSample projectedWind;
+            if (simulation.TrySampleWind(positionWorld, wind) != WeatherSimulationStatus::Success ||
+                simulation.TryPreviewWind(WeatherPreviewMode::Projected,
+                                          simulation.GetTick() + PREVIEW_LEAD_TICKS,
+                                          positionWorld,
+                                          projectedWind) != WeatherSimulationStatus::Success ||
+                DoSnapshotsMatchTick(simulation, positionWorld) == false)
+            {
+                return false;
+            }
+            inoutDigest.WriteWind(wind);
+            inoutDigest.WriteWind(projectedWind);
+        }
     }
     return true;
 }
@@ -504,6 +547,13 @@ bool TryRunHandoff(const Climate& climate,
             }
         }
         digest.WriteSample(probe);
+        // The ground receiver follows the probe through the same wind the Editor and Play report.
+        WindSample receiver;
+        if (simulation.TrySampleWind({xWorld, RECEIVER_HEIGHT_METRES, 0}, receiver) != WeatherSimulationStatus::Success)
+        {
+            return false;
+        }
+        digest.WriteWind(receiver);
     }
     if (hasInterrupted == false || TryAppendFinalState(simulation, digest) == false)
     {
@@ -579,6 +629,28 @@ bool TryCookGoldenClimate(bool isReordered, uint32 presetRevision, Array<uint8>&
             .FeatherMetres = 0.0,
         },
     };
+    // Two sources overlap in the valley, and the storm there reaches the speed cap.
+    constexpr usize WIND_SOURCE_COUNT = 2;
+    const StaticArray<cook::WindSourceDescription, WIND_SOURCE_COUNT> windSources{
+        cook::WindSourceDescription
+        {
+            .Id = 1,
+            .Kind = format::WindSourceKind::Radial,
+            .CenterWorld = {-100.0, 10.0, 100.0},
+            .RadiusMetres = 250.0,
+            .FalloffMetres = 100.0,
+            .RadialSpeedMetresPerSecond = 8.0,
+        },
+        cook::WindSourceDescription
+        {
+            .Id = 2,
+            .CenterWorld = {-250.0, 20.0, 100.0},
+            .RadiusMetres = 200.0,
+            .FalloffMetres = 150.0,
+            .VelocityWorld = {3.0, 0.5, 14.0},
+        },
+    };
+    StaticArray<cook::WindSourceDescription, WIND_SOURCE_COUNT> orderedWindSources = windSources;
     StaticArray<cook::WeatherPresetSource, PRESET_COUNT> orderedPresets = presets;
     StaticArray<cook::WeatherScheduleSource, SCHEDULE_COUNT> orderedSchedules = schedules;
     StaticArray<cook::WeatherRegionSource, REGION_COUNT> orderedRegions = regions;
@@ -596,7 +668,26 @@ bool TryCookGoldenClimate(bool isReordered, uint32 presetRevision, Array<uint8>&
         {
             orderedRegions[i] = regions[REGION_COUNT - 1 - i];
         }
+        for (usize i = 0; i < WIND_SOURCE_COUNT; ++i)
+        {
+            orderedWindSources[i] = windSources[WIND_SOURCE_COUNT - 1 - i];
+        }
     }
+    const cook::ClimateWindDescription wind
+    {
+        .GroundHeightMetres = 0.0,
+        .CloudHeightMetres = CLOUD_WIND_HEIGHT_METRES,
+        .MaximumSpeedMetresPerSecond = 20.0,
+        .Gust =
+        {
+            .Strength = 0.5,
+            .DirectionX = 2.0,
+            .DirectionZ = -1.0,
+            .TravelSpeedMetresPerSecond = 24.0,
+            .WavelengthMetres = 120.0,
+        },
+        .Sources = orderedWindSources.AsView(),
+    };
     const cook::ClimateSource source
     {
         .Id = 1,
@@ -607,6 +698,7 @@ bool TryCookGoldenClimate(bool isReordered, uint32 presetRevision, Array<uint8>&
         .Presets = {orderedPresets.GetData(), PRESET_COUNT},
         .Schedules = {orderedSchedules.GetData(), SCHEDULE_COUNT},
         .Regions = {orderedRegions.GetData(), REGION_COUNT},
+        .WindOrNull = &wind,
     };
     return cook::TryCookClimate(source, outBytes).Status == cook::ClimateCookStatus::Success;
 }
@@ -685,6 +777,6 @@ bool RunWeatherGoldenCorpus() noexcept
 {
     foundation::Fingerprint128 digest;
     return TryComputeWeatherGoldenDigest(digest) == true && digest == EXPECTED_WEATHER_GOLDEN_DIGEST &&
-           TryComputeHandoffDigest(digest) == true && digest == EXPECTED_HANDOFF_DIGEST;
+           TryComputeHandoffDigest(digest) == true && digest == EXPECTED_HANDOFF_DIGEST && RunGustDelayCorpus() == true;
 }
 } // namespace ludus::gameplay::weather::testing

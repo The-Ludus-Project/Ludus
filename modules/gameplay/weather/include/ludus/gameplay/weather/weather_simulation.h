@@ -8,6 +8,7 @@
 #include <ludus/foundation/containers/fixed_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/wind.h>
 
 /// @file
 /// Deterministic fixed-tick weather simulation (Ludus::GameplayWeather).
@@ -19,8 +20,6 @@
 /// docs/architecture/world-environment.md, "Authored climate and resolved weather".
 namespace ludus::gameplay::weather
 {
-/// Most overrides active at once.
-inline constexpr uint32 MAX_ACTIVE_WEATHER_OVERRIDES = 8;
 /// Most accepted override commands waiting for their apply tick.
 inline constexpr uint32 MAX_PENDING_WEATHER_COMMANDS = 16;
 /// Most events one tick can emit: one per schedule source (default region and each region), one per
@@ -51,7 +50,7 @@ enum class WeatherSimulationStatus : uint8
     DuplicateCommand,
     /// The pending command queue or a caller-owned event output is full.
     CapacityExceeded,
-    /// Advancing would move the tick past the largest representable tick.
+    /// Advancing would move the tick or the cloud displacement past its largest representable value.
     TickOverflow,
     /// Saved state was written by an unsupported state layout version.
     UnsupportedStateVersion,
@@ -278,6 +277,22 @@ struct WeatherConditions final
 /// is for presentation only; gameplay thresholds compare codes.
 [[nodiscard]] WeatherConditions ConvertWeatherChannels(const weather_format::WeatherChannelCodes& channels) noexcept;
 
+/// Exact distance the cloud wind has carried the cloud layer since the authored baseline. One unit is the distance a
+/// wind of 1 mm/s covers in one tick, so adding a tick's wind never rounds.
+struct CloudDisplacementState final
+{
+    /// Toward World +X.
+    int64 X = 0;
+    /// Toward World +Y.
+    int64 Y = 0;
+    /// Toward World +Z.
+    int64 Z = 0;
+
+    /// Displacements compare equal component by component.
+    [[nodiscard]] friend constexpr bool operator==(const CloudDisplacementState&,
+                                                   const CloudDisplacementState&) noexcept = default;
+};
+
 /// Mutable simulation state: everything save and load carry besides the climate identity.
 struct WeatherSimulationState final
 {
@@ -285,6 +300,8 @@ struct WeatherSimulationState final
     uint64 Tick = 0;
     /// Ordinal the next event receives.
     uint64 NextEventOrdinal = 0;
+    /// Accumulated cloud-layer displacement.
+    CloudDisplacementState CloudDisplacement{};
     /// Active overrides in ascending override ID order.
     foundation::FixedArray<WeatherOverrideState, MAX_ACTIVE_WEATHER_OVERRIDES> ActiveOverrides;
     /// Accepted commands in ascending (ApplyTick, OverrideId, Action) order.
@@ -382,7 +399,41 @@ public:
                                                      float64 positionZWorld,
                                                      WeatherSample& outSample) const noexcept;
 
-    /// Return to the authored baseline: tick zero, no overrides or pending commands, event ordinal zero.
+    /// Resolve the shared World wind at a position for the current tick: the authoritative query for gameplay.
+    /// @param positionWorld World position in metres.
+    /// @param outSample Written only on Success.
+    /// @return OutsideDomain for a nonfinite position, X or Z outside the climate domain, or a height beyond 10,000 km.
+    [[nodiscard]] WeatherSimulationStatus TrySampleWind(const foundation::math::Vector3d& positionWorld,
+                                                        WindSample& outSample) const noexcept;
+
+    /// Resolve the shared World wind for a preview tick without changing the simulation, as TryPreview does.
+    /// @param mode Authored schedules only, or the live state projected forward.
+    /// @param previewTick Tick to evaluate; for Projected, at or after GetTick().
+    /// @param positionWorld World position in metres.
+    /// @param outSample Written only on Success; its Tick is previewTick.
+    /// @return PreviewInPast as for TryPreview; OutsideDomain as for TrySampleWind.
+    [[nodiscard]] WeatherSimulationStatus TryPreviewWind(WeatherPreviewMode mode,
+                                                         uint64 previewTick,
+                                                         const foundation::math::Vector3d& positionWorld,
+                                                         WindSample& outSample) const noexcept;
+
+    /// Capture the current tick's wind as an immutable snapshot for presentation. Capturing the same tick at another
+    /// origin yields the same wind, so a floating-origin rebase needs only a new capture.
+    /// @param originWorld World position in metres that the snapshot's offsets start from, usually near the viewer. It
+    ///        may lie outside the climate domain.
+    /// @param outSnapshot Replaced only on Success.
+    /// @return OutsideDomain when a coordinate is nonfinite or beyond 10,000 km.
+    [[nodiscard]] WeatherSimulationStatus TryCaptureWind(const foundation::math::Vector3d& originWorld,
+                                                         WindSnapshot& outSnapshot) const noexcept;
+
+    /// Distance the cloud wind has carried the cloud layer since the authored baseline, in World metres. Every tick
+    /// adds the cloud wind of the tick it leaves at GetCloudDeckSamplePosition, without gusts or sources, so the layer
+    /// moves as one and never jumps when the wind changes, a schedule loops or a save loads. Previews do not
+    /// project it. Zero for an empty simulation.
+    [[nodiscard]] foundation::math::Vector3d GetCloudDisplacementWorld() const noexcept;
+
+    /// Return to the authored baseline: tick zero, no overrides or pending commands, event ordinal and cloud
+    /// displacement zero.
     /// This is the reset path for an incompatible save.
     void ResetToAuthoredBaseline() noexcept;
 
@@ -390,7 +441,8 @@ public:
     /// @param outBytes Replaced only on Success.
     [[nodiscard]] WeatherSimulationStatus TrySaveState(foundation::Array<uint8>& outBytes) const noexcept;
 
-    /// Restore state written by TrySaveState for the same climate blob.
+    /// Restore state written by TrySaveState for the same climate blob. A version 1 state, written before the cloud
+    /// displacement was saved, restores with a zero displacement.
     /// @param bytes Exact saved state, borrowed for the call only.
     /// @return IncompatibleClimate when the save names another climate, climate revision or preset
     ///         revision; the state is unchanged and ResetToAuthoredBaseline is the repair.

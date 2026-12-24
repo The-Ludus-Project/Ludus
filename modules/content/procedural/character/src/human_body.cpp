@@ -1,6 +1,6 @@
 #include <ludus/content/procedural/character/human_body.h>
 
-#include "internal/human_body_model.h"
+#include "internal/human_body_cook.h"
 
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -15,12 +15,8 @@ using namespace foundation::math;
 constexpr uint32 BODY_VERSION = 1;
 constexpr uint32 SURFACE_OPERATOR = 0x48424459;    // HBDY
 constexpr uint32 DEFINITION_OPERATOR = 0x48444546; // HDEF
-constexpr uint32 BODY_SCOPE = 1;
 constexpr uint32 SURFACE_STAGE = 1;
 constexpr uint32 DEFINITION_STAGE = 2;
-constexpr usize PLAN_STAGES = 2;
-constexpr usize SURFACE_INDEX = 0;
-constexpr usize DEFINITION_INDEX = 1;
 /// Halvings of a control range when resolving a measurement request; reaches float64 resolution.
 constexpr usize RESOLUTION_STEPS = 64;
 /// Halvings of the repair interval; locates the boundary to about 1e-12 of the requested value.
@@ -161,73 +157,6 @@ void WriteSurface(const GenerationStage& stage,
         outProduct.Clear();
     }
 }
-
-// Evaluates, checks and measures the shaped body from the canonical model in the stage parameters.
-class SurfaceKernel final : public GenerationStageKernel
-{
-public:
-    GenerationStatus TryExecute(const GenerationStage& stage,
-                                GenerationInputProducts,
-                                GenerationByteWriter& outProduct) noexcept override
-    {
-        BodyModel model;
-        ControlValues values{};
-        if (TryDecodeBodyParameters(stage.Parameters, model, values) == false)
-        {
-            return GenerationStatus::InvalidInput;
-        }
-        BodySurface surface;
-        HumanBodyQuality quality;
-        BodyFailure failure;
-        if (TryEvaluateBody(model, values, surface) == false || TryCheckBody(model, surface, quality, failure) == false)
-        {
-            return GenerationStatus::OutOfMemory;
-        }
-        if (failure.Issue != HumanBodyIssue::None)
-        {
-            return GenerationStatus::ConstraintFailed;
-        }
-        WriteSurface(stage, model, surface, quality, outProduct);
-        if (outProduct.HasFailed() == true || outProduct.GetBytes().IsEmpty() == true)
-        {
-            return GenerationStatus::OutOfMemory;
-        }
-        HumanBody body;
-        return TryReadSurface(stage, outProduct.GetBytes(), body) == true ? GenerationStatus::Success
-                                                                          : GenerationStatus::ConstraintFailed;
-    }
-
-    bool IsValidProduct(const GenerationStage& stage, GenerationInputProducts, Input product) noexcept override
-    {
-        HumanBody body;
-        return TryReadSurface(stage, product, body);
-    }
-};
-
-// Binds the accepted surface to the family material and provenance. A material edit reruns only this stage.
-class DefinitionKernel final : public GenerationStageKernel
-{
-public:
-    GenerationStatus TryExecute(const GenerationStage& stage,
-                                GenerationInputProducts inputs,
-                                GenerationByteWriter& outProduct) noexcept override
-    {
-        if (inputs.GetSize() != 1)
-        {
-            return GenerationStatus::InvalidInput;
-        }
-        outProduct.WriteDigest(ComputeGenerationDigest(stage.Parameters));
-        outProduct.WriteDigest(ComputeGenerationDigest(inputs[0]));
-        return outProduct.HasFailed() == true ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
-    }
-
-    bool IsValidProduct(const GenerationStage& stage, GenerationInputProducts inputs, Input product) noexcept override
-    {
-        GenerationByteReader reader(product);
-        return inputs.GetSize() == 1 && reader.ReadDigest() == ComputeGenerationDigest(stage.Parameters) &&
-               reader.ReadDigest() == ComputeGenerationDigest(inputs[0]) && reader.IsAtEnd() == true;
-    }
-};
 
 void SetControl(const BodyModel& model, uint32 control, ResourceId& outField) noexcept
 {
@@ -401,6 +330,96 @@ bool Passes(const BodyModel& model, const ControlValues& values, BodySurface& in
            TryCheckBody(model, inoutScratch, quality, failure) == true && failure.Issue == HumanBodyIssue::None;
 }
 
+} // namespace
+
+namespace human
+{
+GenerationStatus BodySurfaceKernel::TryExecute(const GenerationStage& stage,
+                                               GenerationInputProducts,
+                                               GenerationByteWriter& outProduct) noexcept
+{
+    BodyModel model;
+    ControlValues values{};
+    if (TryDecodeBodyParameters(stage.Parameters, model, values) == false)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    BodySurface surface;
+    HumanBodyQuality quality;
+    BodyFailure failure;
+    if (TryEvaluateBody(model, values, surface) == false || TryCheckBody(model, surface, quality, failure) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    if (failure.Issue != HumanBodyIssue::None)
+    {
+        return GenerationStatus::ConstraintFailed;
+    }
+    WriteSurface(stage, model, surface, quality, outProduct);
+    if (outProduct.HasFailed() == true || outProduct.GetBytes().IsEmpty() == true)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    HumanBody body;
+    return TryReadSurface(stage, outProduct.GetBytes(), body) == true ? GenerationStatus::Success
+                                                                      : GenerationStatus::ConstraintFailed;
+}
+
+bool BodySurfaceKernel::IsValidProduct(const GenerationStage& stage, GenerationInputProducts, Input product) noexcept
+{
+    HumanBody body;
+    return TryReadSurface(stage, product, body);
+}
+
+GenerationStatus BodyDefinitionKernel::TryExecute(const GenerationStage& stage,
+                                                  GenerationInputProducts inputs,
+                                                  GenerationByteWriter& outProduct) noexcept
+{
+    if (inputs.GetSize() != 1)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    outProduct.WriteDigest(ComputeGenerationDigest(stage.Parameters));
+    outProduct.WriteDigest(ComputeGenerationDigest(inputs[0]));
+    return outProduct.HasFailed() == true ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
+}
+
+bool BodyDefinitionKernel::IsValidProduct(const GenerationStage& stage,
+                                          GenerationInputProducts inputs,
+                                          Input product) noexcept
+{
+    GenerationByteReader reader(product);
+    return inputs.GetSize() == 1 && reader.ReadDigest() == ComputeGenerationDigest(stage.Parameters) &&
+           reader.ReadDigest() == ComputeGenerationDigest(inputs[0]) && reader.IsAtEnd() == true;
+}
+
+bool TryReadSurfaceGeometry(Input product, BodySurface& outSurface) noexcept
+{
+    GenerationByteReader reader(product);
+    (void)reader.ReadDigest();
+    const uint32 vertexCount = reader.ReadUInt32();
+    (void)reader.ReadDigest();
+    (void)reader.ReadDigest();
+    if (vertexCount > MAX_HUMAN_VERTICES || outSurface.Points.TryResize(vertexCount) == false)
+    {
+        return false;
+    }
+    for (Vector3d& point : outSurface.Points)
+    {
+        point = ReadVector(reader);
+    }
+    const uint32 guideCount = reader.ReadUInt32();
+    if (guideCount > MAX_HUMAN_GUIDES || outSurface.Guides.TryResize(guideCount) == false)
+    {
+        return false;
+    }
+    for (Vector3d& guide : outSurface.Guides)
+    {
+        guide = ReadVector(reader);
+    }
+    return reader.HasFailed() == false;
+}
+
 // Explain a surface the kernel rejected: the failed check, the controls that drive it and the largest value of the
 // weaker of them, moved toward zero with every other control fixed, that passes every check.
 void DiagnoseSurface(const BodyModel& model, const ControlValues& values, HumanBodyReport& outReport) noexcept
@@ -455,6 +474,10 @@ void DiagnoseSurface(const BodyModel& model, const ControlValues& values, HumanB
     outReport.HasRepair = true;
 }
 
+} // namespace human
+
+namespace
+{
 void WriteDefinitionParameters(const FamilyModel& family,
                                const BodyModel& model,
                                GenerationByteWriter& outWriter) noexcept
@@ -491,6 +514,83 @@ GenerationStatus CheckRequests(const BodyModel& model,
 }
 } // namespace
 
+namespace human
+{
+GenerationStatus
+TryReadBodyRequest(const HumanBodyInputs& inputs, BodyRequest& outRequest, HumanBodyReport& outReport) noexcept
+{
+    GenerationStatus status = TryReadFamily(inputs.Family, inputs.Mesh, outRequest.Family);
+    if (status != GenerationStatus::Success)
+    {
+        outReport.Document = HumanBodyDocument::Family;
+        outReport.Issue = status == GenerationStatus::InvalidInput || status == GenerationStatus::ConstraintFailed
+                              ? HumanBodyIssue::InvalidDocument
+                              : HumanBodyIssue::None;
+        return status;
+    }
+    status = TryReadBody(inputs.Body, inputs.Targets, outRequest.Family, outRequest.Model, outReport);
+    if (status == GenerationStatus::Success)
+    {
+        status = TryReadRecipe(inputs.Recipe, outRequest.Model, outRequest.Recipe, outReport);
+    }
+    if (status == GenerationStatus::Success)
+    {
+        status = TryResolveControls(outRequest.Model, outRequest.Recipe, outRequest.Values, outReport);
+    }
+    return status;
+}
+
+bool TryPlanBody(const BodyRequest& request,
+                 BodyKernels& inoutKernels,
+                 GenerationStage& outSurface,
+                 GenerationStage& outDefinition) noexcept
+{
+    outSurface.Scope = BODY_SCOPE;
+    outSurface.Stage = SURFACE_STAGE;
+    outSurface.Operator = SURFACE_OPERATOR;
+    outSurface.OperatorVersion = BODY_VERSION;
+    outSurface.Schema = BODY_VERSION;
+    outSurface.KernelOrNull = &inoutKernels.Surface;
+    outDefinition.Scope = BODY_SCOPE;
+    outDefinition.Stage = DEFINITION_STAGE;
+    outDefinition.Operator = DEFINITION_OPERATOR;
+    outDefinition.OperatorVersion = BODY_VERSION;
+    outDefinition.Schema = BODY_VERSION;
+    outDefinition.KernelOrNull = &inoutKernels.Definition;
+    GenerationByteWriter parameters;
+    WriteBodyParameters(request.Model, request.Values, parameters);
+    GenerationByteWriter binding;
+    WriteDefinitionParameters(request.Family, request.Model, binding);
+    return parameters.HasFailed() == false && binding.HasFailed() == false &&
+           outSurface.Parameters.TryAddRange(parameters.GetBytes()) == true &&
+           outDefinition.Parameters.TryAddRange(binding.GetBytes()) == true &&
+           outDefinition.Inputs.TryAdd(BODY_SURFACE_INDEX) == true;
+}
+
+GenerationStatus TryReadBodyResult(const BodyRequest& request,
+                                   const GenerationStage& surface,
+                                   const GenerationCandidate& candidate,
+                                   HumanBody& outBody,
+                                   HumanBodyReport& outReport) noexcept
+{
+    HumanBody body;
+    if (TryReadSurface(surface, candidate.Products[BODY_SURFACE_INDEX].Bytes, body) == false)
+    {
+        return GenerationStatus::ConstraintFailed;
+    }
+    body.ControlCount = request.Model.Controls.GetSize();
+    body.Controls = request.Values;
+    body.Surface = candidate.Products[BODY_SURFACE_INDEX].Output;
+    body.Definition = candidate.Products[BODY_DEFINITION_INDEX].Output;
+    const GenerationStatus status = CheckRequests(request.Model, request.Recipe, body, outReport);
+    if (status == GenerationStatus::Success)
+    {
+        outBody = body;
+    }
+    return status;
+}
+} // namespace human
+
 GenerationStatus TryCookHumanBody(const HumanBodyInputs& inputs,
                                   GenerationCoordinator& inoutCoordinator,
                                   GenerationTrace& inoutTrace,
@@ -498,67 +598,22 @@ GenerationStatus TryCookHumanBody(const HumanBodyInputs& inputs,
                                   HumanBodyReport& outReport) noexcept
 {
     HumanBodyReport report;
-    FamilyModel family;
-    GenerationStatus status = TryReadFamily(inputs.Family, inputs.Mesh, family);
-    if (status != GenerationStatus::Success)
-    {
-        report.Document = HumanBodyDocument::Family;
-        report.Issue = status == GenerationStatus::InvalidInput || status == GenerationStatus::ConstraintFailed
-                           ? HumanBodyIssue::InvalidDocument
-                           : HumanBodyIssue::None;
-        outReport = report;
-        return status;
-    }
-    BodyModel model;
-    BodyRecipe recipe;
-    ControlValues values{};
-    status = TryReadBody(inputs.Body, inputs.Targets, family, model, report);
-    if (status == GenerationStatus::Success)
-    {
-        status = TryReadRecipe(inputs.Recipe, model, recipe, report);
-    }
-    if (status == GenerationStatus::Success)
-    {
-        status = TryResolveControls(model, recipe, values, report);
-    }
+    BodyRequest request;
+    GenerationStatus status = TryReadBodyRequest(inputs, request, report);
     if (status != GenerationStatus::Success)
     {
         outReport = report;
         return status;
     }
 
-    SurfaceKernel surfaceKernel;
-    DefinitionKernel definitionKernel;
-    StaticArray<GenerationStage, PLAN_STAGES> plan;
-    GenerationStage& surface = plan[SURFACE_INDEX];
-    surface.Scope = BODY_SCOPE;
-    surface.Stage = SURFACE_STAGE;
-    surface.Operator = SURFACE_OPERATOR;
-    surface.OperatorVersion = BODY_VERSION;
-    surface.Schema = BODY_VERSION;
-    surface.KernelOrNull = &surfaceKernel;
-    GenerationStage& definition = plan[DEFINITION_INDEX];
-    definition.Scope = BODY_SCOPE;
-    definition.Stage = DEFINITION_STAGE;
-    definition.Operator = DEFINITION_OPERATOR;
-    definition.OperatorVersion = BODY_VERSION;
-    definition.Schema = BODY_VERSION;
-    definition.KernelOrNull = &definitionKernel;
+    BodyKernels kernels;
+    StaticArray<GenerationStage, BODY_PLAN_STAGES> plan;
+    if (TryPlanBody(request, kernels, plan[BODY_SURFACE_INDEX], plan[BODY_DEFINITION_INDEX]) == false)
     {
-        GenerationByteWriter parameters;
-        WriteBodyParameters(model, values, parameters);
-        GenerationByteWriter binding;
-        WriteDefinitionParameters(family, model, binding);
-        if (parameters.HasFailed() == true || binding.HasFailed() == true ||
-            surface.Parameters.TryAddRange(parameters.GetBytes()) == false ||
-            definition.Parameters.TryAddRange(binding.GetBytes()) == false ||
-            definition.Inputs.TryAdd(SURFACE_INDEX) == false)
-        {
-            outReport = report;
-            return GenerationStatus::OutOfMemory;
-        }
+        outReport = report;
+        return GenerationStatus::OutOfMemory;
     }
-    const BorrowedView<const GenerationStage> stages{plan.GetData(), PLAN_STAGES};
+    const BorrowedView<const GenerationStage> stages{plan.GetData(), BODY_PLAN_STAGES};
     GenerationCandidate candidate;
     status = inoutCoordinator.TryBeginCandidate(stages, candidate);
     if (status == GenerationStatus::Success)
@@ -567,21 +622,12 @@ GenerationStatus TryCookHumanBody(const HumanBodyInputs& inputs,
     }
     if (status == GenerationStatus::ConstraintFailed)
     {
-        DiagnoseSurface(model, values, report);
+        DiagnoseSurface(request.Model, request.Values, report);
     }
     HumanBody body;
-    if (status == GenerationStatus::Success &&
-        TryReadSurface(surface, candidate.Products[SURFACE_INDEX].Bytes, body) == false)
-    {
-        status = GenerationStatus::ConstraintFailed;
-    }
     if (status == GenerationStatus::Success)
     {
-        body.ControlCount = model.Controls.GetSize();
-        body.Controls = values;
-        body.Surface = candidate.Products[SURFACE_INDEX].Output;
-        body.Definition = candidate.Products[DEFINITION_INDEX].Output;
-        status = CheckRequests(model, recipe, body, report);
+        status = TryReadBodyResult(request, plan[BODY_SURFACE_INDEX], candidate, body, report);
     }
     if (status == GenerationStatus::Success)
     {

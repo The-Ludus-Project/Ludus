@@ -231,7 +231,7 @@ struct RenderGraphPrograms final
     /// surfaces when a graph that traces rays leaves this false. Requires HasSceneShaderInterface.
     bool HasAnalyticQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
-    /// and every generated header), so RenderGraph::SetRayTileCount may split a sample into row bands. Older
+    /// and every generated header), so RenderGraph::SetRayTileGrid may split a sample into bands. Older
     /// kernels cover the whole image on every dispatch and therefore cannot be tiled.
     bool HasRayTiles = false;
     bool HasLightTransformer =
@@ -368,9 +368,18 @@ struct RenderGraphPassInputs final
     [[nodiscard]] bool operator==(const RenderGraphPassInputs&) const noexcept = default;
 };
 /// Most row bands RenderGraph::SetRayTileCount may split one ray sample into. Each band is a separate
-/// submission, so a long frame-capture sample stays under the GPU watchdog and, in the Editor, under the UI's
-/// frame budget. One band per row of a 1024-row image; see docs/architecture/render-graph-frame-capture.md.
+/// submission, so a long frame-capture sample stays under the GPU watchdog. One band per row of a 1024-row image;
+/// RenderGraph::SetRayTileGrid splits finer. See docs/architecture/render-graph-frame-capture.md.
 inline constexpr foundation::uint32 MAX_RENDER_GRAPH_RAY_TILES = 1024;
+/// Most columns, and most rows, of a RenderGraphRayTileGrid; the cell count then fits 32 bits.
+inline constexpr foundation::uint32 MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT = 16384;
+/// Grid of cells laid over every ray pass's image, from which RenderGraph::SetRayTileGrid forms bands. Cell edges
+/// are floor(cell x extent / cells) on each axis, so passes with different extents split at the same places.
+struct RenderGraphRayTileGrid final
+{
+    foundation::uint32 Columns = 1; ///< Cells across, from one to MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT.
+    foundation::uint32 Rows = 1;    ///< Cells down, from one to MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT.
+};
 /// float4 values per pixel in a ray pass's accumulation buffer: the running sum with the committed
 /// count's uint32 bits in W, then the compensation with the history tag in W (odd after a latched failure).
 inline constexpr foundation::uint32 RENDER_GRAPH_ACCUMULATION_WORDS = 2;
@@ -1550,7 +1559,8 @@ public:
     /// that captures a frame. Each band dispatches every ray pass over the same rows, with the pixel indices,
     /// sample streams and accumulation of an untiled sample, so only the submission boundaries change.
     /// HasPendingSamples and GetSubmittedRaySamples count a sample once its last band was submitted. Call
-    /// between frames at a sample boundary; the count applies to later scenes of this instance too.
+    /// between frames at a sample boundary; the count applies to later scenes of this instance too. The same as
+    /// SetRayTileGrid with one column and tileCount rows.
     /// @param tileCount Bands per sample, from one (whole-image dispatches) to MAX_RENDER_GRAPH_RAY_TILES.
     /// @return Ready when set; InvalidDescription for a count out of range; Unsupported for more than one band
     /// when RenderGraphPrograms::HasRayTiles is false or the plan contains an independent buffer or storage texture
@@ -1558,6 +1568,24 @@ public:
     /// the bands of a sample.
     /// Failure leaves the graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetRayTileCount(foundation::uint32 tileCount) noexcept;
+    /// Split every ray sample into bands of grid cells, rendering one band per Render, as SetRayTileCount does with
+    /// row bands. Bands follow the cells in row-major order. Each holds one cell until SetRayTileCells asks for
+    /// more, so a caller can size every band from the time earlier ones took.
+    /// @param grid Cells per axis; one cell means whole-image dispatches.
+    /// @return Ready when set; InvalidDescription for an axis out of range; Unsupported and InvalidState as for
+    /// SetRayTileCount. Failure leaves the graph unchanged.
+    [[nodiscard]] rhi::RasterStatus SetRayTileGrid(const RenderGraphRayTileGrid& grid) noexcept;
+    /// Set the most cells each later band holds, until the next call or SetRayTileGrid. A band is a rectangle: from
+    /// the start of a grid row it takes as many whole rows as fit in cells; otherwise, or when less than a row
+    /// fits, it takes at most cells cells of the current row. Unlike the grid, this may change between the bands of
+    /// a sample; the bands still cover every pixel once.
+    /// @param cells Most cells per band, at least one; more than the grid holds means the rest of the sample.
+    /// @return Ready when set; InvalidDescription for zero; InvalidState when uninitialized, not Ready or in a
+    /// frame. Failure leaves the graph unchanged.
+    [[nodiscard]] rhi::RasterStatus SetRayTileCells(foundation::uint32 cells) noexcept;
+    /// First cell, in row-major order, of the band the next Render dispatches.
+    /// @return Zero at a sample boundary, without a scene or when uninitialized.
+    [[nodiscard]] foundation::uint32 GetNextRayTileCell() const noexcept;
     /// Select how later frames record the drawable scene. Direct is always admitted. OrderedGraph and
     /// MergedOrderedGraph check the cooked plan against the ordered profile here; their scene-dependent
     /// admission (packets, draw and resource limits) runs in PrepareEncoding, between frames, and a rejection
@@ -1571,7 +1599,8 @@ public:
     /// Copy the lowering of the latest ordered-graph PrepareEncoding; a default report before any attempt.
     [[nodiscard]] RenderGraphExecutionReport GetExecutionReport() const noexcept;
     /// Ray samples submitted for every pixel of the drawable scene: whole frames, or complete rounds of bands
-    /// after SetRayTileCount. Zero without a scene; a replaced scene or camera starts again from zero.
+    /// after SetRayTileCount or SetRayTileGrid. Zero without a scene; a replaced scene or camera starts again from
+    /// zero.
     [[nodiscard]] foundation::uint32 GetSubmittedRaySamples() const noexcept;
     /// Describe the ray work of one sample of the drawable scene, for sizing tiles.
     /// @param outWorkload Receives the pixels and lights; unchanged on failure.

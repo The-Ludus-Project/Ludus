@@ -77,6 +77,51 @@ struct Fixture
         },
     };
 
+    StaticArray<cook::WindSourceDescription, 2> WindSources{
+        cook::WindSourceDescription
+        {
+            .Id = 6,
+            .Kind = format::WindSourceKind::Radial,
+            .CenterWorld = {10.0, 2.0, -20.0},
+            .RadiusMetres = 30.0,
+            .FalloffMetres = 12.5,
+            .VelocityWorld = {9.0, 9.0, 9.0},
+            .RadialSpeedMetresPerSecond = -4.25,
+        },
+        cook::WindSourceDescription
+        {
+            .Id = 1,
+            .CenterWorld = {-50.0, 0.0, 0.0},
+            .RadiusMetres = 5.0,
+            .FalloffMetres = 5.0,
+            .VelocityWorld = {1.5, 0.0, -2.0},
+            .RadialSpeedMetresPerSecond = 9.0,
+        },
+    };
+    cook::ClimateWindDescription Wind
+    {
+        .GroundHeightMetres = -5.0,
+        .CloudHeightMetres = 1200.0,
+        .MaximumSpeedMetresPerSecond = 45.5,
+        .Gust =
+        {
+            .Strength = 0.25,
+            .DirectionX = 3.0,
+            .DirectionZ = -4.0,
+            .TravelSpeedMetresPerSecond = 15.0,
+            .WavelengthMetres = 75.0,
+        },
+        .Sources = {},
+    };
+
+    cook::ClimateSource MakeWindSource()
+    {
+        cook::ClimateSource source = MakeSource();
+        Wind.Sources = WindSources.AsView();
+        source.WindOrNull = &Wind;
+        return source;
+    }
+
     cook::ClimateSource MakeSource()
     {
         Schedules[0].Entries = {RegionEntries.GetData(), RegionEntries.GetSize()};
@@ -311,7 +356,7 @@ TEST_CASE("The loader rejects malformed blobs with the matching format rule", "[
           format::WeatherFormatStatus::InvalidMagic);
     constexpr usize VERSION_OFFSET = 8;
     Array<uint8> version = bytes;
-    version[VERSION_OFFSET] = 2;
+    version[VERSION_OFFSET] = format::FORMAT_VERSION + 1;
     CHECK(runtime::TryLoadClimate({version.GetData(), version.GetSize()}, climate) ==
           format::WeatherFormatStatus::UnsupportedVersion);
     // Swap the two preset IDs (first field of each preset record) to break canonical order.
@@ -324,4 +369,171 @@ TEST_CASE("The loader rejects malformed blobs with the matching format rule", "[
     CHECK(climate.IsEmpty() == true);
     CHECK(runtime::TryLoadClimate({bytes.GetData(), bytes.GetSize()}, climate) == format::WeatherFormatStatus::Success);
     CHECK(climate.IsEmpty() == false);
+}
+
+TEST_CASE("Authored wind cooks to version 2 records after an unchanged version 1 layout", "[weather][cook][wind]")
+{
+    Fixture fixture;
+    const Array<uint8> calm = CookOrFail(fixture.MakeSource());
+    const Array<uint8> windy = CookOrFail(fixture.MakeWindSource());
+    CHECK(windy.GetSize() == calm.GetSize() + format::WIND_PROFILE_RECORD_BYTES + 2 * format::WIND_SOURCE_RECORD_BYTES);
+    runtime::Climate climate;
+    REQUIRE(runtime::TryLoadClimate(calm.AsView(), climate) == format::WeatherFormatStatus::Success);
+    CHECK(climate.GetHeader().FormatVersion == format::FORMAT_VERSION_1);
+    REQUIRE(runtime::TryLoadClimate(windy.AsView(), climate) == format::WeatherFormatStatus::Success);
+    CHECK(climate.GetHeader().FormatVersion == format::FORMAT_VERSION_2);
+    const format::WindProfileRecord& profile = climate.GetWindProfile();
+    CHECK(profile.GroundHeight == -5000);
+    CHECK(profile.CloudHeight == 1200000);
+    CHECK(profile.MaximumSpeed == 45500);
+    CHECK(profile.GustStrength == 16384);
+    // 75 m and 15 m/s at 60 ticks per second: 300 ticks per gust, travelling along (0.6, -0.8).
+    constexpr ludus::foundation::float64 TURN = 18446744073709551616.0;
+    const auto isNear = [](ludus::foundation::float64 value, ludus::foundation::float64 expected) {
+        const ludus::foundation::float64 difference = value - expected;
+        const ludus::foundation::float64 tolerance = 1.0e-12;
+        return difference <= tolerance && difference >= -tolerance;
+    };
+    CHECK(isNear(static_cast<ludus::foundation::float64>(profile.GustPhaseStep) / TURN * 300.0, 1.0) == true);
+    CHECK(isNear(static_cast<ludus::foundation::float64>(profile.GustWaveX) / TURN * 75000.0, 0.6) == true);
+    CHECK(isNear(static_cast<ludus::foundation::float64>(profile.GustWaveZ) / TURN * 75000.0, -0.8) == true);
+
+    REQUIRE(climate.GetWindSources().GetSize() == 2);
+    // The unused field of each kind does not reach the record, so equal winds cook to equal bytes.
+    CHECK(climate.GetWindSources()[0] == format::WindSourceRecord
+    {
+        .Id = 1,
+        .CenterX = -50000,
+        .Radius = 5000,
+        .Falloff = 5000,
+        .VelocityX = 1500,
+        .VelocityZ = -2000,
+    });
+    CHECK(climate.GetWindSources()[1] == format::WindSourceRecord
+    {
+        .Id = 6,
+        .Kind = format::WindSourceKind::Radial,
+        .CenterX = 10000,
+        .CenterY = 2000,
+        .CenterZ = -20000,
+        .Radius = 30000,
+        .Falloff = 12500,
+        .RadialSpeed = -4250,
+    });
+
+    SwapValues(fixture.WindSources[0], fixture.WindSources[1]);
+    CHECK(AreEqual(CookOrFail(fixture.MakeWindSource()), windy) == true);
+    for (usize size = calm.GetSize(); size < windy.GetSize(); ++size)
+    {
+        CHECK(runtime::TryLoadClimate({windy.GetData(), size}, climate) == format::WeatherFormatStatus::Truncated);
+    }
+    // A zero strength disables the gust and ignores its other fields.
+    fixture.Wind.Gust = { .DirectionX = 0, .TravelSpeedMetresPerSecond = -1 };
+    REQUIRE(runtime::TryLoadClimate(CookOrFail(fixture.MakeWindSource()).AsView(), climate) ==
+            format::WeatherFormatStatus::Success);
+    CHECK(climate.GetWindProfile().GustPhaseStep == 0);
+}
+
+TEST_CASE("Gusts cook at the ends of their admitted ranges", "[weather][cook][wind]")
+{
+    Fixture fixture;
+    fixture.Wind.Gust =
+    {
+        .Strength = 1.0,
+        .DirectionX = -1.0e-300,
+        .DirectionZ = 0.0,
+        .TravelSpeedMetresPerSecond = 7.5,
+        .WavelengthMetres = 1.0,
+    };
+    // One metre at 7.5 m/s takes exactly eight ticks.
+    runtime::Climate climate;
+    REQUIRE(runtime::TryLoadClimate(CookOrFail(fixture.MakeWindSource()).AsView(), climate) ==
+            format::WeatherFormatStatus::Success);
+    CHECK(climate.GetWindProfile().GustWaveX == -format::MAX_GUST_WAVE_CODE);
+    CHECK(climate.GetWindProfile().GustPhaseStep == format::MAX_GUST_PHASE_STEP);
+    fixture.Wind.Gust.DirectionZ = 1.0e300;
+    fixture.Wind.Gust.WavelengthMetres = 100000.0;
+    fixture.Wind.Gust.TravelSpeedMetresPerSecond = 0.001;
+    CHECK(runtime::TryLoadClimate(CookOrFail(fixture.MakeWindSource()).AsView(), climate) ==
+          format::WeatherFormatStatus::Success);
+    CHECK(climate.GetWindProfile().GustWaveX == 0);
+}
+
+TEST_CASE("Wind cook failures name the source and the field", "[weather][cook][wind]")
+{
+    constexpr ludus::foundation::float64 NOT_A_NUMBER = std::numeric_limits<ludus::foundation::float64>::quiet_NaN();
+    Fixture fixture;
+    const auto checkProfile = [&fixture](cook::ClimateWindField field) {
+        const cook::ClimateCookResult result = CookExpectingFailure(fixture.MakeWindSource());
+        CHECK(result.Status == cook::ClimateCookStatus::ValueOutOfRange);
+        CHECK(result.Subject == cook::ClimateCookSubject::Wind);
+        CHECK(result.Detail == static_cast<uint32>(field));
+    };
+    const auto checkSource = [&fixture](cook::ClimateCookStatus status, uint32 id, cook::ClimateWindField field) {
+        const cook::ClimateCookResult result = CookExpectingFailure(fixture.MakeWindSource());
+        CHECK(result.Status == status);
+        CHECK(result.Subject == cook::ClimateCookSubject::WindSource);
+        CHECK(result.SubjectId == id);
+        CHECK(result.Detail == static_cast<uint32>(field));
+    };
+    SECTION("Heights")
+    {
+        fixture.Wind.CloudHeightMetres = -5.0;
+        checkProfile(cook::ClimateWindField::Heights);
+        fixture.Wind.CloudHeightMetres = 99996.0;
+        checkProfile(cook::ClimateWindField::Heights);
+    }
+    SECTION("Speed cap")
+    {
+        fixture.Wind.MaximumSpeedMetresPerSecond = 0.0;
+        checkProfile(cook::ClimateWindField::MaximumSpeed);
+        fixture.Wind.MaximumSpeedMetresPerSecond = 260.1;
+        checkProfile(cook::ClimateWindField::MaximumSpeed);
+    }
+    SECTION("Gust")
+    {
+        fixture.Wind.Gust.Strength = 1.01;
+        checkProfile(cook::ClimateWindField::GustStrength);
+        fixture.Wind.Gust.Strength = 0.5;
+        fixture.Wind.Gust.DirectionX = 0.0;
+        fixture.Wind.Gust.DirectionZ = 0.0;
+        checkProfile(cook::ClimateWindField::GustDirection);
+        fixture.Wind.Gust.DirectionZ = std::numeric_limits<ludus::foundation::float64>::infinity();
+        checkProfile(cook::ClimateWindField::GustDirection);
+        fixture.Wind.Gust.DirectionZ = 1.0;
+        fixture.Wind.Gust.TravelSpeedMetresPerSecond = 0.0;
+        checkProfile(cook::ClimateWindField::GustTravelSpeed);
+        fixture.Wind.Gust.TravelSpeedMetresPerSecond = 15.0;
+        fixture.Wind.Gust.WavelengthMetres = 0.5;
+        checkProfile(cook::ClimateWindField::GustWavelength);
+        fixture.Wind.Gust.WavelengthMetres = 1.9;
+        checkProfile(cook::ClimateWindField::GustPeriod);
+    }
+    SECTION("Sources")
+    {
+        fixture.WindSources[1].Id = 6;
+        checkSource(cook::ClimateCookStatus::DuplicateId, 6, cook::ClimateWindField::Record);
+        fixture.WindSources[1].Id = 0;
+        checkSource(cook::ClimateCookStatus::InvalidArgument, 0, cook::ClimateWindField::Record);
+        fixture.WindSources[1].Id = 1;
+        fixture.WindSources[1].CenterWorld.X = -100.5;
+        checkSource(cook::ClimateCookStatus::InvalidBounds, 1, cook::ClimateWindField::Center);
+        fixture.WindSources[1].CenterWorld.X = -50.0;
+        fixture.WindSources[1].RadiusMetres = 10001.0;
+        checkSource(cook::ClimateCookStatus::ValueOutOfRange, 1, cook::ClimateWindField::Radius);
+        fixture.WindSources[1].RadiusMetres = 4.0;
+        checkSource(cook::ClimateCookStatus::ValueOutOfRange, 1, cook::ClimateWindField::Falloff);
+        fixture.WindSources[1].RadiusMetres = 5.0;
+        fixture.WindSources[1].VelocityWorld.Y = NOT_A_NUMBER;
+        checkSource(cook::ClimateCookStatus::ValueOutOfRange, 1, cook::ClimateWindField::Velocity);
+    }
+    SECTION("Too many sources")
+    {
+        StaticArray<cook::WindSourceDescription, format::MAX_WIND_SOURCES + 1> sources{};
+        cook::ClimateSource source = fixture.MakeWindSource();
+        fixture.Wind.Sources = sources.AsView();
+        const cook::ClimateCookResult result = CookExpectingFailure(source);
+        CHECK(result.Status == cook::ClimateCookStatus::CapacityExceeded);
+        CHECK(result.Subject == cook::ClimateCookSubject::Wind);
+    }
 }

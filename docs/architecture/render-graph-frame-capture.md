@@ -571,7 +571,8 @@ submission: one `RenderGraph::Render`, one command buffer.
 - `RenderGraphCaptureSettings::TileCount` defaults to zero, which means
   `ComputeRenderGraphCaptureTileCount` of the scene's workload. #3214 replaced
   this with bands sized from measured time and raised `MAX_RENDER_GRAPH_RAY_TILES`
-  to 1024. See [Editor frame interval during captures](#editor-frame-interval-during-captures).
+  to 1024, and #3829 sizes each band from a grid of cells. See
+  [Column tiles for costly rows](#column-tiles-for-costly-rows).
 - That estimate charges each pixel one camera query plus two shadow queries per
   light. The shadow queries are capped at the capture maximum of 256, since a
   kernel cannot exceed its linked budget. Each query costs the measured 8 ns, and
@@ -751,7 +752,8 @@ arrangement on screen:
   with a field, divided by a `QSplitter`.
 - Mouse events on the splitter handle move it 12 pixels per event; key clicks type
   into the field. Paint events of the panel and the field are the widget frames, and
-  `QQuickWindow::frameSwapped` gives the viewport frames.
+  `QQuickWindow::frameSwapped` gives the viewport frames. Both drags start from the
+  same splitter position ([why](#a-harness-artifact)).
 - A **graph** capture is serviced as the Reference window services one: a
   zero-interval GUI timer that yields to an open viewport submission, with the
   viewport's preparation paused (`RenderPreview::BeginGpuCapture`). Stop releases
@@ -881,9 +883,9 @@ The refresh itself is now [spread over service ticks](#rt1-display-refresh).
 
 The trial changed how automatic bands are chosen. The first sample renders one band
 per row, up to `MAX_RENDER_GRAPH_RAY_TILES`, now 1024. The capture times each band
-from recording to observed completion. At every sample boundary
-`ComputeRenderGraphCaptureMeasuredTileCount` scales the band count so the longest
-band would take `RenderGraphCaptureSettings::TileNanoseconds`. A viewport graph
+from recording to observed completion. At every sample boundary it scaled the band
+count so the longest band would take `RenderGraphCaptureSettings::TileNanoseconds`;
+[column tiles](#column-tiles-for-costly-rows) have since replaced that. A viewport graph
 capture targets `VIEWPORT_GRAPH_CAPTURE_TILE_NANOSECONDS`, 33 ms, a third of the
 budget. Other captures keep the quarter second, now measured rather than estimated.
 Fixed band counts tried before the trial showed the trend:
@@ -905,9 +907,10 @@ Fixed band counts tried before the trial showed the trend:
   afterwards. That is 30 times below the two-second TDR default, where the estimated
   bands were 1.4 s.
 - **Remaining miss.** Every sample's longest band took about 57 ms, twice the mean of
-  25 ms, so some rows of this scene cost twice the others. One band per row is the
-  finest layout, so the maximum stays near 110 ms: 10% over budget on this stress
-  scene. Median and p95 match the control.
+  25 ms, so some rows of this scene cost twice the others. One band per row was the
+  finest layout, and the maximum stayed near 110 ms: 10% over budget on this stress
+  scene. Median and p95 match the control. #3829 found that costly rows were only
+  one of three causes; see [the next section](#column-tiles-for-costly-rows).
 
 ### Decision
 
@@ -918,10 +921,9 @@ package or a pass that bands cannot split renders whole samples when the estimat
 needs one band, and fails as before when it needs more.
 
 The misses that remain have their own causes:
-- **Rows costlier than the target.** A band cannot be smaller than a row, and on this
-  scene a row takes up to 57 ms. Splitting a costly row into column tiles, or keeping
-  the next band queued so the GPU does not wait between bands, is
-  [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
+- **Rows costlier than the target.** A band could not be smaller than a row, and on this
+  scene a row takes up to 57 ms. [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829)
+  splits them; see [Column tiles for costly rows](#column-tiles-for-costly-rows).
 - **RT1 display refresh.** RT1 copied and tone mapped its whole image on the GUI
   thread. The next section describes the fix.
 - **Vulkan and Direct3D 12.** Neither is measured. [Backend coverage](#backend-coverage)
@@ -1050,6 +1052,161 @@ load hardly changes; the others are wall time.
   CPU time, and starting a graph capture one of 61 to 85 ms. Completing the raster frame
   takes 53 to 68 ms, and a graph read-back 16 to 46 ms. They happen with both refreshes
   and are not part of either.
+
+### Column tiles for costly rows
+
+[#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829) set out to bring the
+graph scenario's drag maximum under 100 ms. Three separate causes set that maximum:
+rows costlier than the target, the first use of a compute pipeline, and the harness
+itself.
+
+**Layout.** `RenderGraph::SetRayTileGrid` lays a grid of cells over every ray pass's
+image. A cell is at least 64 pixels of whole workgroups: 64 × 1, or 8 × 8 for an
+8 × 8 kernel. A band is a run of cells in row-major order, either whole rows or part
+of one row, and every pass of a frame dispatches the same rectangle of its image.
+`SetRayTileCells` may change the size of each band, because the bands still cover
+every pixel once.
+
+**Sizing.** `CaptureTilePlan` (`render_graph_capture_tiles.h`) keeps the latest time
+per cell and sizes each band toward `TileNanoseconds`. The capture only learns that a
+band has completed when the Editor next calls `Service`, so it keeps two bounds: when
+the band was last seen running, and when it was first seen complete.
+
+- A row whose lower bound exceeds the target is split into equal parts. Rows whose
+  upper bounds fit the target together are merged. Between the two, a row is one band.
+- Before a cell is measured, its prediction is the upper bound of the last band's time
+  per cell or of the cell above, whichever is longer. Unmeasured bands start at 8 cells,
+  at most double and stop at 32 cells.
+- Unless the row's upper bound fits the target, its parts at most double from one sample
+  to the next. A part that finishes before the first look has a lower bound of zero, so
+  without this limit a costly row would merge back into one band in every other sample.
+- No band has fewer than 8 cells (512 pixels). The time includes waits behind other GPU
+  work, so without a floor a busy queue would shrink the bands without end.
+
+An earlier version of this change judged both decisions by the upper bound. Bands of 10
+and of 30 cells were then both seen complete after about 23 ms, so a row that had once
+been split behind other work looked too costly to merge again. A 16-sample capture on a
+loaded machine used 1,708 to 2,286 bands per sample instead of about 1,024 and took
+680 s, against 412 s with one band per row.
+
+The floor comes from a sweep of the band size on the scene below. The median observed
+band time was 12 ms for every size from 64 to 960 pixels, then 23 ms at about 1,800
+pixels, 34 ms at 3,840 and 60 ms at 7,680. Smaller bands add submissions without
+shortening the observed time.
+
+**Why not queue a second band.** The issue's alternative keeps the next band queued so
+the GPU never waits for the GUI thread. A Qt frame would then wait behind two bands
+instead of one, which lengthens the interval this change is meant to shorten.
+
+#### First use of a pipeline
+
+The first command buffer that used the graph's path-tracing kernel waited in the Metal
+driver before its GPU work started, between `kernelStartTime` and `kernelEndTime`. The
+wait was 50 to 196 ms, even for a band of 512 pixels, and later dispatches of the same
+pipeline took about 5 ms. The commands behind it on the queue wait too, including Qt
+Quick's frame, so smaller bands cannot remove it.
+
+`MetalComputePreparation` now uses each compute pipeline once on a queue of its own
+when the pipeline is created, on the preparation worker. The dispatch has zero
+threadgroups, taken from an indirect buffer because Metal's API validation rejects a
+zero count passed directly. A zeroed placeholder fills every buffer binding. Encoding the
+pipeline without a dispatch was not enough. Pipelines that also bind textures,
+samplers, threadgroup memory or acceleration structures skip this step.
+
+Each variant below ran twice, alternating, on the scene of the table below:
+
+| At pipeline creation | First band of the capture |
+| --- | --- |
+| Nothing | 378 and 189 ms |
+| Pipeline encoded, no dispatch | 185 and 109 ms |
+| Indirect dispatch of zero threadgroups (adopted) | 62 and 73 ms |
+
+#### A harness artifact
+
+Some gaps of 112 to 122 ms had nothing to do with the GPU. The capture's drag started
+where the control's drag had left the splitter. From there the handle could reach the
+panel's minimum width and stay there for six events, so nothing needed a repaint.
+The harness now restores the splitter before the capture, and the record's
+`maximumOffsetMilliseconds` tells where in the window the longest gap started. The
+112.3 ms of the #3214 table is the same length as this artifact, so that run may have
+overstated the miss.
+
+#### Measurements
+
+The scene is that of the #3214 trial: 1920 × 1080, 32 emissive triangles, Apple M5,
+Metal, macOS 26.6, AC power, 2026-12-23 and 24. "Old" is one band per row without the
+first use at pipeline creation. Other work ran on the machine throughout, so each table
+names its load.
+
+**One sample, moderate load, final build.** The final build (`3e78c6f10`) alternated
+with the old behaviour in three pairs. The CPU was 36 to 54% idle and the load average 7
+to 17 when the runs started, and the screen was locked throughout:
+
+| Behaviour | Drag: widget | Drag: viewport | Total |
+| --- | --- | --- | --- |
+| Old | 86, **101, 168** ms | **129, 139, 224** ms | 27.6–28.6 s |
+| Final | 36, 72, 73 ms | 40, 76, 85 ms | 27.2–28.3 s |
+
+**One sample, moderate load, each cause.** An earlier build held every variant and
+alternated them. The load average was 9 to 19 and the CPU 30 to 50% idle when the runs
+started. Each cell gives the lowest and highest run maximum in milliseconds:
+
+| Bands | Pipeline used at creation | Runs | Drag: widget | Drag: viewport | Total |
+| --- | --- | --- | --- | --- | --- |
+| One per row (#3214) | No | 3 | 72–**164** | **119–236** | 29.7–30.4 s |
+| One per row | Yes | 2 | 55–64 | 69–88 | 29.5–30.3 s |
+| Column tiles | No | 2 | **203** | **238–250** | 31.5–39.0 s |
+| Column tiles (adopted) | Yes | 3 | 38–60 | 57–91 | 30.5–31.9 s |
+
+This build (`d70bc5cc6`) preceded the two bounds above, which only change later samples:
+over 736,639 bands of simulated first samples with random band times, both versions
+chose the same size every time. The last run of the second and third rows started at a
+load average of 24 and 42, so the table leaves both out; they reached 188 and 355 ms.
+
+**One sample, saturated machine.** The final build alternated with the old behaviour.
+The CPU was 0% idle and the load average 31 to 71 when the runs started:
+
+| Behaviour | Runs | Drag: widget | Drag: viewport | Total |
+| --- | --- | --- | --- | --- |
+| Old | 3 | **372–602** | **310–497** | 30.7–34.1 s |
+| Final | 3 | 93–**151** | **129–242** | 31.7–62.6 s |
+
+**Sixteen samples, saturated machine.** The final build and the old behaviour alternated
+in three pairs at 0% idle CPU. The saturated one-sample runs above and pair 1 used
+`743880366`, pairs 2 and 3 `3e78c6f10`, a later merge of `develop` with the same capture
+code:
+
+| Pair | Load at start: final, old | Final | Old | Drag, final: widget, viewport | Drag, old |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 67, 94 | 490.5 s | 1483.0 s | 628, 620 ms | 2472, 3195 ms |
+| 2 | 69, 80 | 416.7 s | 402.1 s | 123, 160 ms | 234, 262 ms |
+| 3 | 66, 66 | 408.4 s | 411.2 s | **63, 84 ms** | 327, 319 ms |
+
+- **Drag.** At moderate load the adopted behaviour stayed under 100 ms in all six runs.
+  Most of the gain comes from using the pipeline at creation: the ranges of column tiles
+  and of rows overlap once both have it.
+- **A saturated machine can still miss the budget.** Five of the six saturated final
+  runs exceeded 100 ms in the viewport, though each was below the old run of its pair.
+  The control, which has no capture, reached 109 ms in one of the one-sample runs and
+  321 ms in pair 1.
+- **Images.** Every one-sample run with 32 triangles gave the same digest of means and
+  counts (`618d7955…`), whatever the bands and the load, and every 16-sample run gave
+  `45afb0ef…`.
+- **Screen lock.** Besides the first table, the screen was locked in the first run of
+  three variants of the second, all but column tiles without the first use, in the first
+  pair of the third and in pair 2 of the fourth.
+- **128 triangles.** This scene was only measured on a saturated machine with the
+  earlier build, where both layouts exceeded 100 ms in both runs. One run with column
+  tiles had frame gaps and bands of 1.0 s, whose cause was not established. It has no
+  usable comparison.
+- **TDR margin.** The longest band of the final 16-sample runs took 155, 335 and 621 ms,
+  including the wait behind other GPU work, against the 2 s default of Windows' GPU
+  watchdog. The earlier build's saturated 128-triangle run reached 1.0 s, so a busy
+  queue can use up half of the margin.
+- **Capture time.** Pairs 2 and 3 average 412.6 s for the final build and 406.7 s for
+  the old behaviour, 1.5% less, against 414 s for the measured bands of #3214. The first
+  sample used 1,147 to 2,089 bands, and later ones settled at 1,080 to 1,096. Pair 1 ran
+  while the load rose from 67 to 147 and says little about either layout.
 
 ## Open questions
 

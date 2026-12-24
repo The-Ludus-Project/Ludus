@@ -2258,7 +2258,7 @@ packages dispatch the same reflected dimensions; device limits still apply.
 
 Runtime package version 28 links ray kernels against a 240-byte ray uniform. Its
 last 16 bytes name the dispatched tile region. A frame capture can then submit
-each sample as row bands, below the GPU timeout; see
+each sample as bands of rows or column tiles, below the GPU timeout; see
 [tiled submission](../architecture/render-graph-frame-capture.md#phase-4b-implementation-notes).
 Authored callbacks see the same `RayLaunch` pixel and extent either way. Rebuild an
 older graph to capture it in bands; it still runs interactively unchanged.
@@ -14209,6 +14209,12 @@ node IDs receive unique suffixes and internal endpoints are remapped. Links to
 unselected nodes and the configuration’s input/output declarations are excluded. Reconnect
 those boundaries in the destination. Paste and group removal each have one undo
 step. Save writes the edited graph file.
+
+Nodes can also be deleted while an external source conflict is unresolved. The
+deletion edits only the draft, and **Save** still refuses to replace a file that
+changed on disk. Resolve the conflict, or let a running graph job finish, before
+renaming a node; a refused **Rename Node...** shows the reason and the repair in
+the status line.
 
 The Graph sources tree supports the same copy/paste operations for node rows in
 one configuration. Right-clicking a selected row keeps the selected group; a

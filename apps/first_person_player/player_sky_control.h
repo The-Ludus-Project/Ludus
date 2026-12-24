@@ -18,6 +18,12 @@ struct PlayerSkyFrame final
     foundation::float64 SimulationSeconds = 0;
     foundation::uint64 GameplayTick = 0;
     foundation::math::Vector3d EyeWorld;
+    /// Whether the World has weather to present.
+    bool HasWeather = false;
+    /// World wind at the eye in metres per second; zero without weather.
+    foundation::math::Vector3d WindWorld;
+    /// Distance the cloud wind has carried the clouds, in World metres.
+    foundation::math::Vector3d CloudDisplacementWorld;
 };
 
 /// Reads Editor commands and acknowledges them only after a frame has presented.
