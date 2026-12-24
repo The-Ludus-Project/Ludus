@@ -221,12 +221,28 @@ void AppendLines(const terrain::TerrainFieldGrid& grid,
     {
         QList<math::Vector3> lineMesh;
         lineMesh.reserve(static_cast<qsizetype>(segment.PointCount));
+        bool wasLake = false;
         for (uint32 point = segment.FirstPoint; point < segment.FirstPoint + segment.PointCount; ++point)
         {
-            const math::Vector3 groundMesh = positionsMesh[static_cast<qsizetype>(water.RiverPoints[point])];
+            const uint32 sample = water.RiverPoints[point];
+            const bool isLake = water.Water[sample] == terrain::TerrainWaterKind::Lake;
+            if (wasLake == true && isLake == true)
+            {
+                // The shoreline shows the lake; the route that drainage takes across its flat surface does not matter.
+                if (lineMesh.size() > 1)
+                {
+                    outBuild.LinesMesh.append(Move(lineMesh));
+                }
+                lineMesh.clear();
+            }
+            const math::Vector3 groundMesh = positionsMesh[static_cast<qsizetype>(sample)];
             lineMesh.append({groundMesh.X, water.RiverLevelsMetres[point], groundMesh.Z});
+            wasLake = isLake;
         }
-        outBuild.LinesMesh.append(Move(lineMesh));
+        if (lineMesh.size() > 1)
+        {
+            outBuild.LinesMesh.append(Move(lineMesh));
+        }
     }
     for (const terrain::TerrainShoreLoop& loop : water.ShoreLoops)
     {

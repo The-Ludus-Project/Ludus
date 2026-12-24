@@ -3,7 +3,6 @@
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
@@ -65,8 +64,8 @@ QString FormatMetres(float32 value)
 } // namespace
 
 WorldTerrainWaterEditor::WorldTerrainWaterEditor(QWidget* parent)
-    : QWidget(parent), mAuthor(new QCheckBox(QStringLiteral("Edit outlets, lakes and crossings"), this)),
-      mRows(new QWidget(this)), mForm(new QFormLayout(mRows)), mList(new QListWidget(mRows)),
+    : QWidget(parent), mAuthor(new QCheckBox(QStringLiteral("Edit lakes and outlets"), this)), mRows(new QWidget(this)),
+      mForm(new QFormLayout(mRows)), mList(new QListWidget(mRows)),
       mAddOutlet(new QPushButton(QStringLiteral("Place outlet"), mRows)),
       mAddLake(new QPushButton(QStringLiteral("Place lake"), mRows)),
       mAddCrossing(new QPushButton(QStringLiteral("Place crossing"), mRows)),
@@ -105,13 +104,13 @@ WorldTerrainWaterEditor::WorldTerrainWaterEditor(QWidget* parent)
     mAddCrossing->setObjectName(QStringLiteral("worldTerrainWaterAddCrossing"));
     mAddCrossing->setToolTip(QStringLiteral("Click both landings of a bridge or ford. Rivers pass between them and "
                                             "leave the landing ground uncut."));
-    QHBoxLayout* placement = new QHBoxLayout;
+    // The panel column is narrow, so the actions stack and long rows wrap instead of scrolling sideways.
+    mForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     for (QPushButton* button : {mAddOutlet, mAddLake, mAddCrossing})
     {
         button->setCheckable(true);
-        placement->addWidget(button);
+        mForm->addRow(button);
     }
-    mForm->addRow(placement);
     mList->setObjectName(QStringLiteral("worldTerrainWaterList"));
     mList->setAccessibleName(QStringLiteral("Outlets, lakes and crossings"));
     mList->setFixedHeight(fontMetrics().lineSpacing() * VISIBLE_LIST_ROWS);

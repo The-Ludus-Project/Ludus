@@ -973,7 +973,7 @@ moves the channels. The fields, routing and carving are described in
 
 #### Author rivers and lakes
 
-Turn on **Carve rivers**, then **Edit outlets, lakes and crossings** to decide
+Turn on **Carve rivers**, then **Edit lakes and outlets** to decide
 where water goes. This solves the rivers after the sculpt strokes, so a stroke
 moves them. With the setting off, terrain keeps the original carve and its exact
 result. Placement works in the viewport and stops after one constraint:

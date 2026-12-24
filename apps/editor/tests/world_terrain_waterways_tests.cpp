@@ -108,7 +108,7 @@ constexpr math::Vector2 HOLLOW{38, 4};
     return world;
 }
 
-[[nodiscard]] QJsonObject MakeRecipe(const WorldDocument& world)
+[[nodiscard]] QJsonObject MakeDefaultRecipe(const WorldDocument& world)
 {
     QJsonObject recipe;
     for (const QJsonValue value :
@@ -118,6 +118,12 @@ constexpr math::Vector2 HOLLOW{38, 4};
         recipe.insert(property.value(QStringLiteral("id")).toString(), property.value(QStringLiteral("default")));
     }
     recipe.insert(QStringLiteral("rivers"), true);
+    return recipe;
+}
+
+[[nodiscard]] QJsonObject MakeRecipe(const WorldDocument& world)
+{
+    QJsonObject recipe = MakeDefaultRecipe(world);
     recipe.insert(QStringLiteral("riverSource"), static_cast<float64>(RIVER_SOURCE));
     SetSampledTerrainSource(MakeWatershedSource(), recipe);
     return recipe;
@@ -241,7 +247,8 @@ TEST_CASE("Authored waterways round trip through the terrain recipe", "[editor][
     }
 }
 
-TEST_CASE("A two-page watershed keeps its lake, river, crossing and dry hollow", "[editor][world][terrain][waterways]")
+TEST_CASE("A two-page watershed keeps its lake and river and leaves the hollow dry",
+          "[editor][world][terrain][waterways]")
 {
     const WorldDocument world = MakeWorld();
     QJsonObject recipe = MakeRecipe(world);
@@ -280,7 +287,7 @@ TEST_CASE("A two-page watershed keeps its lake, river, crossing and dry hollow",
     }
     CHECK(hasRiverBetween == true);
 
-    // The first lines are the rivers, whose levels never rise, and one shore stands at the authored level.
+    // One closed shore stands at the authored level.
     bool hasShore = false;
     for (const QList<math::Vector3>& lineMesh : build.Waterways.LinesMesh)
     {
@@ -341,6 +348,26 @@ TEST_CASE("A two-page watershed keeps its lake, river, crossing and dry hollow",
             mismatches += math::Abs(difference) > 1.0 / 1024 ? 1 : 0;
         }
         CHECK(mismatches == 0);
+    }
+}
+
+TEST_CASE("Default terrain solves within the default cut limit", "[editor][world][terrain][waterways]")
+{
+    constexpr int32 SEEDS = 32;
+    const WorldDocument world = MakeWorld();
+    const QString shape = GENERATE(QStringLiteral("Rolling Hills"), QStringLiteral("Ridges"));
+    for (int32 seed = 0; seed < SEEDS; ++seed)
+    {
+        QJsonObject recipe = MakeDefaultRecipe(world);
+        recipe.insert(QStringLiteral("shape"), shape);
+        recipe.insert(QStringLiteral("seed"), seed);
+        WriteTerrainWaterways({}, recipe);
+        TerrainBuild build;
+        QString error;
+        const bool isBuilt = BuildTerrain(recipe, build, error);
+        INFO(shape.toStdString() << " seed " << seed << ": " << error.toStdString());
+        CHECK(isBuilt == true);
+        CHECK(build.Waterways.Exclusions.size() == build.Mesh.Positions.size());
     }
 }
 
@@ -431,7 +458,7 @@ TEST_CASE("Each repair resolves the conflict it names", "[editor][world][terrain
     CHECK(FindTerrainWaterConflict(repair.Recipe, conflict) == false);
 }
 
-TEST_CASE("The Terrain panel places, repairs, saves and reopens a lake", "[editor][world][terrain][waterways]")
+TEST_CASE("The Terrain panel places and repairs a lake that reopens unchanged", "[editor][world][terrain][waterways]")
 {
 #if defined(Q_OS_WIN)
     const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
