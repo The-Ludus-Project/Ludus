@@ -106,7 +106,8 @@ PolygonalLightReceiver MakePolygonalLightReceiver(in float32x3 positionWorld,
     float32x3 specularReflectance = DIELECTRIC_SPECULAR_REFLECTANCE * (1 - metallic) + baseColor * metallic;
     SpecularLtc specular =
         LookupSpecularLtc(roughness, TransformWorldToTangent(receiver, viewDirectionWorld), specularReflectance);
-    receiver.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out receiver.Specular);
+    receiver.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform,
+                                                            outDistribution  => receiver.Specular);
     receiver.SpecularAlbedo = receiver.HasSpecular == true
         ? max(ComputeSpecularLtcAlbedo(specular, specularReflectance), float32x3(0))
         : float32x3(0);
@@ -148,19 +149,19 @@ struct PolygonalLight
                                          in float32x3 geometricNormalWorld,
                                          in float32x3 emission,
                                          in bool isEmissionTwoSided,
-                                         out PolygonalLight outLight)
+                                         out PolygonalLight light)
 {
-    outLight = 0;
-    outLight.Position0World = position0World;
-    outLight.Position1World = position1World;
-    outLight.Position2World = position2World;
-    outLight.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
-    outLight.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
-    outLight.Specular.Distribution = receiver.Specular;
-    outLight.DiffuseIntegral = 0;
-    outLight.SpecularIntegral = 0;
-    outLight.DiffuseCoefficient = float32x3(0);
-    outLight.SpecularCoefficient = float32x3(0);
+    light = 0;
+    light.Position0World = position0World;
+    light.Position1World = position1World;
+    light.Position2World = position2World;
+    light.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
+    light.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    light.Specular.Distribution = receiver.Specular;
+    light.DiffuseIntegral = 0;
+    light.SpecularIntegral = 0;
+    light.DiffuseCoefficient = float32x3(0);
+    light.SpecularCoefficient = float32x3(0);
     // A planar triangle faces the receiver from every point on it, as EvaluateEmission tests at one point.
     float32x3 facingEmission =
         isEmissionTwoSided == true || dot(geometricNormalWorld, receiver.PositionWorld - position0World) > 0
@@ -175,22 +176,24 @@ struct PolygonalLight
     polygon.PositionsTangent[0] = TransformWorldToTangent(receiver, position0World - receiver.PositionWorld);
     polygon.PositionsTangent[1] = TransformWorldToTangent(receiver, position1World - receiver.PositionWorld);
     polygon.PositionsTangent[2] = TransformWorldToTangent(receiver, position2World - receiver.PositionWorld);
-    if (TryPrepareProjectedSolidAnglePolygon(polygon, out outLight.Diffuse) == false)
+    if (TryPrepareProjectedSolidAnglePolygon(polygon = polygon, outPolygon => light.Diffuse) == false)
     {
         return false;
     }
-    outLight.DiffuseIntegral = outLight.Diffuse.ProjectedSolidAngle / PI;
+    light.DiffuseIntegral = light.Diffuse.ProjectedSolidAngle / PI;
     if (receiver.HasSpecular == true)
     {
-        if (TryPrepareLinearlyTransformedCosinePolygon(polygon, receiver.Specular, out outLight.Specular) == false)
+        if (TryPrepareLinearlyTransformedCosinePolygon(polygon      = polygon,
+                                                       distribution = receiver.Specular,
+                                                       outPolygon   => light.Specular) == false)
         {
             return false;
         }
-        outLight.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(outLight.Specular);
+        light.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(light.Specular);
     }
-    outLight.DiffuseCoefficient = facingEmission * receiver.DiffuseAlbedo * outLight.DiffuseIntegral;
-    outLight.SpecularCoefficient = facingEmission * receiver.SpecularAlbedo * outLight.SpecularIntegral;
-    return IsFiniteBits(outLight.DiffuseCoefficient) == true && IsFiniteBits(outLight.SpecularCoefficient) == true;
+    light.DiffuseCoefficient = facingEmission * receiver.DiffuseAlbedo * light.DiffuseIntegral;
+    light.SpecularCoefficient = facingEmission * receiver.SpecularAlbedo * light.SpecularIntegral;
+    return IsFiniteBits(light.DiffuseCoefficient) == true && IsFiniteBits(light.SpecularCoefficient) == true;
 }
 
 /// True when estimator draws a sample of technique.
@@ -229,20 +232,24 @@ struct PolygonalLightSample
                                         in PolygonalLight light,
                                         in uint32 technique,
                                         in float32x2 randomSample,
-                                        out PolygonalLightSample outSample)
+                                        out PolygonalLightSample sample)
 {
-    outSample = 0;
+    sample = 0;
     float32x3 directionTangent = float32x3(0);
     bool isSampled = false;
     if (technique == PROJECTED_SOLID_ANGLE_TECHNIQUE)
     {
         isSampled = light.DiffuseIntegral > 0 &&
-            TrySampleProjectedSolidAnglePolygon(light.Diffuse, randomSample, out directionTangent) == true;
+            TrySampleProjectedSolidAnglePolygon(polygon             = light.Diffuse,
+                                                randomNumbers       = randomSample,
+                                                outDirectionTangent => directionTangent) == true;
     }
     else
     {
         isSampled = light.SpecularIntegral > 0 &&
-            TrySampleLinearlyTransformedCosinePolygon(light.Specular, randomSample, out directionTangent) == true;
+            TrySampleLinearlyTransformedCosinePolygon(polygon             = light.Specular,
+                                                      randomNumbers       = randomSample,
+                                                      outDirectionTangent => directionTangent) == true;
     }
     if (isSampled == false)
     {
@@ -261,21 +268,21 @@ struct PolygonalLightSample
     }
     float32 distanceWorld = 0.0;
     float32x2 barycentric = float32x2(0.0);
-    if (TryIntersectRayTriangle(receiver.PositionWorld,
-                                directionWorld,
-                                light.Position0World,
-                                light.Position1World,
-                                light.Position2World,
-                                out distanceWorld,
-                                out barycentric) == false)
+    if (TryIntersectRayTriangle(origin         = receiver.PositionWorld,
+                                direction      = directionWorld,
+                                position0      = light.Position0World,
+                                position1      = light.Position1World,
+                                position2      = light.Position2World,
+                                outDistance    => distanceWorld,
+                                outBarycentric => barycentric) == false)
     {
         return false;
     }
-    outSample.DirectionWorld = directionWorld;
-    outSample.Densities = densities;
-    outSample.CosineSurface = cosineSurface;
-    outSample.DistanceWorld = distanceWorld;
-    outSample.Barycentric = barycentric;
+    sample.DirectionWorld = directionWorld;
+    sample.Densities = densities;
+    sample.CosineSurface = cosineSurface;
+    sample.DistanceWorld = distanceWorld;
+    sample.Barycentric = barycentric;
     return true;
 }
 
@@ -335,7 +342,11 @@ float32x3 EstimatePolygonalLightSample(in uint32 estimator,
     }
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
-    EvaluateStandardBsdf(material, viewDirectionWorld, lightSample.DirectionWorld, out bsdfValue, out bsdfDensity);
+    EvaluateStandardBsdf(material            = material,
+                         viewDirectionWorld  = viewDirectionWorld,
+                         lightDirectionWorld = lightSample.DirectionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfDensity);
     float32 techniqueDensity =
         technique == PROJECTED_SOLID_ANGLE_TECHNIQUE ? lightSample.Densities.x : lightSample.Densities.y;
     return bsdfValue * weight * (lightSample.CosineSurface / techniqueDensity);

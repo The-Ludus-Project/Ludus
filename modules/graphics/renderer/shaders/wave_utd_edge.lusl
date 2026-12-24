@@ -78,9 +78,9 @@ float32x2 EvaluateUtdIncidentTerm(float32 epsilon,
                                   float32 wedgeIndex,
                                   float32 distanceWavenumber,
                                   bool isSlopeWanted,
-                                  out float32x2 outSlope)
+                                  out float32x2 slope)
 {
-    outSlope = float32x2(0);
+    slope = float32x2(0);
     float32 halfEpsilon = epsilon * 0.5;
     float32 sign = epsilon < 0 ? -1.0 : 1.0;
     float32 factor = sqrt(2.0) * wedgeIndex * sign * cos(halfEpsilon / wedgeIndex) * EvaluateWaveSinc(halfEpsilon) /
@@ -109,7 +109,7 @@ float32x2 EvaluateUtdIncidentTerm(float32 epsilon,
         }
         float32x2 bracket = ratio * (sign * distanceWavenumber * sin(epsilon)) -
             float32x2(sqrt(2 * distanceWavenumber) * cos(halfEpsilon), 0);
-        outSlope = (ratio * (sign * shapeSlope) + float32x2(-shape * bracket.y, shape * bracket.x)) * sqrt(2.0);
+        slope = (ratio * (sign * shapeSlope) + float32x2(-shape * bracket.y, shape * bracket.x)) * sqrt(2.0);
     }
     return ratio * factor;
 }
@@ -119,14 +119,14 @@ float32x2 EvaluateUtdReflectionTerm(float32 epsilon,
                                     float32 wedgeIndex,
                                     float32 distanceWavenumber,
                                     bool isSlopeWanted,
-                                    out float32x2 outSlope)
+                                    out float32x2 slope)
 {
     float32x2 termSlope;
-    float32x2 term = EvaluateUtdIncidentTerm(epsilon, wedgeIndex, distanceWavenumber, isSlopeWanted, out termSlope);
+    float32x2 term = EvaluateUtdIncidentTerm(epsilon = epsilon, wedgeIndex = wedgeIndex, distanceWavenumber = distanceWavenumber, isSlopeWanted = isSlopeWanted, slope => termSlope);
     float32 sine = sin(epsilon * 0.5);
     float32 fade = exp(-distanceWavenumber * 2 * sine * sine / LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT);
     float32 weight = 1 - fade;
-    outSlope = termSlope * weight +
+    slope = termSlope * weight +
         term * (fade * distanceWavenumber * sin(epsilon) / LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT);
     return term * weight;
 }
@@ -172,12 +172,12 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
                                  float32 wavelengthWorld,
                                  bool isSlopeWanted,
                                  bool isConducting,
-                                 out float32x2 outAngleSlope,
-                                 out float32x2 outReflectionSlope)
+                                 out float32x2 angleSlope,
+                                 out float32x2 reflectionSlope)
 {
     UtdEdgeField result = 0;
-    outAngleSlope = float32x2(0);
-    outReflectionSlope = float32x2(0);
+    angleSlope = float32x2(0);
+    reflectionSlope = float32x2(0);
     float32x3 firstFace = edge.FaceDirectionsWorld[0];
     float32 exteriorAngle = 2 * PI;
     if (edge.FaceCount == WAVE_UTD_MAX_EDGE_FACES)
@@ -211,23 +211,23 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
     float32 minusIndex = floor((angleDifference - PI) / period + 0.5);
     float32x2 plusSlope;
     float32x2 minusSlope;
-    float32x2 terms = EvaluateUtdIncidentTerm(PI + angleDifference - period * plusIndex,
-                                              wedgeIndex,
-                                              distanceWavenumber,
-                                              isSlopeWanted,
-                                              out plusSlope) +
-        EvaluateUtdIncidentTerm(PI - angleDifference + period * minusIndex,
-                                wedgeIndex,
-                                distanceWavenumber,
-                                isSlopeWanted,
-                                out minusSlope);
+    float32x2 terms = EvaluateUtdIncidentTerm(epsilon            = PI + angleDifference - period * plusIndex,
+                                              wedgeIndex         = wedgeIndex,
+                                              distanceWavenumber = distanceWavenumber,
+                                              isSlopeWanted      = isSlopeWanted,
+                                              slope              => plusSlope) +
+        EvaluateUtdIncidentTerm(epsilon            = PI - angleDifference + period * minusIndex,
+                                wedgeIndex         = wedgeIndex,
+                                distanceWavenumber = distanceWavenumber,
+                                isSlopeWanted      = isSlopeWanted,
+                                slope              => minusSlope);
     float32 cycles = pathDifferenceWorld / wavelengthWorld;
     float32x2 delay = MakeWavePhase(-2 * PI * (cycles - floor(cycles)));
     float32 scale = -spreading / (2 * wedgeIndex * sqrt(2 * PI));
     float32x2 leading = MakeWavePhase(-WAVE_UTD_EIGHTH_TURN) * scale;
     result.Field = MultiplyWaveField(MultiplyWaveField(leading, terms), delay);
     // The plus term's epsilon grows with the angle difference and the minus term's falls.
-    outAngleSlope = MultiplyWaveField(MultiplyWaveField(leading, plusSlope - minusSlope), delay);
+    angleSlope = MultiplyWaveField(MultiplyWaveField(leading, plusSlope - minusSlope), delay);
     if (isConducting == true)
     {
         // The reflection terms take the angle sum, which both angles raise.
@@ -236,18 +236,18 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
         float32 reflectionMinusIndex = floor((angleSum - PI) / period + 0.5);
         float32x2 reflectionPlusSlope;
         float32x2 reflectionMinusSlope;
-        float32x2 reflectionTerms = EvaluateUtdReflectionTerm(PI + angleSum - period * reflectionPlusIndex,
-                                                              wedgeIndex,
-                                                              distanceWavenumber,
-                                                              isSlopeWanted,
-                                                              out reflectionPlusSlope) +
-            EvaluateUtdReflectionTerm(PI - angleSum + period * reflectionMinusIndex,
-                                      wedgeIndex,
-                                      distanceWavenumber,
-                                      isSlopeWanted,
-                                      out reflectionMinusSlope);
+        float32x2 reflectionTerms = EvaluateUtdReflectionTerm(epsilon            = PI + angleSum - period * reflectionPlusIndex,
+                                                              wedgeIndex         = wedgeIndex,
+                                                              distanceWavenumber = distanceWavenumber,
+                                                              isSlopeWanted      = isSlopeWanted,
+                                                              slope              => reflectionPlusSlope) +
+            EvaluateUtdReflectionTerm(epsilon            = PI - angleSum + period * reflectionMinusIndex,
+                                      wedgeIndex         = wedgeIndex,
+                                      distanceWavenumber = distanceWavenumber,
+                                      isSlopeWanted      = isSlopeWanted,
+                                      slope              => reflectionMinusSlope);
         result.ReflectionField = MultiplyWaveField(MultiplyWaveField(leading, reflectionTerms), delay);
-        outReflectionSlope =
+        reflectionSlope =
             MultiplyWaveField(MultiplyWaveField(leading, reflectionPlusSlope - reflectionMinusSlope), delay);
     }
     result.PointWorld = edge.BeginWorld + tangent * pointAlongWorld;
@@ -337,19 +337,19 @@ UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge,
     float32x3 directionSum = sourceDirection + receiverDirection;
     float32x2 unusedSlope;
     float32x2 unusedReflectionSlope;
-    return ComposeUtdEdgeField(edge,
-                               tangent,
-                               sourceDirection,
-                               receiverDirection,
-                               pointAlongWorld,
-                               distanceParameterWorld,
-                               pathScaleWorld * dot(directionSum, directionSum),
-                               spreading,
-                               wavelengthWorld,
-                               false,
-                               isConducting,
-                               out unusedSlope,
-                               out unusedReflectionSlope);
+    return ComposeUtdEdgeField(edge                   = edge,
+                               tangent                = tangent,
+                               sourceDirection        = sourceDirection,
+                               receiverDirection      = receiverDirection,
+                               pointAlongWorld        = pointAlongWorld,
+                               distanceParameterWorld = distanceParameterWorld,
+                               pathDifferenceWorld    = pathScaleWorld * dot(directionSum, directionSum),
+                               spreading              = spreading,
+                               wavelengthWorld        = wavelengthWorld,
+                               isSlopeWanted          = false,
+                               isConducting           = isConducting,
+                               angleSlope             => unusedSlope,
+                               reflectionSlope        => unusedReflectionSlope);
 }
 /// The absorbing edge's EvaluateUtdIncidentEdgeBoundaryField.
 UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
@@ -387,9 +387,9 @@ bool TryMakeUtdEdge(float32x3 beginWorld,
                     float32x3 firstOppositeWorld,
                     float32x3 secondOppositeWorld,
                     uint32 faceCount,
-                    out UtdEdge outEdge)
+                    out UtdEdge edge)
 {
-    outEdge = 0;
+    edge = 0;
     if (faceCount == 0 || faceCount > WAVE_UTD_MAX_EDGE_FACES)
         return false;
     float32x3 edgeWorld = endWorld - beginWorld;
@@ -397,10 +397,10 @@ bool TryMakeUtdEdge(float32x3 beginWorld,
     if (lengthWorld <= 0 || IsFiniteBits(lengthWorld) == false)
         return false;
     float32x3 tangent = edgeWorld / lengthWorld;
-    UtdEdge edge = 0;
-    edge.BeginWorld = beginWorld;
-    edge.EndWorld = endWorld;
-    edge.FaceCount = faceCount;
+    UtdEdge preparedEdge = 0;
+    preparedEdge.BeginWorld = beginWorld;
+    preparedEdge.EndWorld = endWorld;
+    preparedEdge.FaceCount = faceCount;
     for (uint32 face = 0; face < faceCount; ++face)
     {
         float32x3 offsetWorld = (face == 0 ? firstOppositeWorld : secondOppositeWorld) - beginWorld;
@@ -408,9 +408,9 @@ bool TryMakeUtdEdge(float32x3 beginWorld,
         float32 inFaceLength = length(inFaceWorld);
         if (inFaceLength <= 0 || IsFiniteBits(inFaceLength) == false)
             return false;
-        edge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
+        preparedEdge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
     }
-    outEdge = edge;
+    edge = preparedEdge;
     return true;
 }
 /// One light-to-receiver connection's coherent field at a single wavelength (CPU twin WaveConnectionField in
@@ -461,18 +461,18 @@ WaveConnectionField
 /// edge diffracts this connection; a non-diffracting edge, including one whose diffraction point is off the segment,
 /// leaves the connection unchanged. The field is that of an unoccluded edge: test the visibility of the diffracted path
 /// (source to PointWorld to receiver) yourself when other geometry may block it.
-bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField inoutConnection, UtdEdge edge)
+bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField connection, UtdEdge edge)
 {
     UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge,
-                                                           inoutConnection.SourceWorld,
-                                                           inoutConnection.PropagationWorld,
-                                                           inoutConnection.IsPlaneWave,
-                                                           inoutConnection.ReceiverWorld,
-                                                           inoutConnection.WavelengthWorld);
+                                                           connection.SourceWorld,
+                                                           connection.PropagationWorld,
+                                                           connection.IsPlaneWave,
+                                                           connection.ReceiverWorld,
+                                                           connection.WavelengthWorld);
     if (diffracted.IsDiffracting == false)
         return false;
-    inoutConnection.Field += diffracted.Field;
-    ++inoutConnection.DiffractingEdgeCount;
+    connection.Field += diffracted.Field;
+    ++connection.DiffractingEdgeCount;
     return true;
 }
 /// |Field|^2: the connection's power relative to its unobstructed power.

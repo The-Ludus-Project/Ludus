@@ -142,7 +142,7 @@ private:
     QList<QByteArray> mDefines;
     StaticArray<BorrowedView<const char>, language::MAX_INCLUDE_DIRECTORIES> mDirectoryViews{};
     StaticArray<language::ConfigurationValue, MAX_CONFIGURATION_VALUES> mValues{};
-    language::ArgumentRule mArgumentRule = language::ArgumentRule::Compatible;
+    language::ArgumentRule mArgumentRule = language::ArgumentRule::Directional;
     core::UniquePtr<luslc::LanguageService> mService;
 };
 } // namespace

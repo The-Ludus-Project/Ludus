@@ -2,9 +2,9 @@
 
 void ShadeClosest(in SceneContext scene,
                   in SurfaceHit hit,
-                  inout RayQueryContext inoutQueries,
-                  inout ScenePayload inoutPayload)
+                  inout RayQueryContext queries,
+                  inout ScenePayload payload)
 {
     // The secondary ray terminates here: only authored surface emission contributes.
-    inoutPayload.Radiance = EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
+    payload.Radiance = EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
 }

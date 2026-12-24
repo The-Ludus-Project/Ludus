@@ -97,7 +97,8 @@ ReceiverLightingFrame MakeReceiverLightingFrame(in float32x3 positionWorld,
     // The table's F0 slice follows the luminance of this receiver's F0 (Peters 2021, section 4.1).
     SpecularLtc specular =
         LookupSpecularLtc(roughness, TransformWorldToTangent(frame, viewDirectionWorld), specularReflectance);
-    frame.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out frame.Specular);
+    frame.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform,
+                                                         outDistribution  => frame.Specular);
     frame.SpecularAlbedoLuminance =
         frame.HasSpecular == true
         ? max(ComputeSceneLinearLuminance(ComputeSpecularLtcAlbedo(specular, specularReflectance)), 0)
@@ -145,29 +146,31 @@ bool TryPrepareTriangleLightPolygons(in ReceiverLightingFrame frame,
                                      in float32x3 position0World,
                                      in float32x3 position1World,
                                      in float32x3 position2World,
-                                     out TriangleLightPolygons outPolygons)
+                                     out TriangleLightPolygons polygons)
 {
-    outPolygons = 0;
-    outPolygons.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
-    outPolygons.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
-    outPolygons.Specular.Distribution = frame.Specular;
-    outPolygons.DiffuseIntegral = 0;
-    outPolygons.SpecularIntegral = 0;
+    polygons = 0;
+    polygons.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
+    polygons.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    polygons.Specular.Distribution = frame.Specular;
+    polygons.DiffuseIntegral = 0;
+    polygons.SpecularIntegral = 0;
     ProjectedPolygonInput polygon = MakeTrianglePolygonInput(frame, position0World, position1World, position2World);
-    if (TryPrepareProjectedSolidAnglePolygon(polygon, out outPolygons.Diffuse) == false)
+    if (TryPrepareProjectedSolidAnglePolygon(polygon = polygon, outPolygon => polygons.Diffuse) == false)
     {
         return false;
     }
-    outPolygons.DiffuseIntegral = outPolygons.Diffuse.ProjectedSolidAngle / PI;
+    polygons.DiffuseIntegral = polygons.Diffuse.ProjectedSolidAngle / PI;
     if (frame.HasSpecular == false)
     {
         return true;
     }
-    if (TryPrepareLinearlyTransformedCosinePolygon(polygon, frame.Specular, out outPolygons.Specular) == false)
+    if (TryPrepareLinearlyTransformedCosinePolygon(polygon      = polygon,
+                                                   distribution = frame.Specular,
+                                                   outPolygon   => polygons.Specular) == false)
     {
         return false;
     }
-    outPolygons.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(outPolygons.Specular);
+    polygons.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(polygons.Specular);
     return true;
 }
 
@@ -179,32 +182,34 @@ bool TryApproximateTriangleLightIntegrals(in ReceiverLightingFrame frame,
                                           in float32x3 position0World,
                                           in float32x3 position1World,
                                           in float32x3 position2World,
-                                          out float32x2 outIntegrals)
+                                          out float32x2 integrals)
 {
-    outIntegrals = float32x2(0);
+    integrals = float32x2(0);
     ProjectedPolygonInput polygon = MakeTrianglePolygonInput(frame, position0World, position1World, position2World);
     ApproximatePolygonIntegral diffuse = 0;
-    if (TryApproximateClampedCosinePolygonIntegral(polygon, out diffuse) == false)
+    if (TryApproximateClampedCosinePolygonIntegral(polygon = polygon, outIntegral => diffuse) == false)
     {
         return false;
     }
     bool hasVertexAboveHorizon =
         polygon.PositionsTangent[0].z > 0 || polygon.PositionsTangent[1].z > 0 || polygon.PositionsTangent[2].z > 0;
-    float32x2 integrals = float32x2(0);
+    float32x2 approximations = float32x2(0);
     if (hasVertexAboveHorizon == true)
     {
-        integrals.x = max(diffuse.Integral, APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+        approximations.x = max(diffuse.Integral, APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
     }
     if (frame.HasSpecular == true)
     {
         ApproximatePolygonIntegral specular = 0;
-        if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon, frame.Specular, out specular) == false)
+        if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon      = polygon,
+                                                                   distribution = frame.Specular,
+                                                                   outIntegral  => specular) == false)
         {
             return false;
         }
-        integrals.y = specular.Integral;
+        approximations.y = specular.Integral;
     }
-    outIntegrals = integrals;
+    integrals = approximations;
     return true;
 }
 

@@ -14,14 +14,14 @@ bool SolveReflection(in float32x3 receiverWorld,
                      in float32x2 target,
                      in float32x2 initialUv,
                      in bool isSmoothed,
-                     out float32x2 outCoordinatesUv)
+                     out float32x2 coordinatesUv)
 {
-    float32x2 coordinatesUv = initialUv;
+    float32x2 iterateUv = initialUv;
     float32 beta = 1;
-    outCoordinatesUv = 0;
+    coordinatesUv = 0;
     for (uint32 iteration = 0; iteration < SOLVER_ITERATIONS; ++iteration)
     {
-        ReflectionMap map = EvaluateReflectionMap(receiverWorld, lightWorld, coordinatesUv, isSmoothed);
+        ReflectionMap map = EvaluateReflectionMap(receiverWorld, lightWorld, iterateUv, isSmoothed);
         if (map.IsValid == false)
         {
             return false;
@@ -29,7 +29,7 @@ bool SolveReflection(in float32x3 receiverWorld,
         float32x2 difference = map.Residual - target;
         if (length(difference) < SOLVER_TOLERANCE)
         {
-            outCoordinatesUv = coordinatesUv;
+            coordinatesUv = iterateUv;
             return true;
         }
         float32 determinant = ComputeDeterminant(map.DerivativeU, map.DerivativeV);
@@ -40,13 +40,13 @@ bool SolveReflection(in float32x3 receiverWorld,
         float32x2 newtonStep = float32x2(ComputeDeterminant(difference, map.DerivativeV),
                                          ComputeDeterminant(map.DerivativeU, difference)) /
             determinant;
-        float32x2 candidateUv = coordinatesUv - beta * newtonStep;
+        float32x2 candidateUv = iterateUv - beta * newtonStep;
         if (any(candidateUv < float32x2(0)) == true || any(candidateUv >= float32x2(1)) == true)
         {
             beta *= 0.5;
             continue;
         }
-        coordinatesUv = candidateUv;
+        iterateUv = candidateUv;
         beta = min(1, 2 * beta);
     }
     return false;
@@ -57,7 +57,7 @@ bool SolveTwoStage(in float32x3 receiverWorld,
                    in float32x2 target,
                    in float32x2 initialUv,
                    in float32x2 normalDraw,
-                   out float32x2 outCoordinatesUv)
+                   out float32x2 coordinatesUv)
 {
     float32x2 mean = sceneData[SMOOTH_SLOPE_RECORD].xy;
     float32x3 cholesky = sceneData[SMOOTH_COVARIANCE_RECORD].xyz;
@@ -65,10 +65,20 @@ bool SolveTwoStage(in float32x3 receiverWorld,
         -0.5 * (mean - target) -
         float32x2(cholesky.x * normalDraw.x, cholesky.y * normalDraw.x + cholesky.z * normalDraw.y);
     float32x2 smoothUv;
-    if (SolveReflection(receiverWorld, lightWorld, smoothTarget, initialUv, true, out smoothUv) == false)
+    if (SolveReflection(receiverWorld = receiverWorld,
+                        lightWorld    = lightWorld,
+                        target        = smoothTarget,
+                        initialUv     = initialUv,
+                        isSmoothed    = true,
+                        coordinatesUv => smoothUv) == false)
     {
-        outCoordinatesUv = 0;
+        coordinatesUv = 0;
         return false;
     }
-    return SolveReflection(receiverWorld, lightWorld, target, smoothUv, false, out outCoordinatesUv);
+    return SolveReflection(receiverWorld = receiverWorld,
+                           lightWorld    = lightWorld,
+                           target        = target,
+                           initialUv     = smoothUv,
+                           isSmoothed    = false,
+                           coordinatesUv => coordinatesUv);
 }

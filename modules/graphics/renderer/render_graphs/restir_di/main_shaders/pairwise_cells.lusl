@@ -6,11 +6,11 @@
 // One invocation owns each tile. All other invocations return without barriers,
 // including partial edge tiles. O(pixels) cached target work precedes all reuse.
 // Record: inclusive selection CDF, source target, total confidence, total CDF.
-float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in BuildPairwiseCellsResources resources)
+float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in BuildPairwiseCellsResources resources)
 {
     if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false || HasPairwiseCellCapacity(resources.History.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     if (any(launch.PositionPixel % uint32x2(PAIRWISE_TILE_WIDTH) != uint32x2(0)) == true)
@@ -32,7 +32,7 @@ float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout R
             SurfaceHit receiver = GetPairwiseReceiver(scene, source);
             if (receiver.IsValid == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
                 return float32x3(0);
             }
             target = EvaluateSampleTarget(scene, receiver, source.TriangleIndex, source.Barycentric);
@@ -41,7 +41,7 @@ float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout R
         }
         if (IsFiniteBits(prefix) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return float32x3(0);
         }
         StorePairwiseCell(resources.History.Words, launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));

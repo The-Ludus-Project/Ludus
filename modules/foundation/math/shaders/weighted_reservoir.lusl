@@ -74,12 +74,12 @@ bool IsReservoirBelowMinimumWeightBits(uint32 bits)
 // nonfinite, negative or (ticket) out-of-[0,1) input, a weight-sum overflow or
 // a full candidate count; callers must branch on the result. The CPU status code
 // distinguishes those failures.
-bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
+bool TryAddReservoirCandidate(inout WeightedReservoir reservoir,
                               float32 weight,
                               float32 ticket,
-                              out bool outIsSelected)
+                              out bool isSelected)
 {
-    outIsSelected = false;
+    isSelected = false;
     uint32 weightBits = asuint(weight);
     uint32 ticketBits = asuint(ticket);
     if (IsReservoirFiniteBits(weightBits) == false || IsReservoirFiniteBits(ticketBits) == false)
@@ -87,19 +87,19 @@ bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
     if (IsReservoirNegativeBits(weightBits) == true || IsReservoirNegativeBits(ticketBits) == true ||
         (ticketBits & RESERVOIR_FLOAT_MAGNITUDE_BITS) >= RESERVOIR_FLOAT_ONE_BITS)
         return false;
-    if (inoutReservoir.CandidateCount == RESERVOIR_MAX_CANDIDATE_COUNT)
+    if (reservoir.CandidateCount == RESERVOIR_MAX_CANDIDATE_COUNT)
         return false;
     float32 acceptedWeight = IsReservoirBelowMinimumWeightBits(weightBits) == true ? 0 : weight;
     float32 acceptedTicket = IsReservoirZeroOrSubnormalBits(ticketBits) == true ? 0 : ticket;
-    float32 weightSum = inoutReservoir.WeightSum + acceptedWeight;
+    float32 weightSum = reservoir.WeightSum + acceptedWeight;
     if (IsReservoirFiniteBits(asuint(weightSum)) == false)
         return false;
-    bool isSelected = acceptedTicket * weightSum < acceptedWeight;
-    if (isSelected == true)
-        inoutReservoir.SelectedIndex = inoutReservoir.CandidateCount;
-    inoutReservoir.WeightSum = weightSum;
-    inoutReservoir.CandidateCount += 1;
-    outIsSelected = isSelected;
+    bool isAccepted = acceptedTicket * weightSum < acceptedWeight;
+    if (isAccepted == true)
+        reservoir.SelectedIndex = reservoir.CandidateCount;
+    reservoir.WeightSum = weightSum;
+    reservoir.CandidateCount += 1;
+    isSelected = isAccepted;
     return true;
 }
 
@@ -108,9 +108,9 @@ bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
 // false, with outWeight zero, for a nonfinite, nonpositive or subnormal target
 // or a nonfinite result. The division follows the backend's FP32 division
 // accuracy, which may differ from the CPU's correctly rounded quotient.
-bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float32 selectedTarget, out float32 outWeight)
+bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float32 selectedTarget, out float32 weight)
 {
-    outWeight = 0;
+    weight = 0;
     if (HasReservoirSelection(reservoir) == false)
         return true;
     uint32 targetBits = asuint(selectedTarget);
@@ -120,10 +120,10 @@ bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float32 
     float32 denominator = float32(reservoir.CandidateCount) * selectedTarget;
     if (IsReservoirFiniteBits(asuint(denominator)) == false)
         return false;
-    float32 weight = reservoir.WeightSum / denominator;
-    uint32 weightBits = asuint(weight);
+    float32 normalizedWeight = reservoir.WeightSum / denominator;
+    uint32 weightBits = asuint(normalizedWeight);
     if (IsReservoirFiniteBits(weightBits) == false)
         return false;
-    outWeight = IsReservoirZeroOrSubnormalBits(weightBits) == true ? 0 : weight;
+    weight = IsReservoirZeroOrSubnormalBits(weightBits) == true ? 0 : normalizedWeight;
     return true;
 }

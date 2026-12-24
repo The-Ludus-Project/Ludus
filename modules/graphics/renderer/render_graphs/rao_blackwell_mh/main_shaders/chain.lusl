@@ -33,11 +33,13 @@ float32 SampleMetropolisRandom(in RayLaunch launch, in uint32 scope, in uint32 d
 
 float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene,
                                  in RayLaunch launch,
-                                 inout RayQueryContext inoutQueries,
+                                 inout RayQueryContext queries,
                                  in uint32 estimator,
                                  in bool isJumpRestore)
 {
-    if (RequireSceneBsdf(scene, SceneBsdfRequirement::FixedDimensionReflection, inout inoutQueries) == false)
+    if (RequireSceneBsdf(scene       = scene,
+                         requirement = SceneBsdfRequirement::FixedDimensionReflection,
+                         queries    <=> queries) == false)
     {
         return float32x3(0);
     }
@@ -46,15 +48,15 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     bool hasAnalyticLights = GetLightCount(scene) > 0 && IsSceneAnalyticLight(GetLightInfo(scene, 0)) == true;
     if (pixel >= wordCount / MH_RECORD_WORDS || hasAnalyticLights == true)
     {
-        FailSceneQuery(inout inoutQueries,
-                       pixel >= wordCount / MH_RECORD_WORDS ? SCENE_FAILURE_STORAGE_CAPACITY
+        FailSceneQuery(queries <=> queries,
+                       reason   = pixel >= wordCount / MH_RECORD_WORDS ? SCENE_FAILURE_STORAGE_CAPACITY
                        : SCENE_FAILURE_BSDF_ONLY_LIGHTS);
         return float32x3(0.0);
     }
     uint32 filmWordCount = outputWords.GetDimensions();
     if (pixel >= filmWordCount / MH_FILM_WORDS)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 base = pixel * MH_RECORD_WORDS;
@@ -72,16 +74,16 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
             all(identity.xy == launch.Seed) == false || identity.z != MH_RECORD_VERSION ||
             identity.w != launch.SampleIndex + 1)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
             return float32x3(0);
         }
         WeightedRadiance film = 0;
         film.Sum = asfloat(outputWords[filmBase + estimator * MH_ACCUMULATOR_WORDS]);
         film.Compensation = asfloat(outputWords[filmBase + estimator * MH_ACCUMULATOR_WORDS + 1]);
         float32x3 resolved = float32x3(0.0);
-        if (TryResolveWeightedRadiance(film, out resolved) == false)
+        if (TryResolveWeightedRadiance(accumulation = film, outRadiance => resolved) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         }
         return ResolveGraphRadiance(resolved);
     }
@@ -126,7 +128,10 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
             current.Values[dimension] =
                 SampleMetropolisRandom(launch, initialScope, dimension);
         }
-        currentRadiance = EvaluateMetropolisPath(scene, GenerateMetropolisCameraRay(launch, current), current, inout inoutQueries);
+        currentRadiance = EvaluateMetropolisPath(scene    = scene,
+                                                 ray      = GenerateMetropolisCameraRay(launch, current),
+                                                 primary  = current,
+                                                 queries <=> queries);
         currentTarget = ComputeMetropolisTarget(currentRadiance);
     }
     JumpRestoreRates rates = 0;
@@ -136,12 +141,14 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     bool isRestoration = false;
     if (isJumpRestore == true)
     {
-        if (TryComputeJumpRestoreRates(currentTarget, JR_RESTORATION_SCALE, out rates) == false ||
-            TrySampleJumpRestoreHoldingTime(SampleMetropolisRandom(launch, proposalScope, JR_HOLDING_TIME_DIMENSION),
-                                            rates.MeanHoldingTime,
-                                            out holdingTime) == false)
+        if (TryComputeJumpRestoreRates(target           = currentTarget,
+                                       restorationScale = JR_RESTORATION_SCALE,
+                                       outRates         => rates) == false ||
+            TrySampleJumpRestoreHoldingTime(ticket          = SampleMetropolisRandom(launch, proposalScope, JR_HOLDING_TIME_DIMENSION),
+                                            meanHoldingTime = rates.MeanHoldingTime,
+                                            outTime         => holdingTime) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
         isRestoration =
             SampleMetropolisRandom(launch, proposalScope, MH_LARGE_STEP_DIMENSION) < rates.RestoreProbability;
@@ -152,22 +159,27 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
         MH_LARGE_STEP_PROBABILITY;
     for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension)
     {
-        if (TryMutateMetropolisPrimary(current.Values[dimension],
-                                       SampleMetropolisRandom(launch, proposalScope, dimension),
-                                       MH_SMALL_STEP_RADIUS,
-                                       isLargeStep,
-                                       out proposal.Values[dimension]) == false)
+        if (TryMutateMetropolisPrimary(current     = current.Values[dimension],
+                                       ticket      = SampleMetropolisRandom(launch, proposalScope, dimension),
+                                       radius      = MH_SMALL_STEP_RADIUS,
+                                       isLargeStep = isLargeStep,
+                                       outSample   => proposal.Values[dimension]) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
         }
     }
     float32x3 proposedRadiance =
-        EvaluateMetropolisPath(scene, GenerateMetropolisCameraRay(launch, proposal), proposal, inout inoutQueries);
+        EvaluateMetropolisPath(scene    = scene,
+                               ray      = GenerateMetropolisCameraRay(launch, proposal),
+                               primary  = proposal,
+                               queries <=> queries);
     float32 proposedTarget = ComputeMetropolisTarget(proposedRadiance);
     float32 acceptance = 0.0;
-    if (TryComputeSymmetricMetropolisAcceptance(currentTarget, proposedTarget, out acceptance) == false)
+    if (TryComputeSymmetricMetropolisAcceptance(currentTarget  = currentTarget,
+                                                proposedTarget = proposedTarget,
+                                                outAcceptance  => acceptance) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
     bool isAccepted =
         isRestoration == true || SampleMetropolisRandom(launch, proposalScope, MH_ACCEPTANCE_DIMENSION) < acceptance;
@@ -175,22 +187,24 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     if (canCollect == true)
     {
         float32 currentWeight = isRestoration == true ? 1 : 1 - acceptance;
-        if (TryAddWeightedRadiance(currentRadiance, holdingTime / currentTarget, inout films[MH_STANDARD]) == false ||
-            TryAddWeightedRadiance(currentRadiance,
-                                   holdingTime * currentWeight / currentTarget,
-                                   inout films[MH_WASTE_RECYCLING]) == false ||
-            (isRestoration == false && TryAddWeightedRadiance(proposedRadiance,
-                                                              holdingTime * acceptance / proposedTarget,
-                                                              inout films[MH_WASTE_RECYCLING]) == false) ||
-            (isRestoration == false && TryAdvanceMetropolisTour(acceptance, inout tour) == false))
+        if (TryAddWeightedRadiance(radiance           = currentRadiance,
+                                   weight             = holdingTime / currentTarget,
+                                   inoutAccumulation <=> films[MH_STANDARD]) == false ||
+            TryAddWeightedRadiance(radiance           = currentRadiance,
+                                   weight             = holdingTime * currentWeight / currentTarget,
+                                   inoutAccumulation <=> films[MH_WASTE_RECYCLING]) == false ||
+            (isRestoration == false && TryAddWeightedRadiance(radiance           = proposedRadiance,
+                                                              weight             = holdingTime * acceptance / proposedTarget,
+                                                              inoutAccumulation <=> films[MH_WASTE_RECYCLING]) == false) ||
+            (isRestoration == false && TryAdvanceMetropolisTour(acceptance = acceptance, inoutTour <=> tour) == false))
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         }
-        if (isAccepted == true && TryAddWeightedRadiance(currentRadiance,
-                                                         tour.HoldingWeight * rates.MeanHoldingTime / currentTarget,
-                                                         inout films[MH_RAO_BLACKWELL]) == false)
+        if (isAccepted == true && TryAddWeightedRadiance(radiance           = currentRadiance,
+                                                         weight             = tour.HoldingWeight * rates.MeanHoldingTime / currentTarget,
+                                                         inoutAccumulation <=> films[MH_RAO_BLACKWELL]) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         }
     }
 
@@ -203,13 +217,13 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
         tour.HoldingWeight = 1;
     }
     float32x3 result = float32x3(0.0);
-    if (TryResolveWeightedRadiance(films[MH_RAO_BLACKWELL], out result) == false)
+    if (TryResolveWeightedRadiance(accumulation = films[MH_RAO_BLACKWELL], outRadiance => result) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
     // No record is published on query/transport/numerical failure. The renderer
     // latches the error and preserves its last committed image and count.
-    if (inoutQueries.HasFailed == true)
+    if (queries.HasFailed == true)
     {
         return float32x3(0);
     }
@@ -239,22 +253,43 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     return ResolveGraphRadiance(result);
 }
 
-float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in uint32 estimator)
+float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in uint32 estimator)
 {
-    return AdvanceMetropolisChain(inputWords, outputWords, scene, launch, inout inoutQueries, estimator, false);
+    return AdvanceMetropolisChain(inputWords    = inputWords,
+                                  outputWords   = outputWords,
+                                  scene         = scene,
+                                  launch        = launch,
+                                  queries      <=> queries,
+                                  estimator     = estimator,
+                                  isJumpRestore = false);
 }
 
-float32x3 ShadeMetropolis(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeMetropolisResources resources)
+float32x3 ShadeMetropolis(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeMetropolisResources resources)
 {
-    return AdvanceMetropolisChain(resources.Chains.Words, resources.Films.Words, scene, launch, inout inoutQueries, MH_STANDARD);
+    return AdvanceMetropolisChain(inputWords  = resources.Chains.Words,
+                                  outputWords = resources.Films.Words,
+                                  scene       = scene,
+                                  launch      = launch,
+                                  queries    <=> queries,
+                                  estimator   = MH_STANDARD);
 }
-float32x3 ShadeWasteRecycling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeWasteRecyclingResources resources)
+float32x3 ShadeWasteRecycling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeWasteRecyclingResources resources)
 {
-    return AdvanceMetropolisChain(resources.Chains.Words, resources.Films.Words, scene, launch, inout inoutQueries, MH_WASTE_RECYCLING);
+    return AdvanceMetropolisChain(inputWords  = resources.Chains.Words,
+                                  outputWords = resources.Films.Words,
+                                  scene       = scene,
+                                  launch      = launch,
+                                  queries    <=> queries,
+                                  estimator   = MH_WASTE_RECYCLING);
 }
-float32x3 ShadeRaoBlackwell(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeRaoBlackwellResources resources)
+float32x3 ShadeRaoBlackwell(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeRaoBlackwellResources resources)
 {
-    return AdvanceMetropolisChain(resources.Chains.Words, resources.Films.Words, scene, launch, inout inoutQueries, MH_RAO_BLACKWELL);
+    return AdvanceMetropolisChain(inputWords  = resources.Chains.Words,
+                                  outputWords = resources.Films.Words,
+                                  scene       = scene,
+                                  launch      = launch,
+                                  queries    <=> queries,
+                                  estimator   = MH_RAO_BLACKWELL);
 }
 
 // Thanks to Holl, Singh and Seidel, "Rao-Blackwellized Markov chain Monte Carlo
@@ -262,7 +297,13 @@ float32x3 ShadeRaoBlackwell(in SceneContext scene, in RayLaunch launch, inout Ra
 // https://arxiv.org/abs/2605.09117 . The exponential race is sampled by its
 // independent event identity and minimum time; RB uses the conditional mean.
 // Restorations flush the pending RB state without an additional local proposal.
-float32x3 ShadeJumpRestore(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeJumpRestoreResources resources)
+float32x3 ShadeJumpRestore(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeJumpRestoreResources resources)
 {
-    return AdvanceMetropolisChain(resources.Chains.Words, resources.Films.Words, scene, launch, inout inoutQueries, MH_RAO_BLACKWELL, true);
+    return AdvanceMetropolisChain(inputWords    = resources.Chains.Words,
+                                  outputWords   = resources.Films.Words,
+                                  scene         = scene,
+                                  launch        = launch,
+                                  queries      <=> queries,
+                                  estimator     = MH_RAO_BLACKWELL,
+                                  isJumpRestore = true);
 }

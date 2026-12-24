@@ -642,13 +642,14 @@ private:
 QByteArray MakeVisibilitySource(const QByteArray& lightType, const QByteArray& call)
 {
     return "#include \"scene_shader.luslh\"\n"
-           "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+           "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,\n"
            "              in " +
            lightType +
            " light)\n"
            "{\n"
            "    SurfaceHit hit = void;\n"
-           "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+           "    if (LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit) !=\n"
+           "        SceneQuery::Surface)\n"
            "    {\n"
            "        return 0.0;\n"
            "    }\n"
@@ -671,8 +672,9 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
         SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
     }
     const QByteArray origin = "hit.PositionWorld";
-    const QByteArray warned =
-        MakeVisibilitySource("IncidentLightSample", "TestVisibility(scene, inout inoutQueries, " + origin + ", light)");
+    const QByteArray warned = MakeVisibilitySource(
+        "IncidentLightSample",
+        "TestVisibility(scene = scene, queries <=> queries, originWorld = " + origin + ", light = light)");
     VisibilityWorkspace session(warned);
     REQUIRE(session.WaitForWarning(true) == true);
     CodeEditor& editor = session.GetEditor();
@@ -687,11 +689,11 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
     REQUIRE(entries.size() == 1);
     CHECK(entries[0].Severity == ErrorListSeverity::Warning);
     CHECK(entries[0].File == VisibilityWorkspace::SOURCE);
-    CHECK(entries[0].Location == QStringLiteral("10:54"));
+    CHECK(entries[0].Location == QStringLiteral("11:77"));
 
     // Passing the hit as the receiver clears the warning from the draft, without a save.
     QByteArray repaired = warned;
-    repaired.replace(origin, "hit");
+    repaired.replace("originWorld = " + origin, "receiver = hit");
     QTextCursor cursor(editor.document());
     cursor.select(QTextCursor::Document);
     cursor.insertText(QString::fromUtf8(repaired));
@@ -713,13 +715,13 @@ TEST_CASE("The surface receiver fix confirms, applies as one edit and refreshes 
     };
     const QList<Call> calls{
         {"IncidentLightSample",
-         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "TestVisibility(scene = scene, queries <=> queries,\n"
          "                          originWorld = hit.PositionWorld, light = light)",
-         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "TestVisibility(scene = scene, queries <=> queries,\n"
          "                          receiver = hit, light = light)"},
         {"LightSample",
-         "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)",
-         "TestVisibility(scene, inout inoutQueries, hit, light)"},
+         "TestVisibility(scene = scene, queries <=> queries, originWorld = hit.PositionWorld, light = light)",
+         "TestVisibility(scene = scene, queries <=> queries, receiver = hit, light = light)"},
     };
     for (const Call& call : calls)
     {

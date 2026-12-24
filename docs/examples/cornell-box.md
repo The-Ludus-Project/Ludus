@@ -123,14 +123,14 @@ automatically. Do not edit generated `cornell.h` or files under `out/`.
 ## 5. Change a wall material
 
 In `shaders/cornell.lusl`, find `Hit IntersectScene(...)`. The first
-`IntersectRectangle` call creates the left wall; its last `float32x3` before
-`inout hit` is the wall's RGB material. Change just that value:
+`IntersectRectangle` call creates the left wall; its `albedo` argument is the
+wall's RGB material. Change just that value:
 
 ```cpp
 // Before:
-float32x3(1.0, 0.0, 0.0), float32x3(0.63, 0.065, 0.05), inout hit);
+albedo    = float32x3(0.63, 0.065, 0.05),
 // After:
-float32x3(1.0, 0.0, 0.0), float32x3(0.05, 0.12, 0.63), inout hit);
+albedo    = float32x3(0.05, 0.12, 0.63),
 ```
 
 Save, then **Launch**.
@@ -198,11 +198,10 @@ In `shaders/cornell.lusl`, find the light-sampling loop in `Shade`. Temporarily
 comment out the call that tests the ray from the surface to the light.
 
 ```cpp
-// IntersectBlocks(point, toLight, inout shadow);
+// IntersectBlocks(origin = point, direction = toLight, hit <=> shadow);
 ```
 
-Keep `IntersectBlocks(origin, direction, inout hit)` in `IntersectScene` so the
-camera rays still hit both blocks.
+Keep the `IntersectBlocks` call in `IntersectScene` so the camera rays still hit both blocks.
 
 Save, then **Launch**. Check that both blocks remain visible and their cast
 shadows disappear. Each face still receives light according to its orientation.

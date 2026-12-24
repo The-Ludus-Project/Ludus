@@ -3,22 +3,22 @@
 #include "graph_settings.luslh"
 #include "pairwise_common.luslh"
 
-float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeStochasticReservoirResources resources)
+float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeStochasticReservoirResources resources)
 {
     if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false || HasPairwiseCellCapacity(resources.History.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     SurfaceHit hit = 0;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => hit);
     SpecularChain chain = 0;
     if (status == SceneQuery::Surface)
     {
-        chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
+        chain = FollowReceiverGlass(scene = scene, launch = launch, queries <=> queries, hit = hit);
         hit = chain.Hit;
         status = chain.IsSurface == true ? SceneQuery::Surface
-            : inoutQueries.HasFailed == true ? SceneQuery::Failure
+            : queries.HasFailed == true ? SceneQuery::Failure
             : SceneQuery::Miss;
     }
     if (status != SceneQuery::Surface)
@@ -26,51 +26,58 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
         if (status == SceneQuery::Miss)
         {
             Reservoir empty = 0;
-            StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true, empty);
+            StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, empty);
         }
         return float32x3(0);
     }
-    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false);
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
     Reservoir result = MakeReceiverReservoir(scene, launch, hit);
     if (HasMatchingIdentity(current, scene, launch) == false || HasMatchingTemporalReceiver(current, result) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return float32x3(0);
     }
     float32x3 radiance = EvaluateEmission(scene, hit, result.ViewDirectionWorld);
     if (current.CandidateCount == 0)
     {
-        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
         return chain.Radiance + chain.Throughput * radiance;
     }
     uint32x2 extentPixel = GetPairwiseTileExtent(launch);
     uint32 neighborCount = extentPixel.x * extentPixel.y - 1;
     uint32 canonicalSlot = GetPairwiseCanonicalSlot(launch);
-    uint32x4 cell = LoadPairwiseCell(resources.History.Words, launch, inoutQueries.RandomPixel);
+    uint32x4 cell = LoadPairwiseCell(resources.History.Words, launch, queries.RandomPixel);
     float32 canonicalTarget = asfloat(cell.y);
     if (cell.z < current.CandidateCount || IsFiniteBits(canonicalTarget) == false || canonicalTarget <= 0 ||
         IsFiniteBits(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return float32x3(0);
     }
     float32 canonicalConfidence = float32(current.CandidateCount);
     float32 confidenceScale = 0;
-    if (TryComputePairwiseConfidenceScale(RESTIR_PAIRWISE_SAMPLES, neighborCount, inout confidenceScale) == false)
+    if (TryComputePairwiseConfidenceScale(drawCount     = RESTIR_PAIRWISE_SAMPLES,
+                                          neighborCount = neighborCount,
+                                          inoutScale   <=> confidenceScale) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
     }
     float32 confidenceSum = float32(cell.z - current.CandidateCount) * confidenceScale;
     float32 canonicalMis = 1;
     if (confidenceSum > 0)
     {
-        if (TryComputePairwiseCanonicalBase(confidenceSum, canonicalConfidence, inout canonicalMis) == false)
+        if (TryComputePairwiseCanonicalBase(confidenceSum       = confidenceSum,
+                                            canonicalConfidence = canonicalConfidence,
+                                            inoutWeight        <=> canonicalMis) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
         for (uint32 draw = 0; draw < RESTIR_PAIRWISE_CANONICAL_SAMPLES; ++draw)
         {
-            uint32 slot = SamplePairwiseIndex(launch, draw, neighborCount, inout inoutQueries);
+            uint32 slot = SamplePairwiseIndex(launch    = launch,
+                                              dimension = draw,
+                                              bound     = neighborCount,
+                                              queries  <=> queries);
             slot += slot >= canonicalSlot ? 1 : 0;
             Reservoir neighbor = LoadReservoir(resources.History.Words, resources.Reservoir.Words, GetPairwisePixel(launch, slot), false);
             if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
@@ -81,32 +88,32 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
             float32 target = EvaluateSampleTarget(scene, receiver, current.TriangleIndex, current.Barycentric);
             float32 term = 0;
             float32 correctedTerm = 0;
-            if (TryComputePairwiseCanonicalTerm(float32(neighbor.CandidateCount) * confidenceScale,
-                                                confidenceSum,
-                                                canonicalConfidence,
-                                                target,
-                                                canonicalTarget,
-                                                inout term) == false ||
-                TryComputeStochasticMisWeight(term,
-                                              1 / float32(neighborCount),
-                                              RESTIR_PAIRWISE_CANONICAL_SAMPLES,
-                                              inout correctedTerm) == false)
+            if (TryComputePairwiseCanonicalTerm(neighborConfidence               = float32(neighbor.CandidateCount) * confidenceScale,
+                                                confidenceSum                    = confidenceSum,
+                                                canonicalConfidence              = canonicalConfidence,
+                                                sourceTargetInDestinationMeasure = target,
+                                                destinationTarget                = canonicalTarget,
+                                                inoutWeight                     <=> term) == false ||
+                TryComputeStochasticMisWeight(misWeight    = term,
+                                              selectionPmf = 1 / float32(neighborCount),
+                                              drawCount    = RESTIR_PAIRWISE_CANONICAL_SAMPLES,
+                                              inoutWeight <=> correctedTerm) == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
             canonicalMis += correctedTerm;
         }
     }
     float32 weightSum = 0;
     uint32 canonicalStreamDimension = 32;
-    StreamReservoir(current.TriangleIndex,
-                    current.Barycentric,
-                    canonicalMis * canonicalTarget * current.Weight,
-                    0,
-                    SampleReuseRandom(launch, canonicalStreamDimension),
-                    inout result,
-                    inout weightSum,
-                    inout inoutQueries);
+    StreamReservoir(triangleIndex  = current.TriangleIndex,
+                    barycentric    = current.Barycentric,
+                    weight         = canonicalMis * canonicalTarget * current.Weight,
+                    candidateCount = 0,
+                    randomValue    = SampleReuseRandom(launch, canonicalStreamDimension),
+                    reservoir     <=> result,
+                    weightSum     <=> weightSum,
+                    queries       <=> queries);
     if (confidenceSum > 0)
     {
         // Subtract the actual CDF increment, matching the implemented distribution.
@@ -117,7 +124,13 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
         {
             uint32 dimension = neighborRandomBase + draw * dimensionsPerDraw;
             float32 probability = 0.0;
-            uint32 slot = SamplePairwiseNeighbor(resources.History.Words, launch, dimension, canonicalSlot, totalMass, out probability, inout inoutQueries);
+            uint32 slot = SamplePairwiseNeighbor(inputWords    = resources.History.Words,
+                                                 launch        = launch,
+                                                 dimension     = dimension,
+                                                 canonicalSlot = canonicalSlot,
+                                                 totalMass     = totalMass,
+                                                 probability   => probability,
+                                                 queries      <=> queries);
             uint32 pixel = GetPairwisePixel(launch, slot);
             Reservoir neighbor = LoadReservoir(resources.History.Words, resources.Reservoir.Words, pixel, false);
             if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
@@ -129,26 +142,33 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
             float32 mis = 0;
             float32 correctedMis = 0;
             float32 weight = 0;
-            if (TryComputePairwiseNeighborMis(float32(neighbor.CandidateCount) * confidenceScale,
-                                              confidenceSum,
-                                              canonicalConfidence,
-                                              sourceTarget,
-                                              destinationTarget,
-                                              inout mis) == false ||
-                TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout correctedMis) == false ||
-                TryComputePairwiseResamplingWeight(correctedMis, destinationTarget, neighbor.Weight, 1, inout weight) ==
+            if (TryComputePairwiseNeighborMis(neighborConfidence               = float32(neighbor.CandidateCount) * confidenceScale,
+                                              confidenceSum                    = confidenceSum,
+                                              canonicalConfidence              = canonicalConfidence,
+                                              sourceTargetInDestinationMeasure = sourceTarget,
+                                              destinationTarget                = destinationTarget,
+                                              inoutWeight                     <=> mis) == false ||
+                TryComputeStochasticMisWeight(misWeight    = mis,
+                                              selectionPmf = probability,
+                                              drawCount    = RESTIR_PAIRWISE_SAMPLES,
+                                              inoutWeight <=> correctedMis) == false ||
+                TryComputePairwiseResamplingWeight(misWeight                = correctedMis,
+                                                   destinationTarget        = destinationTarget,
+                                                   sourceContributionWeight = neighbor.Weight,
+                                                   forwardJacobian          = 1,
+                                                   inoutWeight             <=> weight) ==
                 false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
-            StreamReservoir(neighbor.TriangleIndex,
-                            neighbor.Barycentric,
-                            weight,
-                            0,
-                            SampleReuseRandom(launch, dimension + dimensionsPerDraw - 1),
-                            inout result,
-                            inout weightSum,
-                            inout inoutQueries);
+            StreamReservoir(triangleIndex  = neighbor.TriangleIndex,
+                            barycentric    = neighbor.Barycentric,
+                            weight         = weight,
+                            candidateCount = 0,
+                            randomValue    = SampleReuseRandom(launch, dimension + dimensionsPerDraw - 1),
+                            reservoir     <=> result,
+                            weightSum     <=> weightSum,
+                            queries       <=> queries);
         }
     }
     // Equation 7: UCW = sum(w) / target(Y), with NO additional M division.
@@ -156,19 +176,21 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
     if (result.TriangleIndex != SCENE_INVALID_INDEX)
     {
         float32 target = EvaluateSampleTarget(scene, hit, result.TriangleIndex, result.Barycentric);
-        if (TryComputePairwiseContributionWeight(weightSum, target, inout result.Weight) == false)
+        if (TryComputePairwiseContributionWeight(weightSum      = weightSum,
+                                                 selectedTarget = target,
+                                                 inoutWeight   <=> result.Weight) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
     }
     if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
     }
-    radiance += ShadeReservoir(scene, hit, result, inout inoutQueries);
-    if (inoutQueries.HasFailed == false)
+    radiance += ShadeReservoir(scene = scene, receiver = hit, reservoir = result, queries <=> queries);
+    if (queries.HasFailed == false)
     {
-        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
     }
     return chain.Radiance + chain.Throughput * radiance;
 }

@@ -3,11 +3,11 @@
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleSpatialResources resources)
+float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResampleSpatialResources resources)
 {
     if (HasCapacity(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, true) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     Reservoir current = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, GetRayLaunchPixelIndex(launch), false);
@@ -15,11 +15,18 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
     result.CandidateCount = 0;
     result.Weight = 0;
     result.TriangleIndex = SCENE_INVALID_INDEX;
-    if (IsCurrentRecord(current, scene, launch, inout inoutQueries) == true)
+    if (IsCurrentRecord(source = current, scene = scene, launch = launch, queries <=> queries) == true)
     {
         Prefix support = LoadSupport(scene, current);
         float32 massSum = 0;
-        MergeReservoir(scene, launch, support, current, 0, inout result, inout massSum, inout inoutQueries);
+        MergeReservoir(scene     = scene,
+                       launch    = launch,
+                       support   = support,
+                       source    = current,
+                       dimension = 0,
+                       result   <=> result,
+                       massSum  <=> massSum,
+                       queries  <=> queries);
         // Read only the completed temporal buffer; never read another invocation's spatial output.
         // Screen offsets and record identity are independent of suffixes. No radiance/visibility pruning.
         uint32 count = IS_CRIS_SPATIAL_ENABLED == true ? min(CRIS_SPATIAL_NEIGHBORS, MAXIMUM_NEIGHBORS) : 0;
@@ -42,10 +49,17 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 continue;
             }
             uint32 coinDimension = 1 + 2 * MAXIMUM_NEIGHBORS + i;
-            MergeReservoir(scene, launch, support, neighbor, coinDimension, inout result, inout massSum, inout inoutQueries);
+            MergeReservoir(scene     = scene,
+                           launch    = launch,
+                           support   = support,
+                           source    = neighbor,
+                           dimension = coinDimension,
+                           result   <=> result,
+                           massSum  <=> massSum,
+                           queries  <=> queries);
         }
-        FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
+        FinalizeReservoir(scene = scene, support = support, massSum = massSum, result <=> result, queries <=> queries);
     }
-    StoreReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, true, result, inoutQueries);
+    StoreReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, true, result, queries);
     return float32x3(0);
 }

@@ -9,42 +9,50 @@
 [noinline] FgPathReservoir ShiftFgPath(in SceneContext scene,
                                        in RayLaunch launch,
                                        in FgPathReservoir source,
-                                       inout RayQueryContext inoutQueries,
-                                       out float32 outJacobian,
-                                       out float32 outTarget)
+                                       inout RayQueryContext queries,
+                                       out float32 jacobian,
+                                       out float32 target)
 {
     FgPathReservoir shifted = source;
-    outJacobian = 0;
-    outTarget = 0;
+    jacobian = 0;
+    target = 0;
     if (source.Photon.Triangle == FG_INVALID || source.Weight <= 0)
     {
         return shifted;
     }
     float32x3 emission = float32x3(0.0);
-    FgPoint receiver = TraceFgCamera(scene, launch, source.RandomKey, inout inoutQueries, out emission);
+    FgPoint receiver = TraceFgCamera(scene     = scene,
+                                     launch    = launch,
+                                     randomKey = source.RandomKey,
+                                     queries  <=> queries,
+                                     emission  => emission);
     if (receiver.IsValid == false || receiver.Depth != GetFgCameraDepth(source))
     {
         return shifted;
     }
-    FgPoint oldReceiver = LoadFgReceiver(scene, source, inout inoutQueries);
+    FgPoint oldReceiver = LoadFgReceiver(scene = scene, reservoir = source, queries <=> queries);
     if (oldReceiver.IsValid == false)
     {
         return shifted;
     }
-    outJacobian = 1;
+    jacobian = 1;
     if ((source.Flags & FG_RADIANCE_FLAG) == 0)
     {
         SurfaceHit gather = GetSurfaceHit(scene, source.GatherTriangle, source.GatherBarycentric);
-        outJacobian = ComputeFgReconnectJacobian(gather.PositionWorld - oldReceiver.Hit.PositionWorld,
-                                                 gather.PositionWorld - receiver.Hit.PositionWorld,
-                                                 gather.GeometricNormalWorld);
+        jacobian = ComputeFgReconnectJacobian(gather.PositionWorld - oldReceiver.Hit.PositionWorld,
+                                              gather.PositionWorld - receiver.Hit.PositionWorld,
+                                              gather.GeometricNormalWorld);
     }
-    SetFgReceiver(receiver, launch, inout shifted);
-    outTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene, shifted, receiver, true, inout inoutQueries));
-    if (outJacobian <= 0 || IsFiniteBits(outJacobian) == false || outTarget <= 0)
+    SetFgReceiver(point = receiver, launch = launch, reservoir <=> shifted);
+    target = ComputeSceneLinearLuminance(EvaluateFgPath(scene                = scene,
+                                                        reservoir            = shifted,
+                                                        receiver             = receiver,
+                                                        shouldTestVisibility = true,
+                                                        queries             <=> queries));
+    if (jacobian <= 0 || IsFiniteBits(jacobian) == false || target <= 0)
     {
-        outJacobian = 0;
-        outTarget = 0;
+        jacobian = 0;
+        target = 0;
     }
     return shifted;
 }
@@ -53,26 +61,44 @@ FgPathReservoir MergeFgPathsBody(in SceneContext scene,
                                  in FgPathReservoir own,
                                  in FgPathReservoir other,
                                  in float32 coin,
-                                 inout RayQueryContext inoutQueries)
+                                 inout RayQueryContext queries)
 {
     if (other.Confidence == 0 || own.Confidence == 0)
     {
         return own;
     }
-    FgPoint ownReceiver = LoadFgReceiver(scene, own, inout inoutQueries);
-    FgPoint otherReceiver = LoadFgReceiver(scene, other, inout inoutQueries);
-    float32 ownTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene, own, ownReceiver, false, inout inoutQueries));
+    FgPoint ownReceiver = LoadFgReceiver(scene = scene, reservoir = own, queries <=> queries);
+    FgPoint otherReceiver = LoadFgReceiver(scene = scene, reservoir = other, queries <=> queries);
+    float32 ownTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene                = scene,
+                                                                   reservoir            = own,
+                                                                   receiver             = ownReceiver,
+                                                                   shouldTestVisibility = false,
+                                                                   queries             <=> queries));
     float32 otherTarget =
-        ComputeSceneLinearLuminance(EvaluateFgPath(scene, other, otherReceiver, false, inout inoutQueries));
+        ComputeSceneLinearLuminance(EvaluateFgPath(scene                = scene,
+                                                   reservoir            = other,
+                                                   receiver             = otherReceiver,
+                                                   shouldTestVisibility = false,
+                                                   queries             <=> queries));
     float32 otherJacobian = 0.0;
     float32 shiftedOtherTarget = 0.0;
-    FgPathReservoir shiftedOther = ShiftFgPath(scene, launch, other, inout inoutQueries, out otherJacobian, out shiftedOtherTarget);
+    FgPathReservoir shiftedOther = ShiftFgPath(scene    = scene,
+                                               launch   = launch,
+                                               source   = other,
+                                               queries <=> queries,
+                                               jacobian => otherJacobian,
+                                               target   => shiftedOtherTarget);
     RayLaunch otherLaunch = launch;
     uint32 pixel = GetFgDomainPixel(other);
     otherLaunch.PositionPixel = uint32x2(pixel % launch.ExtentPixel.x, pixel / launch.ExtentPixel.x);
     float32 ownJacobian = 0.0;
     float32 shiftedOwnTarget = 0.0;
-    FgPathReservoir shiftedOwn = ShiftFgPath(scene, otherLaunch, own, inout inoutQueries, out ownJacobian, out shiftedOwnTarget);
+    FgPathReservoir shiftedOwn = ShiftFgPath(scene    = scene,
+                                             launch   = otherLaunch,
+                                             source   = own,
+                                             queries <=> queries,
+                                             jacobian => ownJacobian,
+                                             target   => shiftedOwnTarget);
     float32 ownConfidence = float32(min(own.Confidence, FG_HISTORY_LIMIT));
     float32 otherConfidence = float32(min(other.Confidence, FG_HISTORY_LIMIT));
     float32 ownMis = ComputeFgPairWeight(ownConfidence, otherConfidence, ownTarget, shiftedOwnTarget * ownJacobian);
@@ -100,11 +126,16 @@ FgPathReservoir MergeFgPathsBody(in SceneContext scene,
                                                  in FgPathReservoir other,
                                                  in float32 coin,
                                                  in RayQueryContext queriesIn,
-                                                 out RayQueryContext outQueries)
+                                                 out RayQueryContext queries)
 {
-    RayQueryContext queries = queriesIn;
-    FgPathReservoir result = MergeFgPathsBody(scene, launch, own, other, coin, inout queries);
-    outQueries = queries;
+    RayQueryContext workingQueries = queriesIn;
+    FgPathReservoir result = MergeFgPathsBody(scene    = scene,
+                                              launch   = launch,
+                                              own      = own,
+                                              other    = other,
+                                              coin     = coin,
+                                              queries <=> workingQueries);
+    queries = workingQueries;
     return result;
 }
 FgPathReservoir MergeFgPaths(in SceneContext scene,
@@ -112,49 +143,67 @@ FgPathReservoir MergeFgPaths(in SceneContext scene,
                              in FgPathReservoir own,
                              in FgPathReservoir other,
                              in float32 coin,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     RayQueryContext resultQueries = 0;
-    FgPathReservoir result = MergeFgPathsOutOfLine(scene, launch, own, other, coin, inoutQueries, out resultQueries);
-    inoutQueries = resultQueries;
+    FgPathReservoir result = MergeFgPathsOutOfLine(scene     = scene,
+                                                   launch    = launch,
+                                                   own       = own,
+                                                   other     = other,
+                                                   coin      = coin,
+                                                   queriesIn = queries,
+                                                   queries   => resultQueries);
+    queries = resultQueries;
     return result;
 }
 
-float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResamplePathTemporalResources resources)
+float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResamplePathTemporalResources resources)
 {
     if (HasFgPathCapacity(resources.InitialPaths.Words, resources.TemporalPaths.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetFgPixel(launch);
     FgPathReservoir result = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, false, pixel);
-    if (IsCurrentFgPath(result, scene, launch, inout inoutQueries) == true && IS_FG_TEMPORAL_ENABLED == true)
+    if (IsCurrentFgPath(reservoir = result,
+                        scene     = scene,
+                        launch    = launch,
+                        queries  <=> queries) == true && IS_FG_TEMPORAL_ENABLED == true)
     {
         FgPathReservoir history = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, pixel);
         if (HasFgIdentity(history.Identity, scene, launch, true) == true && (history.Flags >> FG_FAILURE_SHIFT) == 0)
         {
-            result = MergeFgPaths(scene,
-                                  launch,
-                                  result,
-                                  history,
-                                  SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION),
-                                  inout inoutQueries);
+            result = MergeFgPaths(scene    = scene,
+                                  launch   = launch,
+                                  own      = result,
+                                  other    = history,
+                                  coin     = SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION),
+                                  queries <=> queries);
         }
     }
-    FinishFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, scene, launch, result, inout inoutQueries);
+    FinishFgPath(inputWords  = resources.InitialPaths.Words,
+                 outputWords = resources.TemporalPaths.Words,
+                 isSecond    = true,
+                 scene       = scene,
+                 launch      = launch,
+                 reservoir   = result,
+                 queries    <=> queries);
     return float32x3(0);
 }
-float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResamplePathSpatialResources resources)
+float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResamplePathSpatialResources resources)
 {
     if (HasFgPathCapacity(resources.TemporalPaths.Words, resources.SpatialPaths.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetFgPixel(launch);
     FgPathReservoir result = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, pixel);
-    if (IsCurrentFgPath(result, scene, launch, inout inoutQueries) == true && IS_FG_SPATIAL_ENABLED == true)
+    if (IsCurrentFgPath(reservoir = result,
+                        scene     = scene,
+                        launch    = launch,
+                        queries  <=> queries) == true && IS_FG_SPATIAL_ENABLED == true)
     {
         float32 neighborRadiusPixel = 8;
         float32x2 random = SampleFgRandomPair(launch.Seed, pixel, launch.SampleIndex, FG_RESAMPLE_FIRST_DIMENSION);
@@ -165,17 +214,23 @@ float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout 
         {
             uint32 neighbor = uint32(neighborPixel.y) * launch.ExtentPixel.x + uint32(neighborPixel.x);
             FgPathReservoir candidate = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, neighbor);
-            if (IsCurrentFgPath(candidate, scene, launch, inout inoutQueries) == true)
+            if (IsCurrentFgPath(reservoir = candidate, scene = scene, launch = launch, queries <=> queries) == true)
             {
-                result = MergeFgPaths(scene,
-                                      launch,
-                                      result,
-                                      candidate,
-                                      SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION + 2),
-                                      inout inoutQueries);
+                result = MergeFgPaths(scene    = scene,
+                                      launch   = launch,
+                                      own      = result,
+                                      other    = candidate,
+                                      coin     = SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION + 2),
+                                      queries <=> queries);
             }
         }
     }
-    FinishFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, true, scene, launch, result, inout inoutQueries);
+    FinishFgPath(inputWords  = resources.TemporalPaths.Words,
+                 outputWords = resources.SpatialPaths.Words,
+                 isSecond    = true,
+                 scene       = scene,
+                 launch      = launch,
+                 reservoir   = result,
+                 queries    <=> queries);
     return float32x3(0);
 }
