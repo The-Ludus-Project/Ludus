@@ -47,8 +47,9 @@ template <typename ElementType>
 
 [[nodiscard]] math::Vector2 GetSamplePosition(const TerrainFieldGrid& grid, uint32 sample) noexcept
 {
+    const uint32 row = sample / grid.Columns;
     return {static_cast<float32>(sample % grid.Columns) * grid.SpacingXMetres,
-            static_cast<float32>(sample / grid.Columns) * grid.SpacingZMetres};
+            static_cast<float32>(row) * grid.SpacingZMetres};
 }
 
 [[nodiscard]] bool IsInsideGrid(const TerrainFieldGrid& grid, math::Vector2 positionMetres) noexcept
@@ -60,6 +61,7 @@ template <typename ElementType>
 }
 
 /// Nearest index along one axis for a coordinate inside the grid; halves round up.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a coordinate and the spacing it is measured in.
 [[nodiscard]] uint32 GetNearestAxisSample(float32 positionMetres, float32 spacingMetres, uint32 count) noexcept
 {
     const float64 index = static_cast<float64>(positionMetres) / static_cast<float64>(spacingMetres);
@@ -203,18 +205,9 @@ private:
                mResult.Exclusions.TryResize(mSamples, 0) == true;
     }
 
-    [[nodiscard]] TerrainWaterwayStatus fail(TerrainWaterwayConflictKind kind,
-                                             uint32 constraint,
-                                             uint32 sample,
-                                             float32 valueMetres,
-                                             float32 limitMetres) noexcept
+    [[nodiscard]] TerrainWaterwayStatus fail(const TerrainWaterwayConflict& conflict) noexcept
     {
-        mConflict = {};
-        mConflict.Kind = kind;
-        mConflict.Constraint = constraint;
-        mConflict.Sample = sample;
-        mConflict.ValueMetres = valueMetres;
-        mConflict.LimitMetres = limitMetres;
+        mConflict = conflict;
         return TerrainWaterwayStatus::Conflict;
     }
 
@@ -281,11 +274,13 @@ private:
         {
             if (outlet < mSamples && mLanding[outlet] != TERRAIN_WATERWAY_NONE)
             {
-                return fail(TerrainWaterwayConflictKind::CrossingOnOutlet,
-                            mLanding[outlet],
-                            outlet,
-                            mElevation[outlet],
-                            0);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::CrossingOnOutlet,
+                    .Constraint = mLanding[outlet],
+                    .Sample = outlet,
+                    .ValueMetres = mElevation[outlet],
+                });
             }
         }
         TerrainWaterwayStatus status = drain(mRoute);
@@ -318,19 +313,47 @@ private:
             const float32 spill = mRoute.Filled[sample];
             if (mLanding[sample] != TERRAIN_WATERWAY_NONE)
             {
-                return fail(TerrainWaterwayConflictKind::CrossingFlooded, mLanding[sample], sample, ground, level);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::CrossingFlooded,
+                    .Constraint = mLanding[sample],
+                    .Sample = sample,
+                    .ValueMetres = ground,
+                    .LimitMetres = level,
+                });
             }
             if (spill <= ground)
             {
-                return fail(TerrainWaterwayConflictKind::LakeHasNoBasin, lake, sample, level, ground);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::LakeHasNoBasin,
+                    .Constraint = lake,
+                    .Sample = sample,
+                    .ValueMetres = level,
+                    .LimitMetres = ground,
+                });
             }
             if (level > spill)
             {
-                return fail(TerrainWaterwayConflictKind::LakeAboveSpill, lake, sample, level, spill);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::LakeAboveSpill,
+                    .Constraint = lake,
+                    .Sample = sample,
+                    .ValueMetres = level,
+                    .LimitMetres = spill,
+                });
             }
             if (ground >= level)
             {
-                return fail(TerrainWaterwayConflictKind::LakeIsDry, lake, sample, level, ground);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::LakeIsDry,
+                    .Constraint = lake,
+                    .Sample = sample,
+                    .ValueMetres = level,
+                    .LimitMetres = ground,
+                });
             }
             float32 lowest = level;
             for (uint32 next = 0; TryGetDownstream(mGrid, sample, mRoute.Direction[sample], next) == true;)
@@ -338,11 +361,13 @@ private:
                 sample = next;
                 if (mLanding[sample] != TERRAIN_WATERWAY_NONE)
                 {
-                    return fail(TerrainWaterwayConflictKind::CrossingBlocksRiver,
-                                mLanding[sample],
-                                sample,
-                                mElevation[sample],
-                                0);
+                    return fail(
+                    {
+                        .Kind = TerrainWaterwayConflictKind::CrossingBlocksRiver,
+                        .Constraint = mLanding[sample],
+                        .Sample = sample,
+                        .ValueMetres = mElevation[sample],
+                    });
                 }
                 lowest = math::Min(lowest, mRoute.Filled[sample]);
                 mRoutingGround[sample] = math::Min(mRoutingGround[sample], lowest);
@@ -418,8 +443,14 @@ private:
             const uint32 other = pool == TERRAIN_WATERWAY_NONE ? pool : mPools[pool].AuthoredLake;
             if (pool == TERRAIN_WATERWAY_NONE || standing != level || other != TERRAIN_WATERWAY_NONE)
             {
-                const TerrainWaterwayStatus status =
-                    fail(TerrainWaterwayConflictKind::LakeLevelsDisagree, lake, sample, level, standing);
+                const TerrainWaterwayStatus status = fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::LakeLevelsDisagree,
+                    .Constraint = lake,
+                    .Sample = sample,
+                    .ValueMetres = level,
+                    .LimitMetres = standing,
+                });
                 mConflict.OtherConstraint = other != TERRAIN_WATERWAY_NONE ? other : findLakeAtLevel(lake, standing);
                 return status;
             }
@@ -529,11 +560,12 @@ private:
         }
         if (mResult.Summary.Passes == mParameters.MaximumPasses)
         {
-            return fail(TerrainWaterwayConflictKind::Unsettled,
-                        TERRAIN_WATERWAY_NONE,
-                        stray,
-                        mResult.CarvedElevationMetres[stray],
-                        0);
+            return fail(
+            {
+                .Kind = TerrainWaterwayConflictKind::Unsettled,
+                .Sample = stray,
+                .ValueMetres = mResult.CarvedElevationMetres[stray],
+            });
         }
         Routing cut = Move(mRoute);
         mRoute = Move(mNextRoute);
@@ -557,11 +589,13 @@ private:
             }
             if (mLanding[sample] != TERRAIN_WATERWAY_NONE)
             {
-                return fail(TerrainWaterwayConflictKind::CrossingBlocksRiver,
-                            mLanding[sample],
-                            sample,
-                            mElevation[sample],
-                            0);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::CrossingBlocksRiver,
+                    .Constraint = mLanding[sample],
+                    .Sample = sample,
+                    .ValueMetres = mElevation[sample],
+                });
             }
             ++channels;
             if (mPoolOf[sample] != TERRAIN_WATERWAY_NONE)
@@ -762,11 +796,14 @@ private:
         }
         if (summary.MaximumCutMetres > mParameters.MaximumCutMetres)
         {
-            return fail(TerrainWaterwayConflictKind::CutTooDeep,
-                        mCuttingLake[mOwner[deepest]],
-                        deepest,
-                        summary.MaximumCutMetres,
-                        mParameters.MaximumCutMetres);
+            return fail(
+            {
+                .Kind = TerrainWaterwayConflictKind::CutTooDeep,
+                .Constraint = mCuttingLake[mOwner[deepest]],
+                .Sample = deepest,
+                .ValueMetres = summary.MaximumCutMetres,
+                .LimitMetres = mParameters.MaximumCutMetres,
+            });
         }
         return TerrainWaterwayStatus::Success;
     }
@@ -823,11 +860,14 @@ private:
             }
             if (level > mElevation[sample])
             {
-                return fail(TerrainWaterwayConflictKind::CrossingFlooded,
-                            mLanding[sample],
-                            sample,
-                            mElevation[sample],
-                            level);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::CrossingFlooded,
+                    .Constraint = mLanding[sample],
+                    .Sample = sample,
+                    .ValueMetres = mElevation[sample],
+                    .LimitMetres = level,
+                });
             }
         }
         return TerrainWaterwayStatus::Success;
@@ -853,7 +893,13 @@ private:
             {
                 const math::Vector2 middle = (authored.FromMetres + authored.ToMetres) * 0.5F;
                 const uint32 sample = GetNearestSample(mGrid, middle);
-                return fail(TerrainWaterwayConflictKind::CrossingMissesRiver, crossing, sample, mElevation[sample], 0);
+                return fail(
+                {
+                    .Kind = TerrainWaterwayConflictKind::CrossingMissesRiver,
+                    .Constraint = crossing,
+                    .Sample = sample,
+                    .ValueMetres = mElevation[sample],
+                });
             }
         }
         return TerrainWaterwayStatus::Success;
@@ -1008,6 +1054,7 @@ private:
         return TerrainWaterwayStatus::Success;
     }
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a sample index and a distance.
     [[nodiscard]] float32 stepBankDistance(uint32 sample, float32 previousMetres) const noexcept
     {
         if (mResult.Water[sample] != TerrainWaterKind::None)

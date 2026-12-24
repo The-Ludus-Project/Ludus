@@ -158,8 +158,9 @@ private:
 
     [[nodiscard]] math::Vector2 getPosition(uint32 sample) const noexcept
     {
+        const uint32 row = sample / mGrid.Columns;
         return {static_cast<float32>(sample % mGrid.Columns) * mGrid.SpacingXMetres,
-                static_cast<float32>(sample / mGrid.Columns) * mGrid.SpacingZMetres};
+                static_cast<float32>(row) * mGrid.SpacingZMetres};
     }
 
     /// Where the ground along an edge meets the lake level; the middle when the far end is under a river.

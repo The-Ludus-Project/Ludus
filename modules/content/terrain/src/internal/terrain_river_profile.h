@@ -157,11 +157,12 @@ GetSampleDistanceMetres(const TerrainFieldGrid& grid, uint32 first, uint32 secon
 
 /// Elevation a section allows at a distance from its centre: the bed inside the half-width, a smooth bank blending
 /// to the original beyond it.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a bed, a horizontal distance and an elevation are distinct.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): a bed, a horizontal distance and an elevation are distinct.
 [[nodiscard]] inline float32 ComputeRiverSectionTarget(const RiverSection& section,
                                                        float32 bedMetres,
                                                        float32 distanceMetres,
                                                        float32 originalMetres) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     if (distanceMetres <= section.HalfWidthMetres)
     {

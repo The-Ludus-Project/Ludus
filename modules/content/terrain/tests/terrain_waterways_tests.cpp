@@ -59,14 +59,15 @@ constexpr float32 HOLLOW_RADIUS = 2.5F;
 
 [[nodiscard]] Vector2 GetPosition(const TerrainFieldGrid& grid, uint32 sample)
 {
+    const uint32 row = sample / grid.Columns;
     return {static_cast<float32>(sample % grid.Columns) * grid.SpacingXMetres,
-            static_cast<float32>(sample / grid.Columns) * grid.SpacingZMetres};
+            static_cast<float32>(row) * grid.SpacingZMetres};
 }
 
 [[nodiscard]] bool IsOnHalfSample(float32 position)
 {
     const float32 halves = position * 2;
-    return math::Abs(halves - static_cast<float32>(static_cast<uint32>(halves + 0.5F))) < TOLERANCE;
+    return math::Abs(halves - static_cast<float32>(math::Floor(static_cast<float64>(halves) + 0.5))) < TOLERANCE;
 }
 
 /// Two landings either side of the river below the lake.
@@ -150,6 +151,17 @@ constexpr float32 HOLLOW_RADIUS = 2.5F;
     return {values.GetData(), values.GetSize()};
 }
 
+[[nodiscard]] TerrainWaterwayConstraints MakeConstraints(BorrowedView<const uint32> outletSamples,
+                                                         BorrowedView<const TerrainLakeLevel> lakes,
+                                                         BorrowedView<const TerrainCrossing> crossings)
+{
+    TerrainWaterwayConstraints constraints;
+    constraints.OutletSamples = outletSamples;
+    constraints.Lakes = lakes;
+    constraints.Crossings = crossings;
+    return constraints;
+}
+
 template <typename ElementType, usize Count>
 [[nodiscard]] BorrowedView<const ElementType> View(const StaticArray<ElementType, Count>& values)
 {
@@ -231,7 +243,7 @@ TEST_CASE("Waterways fill a lake across two tiles and leave the hollow dry", "[t
     const TerrainWaterwayParameters parameters = MakeParameters();
     const StaticArray<uint32, 1> outlets = {EAST_OUTLET};
     const StaticArray<TerrainLakeLevel, 1> lakes = {{{ .PositionMetres = LAKE_CENTRE, .LevelMetres = LAKE_LEVEL }}};
-    const Solve solve = RunSolve(grid, elevation, parameters, { .OutletSamples = View(outlets), .Lakes = View(lakes) });
+    const Solve solve = RunSolve(grid, elevation, parameters, MakeConstraints(View(outlets), View(lakes), {}));
     CAPTURE(static_cast<uint32>(solve.Conflict.Kind), solve.Conflict.Sample, solve.Conflict.LimitMetres);
     REQUIRE(solve.Status == TerrainWaterwayStatus::Success);
     const TerrainWaterways& water = solve.Water;
@@ -356,8 +368,7 @@ TEST_CASE("A protected crossing stays dry while the outlet moves", "[terrain][wa
     for (const uint32 outlet : {EAST_OUTLET, MOVED_OUTLET})
     {
         const StaticArray<uint32, 1> outlets = {outlet};
-        const Solve solve =
-            RunSolve(grid, elevation, parameters, { .OutletSamples = View(outlets), .Crossings = View(crossings) });
+        const Solve solve = RunSolve(grid, elevation, parameters, MakeConstraints(View(outlets), {}, View(crossings)));
         CAPTURE(outlet, static_cast<uint32>(solve.Conflict.Kind), solve.Conflict.Sample);
         REQUIRE(solve.Status == TerrainWaterwayStatus::Success);
         RequireConsistent(grid, elevation, parameters, solve.Water);
@@ -481,10 +492,10 @@ TEST_CASE("The reported limits repair a lake level", "[terrain][waterways]")
     const Array<float32> elevation = MakeWatershed();
     const TerrainWaterwayParameters parameters = MakeParameters();
     StaticArray<TerrainLakeLevel, 1> lakes = {{{ .PositionMetres = LAKE_CENTRE, .LevelMetres = 30 }}};
-    const Solve high = RunSolve(MakeGrid(), elevation, parameters, { .Lakes = View(lakes) });
+    const Solve high = RunSolve(MakeGrid(), elevation, parameters, MakeConstraints({}, View(lakes), {}));
     REQUIRE(high.Conflict.Kind == TerrainWaterwayConflictKind::LakeAboveSpill);
     lakes[0].LevelMetres = high.Conflict.LimitMetres;
-    const Solve repaired = RunSolve(MakeGrid(), elevation, parameters, { .Lakes = View(lakes) });
+    const Solve repaired = RunSolve(MakeGrid(), elevation, parameters, MakeConstraints({}, View(lakes), {}));
     REQUIRE(repaired.Status == TerrainWaterwayStatus::Success);
     CHECK(repaired.Water.Lakes[0].LevelMetres == high.Conflict.LimitMetres);
 }
@@ -545,16 +556,11 @@ TEST_CASE("Waterways reject invalid inputs", "[terrain][waterways]")
     parameters.BankExclusionMetres = -1;
     CHECK(RunSolve(grid, elevation, parameters, {}).Status == TerrainWaterwayStatus::InvalidArgument);
     const StaticArray<uint32, 1> inland = {GetSample(LAKE_CENTRE)};
-    CHECK(RunSolve(grid, elevation, valid, { .OutletSamples = View(inland) }).Status ==
+    CHECK(RunSolve(grid, elevation, valid, MakeConstraints(View(inland), {}, {})).Status ==
           TerrainWaterwayStatus::InvalidArgument);
     const StaticArray<TerrainLakeLevel, 1> outside = {{{ .PositionMetres = {-1, 0}, .LevelMetres = 0 }}};
-    CHECK(RunSolve(grid,
-                   elevation,
-                   valid,
-                   {
-                       .Lakes = View(outside),
-                   })
-              .Status == TerrainWaterwayStatus::InvalidArgument);
+    CHECK(RunSolve(grid, elevation, valid, MakeConstraints({}, View(outside), {})).Status ==
+          TerrainWaterwayStatus::InvalidArgument);
     CHECK(RunSolve({}, elevation, valid, {}).Status == TerrainWaterwayStatus::InvalidGrid);
     elevation[3] = MakeNonFinite();
     CHECK(RunSolve(grid, elevation, valid, {}).Status == TerrainWaterwayStatus::NonFiniteInput);

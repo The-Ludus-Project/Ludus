@@ -76,11 +76,11 @@ struct TerrainCrossing final
 struct TerrainWaterwayConstraints final
 {
     /// Border samples water may leave through; empty opens the whole border.
-    foundation::BorrowedView<const uint32> OutletSamples = {};
+    foundation::BorrowedView<const uint32> OutletSamples;
     /// Lakes held at authored levels.
-    foundation::BorrowedView<const TerrainLakeLevel> Lakes = {};
+    foundation::BorrowedView<const TerrainLakeLevel> Lakes;
     /// Crossings to keep usable.
-    foundation::BorrowedView<const TerrainCrossing> Crossings = {};
+    foundation::BorrowedView<const TerrainCrossing> Crossings;
 };
 
 /// @brief Rules shared by every river and lake of one solve.
