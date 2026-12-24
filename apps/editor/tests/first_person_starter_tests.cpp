@@ -96,8 +96,17 @@ TEST_CASE("A new First Person project opens its room and Play reaches a controll
                 },
                 WAIT_MILLISECONDS) == true);
     playOrNull->trigger();
-    CHECK(QTest::qWaitFor([noticeOrNull]() { return noticeOrNull->GetStage() == PlayProgressStage::Controllable; },
-                          WAIT_MILLISECONDS) == true);
+    // A refused or failed Play hides the notice; report that at once instead of waiting for the bound.
+    REQUIRE(QTest::qWaitFor([noticeOrNull]() { return noticeOrNull->GetStage() != PlayProgressStage::Hidden; },
+                            WAIT_MILLISECONDS) == true);
+    CHECK(QTest::qWaitFor(
+              [noticeOrNull]() {
+                  const PlayProgressStage stage = noticeOrNull->GetStage();
+                  return stage == PlayProgressStage::Controllable || stage == PlayProgressStage::Hidden;
+              },
+              WAIT_MILLISECONDS) == true);
+    INFO(controller.State().LastError.toStdString());
+    REQUIRE(noticeOrNull->GetStage() == PlayProgressStage::Controllable);
     CHECK(worldOrNull->IsPlayingInViewport() == true);
 
     if (capture.isEmpty() == false)

@@ -29,6 +29,9 @@ ROOM_FRONT_Z = -14
 WALL_HEIGHT = 3
 WALL_THICKNESS = 0.3
 SWITCH_REACH = 2
+# The Sky's height is its ground, and a surface below that ground gets no Sun. A floor at the same height would
+# flicker between the two, so the ground lies under the room.
+SKY_GROUND_Y = -1
 # The switch sits on the front face of the destination marker.
 SWITCH_POSITION = (0, 1.2, -11.84)
 
@@ -67,6 +70,14 @@ def make_light(key: str, name: str, kind: str, position: tuple, intensity: float
         light["startsOffInPlay"] = True
     return {"id": key, "name": name,
             "components": {"transform": make_transform(position, rotation=rotation), "light": light}}
+
+
+def make_sky(sun: str, key: str = "room.sky", name: str = "Sky") -> dict:
+    """Return a clear Atmosphere lit by ``sun``. Its light fills the surfaces the Sun does not reach."""
+    return {"id": key, "name": name, "components": {
+        "transform": make_transform((0, SKY_GROUND_Y, 0)),
+        "atmosphere": {"preset": "Earth clear sky", "sun": sun, "solarRadius": 0.26786, "stars": False, "moon": ""},
+    }}
 
 
 def make_room_shell(front_z: float = ROOM_FRONT_Z) -> list[dict]:
@@ -120,6 +131,7 @@ def make_world() -> dict:
             make_block(DESTINATION, "Exit Marker", (0, 1.25, -12.4), (1, 2.5, 1), DESTINATION_COLOR),
             make_switch(),
             make_light("room.sun", "Sun", "directional", (0, 5, 0), 3, rotation=(-50, 30, 0)),
+            make_sky("room.sun"),
             make_light(LAMP, "Exit Lamp", "point", (0, 2.6, -10.6), 60, color=(1, 0.85, 0.6), starts_off=True),
             make_spawn(),
         ],

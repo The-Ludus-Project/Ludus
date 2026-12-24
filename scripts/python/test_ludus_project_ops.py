@@ -172,6 +172,10 @@ class CreateProject(unittest.TestCase):
                              [start["spawn"]])
             for parts in entities.values():
                 self.assertNotIn("interactBehavior", parts)
+            # The Sky names the Sun and keeps its ground under the floor, so the floor keeps its sunlight.
+            sky = next(parts for parts in entities.values() if "atmosphere" in parts)
+            self.assertEqual(entities[sky["atmosphere"]["sun"]]["light"]["kind"], "directional")
+            self.assertLess(sky["transform"]["y"], entities["room.floor"]["transform"]["y"])
             rule = entities[starter.SWITCH]["onInteract"]
             self.assertTrue(entities[rule["light"]]["light"]["enabled"])
             # The practice block leaves the direct route open; the barrier spans the room.
