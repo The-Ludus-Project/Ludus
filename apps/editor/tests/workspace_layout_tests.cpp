@@ -636,6 +636,7 @@ TEST_CASE("The bottom tool windows start closed until a problem is reported", "[
                                 QStringLiteral("referencesDock"),
                                 QStringLiteral("shaderUsagesDock"),
                                 QStringLiteral("shaderTargetDock"),
+                                QStringLiteral("algorithmLibraryDock"),
                                 QStringLiteral("outputDock"),
                                 QStringLiteral("timingDock"),
                                 QStringLiteral("profilingDock")})

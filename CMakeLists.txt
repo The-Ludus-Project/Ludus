@@ -974,7 +974,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py
-    scripts/python/ludus_tools/render_graph_ray_invocation.py scripts/python/ludus_tools/render_graph_query_slots.py
+    scripts/python/ludus_tools/render_graph_ray_invocation.py scripts/python/ludus_tools/render_graph_query_slots.py scripts/python/ludus_tools/render_graph_query_catalog.py
     scripts/python/ludus_tools/render_graph_metal_ray.py
     scripts/python/ludus_tools/render_graph_compute.py
     scripts/python/ludus_tools/render_graph_forward.py

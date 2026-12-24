@@ -29,6 +29,8 @@
 
 namespace ludus::editor
 {
+struct QueryProviderChoice;
+struct QueryProviderDraft;
 struct ShaderEntryEdit;
 struct ShaderResourceEdit;
 
@@ -45,6 +47,8 @@ struct RenderGraphNodeSelection final
     QString File;
     QString Configuration;
     QString Node;
+
+    [[nodiscard]] bool operator==(const RenderGraphNodeSelection& other) const = default;
 };
 
 /// Complete authored render-graph package content: package-relative path to bytes.
@@ -268,12 +272,28 @@ public:
                                                                      QString& outError,
                                                                      const QByteArray& initialSource = {},
                                                                      const QString& includeTarget = {});
+    /// Bind a pass to a query provider, declaring a missing slot or provider, as one undoable edit across the
+    /// manifest and graph (see render_graph_provider_binding.h). Failure keeps the draft and history; outError
+    /// names the repair. GUI thread only; Save publishes the edit.
+    [[nodiscard]] RenderGraphDocumentStatus
+    BindQueryProvider(const RenderGraphNodeSelection& caller, const QueryProviderChoice& choice, QString& outError);
+    /// What BindQueryProvider would remove for this choice; see render_graph_provider_binding.h.
+    [[nodiscard]] QStringList ListProviderBindingRemovals(const RenderGraphNodeSelection& caller,
+                                                          const QueryProviderChoice& choice) const;
+    /// Copy an example into a new project-owned provider and bind caller to it (or only declare it when
+    /// caller.Node is empty) as one undoable edit. Failure keeps the draft and history; outError names the repair.
+    [[nodiscard]] RenderGraphDocumentStatus CreateQueryProviderDraft(const QueryProviderDraft& draft,
+                                                                     const RenderGraphNodeSelection& caller,
+                                                                     QString& outError);
+    /// Change which declared provider a slot binds for passes that name none, as one undoable edit.
+    [[nodiscard]] RenderGraphDocumentStatus
+    SetQuerySlotDefault(const QString& slot, const QString& provider, QString& outError);
     /// Rename or move package shader file `source` to package-relative `destination` as one undoable edit: the
-    /// file, every manifest program `source` and Buffer `shader_struct.source` naming it, and every literal include
-    /// that reaches it or that it makes (see MoveRenderGraphShaderSource). Save writes the new file and removes the
-    /// old one; missing folders are created. The suffix must not change, and includes may not climb with `..`.
-    /// An equal destination succeeds without history. On failure the draft and history are unchanged and outError
-    /// names the file to change and the repair. Undo/Redo carry the source and destination as text hints.
+    /// file, every manifest program, query slot and provider source and Buffer `shader_struct.source` naming it, and
+    /// every literal include that reaches it or that it makes (see MoveRenderGraphShaderSource). Save writes the new
+    /// file and removes the old one; missing folders are created. The suffix must not change, and includes may not
+    /// climb with `..`. An equal destination succeeds without history. On failure the draft and history are unchanged
+    /// and outError names the file to change and the repair. Undo/Redo carry the source and destination as text hints.
     [[nodiscard]] RenderGraphDocumentStatus
     MoveShaderSource(const QString& source, const QString& destination, QString& outError);
     /// Add named Buffer access for one scene function and lift any explicit legacy opt-out for its
@@ -710,6 +730,11 @@ private:
                                                    const RenderGraphNodeSelection& beforeSelection = {},
                                                    const RenderGraphNodeSelection& afterSelection = {},
                                                    CommitKind kind = CommitKind::Authoring);
+    /// Commit a query provider edit that selects caller before and after, and explain a refused commit.
+    [[nodiscard]] RenderGraphDocumentStatus commitProviderEdit(const RenderGraphSnapshot& candidate,
+                                                               const char* name,
+                                                               const RenderGraphNodeSelection& caller,
+                                                               QString& outError);
     [[nodiscard]] RenderGraphDocumentStatus createPackage(QStringList& outSavedFiles);
     /// Publish changed render scripts after the package files.
     [[nodiscard]] RenderGraphDocumentStatus saveScripts(QStringList& outSavedFiles, QString* outErrorOrNull);

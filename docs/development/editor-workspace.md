@@ -1090,8 +1090,8 @@ join a layout as their owning features land.
   documents, floating tool windows and the main window move onto a remaining
   display, and a saved floating window whose display is gone opens on the
   primary display. A layout chosen in a window narrower than 1280 px also hides
-  Live Inspector, Project Explorer, Content, Shader Explorer and Shader Usages
-  unless the layout shows them. Panes keep at least 360 × 240 px: a short
+  Live Inspector, Project Explorer, Content, Shader Explorer, Algorithm Library
+  and Shader Usages unless the layout shows them. Panes keep at least 360 × 240 px: a short
   window puts Graph and Code in one tab group beside World, a narrow one stacks
   them above World, and a tiny one shares one group. The status bar says which.
   A tool window you floated stays where you put it.

@@ -62,6 +62,7 @@ class SearchToolWindow;
 class CodeReferencesWindow;
 class RenderGraphShaderTargetWindow;
 class RenderGraphShaderUsagesWindow;
+class RenderGraphProviderLibraryWindow;
 class RenderGraphShaderExplorerWindow;
 class ContentWorldUsagesWindow;
 class ConfigurationWorkspace;
@@ -513,6 +514,9 @@ private:
     /// entries and includes.
     QDockWidget* mShaderExplorerDockOrNull = nullptr;
     RenderGraphShaderExplorerWindow* mShaderExplorerOrNull = nullptr;
+    /// The Algorithm Library tool window (#3695): the open render graph's compatible and rejected query providers.
+    QDockWidget* mProviderLibraryDockOrNull = nullptr;
+    RenderGraphProviderLibraryWindow* mProviderLibraryOrNull = nullptr;
     QDockWidget* mShaderTargetDockOrNull = nullptr;
     RenderGraphShaderTargetWindow* mShaderTargetOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;

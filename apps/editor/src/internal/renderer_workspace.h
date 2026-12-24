@@ -24,6 +24,7 @@
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
 #include "internal/render_graph_preview_sources.h"
+#include "internal/render_graph_provider_library_window.h"
 #include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_shader_target_window.h"
@@ -122,6 +123,7 @@ class RendererWorkspace final : public QWidget,
                                 private CodeNavigationViewHost,
                                 private RenderGraphShaderUsageHost,
                                 private RenderGraphShaderExplorerHost,
+                                private RenderGraphProviderLibraryHost,
                                 private RenderGraphPreviewSourceHost,
                                 private RenderGraphReferenceHost
 {
@@ -203,6 +205,15 @@ public:
     /// Reveal package source `file` in the attached Shader Explorer. False when no window is
     /// attached or the explorer lists no such source.
     [[nodiscard]] bool ShowInShaderExplorer(const QString& file);
+    /// Show the draft's query providers in `windowOrNull` (the Algorithm Library tool window, #3695). The window may
+    /// be destroyed first; null detaches it.
+    void SetProviderLibraryWindow(RenderGraphProviderLibraryWindow* windowOrNull);
+    /// Show the providers package source `file` declares in the attached Algorithm Library. False when no window is
+    /// attached or `file` is not in the package.
+    [[nodiscard]] bool ShowInProviderLibrary(const QString& file);
+    /// Choose the query provider of the selected scene ray pass in a modal Algorithm Library over parentOrNull (this
+    /// workspace when null). Needs no visible Properties. Reports in the status line when no such pass is selected.
+    void ChooseQueryProvider(QWidget* parentOrNull = nullptr);
     /// Pin the active shader tab and its pass (true), or release the pin (false). A pin keeps the tab,
     /// stops canvas selection from following into it and is the code header's Back target after the
     /// canvas leaves it. False when no package shader tab is active. GUI thread only.
@@ -825,6 +836,29 @@ private:
     [[nodiscard]] bool OpenShaderExplorerStage(const RenderGraphShaderTarget& target, QString& outReason) override;
     [[nodiscard]] bool OpenShaderExplorerSource(const QString& file, QString& outReason) override;
     [[nodiscard]] bool ShowShaderExplorerNode(const RenderGraphShaderTarget& target, QString& outReason) override;
+    [[nodiscard]] bool CaptureProviderRequest(const QString& draftDirectory,
+                                              RenderGraphJobRequest& outRequest,
+                                              QString& outReason) override;
+    [[nodiscard]] ToolingPaths GetProviderTooling() const override;
+    [[nodiscard]] foundation::uint64 GetProviderDraftRevision() const override;
+    [[nodiscard]] RenderGraphNodeSelection GetProviderCaller() const override;
+    [[nodiscard]] QStringList GetProviderPackageFiles() const override;
+    [[nodiscard]] QByteArray GetProviderSource(const QString& file) const override;
+    [[nodiscard]] QString DescribeProviderPreview() const override;
+    [[nodiscard]] QStringList ListProviderRemovals(const RenderGraphNodeSelection& caller,
+                                                   const QueryProviderChoice& choice) const override;
+    [[nodiscard]] bool BindProvider(const RenderGraphNodeSelection& caller,
+                                    const QueryProviderChoice& choice,
+                                    QString& outReason) override;
+    [[nodiscard]] bool CreateProviderDraft(const QueryProviderDraft& draft,
+                                           const RenderGraphNodeSelection& caller,
+                                           QString& outReason) override;
+    [[nodiscard]] bool SetProviderDefault(const QString& slot, const QString& provider, QString& outReason) override;
+    [[nodiscard]] bool OpenProviderSource(const QString& file, QString& outReason) override;
+    [[nodiscard]] bool ShowProviderCaller(const RenderGraphNodeSelection& caller, QString& outReason) override;
+    /// Render an accepted provider edit on every surface, or report the refusal to an open Details dialog.
+    bool finishProviderEdit(RenderGraphDocumentStatus status, const QString& reason);
+    void addProviderActions(QMenu& inoutMenu, const QJsonObject& node);
     /// Connect the canvas stage requests and selection to shader navigation; constructor only.
     void setUpShaderNavigation();
     /// Put the code header row at the top of the Code session header.
@@ -1017,6 +1051,7 @@ private:
     QPointer<RenderGraphShaderUsagesWindow> mShaderUsagesWindow;
     QPointer<RenderGraphShaderTargetWindow> mShaderTargetWindow;
     QPointer<RenderGraphShaderExplorerWindow> mShaderExplorerWindow;
+    QPointer<RenderGraphProviderLibraryWindow> mProviderLibraryWindow;
     /// Code header row (RW2); owned by the Code session header once installed, which can be
     /// destroyed before this workspace.
     QPointer<RenderGraphShaderNavigationBar> mShaderNavigation;
