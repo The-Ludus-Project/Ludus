@@ -671,6 +671,7 @@
     "modules/graphics/renderer/shaders/renderer_surface_functions.slang",
     "modules/graphics/renderer/shaders/renderer_voxel_cloud.slang",
     "modules/graphics/renderer/shaders/scene_edge_hit.slang",
+    "modules/graphics/renderer/shaders/scene_edge_visibility.slang",
     "modules/graphics/renderer/shaders/scene_payload.slang",
     "modules/graphics/renderer/shaders/scene_query.slang",
     "modules/graphics/renderer/shaders/scene_shader.slang",

@@ -217,6 +217,15 @@ if(NOT EMSCRIPTEN)
     configure_file("${edge_hit_source}/main.lushader.json.in" "${edge_hit_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_edge_hit
         MANIFEST "${edge_hit_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    # Edge visibility (scene_edge_visibility.slang) cooks against the installed scene helper, by position in Slang and by
+    # name in LUSL.
+    set(edge_visibility_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/edge_visibility")
+    set(edge_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/edge_visibility")
+    file(COPY "${edge_visibility_source}/" DESTINATION "${edge_visibility_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${edge_visibility_source}/main.lushader.json.in" "${edge_visibility_staged}/main.lushader.json"
+        @ONLY)
+    ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_edge_visibility
+        MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
     # Typed LUSL query providers (issue 3683) resolved through the installed helper: the slot default
     # and an explicit public-option choice each lower into a generated entry with a Custom traversal.
     set(query_providers_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/query_providers")

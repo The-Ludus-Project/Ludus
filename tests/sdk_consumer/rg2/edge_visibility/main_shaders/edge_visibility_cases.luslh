@@ -1,0 +1,58 @@
+#pragma once
+// The case records of the edge visibility parity fixture (issue 3942), shared by the LUSL and Slang shaders and the
+// C++ tests, which include this macro-only header directly. The
+// host writes each case into the texture coordinates of EDGE_VISIBILITY_CASE_TRIANGLES triangles of one mesh, six
+// floats per triangle, which GetTriangle returns unchanged. Integers are exact as floats.
+
+// Cases of one dispatch, as the graph's work items and record counts. Unused cases have EDGE_VISIBILITY_WORD_USED 0.
+#define EDGE_VISIBILITY_CASE_CAPACITY 64
+#define EDGE_VISIBILITY_CASE_TRIANGLES 4
+#define EDGE_VISIBILITY_TRIANGLE_FLOATS 6
+#define EDGE_VISIBILITY_CASE_FLOATS 24
+// SourceId of the instance that carries the case data.
+#define EDGE_VISIBILITY_DATA_SOURCE 100
+
+// Float offsets in a case. Vectors take three consecutive floats and barycentrics two.
+#define EDGE_VISIBILITY_WORD_LEG 0
+#define EDGE_VISIBILITY_WORD_EDIT 1
+#define EDGE_VISIBILITY_WORD_SEED 2
+#define EDGE_VISIBILITY_WORD_BEGIN_CORNER 3
+#define EDGE_VISIBILITY_WORD_END_CORNER 4
+#define EDGE_VISIBILITY_WORD_POINT 5
+#define EDGE_VISIBILITY_WORD_IS_FINITE 8
+#define EDGE_VISIBILITY_WORD_LIGHT_POSITION 9
+#define EDGE_VISIBILITY_WORD_LIGHT_TRIANGLE 12
+#define EDGE_VISIBILITY_WORD_LIGHT_DIRECTION 13
+#define EDGE_VISIBILITY_WORD_RECEIVER_TRIANGLE 16
+#define EDGE_VISIBILITY_WORD_RECEIVER_BARYCENTRIC 17
+#define EDGE_VISIBILITY_WORD_STATE 19
+#define EDGE_VISIBILITY_WORD_HAS_SAMPLE 20
+#define EDGE_VISIBILITY_WORD_OPERAND 21
+#define EDGE_VISIBILITY_WORD_USED 22
+
+// The leg: from the edge to an incident or a legacy light sample, or from the receiver to the edge.
+#define EDGE_VISIBILITY_LEG_INCIDENT 0
+#define EDGE_VISIBILITY_LEG_LEGACY 1
+#define EDGE_VISIBILITY_LEG_SENSOR 2
+
+// What the case changes in the EdgeHit that MakeEdgeHit published.
+#define EDGE_VISIBILITY_EDIT_NONE 0
+#define EDGE_VISIBILITY_EDIT_CLEARED 1
+#define EDGE_VISIBILITY_EDIT_GENERATION 2
+#define EDGE_VISIBILITY_EDIT_INSTANCE 3
+// Replace the face that is not the seed, or the unused slot, by the operand's triangle.
+#define EDGE_VISIBILITY_EDIT_OTHER_FACE 4
+#define EDGE_VISIBILITY_EDIT_DROPPED_FACE 5
+#define EDGE_VISIBILITY_EDIT_SWAPPED_FACES 6
+#define EDGE_VISIBILITY_EDIT_CORNER 7
+// Move the point by the operand's metres along world y, off the edge.
+#define EDGE_VISIBILITY_EDIT_POINT 8
+// Zero the stored error bound, which a query rebuilds.
+#define EDGE_VISIBILITY_EDIT_ERROR 9
+
+// The invocation's query state before the call.
+#define EDGE_VISIBILITY_STATE_FRESH 0
+#define EDGE_VISIBILITY_STATE_SPENT 1
+// Already failed with EDGE_VISIBILITY_AUTHORED_REASON, the first authored reason.
+#define EDGE_VISIBILITY_STATE_FAILED 2
+#define EDGE_VISIBILITY_AUTHORED_REASON 32

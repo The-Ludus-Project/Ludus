@@ -2461,7 +2461,8 @@ class LanguageServerSignatureHelpTests(unittest.TestCase):
             self.assertEqual(read_expected_type(help), 'SurfaceHit')
             self.assertIn('cannot shadow itself', signature['documentation'])
             self.assertFalse(any('originWorld' in item['label'] for item in help['signatures']), help)
-            self.assertNotIn('EdgeHit', json.dumps(help))
+            # A checked diffraction point is a receiver too, with its own overload.
+            self.assertTrue(any('EdgeHit receiver' in item['label'] for item in help['signatures']), help)
 
             # A cancelled request is still answered for the text the server read; the reply after the change
             # describes the new text, so a client that drops the cancelled id shows no stale signature.
