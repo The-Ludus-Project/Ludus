@@ -11,7 +11,7 @@ float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryC
     if (status != SceneQuery::Surface)
         return float32x3(0);
     MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
-    float32x3 emission = EvaluateInteractionEmission(scene = scene, queries <=> queries, interaction = hit,
-                                                    directionAwayWorld = -ray.DirectionWorld);
+    float32x3 emission = EvaluateInteractionEmission(scene              = scene, queries <=> queries, interaction = hit,
+                                                     directionAwayWorld = -ray.DirectionWorld);
     return material.BaseColor + emission;
 }

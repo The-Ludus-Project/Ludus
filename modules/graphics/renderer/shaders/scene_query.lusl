@@ -469,7 +469,7 @@ bool IsVoxelHitValid(SceneContext scene, ScenePrimitive primitive, float32 dista
 }
 
 SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint32x4 payload, Ray ray,
-                                       float32 distanceWorld, bool isFrontFace)
+                                      float32 distanceWorld, bool isFrontFace)
 {
     SceneInteraction result = 0;
     uint32 directory = GetVoxelDirectory(scene);
@@ -488,7 +488,7 @@ SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint3
     result.DistanceWorld = distanceWorld;
     result.PositionWorld = ray.OriginWorld + ray.DirectionWorld * distanceWorld;
     result.PositionErrorWorld = max((abs(ray.OriginWorld) + abs(ray.DirectionWorld * distanceWorld)) *
-        SCENE_ANALYTIC_POSITION_ROUNDING, float32x3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
+                                    SCENE_ANALYTIC_POSITION_ROUNDING, float32x3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
     if (payload.w != 0)
     {
         float32x3 normalWorld = NormalizeOrZero(grid.WorldToCell[(payload.w - 1) / 2]);
@@ -795,7 +795,7 @@ SceneProviderHit
             if (isVisibility == true && result.Kind != ScenePrimitiveKind::None)
                 break;
             TraceVoxelGrid(scene = scene, grid = GetSceneVoxelGrid(directory, i), instance = header.y + i,
-                           ray = ray, excluded = exclusions, hit <=> result);
+                           ray   = ray, excluded = exclusions, hit <=> result);
         }
     }
 #endif
