@@ -408,6 +408,12 @@ TEST_CASE("A hosted player runs the World route of its caller", "[.][native-host
     REQUIRE(preview.SetScene(scene) == true);
     REQUIRE(preview.Start() == true);
     REQUIRE(AwaitCondition([&viewport] { return viewport.PresentedFrames() != 0; }));
+    // The toolbar takes part of the viewport. Grow it until the game draws as many pixels as in its own window.
+    const QSize playerSize = QSize(PLAYER_WIDTH, PLAYER_HEIGHT) * viewport.devicePixelRatioF();
+    const int32 toolbarHeight =
+        PLAYER_HEIGHT - qRound(viewport.GetDrawableSize().height() / viewport.devicePixelRatioF());
+    viewport.resize(PLAYER_WIDTH, PLAYER_HEIGHT + toolbarHeight);
+    REQUIRE(AwaitCondition([&] { return viewport.GetDrawableSize() == playerSize; }));
 
     RenderPanel panel;
     const PlayViewportStartResult started = panel.BeginPlayOn(viewport, preview);

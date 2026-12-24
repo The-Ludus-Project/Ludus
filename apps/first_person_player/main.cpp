@@ -399,6 +399,22 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
     return world;
 }
 
+/// Present the updated view, waiting a bounded time for a free buffer. An Editor viewport can hold every buffer for a
+/// moment. A skipped frame encodes nothing, so the same view is presented again. NotReady means that the wait ended.
+[[nodiscard]] rhi::RasterStatus
+PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, float32 fadeOpacity) noexcept
+{
+    constexpr uint64 WAIT = time::NANOSECONDS_PER_SECOND;
+    const uint64 start = time::NowTicks();
+    rhi::RasterStatus presented = inoutRenderer.Present(surface, fadeOpacity);
+    while (presented == rhi::RasterStatus::NotReady && time::NowTicks() - start < WAIT)
+    {
+        threading::SleepFor(time::Milliseconds(1));
+        presented = inoutRenderer.Present(surface, fadeOpacity);
+    }
+    return presented;
+}
+
 [[nodiscard]] core::UniquePtr<PlayerWorld> EnterDoorway(PlayerRoute& inoutRoute,
                                                         WorldDestination destination,
                                                         const TransitionFrame& frame,
@@ -436,7 +452,7 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
                         destination.World);
         return {};
     }
-    if (candidate->Renderer.Present(frame.Surface, frame.FadeOpacity) != rhi::RasterStatus::Ready)
+    if (PresentWhenReady(candidate->Renderer, frame.Surface, frame.FadeOpacity) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Cannot present World {}. Keep the game window visible and press E to retry.",
@@ -986,7 +1002,10 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             stagedUtcDays = utcDays;
         }
-        const rhi::RasterStatus presented = world.Renderer.Present(surface, transition.GetOpacity());
+        // A route repeats its fixed steps in every player, so a skipped frame must not step the World again.
+        const rhi::RasterStatus presented = shouldVerifyRoute == true
+                                                ? PresentWhenReady(world.Renderer, surface, transition.GetOpacity())
+                                                : world.Renderer.Present(surface, transition.GetOpacity());
         if (isTrial == true)
         {
             if (presented != rhi::RasterStatus::Ready)

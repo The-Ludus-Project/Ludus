@@ -93,7 +93,7 @@ struct PlayerRenderScript::State final
         usize Offset = 0;
     };
 
-    [[nodiscard]] scripts::Status apply(BorrowedView<const float64> inputs, scripts::Batch& outBatch) noexcept
+    [[nodiscard]] scripts::Status Apply(BorrowedView<const float64> inputs, scripts::Batch& outBatch) noexcept
     {
         Owner.Generation = ++Generation;
         const scripts::Program program
@@ -106,7 +106,7 @@ struct PlayerRenderScript::State final
     }
 
     /// Deliver the events that lead to the operation's own phase, each with its real identity.
-    [[nodiscard]] scripts::Status dispatch(const callbacks::Event& context,
+    [[nodiscard]] scripts::Status Dispatch(const callbacks::Event& context,
                                            const RenderLogicTiming& timing,
                                            const scripts::Event& inputs,
                                            const RenderLogicResult* resultOrNull,
@@ -248,7 +248,7 @@ RenderLogicStatus PlayerRenderScript::Load(const RenderLogicPayload& payload,
         return RenderLogicStatus::Ready;
     }
     scripts::Batch discarded;
-    const scripts::Status loaded = state.apply({}, discarded);
+    const scripts::Status loaded = state.Apply({}, discarded);
     return loaded == scripts::Status::Committed ? RenderLogicStatus::Ready
            : loaded == scripts::Status::Memory  ? RenderLogicStatus::Capacity
                                                 : RenderLogicStatus::StaleProvider;
@@ -274,8 +274,8 @@ callbacks::Status PlayerRenderScript::Evaluate(const callbacks::Request& request
     }
     scripts::Batch batch;
     const scripts::Status status = state.Trigger == scripts::Phase::Activated
-                                       ? state.apply({inputs.Inputs.GetData(), inputs.InputCount}, batch)
-                                       : state.dispatch(request.Context, timing, inputs, resultOrNull, batch);
+                                       ? state.Apply({inputs.Inputs.GetData(), inputs.InputCount}, batch)
+                                       : state.Dispatch(request.Context, timing, inputs, resultOrNull, batch);
     if (status != scripts::Status::Committed)
     {
         return DescribeFailure(status);

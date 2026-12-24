@@ -49,7 +49,7 @@ enum class Trigger : uint8
 
 /// Selects every operation of a phase. Bit i names the operation at plan position i.
 inline constexpr uint64 ALL_OPERATIONS = ~uint64{0};
-static_assert(MAX_OPERATIONS <= sizeof(uint64) * 8); // ludus-style: magic-number bits per byte
+static_assert(ALL_OPERATIONS >> (MAX_OPERATIONS - 1) != 0);
 
 /// Number of Trigger values.
 inline constexpr usize TRIGGER_COUNT = 6;

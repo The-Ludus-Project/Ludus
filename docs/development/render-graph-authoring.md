@@ -9405,11 +9405,14 @@ ctest --preset macos-clang-development -R '^ludus_(first_person_world_render_log
 ```
 
 The first test shares one graph between two Worlds. It plays the same route in
-an Editor viewport, a relocated app and a moved World Release app, with
-development and shipping cooks. It requires equal values and equal pixels,
-no text and one pass fewer in shipping, and a rejection for damaged, stale and
-unsupported logic. The second runs the same schedule with native callbacks and
-Luau without a GPU.
+an Editor viewport and a relocated player, and requires equal values. The
+relocated player repeats the route with a shipping cook, which must give equal
+values and pixels with no text and a smaller graph. The test also starts one
+World in a moved World Release app and requires a rejection for damaged, stale
+and unsupported logic. The second runs the same schedule with native callbacks and
+Luau without a GPU. `scripts/python/test_render_graph_logic_cook.py` checks that
+a shipping cook removes only the passes that development exports needed and
+leaves every other pass unchanged.
 
 ### World viewport output selector
 
