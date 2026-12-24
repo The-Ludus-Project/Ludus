@@ -18,8 +18,10 @@ namespace ludus::content::environment_pack
     return left.GetView() == right.GetView();
 }
 
+/// Decimal digits of the largest uint64.
+inline constexpr usize MAX_UNSIGNED_DIGITS = 20;
 /// Decimal text of one unsigned integer.
-using UnsignedText = foundation::StaticString<20>; // ludus-style: magic-number digits of the largest uint64
+using UnsignedText = foundation::StaticString<MAX_UNSIGNED_DIGITS>;
 
 /// Decimal text of an unsigned integer.
 [[nodiscard]] UnsignedText FormatUnsigned(uint64 value) noexcept;

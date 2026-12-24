@@ -81,8 +81,10 @@ struct PackVersion final
     [[nodiscard]] friend constexpr bool operator==(const PackVersion&, const PackVersion&) noexcept = default;
 };
 
+/// Capacity of a version text: three ten-digit fields and two dots.
+inline constexpr usize MAX_PACK_VERSION_BYTES = 32;
 /// Version text "major.minor.patch".
-using PackVersionText = foundation::StaticString<32>; // ludus-style: magic-number three uint32 fields and two dots
+using PackVersionText = foundation::StaticString<MAX_PACK_VERSION_BYTES>;
 
 /// Whether left orders before right.
 [[nodiscard]] bool IsPackVersionLess(const PackVersion& left, const PackVersion& right) noexcept;
