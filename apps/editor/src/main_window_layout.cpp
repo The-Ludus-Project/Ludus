@@ -789,8 +789,16 @@ void MainWindow::BuildUi()
     mProviderLibraryDockOrNull = new QDockWidget(QStringLiteral("Algorithm Library"), this);
     mProviderLibraryDockOrNull->setObjectName(QStringLiteral("algorithmLibraryDock"));
     mProviderLibraryDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
-    mProviderLibraryOrNull = new RenderGraphProviderLibraryWindow(mProviderLibraryDockOrNull);
-    mProviderLibraryDockOrNull->setWidget(mProviderLibraryOrNull);
+    // The library stacks more controls than its neighbors, and the bottom area takes its tallest page's minimum
+    // height. It scrolls instead, so a small window keeps its World.
+    QScrollArea* libraryScroll = new QScrollArea(mProviderLibraryDockOrNull);
+    libraryScroll->setObjectName(QStringLiteral("algorithmLibraryScroll"));
+    libraryScroll->setWidgetResizable(true);
+    libraryScroll->setFrameShape(QFrame::NoFrame);
+    libraryScroll->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    mProviderLibraryOrNull = new RenderGraphProviderLibraryWindow(libraryScroll);
+    libraryScroll->setWidget(mProviderLibraryOrNull);
+    mProviderLibraryDockOrNull->setWidget(libraryScroll);
     Renderer_->SetProviderLibraryWindow(mProviderLibraryOrNull);
     connect(mProviderLibraryOrNull, &RenderGraphProviderLibraryWindow::RevealRequested, this, [this]() {
         openToolWindow(mProviderLibraryDockOrNull);
