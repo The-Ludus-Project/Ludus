@@ -188,7 +188,8 @@ class WatchTelemetryTests(unittest.TestCase):
             now += timedelta(seconds=seconds)
 
         output = StringIO()
-        with patch.object(batch_ci, "list_run_jobs", return_value=jobs), redirect_stdout(output):
+        with (patch.object(batch_ci, "list_run_jobs", return_value=jobs),
+              patch.object(batch_ci, "has_waiting_batch", return_value=True), redirect_stdout(output)):
             self.assertEqual(batch_ci.watch(None, 1, clock=lambda: now, sleep=advance,
                                             grace_seconds=120), (True, ["native / ASan"]))
         self.assertEqual(output.getvalue().splitlines(), [

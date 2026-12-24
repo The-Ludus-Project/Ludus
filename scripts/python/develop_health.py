@@ -187,7 +187,9 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
     A batch that the coordinator's stop job cancelled after a suite failed is
     red: its failed suites rejected the candidate, and the jobs cancelled to free
     the queue are not failures. GitHub can also label a job that exhausted its
-    execution timeout as cancelled, which still rejects the candidate.
+    execution timeout as cancelled, which still rejects the candidate. So does a
+    failed suite in a batch that ran to its end: one job that found no runner makes
+    GitHub conclude that whole run as cancelled.
     """
     if not isinstance(run.get("id"), int):
         return None
@@ -195,7 +197,8 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
     if run.get("conclusion") == "cancelled":
         stopped = any(job.get("name") == batch_ci.STOP_JOB and job.get("conclusion") not in {None, "skipped"}
                       for job in jobs)
-        if not stopped and not execution_timeouts:
+        rejected = batch_ci.has_run_to_end(jobs) and len(batch_ci.stopping_suite_jobs(suites)) > 0
+        if not stopped and not execution_timeouts and not rejected:
             return None
         failed = sorted(execution_timeouts | {job["name"] for job in batch_ci.failed_suite_jobs(suites)})
         return Health(run["id"], str(run.get("html_url", "")), tuple(failed)) if failed else None
@@ -246,8 +249,24 @@ def validated_batches(client):
         page += 1
 
 
+def read_running_failure(client) -> Health | None:
+    """Return the red health of a batch that still runs after a suite rejected its candidate.
+
+    Such a batch keeps reporting its longest jobs, for hours when no other batch waits.
+    """
+    listing = client.get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&status=in_progress&per_page=5")
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise HealthError("The running batch listing is unavailable.")
+    for run in runs:
+        failed = sorted({job["name"] for job in batch_ci.stopping_suite_jobs(list_jobs(client, run["id"]))})
+        if failed:
+            return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
+    return None
+
+
 def read_health(client) -> Health:
-    return next(iter(validated_batches(client)), UNKNOWN_HEALTH)
+    return read_running_failure(client) or next(iter(validated_batches(client)), UNKNOWN_HEALTH)
 
 
 def parse_declarations(body: object) -> list[str]:

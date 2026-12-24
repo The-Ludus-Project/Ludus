@@ -1,0 +1,49 @@
+name: Start the next batch
+
+# GitHub starts the coordinator's 30-minute schedule only every few hours, so merged
+# work waited with no batch running. This requests a batch when develop moves and when
+# a batch completes, unless one is already waiting, the running one may still pass, or
+# the last one is red without a declared fix for each failed job. The schedule remains
+# the fallback. It validates nothing and reports no pull-request check
+# (docs/development/continuous-integration.md#start-the-next-batch).
+# Thanks to GitHub, "Events that trigger workflows", push and workflow_run: a push runs
+# the pushed branch's definition; workflow_run runs the default branch's.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
+on:
+  push:
+    branches: [develop]
+  workflow_run:
+    workflows: [Batched integration and promotion]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One evaluation at a time, so each sees the batch the previous one requested. A newer
+# event replaces a waiting one: every evaluation reads the current state.
+concurrency:
+  group: batch-start
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Start a batch if one is needed
+    if: vars.BATCH_CI_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+      pull-requests: read
+    steps:
+      # Accepted develop (push) or trusted main (workflow_run); no pull request code runs here.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Request a batch when develop needs one and none is waiting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPLETED_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/python/batch_start.py

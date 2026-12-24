@@ -23,8 +23,9 @@ VALIDATION_JOBS = ("native", "sdk", "wiki", "wiki-macos", "wiki-macos-intel",
 # Batch job names are "<caller id> / <reusable job name>".
 SUITE_JOBS = (*VALIDATION_JOBS, "recovery")
 # A failed suite job rejects the candidate. Once one has failed, the jobs still
-# running get this long to report their own results before the run is cancelled,
-# so a red batch frees the queue for the fix instead of finishing its longest jobs.
+# running get this long to report their own results. After that the run is cancelled
+# as soon as another batch waits with new changes, so a red batch frees the queue for
+# the fix; until one waits, it goes on reporting its longest jobs.
 # Measured batches report deterministic failures within 3-13 minutes, and every
 # job except the sanitizers and macOS native backends ends within about 45.
 STOP_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
@@ -45,6 +46,8 @@ WATCH_LIMIT_SECONDS = 330 * 60
 COMPLETION_JOB = "Prune superseded caches"
 # Runs only when the watcher stopped the batch; develop health reads its presence.
 STOP_JOB = "Cancel failed batch"
+# Skipped when a rejected batch ran to its end, cancelled when the run was cancelled.
+PROMOTION_JOB = "Promote validated candidate"
 # The capture job; a newer tick without suite jobs captured nothing.
 CAPTURE_JOB = "Capture develop candidate"
 BATCH_WORKFLOW = "batch-ci.yml"
@@ -417,7 +420,7 @@ def watch_decision(jobs: list[dict], now: datetime, grace_seconds: float = STOP_
 
     "done": every suite has completed, so there is nothing left to stop.
     "stop": a suite job failed at least grace_seconds ago; the jobs still running
-    have had their chance to report and the run should be cancelled.
+    have had their chance to report and the run may be cancelled for a waiting batch.
     "wait": no suite job has failed yet, the grace period is still running, or the
     first failure came LATE_FAILURE_SECONDS or more after the suites started.
     """
@@ -454,11 +457,30 @@ def list_run_jobs(client: GitHub, run_id: int, *, attempt: int | None = None) ->
     raise BatchError(f"Run {run_id} has more jobs than the bounded listing reads.")
 
 
+def has_run_to_end(jobs: list[dict]) -> bool:
+    """Whether the batch evaluated its promotion instead of being cancelled before it.
+
+    GitHub concludes a run as cancelled when any job was, including one that found no
+    runner. Cancelling the run cancels its promotion job; a batch that ran to its end
+    skips that job when a suite did not pass (compare runs 51246438429 and 51280036333).
+    """
+    return any(job.get("name") == PROMOTION_JOB and job.get("conclusion") not in {None, "cancelled"} for job in jobs)
+
+
+def has_waiting_batch(client: GitHub, run_id: int) -> bool:
+    """Whether a newer batch run waits for this one and has changes to validate."""
+    if not any(run["id"] > run_id and run.get("status") != "completed" for run in list_batch_runs(client)):
+        return False
+    return client.head("develop") != client.head(ATTEMPT_BRANCH)
+
+
 def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
           grace_seconds: float = STOP_GRACE_SECONDS, interval_seconds: float = WATCH_INTERVAL_SECONDS,
           limit_seconds: float = WATCH_LIMIT_SECONDS, max_errors: int = 5) -> tuple[bool, list[str]]:
     """Poll the batch run; return whether to stop it and the failed suite jobs seen.
 
+    A rejected batch is stopped only while another batch waits for its place.
+    Otherwise the slot would sit empty and the longest jobs would never report.
     Watching fails open: if the listing stays unavailable or the limit passes,
     the batch is left to finish normally and its suites still decide promotion.
     """
@@ -481,6 +503,12 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
             failed = sorted({job["name"] for job in failures})
             observed_at = clock()
             decision = watch_decision(jobs, observed_at, grace_seconds)
+            if decision == "stop":
+                try:
+                    decision = "stop" if has_waiting_batch(client, run_id) else "wait"
+                except BatchError as error:
+                    print(f"Batch CI: cannot tell whether a batch is waiting: {error}", file=sys.stderr)
+                    decision = "wait"
             for job in failures:
                 job_id = job.get("id")
                 if isinstance(job_id, int) and job_id not in observed_failures:
@@ -501,12 +529,13 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
 def describe_watch(should_stop: bool, failed: list[str]) -> str:
     if should_stop:
         lines = [f"### Batch stopped early\n\nThese suite jobs failed, so `main` cannot advance to this candidate. "
-                 f"Jobs still running {STOP_GRACE_SECONDS // 60} minutes after the first failure are cancelled "
-                 "so the next candidate can start. Develop health treats this run as red.\n"]
+                 f"Another batch is waiting, so jobs still running {STOP_GRACE_SECONDS // 60} minutes or more after "
+                 "the first failure are cancelled. Develop health treats this run as red.\n"]
     elif failed:
         lines = ["### Batch finished with failures\n\nThe batch was not stopped early: its jobs reported within "
                  f"{STOP_GRACE_SECONDS // 60} minutes of the first failure, that failure came at least "
-                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, or the watcher stopped watching.\n"]
+                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, no other batch was waiting, or the "
+                 "watcher stopped watching.\n"]
     else:
         return "### No suite failed while watching\n"
     return "\n".join([*lines, *(f"- {name}" for name in failed)]) + "\n"
