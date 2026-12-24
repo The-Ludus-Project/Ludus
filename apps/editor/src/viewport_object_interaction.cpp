@@ -458,6 +458,17 @@ void ViewportObjectInteraction::SetTerrainWaterLines(const QString& key, const Q
     mTerrainWaterLinesMesh = lines;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetTerrainRouteLines(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+{
+    const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
+    if (mTerrainRouteKey == key && mTerrainRouteLinesMesh == lines)
+    {
+        return;
+    }
+    mTerrainRouteKey = key;
+    mTerrainRouteLinesMesh = lines;
+    Q_EMIT Changed();
+}
 void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate)
 {
     QList<ClimateOutline> outlines;
@@ -2441,6 +2452,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     appendClimateOutlines(outOverlay);
     appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
+    appendTerrainLines(mTerrainRouteKey, mTerrainRouteLinesMesh, outOverlay);
     appendTerrainBrush(outOverlay);
     appendProbeVolume(outOverlay);
     if (mHasUniformHandle == true)
