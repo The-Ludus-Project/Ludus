@@ -8996,7 +8996,7 @@ native and Luau providers and requires identical results. Linux batch jobs run
 both suites, and `tests/build_contract/windows_qualification.py` requires both
 from the MSVC runtime and AddressSanitizer builds. Browser presets have no
 Catch2, so `tools/web-render-variables-probe` compiles the same test sources
-for Wasm and runs them under Node as `ludus_web_render_variables_tests`. The
+for Wasm against the stand-in in `tools/web-catch2` and runs them under Node as `ludus_web_render_variables_tests`. The
 `WorkerQueue` case is skipped there because the browser build has no worker
 thread; the deferred-job cases still cover `Complete`, `Cancel` and `Retry`.
 The Luau replay is native-only. To run the browser suite:

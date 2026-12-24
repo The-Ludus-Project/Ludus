@@ -359,6 +359,179 @@
           "to": "output.texture"
         }
       ]
+    },
+    {
+      "id": "Records",
+      "inputs": [],
+      "outputs": [],
+      "nodes": [
+        {
+          "id": "scene",
+          "kind": "Scene"
+        },
+        {
+          "active": true,
+          "id": "camera",
+          "kind": "Camera",
+          "role": "Offscreen",
+          "target_type": "ColorTexture"
+        },
+        {
+          "extent": [
+            96,
+            64
+          ],
+          "format": "RGBA8Unorm",
+          "id": "color",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "ColorTexture"
+        },
+        {
+          "id": "output",
+          "kind": "Export",
+          "type": "ColorTexture"
+        },
+        {
+          "id": "records",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/edge_hit_record.slang",
+            "type": "EdgeHitCaseRecord",
+            "count": 28,
+            "access": "Structured"
+          }
+        },
+        {
+          "id": "cases",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "records",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "records",
+              "target": "records",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "RunEdgeHitCaseRecords"
+            }
+          ],
+          "state": {
+            "group_size": [
+              8,
+              8,
+              1
+            ]
+          },
+          "invocation": {
+            "work_items": 28,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "resolve",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            },
+            {
+              "id": "records",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "ResolveEdgeHitCaseRecords"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "dimensions": "ColorTarget",
+            "traversal": "ComputeBvh"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "color.texture",
+          "to": "camera.target"
+        },
+        {
+          "from": "scene.scene",
+          "to": "cases.scene"
+        },
+        {
+          "from": "records.buffer",
+          "to": "cases.records"
+        },
+        {
+          "from": "scene.scene",
+          "to": "resolve.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "resolve.view"
+        },
+        {
+          "from": "color.texture",
+          "to": "resolve.color"
+        },
+        {
+          "from": "cases.records",
+          "to": "resolve.records"
+        },
+        {
+          "from": "resolve.color",
+          "to": "output.texture"
+        }
+      ]
     }
   ],
   "default": "Bvh",

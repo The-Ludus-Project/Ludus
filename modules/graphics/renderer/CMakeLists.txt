@@ -552,7 +552,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
         tests/render_graph_scene_query_tests.cpp tests/render_graph_edge_hit_tests.cpp
-        tests/render_graph_edge_visibility_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+        tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
+        PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
         LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
@@ -1096,6 +1097,29 @@ function(ludus_add_native_edge_table_fixture target)
     target_compile_definitions(${target} PRIVATE LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY="${directory}")
 endfunction()
 
+# Edge parity (issues 3941, 3942 and 3960): cook the edge_hit or edge_visibility fixture once per named configuration for
+# the profiles RG2_TEST_PROFILES names in the calling scope, or the ray suite's own. Each configuration's runtime
+# package directory reaches the sources as LUDUS_RG3_<FIXTURE>_<CONFIGURATION>_DIRECTORY, and its path joins the target's
+# LUDUS_EDGE_PARITY_PACKAGES property.
+function(ludus_add_edge_parity_fixture target fixture)
+    set(source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/${fixture}")
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${target}/${fixture}")
+    ludus_stage_render_graph_fixture("${source}" "${staged}")
+    string(TOUPPER "${fixture}" fixture_definition)
+    foreach(configuration IN LISTS ARGN)
+        string(TOLOWER "${configuration}" configuration_suffix)
+        string(TOUPPER "${configuration}" configuration_definition)
+        set(name rg2_${fixture}_${configuration_suffix})
+        ludus_compile_render_graph(TARGET ${target} NAME ${name}
+            MANIFEST "${staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET ${name}_RUNTIME_PACKAGE PARENT_PATH directory)
+        target_compile_definitions(${target} PRIVATE
+            "LUDUS_RG3_${fixture_definition}_${configuration_definition}_DIRECTORY=\"${directory}\"")
+        set_property(TARGET ${target} APPEND PROPERTY LUDUS_EDGE_PARITY_PACKAGES "${${name}_RUNTIME_PACKAGE}")
+    endforeach()
+    target_include_directories(${target} PRIVATE "${source}/main_shaders")
+endfunction()
+
 # Disable every ToneMap and Antialias node of a staged root graph, so the graph exports clamped linear colour.
 include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/renderer/linear_graph.cmake")
 
@@ -1273,7 +1297,8 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         tests/render_graph_pool_render_tests.cpp tests/render_graph_default_render_tests.cpp
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
-        tests/render_graph_dxil_warp_tests.cpp "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
+        tests/render_graph_dxil_warp_tests.cpp tests/render_graph_edge_record_tests.cpp
+        "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     # The D3D12 backend loads any WARP folder beside the running executable, so each WARP choice has its own
     # directory, apart from the default one, where an incremental build may still hold a staged WARP.
     set_target_properties(ludus_render_graph_dxil_tests PROPERTIES
@@ -1295,6 +1320,10 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_native_edge_table_fixture(ludus_render_graph_dxil_tests)
+    # Structured-record edge parity (issue 3960); its CPU answers use the scene query oracle.
+    target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles)
+    ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_hit Records)
+    ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_visibility Records RecordsLoop)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::ShaderDevelopment Ludus::FoundationTime)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE
@@ -2814,37 +2843,14 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_include_directories(ludus_render_graph_ray_tests PRIVATE "${scene_query_v2_source}/main_shaders")
     # Checked edge construction (issue 3941): raw MakeEdgeHit records against the CPU twin. The function spends no ray
     # query, so the compute BVH and native configurations bind the same packed hierarchy.
-    set(edge_hit_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_hit")
-    set(edge_hit_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edge_hit")
-    ludus_stage_render_graph_fixture("${edge_hit_source}" "${edge_hit_staged}")
-    foreach(configuration IN ITEMS Bvh Native)
-        string(TOLOWER "${configuration}" configuration_suffix)
-        string(TOUPPER "${configuration}" configuration_definition)
-        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_edge_hit_${configuration_suffix}
-            MANIFEST "${edge_hit_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
-        cmake_path(GET rg2_edge_hit_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH edge_hit_package_directory)
-        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-            "LUDUS_RG3_EDGE_HIT_${configuration_definition}_DIRECTORY=\"${edge_hit_package_directory}\"")
-    endforeach()
+    ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_hit Bvh Native Records)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_hit_tests.cpp)
-    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_hit_source}/main_shaders")
     # Edge visibility (issue 3942): both legs of a diffraction path against the CPU twin and an independent trace, once
     # per traversal strategy, by position in Slang and by name in LUSL.
-    set(edge_visibility_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility")
-    set(edge_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edge_visibility")
-    ludus_stage_render_graph_fixture("${edge_visibility_source}" "${edge_visibility_staged}")
-    foreach(configuration IN ITEMS Bvh Loop Native)
-        string(TOLOWER "${configuration}" configuration_suffix)
-        string(TOUPPER "${configuration}" configuration_definition)
-        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_edge_visibility_${configuration_suffix}
-            MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
-        cmake_path(GET rg2_edge_visibility_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH
-            edge_visibility_package_directory)
-        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-            "LUDUS_RG3_EDGE_VISIBILITY_${configuration_definition}_DIRECTORY=\"${edge_visibility_package_directory}\"")
-    endforeach()
+    ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_visibility Bvh Loop Native Records RecordsLoop)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_visibility_tests.cpp)
-    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_visibility_source}/main_shaders")
+    # The structured-record configurations that Direct3D 12 and WebGPU cook too (issue 3960).
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_record_tests.cpp)
     # The point-line PL3 parity oracle: a staged graph cooked again with scene_interface.line_traversal
     # "TriangleLoop", so the GPU tests compare the default BVH line walk with the linear scan.
     function(ludus_stage_line_scan_variant staged destination)
