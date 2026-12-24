@@ -7,6 +7,7 @@
 
 #include <ludus/content/terrain/terrain_fields.h>
 #include <ludus/content/terrain/terrain_noise.h>
+#include <ludus/content/terrain/terrain_rivers.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -28,7 +29,16 @@ struct TerrainWaterLevels final
     QList<foundation::float32> LevelMesh;
     /// One where the carve left water; strokes applied afterwards can still raise the ground above it.
     QList<foundation::uint8> IsWet;
+    /// Water of a waterways solve ends on lower ground beside it instead of extending at its level, so a river on a
+    /// slope does not float over the ground downhill. The original carve keeps its saved mesh.
+    bool ShouldFollowGround = false;
 };
+
+/// River channel rule and cross-section of the editor, shared by the original carve and the waterways solve.
+/// @param grid The terrain's sample grid.
+/// @param sourceShare Share of the terrain's area that must drain to a sample to start a channel, 0 to 1.
+[[nodiscard]] content::terrain::TerrainRiverParameters
+MakeTerrainRiverParameters(const content::terrain::TerrainFieldGrid& grid, foundation::float32 sourceShare);
 
 /// Carve river channels into a terrain's base elevation.
 ///
@@ -77,11 +87,12 @@ struct TerrainWaterLevels final
 /// Build the water surface over every grid cell with a wet corner that still lies below its water level.
 ///
 /// Dry corners of a wet cell take the cell's highest water level, so the surface ends under the bank and the
-/// terrain's depth test draws the shoreline. An empty mesh means no water.
+/// terrain's depth test draws the shoreline. With ShouldFollowGround a dry corner never lies above its ground. An
+/// empty mesh means no water.
 /// @param grid The terrain's sample grid.
 /// @param positionsMesh The final terrain positions, row-major over the grid.
 /// @param uvs The terrain UVs, one per position.
-/// @param water Water from CarveTerrainRivers.
+/// @param water Water from CarveTerrainRivers or SolveTerrainWaterways.
 /// @param outWater Indexed, Y-up water mesh; its Id is left unchanged.
 void BuildTerrainWaterMesh(const content::terrain::TerrainFieldGrid& grid,
                            const QList<foundation::math::Vector3>& positionsMesh,

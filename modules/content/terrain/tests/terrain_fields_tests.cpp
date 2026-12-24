@@ -354,6 +354,52 @@ TEST_CASE("terrain drainage fills a bowl to its spill level", "[content][terrain
     CHECK(drainage.Accumulation[spill] == GetTerrainSampleCount(grid));
 }
 
+TEST_CASE("declared outlets drain the whole domain through themselves", "[content][terrain]")
+{
+    const TerrainFieldGrid grid = MakeGrid();
+    // The plane falls towards x = 0, away from the only outlet at the far corner.
+    const Array<float32> elevation = MakeElevation(grid, [](uint32 x, uint32) { return static_cast<float32>(x); });
+    const usize samples = GetTerrainSampleCount(grid);
+    const uint32 outlet = grid.Columns - 1;
+    Drainage drainage(samples);
+    const auto solve = [&](BorrowedView<const uint32> outlets) -> TerrainFieldStatus {
+        return TryComputeTerrainOutletDrainage(grid,
+                                               {elevation.GetData(), elevation.GetSize()},
+                                               outlets,
+                                               {},
+                                               {drainage.Filled.GetData(), samples},
+                                               {drainage.Direction.GetData(), samples},
+                                               {drainage.Accumulation.GetData(), samples},
+                                               drainage.Summary);
+    };
+    REQUIRE(solve({&outlet, 1}) == TerrainFieldStatus::Success);
+    CHECK(drainage.Summary.OutletSamples == 1);
+    CHECK(drainage.Direction[outlet] == TerrainFlowDirection::Outlet);
+    CHECK(drainage.Accumulation[outlet] == samples);
+    CHECK(drainage.Filled[0] == elevation[outlet]);
+
+    // A refused outlet list leaves the last solve in place.
+    const uint32 interior = grid.Columns + 1;
+    CHECK(solve({&interior, 1}) == TerrainFieldStatus::InvalidArgument);
+    const uint32 outside = static_cast<uint32>(samples);
+    CHECK(solve({&outside, 1}) == TerrainFieldStatus::InvalidArgument);
+    const StaticArray<uint32, 2> repeated = {outlet, outlet};
+    CHECK(solve({repeated.GetData(), repeated.GetSize()}) == TerrainFieldStatus::InvalidArgument);
+    CHECK(drainage.Accumulation[outlet] == samples);
+
+    // No declared outlet opens the whole border, exactly as the original drainage does.
+    REQUIRE(solve({}) == TerrainFieldStatus::Success);
+    Drainage original(samples);
+    REQUIRE(original.Solve(grid, elevation) == TerrainFieldStatus::Success);
+    CHECK(drainage.Summary.OutletSamples == original.Summary.OutletSamples);
+    for (usize sample = 0; sample < samples; ++sample)
+    {
+        CHECK(drainage.Filled[sample] == original.Filled[sample]);
+        CHECK(drainage.Direction[sample] == original.Direction[sample]);
+        CHECK(drainage.Accumulation[sample] == original.Accumulation[sample]);
+    }
+}
+
 TEST_CASE("terrain drainage routes a flat domain without cycles", "[content][terrain]")
 {
     const TerrainFieldGrid grid = MakeGrid();

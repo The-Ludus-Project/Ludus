@@ -754,6 +754,89 @@ samples of the finer axis; wider profiles are clamped and counted.
 Carving can move a watershed. Rerun `TryComputeTerrainDrainage` on the carved
 surface before deriving slope, wetness or materials from it.
 
+## Rivers, lakes and shores
+
+`TrySolveTerrainWaterways` in `terrain_waterways.h` solves the water of one complete drainage domain from
+authored constraints:
+
+- **Outlets** are border samples where water may leave. Without one, the whole
+  border drains. `FindNearestTerrainBorderSample` snaps an authored point.
+- **Lakes** hold an authored water level over a point in a hollow.
+- **Crossings** protect the ground around two landings. A river must pass
+  between them, and no channel or bank cuts the landings.
+
+Each pass routes the terrain, carves the channels with the
+[river profile](#river-channels-terrain_riversh) and routes the carved ground
+again. The solve settles when every channel of the new routing stays in ground
+the last pass cut or flooded. It stops after `MaximumPasses`, at most 16, and
+reports `Unsettled`. Cuts never exceed `MaximumCutMetres` below the input ground.
+A river crosses standing water along the lowest ground below it, so its cut
+stays off the shore. With a moved outlet, the river keeps to the valley floor
+and follows the closed border to the new outlet.
+
+The outputs are:
+
+| Output | Contract |
+| --- | --- |
+| Carved ground | Never above the input. A river's level never rises downstream |
+| Water surface | One level per sample; above the ground exactly where the sample is wet |
+| River paths | Segments as in `terrain_rivers.h`, with a water level at each point |
+| Lakes | Level, depth, area and the authored lake, if any |
+| Shores | Polylines on the terrain's triangles at the lake level, closed unless they reach the border |
+| Exclusions | Water, bank and crossing flags per sample |
+
+A hollow that no channel crosses stays dry unless it holds an authored lake.
+Standing water on a river becomes a lake once it is `LakeDepthMetres` deep.
+Bank exclusion measures metres between sample centres, so it is exact on
+rectangular cells. `TryWriteTerrainPlacementMask` turns the flags into a mask
+for placement.
+
+A constraint that cannot hold returns `Conflict`, names the constraint with the
+measured value and its limit, and leaves every output unchanged:
+
+| Conflict | Resolve it by |
+| --- | --- |
+| `LakeHasNoBasin` | Moving the lake into a hollow |
+| `LakeIsDry` | Raising its level above the ground |
+| `LakeAboveSpill` | Lowering its level to the limit |
+| `LakeLevelsDisagree` | Using one level for connected water |
+| `CrossingOnOutlet` | Moving the outlet or the crossing |
+| `CrossingBlocksRiver` | Moving the crossing or reducing its landings |
+| `CrossingFlooded` | Moving the crossing or lowering the water |
+| `CrossingMissesRiver` | Moving the crossing to a river |
+| `CutTooDeep` | Raising the cut limit, the lake or the minimum catchment |
+| `Unsettled` | Raising the minimum catchment |
+
+A lake whose catchment is smaller than the minimum has no outflow river. Dense
+rivers on steep ground capture each other and can need cuts of 20 m or more;
+raise the minimum catchment first. The solve works in memory on the complete
+domain. It does not simulate flow, erosion or sediment.
+
+The views below show one saved and reopened World: a 48 × 24 m watershed over
+two pages, with an outlet, a lake at 17.5 m, a protected crossing and a dry
+hollow on the far slope.
+
+| Editor viewport | Player |
+| --- | --- |
+| ![Editor view of a river entering and leaving a round lake](../../assets/terrain/waterways-editor.png) | ![Player view down the same river and lake](../../assets/terrain/waterways-run.png) |
+
+To repeat them on a Linux Vulkan desktop with an Editor preview build, run from
+the repository root with a fresh output directory:
+
+```sh
+build=$PWD/out/build/linux-clang-development
+output=$PWD/out/water-trial
+mkdir -p "$output/run"
+cmake --build "$build" --target ludus_editor_tests ludus_terrain_player_trial
+QT_QPA_PLATFORM=offscreen LUDUS_TERRAIN_TRIAL="$output" "$build/apps/editor/ludus_editor_tests" "[.terrain-water-trial]"
+"$build/apps/first_person_player/ludus_terrain_player_trial" "$output" --raster-trial "$output/run"
+```
+
+The first program writes `editor.png`, the World and its Play snapshot. The
+second draws the snapshot through the native player's scene, camera and raster
+renderer into `run/frame.rgba`, 640 × 480 pixels of 8-bit RGBA. The interactive
+first-person player itself builds only on macOS and has not run this World.
+
 ## Limits and status
 
 | Limit | Value |
@@ -764,6 +847,9 @@ surface before deriving slope, wetness or materials from it.
 | Cells per patch edge | 1 through 256 |
 | Halo samples | 0 through 4 |
 | River profile reach | 16 samples from the channel centre |
+| Outlets, lakes and crossings per solve | 8, 16 and 16 |
+| Carving passes per solve | 1 through 16 |
+| Bank exclusion reach | 256 rows |
 | Cells per cooked page edge | 1 through 256 |
 | Cells per cooked revision axis | 4096 |
 | Pages per cooked revision | 4096 |
@@ -773,7 +859,7 @@ surface before deriving slope, wetness or materials from it.
 
 The tiled codec, queries and mesh export, elevation recipe, slope, aspect,
 curvature, local relief, reference exposure, drainage,
-wetness, rules and palettes, river networks and carving, and versioned page
+wetness, rules and palettes, river networks and carving, waterway solves, and versioned page
 cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
 levels and blended material textures remain future pipeline work.
