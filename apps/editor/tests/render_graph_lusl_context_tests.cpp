@@ -659,7 +659,9 @@ TEST_CASE("An edit outside the source regenerates the browser's shader context h
     update();
     assistance.SelectContext(QStringLiteral("Reads"));
     const auto hasTokens = [&editor]() { return editor.GetSemanticTokens().isEmpty() == false; };
-    REQUIRE(QTest::qWaitFor(hasTokens, REPLY_WAIT_MILLISECONDS) == true);
+    const bool hasReply = QTest::qWaitFor(hasTokens, REPLY_WAIT_MILLISECONDS);
+    INFO(assistance.GetStatusLabel()->text().toStdString());
+    REQUIRE(hasReply == true);
     CHECK(editor.GetAnalysisDiagnosticCount() == 0);
 
     // The source reads setting LIMIT, which graph_settings.luslh no longer declares.

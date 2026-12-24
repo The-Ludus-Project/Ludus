@@ -437,6 +437,7 @@ function(ludus_editor_add_shader_api target)
         PREFIX "/lusl-sdk" BASE "${shader_directory}"
         FILES "${shader_directory}/ray_shader.luslh" "${shader_directory}/scene_shader.luslh"
               "${shader_directory}/scene_payload.luslh" "${shader_directory}/scene_triangle_queries.luslh"
+              "${shader_directory}/triangle_loop_queries.luslh" "${shader_directory}/compute_bvh_queries.luslh"
               "${shader_directory}/spatial_antialiasing.luslh")
     qt_add_resources(${target} ludus_lusl_sdk_math
         PREFIX "/lusl-sdk" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
