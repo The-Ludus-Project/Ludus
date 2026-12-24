@@ -6754,25 +6754,24 @@ void Renderer::discardGpuPreviewCamera(GpuPreview handle) noexcept
     }
     job.CameraUpdate.Reset();
 }
-Status Renderer::prepareGpuPreviewTiles(GpuPreview handle,
-                                        uint32 count,
-                                        uint32 tile,
-                                        const VisibilityRasterPass* visibilityOrNull) noexcept
+Status Renderer::prepareGpuPreviewTile(GpuPreview handle,
+                                       const internal::GpuPreviewTileRegion& region,
+                                       const VisibilityRasterPass* visibilityOrNull) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
-    if (jobOrNull == nullptr || count == 0 || count > MAX_RENDER_GRAPH_RAY_TILES || tile >= count)
+    if (jobOrNull == nullptr)
     {
         return Status::InvalidDescription;
     }
     internal::GpuPreviewRecord& job = *jobOrNull;
     internal::GpuPreviewState& state = *mState->GpuPreview;
     // Replace another band's copy; the RHI retains it until its producer retires.
-    if (job.TilesOrNull.Get() != nullptr && (job.TilesOrNull->Count != count || job.TilesOrNull->Tile != tile))
+    if (job.TilesOrNull.Get() != nullptr && job.TilesOrNull->Region != region)
     {
         internal::ReleaseGpuPreviewTiles(mState->Device, state, job);
     }
-    if (count == 1)
+    if (region.IsWhole() == true)
     {
         return Status::Ready;
     }
@@ -6808,10 +6807,9 @@ Status Renderer::prepareGpuPreviewTiles(GpuPreview handle,
             return Status::OutOfMemory;
         }
         core::UniquePtr<internal::GpuPreviewTiles> tiles{allocationOrNull};
-        tiles->Count = count;
-        tiles->Tile = tile;
+        tiles->Region = region;
         internal::GpuPreviewUniform uniform = job.Uniform;
-        internal::SetGpuPreviewTile(uniform, tile, count);
+        internal::SetGpuPreviewTile(uniform, region);
         const Status created =
             rhi::CreateBuffer(mState->Device,
                               {rhi::BufferRole::Uniform, sizeof(internal::GpuPreviewUniform)},
