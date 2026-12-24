@@ -384,10 +384,11 @@ void WorldWorkspace::updateViewportInteraction()
     mExploreFirstPersonButton->setVisible(hasSelectedPlayer);
     mExploreFirstPersonButton->setEnabled(canEdit == true && hasSelectedPlayer == true);
 }
-QStringList WorldWorkspace::getStaticColliderTargets() const
+QStringList WorldWorkspace::getComponentTargets(const QString& component) const
 {
     QStringList targets;
-    if (Document_.HasBuiltInSchema() == false)
+    const bool isCollider = component == GetStaticColliderComponentId();
+    if (Document_.HasBuiltInSchema() == false || (isCollider == false && component != GetAlwaysLoadedComponentId()))
     {
         return targets;
     }
@@ -396,7 +397,10 @@ QStringList WorldWorkspace::getStaticColliderTargets() const
     {
         const QJsonObject entity = value.toObject();
         const QString id = Document_.GetEntityKey(entity);
-        if (selected.contains(id) == true && CanAttachWorldStaticCollider(entity) == true)
+        const bool canAttach = isCollider == true
+                                   ? CanAttachWorldStaticCollider(entity)
+                                   : entity.value(QStringLiteral("components")).toObject().contains(component) == false;
+        if (selected.contains(id) == true && canAttach == true)
         {
             targets.append(id);
         }

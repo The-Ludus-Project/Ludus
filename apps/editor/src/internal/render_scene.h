@@ -351,6 +351,12 @@ struct RenderScene final
 /// authored PreviewMesh otherwise. meshIndex must index scene.Meshes; the view borrows the scene's storage.
 [[nodiscard]] foundation::BorrowedView<const foundation::math::Vector3>
 GetRenderSceneMeshPositions(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// @brief World bounds of every object of scene by object ID (the World entity key), in one pass.
+///
+/// Each mesh's local box is measured once and its corners transformed per instance, so the cost is the scene's
+/// vertex count plus its instance count and a rotated object's box encloses its vertices loosely. Instances of one ID
+/// share a box. Objects with invalid geometry are left out.
+[[nodiscard]] QHash<QString, foundation::math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene);
 /// Triangle-list indices of scene mesh meshIndex, from the same storage as GetRenderSceneMeshPositions.
 [[nodiscard]] foundation::BorrowedView<const foundation::uint32>
 GetRenderSceneMeshIndices(const RenderScene& scene, foundation::int32 meshIndex) noexcept;

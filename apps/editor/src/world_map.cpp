@@ -153,9 +153,6 @@ constexpr usize RECTANGLE_CORNER_COUNT = 4;
     return true;
 }
 
-/// Corners of a box.
-constexpr usize BOX_CORNER_COUNT = 8;
-
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an entity's components, then a scene binding descriptor.
 [[nodiscard]] bool IsAttached(const QJsonObject& components, const QJsonObject& binding)
 {
@@ -380,66 +377,18 @@ QString GetWorldMapLayerKey(WorldMapLayer layer)
 
 QHash<QString, QRectF> CollectWorldMapSceneFootprints(const RenderScene& scene)
 {
+    const QHash<QString, math::Aabb3> bounds = CollectSceneObjectBounds(scene);
     QHash<QString, QRectF> footprints;
-    QVector<math::Aabb3> meshBounds(scene.Meshes.size(), math::EmptyAabb3());
-    QVector<bool> isMeshMeasured(scene.Meshes.size(), false);
-    QVector<bool> isMeshValid(scene.Meshes.size(), false);
-    for (const PreviewObject& object : scene.Objects)
+    footprints.reserve(bounds.size());
+    for (QHash<QString, math::Aabb3>::const_iterator object = bounds.constBegin(); object != bounds.constEnd();
+         ++object)
     {
-        if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || object.Id.isEmpty() == true)
-        {
-            continue;
-        }
-        if (isMeshMeasured[object.Mesh] == false)
-        {
-            isMeshMeasured[object.Mesh] = true;
-            const BorrowedView<const math::Vector3> positions = GetRenderSceneMeshPositions(scene, object.Mesh);
-            math::Aabb3 bounds = math::EmptyAabb3();
-            bool isValid = positions.GetSize() != 0;
-            for (usize i = 0; i < positions.GetSize(); ++i)
-            {
-                const math::Vector3 positionMesh = positions[i];
-                isValid = isValid == true && math::IsFinite(positionMesh) == true;
-                bounds.Min = {math::Min(bounds.Min.X, positionMesh.X),
-                              math::Min(bounds.Min.Y, positionMesh.Y),
-                              math::Min(bounds.Min.Z, positionMesh.Z)};
-                bounds.Max = {math::Max(bounds.Max.X, positionMesh.X),
-                              math::Max(bounds.Max.Y, positionMesh.Y),
-                              math::Max(bounds.Max.Z, positionMesh.Z)};
-            }
-            meshBounds[object.Mesh] = bounds;
-            isMeshValid[object.Mesh] = isValid;
-        }
-        if (isMeshValid[object.Mesh] == false)
-        {
-            continue;
-        }
-        const math::Aabb3& boundsMesh = meshBounds[object.Mesh];
         WorldMapBounds footprint;
-        bool isFinite = true;
-        for (usize corner = 0; corner < BOX_CORNER_COUNT; ++corner)
-        {
-            const math::Vector3 cornerMesh{(corner & 1U) != 0 ? boundsMesh.Max.X : boundsMesh.Min.X,
-                                           (corner & 2U) != 0 ? boundsMesh.Max.Y : boundsMesh.Min.Y,
-                                           (corner & 4U) != 0 ? boundsMesh.Max.Z : boundsMesh.Min.Z};
-            const math::Vector3 cornerWorld = math::TransformPoint(object.Transform, cornerMesh);
-            isFinite = isFinite == true && math::IsFinite(cornerWorld) == true;
-            footprint.Include(QPointF(static_cast<float64>(cornerWorld.X), static_cast<float64>(cornerWorld.Z)));
-        }
-        if (isFinite == false)
-        {
-            continue;
-        }
-        // Instances of one entity (an imported object with several meshes) share its footprint.
-        QHash<QString, QRectF>::iterator existing = footprints.find(object.Id);
-        if (existing == footprints.end())
-        {
-            footprints.insert(object.Id, footprint.BoundsPlan);
-            continue;
-        }
-        WorldMapBounds united{ .HasContent = true, .BoundsPlan = existing.value() };
-        united.Include(footprint.BoundsPlan);
-        existing.value() = united.BoundsPlan;
+        footprint.Include(
+            QPointF(static_cast<float64>(object.value().Min.X), static_cast<float64>(object.value().Min.Z)));
+        footprint.Include(
+            QPointF(static_cast<float64>(object.value().Max.X), static_cast<float64>(object.value().Max.Z)));
+        footprints.insert(object.key(), footprint.BoundsPlan);
     }
     return footprints;
 }

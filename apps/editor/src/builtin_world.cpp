@@ -115,6 +115,10 @@ QString GetStaticColliderComponentId()
 {
     return QStringLiteral("staticCollider");
 }
+QString GetAlwaysLoadedComponentId()
+{
+    return QStringLiteral("alwaysLoaded");
+}
 bool CanAttachWorldStaticCollider(const QJsonObject& entity)
 {
     const QJsonObject components = entity.value(QStringLiteral("components")).toObject();

@@ -46,6 +46,9 @@
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_ambience.h"
 #include "internal/world_ambience_dialog.h"
+#if !defined(Q_OS_WASM)
+#    include "internal/world_cells_dialog.h"
+#endif
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
@@ -1087,6 +1090,16 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         reimportAction->setEnabled(Import_->isEnabled() == true && Scene_->ImportSources().isEmpty() == false);
     });
     connect(reimportMenu, &QMenu::aboutToShow, this, [this, reimportMenu]() { populateReimportMenu(*reimportMenu); });
+#if !defined(Q_OS_WASM)
+    QAction* cookCells = worldMenu->addAction(QStringLiteral("Cook World Cells…"));
+    cookCells->setObjectName(QStringLiteral("worldCookCells"));
+    cookCells->setToolTip(QStringLiteral("Divide this World into the cells that open-world streaming loads, and show "
+                                         "what changed since the previous cook."));
+    connect(cookCells, &QAction::triggered, this, &WorldWorkspace::cookWorldCells);
+    connect(worldMenu, &QMenu::aboutToShow, this, [this, cookCells]() {
+        cookCells->setEnabled(Document_.Loaded() == true && Document_.HasBuiltInSchema() == true);
+    });
+#endif
     // Render Graphs: which project graphs this World can select (WB2). The choices live in Project Settings.
     QMenu* graphsMenu = new QMenu(QStringLiteral("Render Graphs"), worldMenu);
     graphsMenu->setObjectName(QStringLiteral("worldRenderGraphsMenu"));
@@ -1895,7 +1908,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             return;
         }
         const bool isMultipleSelection = mSelectedEntities.size() > 1;
-        const QStringList targets = isMultipleSelection == true ? getStaticColliderTargets() : QStringList{Selected_};
+        const QStringList targets =
+            isMultipleSelection == true ? getComponentTargets(component) : QStringList{Selected_};
         if (Document_.AttachToEntities(targets, error, component) == false)
         {
             Changed(error);
@@ -1904,7 +1918,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         Render();
         Snapshot();
         Changed(isMultipleSelection == true
-                    ? QStringLiteral("Static Collider added to %1 selected mesh entities. Undo is available.")
+                    ? QStringLiteral("%1 added to %2 selected entities. Undo is available.")
+                          .arg(Document_.Component(component).value(QStringLiteral("label")).toString())
                           .arg(targets.size())
                     : QStringLiteral("Component added with project defaults."));
     });
@@ -3140,6 +3155,42 @@ void WorldWorkspace::editAmbience()
         Changed(QStringLiteral("Ambience updated. Save the World to use the change in Play."));
     }
 }
+
+#if !defined(Q_OS_WASM)
+void WorldWorkspace::cookWorldCells()
+{
+    if (Document_.Loaded() == false || Pending_ == true || SceneBusy() == true)
+    {
+        Changed(QStringLiteral("Apply or reset the open fields and wait for the scene to finish, then cook the World "
+                               "cells again."));
+        return;
+    }
+    WorldCellsDialog dialog(this);
+    const auto cook = [this, &dialog]() {
+        dialog.Cook(
+        {
+            .Root = Root_,
+            .RelativeWorld = QDir(Root_).relativeFilePath(Path_),
+            .World = QSharedPointer<const WorldDocument>::create(Document_),
+            .HasUnsavedEdits = Dirty(),
+        });
+    };
+    connect(&dialog, &WorldCellsDialog::AlwaysLoadedRequested, this, [this, &dialog, cook](const QStringList& keys) {
+        QString error;
+        if (Document_.AttachToEntities(keys, error, GetAlwaysLoadedComponentId()) == false)
+        {
+            dialog.ShowProblem(error);
+            return;
+        }
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Always Loaded added to %1 entities. Undo is available.").arg(keys.size()));
+        cook();
+    });
+    cook();
+    dialog.exec();
+}
+#endif
 
 void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
 {
@@ -5180,20 +5231,24 @@ void WorldWorkspace::RenderInspector()
     mComponentMenu->clear();
     if (mSelectedEntities.size() > 1)
     {
-        const QStringList colliderTargets = getStaticColliderTargets();
         QString summaryText = QStringLiteral("%1 entities selected. Duplicate or Delete acts on the whole selection.")
                                   .arg(mSelectedEntities.size());
-        if (colliderTargets.isEmpty() == false)
+        for (const QString& component : {GetStaticColliderComponentId(), GetAlwaysLoadedComponentId()})
         {
-            const QString component = GetStaticColliderComponentId();
-            addComponentChoice(Document_.Component(component).value(QStringLiteral("label")).toString(), component);
-            summaryText += QStringLiteral(" Add Component can add Static Collider to %1 selected mesh entities.")
-                               .arg(colliderTargets.size());
+            const QStringList targets = getComponentTargets(component);
+            if (targets.isEmpty() == true)
+            {
+                continue;
+            }
+            const QString label = Document_.Component(component).value(QStringLiteral("label")).toString();
+            addComponentChoice(label, component);
+            summaryText +=
+                QStringLiteral(" Add Component can add %1 to %2 selected entities.").arg(label).arg(targets.size());
         }
         QLabel* summary = new QLabel(summaryText);
         summary->setWordWrap(true);
         Inspector_->addWidget(summary);
-        if (colliderTargets.isEmpty() == false)
+        if (mComponentMenu->isEmpty() == false)
         {
             Inspector_->addWidget(mAttachRow);
             mAttachRow->show();

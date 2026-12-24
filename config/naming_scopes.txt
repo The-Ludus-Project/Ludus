@@ -33,6 +33,9 @@ modules/content/sequence_content
 modules/content/foliage_format
 modules/content/foliage_pages
 modules/content/foliage_cook
+modules/content/world_cell_format
+modules/content/world_cells
+modules/content/world_cell_cook
 modules/foundation/identity
 modules/platform/include/ludus/platform/entropy.h
 modules/platform/src/entropy.cpp

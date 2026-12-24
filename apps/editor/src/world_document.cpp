@@ -94,6 +94,10 @@ constexpr foundation::int64 MAX_HELP_BYTES = 512;
 constexpr foundation::int64 MAX_UNIT_BYTES = 32;
 /// Most named choices of one enum property.
 constexpr qsizetype MAX_ENUM_CHOICES = 64;
+/// Most components a schema file declares. Components the engine adds to its built-in schema do not count.
+constexpr qsizetype MAX_SCHEMA_COMPONENTS = 16;
+/// Most assets a schema file declares.
+constexpr qsizetype MAX_SCHEMA_ASSETS = 4096;
 /// Members of a `scene_transform` binding: component, translation, rotation and scale.
 constexpr qsizetype SCENE_TRANSFORM_BINDING_FIELD_COUNT = 4;
 /// Components of a vector: transform binding axes, camera vectors and placement vectors.
@@ -655,6 +659,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
         return Fail(error, QStringLiteral("Schema needs version 1, stable id, label, components and assets arrays."));
     }
     QJsonArray components = schema.value(QStringLiteral("components")).toArray();
+    if (components.size() > MAX_SCHEMA_COMPONENTS ||
+        schema.value(QStringLiteral("assets")).toArray().size() > MAX_SCHEMA_ASSETS)
+    {
+        return Fail(error,
+                    QStringLiteral("Schema supports 0–%1 components and at most %2 declared assets.")
+                        .arg(MAX_SCHEMA_COMPONENTS)
+                        .arg(MAX_SCHEMA_ASSETS));
+    }
     bool isBuiltInSchema = false;
     if (schema.value(QStringLiteral("id")) == QJsonValue(QStringLiteral("ludus.world.default.v1")))
     {
@@ -765,6 +777,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 {QStringLiteral("required"), false},
                 {QStringLiteral("properties"), QJsonArray{}},
             });
+            components.append(QJsonObject{
+                {QStringLiteral("id"), GetAlwaysLoadedComponentId()},
+                {QStringLiteral("label"), QStringLiteral("Always Loaded")},
+                {QStringLiteral("help"),
+                 QStringLiteral("Keep this entity loaded everywhere instead of placing it in the World's cells. Use it "
+                                "for landmarks and for entities that distant ones require.")},
+                {QStringLiteral("required"), false},
+                {QStringLiteral("properties"), QJsonArray{}},
+            });
             namespace format = content::scene_format;
             const auto fluidNumber = [](const QString& id,
                                         const QString& label,
@@ -826,10 +847,6 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
             schema.insert(QStringLiteral("components"), components);
             isBuiltInSchema = true;
         }
-    }
-    if (components.size() > 16 || schema.value(QStringLiteral("assets")).toArray().size() > 4096)
-    {
-        return Fail(error, QStringLiteral("Schema supports 0–16 components and at most 4096 declared assets."));
     }
     QSet<QString> ids;
     for (const auto value : components)

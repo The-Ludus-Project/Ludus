@@ -112,8 +112,8 @@ policies in the generator.
 Measure the combined workload [OW1](https://github.com/The-Ludus-Project/Ludus/issues/3453) before assigning a supported size.
 The [landscape budgets](world-budgets.md) pin the reference workloads, the
 budget table and the measurement procedure.
-The [partition contract](world-partition.md) separates automatic cell
-cooking [OW2](https://github.com/The-Ludus-Project/Ludus/issues/3454), coordinated loading [OW3](https://github.com/The-Ludus-Project/Ludus/issues/3455), distant static clusters [OW4](https://github.com/The-Ludus-Project/Ludus/issues/3456) and
+The [partition contract](world-partition.md) separates automatic
+[cell cooking](world-partition.md#cook-a-world-into-cells) [OW2](https://github.com/The-Ludus-Project/Ludus/issues/3454), coordinated loading [OW3](https://github.com/The-Ludus-Project/Ludus/issues/3455), distant static clusters [OW4](https://github.com/The-Ludus-Project/Ludus/issues/3456) and
 viewport inspection [OW5](https://github.com/The-Ludus-Project/Ludus/issues/3457). A resident project skips spatial scheduling.
 World size alone cannot select the policy. Sample density, dependency size,
 travel speed and required views all affect demand.
