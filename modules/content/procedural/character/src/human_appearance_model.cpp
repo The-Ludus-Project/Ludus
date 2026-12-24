@@ -388,8 +388,8 @@ GenerationDigest DigestUvs(const SurfacePart& part) noexcept
 }
 
 GenerationStatus RejectChoice(std::string_view choice,
-                              std::string_view repair,
                               HumanSlot slot,
+                              std::string_view repair,
                               HumanAppearanceReport& outReport) noexcept
 {
     outReport.Slot = slot;
@@ -418,7 +418,7 @@ GenerationStatus TryReadChoice(JsonValue value,
     if (outChoice == NO_INDEX)
     {
         // SetReportId keeps text that is not a valid ID out of the report.
-        return RejectChoice(name, palette[0].Id.View(), slot, outReport);
+        return RejectChoice(name, slot, palette[0].Id.View(), outReport);
     }
     return GenerationStatus::Success;
 }
@@ -440,7 +440,7 @@ GenerationStatus TryReadStrengths(JsonValue details,
         const uint32 detail = FindId(surface.Details, name);
         if (detail == NO_INDEX)
         {
-            return RejectChoice(name, {}, HumanSlot::Skin, outReport);
+            return RejectChoice(name, HumanSlot::Skin, {}, outReport);
         }
         const float64 maximum = surface.Details[detail].Maximum;
         if (strength < 0 || strength > maximum)
@@ -541,8 +541,8 @@ TryReadSurfaceManifest(Input surface, SurfaceModel& outModel, HumanAppearanceRep
 }
 
 GenerationStatus TryReadSurface(Input surface,
-                                Input layout,
                                 const FaceInputs& face,
+                                Input layout,
                                 SurfaceModel& outModel,
                                 HumanAppearanceReport& outReport) noexcept
 {

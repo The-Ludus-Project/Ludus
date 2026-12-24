@@ -117,8 +117,8 @@ float64 ComputeSignedArea(TextureCoordinate a, TextureCoordinate b, TextureCoord
     return ((b.U - a.U) * (c.V - a.V)) - ((b.V - a.V) * (c.U - a.U));
 }
 
-bool TryComputeTangents(const SurfacePart& part,
-                        const Array<Vector3d>& points,
+bool TryComputeTangents(const Array<Vector3d>& points,
+                        const SurfacePart& part,
                         const Array<Vector3d>& normals,
                         Array<Vector3d>& outTangents) noexcept
 {
@@ -161,10 +161,10 @@ TextureCoordinate Blend(TextureCoordinate first, TextureCoordinate second, float
 }
 
 SurfaceFrame ComputeFrame(const Array<Vector3d>& normals,
-                          const Array<Vector3d>& tangents,
                           uint32 first,
                           uint32 second,
-                          float64 weight) noexcept
+                          float64 weight,
+                          const Array<Vector3d>& tangents) noexcept
 {
     SurfaceFrame frame;
     frame.Normal = Normalize(Blend(normals[first], normals[second], weight), {0, 0, 1});
@@ -215,8 +215,8 @@ bool TryCollectSeams(const SurfacePart& skin,
                     SeamSample sample;
                     sample.First = Blend(skin.Vertices[other.Low].Uv, skin.Vertices[other.High].Uv, weight);
                     sample.Second = Blend(skin.Vertices[low].Uv, skin.Vertices[high].Uv, weight);
-                    sample.FirstFrame = ComputeFrame(normals, tangents, other.Low, other.High, weight);
-                    sample.SecondFrame = ComputeFrame(normals, tangents, low, high, weight);
+                    sample.FirstFrame = ComputeFrame(normals, other.Low, other.High, weight, tangents);
+                    sample.SecondFrame = ComputeFrame(normals, low, high, weight, tangents);
                     sample.FirstVertex = other.Low;
                     sample.SecondVertex = other.High;
                     if (outSeams.TryAdd(sample) == false)
@@ -545,7 +545,7 @@ bool TryBuildLayout(const SurfacePart& skin,
     Array<Vector3d> normals;
     Array<Vector3d> tangents;
     return TryGroupVertices(skin, groups) == true && TryComputeNormals(skin, groups, points, normals) == true &&
-           TryComputeTangents(skin, points, normals, tangents) == true &&
+           TryComputeTangents(points, skin, normals, tangents) == true &&
            TryCollectSeams(skin, groups, normals, tangents, outLayout.Seams) == true;
 }
 

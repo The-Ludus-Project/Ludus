@@ -106,7 +106,7 @@ struct GeneratedHuman
         CookFace(View(Recipe));
     }
 
-    HumanFaceInputs GetFaceInputs(std::string_view recipe) const
+    [[nodiscard]] HumanFaceInputs GetFaceInputs(std::string_view recipe) const
     {
         return {Borrow(View(Family)),
                 Borrow(View(Mesh)),
@@ -123,7 +123,7 @@ struct GeneratedHuman
                 GenerationStatus::Success);
     }
 
-    HumanAppearanceInputs GetInputs(std::string_view appearance) const
+    [[nodiscard]] HumanAppearanceInputs GetInputs(std::string_view appearance) const
     {
         return {GetFaceInputs(View(Recipe)),
                 Borrow(View(Surface)),
@@ -175,14 +175,14 @@ struct GeneratedHuman
         }
     }
 
-    HumanSlotMesh ReadMesh(HumanSlot slot) const
+    [[nodiscard]] HumanSlotMesh ReadMesh(HumanSlot slot) const
     {
         HumanSlotMesh mesh;
         REQUIRE(TryReadHumanSlotMesh(Coordinator.GetAccepted(), slot, mesh));
         return mesh;
     }
 
-    HumanTextureImage ReadTexture(HumanTexture texture) const
+    [[nodiscard]] HumanTextureImage ReadTexture(HumanTexture texture) const
     {
         HumanTextureImage image;
         REQUIRE(TryReadHumanTexture(Coordinator.GetAccepted(), texture, image));
@@ -197,7 +197,7 @@ Vector3d ReadPoint(const Array<float32>& values, usize index)
             static_cast<float64>(values[(index * COMPONENTS) + 2])};
 }
 
-/// The green and red channels of one texel; enough to tell pigment and iris colours apart.
+/// One texel, widened so that differences cannot wrap.
 struct Texel final
 {
     int Red = 0;
@@ -205,10 +205,17 @@ struct Texel final
     int Blue = 0;
 };
 
-Texel ReadTexel(const HumanTextureImage& image, float64 u, float64 v)
+/// A normalised image position; V runs down the image.
+struct ImagePoint final
 {
-    const usize column = static_cast<usize>(u * image.Size);
-    const usize row = static_cast<usize>(v * image.Size);
+    float64 U = 0;
+    float64 V = 0;
+};
+
+Texel ReadTexel(const HumanTextureImage& image, ImagePoint point)
+{
+    const usize column = static_cast<usize>(point.U * image.Size);
+    const usize row = static_cast<usize>(point.V * image.Size);
     const usize offset = ((row * image.Size) + column) * COMPONENTS;
     return {image.Texels[offset], image.Texels[offset + 1], image.Texels[offset + 2]};
 }
@@ -249,7 +256,7 @@ Texel ReadSkinColor(const HumanSlotMesh& skin, const HumanTextureImage& image, V
             }
         }
     }
-    return ReadTexel(image, bestU, bestV);
+    return ReadTexel(image, {bestU, bestV});
 }
 
 float64 ComputeVolume(const HumanSlotMesh& mesh)
@@ -352,11 +359,11 @@ TEST_CASE_METHOD(GeneratedHuman, "The marked portrait fills every slot at the ri
     // is another texture.
     const HumanTextureImage iris = ReadTexture(HumanTexture::LeftIris);
     CHECK(iris.IsSrgb == true);
-    const Texel mark = ReadTexel(iris, 0.63, 0.60);
+    const Texel mark = ReadTexel(iris, {0.63, 0.60});
     CHECK(mark.Red > mark.Blue + 80);
-    const Texel mirroredX = ReadTexel(iris, 0.37, 0.60);
+    const Texel mirroredX = ReadTexel(iris, {0.37, 0.60});
     CHECK(mirroredX.Blue > mirroredX.Red);
-    const Texel mirroredY = ReadTexel(iris, 0.63, 0.40);
+    const Texel mirroredY = ReadTexel(iris, {0.63, 0.40});
     CHECK(mirroredY.Blue > mirroredY.Red);
     CHECK(Appearance.Slots[GetIndex(HumanSlot::LeftEye)].ColorTexture !=
           Appearance.Slots[GetIndex(HumanSlot::RightEye)].ColorTexture);

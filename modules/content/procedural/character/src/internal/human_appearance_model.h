@@ -199,8 +199,8 @@ GenerationStatus
 TryReadSurfaceManifest(Input surface, SurfaceModel& outModel, HumanAppearanceReport& outReport) noexcept;
 /// Parse the surface and its layout and check both against the face they were authored for.
 GenerationStatus TryReadSurface(Input surface,
-                                Input layout,
                                 const FaceInputs& face,
+                                Input layout,
                                 SurfaceModel& outModel,
                                 HumanAppearanceReport& outReport) noexcept;
 /// Parse a recipe against the surface's palettes. Fills outReport on a domain failure.

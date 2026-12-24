@@ -174,7 +174,7 @@ class HumanExportTests(unittest.TestCase):
         fresh = json.loads(self.require_export(self.root / "fresh", "appearances/marked.json")["appearance.json"])
         self.assert_close(stored, fresh)
         world = json.loads((fixture / "authoring/generated-human.world.json").read_text())
-        entities = {entity["name"]: entity["scene"] for entity in world["entities"]}
+        entities = {entity["name"]: entity["components"]["renderable"] for entity in world["entities"]}
         self.assertEqual(set(entities), set(SLOTS))
         self.assertEqual(entities["Skin"]["skin"]["scattering_distance"],
                          stored["slots"][0]["scatteringDistanceMetres"])

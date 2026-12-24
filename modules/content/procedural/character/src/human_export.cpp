@@ -93,23 +93,19 @@ public:
         mWriter.Raw({&bracket, 1});
         mIsFirst = false;
     }
-    void Key(std::string_view name) noexcept
+    /// Start a member; the next Value, Index or Open writes it.
+    RecordWriter& Key(std::string_view name) noexcept
     {
         separate();
         mWriter.String(name);
         mWriter.Raw(":");
         mIsFirst = true;
+        return *this;
     }
     void OpenKey(std::string_view name, char bracket) noexcept
     {
         Key(name);
         Open(bracket);
-    }
-    void Text(std::string_view name, std::string_view value) noexcept
-    {
-        Key(name);
-        mWriter.String(value);
-        mIsFirst = false;
     }
     void Integer(std::string_view name, uint64 value) noexcept
     {
@@ -159,7 +155,7 @@ public:
             text[i * 2] = HEXADECIMAL[value >> HIGH_SHIFT];
             text[(i * 2) + 1] = HEXADECIMAL[value & LOW_MASK];
         }
-        Text(name, {text.GetData(), text.GetSize()});
+        Key(name).Value(std::string_view{text.GetData(), text.GetSize()});
     }
     /// Start the next element on its own line.
     void Break() noexcept
@@ -243,7 +239,7 @@ void WriteMaterial(RecordWriter& inoutWriter, HumanSlot slot, const HumanSlotAss
 {
     inoutWriter.Break();
     inoutWriter.Open('{');
-    inoutWriter.Text("name", GetHumanSlotName(slot));
+    inoutWriter.Key("name").Value(GetHumanSlotName(slot));
     inoutWriter.OpenKey("pbrMetallicRoughness", '{');
     if (IsZero(assignment.ColorTexture) == false)
     {
@@ -284,7 +280,7 @@ void WriteAccessor(RecordWriter& inoutWriter,
     inoutWriter.Integer("bufferView", view);
     inoutWriter.Integer("componentType", componentType);
     inoutWriter.Integer("count", count);
-    inoutWriter.Text("type", type);
+    inoutWriter.Key("type").Value(type);
     if (boundsOrNull != nullptr && boundsOrNull->IsEmpty() == false)
     {
         const Array<float32>& positions = *boundsOrNull;
@@ -316,7 +312,7 @@ void WriteLightNode(RecordWriter& inoutWriter, usize index) noexcept
     const float64 cosine = foundation::math::Sqrt((1 - direction.Z) / 2);
     inoutWriter.Break();
     inoutWriter.Open('{');
-    inoutWriter.Text("name", light.Name);
+    inoutWriter.Key("name").Value(light.Name);
     inoutWriter.OpenKey("rotation", '[');
     inoutWriter.Value(direction.Y / (2 * cosine));
     inoutWriter.Value(-direction.X / (2 * cosine));
@@ -350,7 +346,7 @@ void WriteNodes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMA
     {
         inoutWriter.Break();
         inoutWriter.Open('{');
-        inoutWriter.Text("name", GetHumanSlotName(static_cast<HumanSlot>(i)));
+        inoutWriter.Key("name").Value(GetHumanSlotName(static_cast<HumanSlot>(i)));
         inoutWriter.Integer("mesh", i);
         inoutWriter.Vector("translation", meshes[i].Origin);
         inoutWriter.Close('}');
@@ -361,7 +357,7 @@ void WriteNodes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMA
     }
     inoutWriter.Break();
     inoutWriter.Open('{');
-    inoutWriter.Text("name", "Portrait camera");
+    inoutWriter.Key("name").Value(std::string_view{"Portrait camera"});
     inoutWriter.Integer("camera", 0);
     inoutWriter.Vector("translation", PORTRAIT_CAMERA);
     inoutWriter.Close('}');
@@ -380,8 +376,8 @@ void WriteLightsAndCamera(RecordWriter& inoutWriter) noexcept
     {
         inoutWriter.Break();
         inoutWriter.Open('{');
-        inoutWriter.Text("name", light.Name);
-        inoutWriter.Text("type", "directional");
+        inoutWriter.Key("name").Value(light.Name);
+        inoutWriter.Key("type").Value(std::string_view{"directional"});
         inoutWriter.Vector("color", light.Color);
         inoutWriter.Number("intensity", light.Intensity);
         inoutWriter.Close('}');
@@ -391,7 +387,7 @@ void WriteLightsAndCamera(RecordWriter& inoutWriter) noexcept
     inoutWriter.Close('}');
     inoutWriter.OpenKey("cameras", '[');
     inoutWriter.Open('{');
-    inoutWriter.Text("type", "perspective");
+    inoutWriter.Key("type").Value(std::string_view{"perspective"});
     inoutWriter.OpenKey("perspective", '{');
     inoutWriter.Number("yfov", PORTRAIT_FIELD_OF_VIEW);
     inoutWriter.Number("znear", PORTRAIT_NEAR);
@@ -409,7 +405,7 @@ void WriteMeshes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUM
         const usize accessor = i * ACCESSORS_PER_SLOT;
         inoutWriter.Break();
         inoutWriter.Open('{');
-        inoutWriter.Text("name", GetHumanSlotName(static_cast<HumanSlot>(i)));
+        inoutWriter.Key("name").Value(GetHumanSlotName(static_cast<HumanSlot>(i)));
         inoutWriter.OpenKey("primitives", '[');
         inoutWriter.Open('{');
         inoutWriter.OpenKey("attributes", '{');
@@ -463,7 +459,7 @@ void WriteBuffer(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUM
     inoutWriter.Close(']');
     inoutWriter.OpenKey("buffers", '[');
     inoutWriter.Open('{');
-    inoutWriter.Text("uri", HUMAN_EXPORT_BUFFER);
+    inoutWriter.Key("uri").Value(HUMAN_EXPORT_BUFFER);
     inoutWriter.Integer("byteLength", offset);
     inoutWriter.Close('}');
     inoutWriter.Close(']');
@@ -490,7 +486,7 @@ void WriteTextures(RecordWriter& inoutWriter) noexcept
     for (usize i = 0; i < HUMAN_TEXTURE_COUNT; ++i)
     {
         inoutWriter.Open('{');
-        inoutWriter.Text("uri", GetHumanTextureFile(static_cast<HumanTexture>(i)));
+        inoutWriter.Key("uri").Value(GetHumanTextureFile(static_cast<HumanTexture>(i)));
         inoutWriter.Close('}');
     }
     inoutWriter.Close(']');
@@ -513,8 +509,8 @@ void WriteSlot(RecordWriter& inoutWriter, HumanSlot slot, const HumanSlotAssignm
 {
     inoutWriter.Break();
     inoutWriter.Open('{');
-    inoutWriter.Text("slot", GetHumanSlotName(slot));
-    inoutWriter.Text("choice", assignment.Choice.View());
+    inoutWriter.Key("slot").Value(GetHumanSlotName(slot));
+    inoutWriter.Key("choice").Value(assignment.Choice.View());
     inoutWriter.Vector("baseColor", assignment.BaseColor);
     inoutWriter.Number("roughness", assignment.Roughness);
     inoutWriter.Vector("scatteringDistanceMetres", assignment.ScatteringDistance);
@@ -625,8 +621,8 @@ bool TryWriteHumanScene(const HumanAppearance& appearance,
     RecordWriter writer(storage);
     writer.Open('{');
     writer.OpenKey("asset", '{');
-    writer.Text("version", "2.0");
-    writer.Text("generator", "ludus_export_human");
+    writer.Key("version").Value(std::string_view{"2.0"});
+    writer.Key("generator").Value(std::string_view{"ludus_export_human"});
     writer.Close('}');
     WriteNodes(writer, meshes);
     WriteLightsAndCamera(writer);
@@ -653,8 +649,8 @@ bool TryWriteHumanRecord(const HumanAppearance& appearance, Bytes& outRecord) no
     RecordWriter writer(storage);
     writer.Open('{');
     writer.Integer("schema", 1);
-    writer.Text("uvRevision", appearance.UvRevision.View());
-    writer.Text("eyeUvRevision", appearance.EyeUvRevision.View());
+    writer.Key("uvRevision").Value(appearance.UvRevision.View());
+    writer.Key("eyeUvRevision").Value(appearance.EyeUvRevision.View());
     writer.OpenKey("slots", '[');
     for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
     {

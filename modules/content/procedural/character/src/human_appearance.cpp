@@ -426,6 +426,20 @@ bool TryComposeColor(const Pigmentation& pigmentation,
         {pigmentation.BaseColor.X, pigmentation.BaseColor.Y, pigmentation.BaseColor.Z}};
     for (usize texel = 0; texel < texelCount; ++texel)
     {
+        // Most of the atlas repeats its left neighbour's masks, so its colour, without another sRGB encoding.
+        bool isRepeated = texel > 0;
+        for (usize i = 0; i < pigmentation.DetailCount && isRepeated == true; ++i)
+        {
+            isRepeated = masks[i].Texels[texel] == masks[i].Texels[texel - 1];
+        }
+        if (isRepeated == true)
+        {
+            for (usize channel = texel * COLOR_CHANNELS; channel < (texel + 1) * COLOR_CHANNELS; ++channel)
+            {
+                outTexels[channel] = outTexels[channel - COLOR_CHANNELS];
+            }
+            continue;
+        }
         StaticArray<float64, COLOR_CHANNELS> color = base;
         for (usize i = 0; i < pigmentation.DetailCount; ++i)
         {
@@ -438,8 +452,10 @@ bool TryComposeColor(const Pigmentation& pigmentation,
         for (usize channel = 0; channel < COLOR_CHANNELS; ++channel)
         {
             const float32 encoded = EncodeSrgb(static_cast<float32>(color[channel]));
-            outTexels[(texel * COLOR_CHANNELS) + channel] =
-                static_cast<uint8>((static_cast<float64>(encoded) * TEXEL_RANGE) + 0.5);
+            // Adding half a step before the truncating cast rounds to the nearest code value.
+            constexpr float64 HALF_STEP = 0.5;
+            const float64 value = static_cast<float64>(encoded) * TEXEL_RANGE;
+            outTexels[(texel * COLOR_CHANNELS) + channel] = static_cast<uint8>(value + HALF_STEP);
         }
     }
     return true;
@@ -447,8 +463,8 @@ bool TryComposeColor(const Pigmentation& pigmentation,
 
 // Colour stage parameters: size, seam limit, tone colour, then one effective tint per connected mask.
 void WriteColorParameters(uint32 size,
-                          float64 limit,
                           const Pigmentation& pigmentation,
+                          float64 limit,
                           GenerationByteWriter& outWriter) noexcept
 {
     outWriter.WriteUInt32(size);
@@ -520,7 +536,7 @@ public:
 };
 
 // Texture stage parameters: the HumanTexture, size and seam limit.
-void WriteTextureParameters(HumanTexture texture, uint32 size, float64 limit, GenerationByteWriter& outWriter) noexcept
+void WriteTextureParameters(uint32 size, HumanTexture texture, float64 limit, GenerationByteWriter& outWriter) noexcept
 {
     outWriter.WriteUInt8(static_cast<uint8>(texture));
     outWriter.WriteUInt32(size);
@@ -693,6 +709,8 @@ GenerationStatus ConnectMap(const HumanAppearanceInputs& inputs,
     const SurfaceModel& surface = inoutParsed.Surface;
     const SurfaceMap& map = surface.Maps[use.Map];
     const HumanMapInput* const inputOrNull = FindMapInput(inputs.Maps, map.File.View());
+    const bool isAdmitted = inputOrNull != nullptr && inputOrNull->Bytes.IsValid() == true &&
+                            inputOrNull->Bytes.GetSize() <= MAX_HUMAN_MAP_BYTES;
     MapTexels texels;
     HumanAppearanceIssue issue = HumanAppearanceIssue::None;
     if (map.UvRevision.View() != use.UvRevision.View())
@@ -709,16 +727,12 @@ GenerationStatus ConnectMap(const HumanAppearanceInputs& inputs,
     {
         issue = HumanAppearanceIssue::MissingMap;
     }
-    else if (inputOrNull->Bytes.IsValid() == false || inputOrNull->Bytes.GetSize() > MAX_HUMAN_MAP_BYTES)
-    {
-        issue = HumanAppearanceIssue::InvalidMap;
-    }
-    else if (ComputeGenerationDigest(inputOrNull->Bytes) != map.Content)
+    else if (isAdmitted == true && ComputeGenerationDigest(inputOrNull->Bytes) != map.Content)
     {
         issue = HumanAppearanceIssue::ChangedMap;
     }
     // The details share the roughness map's size, because one texture combines them.
-    else if (TryReadMapTexels(inputOrNull->Bytes, map.Size, map.Channels, texels) == false ||
+    else if (isAdmitted == false || TryReadMapTexels(inputOrNull->Bytes, map.Size, map.Channels, texels) == false ||
              (use.Detail != NO_INDEX && map.Size != surface.Maps[surface.RoughnessMap].Size))
     {
         issue = HumanAppearanceIssue::InvalidMap;
@@ -759,7 +773,9 @@ GenerationStatus ConnectMaps(const HumanAppearanceInputs& inputs,
         inoutParsed.UsedDetails[inoutParsed.UsedDetailCount] = i;
         ++inoutParsed.UsedDetailCount;
     }
-    const StaticArray<MapUse, 4> uses{{
+    // Roughness, normals and both irises.
+    constexpr usize REQUIRED_MAPS = 4;
+    const StaticArray<MapUse, REQUIRED_MAPS> uses{{
         {surface.RoughnessMap, HumanSlot::Skin, surface.UvRevision, false, 1, NO_INDEX},
         {surface.NormalMap, HumanSlot::Skin, surface.UvRevision, false, COLOR_CHANNELS, NO_INDEX},
         {surface.Irises[choices.LeftIris].Map,
@@ -824,7 +840,7 @@ GenerationStatus ReadInputs(const HumanAppearanceInputs& inputs,
     GenerationStatus status = ReadShapedFace(inputs.Face, face, outParsed.Face, outParsed.Shaped, outReport);
     if (status == GenerationStatus::Success)
     {
-        status = TryReadSurface(inputs.Surface, inputs.SurfaceMesh, outParsed.Face, outParsed.Surface, outReport);
+        status = TryReadSurface(inputs.Surface, outParsed.Face, inputs.SurfaceMesh, outParsed.Surface, outReport);
     }
     if (status == GenerationStatus::Success)
     {
@@ -996,7 +1012,7 @@ bool TryAddTextureStage(const AppearanceInputs& parsed,
                         GenerationStage& inoutStage) noexcept
 {
     GenerationByteWriter writer;
-    WriteTextureParameters(texture, parsed.Surface.Maps[map].Size, limit, writer);
+    WriteTextureParameters(parsed.Surface.Maps[map].Size, texture, limit, writer);
     return TrySetParameters(writer, inoutStage) == true && TryConnectAsset(parsed, map, inoutStage) == true;
 }
 
@@ -1032,8 +1048,8 @@ bool TryAddColorStage(const AppearanceInputs& parsed, GenerationStage& inoutStag
     const SurfaceModel& surface = parsed.Surface;
     GenerationByteWriter writer;
     WriteColorParameters(surface.Maps[surface.RoughnessMap].Size,
-                         surface.Tolerances.ColorSeam,
                          ResolvePigmentation(parsed),
+                         surface.Tolerances.ColorSeam,
                          writer);
     bool isAdded = TrySetParameters(writer, inoutStage);
     for (usize i = 0; i < parsed.UsedDetailCount && isAdded == true; ++i)
@@ -1457,7 +1473,7 @@ GenerationStatus TryPoseHumanAppearance(const HumanAppearanceInputs& inputs,
     }
     if (status == GenerationStatus::Success)
     {
-        status = TryReadSurface(inputs.Surface, inputs.SurfaceMesh, parsed, surface, report);
+        status = TryReadSurface(inputs.Surface, parsed, inputs.SurfaceMesh, surface, report);
     }
     StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT> meshes;
     if (status == GenerationStatus::Success)
