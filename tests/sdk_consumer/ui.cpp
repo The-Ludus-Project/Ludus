@@ -1,24 +1,57 @@
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/ui/context.h>
+#include <ludus/ui/document.hpp>
 
 int ExerciseInstalledUi() noexcept
 {
-    ludus::ui::Context context;
-    if (context.TryInitialize(1) != ludus::ui::Status::Ok)
+    using namespace ludus::ui;
+    constexpr ludus::foundation::int32 FAILURE = 10;
+    constexpr WidgetId HIGH = 101;
+    constexpr WidgetId RESET = 102;
+    constexpr ludus::foundation::StaticArray<WidgetId, 2> ACTIONS{{HIGH, RESET}};
+    constexpr Viewport VIEW{{0, 0, 320, 480}};
+    Context context;
+    if (context.TryInitialize(MAX_DOCUMENT_NODES) != Status::Ok)
     {
-        return 10;
+        return FAILURE;
     }
-    ludus::ui::Element button;
-    button.Id = 42;
-    button.SemanticRole = ludus::ui::Role::Button;
-    button.Placement.Width = {1, ludus::ui::Unit::Fraction};
-    button.Placement.Height = {1, ludus::ui::Unit::Fraction};
-    if (context.TrySetDocument({&button, 1}, {{0, 0, 100, 100}}) != ludus::ui::Status::Ok)
+    Element button;
+    button.Id = HIGH;
+    button.SemanticRole = Role::Button;
+    button.Placement.Width = {1, Unit::Fraction};
+    button.Placement.Height = {1, Unit::Fraction};
+    if (context.TrySetDocument({&button, 1}, VIEW) != Status::Ok || context.TryFocus(HIGH) == false ||
+        context.Route({EventKind::Activate}).Activated != HIGH)
     {
-        return 10;
+        return FAILURE;
     }
-    if (context.TryFocus(42) == false || context.Route({ludus::ui::EventKind::Activate}).Activated != 42)
+    Document candidate;
+    DocumentDiagnostic diagnostic;
+    namespace filesystem = ludus::foundation::filesystem;
+    filesystem::Directory directory;
+    filesystem::File file;
+    ludus::foundation::StaticArray<uint8, MAX_DOCUMENT_BYTES> bytes{};
+    if (directory.Open(SETTINGS_SHARE).Succeeded() == false ||
+        directory.OpenRead("ui-settings/settings.ui.json", file).Succeeded() == false || file.Size() > bytes.GetSize())
     {
-        return 10;
+        return FAILURE;
+    }
+    const filesystem::ReadResult read = file.ReadAt(0, {bytes.GetData(), bytes.GetSize()});
+    if (read.Outcome.Succeeded() == false || read.BytesRead != file.Size())
+    {
+        return FAILURE;
+    }
+    const ludus::foundation::BorrowedView<const char> source{reinterpret_cast<const char*>(bytes.GetData()),
+                                                             read.BytesRead};
+    if (ReadDocument(source, { .Actions = ACTIONS, .Locale = {"de", 2} }, candidate, diagnostic) != Status::Ok ||
+        PublishDocument(context, candidate, VIEW, diagnostic) != Status::Ok ||
+        context.Route({EventKind::Activate}).Activated != HIGH ||
+        context.Route({EventKind::FocusNext}).Focused != RESET ||
+        ReadDocument(source, {}, candidate, diagnostic) != Status::InvalidDescription ||
+        context.Route({EventKind::Activate}).Activated != RESET)
+    {
+        return FAILURE;
     }
     return 0;
 }

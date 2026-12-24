@@ -14,8 +14,7 @@ half-pixel vertical phase, which the one-texel gutter geometry removed.
 U2 adds retained semantic and modal input, bounded text editing, and the
 macOS AppKit accessibility projection. The
 [validation record](ui-validation.md#u2-modal-input-and-accessibility) tracks
-the installed-SDK Sandbox journey and its live qualification. U3 and U4 remain
-planned.
+the installed-SDK Sandbox journey and its live qualification. [U3](#u3-authoring-and-live-settings) adds an opt-in document reader, a native settings preview and an installed SDK example. U4 remains planned.
 
 ## Decision and current constraints
 
@@ -390,6 +389,127 @@ value, selection, bidi editing and composition. Publish after semantic, layout
 or focus changes. Status changes for an existing node can request a VoiceOver
 announcement without moving keyboard focus, with identical values suppressed.
 The adapter reports unavailable on other platforms.
+
+## U3 authoring and live settings
+
+Use the native [settings example](../../examples/ui-settings/settings.ui.json)
+to edit one player preference. Install a Development SDK from this revision.
+The optional example needs Qt 6.4 or later with Widgets, the native SDK's C++23
+toolchain, CMake and Ninja. Point `SDK` at its install prefix and make Qt
+discoverable through `Qt6_DIR`. Use the same compiler, standard library, sysroot
+and deployment target as the SDK. In a configured native shell run
+
+```sh
+cmake -S "$SDK/share/Ludus/ui-settings" -B out/settings -G Ninja \
+    -DCMAKE_PREFIX_PATH="$SDK" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build out/settings
+ctest --test-dir out/settings --output-on-failure
+cd out/settings
+./LudusSandboxSettings settings.ui.json player.ini
+```
+
+Edit the **build copy** of `settings.ui.json`. Keep the original in the SDK
+unchanged. Copy working revisions into your project before reconfiguring the
+example. The installed source is also usable from an external Sandbox build
+with `add_subdirectory`. Only this sample and the native Editor use Qt.
+`Ludus::UiAuthoring` depends on Ui, Foundation and Localization. It has no
+window, renderer or user-code validation hooks.
+
+### Bind a control
+
+Start with the two buttons under **High contrast** and **Default**. Both say
+**Use**. Edit the `apply` message in `source` and its counterpart in
+`translations.de`. Change a button's `asset` to `contrast`, `reset` or an empty
+string for no symbol. This fixture maps the two keys to text glyphs. It does
+not load image files. Keep the button's numeric `id` and earlier group
+`parent` together. The button ID is the command binding. Action 101 selects
+high contrast, 102 removes the player override. Changing the text or symbol
+never rebinds an action. A new command requires a game handler and an entry in
+the admitted action list. This fixture accepts exactly the two pairs.
+
+Use Tab or the arrow keys to move, Return or Space to activate, or click.
+The player polls the source every 300 ms on the GUI thread. Save a new
+revision with the keyboard focus on 101. The selection and focus should
+survive. Quit and reopen with the same INI path, then activate 102. A
+different, empty profile starts with the authored default. Omit the profile
+for the user's Ludus/Sandbox settings location, or append `play de` after the
+profile to select the expanded translation. Keep the profile separate from
+the document.
+
+### Preview a revision
+
+In the native Editor choose **Tools → UI Settings…** and open the working
+copy. Inspect the resolved name, parent, action, eligibility, rectangle,
+preferred row threshold, effective gap and focus origin. The variant choice
+previews the authored default or high contrast without reading player
+preferences. Select **Expanded · de** to repeat a measurement in German.
+The preview retains the last valid layout while the message identifies a
+rejected draft revision. Fix the source before saving.
+
+1. Select **Shared normal**. Both normal cells carry an asterisk. Use **Edit
+   RGB…** to preview a color. The three columns show normal, focused and
+   disabled fills. The contrast numbers use the actual opaque linear colors.
+2. Select **Shared focused**. Only the first button inherits this value.
+   The second has a local `focused` RGB triple in both variants. Set it to
+   `null` to inherit. **Local focused · first** changes just that button.
+   Cancel to discard the pending swatch. OK creates one undoable draft edit.
+3. To exercise the warning, preview white as the shared focused color in
+   the harbor theme. The first button fails. **Preview repair…** proposes a
+   black or white background for the selected scope. Check both text and
+   ring ratios before accepting. This aid does not enforce a general color
+   policy. **Save and publish** atomically replaces the file after validation
+   and a disk revision check. Reopen it to inspect the same binding.
+
+### Source and publication contract
+
+The UTF-8 JSON root has exactly `version` (1), `default` (theme key),
+`themes`, `source`, `translations` and `nodes`. The reader admits at most
+65,536 input bytes and 32 nodes. FoundationParsingJson rejects duplicate
+keys and limits nesting and object members to 32. Each named theme defines
+`surface`, `normal`, `focused`, `disabled`, `text` and `ring` as opaque
+sRGB byte triples. The reader decodes to linear light once. Every node has
+
+| Fields | Contract |
+| --- | --- |
+| `id`, `parent`, `role` | Unique nonzero unsigned ID, earlier group ID or zero for root, and group, text, button or decoration. Only registered IDs may be buttons. |
+| `label`, `asset` | UTF-8 keys up to 128 bytes. Decorations have an empty label key. Nonempty names must resolve within the Context semantic byte limit. Assets are resolved by the app. |
+| `bounds`, `minimum`, `gap` | Parent-relative [x, y, width, height], required width and preferred spacing in logical pixels. Components are nonnegative up to 1,048,576. Both extents must be positive. |
+| `enabled`, `focused` | Boolean eligibility inherited from ancestors. Local focus fill or null. Disabled fill wins over focus. |
+
+Call `ReadDocument` with borrowed source, registered actions and the desired
+variant and locale. An empty locale uses `source`, an explicit locale selects
+its complete table. A supplied prepared `localization::Catalog` takes precedence
+and binds static messages in its domain using the catalog's own fallback
+policy. Resolve dynamic messages outside this profile. Selection validates
+the active message set. The result owns the chosen values. Keep the editable
+source separately to retain unselected translations and variants.
+
+Measure and adjust a private candidate, then call `PublishDocument` on the
+existing initialized Context with the logical safe area. Replace the
+application's accepted source and inspection data only on success. Use
+`DocumentDiagnostic` for a known JSON byte offset or node index, ID and repair.
+The Context retains its previous snapshot on failure. Draw current interaction
+states with `ResolveFill`, effective eligibility from `GetLayout()` and
+`GetFocused()`. Route events against the same Context. Never recreate the
+context to reload a file or recycle a captured ID for another command.
+
+### Settings layout policy
+
+The example uses the panel width and height as caps, the prompt height,
+the node minimum widths and the panel gap. It recomputes child positions
+and sizes. A row needs the measured prompt, both measured group/button
+minimums, two 16 px insets and two gaps of at least 8 px. Give up extra
+gap first, then stack if the row still cannot fit. In the row the first
+action grows and the trailing edge stays 16 px from the panel end. Widening
+restores the preferred spacing. Selection uses the same font as painting.
+Neither IDs nor focus order change at a breakpoint.
+
+If a stack fails, compare the available width with the maximum measured
+content or required control width plus both insets. Check the viewport and
+parent width cap first, then the named control minimums and prompt.
+Increase the cap, reduce an excessive local minimum or shorten the
+translation. The example rejects overflow instead of wrapping or shrinking
+the hit region. The general document reader imposes no breakpoints.
 
 ## Delivery sequence and acceptance
 
