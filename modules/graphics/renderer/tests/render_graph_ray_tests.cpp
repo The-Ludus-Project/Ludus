@@ -12559,7 +12559,8 @@ TEST_CASE("A render graph capture bands a ray pass that starts from a visibility
     {
         location = {LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY, "rg2_tiled_vbuffer_nee_template.lurgrt"};
     }
-    GraphGpuFixture fixture(false, false);
+    // Both templates trace native ray queries, so devices without them skip.
+    GraphGpuFixture fixture;
     constexpr uint64 REVISION = 7;
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPlan plan = package->GetPlan();
