@@ -237,6 +237,18 @@ SampleBilinear(const QList<math::Vector3>& values, uint32 columns, uint32 rows, 
 }
 } // namespace
 
+terrain::TerrainRiverParameters MakeTerrainRiverParameters(const terrain::TerrainFieldGrid& grid, float32 sourceShare)
+{
+    const float32 areaSquareMetres = static_cast<float32>(grid.Columns - 1) * grid.SpacingXMetres *
+                                     static_cast<float32>(grid.Rows - 1) * grid.SpacingZMetres;
+    terrain::TerrainRiverParameters parameters;
+    parameters.MinimumCatchmentSquareMetres =
+        math::Max(sourceShare * areaSquareMetres, grid.SpacingXMetres * grid.SpacingZMetres);
+    parameters.DepthCoefficientMetres = RIVER_DEPTH_COEFFICIENT_METRES;
+    parameters.WidthCoefficientMetres = RIVER_WIDTH_COEFFICIENT_METRES;
+    return parameters;
+}
+
 bool CarveTerrainRivers(const terrain::TerrainFieldGrid& grid,
                         float32 sourceShare,
                         QList<math::Vector3>& inoutPositionsMesh,
@@ -252,13 +264,7 @@ bool CarveTerrainRivers(const terrain::TerrainFieldGrid& grid,
         outError = FormatFieldFailure();
         return false;
     }
-    const float32 areaSquareMetres = static_cast<float32>(grid.Columns - 1) * grid.SpacingXMetres *
-                                     static_cast<float32>(grid.Rows - 1) * grid.SpacingZMetres;
-    terrain::TerrainRiverParameters parameters;
-    parameters.MinimumCatchmentSquareMetres =
-        math::Max(sourceShare * areaSquareMetres, grid.SpacingXMetres * grid.SpacingZMetres);
-    parameters.DepthCoefficientMetres = RIVER_DEPTH_COEFFICIENT_METRES;
-    parameters.WidthCoefficientMetres = RIVER_WIDTH_COEFFICIENT_METRES;
+    const terrain::TerrainRiverParameters parameters = MakeTerrainRiverParameters(grid, sourceShare);
     QList<float32> carved(static_cast<qsizetype>(samples));
     QList<float32> surface(static_cast<qsizetype>(samples));
     QList<float32> depth(static_cast<qsizetype>(samples));
@@ -462,8 +468,10 @@ void BuildTerrainWaterMesh(const terrain::TerrainFieldGrid& grid,
                 const qsizetype index = static_cast<qsizetype>(corner);
                 const bool isCornerWet = water.IsWet[index] != 0 && water.LevelMesh[index] > positionsMesh[index].Y;
                 const math::Vector3 positionMesh = positionsMesh[index];
+                const float32 edgeLevel =
+                    water.ShouldFollowGround == true ? math::Min(highestLevel, positionMesh.Y) : highestLevel;
                 mesh.Positions.append(
-                    {positionMesh.X, isCornerWet == true ? water.LevelMesh[index] : highestLevel, positionMesh.Z});
+                    {positionMesh.X, isCornerWet == true ? water.LevelMesh[index] : edgeLevel, positionMesh.Z});
                 mesh.Uvs.append(uvs[index]);
                 mesh.Normals.append({0, 1, 0});
             }

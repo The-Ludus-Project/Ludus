@@ -482,6 +482,7 @@ private:
     void applyTerrainInteraction();
     /// Cook the ready terrain view for Show cooked pages, update the panel summary and the page-border overlay.
     void updateTerrainCookedPages();
+    void repairTerrainWater();
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.

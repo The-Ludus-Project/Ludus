@@ -447,6 +447,17 @@ void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key, const 
     mTerrainCookedPageLinesMesh = lines;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetTerrainWaterLines(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+{
+    const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
+    if (mTerrainWaterKey == key && mTerrainWaterLinesMesh == lines)
+    {
+        return;
+    }
+    mTerrainWaterKey = key;
+    mTerrainWaterLinesMesh = lines;
+    Q_EMIT Changed();
+}
 void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
                                                   const QList<QList<math::Vector3>>& windLinesWorld)
 {
@@ -2431,7 +2442,8 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     appendTerrainFootprint(outOverlay);
     appendClimateOutlines(outOverlay);
-    appendTerrainCookedPages(outOverlay);
+    appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
+    appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
     appendTerrainBrush(outOverlay);
     appendProbeVolume(outOverlay);
     if (mHasUniformHandle == true)
@@ -2493,19 +2505,21 @@ void ViewportObjectInteraction::appendTerrainBrush(ViewportObjectOverlay& inoutO
         return;
     }
 }
-void ViewportObjectInteraction::appendTerrainCookedPages(ViewportObjectOverlay& inoutOverlay) const
+void ViewportObjectInteraction::appendTerrainLines(const QString& key,
+                                                   const QList<QList<math::Vector3>>& linesMesh,
+                                                   ViewportObjectOverlay& inoutOverlay) const
 {
-    if (mTerrainCookedPagesKey.isEmpty() == true)
+    if (key.isEmpty() == true)
     {
         return;
     }
     for (const PreviewObject& object : mPreviewOrNull->Scene().Objects)
     {
-        if (object.Id != mTerrainCookedPagesKey)
+        if (object.Id != key)
         {
             continue;
         }
-        appendLines(mTerrainCookedPageLinesMesh, object.Transform, inoutOverlay);
+        appendLines(linesMesh, object.Transform, inoutOverlay);
         return;
     }
 }

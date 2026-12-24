@@ -297,6 +297,8 @@ struct RenderScene final
                                                QString& outError);
     /// Immutable material page inputs for the next extraction and for viewport picking, by terrain entity.
     TerrainMaterialCache TerrainMaterials;
+    /// River lines and lake shores of authored water in terrain-local space, by terrain entity.
+    QHash<QString, QList<QList<foundation::math::Vector3>>> TerrainWaterLines;
     QVector<PreviewMesh> Meshes;
     QVector<PreviewTexture> Textures;
     QVector<PreviewObject> Objects;

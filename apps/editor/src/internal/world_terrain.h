@@ -3,6 +3,7 @@
 #include "internal/render_scene.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
+#include "internal/world_terrain_waterways.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
 #include <ludus/foundation/base/types.h>
@@ -94,6 +95,8 @@ struct TerrainBuild final
     foundation::math::Vector3 BaseColorMean{1, 1, 1};
     /// Water over carved channels, in the terrain's local space; empty without rivers or water.
     PreviewMesh Water;
+    /// River lines, shores and exclusions; empty unless Carve rivers applies a waterways payload.
+    TerrainWaterwayBuild Waterways;
     /// Sample grid of Mesh's positions, which are row-major with columns along +X.
     content::terrain::TerrainFieldGrid Grid{};
 };
@@ -101,8 +104,8 @@ struct TerrainBuild final
 /// Generate the terrain mesh, its baked surface and its river water from one versioned recipe.
 ///
 /// Rivers are carved into the generated or imported base before sculpt strokes, as the generation pipeline orders
-/// them; slope, drainage, wetness and the surface materials are derived from the final surface. Failure preserves
-/// outBuild.
+/// them. A waterways payload is solved after the strokes instead, so its water always fits the sculpted ground. Slope,
+/// drainage, wetness and the surface materials are derived from the final surface. Failure preserves outBuild.
 [[nodiscard]] bool BuildTerrain(const QJsonObject& recipe, TerrainBuild& outBuild, QString& outError);
 
 /// Reuse compatible visual pages of a previous build. Failure preserves the entire build.
@@ -118,6 +121,11 @@ struct TerrainBuild final
                                     PreviewMesh& outMesh,
                                     content::terrain::TerrainFieldGrid& outGrid,
                                     QString& outError);
+
+/// Explain a failed build: whether the recipe's authored water is what prevents it, and which constraint.
+/// @param outConflict Written only when this returns true.
+[[nodiscard]] bool FindTerrainWaterConflict(const QJsonObject& recipe,
+                                            content::terrain::TerrainWaterwayConflict& outConflict);
 
 /// Create or update terrain as one edit. An empty key uses the draft transform, or the defaults when it is empty.
 [[nodiscard]] bool EditWorldTerrain(WorldDocument& inoutWorld,

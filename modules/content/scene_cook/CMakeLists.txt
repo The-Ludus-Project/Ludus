@@ -1,5 +1,5 @@
 add_library(ludus_scene_cook STATIC
-    src/scene_cook.cpp src/scene_assets.cpp src/python_compat.cpp src/python_json.cpp src/native_files.cpp src/uuid.cpp
+    src/scene_cook.cpp src/asset_publication.cpp src/asset_store.cpp src/scene_assets.cpp src/python_compat.cpp src/python_json.cpp src/native_files.cpp src/uuid.cpp
     src/importers/import_diagnostics.cpp src/importers/decimal_number.cpp src/importers/transform_utilities.cpp
     src/importers/pbrt/pbrt_tokenizer.cpp src/importers/pbrt/ply_reader.cpp
     src/importers/pbrt/pbrt_parser.cpp src/importers/pbrt/shape_tessellation.cpp src/importers/pbrt/spectrum_tables.cpp
@@ -11,7 +11,7 @@ add_library(ludus_scene_cook STATIC
 add_library(Ludus::SceneCook ALIAS ludus_scene_cook)
 set_target_properties(ludus_scene_cook PROPERTIES EXPORT_NAME SceneCook)
 target_sources(ludus_scene_cook PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/content/scene_cook/scene_cook.h include/ludus/content/scene_cook/scene_assets.h
+    FILES include/ludus/content/scene_cook/asset_publication.h include/ludus/content/scene_cook/scene_cook.h include/ludus/content/scene_cook/scene_assets.h
     include/ludus/content/scene_cook/best_effort_import.h include/ludus/content/scene_cook/limits.h)
 target_link_libraries(ludus_scene_cook
     PUBLIC Ludus::Content Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationStrings
@@ -39,12 +39,13 @@ add_executable(ludus_cook
     tool/biome_command.cpp
     tool/biome_command_io.cpp
     tool/biome_classify_command.cpp
+    tool/pack_command.cpp
     tool/tool_output.cpp)
 set_target_properties(ludus_cook PROPERTIES OUTPUT_NAME ludus-cook)
 # The CLI supplies operating-system entropy for new UUIDs; the entropy target
 # avoids linking Platform's window backends into a command-line tool.
 target_link_libraries(ludus_cook PRIVATE Ludus::SceneCook Ludus::ContentIdentity Ludus::FoundationThreading Ludus::PlatformEntropy
-    Ludus::ProceduralBiome Ludus::ProceduralEnvironment Ludus::ContentTerrain Ludus::TerrainFormat Ludus::WeatherFormat
+    Ludus::EnvironmentPack Ludus::ProceduralBiome Ludus::ProceduralEnvironment Ludus::ContentTerrain Ludus::TerrainFormat Ludus::WeatherFormat
     Ludus::FoundationMath Ludus::FoundationParsingJson Ludus::FoundationStrings)
 if(WIN32)
     # CommandLineToArgvW supplies UTF-8 arguments on Windows.
@@ -69,6 +70,12 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_biome_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
         ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_BIOME_CLI_FIXTURES=$<TARGET_FILE:ludus_biome_cli_fixtures>;LUDUS_BIOME_MODULE=${PROJECT_SOURCE_DIR}/modules/content/procedural/biome")
 
+    # Headless LA4 pack workflow: library check, resolution, installation, rejection and override.
+    add_test(NAME ludus_environment_pack_cli_tests
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/environment_pack_cli_tests.py")
+    set_tests_properties(ludus_environment_pack_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
+        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_ENVIRONMENT_PACK_MODULE=${PROJECT_SOURCE_DIR}/modules/content/environment_pack")
+
     add_executable(ludus_scene_cook_tests tests/scene_cook_tests.cpp)
     target_include_directories(ludus_scene_cook_tests PRIVATE src)
     target_compile_definitions(ludus_scene_cook_tests PRIVATE
@@ -80,7 +87,8 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_scene_cook_tests COMMAND ludus_scene_cook_tests)
     set_tests_properties(ludus_scene_cook_tests PROPERTIES LABELS "unit;content;goldens")
 
-    add_executable(ludus_scene_assets_tests tests/scene_assets_tests.cpp tests/reference_emitter_tests.cpp)
+    add_executable(ludus_scene_assets_tests tests/scene_assets_tests.cpp tests/asset_publication_tests.cpp
+        tests/reference_emitter_tests.cpp)
     target_include_directories(ludus_scene_assets_tests PRIVATE src)
     target_compile_definitions(ludus_scene_assets_tests PRIVATE
         LUDUS_SCENE_GOLDENS_DIR="${PROJECT_SOURCE_DIR}/tests/goldens/scene_pipeline"
