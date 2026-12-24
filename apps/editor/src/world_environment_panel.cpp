@@ -5,6 +5,7 @@
 
 #include "internal/world_climate.h"
 #include "internal/world_climate_generator.h"
+#include "internal/world_wind_fields.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -52,6 +53,8 @@ constexpr float64 NEW_REGION_FEATHER_FRACTION = 0.25;
 constexpr int MAX_FIELD_TICKS = 5184000;
 /// Largest preview tick (one day of Play).
 constexpr int MAX_PREVIEW_TICKS = MAX_FIELD_TICKS;
+/// Height the inspector starts at: a person's upper body on ground at Y = 0.
+constexpr float64 DEFAULT_INSPECT_HEIGHT_METRES = 1.5;
 constexpr int COORDINATE_DECIMALS = 2;
 constexpr int ENTRY_COLUMN_COUNT = 3;
 constexpr int PERCENT = 100;
@@ -248,9 +251,9 @@ WorldEnvironmentPanel::WorldEnvironmentPanel(QWidget* parentOrNull)
       mPresetForm(new QFormLayout(mPresetFields)), mSchedules(new QComboBox(this)), mScheduleName(new QLineEdit(this)),
       mLoopStart(new QSpinBox(this)), mEntries(new QTableWidget(0, ENTRY_COLUMN_COUNT, this)),
       mRegions(new QComboBox(this)), mRegionFields(new QWidget(this)), mRegionForm(new QFormLayout(mRegionFields)),
-      mPreviewTick(new QSpinBox(this)), mInspectX(new QDoubleSpinBox(this)), mInspectZ(new QDoubleSpinBox(this)),
-      mInspection(new QLabel(this)), mApply(new QPushButton(QStringLiteral("Apply"), this)),
-      mRevert(new QPushButton(QStringLiteral("Revert"), this)),
+      mWind(new WorldWindFields(this)), mPreviewTick(new QSpinBox(this)), mInspectX(new QDoubleSpinBox(this)),
+      mInspectY(new QDoubleSpinBox(this)), mInspectZ(new QDoubleSpinBox(this)), mInspection(new QLabel(this)),
+      mApply(new QPushButton(QStringLiteral("Apply"), this)), mRevert(new QPushButton(QStringLiteral("Revert"), this)),
       mRemove(new QPushButton(QStringLiteral("Remove Climate…"), this))
 {
     setObjectName(QStringLiteral("worldEnvironmentPanel"));
@@ -474,6 +477,15 @@ void WorldEnvironmentPanel::buildLayout()
         }
     });
 
+    QGroupBox* windGroup = new QGroupBox(QStringLiteral("Wind"), content);
+    QVBoxLayout* windLayout = new QVBoxLayout(windGroup);
+    windLayout->addWidget(mWind);
+    contentLayout->addWidget(windGroup);
+    connect(mWind, &WorldWindFields::WindEdited, this, [this](const QJsonObject& wind) {
+        editDraft(WithWorldClimateWind(mDraft, wind));
+    });
+    connect(mWind, &WorldWindFields::Refused, this, &WorldEnvironmentPanel::ShowStatus);
+
     // Preview and position inspector.
     QGroupBox* previewGroup = new QGroupBox(QStringLiteral("Preview"), content);
     QFormLayout* previewForm = new QFormLayout(previewGroup);
@@ -487,6 +499,14 @@ void WorldEnvironmentPanel::buildLayout()
                          MAX_COORDINATE_METRES,
                          COORDINATE_DECIMALS);
     mInspectX->setSuffix(QStringLiteral(" m"));
+    ConfigureNumberField(*mInspectY,
+                         u"worldEnvironmentInspectY"_s,
+                         -MAX_COORDINATE_METRES,
+                         MAX_COORDINATE_METRES,
+                         COORDINATE_DECIMALS);
+    mInspectY->setSuffix(QStringLiteral(" m"));
+    mInspectY->setValue(DEFAULT_INSPECT_HEIGHT_METRES);
+    mInspectY->setToolTip(QStringLiteral("Height for the wind. The other weather values do not change with height."));
     ConfigureNumberField(*mInspectZ,
                          u"worldEnvironmentInspectZ"_s,
                          -MAX_COORDINATE_METRES,
@@ -494,6 +514,7 @@ void WorldEnvironmentPanel::buildLayout()
                          COORDINATE_DECIMALS);
     mInspectZ->setSuffix(QStringLiteral(" m"));
     previewForm->addRow(QStringLiteral("Inspect X"), mInspectX);
+    previewForm->addRow(QStringLiteral("Inspect height Y"), mInspectY);
     previewForm->addRow(QStringLiteral("Inspect Z"), mInspectZ);
     mInspection->setObjectName(QStringLiteral("worldEnvironmentInspection"));
     mInspection->setWordWrap(true);
@@ -501,9 +522,11 @@ void WorldEnvironmentPanel::buildLayout()
     mInspection->setTextInteractionFlags(Qt::TextSelectableByMouse);
     previewForm->addRow(mInspection);
     contentLayout->addWidget(previewGroup);
-    connect(mPreviewTick, &QSpinBox::valueChanged, this, &WorldEnvironmentPanel::updateInspection);
-    connect(mInspectX, &QDoubleSpinBox::valueChanged, this, &WorldEnvironmentPanel::updateInspection);
-    connect(mInspectZ, &QDoubleSpinBox::valueChanged, this, &WorldEnvironmentPanel::updateInspection);
+    connect(mPreviewTick, &QSpinBox::valueChanged, this, &WorldEnvironmentPanel::editPreview);
+    for (const QDoubleSpinBox* coordinate : {mInspectX, mInspectY, mInspectZ})
+    {
+        connect(coordinate, &QDoubleSpinBox::valueChanged, this, &WorldEnvironmentPanel::editPreview);
+    }
 
     QHBoxLayout* buttons = new QHBoxLayout;
     mApply->setObjectName(QStringLiteral("worldEnvironmentApply"));
@@ -595,6 +618,11 @@ void WorldEnvironmentPanel::ShowStatus(const QString& message)
     mStatus->setText(message);
 }
 
+const QList<QList<foundation::math::Vector3>>& WorldEnvironmentPanel::GetWindLines() const noexcept
+{
+    return mWindPreview.LinesWorld;
+}
+
 QString WorldEnvironmentPanel::GetInspection() const
 {
     return mInspection->text();
@@ -652,6 +680,7 @@ void WorldEnvironmentPanel::rebuildFields()
     rebuildPresetFields();
     rebuildScheduleFields();
     rebuildRegionFields();
+    rebuildWindFields();
     updateOrigins();
     mApply->setEnabled(mCanAuthor == true && HasPendingEdits() == true);
     mRevert->setEnabled(HasPendingEdits() == true);
@@ -825,6 +854,20 @@ void WorldEnvironmentPanel::rebuildRegionFields()
     });
 }
 
+void WorldEnvironmentPanel::rebuildWindFields()
+{
+    const QJsonObject domain = mDraft.value("domain"_L1).toObject();
+    const float64 centerX = (domain.value("minimumX"_L1).toDouble() + domain.value("maximumX"_L1).toDouble()) / 2;
+    const float64 centerZ = (domain.value("minimumZ"_L1).toDouble() + domain.value("maximumZ"_L1).toDouble()) / 2;
+    mWind->SetWind(mDraft.value(WORLD_CLIMATE_WIND).toObject(), {centerX, 0, centerZ});
+}
+
+void WorldEnvironmentPanel::editPreview()
+{
+    updateInspection();
+    Q_EMIT PreviewChanged();
+}
+
 void WorldEnvironmentPanel::editDraft(const QJsonObject& draft)
 {
     mDraft = draft;
@@ -954,6 +997,7 @@ void WorldEnvironmentPanel::validateDraft()
 
 void WorldEnvironmentPanel::updateInspection()
 {
+    mWindPreview = {};
     if (mHasDraft == false)
     {
         mInspection->clear();
@@ -978,6 +1022,9 @@ void WorldEnvironmentPanel::updateInspection()
         mInspection->setText(QStringLiteral("The climate cannot be previewed. %1").arg(error));
         return;
     }
+    mWindPreview = PreviewWorldWind(climate,
+                                    static_cast<foundation::uint64>(mPreviewTick->value()),
+                                    {mInspectX->value(), mInspectY->value(), mInspectZ->value()});
     const weather::WeatherSimulationStatus status =
         simulation.TryPreview(weather::WeatherPreviewMode::Authored,
                               static_cast<foundation::uint64>(mPreviewTick->value()),
@@ -1032,7 +1079,8 @@ void WorldEnvironmentPanel::updateInspection()
                              .arg(conditions.GroundWindWorld.X, 0, 'f', 1)
                              .arg(conditions.GroundWindWorld.Y, 0, 'f', 1)
                              .arg(conditions.GroundWindWorld.Z, 0, 'f', 1)
-                             .arg(conditions.FogExtinctionPerMetre, 0, 'g', FOG_DECIMALS));
+                             .arg(conditions.FogExtinctionPerMetre, 0, 'g', FOG_DECIMALS) +
+                         QStringLiteral("\n") + mWindPreview.Text);
 }
 
 void WorldEnvironmentPanel::updateOrigins()

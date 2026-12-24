@@ -33,6 +33,7 @@ public:
 private:
     using Command = first_person::sky_control::Command;
     void poll();
+    void showWeather(foundation::uint64 gameplayTick);
     void send(Command command, foundation::uint64 argument = 0);
     void scrub(foundation::int64 unixMilliseconds);
     void updateControls();

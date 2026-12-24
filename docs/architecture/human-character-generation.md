@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0, H1, H2 and H3 implemented, H4–H8 proposed.** Start with one full-body human family. An artist should
+**H0, H1, H2, H3 and H5 implemented, H4 and H6–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,7 +15,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2 and [choose its surfaces](#choose-an-appearance) with H3. Combined body and face cooks and skinning remain to be built. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3 and [rig a body](#rig-a-body) with H5. Combined body and face cooks remain to be built. |
 | Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
@@ -710,6 +710,134 @@ Use a scalar skinning comparison on a walk and a held-out reach. Sample at
 matched times on both builds. Measure foot slip during authored contacts,
 hand and socket drift, elbow deformation, bounds containment and the change
 at a mesh level switch. Reject an old binding on the new skeleton.
+
+#### Rig a body
+
+Pass `--rig` and a body recipe, relative to the family directory, and
+optionally a motion:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human --rig builds/held-out.json motions/reach.json
+```
+
+The directory also supplies `rig.json` and `rig-skin.json`. The inspector
+prints the adapted skeleton with its compatibility fingerprint, the sockets
+and every mesh level with its bind error. With a motion it also prints the
+measurements at 65 matched times. It exits with zero when every declared
+limit holds, and otherwise names the joint, socket, loop or level that broke
+one, with the measured value and the limit.
+
+`TryCookHumanRig` shapes the body as in H1 and then derives the rig:
+
+- Each joint sits at its shaped guide plus an offset in the joint's own
+  frame. Its Y axis follows the bone to the `aim` joint, and its Z axis is
+  the authored `pole` made perpendicular to the bone. A joint without an
+  `aim` continues its parent's bone. A positive turn about X carries every
+  bone toward its pole, so one motion bends the same way on every build.
+- Joint IDs 1–21 and socket IDs 101–107 are persistent. They belong to the
+  rig, not to a build.
+- Every level copies the canonical weights by vertex index, after the
+  regional corrections. A correction moves a fraction of the weight on
+  listed vertices from one joint to another. The fixture moves half of the
+  shoulder weight on three rib vertices per side to the chest.
+- Inverse bind transforms and the palette are computed per level from the
+  float64 joint frames, and Animation validates the skeleton and each
+  binding. The cook then skins each level in its bind pose and rejects a
+  vertex that moves further than `bindReconstructionMetres`.
+- A socket sits on the centroid of up to four surface vertices. Each palette
+  entry has a joint-space box, and the union of the posed boxes contains the
+  skinned level.
+
+The weight stage reads no shape, so a proportion edit reuses it: all four
+stored builds have the same weight digest. Muscularity and soft tissue move
+no joint guide, so they keep the skeleton and rebind only the mesh. Reordered
+JSON members and influences produce identical bytes, cold or warm. A failed
+cook preserves the accepted rig and its bindings.
+
+A motion stores each joint's rotation relative to rest, and its root offsets
+and travel in leg lengths. `TryCookHumanClip` keeps an existing clip only
+when the motion document's SHA-256 and the skeleton fingerprint both match.
+Otherwise it cooks a new clip from the same motion, and the outcome reports
+which happened. Evaluating an old clip on a changed skeleton fails with
+`StaleClip`, and Animation rejects an old binding as an incompatible skeleton.
+
+| Fixture (revision 1) | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `rig.json` | 4,529 | `501f802f…f817fde8` |
+| `rig-skin.json` | 20,351 | `990af78b…e80528ed3` |
+| `motions/walk.json` | 19,104 | `201238ca…a09f5506b` |
+| `motions/reach.json` | 14,803 | `7a7fca8a…849aab378` |
+
+`generate_rig.py` writes these four files from the H0 mesh. The
+`ludus_human_rig_current` test runs it with `--check`, and the
+`ludus_generate_human_rig` target rewrites them. The rig, weights and motions
+are original Ludus work under the repository MIT license.
+
+| Limit | Value |
+| --- | ---: |
+| `rig.json` | 16 KiB |
+| `rig-skin.json` | 128 KiB |
+| Motion | 256 KiB |
+| Influences per vertex | 4 |
+| Mesh levels, including the canonical mesh | 4 |
+| Sockets | 16 |
+| Anchor vertices per socket | 4 |
+| Weight corrections | 16 |
+| Joint loops | 16 |
+| Samples per motion | 256 |
+| Contacts per motion | 16 |
+
+`TryEvaluateHumanMotion` samples the clip at evenly spaced times, skins every
+level and reports the first broken limit in this order:
+
+| Check | Fixture tolerance | Report |
+| --- | ---: | --- |
+| Socket movement during an authored contact, in the world | ≤ 10 mm | Contact slip |
+| Socket height from the sole plane in a grounded contact | ≤ 10 mm | Ground gap |
+| Socket anchor from the skinned vertices it was placed on | ≤ 20 mm | Socket drift |
+| Joint-loop perimeter relative to the bind pose | 0.6–1.5 | Collapsed or stretched joint |
+| Skinned vertex outside the posed joint boxes | ≤ 0.01 mm | Escaped bounds |
+| Removed vertex from the surface of a simplified level | ≤ 40 mm | Level transition |
+
+The walk lasts one second at 32 samples per second and travels 1.1 leg
+lengths. The two-second reach is held out: no weight or mesh level was tuned
+to it, and only the level-distance limit below changed after measuring it. Both motions were
+solved on the neutral skeleton only. Worst values over 65 times:
+
+| Build and motion | Foot or hand slip | Ground gap | Back socket drift | Elbow ratio | Knee ratio | Level switch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Neutral walk | 0.433 mm | 0.420 mm | 2.37 mm | 0.986 | 0.919 | 19.5 mm |
+| Held-out walk | 0.494 mm | 0.627 mm | 2.68 mm | 0.986 | 0.920 | 21.6 mm |
+| Neutral reach | 0.0003 mm | 0.0001 mm | 5.50 mm | 0.799 | 1.000 | 28.2 mm |
+| Held-out reach | 0.568 mm | < 0.0001 mm | 6.19 mm | 0.803 | 1.000 | 32.4 mm |
+
+The slip is the foot's in the walk and the held hand's in the reach. The
+other six sockets drift by less than 0.001 mm, because the vertices under
+them follow one joint. No vertex escapes its bounds, and the bind error is at
+most 0.00018 mm on both levels. The short and tall builds also pass every
+limit. The level switch is worst on the upper body (vertex 248) in the walk
+and at the bending left elbow in the reach.
+
+The tests repeat both motions on both builds with a separate float64 pose
+and skinning calculation. It composes joint frames from the skeleton records
+and clip samples and does not read the inverse binds or palettes. Every
+vertex of both levels agrees within 5 × 10⁻⁶ m, and the left foot's slip, the
+left hand's socket drift and the left elbow ratio within 10⁻⁶ m or ratio.
+
+**Level distance.** The `distant` level keeps 352 of 468 vertices. Its limit
+was first set to 20 mm without a viewing distance behind it, and the walk on
+the held-out and tall builds and the reach on every build exceeded that. It
+is now 40 mm, which is below one pixel at 40 m with a 60° vertical field of
+view and 1,080 lines (42.8 mm per pixel). Use the level beyond that distance.
+The change came after the measurement, so treat the limit as a derived
+switching distance, not as a held-out result or a perceptual test.
+
+H5 checks CPU linear blend skinning without contact correction at runtime.
+The four builds differ in proportion only, and the face stays neutral until
+[H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623). GPU
+presentation belongs to
+[Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181).
 
 ### H6 Wardrobe
 

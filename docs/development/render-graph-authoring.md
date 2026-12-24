@@ -2258,7 +2258,7 @@ packages dispatch the same reflected dimensions; device limits still apply.
 
 Runtime package version 28 links ray kernels against a 240-byte ray uniform. Its
 last 16 bytes name the dispatched tile region. A frame capture can then submit
-each sample as row bands, below the GPU timeout; see
+each sample as bands of rows or column tiles, below the GPU timeout; see
 [tiled submission](../architecture/render-graph-frame-capture.md#phase-4b-implementation-notes).
 Authored callbacks see the same `RayLaunch` pixel and extent either way. Rebuild an
 older graph to capture it in bands; it still runs interactively unchanged.

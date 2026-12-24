@@ -179,7 +179,7 @@ TEST_CASE("Malformed or unsupported saves leave the state unchanged", "[weather]
 
     constexpr usize VERSION_OFFSET = 8;
     Array<uint8> future = saved;
-    future[VERSION_OFFSET] = 2;
+    future[VERSION_OFFSET] = 3;
     CHECK(target.TryLoadState({future.GetData(), future.GetSize()}) ==
           WeatherSimulationStatus::UnsupportedStateVersion);
 
@@ -193,6 +193,12 @@ TEST_CASE("Malformed or unsupported saves leave the state unchanged", "[weather]
     impossible[TICK_OFFSET + 1] = 1;
     CHECK(target.TryLoadState({impossible.GetData(), impossible.GetSize()}) == WeatherSimulationStatus::InvalidState);
 
+    // Seventy ticks of the fastest wind cannot carry the clouds this far.
+    constexpr usize DISPLACEMENT_OFFSET = 64;
+    Array<uint8> unreachable = saved;
+    unreachable[DISPLACEMENT_OFFSET + 6] = 1;
+    CHECK(target.TryLoadState({unreachable.GetData(), unreachable.GetSize()}) == WeatherSimulationStatus::InvalidState);
+
     CHECK(target.GetTick() == 0);
     CHECK(target.GetState().ActiveOverrides.IsEmpty() == true);
     CHECK(target.GetState().PendingCommands.IsEmpty() == true);
@@ -201,4 +207,31 @@ TEST_CASE("Malformed or unsupported saves leave the state unchanged", "[weather]
     CHECK(unmounted.TryLoadState({saved.GetData(), saved.GetSize()}) == WeatherSimulationStatus::InvalidArgument);
     Array<uint8> ignored;
     CHECK(unmounted.TrySaveState(ignored) == WeatherSimulationStatus::InvalidArgument);
+}
+
+TEST_CASE("A save from before the cloud displacement restores with a zero displacement", "[weather][state]")
+{
+    const Climate climate = LoadGolden();
+    const WeatherSimulation original = MakeBusySimulation(climate);
+    REQUIRE(original.GetCloudDisplacementWorld() != ludus::foundation::math::Vector3d{});
+    const Array<uint8> saved = Save(original);
+    // Version 1 is version 2 without the three int64 displacement fields after the event ordinal.
+    constexpr usize VERSION_OFFSET = 8;
+    constexpr usize DISPLACEMENT_OFFSET = 64;
+    constexpr usize DISPLACEMENT_BYTES = 24;
+    Array<uint8> versionOne;
+    for (usize i = 0; i < saved.GetSize(); ++i)
+    {
+        if (i < DISPLACEMENT_OFFSET || i >= DISPLACEMENT_OFFSET + DISPLACEMENT_BYTES)
+        {
+            versionOne.Add(saved[i]);
+        }
+    }
+    versionOne[VERSION_OFFSET] = 1;
+    WeatherSimulation restored = Mount(climate);
+    (void)Advance(restored, 5);
+    REQUIRE(restored.TryLoadState(versionOne.AsView()) == WeatherSimulationStatus::Success);
+    CHECK(restored.GetTick() == original.GetTick());
+    CHECK(restored.GetState().PendingCommands.GetSize() == original.GetState().PendingCommands.GetSize());
+    CHECK(restored.GetCloudDisplacementWorld() == ludus::foundation::math::Vector3d{});
 }

@@ -2,6 +2,7 @@
 //
 //   Magic[8] "LUWST01\0"; StateVersion; ClimateId; ClimateRevision; TicksPerSecond (uint32 each);
 //   ClimateFingerprint Low, High; Seed; Tick; NextEventOrdinal (uint64 each);
+//   CloudDisplacement X, Y, Z (int64 each; version 2 only);
 //   ActiveCount; PendingCount (uint32 each); ActiveCount override records; PendingCount command records.
 //
 // The climate identity covers every preset revision, because the fingerprint is taken over the exact cooked
@@ -9,6 +10,8 @@
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include "internal/weather_resolve.h"
+
+#include <ludus/foundation/base/checked_integer.hpp>
 
 #include <span>
 #include <string_view>
@@ -22,12 +25,15 @@ namespace format = weather_format;
 constexpr std::string_view STATE_MAGIC{"LUWST01\0", 8};
 /// Version 1: tick, ordinal, active overrides and pending commands.
 constexpr uint32 STATE_VERSION_1 = 1;
-constexpr uint32 STATE_VERSION = STATE_VERSION_1;
+/// Version 2: version 1 with the cloud displacement.
+constexpr uint32 STATE_VERSION_2 = 2;
+constexpr uint32 STATE_VERSION = STATE_VERSION_2;
 constexpr uint32 GLOBAL_FOOTPRINT_FLAG = 1;
 
 constexpr usize BOUNDS_BYTES = 4 * sizeof(int64);
 constexpr usize CHANNELS_BYTES = format::WEATHER_CHANNEL_COUNT * sizeof(int32);
-constexpr usize STATE_HEADER_BYTES = STATE_MAGIC.size() + 4 * sizeof(uint32) + 5 * sizeof(uint64) + 2 * sizeof(uint32);
+constexpr usize STATE_HEADER_BYTES =
+    STATE_MAGIC.size() + 4 * sizeof(uint32) + 5 * sizeof(uint64) + 3 * sizeof(int64) + 2 * sizeof(uint32);
 constexpr usize OVERRIDE_RECORD_BYTES = 11 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES + 2 * CHANNELS_BYTES;
 constexpr usize COMMAND_RECORD_BYTES = 10 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES;
 
@@ -163,6 +169,22 @@ bool IsOverrideStateValid(const Climate& climate, const WeatherOverrideState& st
     return false;
 }
 
+/// Whether a saved displacement is reachable: no tick adds more than the largest admitted wind component.
+bool IsCloudDisplacementReachable(const CloudDisplacementState& displacement, uint64 tick) noexcept
+{
+    uint64 limit = 0;
+    if (foundation::TryMultiply(tick, uint64{format::MAX_WIND_COMPONENT_CODE}, limit) == false)
+    {
+        return true;
+    }
+    const auto isReachable = [limit](int64 value) noexcept {
+        const uint64 bits = static_cast<uint64>(value);
+        return (value < 0 ? uint64{0} - bits : bits) <= limit;
+    };
+    return isReachable(displacement.X) == true && isReachable(displacement.Y) == true &&
+           isReachable(displacement.Z) == true;
+}
+
 /// Whether a pending command is in the canonical form TrySubmit stores.
 bool IsCommandCanonical(const WeatherOverrideCommand& command) noexcept
 {
@@ -215,6 +237,9 @@ WeatherSimulationStatus WeatherSimulation::TrySaveState(foundation::Array<uint8>
     writer.WriteUnsigned(mSeed);
     writer.WriteUnsigned(mState.Tick);
     writer.WriteUnsigned(mState.NextEventOrdinal);
+    writer.WriteInt64(mState.CloudDisplacement.X);
+    writer.WriteInt64(mState.CloudDisplacement.Y);
+    writer.WriteInt64(mState.CloudDisplacement.Z);
     writer.WriteUnsigned(static_cast<uint32>(mState.ActiveOverrides.GetSize()));
     writer.WriteUnsigned(static_cast<uint32>(mState.PendingCommands.GetSize()));
     for (const WeatherOverrideState& state : mState.ActiveOverrides)
@@ -244,7 +269,8 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
             return WeatherSimulationStatus::InvalidState;
         }
     }
-    if (reader.ReadUnsigned<uint32>() != STATE_VERSION || reader.HasFailed == true)
+    const uint32 stateVersion = reader.ReadUnsigned<uint32>();
+    if ((stateVersion != STATE_VERSION_1 && stateVersion != STATE_VERSION_2) || reader.HasFailed == true)
     {
         return reader.HasFailed == true ? WeatherSimulationStatus::InvalidState
                                         : WeatherSimulationStatus::UnsupportedStateVersion;
@@ -259,6 +285,12 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
     WeatherSimulationState state;
     state.Tick = reader.ReadUnsigned<uint64>();
     state.NextEventOrdinal = reader.ReadUnsigned<uint64>();
+    if (stateVersion == STATE_VERSION_2)
+    {
+        state.CloudDisplacement.X = reader.ReadInt64();
+        state.CloudDisplacement.Y = reader.ReadInt64();
+        state.CloudDisplacement.Z = reader.ReadInt64();
+    }
     const uint32 activeCount = reader.ReadUnsigned<uint32>();
     const uint32 pendingCount = reader.ReadUnsigned<uint32>();
     if (reader.HasFailed == true)
@@ -271,7 +303,8 @@ WeatherSimulationStatus WeatherSimulation::TryLoadState(foundation::BorrowedView
     {
         return WeatherSimulationStatus::IncompatibleClimate;
     }
-    if (activeCount > MAX_ACTIVE_WEATHER_OVERRIDES || pendingCount > MAX_PENDING_WEATHER_COMMANDS ||
+    if (IsCloudDisplacementReachable(state.CloudDisplacement, state.Tick) == false ||
+        activeCount > MAX_ACTIVE_WEATHER_OVERRIDES || pendingCount > MAX_PENDING_WEATHER_COMMANDS ||
         reader.GetRemaining() != activeCount * OVERRIDE_RECORD_BYTES + pendingCount * COMMAND_RECORD_BYTES)
     {
         return WeatherSimulationStatus::InvalidState;

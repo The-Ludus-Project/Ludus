@@ -255,7 +255,7 @@ TEST_CASE("Two seasonal starts on one terrain differ in weather and share region
     fixture.Click(u"worldEnvironmentApply"_s);
     INFO(fixture.GetStatus().toStdString());
     CHECK(workspace.Document().GetHistory().GetCount() == history + 1);
-    CHECK(GetCommitted(workspace).value("version"_L1).toInt() == WORLD_CLIMATE_GENERATED_VERSION);
+    CHECK(GetCommitted(workspace).value("version"_L1).toInt() == WORLD_CLIMATE_EXTENDED_VERSION);
 }
 
 TEST_CASE("An edited preset survives regeneration, undo, and save and reopen",
@@ -602,5 +602,41 @@ TEST_CASE("Generation inputs do not change what Play loads, and a damaged record
     damaged.insert(CLIMATE_GENERATION, generation);
     CHECK(TryCookWorldClimate(damaged, bytes, error) == false);
     CHECK(error.contains(u"Generate the climate again"_s) == true);
+}
+
+TEST_CASE("Generation keeps the authored wind, and Reset Wind keeps the generated records",
+          "[editor][world][climate][climate-generation][wind]")
+{
+    QString summary;
+    QString error;
+    WorldClimateRequest request;
+    request.Profile = ListWorldClimateProfiles().first().Source;
+    const QJsonObject authored = tests::MakeGoldenWorldClimate();
+    const QJsonValue wind = authored.value(WORLD_CLIMATE_WIND);
+    REQUIRE(wind.isObject() == true);
+    QJsonObject climate;
+    REQUIRE(TryGenerateWorldClimate(authored, request, {}, climate, summary, error) == true);
+    CHECK(climate.value(WORLD_CLIMATE_WIND) == wind);
+    CHECK(climate.contains(CLIMATE_GENERATION) == true);
+    CHECK(climate.value("version"_L1).toInt() == WORLD_CLIMATE_EXTENDED_VERSION);
+
+    // Regenerating keeps it too, and either member can go without the other.
+    QJsonObject regenerated;
+    REQUIRE(TryGenerateWorldClimate(climate, request, {}, regenerated, summary, error) == true);
+    CHECK(regenerated.value(WORLD_CLIMATE_WIND) == wind);
+    const QJsonObject calm = WithWorldClimateWind(climate, {});
+    CHECK(calm.value(CLIMATE_GENERATION) == climate.value(CLIMATE_GENERATION));
+    CHECK(calm.value("version"_L1).toInt() == WORLD_CLIMATE_EXTENDED_VERSION);
+    CHECK(CookClimate(calm) != CookClimate(climate));
+    QJsonObject owned = climate;
+    owned.remove(CLIMATE_GENERATION);
+    CHECK(CookClimate(owned) == CookClimate(climate));
+
+    // Version 2 needs one of the two members.
+    QJsonObject empty = calm;
+    empty.remove(CLIMATE_GENERATION);
+    foundation::Array<foundation::uint8> bytes;
+    CHECK(TryCookWorldClimate(empty, bytes, error) == false);
+    CHECK(error.contains(u"“wind” or “generation”"_s) == true);
 }
 } // namespace ludus::editor

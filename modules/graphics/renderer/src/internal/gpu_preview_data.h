@@ -62,7 +62,7 @@ struct GpuPreviewUniform final
     math::Vector4 BoundsMaximumWorld;
     uint32 SurfaceLayout[4]{};
     /// Dispatched pixel region: origin x, y, then exclusive end x, y, at most Dimensions x, y. The whole image
-    /// unless a tiled capture selects one row band (GpuPreviewTiles).
+    /// unless a tiled capture selects one band (GpuPreviewTiles).
     uint32 Tile[GPU_PREVIEW_TILE_COMPONENT_COUNT]{};
 };
 static_assert(sizeof(GpuPreviewUniform) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES);
@@ -82,27 +82,74 @@ inline constexpr usize GPU_PREVIEW_TILE_ORIGIN_X = 0;
 inline constexpr usize GPU_PREVIEW_TILE_ORIGIN_Y = 1;
 inline constexpr usize GPU_PREVIEW_TILE_END_X = 2;
 inline constexpr usize GPU_PREVIEW_TILE_END_Y = 3;
-/// Select row band `tile` of `count` equal bands of a width x height image in a uniform's Tile. Band edges
-/// are floor(tile * height / count), so the bands partition the rows; a band may be empty when count exceeds
-/// height, and its dispatch then returns without work.
-LUDUS_INLINE void SetGpuPreviewTile(GpuPreviewUniform& inoutUniform, uint32 tile, uint32 count) noexcept
+/// One band of a tiled ray sample: a rectangle of cells of a Columns x Rows grid laid over the image. Expressed in
+/// cells rather than pixels, so passes with different extents dispatch the same part of the image. The default is
+/// the whole image.
+struct GpuPreviewTileRegion final
 {
-    const uint64 height = inoutUniform.Dimensions[1];
-    inoutUniform.Tile[GPU_PREVIEW_TILE_ORIGIN_X] = 0;
-    inoutUniform.Tile[GPU_PREVIEW_TILE_ORIGIN_Y] = static_cast<uint32>(height * tile / count);
-    inoutUniform.Tile[GPU_PREVIEW_TILE_END_X] = inoutUniform.Dimensions[0];
-    inoutUniform.Tile[GPU_PREVIEW_TILE_END_Y] = static_cast<uint32>(height * (tile + 1) / count);
+    uint32 Columns = 1;
+    uint32 Rows = 1;
+    uint32 ColumnOrigin = 0;
+    uint32 RowOrigin = 0;
+    uint32 ColumnEnd = 1; ///< Exclusive.
+    uint32 RowEnd = 1;    ///< Exclusive.
+    [[nodiscard]] bool operator==(const GpuPreviewTileRegion& other) const noexcept = default;
+    /// Whether the region covers the image, so no uniform copy is needed.
+    [[nodiscard]] LUDUS_INLINE bool IsWhole() const noexcept
+    {
+        return ColumnOrigin == 0 && RowOrigin == 0 && ColumnEnd == Columns && RowEnd == Rows;
+    }
+};
+/// The band that starts at cell `firstCell`, in row-major order, of a columns x rows grid and holds at most
+/// `cells` cells: whole grid rows when it starts a row and they fit, otherwise part of one row.
+/// @pre firstCell is inside the grid and cells is at least one.
+[[nodiscard]] LUDUS_INLINE GpuPreviewTileRegion
+MakeGpuPreviewTileRegion(uint32 columns,
+                         // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the grid, then its cells.
+                         uint32 rows,
+                         uint32 firstCell,
+                         uint32 cells) noexcept
+{
+    const uint32 column = firstCell % columns;
+    const uint32 row = firstCell / columns;
+    const bool hasWholeRows = column == 0 && cells >= columns;
+    return
+    {
+        .Columns = columns,
+        .Rows = rows,
+        .ColumnOrigin = column,
+        .RowOrigin = row,
+        .ColumnEnd = hasWholeRows == true ? columns : column + math::Min(cells, columns - column),
+        .RowEnd = row + (hasWholeRows == true ? math::Min(cells / columns, rows - row) : 1),
+    };
 }
-/// The band a tiled ray sample (RenderGraph::SetRayTileCount) dispatches next: a copy of the job's uniform whose
-/// Tile selects band Tile of Count, and compute bindings that read that copy. Each band is dispatched in its own
+/// The cell after a region, in row-major order; zero after the grid's last cell.
+[[nodiscard]] LUDUS_INLINE uint32 GetNextGpuPreviewTileCell(const GpuPreviewTileRegion& region) noexcept
+{
+    const uint32 next = (region.RowEnd - 1) * region.Columns + region.ColumnEnd;
+    return next < region.Columns * region.Rows ? next : 0;
+}
+/// Select a region of a width x height image in a uniform's Tile. Cell edges are floor(cell * extent / cells), so
+/// regions that partition the grid partition the pixels; a region may be empty when the grid is finer than the
+/// image, and its dispatch then returns without work.
+LUDUS_INLINE void SetGpuPreviewTile(GpuPreviewUniform& inoutUniform, const GpuPreviewTileRegion& region) noexcept
+{
+    const uint64 width = inoutUniform.Dimensions[0];
+    const uint64 height = inoutUniform.Dimensions[1];
+    inoutUniform.Tile[GPU_PREVIEW_TILE_ORIGIN_X] = static_cast<uint32>(width * region.ColumnOrigin / region.Columns);
+    inoutUniform.Tile[GPU_PREVIEW_TILE_ORIGIN_Y] = static_cast<uint32>(height * region.RowOrigin / region.Rows);
+    inoutUniform.Tile[GPU_PREVIEW_TILE_END_X] = static_cast<uint32>(width * region.ColumnEnd / region.Columns);
+    inoutUniform.Tile[GPU_PREVIEW_TILE_END_Y] = static_cast<uint32>(height * region.RowEnd / region.Rows);
+}
+/// The band a tiled ray sample (RenderGraph::SetRayTileGrid) dispatches next: a copy of the job's uniform whose
+/// Tile selects Region, and compute bindings that read that copy. Each band is dispatched in its own
 /// submission, so a long sample stays under the GPU watchdog. Only the next band is held: the RHI bounds live
-/// buffers and binding descriptors per kind, so one copy per band would not scale to MAX_RENDER_GRAPH_RAY_TILES.
+/// buffers and binding descriptors per kind, so one copy per band would not scale to a fine grid.
 /// The previous band's copy retires with its producer, which completes before the next frame is encoded. Built
 /// from the committed camera's uniform; a camera commit or a dropped job releases it. Owner thread only.
 struct GpuPreviewTiles final
 {
-    uint32 Count = 0;
-    uint32 Tile = 0;
+    GpuPreviewTileRegion Region{};
     rhi::BufferHandle Parameters{};
     rhi::BindingSetHandle Bindings{};
     bool HasBindings = false;
@@ -360,7 +407,7 @@ struct GpuPreviewRecord final
     GpuPreviewInfo Info;
     GpuPreviewUniform Uniform{};
     GpuPreviewCameraUpdate CameraUpdate;
-    /// Row bands of a tiled capture; null for whole-image dispatches.
+    /// Next band of a tiled capture; null for whole-image dispatches.
     foundation::core::UniquePtr<GpuPreviewTiles> TilesOrNull;
     GpuDenoiser Denoiser;
     uint32 DenoisingQuality = 0;

@@ -54,13 +54,13 @@ format::WeatherFormatStatus TryLoadClimate(foundation::BorrowedView<const uint8>
     {
         return format::WeatherFormatStatus::InvalidMagic;
     }
-    if (header.FormatVersion != format::FORMAT_VERSION)
+    if (format::IsClimateVersionSupported(header.FormatVersion) == false)
     {
         return format::WeatherFormatStatus::UnsupportedVersion;
     }
     if (header.PresetCount > format::MAX_WEATHER_PRESETS || header.ScheduleCount > format::MAX_WEATHER_SCHEDULES ||
         header.ScheduleEntryCount > format::MAX_WEATHER_SCHEDULE_ENTRIES ||
-        header.RegionCount > format::MAX_WEATHER_REGIONS)
+        header.RegionCount > format::MAX_WEATHER_REGIONS || header.WindSourceCount > format::MAX_WIND_SOURCES)
     {
         return format::WeatherFormatStatus::CapacityExceeded;
     }
@@ -89,6 +89,15 @@ format::WeatherFormatStatus TryLoadClimate(foundation::BorrowedView<const uint8>
     {
         LUDUS_REQUIRE(climate.mRegions.TryAdd(format::ReadWeatherRegion(reader)) == true);
     }
+    const bool hasWind = format::HasWindRecords(header.FormatVersion);
+    if (hasWind == true)
+    {
+        climate.mWindProfile = format::ReadWindProfile(reader);
+        for (uint32 i = 0; i < header.WindSourceCount; ++i)
+        {
+            LUDUS_REQUIRE(climate.mWindSources.TryAdd(format::ReadWindSource(reader)) == true);
+        }
+    }
     LUDUS_REQUIRE(reader.HasFailed == false && reader.GetRemaining() == 0);
 
     const format::ClimateRecordsView records
@@ -100,6 +109,9 @@ format::WeatherFormatStatus TryLoadClimate(foundation::BorrowedView<const uint8>
         .Entries =
             std::span<const format::WeatherScheduleEntryRecord>(climate.mEntries.GetData(), climate.mEntries.GetSize()),
         .Regions = std::span<const format::WeatherRegionRecord>(climate.mRegions.GetData(), climate.mRegions.GetSize()),
+        .WindProfileOrNull = hasWind == true ? &climate.mWindProfile : nullptr,
+        .WindSources =
+            std::span<const format::WindSourceRecord>(climate.mWindSources.GetData(), climate.mWindSources.GetSize()),
     };
     const format::WeatherFormatStatus status = format::ValidateClimateRecords(records);
     if (status != format::WeatherFormatStatus::Success)

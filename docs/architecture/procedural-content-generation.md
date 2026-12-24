@@ -143,7 +143,7 @@ targets exist:
 | `modules/content/procedural/spatial`, `Ludus::ProceduralSpatial` | Reusable sampled fields, spatial indices, candidates and socket assembly; Core and Math |
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
 | `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | Parcels, building/interior plans and module assembly |
-| `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body) and [facial identities](human-character-generation.md#shape-a-face), then appearance and wardrobe selection |
+| `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body), [facial identities](human-character-generation.md#shape-a-face) and [adapted rigs](human-character-generation.md#rig-a-body), then appearance and wardrobe selection |
 | `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
 | Shared procedural format | Header-only INTERFACE schema target depending only on FoundationBase; fixed-width field layouts, limits and versions shared by tools and runtime |

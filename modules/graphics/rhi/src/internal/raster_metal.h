@@ -61,6 +61,8 @@ struct RasterMetalState final
     internal::StorageTable<internal::RasterSet> Sets;
     internal::StorageTable<RasterMetalPipeline> Pipelines;
     internal::StorageTable<MetalComputePipeline> ComputePipelines;
+    /// Runs each new compute pipeline's empty first use away from the frame queue (UseMetalComputePipeline).
+    id<MTLCommandQueue> FirstUseQueueOrNull = nil;
     internal::StorageTable<internal::ComputePipelineInfo> ComputeInfos;
     MetalRecordingWorkers Workers;
     StaticArray<MetalRecordingPools, FRAMES> Recording;
@@ -448,6 +450,7 @@ struct MetalComputePreparation final : NativePreparationTask
 {
     MetalRayPipeline RayPipeline;
     id<MTLDevice> DeviceOrNull = nil;
+    id<MTLCommandQueue> FirstUseQueueOrNull = nil;
     RasterMetalShader Shader;
     internal::ComputePipelineInfo Info;
     bool HasBufferSizeTable = false;
@@ -504,6 +507,56 @@ struct MetalRasterPreparation final : NativePreparationTask
         return Outcome;
     }
 };
+/// Use a new compute pipeline once, over no threadgroups, on a queue of its own. The first command buffer to use a
+/// pipeline waits in the driver before its GPU work starts: 50 to 196 ms for a render graph's path-tracing kernel on
+/// an Apple M5, whatever the dispatch size. On the frame queue that wait holds every frame behind it, including Qt
+/// Quick's in the Editor. See docs/architecture/render-graph-frame-capture.md, "First use of a pipeline".
+/// Pipelines that bind anything but buffers are left to their first frame. Only later timing depends on this, so no
+/// failure is reported.
+void UseMetalComputePipeline(id<MTLCommandQueue> queueOrNull,
+                             id<MTLComputePipelineState> pipeline,
+                             NSArray<id<MTLBinding>>* bindings) noexcept
+{
+    // The indirect counts sit at the start of the zeroed placeholder every buffer slot reads.
+    NSUInteger placeholderBytes = sizeof(MTLDispatchThreadgroupsIndirectArguments);
+    for (id<MTLBinding> binding in bindings)
+    {
+        if (binding.used == false)
+        {
+            continue;
+        }
+        if (binding.type != MTLBindingTypeBuffer)
+        {
+            return;
+        }
+        placeholderBytes = MAX(placeholderBytes, static_cast<id<MTLBufferBinding>>(binding).bufferDataSize);
+    }
+    // Metal retains the command buffer, the pipeline and the placeholder until the work completes.
+    id<MTLBuffer> placeholderOrNull = [pipeline.device newBufferWithLength:placeholderBytes
+                                                                   options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> commandOrNull = queueOrNull == nil ? nil : CreateMetalCommandBuffer(queueOrNull);
+    id<MTLComputeCommandEncoder> encoderOrNull = [commandOrNull computeCommandEncoder];
+    if (placeholderOrNull == nil || encoderOrNull == nil)
+    {
+        [encoderOrNull endEncoding];
+        return;
+    }
+    commandOrNull.label = @"Compute pipeline first use";
+    [encoderOrNull setComputePipelineState:pipeline];
+    for (id<MTLBinding> binding in bindings)
+    {
+        if (binding.used == true)
+        {
+            [encoderOrNull setBuffer:placeholderOrNull offset:0 atIndex:binding.index];
+        }
+    }
+    // Zero groups are valid only as indirect counts.
+    [encoderOrNull dispatchThreadgroupsWithIndirectBuffer:placeholderOrNull
+                                     indirectBufferOffset:0
+                                    threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [encoderOrNull endEncoding];
+    [commandOrNull commit];
+}
 RasterStatus MetalComputePreparation::Build() noexcept
 {
     const internal::ComputePipelineInfo& info = Info;
@@ -557,6 +610,7 @@ RasterStatus MetalComputePreparation::Build() noexcept
             return RasterStatus::Failed;
         }
         ObjectOrNull = pipelineOrNull;
+        UseMetalComputePipeline(FirstUseQueueOrNull, pipelineOrNull, reflectionOrNull.bindings);
         return RasterStatus::Ready;
     }
 }
@@ -604,6 +658,11 @@ RasterStatus ComputeCreatePipeline(usize slot, const internal::ComputePipelineIn
     task->IsPipelinePreparation = true;
     task->Kind = internal::RasterKind::ComputePipeline;
     task->DeviceOrNull = GetMetal().Device;
+    if (GetRasterMetal().FirstUseQueueOrNull == nil)
+    {
+        GetRasterMetal().FirstUseQueueOrNull = [GetMetal().Device newCommandQueue];
+    }
+    task->FirstUseQueueOrNull = GetRasterMetal().FirstUseQueueOrNull;
     task->Shader = GetRasterMetal().Shaders[info.Shader];
     task->Info = info;
     task->ResourceSlot = slot;
@@ -1494,6 +1553,7 @@ void RasterReset() noexcept
     }
     GetRasterMetal().Workers.Shutdown();
     DrainNativePreparation();
+    GetRasterMetal().FirstUseQueueOrNull = nil;
     for (id<MTLCommandBuffer> command : GetMetal().Submitted)
     {
         [command waitUntilCompleted];

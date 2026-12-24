@@ -704,8 +704,8 @@ bool TryGenerateWorldClimate(
         {"zones"_L1, storedZones},
         {BASELINE, baseline},
     };
-    const QJsonObject merged{
-        {"version"_L1, WORLD_CLIMATE_GENERATED_VERSION},
+    QJsonObject merged{
+        {"version"_L1, WORLD_CLIMATE_EXTENDED_VERSION},
         {"id"_L1, current.value("id"_L1).toInteger(1)},
         {"revision"_L1, current.value("revision"_L1).toInteger(1)},
         {"domain"_L1, WriteBounds(parameters.DomainWorld)},
@@ -715,6 +715,11 @@ bool TryGenerateWorldClimate(
         {REGIONS, regions},
         {CLIMATE_GENERATION, generation},
     };
+    // The generator writes no wind, so gusts and wind sources stay the author's.
+    if (current.contains(WORLD_CLIMATE_WIND) == true)
+    {
+        merged.insert(WORLD_CLIMATE_WIND, current.value(WORLD_CLIMATE_WIND));
+    }
     foundation::Array<foundation::uint8> bytes;
     if (CheckMergedCounts(merged, outError) == false || TryCookWorldClimate(merged, bytes, outError) == false)
     {
@@ -765,8 +770,10 @@ bool ValidateWorldClimateGeneration(const QJsonValue& generation, QString& outEr
     {
         return Fail(outError,
                     QStringLiteral("The climate's generation record is incomplete. Remove its “generation” member and "
-                                   "set the climate version to %1 to keep every record as your own.")
-                        .arg(WORLD_CLIMATE_VERSION));
+                                   "set the climate version to %1, or to %2 if it has a “wind” member, to keep every "
+                                   "record as your own.")
+                        .arg(WORLD_CLIMATE_VERSION)
+                        .arg(WORLD_CLIMATE_EXTENDED_VERSION));
     }
     if (version != static_cast<uint32>(CLIMATE_GENERATION_MEMBER_VERSION))
     {
@@ -802,9 +809,11 @@ bool ValidateWorldClimateGeneration(const QJsonValue& generation, QString& outEr
     {
         return Fail(outError,
                     QStringLiteral("The climate's generation record cannot be read%1. Generate the climate again, or "
-                                   "remove its “generation” member and set the climate version to %2.")
+                                   "remove its “generation” member and set the climate version to %2, or to %3 if it "
+                                   "has a “wind” member.")
                         .arg(cause.isEmpty() == true ? QString{} : QStringLiteral(": ") + cause)
-                        .arg(WORLD_CLIMATE_VERSION));
+                        .arg(WORLD_CLIMATE_VERSION)
+                        .arg(WORLD_CLIMATE_EXTENDED_VERSION));
     }
     return true;
 }
