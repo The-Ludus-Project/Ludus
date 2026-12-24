@@ -43,6 +43,31 @@ and report.json go under out/browser-qa/results, uploaded even on CI failure.
 No special isolation headers are served. Real hardware/itch.io acceptance is
 separately tracked in [hosted acceptance](../webgpu-hosted-acceptance.md).
 
+## LUSL output initializers on WebGPU
+
+The compiler test compares WGSL and reflection. To check what the browser
+actually writes, run the two compute shaders built by the Linux renderer
+tests. The probe dispatches one group of 64 threads per kernel, then compares
+all 512 words from LUSL and explicit Slang with each other and with host
+expectations. The words include the cursor after one evaluation of the indexed
+destination on early failure, success and failure after a write.
+
+From the repository root, after configuring a Linux build with tests and the
+pinned shader tools, use the browser dependencies above and run
+
+```sh
+cmake --build out/build/linux-clang-debug --target ludus_renderer_render_tests
+node tools/web-browser-tests/lusl_outputs.mjs out/build/linux-clang-debug
+LUDUS_QA_GPU=hardware node tools/web-browser-tests/lusl_outputs.mjs out/build/linux-clang-debug
+```
+
+The first Node command requires SwiftShader. The second rejects fallback
+adapters. Match its reported vendor and architecture with the selected device
+and driver before recording [physical evidence](../gpu-coverage-ledger.md).
+The probe loads the emitted WGSL directly into Chromium. Its scope is
+[output initialization](../../modules/tooling/shader-language.md#output-initializers)
+and copy-out on WebGPU. The packaged player and browser RHI have separate tests.
+
 ## Browser editor viewport
 
 After building the [browser editor payload](../browser-editor.md), run its actual

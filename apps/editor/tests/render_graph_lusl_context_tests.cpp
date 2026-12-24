@@ -637,7 +637,7 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
 }
 
 TEST_CASE("An edit outside the source regenerates the browser's shader context headers",
-          "[editor][render-graph][assistance][lusl-context]")
+          "[editor][render-graph][assistance][lusl-context][rw3]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -653,7 +653,19 @@ TEST_CASE("An edit outside the source regenerates the browser's shader context h
     CodeDocumentController controller(editor);
     controller.Bind(&host);
     editor.SetLanguage(CodeLanguage::Lusl);
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+    // Exercise a linked temporary parent even on hosts without macOS's /var alias.
+    const QString staging = temporary.filePath(QStringLiteral("staging"));
+    const QString alias = temporary.filePath(QStringLiteral("linked"));
+    REQUIRE(QDir().mkpath(staging) == true);
+    REQUIRE(QFile::link(staging, alias) == true);
+    const QByteArray previous = qgetenv("TMPDIR");
+    REQUIRE(qputenv("TMPDIR", alias.toLocal8Bit()) == true);
+#endif
     RenderGraphShaderAssistance assistance(graph, editor, controller, {});
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+    REQUIRE((previous.isNull() == true ? qunsetenv("TMPDIR") : qputenv("TMPDIR", previous)) == true);
+#endif
     assistance.SetInProcess(true);
     const auto update = [&]() { assistance.Update(package, 1, MANIFEST, SOURCE, {}); };
     update();

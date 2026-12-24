@@ -22,7 +22,7 @@ EDITOR_TEST_TIMEOUT_SECONDS = 75 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
-    "ludus_renderer_tests", "ludus_reference_material_tests", "ludus_metropolis_tests",
+    "ludus_renderer_tests", "ludus_renderer_render_tests", "ludus_reference_material_tests", "ludus_metropolis_tests",
     "ludus_one_more_vertex_oracle_tests", "ludus_reflection_tests",
     "ludus_content_identity_tests", "ludus_geometry_format_tests", "ludus_scene_format_tests",
     "ludus_scene_source_tests", "ludus_content_world_restore_tests",

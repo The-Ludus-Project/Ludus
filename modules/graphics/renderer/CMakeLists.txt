@@ -404,6 +404,24 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_one_more_vertex_oracle_tests)
     ludus_enable_test_exceptions(ludus_one_more_vertex_oracle_tests)
     add_test(NAME ludus_one_more_vertex_oracle_tests COMMAND ludus_one_more_vertex_oracle_tests)
+    # Difficult-lighting target study (REF5): one device-free library shared by its control tests and the manual
+    # measurement tool. The tool is not a CTest case.
+    add_library(ludus_reference_target_study_support STATIC tests/reference_target_study.cpp)
+    target_link_libraries(ludus_reference_target_study_support PUBLIC Ludus::GraphicsRenderer Ludus::Resources
+        Ludus::FoundationContainers Ludus::FoundationMath PRIVATE Ludus::FoundationThreading)
+    target_compile_options(ludus_reference_target_study_support PRIVATE
+        $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
+    ludus_apply_project_defaults(ludus_reference_target_study_support)
+    add_executable(ludus_reference_target_study tests/reference_target_study_main.cpp)
+    target_link_libraries(ludus_reference_target_study PRIVATE ludus_reference_target_study_support Ludus::Content
+        Ludus::FoundationFilesystem Ludus::FoundationParsingJson Ludus::FoundationTime)
+    ludus_apply_project_defaults(ludus_reference_target_study)
+    add_executable(ludus_reference_target_study_tests tests/reference_target_study_tests.cpp)
+    target_link_libraries(ludus_reference_target_study_tests PRIVATE ludus_reference_target_study_support
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_reference_target_study_tests)
+    ludus_enable_test_exceptions(ludus_reference_target_study_tests)
+    add_test(NAME ludus_reference_target_study_tests COMMAND ludus_reference_target_study_tests)
     # Direct reference backend objects satisfy the RHI archive's backend symbols before
     # its native device objects are considered. Production renderer/RHI sources compile once.
     add_executable(ludus_renderer_tests
@@ -655,22 +673,6 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)
     endif()
-    # LUSL GPU evidence: L5a's resource queries, atomics and barriers, and output parameters
-    # initialized on entry, each beside its Slang equivalent
-    # (docs/modules/tooling/shader-language.md#resources-and-bindings, #output-initializers). Slang's direct
-    # Metal backend has no buffer-length query, so Apple builds compile the buffer queries through
-    # SPIR-V and SPIRV-Cross, whose buffer-size table the Metal RHI binds.
-    target_sources(ludus_renderer_render_tests PRIVATE tests/lusl_shared_memory_tests.cpp)
-    foreach(kernel IN ITEMS queries buffer_queries atomics barriers outputs)
-        set(kernel_profile)
-        if(kernel STREQUAL "buffer_queries" AND APPLE)
-            set(kernel_profile SOFTWARE_RAY_QUERIES)
-        endif()
-        foreach(language IN ITEMS lusl slang)
-            ludus_compile_shader(TARGET ludus_renderer_render_tests NAME ${language}_${kernel} ${kernel_profile}
-                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/lusl_shared_memory/${kernel}.${language}" COMPUTE Main)
-        endforeach()
-    endforeach()
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME raster_eye_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/raster_eye_parity.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
@@ -865,12 +867,6 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         renderer_reference_permuted)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_flat)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_composite)
-    foreach(language lusl slang)
-        ludus_compile_shader(TARGET ludus_renderer_render_tests NAME shared_${language} RASTER
-            SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/composite_recipe/shared_stages.${language}"
-            VERTEX VertexMain FRAGMENT FragmentMain
-            INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
-    endforeach()
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_overlay)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_selection_mask renderer_selection_outline)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_grid)
@@ -1074,6 +1070,13 @@ function(ludus_add_render_graph_pixel_fixtures target)
     endforeach()
     # The Slang original of the composite; the suite compares its pixels with the LUSL renderer_composite recipe.
     ludus_compile_renderer_slang_baselines(${target} renderer_composite)
+    # A game's stages over one shared helper, from LUSL and from Slang; the composite recipe case draws both.
+    foreach(language lusl slang)
+        ludus_compile_shader(TARGET ${target} NAME shared_${language} RASTER
+            SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/composite_recipe/shared_stages.${language}"
+            VERTEX VertexMain FRAGMENT FragmentMain
+            INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
+    endforeach()
     ludus_compile_shader(TARGET ${target} NAME rg2_depth_display RASTER
         SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
     ludus_compile_shader(TARGET ${target} NAME rg2_depth_bits RASTER
@@ -1247,6 +1250,20 @@ endif()
 # portable RG2/RG3, RG4 pool and default-graph pixel suites run here on WARP in CI.
 if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND LUDUS_SLANG_COMPILER)
     find_package(Catch2 3 REQUIRED CONFIG)
+    # The LUSL compute fixtures need no translated reference kernels. Run the same
+    # readback checks on DXIL, with the adapter selected by windows_qualification.py.
+    add_executable(ludus_renderer_render_tests)
+    target_link_libraries(ludus_renderer_render_tests PRIVATE Ludus::GraphicsRhi
+        Ludus::FoundationContainers Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_renderer_render_tests)
+    ludus_enable_test_exceptions(ludus_renderer_render_tests)
+    ludus_configure_win32_target(ludus_renderer_render_tests)
+    ludus_attach_d3d12_agility(ludus_renderer_render_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+        "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+    add_test(NAME ludus_renderer_render_tests COMMAND ludus_renderer_render_tests "[lusl]" --durations yes)
+    set_tests_properties(ludus_renderer_render_tests PROPERTIES
+        LABELS "renderer;gpu;dxil" TIMEOUT "${renderer_test_case_timeout_seconds}")
+
     # The DXIL suites draw on Microsoft's packaged WARP 1.0.23 (ludus_attach_d3d12_warp, EngineD3D12Agility.cmake).
     # The hosted runners' system WARP hung or drew Atmosphere-lit opaque pixels black once the Atmosphere resolve
     # shader grew past about 134 KB of DXIL (issue 2674); 1.0.23 removed that WARP's control flow nesting limit of 64
@@ -1370,6 +1387,25 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
 endif()
 
 if(TARGET ludus_renderer_render_tests)
+    # LUSL GPU evidence: L5a's resource queries, atomics and barriers, and output parameters
+    # initialized on entry, each beside its Slang equivalent
+    # (docs/modules/tooling/shader-language.md#resources-and-bindings, #output-initializers). Slang's direct
+    # Metal backend has no buffer-length query, so Apple builds compile the buffer queries through
+    # SPIR-V and SPIRV-Cross, whose buffer-size table the Metal RHI binds.
+    target_sources(ludus_renderer_render_tests PRIVATE tests/lusl_shared_memory_tests.cpp)
+    foreach(kernel IN ITEMS queries buffer_queries atomics barriers outputs)
+        set(kernel_profile)
+        if(kernel STREQUAL "buffer_queries" AND APPLE)
+            set(kernel_profile SOFTWARE_RAY_QUERIES)
+        endif()
+        foreach(language IN ITEMS lusl slang)
+            ludus_compile_shader(TARGET ludus_renderer_render_tests NAME ${language}_${kernel} ${kernel_profile}
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/lusl_shared_memory/${kernel}.${language}" COMPUTE Main)
+        endforeach()
+    endforeach()
+endif()
+
+if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     set(RG2_TEST_PROFILES "[\"spirv\", \"wgsl\"]")
     if(APPLE)
         set(RG2_TEST_PROFILES "[\"metal\", \"wgsl\"]")
@@ -1433,7 +1469,7 @@ if(TARGET ludus_renderer_render_tests)
     endif()
 endif()
 
-if(TARGET ludus_renderer_render_tests)
+if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_executable(ludus_wave_graph_tests tests/wave_tracing_graph_tests.cpp tests/wave_scene_graph_tests.cpp)
     target_link_libraries(ludus_wave_graph_tests PRIVATE Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
         Ludus::FoundationStrings Ludus::FoundationFilesystem Ludus::FoundationTime Catch2::Catch2WithMain)

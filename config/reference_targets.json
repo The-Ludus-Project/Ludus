@@ -1,0 +1,89 @@
+{
+  "description": "Frozen inputs, regions and tolerances of the REF5 difficult-lighting study (#3842). scripts/python/reference_targets.py runs and judges it; docs/development/benchmark-scenes.md#difficult-lighting-targets publishes the decisions. Pilot runs used seeds from 900000. Changing a tolerance needs new seeds.",
+  "schema": 1,
+  "tolerances": {
+    "target_half_width": 0.01,
+    "agreement_z": 3.5,
+    "agreement_relative": 0.03,
+    "largest_contribution_share": 0.01,
+    "leave_one_out_half_widths": 1.0,
+    "flux_closure": 1e-6,
+    "equal_time_confidence": 0.95
+  },
+  "scenes": {
+    "chandelier-direct": {
+      "source": "tests/scenes/specular_transport/GlassChandelier/direct.pbrt",
+      "sha256": "30df34b11c1bb821a1aa1cdd398a747028b3ebed2985090eb7bff81f33e8a7cd",
+      "width": 128, "height": 96, "depth": 8,
+      "regions": {
+        "ceiling": {"object": 0}, "floor": {"object": 1}, "red wall": {"object": 2},
+        "green wall": {"object": 3}, "back wall": {"object": 4}
+      },
+      "fixture_region": "fixture"
+    },
+    "chandelier-glass": {
+      "source": "tests/scenes/specular_transport/GlassChandelier/scene-v4.pbrt",
+      "sha256": "0125f6feaaf75c4557e7900a005cbcad4a3b712cf15ca28db9e74ef5ed22333a",
+      "width": 128, "height": 96, "depth": 8,
+      "regions": {
+        "ceiling": {"object": 0}, "floor": {"object": 1}, "red wall": {"object": 2},
+        "green wall": {"object": 3}, "back wall": {"object": 4}
+      },
+      "fixture_region": "fixture"
+    },
+    "flower-receivers": {
+      "source": "tests/scenes/specular_transport/PureLight-Flower/with-receivers.pbrt",
+      "sha256": "a8cd95893719a8f8a8ec8ff2f3114f8edad17fe75bd156784746a17cd759708e",
+      "width": 64, "height": 64, "depth": 64,
+      "regions": {
+        "wall": {"object": 0, "rows": [0, 48], "except": "filament view"},
+        "floor": {"object": 0, "rows": [49, 64]},
+        "filament view": {"rows": [25, 28], "columns": [30, 34], "objects": ["bare", "exposed"]}
+      },
+      "fixture_region": "flower"
+    },
+    "flower": {
+      "source": "tests/scenes/specular_transport/PureLight-Flower/scene-v4.pbrt",
+      "sha256": "5597e4b25a4195d67038f895cc2855ca47571239faf0c70b0e83047cafc29a08",
+      "width": 64, "height": 64, "depth": 64,
+      "regions": {},
+      "fixture_region": "flower"
+    }
+  },
+  "region_samples": 256,
+  "runs": {
+    "direct-camera": {"scene": "chandelier-direct", "strategy": "camera", "samples": 256, "batches": 32, "seed": 100000},
+    "direct-light": {"scene": "chandelier-direct", "strategy": "light", "samples": 1000000, "batches": 32, "seed": 101000},
+    "glass-camera": {"scene": "chandelier-glass", "strategy": "camera", "samples": 2048, "batches": 32, "seed": 110000},
+    "glass-camera-no-roulette": {"scene": "chandelier-glass", "strategy": "camera", "samples": 512, "batches": 32, "seed": 111000, "roulette": 8},
+    "glass-light": {"scene": "chandelier-glass", "strategy": "light", "samples": 1000000, "batches": 32, "seed": 112000},
+    "bare-camera": {"scene": "flower-receivers", "strategy": "camera", "samples": 256, "batches": 32, "seed": 120000, "objects": "bare"},
+    "bare-light": {"scene": "flower-receivers", "strategy": "light", "samples": 400000, "batches": 32, "seed": 121000, "objects": "bare"},
+    "bare-black-camera": {"scene": "flower-receivers", "strategy": "camera", "samples": 256, "batches": 32, "seed": 122000, "objects": "bare", "emitter": "0,0,0"},
+    "bare-black-light": {"scene": "flower-receivers", "strategy": "light", "samples": 400000, "batches": 32, "seed": 123000, "objects": "bare", "emitter": "0,0,0"},
+    "exposed-light": {"scene": "flower-receivers", "strategy": "light", "samples": 400000, "batches": 32, "seed": 124000, "objects": "exposed"},
+    "flower-camera": {"scene": "flower-receivers", "strategy": "camera", "samples": 1024, "batches": 32, "seed": 130000},
+    "flower-light": {"scene": "flower-receivers", "strategy": "light", "samples": 400000, "batches": 32, "seed": 131000},
+    "flower-light-authored": {"scene": "flower-receivers", "strategy": "light", "samples": 400000, "batches": 32, "seed": 132000, "emitter": "0.85,0.75,0.6"},
+    "escape": {"scene": "flower", "strategy": "light", "samples": 200000, "batches": 32, "seed": 133000},
+    "escape-authored": {"scene": "flower", "strategy": "light", "samples": 200000, "batches": 32, "seed": 134000, "emitter": "0.85,0.75,0.6"}
+  },
+  "targets": [
+    {"name": "Chandelier, exposed bulbs", "run": "direct-light", "confirmed_by": "direct-camera"},
+    {"name": "Chandelier, rough glass", "run": "glass-light", "confirmed_by": "glass-camera"},
+    {"name": "Chandelier, rough glass, camera paths", "run": "glass-camera", "confirmed_by": "glass-light"},
+    {"name": "Flower, bare filament", "run": "bare-light", "confirmed_by": "bare-camera"},
+    {"name": "Flower, bare black filament", "run": "bare-black-light", "confirmed_by": "bare-black-camera"},
+    {"name": "Flower receivers", "run": "flower-light", "confirmed_by": "flower-camera"},
+    {"name": "Flower receivers, camera paths", "run": "flower-camera", "confirmed_by": "flower-light"}
+  ],
+  "comparisons": [
+    {"name": "exposed bulbs", "first": "direct-camera", "second": "direct-light"},
+    {"name": "chandelier glass", "first": "glass-camera", "second": "glass-light"},
+    {"name": "chandelier roulette", "first": "glass-camera", "second": "glass-camera-no-roulette"},
+    {"name": "bare filament", "first": "bare-camera", "second": "bare-light"},
+    {"name": "bare filament without interreflection", "first": "bare-black-camera", "second": "bare-black-light"},
+    {"name": "flower receivers", "first": "flower-camera", "second": "flower-light"},
+    {"name": "authored filament reflectance", "first": "flower-light", "second": "flower-light-authored"}
+  ]
+}
