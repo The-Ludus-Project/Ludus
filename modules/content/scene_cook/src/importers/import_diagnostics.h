@@ -105,6 +105,8 @@ inline constexpr std::string_view DEPENDENCY_UNREADABLE = "DEPENDENCY_UNREADABLE
 inline constexpr std::string_view GEOMETRY_REPAIRED = "GEOMETRY_REPAIRED";
 /// Byte-identical vertex records shared without removing or reordering triangles.
 inline constexpr std::string_view VERTICES_COMPACTED = "VERTICES_COMPACTED";
+/// A voxel file without a scale was given the default cell size.
+inline constexpr std::string_view VOXEL_SCALE_ASSUMED = "VOXEL_SCALE_ASSUMED";
 } // namespace codes
 
 /// One aggregated diagnostic: the first occurrence's location plus a count.

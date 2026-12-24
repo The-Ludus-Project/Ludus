@@ -11,8 +11,8 @@
 /// @file
 /// Best-effort scene importers: pbrt-v4 (profile pbrt-best-effort-v1), glTF 2.0
 /// and GLB (gltf-best-effort-v1) and Wavefront OBJ with MTL (obj-best-effort-v1),
-/// and the importer of Ludus's own scene source format (ludus-scene-v1), which
-/// shares their planner and report.
+/// and the importers of Ludus's own scene source format (ludus-scene-v1) and of
+/// voxel assets (voxel-chunk-mesh-v1), which share their planner and report.
 ///
 /// Unlike the frozen pbrt-reference-v1 staircase2 cooker, these importers accept
 /// general scenes with reported approximations: unsupported features become
@@ -42,6 +42,8 @@ inline constexpr std::string_view GLTF_BEST_EFFORT_PROFILE = "gltf-best-effort-v
 inline constexpr std::string_view OBJ_BEST_EFFORT_PROFILE = "obj-best-effort-v1";
 /// Profile identifier of the Ludus scene source (.luscene.json) importer.
 inline constexpr std::string_view LUDUS_SCENE_PROFILE = "ludus-scene-v1";
+/// Profile identifier of the voxel importer (MagicaVoxel .vox and voxel source .luvox.json).
+inline constexpr std::string_view VOXEL_CHUNK_MESH_PROFILE = "voxel-chunk-mesh-v1";
 
 /// @brief Scene source container recognised by DetectSceneSourceFormat.
 enum class SceneSourceFormat : uint8
@@ -56,6 +58,8 @@ enum class SceneSourceFormat : uint8
     Obj,
     /// Ludus scene source JSON (.luscene.json); see Ludus::SceneSource.
     LudusScene,
+    /// Voxel asset: a MagicaVoxel file (.vox) or a voxel source (.luvox.json); see Ludus::ContentVoxel.
+    Voxel,
 };
 /// Version of the import report JSON schema.
 inline constexpr uint32 IMPORT_REPORT_SCHEMA = 1;
@@ -239,10 +243,33 @@ ImportObjBestEffort(std::string_view entryFile, // ludus-style: abbreviation OBJ
                                     CookError& outError,
                                     const Cancellation* cancelOrNull = nullptr) noexcept;
 
+/// Import a voxel asset with the voxel-chunk-mesh-v1 profile: a MagicaVoxel .vox file or a
+/// hand-written voxel source (.luvox.json).
+/// Every cell face between a filled and an empty cell becomes two triangles with that cell's
+/// palette material, including across chunk seams and at the grid's bounds; faces between filled
+/// cells are left out. Each palette entry in use becomes one mesh and material. The grid's minimum
+/// corner is the origin, +Y is up and cells are scaled to metres; .vox files carry no scale and use
+/// 0.1 m cells. An emissive entry emits its luminance tinted by its base color.
+/// @param entryFile Native path of the entry file. Its directory is the import root; a
+/// LICENSE.txt or LICENSE.md beside it is recorded like the other importers'.
+/// @param options Dry-run selection and companion environment.
+/// @param outResult Replaced; on a failure with diagnostics the report is kept.
+/// @param outError Set on failure: Invalid (a malformed file, several .vox models, no filled cell
+/// or a mesh beyond the bundle limit), NotFound/IoError (entry file), Cancelled, OutOfMemory.
+/// @param cancelOrNull Optional cancellation hook polled per chunk.
+/// @return true on success.
+/// @note Same platform and determinism contract as ImportPbrtBestEffort.
+[[nodiscard]] bool ImportVoxelAsset(std::string_view entryFile,
+                                    const BestEffortOptions& options,
+                                    BestEffortResult& outResult,
+                                    CookError& outError,
+                                    const Cancellation* cancelOrNull = nullptr) noexcept;
+
 /// Classify a scene source from its first bytes, falling back to the file name extension
 /// only when the content is not decisive (for example a comment-only prefix).
-/// GLB magic selects Gltf; a JSON object whose first member is `"format": "ludus.scene"`
-/// selects LudusScene and any other leading '{' selects Gltf; an OBJ record keyword
+/// GLB magic selects Gltf and MagicaVoxel magic selects Voxel; a JSON object whose first member is
+/// `"format": "ludus.scene"` selects LudusScene, one that names `"ludus.voxel-source"` or whose file
+/// name ends in .luvox.json selects Voxel and any other leading '{' selects Gltf; an OBJ record keyword
 /// selects Obj and a capitalised pbrt directive selects Pbrt.
 /// @param prefix Leading bytes of the file (4 KiB is plenty); may be empty.
 /// @param fileName Name used only for the extension fallback.

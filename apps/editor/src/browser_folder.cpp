@@ -28,7 +28,9 @@ bool IsSceneEntryName(const QString& name)
                                      QStringLiteral(".gltf"),
                                      QStringLiteral(".glb"),
                                      QStringLiteral(".obj"),
-                                     QStringLiteral(".luscene.json")})
+                                     QStringLiteral(".luscene.json"),
+                                     QStringLiteral(".vox"),
+                                     QStringLiteral(".luvox.json")})
     {
         if (name.endsWith(extension, Qt::CaseInsensitive) == true)
         {
@@ -128,7 +130,8 @@ BrowserFolderAdmission AdmitBrowserFolder(const QString& name,
                      generated,
                      intent == BrowserFolderIntent::Project
                          ? QStringLiteral("ludus.project.json")
-                         : QStringLiteral("the scene's .pbrt, .gltf, .glb, .obj or .luscene.json file"));
+                         : QStringLiteral(
+                               "the scene's .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json file"));
         return admission;
     }
     if (entries.size() > limits.MaximumFiles)
@@ -191,9 +194,10 @@ BrowserFolderAdmission AdmitBrowserFolder(const QString& name,
     else if (ValidateSceneImportPaths(paths, true, entry) == false)
     {
         admission.Problem =
-            QStringLiteral("%1 contains no .pbrt, .gltf, .glb, .obj or .luscene.json scene file. Choose "
-                           "the folder that holds the scene with its textures and models, or import one "
-                           "scene file or .zip archive.")
+            QStringLiteral(
+                "%1 contains no .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json scene file. Choose "
+                "the folder that holds the scene with its textures and models, or import one "
+                "scene file or .zip archive.")
                 .arg(folder);
         return admission;
     }
