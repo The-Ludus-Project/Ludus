@@ -126,7 +126,7 @@ def make_cycle_project(project, sdk, target, blocker="moved"):
     return world_file
 
 
-def extract_moved(package_dir, work, expected_world):
+def extract_moved(package_dir, work, expected_world, spawn="entrance"):
     """Extract the archive, move it away from its extraction path and check its saved World identity."""
     archive = package_dir / "game.zip"
     with tempfile.TemporaryDirectory(prefix="ludus-world-extract-") as directory:
@@ -136,7 +136,7 @@ def extract_moved(package_dir, work, expected_world):
         runtime = work / "moved app"
         work.mkdir()
         shutil.move(original, runtime)
-    if manifest["world"]["worldSha256"] != expected_world or manifest["world"]["spawn"] != "entrance":
+    if manifest["world"]["worldSha256"] != expected_world or manifest["world"]["spawn"] != spawn:
         raise RuntimeError("The manifest did not identify the saved World and spawn")
     entries = {entry["path"] for entry in manifest["files"]}
     if any(name.endswith((".luau", ".world.json", ".lupack")) for name in entries):

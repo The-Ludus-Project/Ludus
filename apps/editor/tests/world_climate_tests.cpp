@@ -135,7 +135,7 @@ TEST_CASE("World climate failures name the record and its repair", "[world][clim
     SECTION("A newer layout asks for the Editor that saved it")
     {
         QJsonObject climate = golden;
-        climate.insert("version"_L1, WORLD_CLIMATE_VERSION + 1);
+        climate.insert("version"_L1, WORLD_CLIMATE_EXTENDED_VERSION + 1);
         CHECK(CookError(climate).contains(u"Editor version that saved it"_s) == true);
     }
 }
@@ -144,7 +144,7 @@ TEST_CASE("A World climate without wind keeps its version 1 layout and cooked by
 {
     const QJsonObject calm = WithWorldClimateWind(MakeGoldenWorldClimate(), {});
     CHECK(calm.contains(WORLD_CLIMATE_WIND) == false);
-    CHECK(calm.value("version"_L1).toInt() == WORLD_CLIMATE_VERSION_WITHOUT_WIND);
+    CHECK(calm.value("version"_L1).toInt() == WORLD_CLIMATE_VERSION);
     Array<uint8> bytes;
     QString error;
     REQUIRE(TryCookWorldClimate(calm, bytes, error) == true);

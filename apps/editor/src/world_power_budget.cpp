@@ -182,6 +182,11 @@ QString BuildPowerTriangles(const RenderScene& scene, WorldPowerGeometry& outGeo
         return QStringLiteral(
             "Disable analytic lights and panel luminaires. This budget takes its emission from meshes.");
     }
+    if (scene.AnalyticSurfaces.isEmpty() == false)
+    {
+        return QStringLiteral("Disable the analytic surface '%1'. This budget traces meshes only.")
+            .arg(scene.AnalyticSurfaces.constFirst().Name);
+    }
     if (scene.Medium.IsPresent() == true)
     {
         return QStringLiteral("Disable the absorbing medium. This budget measures absorption at opaque surfaces.");

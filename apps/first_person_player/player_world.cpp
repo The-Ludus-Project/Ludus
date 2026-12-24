@@ -111,6 +111,14 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
                         diagnostic.Renderer.GetView());
         return false;
     }
+    if (diagnostic.Status == PlayableSnapshotStatus::MissingBehaviorPackage)
+    {
+        LUDUS_LOG_ERROR(LOG_WORLD,
+                        "{} has an Interact Behavior but no cooked script package. Extract the full Release archive "
+                        "again, or prepare the World from a project with ludus.scripts.json.",
+                        path);
+        return false;
+    }
     if (diagnostic.Status != PlayableSnapshotStatus::Ok)
     {
         LUDUS_LOG_ERROR(LOG_WORLD, "Cannot read the cooked World {}. Prepare the World again.", path);

@@ -1888,6 +1888,12 @@ void MainWindow::SetProjectWorkspace(const QString& root, bool restore)
     const auto key = QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex();
     QFile file(QFileInfo(WorkspaceSettingsFile_).absolutePath() + QStringLiteral("/projects/") +
                QString::fromLatin1(key) + QStringLiteral(".json"));
+    if (file.exists() == false)
+    {
+        // Nobody has arranged this project on this computer yet: show the World that Play starts.
+        openStartingWorld();
+        return;
+    }
     if (file.open(QIODevice::ReadOnly) == false || file.size() > MAX_SETTINGS_BYTES)
     {
         return;

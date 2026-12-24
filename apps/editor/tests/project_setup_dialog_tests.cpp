@@ -73,6 +73,23 @@ TEST_CASE("New Project uses a parent picker and protects existing destinations",
           QStringList{QStringLiteral("My Game")});
 }
 
+TEST_CASE("New Project offers the minimal and First Person templates", "[editor][setup]")
+{
+    ProjectCreationDialog dialog;
+    QComboBox* templateOrNull = dialog.findChild<QComboBox*>(QStringLiteral("newProjectTemplate"));
+    QLabel* noteOrNull = dialog.findChild<QLabel*>(QStringLiteral("newProjectTemplateNote"));
+    REQUIRE(templateOrNull != nullptr);
+    REQUIRE(noteOrNull != nullptr);
+    CHECK(dialog.Options().Template == QStringLiteral("minimal"));
+    const int firstPerson = templateOrNull->findData(QStringLiteral("first-person"));
+    REQUIRE(firstPerson >= 0);
+    templateOrNull->setCurrentIndex(firstPerson);
+    CHECK(dialog.Options().Template == QStringLiteral("first-person"));
+    // The note names what the project contains and where built-in Play runs.
+    CHECK(noteOrNull->text().contains(QStringLiteral("spawn")) == true);
+    CHECK(noteOrNull->text().contains(QStringLiteral("macOS")) == true);
+}
+
 TEST_CASE("New Project offers GitHub CI only outside an existing work tree", "[editor][setup]")
 {
     QTemporaryDir directory;

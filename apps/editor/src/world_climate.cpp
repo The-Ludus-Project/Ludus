@@ -3,6 +3,8 @@
 // the JSON spelling. See docs/modules/gameplay/weather.md#author-a-world-climate.
 #include "internal/world_climate.h"
 
+#include "internal/world_climate_generation.h"
+
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -384,33 +386,50 @@ bool TryParseClimate(const QJsonValue& value, ParsedClimate& outClimate, QString
     {
         return Fail(outError, QStringLiteral("The World climate needs a whole version number."));
     }
-    if (version < WORLD_CLIMATE_VERSION_WITHOUT_WIND || version > WORLD_CLIMATE_VERSION)
+    if (version != WORLD_CLIMATE_VERSION && version != WORLD_CLIMATE_EXTENDED_VERSION)
     {
         return Fail(outError,
-                    QStringLiteral("This Editor reads World climate versions %1 to %2, not %3. Open the World in the "
+                    QStringLiteral("This Editor reads World climate versions %1 and %2, not %3. Open the World in the "
                                    "Editor version that saved it.")
-                        .arg(WORLD_CLIMATE_VERSION_WITHOUT_WIND)
+                        .arg(WORLD_CLIMATE_VERSION)
+                        .arg(WORLD_CLIMATE_EXTENDED_VERSION)
+                        .arg(version));
+    }
+    const bool hasWind = climate.contains(WORLD_CLIMATE_WIND);
+    const bool isGenerated = climate.contains(CLIMATE_GENERATION);
+    const bool isExtended = hasWind == true || isGenerated == true;
+    if (isExtended != (version == WORLD_CLIMATE_EXTENDED_VERSION))
+    {
+        return Fail(outError,
+                    QStringLiteral("A World climate with a “wind” or “generation” member has version %1, and one with "
+                                   "neither has version %2, not %3. Correct the version, or restore the member.")
+                        .arg(WORLD_CLIMATE_EXTENDED_VERSION)
                         .arg(WORLD_CLIMATE_VERSION)
                         .arg(version));
     }
-    const bool hasWind = version >= WORLD_CLIMATE_VERSION;
-    QStringList fields{u"version"_s,
-                       u"id"_s,
-                       u"revision"_s,
-                       u"domain"_s,
-                       u"defaultSchedule"_s,
-                       u"presets"_s,
-                       u"schedules"_s,
-                       u"regions"_s};
+    QStringList members{u"version"_s,
+                        u"id"_s,
+                        u"revision"_s,
+                        u"domain"_s,
+                        u"defaultSchedule"_s,
+                        u"presets"_s,
+                        u"schedules"_s,
+                        u"regions"_s};
     if (hasWind == true)
     {
-        fields.append(QString(WORLD_CLIMATE_WIND));
+        members.append(WORLD_CLIMATE_WIND);
     }
-    if (HasExactly(climate, fields) == false)
+    if (isGenerated == true)
     {
-        return Fail(
-            outError,
-            QStringLiteral("A version %1 World climate needs exactly %2.").arg(version).arg(fields.join(", "_L1)));
+        members.append(CLIMATE_GENERATION);
+    }
+    if (HasExactly(climate, members) == false)
+    {
+        return Fail(outError, QStringLiteral("The World climate needs exactly %1.").arg(members.join(", "_L1)));
+    }
+    if (isGenerated == true && ValidateWorldClimateGeneration(climate.value(CLIMATE_GENERATION), outError) == false)
+    {
+        return false;
     }
     if (TryReadUnsigned(climate, "id"_L1, parsed.Source.Id) == false ||
         TryReadUnsigned(climate, "revision"_L1, parsed.Source.Revision) == false ||
@@ -672,10 +691,13 @@ QString DescribeCookFailure(const ParsedClimate& climate, const cook::ClimateCoo
     }
 }
 
-/// The member with every revision removed, to tell an authored change from an unchanged commit.
+/// The member with every revision and the generation inputs removed, to tell a change that reaches Play from one that
+/// does not.
 QJsonObject WithoutRevisions(QJsonObject climate)
 {
     climate.remove("revision"_L1);
+    climate.remove("version"_L1);
+    climate.remove(CLIMATE_GENERATION);
     QJsonArray presets = climate.value("presets"_L1).toArray();
     for (qsizetype i = 0; i < presets.size(); ++i)
     {
@@ -752,13 +774,13 @@ QJsonObject WithWorldClimateWind(QJsonObject climate, const QJsonObject& wind)
     if (wind.isEmpty() == true)
     {
         climate.remove(WORLD_CLIMATE_WIND);
-        climate.insert("version"_L1, WORLD_CLIMATE_VERSION_WITHOUT_WIND);
     }
     else
     {
         climate.insert(WORLD_CLIMATE_WIND, wind);
-        climate.insert("version"_L1, WORLD_CLIMATE_VERSION);
     }
+    const bool isExtended = wind.isEmpty() == false || climate.contains(CLIMATE_GENERATION) == true;
+    climate.insert("version"_L1, isExtended == true ? WORLD_CLIMATE_EXTENDED_VERSION : WORLD_CLIMATE_VERSION);
     return climate;
 }
 

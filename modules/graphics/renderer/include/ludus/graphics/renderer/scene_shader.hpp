@@ -7,6 +7,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
 #include <ludus/graphics/rhi/raster.h>
@@ -129,6 +130,13 @@ struct SceneShaderInputs final
     SceneGiProbeVolume ProbeVolume{};
     /// RenderGraphItem source identities that sample ProbeVolume; at most format::MAX_ITEMS. Copied on update.
     foundation::BorrowedView<const foundation::uint64> ProbeReceiverIds;
+    /// Spheres and unbounded planes, at most MAX_ANALYTIC_SURFACES, traced by packages that declare the "Analytic"
+    /// scene query provider (RenderGraphPrograms::HasAnalyticQueries). A graph that traces rays without it rejects the
+    /// scene with RenderGraphSceneRejection::AnalyticSurfaceProvider; a graph without ray passes omits them and reports
+    /// WorldFeature::AnalyticSurfaces. They enter neither the triangle BVH nor the scene bounds. Copied on update.
+    // Keep partial aggregate callers warning-clean when this optional field is omitted.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
 };
 /// Ray preparation byte ceiling that rejected a candidate; independent of allocator failure.
 enum class SceneMemoryBudget : foundation::uint8
@@ -153,6 +161,9 @@ struct SceneShaderDiagnostics final
     foundation::uint64 RequiredBytes = 0;
     /// Bytes available at the failed stage, after retained/setup usage; not total physical memory.
     foundation::uint64 AvailableBytes = 0;
+    /// First problem with an analytic surface; ErrorSourceId names the surface and ErrorMaterial its material. Under
+    /// DiagnosticColor a material problem draws the error material and keeps this value.
+    AnalyticSurfaceError AnalyticError = AnalyticSurfaceError::None;
 };
 struct RenderGraphSceneDescription;
 } // namespace ludus::graphics::renderer

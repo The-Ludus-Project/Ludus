@@ -17,10 +17,10 @@ namespace ludus::editor
 {
 /// World root member holding the World's authored climate. Absent means the World has no weather.
 inline constexpr QLatin1StringView WORLD_CLIMATE{"climate"};
-/// Layout version of a "climate" member without wind.
-inline constexpr foundation::int32 WORLD_CLIMATE_VERSION_WITHOUT_WIND = 1;
-/// Newest layout version of the "climate" member: version 1 with a required "wind" object.
-inline constexpr foundation::int32 WORLD_CLIMATE_VERSION = 2;
+/// Layout version of a "climate" member with neither "wind" nor "generation".
+inline constexpr foundation::int32 WORLD_CLIMATE_VERSION = 1;
+/// Layout version of a "climate" member that also holds "wind", "generation" (world_climate_generation.h) or both.
+inline constexpr foundation::int32 WORLD_CLIMATE_EXTENDED_VERSION = 2;
 /// Member of the climate that holds its height profile, gust, speed cap and wind sources.
 inline constexpr QLatin1StringView WORLD_CLIMATE_WIND{"wind"};
 /// Longest authored preset, schedule, region or wind source name, in UTF-16 code units.
@@ -45,7 +45,8 @@ TryCookWorldClimate(const QJsonValue& climate, foundation::Array<foundation::uin
 [[nodiscard]] QJsonObject WithWorldClimateWind(QJsonObject climate, const QJsonObject& wind);
 
 /// Prepare a committed climate edit: keep the climate revision when nothing changed, otherwise raise it by one,
-/// and raise the revision of each preset whose values changed, so saved weather detects the edit.
+/// and raise the revision of each preset whose values changed, so saved weather detects the edit. The generation
+/// member does not reach Play, so a change to it alone keeps the climate revision.
 /// @param previous The member before the edit; undefined when the World had no climate.
 /// @param edited The edited member; its revisions are replaced.
 /// @return The member to commit.

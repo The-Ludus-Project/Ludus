@@ -226,6 +226,10 @@ struct RenderGraphPrograms final
     /// (LUDUS_GRAPH_AERIAL_PERSPECTIVE_BINDING). The renderer resolves and binds it for each prepared scene;
     /// RayCompute.Bindings must name the slot exactly when this is true. Requires HasSceneShaderInterface.
     bool HasAerialPerspective = false;
+    /// The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers), so interface
+    /// v2 queries of RayCompute intersect SceneShaderInputs::AnalyticSurfaces. Update rejects a scene with analytic
+    /// surfaces when a graph that traces rays leaves this false. Requires HasSceneShaderInterface.
+    bool HasAnalyticQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
     /// and every generated header), so RenderGraph::SetRayTileCount may split a sample into row bands. Older
     /// kernels cover the whole image on every dispatch and therefore cannot be tiled.
@@ -655,6 +659,10 @@ enum class RenderGraphSceneRejection : foundation::uint8
     UniformSets,
     /// The extraction exceeds the RGBA8 identity range. Update reports the requested count in VisibilityItemCount.
     VisibilityCapacity,
+    /// The scene has analytic surfaces, and this graph traces rays without the "Analytic" scene query provider.
+    /// RenderGraphReport::SceneDiagnostics names the first surface in ErrorSourceId with
+    /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
+    AnalyticSurfaceProvider,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -691,7 +699,7 @@ enum class RenderGraphCoveragePolicy : foundation::uint8
 struct RenderGraphSceneRevisions final
 {
     foundation::uint64 Geometry = 0;    ///< Mesh attributes, topology and slot mapping.
-    foundation::uint64 Instances = 0;   ///< Transforms, exclusions, coverage and per-draw values.
+    foundation::uint64 Instances = 0;   ///< Transforms, exclusions, coverage, per-draw values and analytic surfaces.
     foundation::uint64 Materials = 0;   ///< Material values, assignments, samplers and texture content.
     foundation::uint64 Lights = 0;      ///< Complete analytic light set and its authored values.
     foundation::uint64 Environment = 0; ///< Constant/HDR environment values and image content.
@@ -821,7 +829,8 @@ struct RenderGraphReport final
     bool IsReady = false;               ///< Accepted scene is drawable; producer completion is separate.
     /// World features the accepted extraction uses and this graph does not render (GetWorldFeatureSupport returns
     /// NotRendered). A camera that enables an Atmosphere uses AtmosphereSky; one whose Atmosphere also lights the scene
-    /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. The graph still
+    /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. Analytic surfaces in
+    /// a graph without ray passes use AnalyticSurfaces (a graph with ray passes rejects them instead). The graph still
     /// draws the rest of the World, so callers can tell the user what is missing (DescribeWorldFeature). Zero when
     /// nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;

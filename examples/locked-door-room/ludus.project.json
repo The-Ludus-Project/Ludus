@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "locked_door_room",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "macos-clang-development",
+  "target": "locked_door_room",
+  "run": {
+    "cwd": ".",
+    "args": []
+  },
+  "engine": {
+    "version": "0.1.0",
+    "components": [
+      "FoundationBase"
+    ],
+    "features": []
+  },
+  "template": {
+    "id": "first-person",
+    "version": 1
+  }
+}

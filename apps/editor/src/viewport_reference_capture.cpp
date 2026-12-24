@@ -387,6 +387,15 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
         outError = QStringLiteral("Reference capture needs a lit scene: add a light or an emissive surface.");
         return false;
     }
+    if (scene.AnalyticSurfaces.isEmpty() == false)
+    {
+        // RT1 traces triangles only; omitting an occluder would make the capture a different scene.
+        outError = QStringLiteral("Reference capture traces meshes only, and the World has the analytic surface '%1'. "
+                                  "Disable it for this capture, or use a render graph with the Analytic query "
+                                  "provider.")
+                       .arg(scene.AnalyticSurfaces.constFirst().Name);
+        return false;
+    }
     if (scene.Medium.IsPresent() == true && settings.Traversal == renderer::ReferenceTraversal::NativeQueries)
     {
         outError = QStringLiteral("The World's Absorbing Medium '%1' needs the CPU oracle or GPU compute traversal; "

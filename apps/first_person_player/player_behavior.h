@@ -11,6 +11,14 @@ class HostedSurfaceChannel;
 
 namespace ludus::first_person
 {
+/// Scene changes one accepted script invocation staged for Raster.
+struct BehaviorStage final
+{
+    bool HasLightChange = false;
+    /// A door left the display scene. Its collision leaves when Raster accepts the frame.
+    bool HasDoorChange = false;
+};
+
 /// Owns this Play session's project behaviors and their staged interaction effects.
 class PlayerBehavior final
 {
@@ -24,11 +32,13 @@ public:
     void SetDebugTarget(platform::HostedSurfaceChannel* channelOrNull, foundation::uint64 generation) noexcept;
     /// Squared distance to the nearest reachable project behavior, or a value beyond every valid reach.
     [[nodiscard]] foundation::float64 GetReachableDistanceSquared(foundation::math::Vector3d eyeWorld) noexcept;
-    /// Dispatch to the nearest reachable binding. True stages a light change for Raster.
-    [[nodiscard]] bool
+    /// Dispatch to the nearest reachable binding and stage its accepted commands for Raster.
+    [[nodiscard]] BehaviorStage
     Interact(foundation::math::Vector3d eyeWorld, foundation::uint64 tick, PlayerScene& inoutScene) noexcept;
-    /// Publish the accepted script state, or restore the previous light if Raster rejects the candidate.
-    void Finish(bool hasAcceptedScene, PlayerScene& inoutScene) noexcept;
+    /// Publish the accepted script state and open its door to the player, or restore the previous light and door if
+    /// Raster rejects the candidate.
+    void
+    Finish(bool hasAcceptedScene, PlayerScene& inoutScene, gameplay::traversal::WalkingController& inoutWalk) noexcept;
 
 private:
     struct State;

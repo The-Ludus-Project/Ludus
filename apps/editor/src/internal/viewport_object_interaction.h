@@ -12,6 +12,7 @@
 
 #include "mesh_silhouette.h"
 #include "selection_outline_request.h"
+#include "viewport_analytic_surface.h"
 #include "viewport_object_overlay.h"
 #include "world_probe_volume.h"
 
@@ -218,10 +219,22 @@ public:
     /// during a drag, and strokes scaled to the shown image.
     /// @return False when no object with a mesh is selected and shown; outRequest is then unchanged.
     [[nodiscard]] bool TryGetGpuOutlineRequest(SelectionOutlineRequest& outRequest) const;
+    /// Whether the shown image draws the World's analytic surfaces. While it does not, clicks pass through them to the
+    /// meshes the user sees, and a selected one still has its outline.
+    void SetAnalyticSurfacesShown(bool areShown);
+    /// Closest mesh triangle or shown analytic surface under a point; empty means background. An analytic surface it
+    /// returns is described by GetAnalyticSurfacePick.
+    [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
+    /// The analytic surface the last Pick returned; Id is empty when it returned none. The overlay shows its distance,
+    /// normal and source identity while it stays selected.
+    [[nodiscard]] LUDUS_INLINE const AnalyticSurfacePick& GetAnalyticSurfacePick() const noexcept
+    {
+        return mAnalyticSurfacePick;
+    }
     /// Closest triangle under a point; empty means background. Handles perspective and orthographic views.
     /// Objects whose cached mesh bounds the ray misses, or reaches only beyond the nearest hit so far,
     /// skip their triangles. The cache is rebuilt once after each scene identity change.
-    [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
+    [[nodiscard]] QString PickMesh(QPointF positionPixel, const QRectF& framePixel);
     enum class ReceiverHit : foundation::uint8
     {
         Miss,
@@ -346,7 +359,14 @@ private:
                                const QRectF& framePixel,
                                foundation::math::Vector3& outHitMesh,
                                foundation::float32* outSlopeDegreesOrNull,
-                               ReceiverPlaneHit* outReceiverOrNull);
+                               ReceiverPlaneHit* outReceiverOrNull,
+                               foundation::float64* outDistanceOrNull = nullptr);
+    /// Append the outline of the selected analytic surface at its candidate placement during a drag.
+    void appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay);
+    AnalyticSurfacePick mAnalyticSurfacePick;
+    /// Scene the pick was made in: an edit moves the surface, so its measurements then no longer hold.
+    QByteArray mAnalyticSurfacePickIdentity;
+    bool mAreAnalyticSurfacesShown = false;
     [[nodiscard]] bool updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel);
     /// Returns true when the hit became the stroke's newest point.
     [[nodiscard]] bool appendTerrainStrokePoint();

@@ -517,8 +517,8 @@ initializes and builds the trusted tooling checkout, then installs the desktop
 SDK before repairing the game project. This can download dependencies; it
 does not install system packages or execute the game project’s bootstrap hooks.
 Web SDK acquisition remains an explicit engine-tooling step; select an installed
-browser engine in this dialog. New Project asks only for Name and Location, with a Browse button and a
-resulting-folder preview. Choose **Create Project** to select the engine and verify
+browser engine in this dialog. New Project asks for Name, Location and Template, with a Browse button and a
+resulting-folder preview. Minimal is the default template. Choose **Create Project** to select the engine and verify
 the project. **Advanced engine selection** allows a custom Development SDK;
 normal creation requires no SDK path or preparation checkbox. **Add a GitHub Actions
 build and test workflow** also generates the
@@ -527,7 +527,7 @@ pinned to the tooling checkout's commit. It is unavailable, with the reason show
 when Location is inside a Git work tree. All child commands use the existing streaming output,
 Stop, process-group cleanup and single-operation ownership.
 
-New Project creates the bundled minimal v3 native template in a sibling staging
+New Project creates the chosen bundled native template in a sibling staging
 directory, verifies setup/configure/build/tests, then publishes to an absent
 destination and opens it. Failure/cancellation before publication discards the
 stage and leaves the current workspace intact. Staging build artifacts are
@@ -817,7 +817,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1137,6 +1137,39 @@ restores the previous one. An edit that cannot form a screen, such as an opening
 wide as the screen, is refused in Properties with the field to change. An aperture
 draws its own screen, so it cannot share an entity with Renderable, Terrain or
 imported geometry. Like the other presets, apertures need a default World.
+
+### Place analytic surfaces
+
+An analytic surface is an exact sphere or an unbounded plane without a mesh. It is
+drawn only by a render graph that declares the
+[`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
+The built-in Raster view and raster graphs omit it.
+
+1. Choose **Add World Preset → Analytic Sphere** or **Analytic Plane**. The sphere
+   has a radius of 0.5 m and rests on the origin. The plane is a floor through the
+   origin.
+2. Move, turn or scale it with the viewport handles or Transform. A sphere's scale is
+   its radius; three different scales give an ellipsoid. A plane is unbounded, so its
+   scale changes only its outline and texture coordinates.
+3. Edit **Red**, **Green**, **Blue**, **Metallic** and **Roughness** in the
+   **Analytic Surface** component, then **Apply Changes**. Clear **Enabled** to leave
+   the surface out of rendering.
+
+The selected surface always has an outline: three circles for a sphere, and for a
+plane a square of one scale unit to each side with a line along its front normal.
+**Frame Selected** frames that square for a plane.
+
+While the viewport shows a graph with the provider, click a surface to select the
+nearest one under the pointer. A label at the clicked point shows the distance from the camera, the
+front normal and the source identity, for example
+`6.250 m · normal (0.000, 0.000, 1.000) · source 00c1…`. The source identity
+belongs to the entity, so it stays the same after you save and reopen the World.
+The label goes away when you edit the World or select something else. In a view that
+does not draw analytic surfaces, clicks pass through them to the mesh behind.
+
+An Analytic Surface needs its own entity, without Renderable, Terrain, Aperture,
+Absorbing Medium or imported geometry. A World holds at most 256 of them. They do not
+collide in Play.
 
 ### Absorbing media
 

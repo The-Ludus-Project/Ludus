@@ -13,7 +13,7 @@ import tempfile
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
                  renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False,
-                 response_route=False, pickup=False):
+                 response_route=False, pickup=False, door=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -94,6 +94,11 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
         header["version"] = 3
         header["entities"].append(dict(id="switch", interactBehavior=dict(
             asset="1", revision="1", light="3", position=[0, 1.6, 0], reach=2)))
+        if door:
+            # The wall in front of the spawn is the door.
+            header["entities"].append(dict(id="gate"))
+            header["objects"][1]["entity"] = "gate"
+            header["entities"][2]["interactBehavior"]["door"] = "gate"
         header["behaviorPackage"] = dict(bytes=behavior_bundle.hex(), sha256=hashlib.sha256(behavior_bundle).hexdigest())
     if flicker:
         sky["enabled"] = False
@@ -183,6 +188,52 @@ def verify_switch(player):
             lights = dict(re.findall(r"Switch fixture light (\d+) intensity ([\d.]+)", run.stdout))
             if float(lights.get("4", -1)) != 0 or float(lights.get("5", -1)) != 0:
                 raise RuntimeError(f"Unexpected final light intensities: {lights}.")
+
+
+def read_package(directory):
+    directory = Path(directory).resolve()
+    key = json.loads((directory / "current.json").read_text())["key"]
+    return directory / key / "behavior.lupack"
+
+
+def verify_door(player, light_directory, door_directory):
+    """Walk to a closed door, press Use once or twice, and walk on through the player's own controls."""
+    light, door = (read_package(directory).read_bytes() for directory in (light_directory, door_directory))
+    with tempfile.TemporaryDirectory(prefix="ludus-door-") as temporary:
+        root = Path(temporary)
+        fixture = root / "door.luplay"
+        make_fixture(fixture, behavior_bundle=door, door=True)
+        for presses, expected in ((1, "stalled"), (2, "reached")):
+            plan, result = root / f"plan-{presses}.json", root / f"result-{presses}"
+            result.mkdir()
+            plan.write_text(json.dumps(dict(version=1, steps=[
+                dict(walkTo=[0, -1.4], within=.2), dict(interact=presses), dict(walkTo=[0, -4], within=.3)])))
+            run = subprocess.run([player, fixture, "start", "--project-behavior", "--verify-walk", plan, result],
+                                 capture_output=True, text=True, timeout=120)
+            output = run.stdout + run.stderr
+            walk = json.loads((result / "walk.json").read_text()) if (result / "walk.json").exists() else {}
+            opened = output.count("opened Door gate.")
+            if (walk.get("outcome") != expected or (run.returncode == 0) != (expected == "reached")
+                    or opened != int(expected == "reached")):
+                raise RuntimeError(f"{presses} presses: expected {expected}, got {walk} with {opened} openings: "
+                                   f"{output[-3000:]}")
+            if expected == "stalled" and not -1.85 < walk["eyeWorld"][2] < -1.7:
+                raise RuntimeError(f"The walk did not stop at the closed door: {walk}")
+            print(f"{presses} presses: {walk['outcome']} at {walk['eyeWorld']}")
+
+        # A package without OpenDoor and a missing package each name their repair before the first frame.
+        make_fixture(fixture, behavior_bundle=light, door=True)
+        missing = root / "missing.luplay"
+        header, scene = fixture.read_bytes().split(b"\n", 1)
+        header = json.loads(header)
+        del header["behaviorPackage"]
+        missing.write_bytes(json.dumps(header).encode() + b"\n" + scene)
+        for path, repair in ((fixture, "cannot open Door gate"), (missing, "no cooked script package")):
+            run = subprocess.run([player, path, "start", "--project-behavior"], capture_output=True, text=True,
+                                 timeout=60)
+            output = run.stdout + run.stderr
+            if run.returncode == 0 or repair not in output or "World ready." in output:
+                raise RuntimeError(f"Expected the repair '{repair}': {output[-3000:]}")
 
 
 def verify_flicker_pattern(player, mode):
@@ -465,6 +516,8 @@ if __name__ == "__main__":
         verify_flicker(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "--switch":
         verify_switch(sys.argv[2])
+    elif sys.argv[1] == "--door":
+        verify_door(*sys.argv[2:])
     elif sys.argv[1] == "--day-night":
         verify_day_night(sys.argv[3], sys.argv[2], sys.argv[4])
     elif sys.argv[1] == "--standalone-capture":
@@ -472,9 +525,7 @@ if __name__ == "__main__":
     else:
         package = None
         if len(sys.argv) > 2:
-            directory = Path(sys.argv[2]).resolve()
-            key = json.loads((directory / "current.json").read_text())["key"]
-            package = directory / key / "behavior.lupack"
+            package = read_package(sys.argv[2])
         if len(sys.argv) > 3:
             verify_editor_preparation(sys.argv[3], sys.argv[1], package, sys.argv[4])
         else:

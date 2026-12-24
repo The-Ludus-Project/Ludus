@@ -19,17 +19,18 @@ struct CookedSceneInputs
     foundation::Array<graphics::renderer::RenderGraphItem> Items;
     foundation::Array<graphics::renderer::SceneShaderMaterial> Materials;
     foundation::Array<graphics::renderer::DirectLight> Lights;
+    foundation::Array<graphics::renderer::AnalyticSurface> AnalyticSurfaces;
     /// Material index of each item, in item order.
     foundation::Array<foundation::uint32> MaterialBindings;
     graphics::renderer::SceneShaderInputs Inputs;
 
-    /// @brief Convert a decoded scene's meshes, materials, objects, enabled lights and environment.
+    /// @brief Convert a decoded scene's meshes, materials, objects, enabled lights, analytic surfaces and environment.
     /// @param scene Decoded scene; borrowed for the lifetime of these inputs.
     /// @param rasterUnshadowedLightIds Source IDs of lights that cast no raster shadow.
     /// @return False when storage runs out or a material's emission power cannot be resolved.
     [[nodiscard]] bool Build(const resources::SceneDefinition& scene,
                              foundation::BorrowedView<const foundation::uint64> rasterUnshadowedLightIds = {}) noexcept;
-    /// Point Inputs at the material and light tables again after either one changed.
+    /// Point Inputs at the material, light and analytic surface tables again after one of them changed.
     void PublishTables() noexcept;
 };
 } // namespace ludus::cooked_scene

@@ -838,7 +838,37 @@ bool ViewportObjectInteraction::refreshMeshBounds()
     mMeshBoundsIdentity = scene.Identity;
     return true;
 }
+void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
+{
+    if (mAreAnalyticSurfacesShown != areShown)
+    {
+        mAreAnalyticSurfacesShown = areShown;
+        mAnalyticSurfacePick = {};
+        Q_EMIT Changed();
+    }
+}
 QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& outerFramePixel)
+{
+    mAnalyticSurfacePick = {};
+    const QRectF framePixel = resolveFrame(outerFramePixel);
+    math::Vector3 hitMesh;
+    float64 distance = UNBOUNDED_PICK_DISTANCE;
+    QString meshId = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance);
+    math::Matrix4 worldToClip;
+    math::Matrix4 clipToWorld;
+    math::Ray3 rayWorld;
+    if (mAreAnalyticSurfacesShown == false || framePixel.contains(positionPixel) == false ||
+        describe(framePixel, worldToClip) == false ||
+        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
+        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
+        TryPickAnalyticSurface(mPreviewOrNull->Scene(), rayWorld, distance, clipToWorld, mAnalyticSurfacePick) == false)
+    {
+        return meshId;
+    }
+    mAnalyticSurfacePickIdentity = mPreviewOrNull->Scene().Identity;
+    return mAnalyticSurfacePick.Id;
+}
+QString ViewportObjectInteraction::PickMesh(QPointF positionPixel, const QRectF& outerFramePixel)
 {
     math::Vector3 hitMesh;
     return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
@@ -867,7 +897,8 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
                                         const QRectF& framePixel,
                                         math::Vector3& outHitMesh,
                                         float32* outSlopeDegreesOrNull,
-                                        ReceiverPlaneHit* outReceiverOrNull)
+                                        ReceiverPlaneHit* outReceiverOrNull,
+                                        float64* outDistanceOrNull)
 {
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
@@ -962,7 +993,52 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
             }
         }
     }
+    if (hasHit == true && outDistanceOrNull != nullptr)
+    {
+        *outDistanceOrNull = nearest;
+    }
     return result;
+}
+void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
+{
+    const RenderScene& scene = mPreviewOrNull->Scene();
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (surface.Id != mSelected || mPlacement.isEmpty() == true)
+        {
+            continue;
+        }
+        const math::Affine3 shapeToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
+        mOutlineSegments.Clear();
+        if (AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments) == false)
+        {
+            return;
+        }
+        for (const SilhouetteSegment& segment : mOutlineSegments)
+        {
+            QLineF linePixel;
+            if (inoutOverlay.OutlineLinesPixel.GetSize() < MAX_OUTLINE_LINES &&
+                projectSegment(segment, linePixel) == true)
+            {
+                inoutOverlay.OutlineLinesPixel.Add(linePixel);
+            }
+        }
+    }
+    if (IsDragging() == true || mAnalyticSurfacePick.Id.isEmpty() == true || mAnalyticSurfacePick.Id != mSelected ||
+        mAnalyticSurfacePickIdentity != scene.Identity)
+    {
+        return;
+    }
+    const math::Vector3d& positionWorld = mAnalyticSurfacePick.PositionWorld;
+    QPointF anchorPixel;
+    if (project({static_cast<float32>(positionWorld.X),
+                 static_cast<float32>(positionWorld.Y),
+                 static_cast<float32>(positionWorld.Z)},
+                anchorPixel) == true)
+    {
+        inoutOverlay.ReadoutText = FormatAnalyticSurfaceReadout(mAnalyticSurfacePick);
+        inoutOverlay.ReadoutAnchorPixel = anchorPixel;
+    }
 }
 bool ViewportObjectInteraction::updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel)
 {
@@ -2299,6 +2375,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
         }
         appendObjectOutline(object, meshToWorld, outOverlay);
     }
+    appendAnalyticSurfaceOutline(outOverlay);
     if (mLuminaireHalfExtentWorld > 0 && mPlacement.isEmpty() == false &&
         outOverlay.OutlineLinesPixel.GetSize() + LUMINAIRE_OUTLINE_LINES <= MAX_OUTLINE_LINES)
     {

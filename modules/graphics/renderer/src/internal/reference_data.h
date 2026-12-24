@@ -355,6 +355,15 @@ struct ReferenceComputeJob final
     Array<uint8> Chunk;
     ~ReferenceComputeJob() noexcept;
 };
+/// An admitted analytic surface with everything its packed record needs.
+struct ReferenceAnalyticSurface final
+{
+    AnalyticSurface Surface{};
+    math::Matrix3 NormalWorldMatrix{}; ///< Inverse transpose: its columns are the rows of the world-to-shape map.
+    uint32 Instance = 0;               ///< Index after the submitted items, for stable ties.
+    uint32 SurfaceIndex = 0;           ///< Scene.Instances entry that holds the material.
+    uint32 MaterialKind = 0;           ///< LUDUS_SCENE_MATERIAL_KIND_*.
+};
 struct ReferenceJob final
 {
     rhi::DeviceHandle Device;
@@ -367,6 +376,9 @@ struct ReferenceJob final
     /// Admitted panel luminaires of a scene-shader job, in SourceId order; packed after the lights.
     PanelLuminaire Luminaires[MAX_PANEL_LUMINAIRES];
     uint32 LuminaireCount = 0;
+    /// Admitted analytic surfaces of a scene-shader job, in submission order; packed after the closure programs. The
+    /// CPU reference captures trace triangles only and never receive any.
+    Array<ReferenceAnalyticSurface> AnalyticSurfaces;
     EnvironmentData* EnvironmentOrNull = nullptr;
     ReferenceSky Sky;
     /// Admitted copy of Description.MediumOrNull, which the job keeps null; empty for vacuum.

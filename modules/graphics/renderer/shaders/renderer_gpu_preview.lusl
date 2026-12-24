@@ -309,10 +309,13 @@ extern slang "preview_ray_query.slang"
     void CountPreviewFailure();
     void CountInvalidPreviewRadiance();
 };
-float32x3 OffsetPositionWorld(float32x3 positionWorld, uint32 t, float32x3 directionWorld)
+/// Move positionWorld off its surface toward the side of directionWorld by the projection of the conservative
+/// per-axis positionErrorWorld on the unit normal, then one ulp further, so a ray that leaves cannot hit the surface.
+float32x3 OffsetPositionByErrorWorld(float32x3 positionWorld,
+                                     float32x3 normalWorld,
+                                     float32x3 positionErrorWorld,
+                                     float32x3 directionWorld)
 {
-    float32x3 normalWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
-    float32x3 positionErrorWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 9).xyz;
     float32x3 offsetWorld =
         normalWorld * dot(abs(normalWorld), positionErrorWorld) * (dot(normalWorld, directionWorld) < 0 ? -1 : 1);
     float32x3 offsetPositionWorld = positionWorld + offsetWorld;
@@ -327,6 +330,13 @@ float32x3 OffsetPositionWorld(float32x3 positionWorld, uint32 t, float32x3 direc
         offsetPositionWorld[i] = asfloat(b);
     }
     return offsetPositionWorld;
+}
+float32x3 OffsetPositionWorld(float32x3 positionWorld, uint32 t, float32x3 directionWorld)
+{
+    return OffsetPositionByErrorWorld(positionWorld,
+                                      SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz,
+                                      SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 9).xyz,
+                                      directionWorld);
 }
 float32 PowerWeight(float32 a, float32 b)
 {

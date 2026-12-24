@@ -2,9 +2,11 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
+#include "internal/play_start.h"
 #include "internal/project_creation_dialog.h"
 #include "internal/settings_page.h"
 #include "internal/workspace_style.h"
+#include "internal/world_workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -17,6 +19,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -91,6 +94,31 @@ TEST_CASE("Close Project retires identity and returns to Welcome with recent his
     CHECK(configuration->Dirty()); // The separately loaded preview remains accessible.
     controller.OpenProject(path);
     CHECK(controller.State().Saved.Name == QStringLiteral("Demo"));
+}
+
+TEST_CASE("Opening a project nobody has arranged shows its Starting World", "[editor][lifecycle]")
+{
+    QTemporaryDir directory;
+    const QString path = Project(directory);
+    REQUIRE(QDir(directory.path()).mkdir(QStringLiteral("worlds")) == true);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
+                        directory.filePath(QStringLiteral("worlds/room.world.json"))) == true);
+    PlayStartSettings start;
+    start.World = QStringLiteral("worlds/room.world.json");
+    start.Spawn = QStringLiteral("entrance");
+    QString error;
+    REQUIRE(WritePlayStartSettings(directory.path(), start, error) == true);
+    EditorController controller({}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(path);
+    QApplication::processEvents();
+    const DocumentWell* well = window.findChild<DocumentWell*>();
+    const WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(well != nullptr);
+    REQUIRE(world != nullptr);
+    CHECK(well->GetActiveDocumentOrNull() == world);
+    CHECK(QFileInfo(world->Path()) == QFileInfo(directory.filePath(start.World)));
 }
 
 TEST_CASE("Close Project confirms dirty settings and preserves them on Cancel or failed Save", "[editor][lifecycle]")

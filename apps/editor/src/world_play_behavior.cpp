@@ -2,6 +2,7 @@
 
 #include "internal/world_document.h"
 
+#include "internal/builtin_world.h"
 #include "internal/render_scene.h"
 #include "internal/world_celestial_light.h"
 
@@ -133,6 +134,29 @@ bool EncodeWorldPlaySwitches(const WorldDocument& world,
     return true;
 }
 
+namespace
+{
+/// Explain why an authored entity cannot be the door of a behavior. Empty when it can.
+QString GetDoorRepair(const QJsonObject& door)
+{
+    using namespace Qt::StringLiterals;
+    const QJsonObject components = door.value("components"_L1).toObject();
+    if (components.value("renderable"_L1).toObject().value("visible"_L1).toBool() == false)
+    {
+        return QStringLiteral("choose a visible entity with geometry as the Door, or clear it");
+    }
+    if (components.contains(GetStaticColliderComponentId()) == false)
+    {
+        return QStringLiteral("add a Static Collider to the Door, so it blocks the way until it opens");
+    }
+    if (components.contains(QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data())) == true)
+    {
+        return QStringLiteral("remove Interact Sequence from the Door, or choose another Door");
+    }
+    return {};
+}
+} // namespace
+
 bool EncodeWorldPlayBehaviors(const WorldDocument& world,
                               const QByteArray& cookedPackage,
                               QJsonArray& inoutEntities,
@@ -194,13 +218,25 @@ bool EncodeWorldPlayBehaviors(const WorldDocument& world,
         const QJsonArray origin{position.value("x"_L1).toDouble(),
                                 position.value("y"_L1).toDouble(),
                                 position.value("z"_L1).toDouble()};
+        QJsonObject binding{{"asset"_L1, QString::number(asset)},
+                            {"revision"_L1, QString::number(revision)},
+                            {"light"_L1, target.value("lightSourceId"_L1)},
+                            {"position"_L1, origin},
+                            {"reach"_L1, reachMetres}};
+        const QString doorField = QString::fromLatin1(content::scene_format::PLAYABLE_BEHAVIOR_DOOR.data());
+        const QString door = behavior.value(doorField).toString();
+        if (door.isEmpty() == false)
+        {
+            const QString repair = GetDoorRepair(world.Entity(door));
+            if (repair.isEmpty() == false)
+            {
+                outError = QStringLiteral("%1 / Interact Behavior: %2. Current Door: %3.").arg(key, repair, door);
+                return false;
+            }
+            binding.insert(doorField, door);
+        }
         QJsonObject record = inoutEntities[index].toObject();
-        record.insert(componentId,
-                      QJsonObject{{"asset"_L1, QString::number(asset)},
-                                  {"revision"_L1, QString::number(revision)},
-                                  {"light"_L1, target.value("lightSourceId"_L1)},
-                                  {"position"_L1, origin},
-                                  {"reach"_L1, reachMetres}});
+        record.insert(componentId, binding);
         inoutEntities.replace(index, record);
         hasBinding = true;
     }

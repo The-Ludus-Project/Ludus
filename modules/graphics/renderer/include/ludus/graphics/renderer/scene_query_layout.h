@@ -12,21 +12,31 @@
 // Representation tags of a ScenePrimitive. Zero names no primitive: a miss, a failure or an unwritten record.
 #define LUDUS_SCENE_PRIMITIVE_KIND_NONE 0U
 #define LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE 1U
+// Analytic surfaces (AnalyticSurfaceKind): the unit sphere and the unbounded plane z = 0 of a shape's local space.
+#define LUDUS_SCENE_PRIMITIVE_KIND_SPHERE 2U
+#define LUDUS_SCENE_PRIMITIVE_KIND_PLANE 3U
 // SceneContext.Representations bits: the representations a pass's query view admits. A v1 (triangle-only)
-// query rejects a view with any bit outside LUDUS_SCENE_REPRESENTATION_TRIANGLES.
+// query rejects a view with any other bit, and a v2 query rejects a bit none of the kernel's providers serves.
 #define LUDUS_SCENE_REPRESENTATION_TRIANGLES 1U
+// Analytic spheres and unbounded planes, admitted by the package's "Analytic" scene query provider.
+#define LUDUS_SCENE_REPRESENTATION_ANALYTIC 2U
 
 // Hit record codecs: how the payload words reconstruct an interaction. A miss or failure uses NONE.
 #define LUDUS_SCENE_HIT_CODEC_NONE 0U
 #define LUDUS_SCENE_HIT_CODEC_TRIANGLE 1U
+#define LUDUS_SCENE_HIT_CODEC_SPHERE 2U
+#define LUDUS_SCENE_HIT_CODEC_PLANE 3U
 // Revision of the record layout below; zero marks memory no producer wrote.
 #define LUDUS_SCENE_HIT_RECORD_REVISION 1U
 // uint4 words in one record and its size in bytes.
 #define LUDUS_SCENE_HIT_RECORD_WORDS 3U
 #define LUDUS_SCENE_HIT_RECORD_BYTES 48U
-// 32-bit payload words the v2 profile admits, and the words the triangle codec uses (two barycentrics).
+// 32-bit payload words the v2 profile admits, and the words each codec uses: two barycentrics, a sphere's unit
+// local position, or a plane's local x and y.
 #define LUDUS_SCENE_HIT_PAYLOAD_CAPACITY 4U
 #define LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS 2U
+#define LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS 3U
+#define LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS 2U
 
 // Record word 0 (Header): x = header bits, y/z = scene generation low/high, w = sample index.
 // Record word 1 (Identity): x = slot, y = instance index, z = representation-local primitive, w = asuint(distance).

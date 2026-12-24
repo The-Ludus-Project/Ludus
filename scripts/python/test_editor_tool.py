@@ -1372,6 +1372,24 @@ class GitHubCiRequestTests(unittest.TestCase):
                 editor_tool._validate_request(message)
 
 
+class ProjectTemplateRequestTests(unittest.TestCase):
+    """project_create may name a bundled template."""
+
+    def base(self, operation: str = "project_create") -> dict:
+        return {"protocol": 1, "job": "0123456789abcdef", "operation": operation, "project": "/tmp/new-game",
+                "expected_sha256": "", "sdk": "", "web_sdk": "", "name": "game", "prepare_engine": False}
+
+    def test_accepts_bundled_templates(self) -> None:
+        for template in ("minimal", "first-person"):
+            editor_tool._validate_request({**self.base(), "template": template})
+
+    def test_rejects_unknown_or_misplaced_templates(self) -> None:
+        for message in ({**self.base(), "template": "../other"}, {**self.base(), "template": ["minimal"]},
+                        {**self.base("project_setup"), "template": "minimal"}):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
+
 class PlatformRequestTests(unittest.TestCase):
     """project_create may carry target platforms; project_platforms must."""
 

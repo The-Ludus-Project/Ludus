@@ -231,7 +231,7 @@ TEST_CASE("The Environment tool authors gusts and wind sources and previews them
 
     // Raising the strength starts the shown gust, whose lull passes the origin at the first tick.
     Find<QDoubleSpinBox>(panel, u"worldEnvironmentWind:strength"_s).setValue(0.5);
-    CHECK(panel.GetDraft().toObject().value("version"_L1).toInt() == WORLD_CLIMATE_VERSION);
+    CHECK(panel.GetDraft().toObject().value("version"_L1).toInt() == WORLD_CLIMATE_EXTENDED_VERSION);
     CHECK(status.text().isEmpty() == true);
     CHECK(panel.GetInspection().contains(u"(1.00, 0.00, 0.00) m/s"_s) == true);
 

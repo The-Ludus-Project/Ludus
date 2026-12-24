@@ -146,7 +146,7 @@ inline QJsonObject MakeGoldenWorldClimate()
         },
     };
     return {
-        {QStringLiteral("version"), WORLD_CLIMATE_VERSION},
+        {QStringLiteral("version"), WORLD_CLIMATE_EXTENDED_VERSION},
         {QStringLiteral("id"), 1},
         {QStringLiteral("revision"), 1},
         {QStringLiteral("domain"), MakeGoldenClimateBounds(-2000.0, -2000.0, 2000.0, 2000.0)},

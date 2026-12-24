@@ -122,6 +122,10 @@ ludus project create ./MyGame --name "My Game" --template minimal --engine 0.1.0
 ludus project create ./MyGame --name "My Game" --template minimal --sdk /path/to/sdk-prefix
 ```
 
+`--template first-person` adds a playable room and its saved Play start to the
+minimal project. See
+[Start a first-person project](../architecture/playable-world-workflow.md#start-a-first-person-project).
+
 Creation is atomic and no-replace: it refuses an existing/symlink/nonempty
 destination, stages the complete project, and publishes only to an absent
 destination (a destination appearing mid-create is never overwritten). Generated

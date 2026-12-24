@@ -289,8 +289,14 @@ entry, region or wind source by name, with its repair. Durations are in Play's f
 }
 ```
 
-`version` 2 requires `wind`. A climate without it keeps `version` 1 and its
-bytes; an Editor older than version 2 asks for the newer one.
+A climate uses `version` 2 when it has a `wind` member, a `generation` member or
+both, and `version` 1 when it has neither. A version 1 climate keeps the bytes it
+always cooked to; an Editor older than version 2 asks for the newer one.
+
+`generation` marks a climate with generated records. It holds the profile, the
+generation inputs, the terrain evidence and the generated value of each record.
+Play ignores it. Removing it makes every record the author's; also set `version`
+to 1 if the climate has no `wind`. Generating a climate again keeps its `wind`.
 
 The members and their units follow the cooker's source fields. Names are Editor
 labels and are not cooked. `WorldDocument::SetClimate` replaces or removes the
@@ -385,6 +391,45 @@ A document refresh, such as Undo, keeps an unapplied draft. If the World's
 climate changed meanwhile, the tool says that **Apply** replaces it and
 **Revert** shows the World's climate. Save the World before Play, which
 packages the saved file.
+
+## Generate a seasonal climate
+
+**Generate** in the Environment tool fills the draft with seasonal presets,
+schedules and regions. The rules are in
+[Seasonal climates](../../architecture/environment-generation.md#seasonal-climates-eg5-implemented).
+
+1. Choose a **Profile**: *Temperate maritime*, *Cold continental* or *Hot
+   desert*. **Load…** reads another `*.climateprofile.json`, for example one with
+   measured local values and their source.
+2. Choose the season that **Starts in** Play's first tick, the **Season length**
+   and the **Transition** in ticks (60 per second of Play).
+3. Choose the **Terrain** whose height and exposure adjust the weather, or **No
+   terrain**. **Region limit** caps the derived regions and **Region contrast**
+   is the smallest temperature difference that forms one.
+4. Choose **Generate**. The result is a draft: inspect it with **Preview**, which
+   also names the season, then **Apply**.
+
+The section lists the sources, the height and exposure of each region, the units
+and the assumptions that replace missing local data. Below each generated record
+the tool shows how its values were derived.
+
+**Your changes stay.** A record you edit becomes yours, and **Regenerate** keeps it
+whole. Records you did not edit take the new values. **Use Generated** discards
+your changes to the shown record. A generated record you remove stays removed
+unless another record needs it or you select **Bring back generated records you
+removed**. An edited region keeps its bounds, and the terrain below it is measured
+again. The domain never changes after the first generation. Undo returns the
+previous climate with its generation inputs.
+
+Generating beside a climate you made by hand asks first. It changes the default
+schedule to the generated seasons and keeps all your records. Later generations
+keep a default schedule you choose yourself.
+
+**When generation is refused,** the draft stays as it was and the tool names the
+cause and the repair. A climate holds 32 presets, so a profile with many states
+may need a lower region limit. A rotated terrain cannot be read on the World
+axes; set its rotation to 0° or choose **No terrain**. After you edit a terrain,
+choose **Regenerate** to update the climate; it does not follow by itself.
 
 ## Pause, step, preview and reset
 
@@ -495,7 +540,12 @@ runs. The player also checks the
 [gust delay](#measure-the-delay-of-a-travelling-gust) and exits with an error if
 it misses the authored 7.5 s.
 
-With a native Editor test build, run the case against the installed SDK on Linux
+A second `[weather-play]` case generates a winter and a summer start on one
+terrain, saves and prepares both, and replays them with `ludus_climate_player`.
+The two files must place the same objects. For the installed player, set
+`LUDUS_SDK_CLIMATE_PLAYER` to `ludus_sdk_climate_player` in the same way.
+
+With a native Editor test build, run the cases against the installed SDK on Linux
 from the source root. Omit the environment variable for the in-tree player.
 
 ```bash
@@ -507,7 +557,8 @@ LUDUS_SDK_WEATHER_PLAYER="$PWD/out/build/sdk-consumer/linux-clang-development/lu
 ## Not yet covered
 
 Dragging region edges in the viewport is not yet supported; edit them in the
-tool. Seasonal schedule selection, altitude profiles, accumulated surface
+tool. Changing the season during Play, weather that varies with altitude inside
+one region and accumulated surface
 wetness ([#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707)) are
 separate slices. The wind has no obstacles, wakes or turbulence
 ([#1710](https://github.com/The-Ludus-Project/Ludus/issues/1710)), and nothing

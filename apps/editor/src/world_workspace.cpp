@@ -47,6 +47,8 @@
 #include "internal/world_ambience.h"
 #include "internal/world_ambience_dialog.h"
 #include "internal/world_climate.h"
+#include "internal/world_climate_generation.h"
+#include "internal/world_climate_terrain.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_lights_panel.h"
@@ -1428,6 +1430,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     for (const QString& preset : {QStringLiteral("Cube"),
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
+                                  QStringLiteral("Analytic Sphere"),
+                                  QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),
@@ -1502,6 +1506,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         connect(mScatterTabOrNull, &WorldDemoScatterTab::RecordChanged, this, &WorldWorkspace::applyScatterRecord);
     }
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
+    connect(mEnvironmentPanel, &WorldEnvironmentPanel::GenerationRequested, this, &WorldWorkspace::generateClimate);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::PreviewChanged, this, &WorldWorkspace::updateClimateOverlay);
@@ -2922,6 +2927,7 @@ void WorldWorkspace::Render()
     renderLights();
     mMaterialsPanel->SetRows(
         CollectWorldMaterialRows(Document_, Scene_->GetPresentedLevel(), Scene_->GetPresentedScene()));
+    mEnvironmentPanel->SetTerrains(ListClimateTerrains(Document_));
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
                                            Document_.Loaded() == true && Document_.HasBuiltInSchema() == true,
                                            false);
@@ -3168,6 +3174,17 @@ void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
             : QStringLiteral("Climate applied. Undo is available, and Play uses it after you save.");
     mEnvironmentPanel->ShowStatus(message);
     Changed(message);
+}
+void WorldWorkspace::generateClimate(const WorldClimateRequest& request)
+{
+    content::procedural::EnvironmentFieldSet fields;
+    QString error;
+    if (TryBuildClimateTerrainFields(Document_, request.Terrain.Key, fields, error) == false)
+    {
+        mEnvironmentPanel->ShowStatus(error);
+        return;
+    }
+    mEnvironmentPanel->GenerateDraft(request, fields);
 }
 void WorldWorkspace::updateClimateOverlay()
 {

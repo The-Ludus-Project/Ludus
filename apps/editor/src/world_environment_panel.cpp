@@ -4,6 +4,7 @@
 #include "internal/world_environment_panel.h"
 
 #include "internal/world_climate.h"
+#include "internal/world_climate_generator.h"
 #include "internal/world_wind_fields.h"
 
 #include <ludus/content/scene_format/playable_world.h>
@@ -160,7 +161,7 @@ QJsonObject MakeNewClimate()
     };
     const float64 extent = NEW_DOMAIN_HALF_EXTENT_METRES;
     return {
-        {"version"_L1, WORLD_CLIMATE_VERSION_WITHOUT_WIND},
+        {"version"_L1, WORLD_CLIMATE_VERSION},
         {"id"_L1, 1},
         {"revision"_L1, 1},
         {"domain"_L1, MakeBounds(-extent, -extent, extent, extent)},
@@ -171,14 +172,22 @@ QJsonObject MakeNewClimate()
     };
 }
 
+/// Next free ID outside the range that belongs to generated records.
 qint64 GetNextId(const QJsonArray& records)
 {
     qint64 next = 1;
     for (const QJsonValue record : records)
     {
-        next = qMax(next, record.toObject().value("id"_L1).toInteger() + 1);
+        const qint64 id = record.toObject().value("id"_L1).toInteger();
+        if (id < static_cast<qint64>(content::procedural::FIRST_GENERATED_CLIMATE_ID) ||
+            id >= static_cast<qint64>(content::procedural::END_GENERATED_CLIMATE_ID))
+        {
+            next = qMax(next, id + 1);
+        }
     }
-    return next;
+    return next == static_cast<qint64>(content::procedural::FIRST_GENERATED_CLIMATE_ID)
+               ? static_cast<qint64>(content::procedural::END_GENERATED_CLIMATE_ID)
+               : next;
 }
 
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): a closed range, minimum then maximum.
@@ -235,8 +244,8 @@ QString FormatPercent(foundation::int32 weight)
 
 WorldEnvironmentPanel::WorldEnvironmentPanel(QWidget* parentOrNull)
     : QWidget(parentOrNull), mStatus(new QLabel(this)), mEmpty(new QWidget(this)),
-      mAddClimate(new QPushButton(QStringLiteral("Add Climate"), mEmpty)), mEditor(new QWidget(this)),
-      mDomainMinimumX(new QDoubleSpinBox(this)), mDomainMinimumZ(new QDoubleSpinBox(this)),
+      mAddClimate(new QPushButton(QStringLiteral("Add Climate"), mEmpty)), mGenerator(new WorldClimateGenerator(this)),
+      mEditor(new QWidget(this)), mDomainMinimumX(new QDoubleSpinBox(this)), mDomainMinimumZ(new QDoubleSpinBox(this)),
       mDomainMaximumX(new QDoubleSpinBox(this)), mDomainMaximumZ(new QDoubleSpinBox(this)),
       mDefaultSchedule(new QComboBox(this)), mPresets(new QComboBox(this)), mPresetFields(new QWidget(this)),
       mPresetForm(new QFormLayout(mPresetFields)), mSchedules(new QComboBox(this)), mScheduleName(new QLineEdit(this)),
@@ -275,7 +284,6 @@ void WorldEnvironmentPanel::buildLayout()
     emptyLayout->addWidget(emptyText);
     mAddClimate->setObjectName(QStringLiteral("worldEnvironmentAddClimate"));
     emptyLayout->addWidget(mAddClimate);
-    emptyLayout->addStretch();
     connect(mAddClimate, &QPushButton::clicked, this, [this]() {
         mHasDraft = true;
         mDraft = MakeNewClimate();
@@ -283,14 +291,20 @@ void WorldEnvironmentPanel::buildLayout()
         editDraft(mDraft);
     });
 
-    QScrollArea* scroll = new QScrollArea(mEditor);
+    QScrollArea* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
-    QWidget* content = new QWidget(scroll);
-    QVBoxLayout* contentLayout = new QVBoxLayout(content);
-    scroll->setWidget(content);
-    QVBoxLayout* editorLayout = new QVBoxLayout(mEditor);
-    editorLayout->setContentsMargins(0, 0, 0, 0);
-    editorLayout->addWidget(scroll);
+    QWidget* scrolled = new QWidget(scroll);
+    QVBoxLayout* scrolledLayout = new QVBoxLayout(scrolled);
+    scrolledLayout->addWidget(mEmpty);
+    scrolledLayout->addWidget(mGenerator);
+    scrolledLayout->addWidget(mEditor);
+    scrolledLayout->addStretch();
+    scroll->setWidget(scrolled);
+    connect(mGenerator, &WorldClimateGenerator::GenerateRequested, this, &WorldEnvironmentPanel::requestGeneration);
+    connect(mGenerator, &WorldClimateGenerator::Failed, this, &WorldEnvironmentPanel::ShowStatus);
+    QWidget* content = mEditor;
+    QVBoxLayout* contentLayout = new QVBoxLayout(mEditor);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
 
     // Domain and default schedule.
     QGroupBox* climateGroup = new QGroupBox(QStringLiteral("Climate"), content);
@@ -350,6 +364,17 @@ void WorldEnvironmentPanel::buildLayout()
         groupLayout->addLayout(row);
         form->setContentsMargins(0, 0, 0, 0);
         groupLayout->addWidget(fields);
+        ClimateRecordOrigin* origin = new ClimateRecordOrigin(list, name, group);
+        groupLayout->addWidget(origin);
+        (list == "presets"_L1     ? mPresetOriginOrNull
+         : list == "schedules"_L1 ? mScheduleOriginOrNull
+                                  : mRegionOriginOrNull) = origin;
+        connect(origin, &ClimateRecordOrigin::RestoreRequested, this, [this](QLatin1StringView records, qint64 id) {
+            const QJsonObject restored = RestoreGeneratedRecord(mDraft, records, id);
+            mDraft = restored;
+            rebuildFields();
+            editDraft(restored);
+        });
         contentLayout->addWidget(group);
         connect(add, &QPushButton::clicked, this, [this, list]() { addRecord(list); });
         connect(remove, &QPushButton::clicked, this, [this, list]() { removeRecord(list); });
@@ -360,6 +385,7 @@ void WorldEnvironmentPanel::buildLayout()
         if (mIsRebuilding == false)
         {
             rebuildPresetFields();
+            updateOrigins();
         }
     });
 
@@ -396,6 +422,7 @@ void WorldEnvironmentPanel::buildLayout()
         if (mIsRebuilding == false)
         {
             rebuildScheduleFields();
+            updateOrigins();
         }
     });
     connect(mScheduleName, &QLineEdit::editingFinished, this, [this]() {
@@ -446,6 +473,7 @@ void WorldEnvironmentPanel::buildLayout()
         if (mIsRebuilding == false)
         {
             rebuildRegionFields();
+            updateOrigins();
         }
     });
 
@@ -494,7 +522,6 @@ void WorldEnvironmentPanel::buildLayout()
     mInspection->setTextInteractionFlags(Qt::TextSelectableByMouse);
     previewForm->addRow(mInspection);
     contentLayout->addWidget(previewGroup);
-    contentLayout->addStretch();
     connect(mPreviewTick, &QSpinBox::valueChanged, this, &WorldEnvironmentPanel::editPreview);
     for (const QDoubleSpinBox* coordinate : {mInspectX, mInspectY, mInspectZ})
     {
@@ -521,8 +548,7 @@ void WorldEnvironmentPanel::buildLayout()
     connect(mRemove, &QPushButton::clicked, this, &WorldEnvironmentPanel::confirmRemoval);
 
     layout->addWidget(mStatus);
-    layout->addWidget(mEmpty);
-    layout->addWidget(mEditor, 1);
+    layout->addWidget(scroll, 1);
     layout->addLayout(buttons);
 }
 
@@ -538,6 +564,7 @@ void WorldEnvironmentPanel::SetCommittedClimate(const QJsonValue& climate, bool 
         mHasDraft = climate.isObject() == true;
         mDraft = climate.toObject();
         mStatus->clear();
+        mGenerator->ShowGeneration(mDraft);
         rebuildFields();
         validateDraft();
         Q_EMIT DraftChanged();
@@ -560,6 +587,30 @@ bool WorldEnvironmentPanel::HasPendingEdits() const noexcept
 QJsonValue WorldEnvironmentPanel::GetDraft() const
 {
     return mHasDraft == true ? QJsonValue(mDraft) : QJsonValue(QJsonValue::Undefined);
+}
+
+void WorldEnvironmentPanel::SetTerrains(const QList<WorldClimateTerrain>& terrains)
+{
+    mGenerator->SetTerrains(terrains);
+}
+
+void WorldEnvironmentPanel::GenerateDraft(const WorldClimateRequest& request,
+                                          const content::procedural::EnvironmentFieldSet& fields)
+{
+    QJsonObject generated;
+    QString summary;
+    QString error;
+    if (TryGenerateWorldClimate(GetDraft(), request, fields, generated, summary, error) == false)
+    {
+        ShowStatus(error);
+        return;
+    }
+    mHasDraft = true;
+    mDraft = generated;
+    rebuildFields();
+    editDraft(generated);
+    ShowStatus(HasPendingEdits() == true ? QStringLiteral("%1 Apply keeps the result in the World.").arg(summary)
+                                         : summary);
 }
 
 void WorldEnvironmentPanel::ShowStatus(const QString& message)
@@ -595,6 +646,7 @@ void WorldEnvironmentPanel::rebuildFields()
     mEmpty->setVisible(mHasDraft == false);
     mEditor->setVisible(mHasDraft == true);
     mAddClimate->setEnabled(mCanAuthor == true);
+    mGenerator->setEnabled(mCanAuthor == true);
     mRemove->setVisible(mHasDraft == true);
     mRemove->setEnabled(mCanAuthor == true);
     mEditor->setEnabled(mCanAuthor == true);
@@ -629,6 +681,7 @@ void WorldEnvironmentPanel::rebuildFields()
     rebuildScheduleFields();
     rebuildRegionFields();
     rebuildWindFields();
+    updateOrigins();
     mApply->setEnabled(mCanAuthor == true && HasPendingEdits() == true);
     mRevert->setEnabled(HasPendingEdits() == true);
 }
@@ -821,6 +874,7 @@ void WorldEnvironmentPanel::editDraft(const QJsonObject& draft)
     mHasDraft = true;
     mStatus->clear();
     validateDraft();
+    updateOrigins();
     mApply->setEnabled(mCanAuthor == true && HasPendingEdits() == true);
     mRevert->setEnabled(HasPendingEdits() == true);
     Q_EMIT DraftChanged();
@@ -1003,14 +1057,16 @@ void WorldEnvironmentPanel::updateInspection()
     }
     const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
     const format::ClimateHeaderRecord& header = climate.GetHeader();
+    const QString season = DescribeWorldClimateSeason(mDraft, static_cast<foundation::uint64>(mPreviewTick->value()));
     const QString source =
         QStringLiteral("Authored preview · climate %1, revision %2 · tick %3 · World X %4 m, Z %5 m\n"
-                       "Schedule only, excluding Play overrides.\n")
+                       "Schedule only, excluding Play overrides.\n%6")
             .arg(header.ClimateId)
             .arg(header.ClimateRevision)
             .arg(sample.Tick)
             .arg(mInspectX->value(), 0, 'f', COORDINATE_DECIMALS)
-            .arg(mInspectZ->value(), 0, 'f', COORDINATE_DECIMALS);
+            .arg(mInspectZ->value(), 0, 'f', COORDINATE_DECIMALS)
+            .arg(season.isEmpty() == true ? QString{} : season + QStringLiteral("\n"));
     mInspection->setText(source +
                          QStringLiteral("At %1 s: %2\n%3 °C, humidity %4, cloud coverage %5, precipitation %6 mm/h\n"
                                         "Ground wind (%7, %8, %9) m/s, fog %10 /m")
@@ -1025,6 +1081,54 @@ void WorldEnvironmentPanel::updateInspection()
                              .arg(conditions.GroundWindWorld.Z, 0, 'f', 1)
                              .arg(conditions.FogExtinctionPerMetre, 0, 'g', FOG_DECIMALS) +
                          QStringLiteral("\n") + mWindPreview.Text);
+}
+
+void WorldEnvironmentPanel::updateOrigins()
+{
+    mGenerator->ShowProvenance(mDraft);
+    struct OriginView final
+    {
+        ClimateRecordOrigin* Origin;
+        QLatin1StringView List;
+    };
+    for (const OriginView& view : {OriginView{mPresetOriginOrNull, "presets"_L1},
+                                   OriginView{mScheduleOriginOrNull, "schedules"_L1},
+                                   OriginView{mRegionOriginOrNull, "regions"_L1}})
+    {
+        const qsizetype index = getSelected(view.List);
+        view.Origin->ShowRecord(mDraft,
+                                index < 0 ? -1 : getRecords(view.List)[index].toObject().value("id"_L1).toInteger());
+    }
+}
+
+void WorldEnvironmentPanel::requestGeneration(const WorldClimateRequest& request)
+{
+    const QString replaced = GetReplacedDefaultSchedule(GetDraft());
+    if (replaced.isEmpty() == false)
+    {
+        QMessageBox confirmation(
+            QMessageBox::Question,
+            QStringLiteral("Generate Climate"),
+            QStringLiteral("Generate a seasonal climate beside your own? The default schedule changes from “%1” to the "
+                           "generated seasons. Your own records stay as they are: presets %2, schedules %3, "
+                           "regions %4.")
+                .arg(replaced)
+                .arg(getRecords("presets"_L1).size())
+                .arg(getRecords("schedules"_L1).size())
+                .arg(getRecords("regions"_L1).size()),
+            QMessageBox::Cancel,
+            this);
+        QPushButton* generate =
+            confirmation.addButton(QStringLiteral("Generate and Change Default"), QMessageBox::AcceptRole);
+        generate->setObjectName(QStringLiteral("worldClimateConfirmGenerate"));
+        confirmation.setDefaultButton(QMessageBox::Cancel);
+        confirmation.exec();
+        if (confirmation.clickedButton() != generate)
+        {
+            return;
+        }
+    }
+    Q_EMIT GenerationRequested(request);
 }
 
 void WorldEnvironmentPanel::confirmRemoval()

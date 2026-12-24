@@ -54,13 +54,16 @@ false negatives, peak memory and total frame cost including build and refit.
 ### Geometry
 
 **Today.** [Add an aperture slit](../development/editor-workspace.md#apertures)
-and change its opening. This produces finite mesh geometry. The current
-custom traversal still requires a World triangle.
+and change its opening. This produces finite mesh geometry. For exact spheres
+and unbounded planes, [place analytic surfaces](../development/editor-workspace.md#place-analytic-surfaces)
+and click one to read its normal, distance and source identity. A
+[Custom traversal](../development/render-graph-authoring.md#bind-triangle-query-providers)
+still returns only World triangles.
 
-**Proposed.** Register a bounded field or an analytic primitive, declare
+**Proposed.** Register a bounded field of your own, declare
 bounds and implement intersection, occlusion and reconstruction. Add the
-object to the World and inspect its normal, hit distance and source identity
-from a selected sample. Check two transformed instances and force a failed
+object to the World and inspect its hits in the same way.
+Check two transformed instances and force a failed
 march. A failure must remain visible. Publish the provider with a supported
 role list. A field without sharp features can still block light.
 
