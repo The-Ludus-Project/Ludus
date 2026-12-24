@@ -1,0 +1,66 @@
+#include "foundation_math.luslh"
+
+#pragma once
+
+// Lookup of RT1's GGX directional-albedo table for ReferenceMaterialProfile::MultipleScatteringGgx, generated offline
+// into data/ggx_albedo_table.bin with its layout in ggx_albedo_table_layout.h. The includer defines
+// LUDUS_GGX_ALBEDO_TABLE_BINDING and binds the renderer's GPU copy, LUDUS_GGX_ALBEDO_TABLE_ENTRY_COUNT float4 entries,
+// at that slot of the raster binding vocabulary (raster_bindings.slang). Its explicit native register keeps Metal
+// buffer numbering independent of declaration order. src/ggx_albedo_table.cpp is the CPU lookup with the same
+// arithmetic. Thanks to Christopher Kulla and Alejandro Conty, "Revisiting Physically Based Shading at Imageworks",
+// SIGGRAPH 2017, slides 9-14,
+// https://blog.selfshadow.com/publications/s2017-shading-course/imageworks/s2017_pbs_imageworks_slides_v2.pdf#page=12.
+// See docs/architecture/renderer-systems.md#multiple-scattering-ggx-profile.
+
+#include "ggx_albedo_table_layout.luslh"
+extern slang "ggx_albedo_table_layout.h"
+{
+};
+extern slang "raster_bindings.slang"
+{
+};
+
+extern slang "ggx_albedo_table_binding.slang"
+{
+    StructuredBuffer<float32x4> LudusGgxAlbedoTable;
+};
+
+float32 ReadGgxAlbedoTable(uint32 index)
+{
+    return LudusGgxAlbedoTable[index / LUDUS_GGX_ALBEDO_TABLE_ENTRY_FLOATS]
+        [index % LUDUS_GGX_ALBEDO_TABLE_ENTRY_FLOATS];
+}
+// Fractional row of alpha: rows are linear in sqrt(alpha) over [0, 1].
+float32 GetGgxAlbedoRowCoordinate(float32 alpha)
+{
+    return sqrt(saturate(alpha)) * float32(LUDUS_GGX_ALBEDO_TABLE_ROUGHNESS_COUNT - 1);
+}
+// Unit-Fresnel directional albedo of RT1's single-scattering GGX lobe for a cosine to the shading normal, bilinearly
+// interpolated over sqrt(alpha) and the stretched-view coordinate, clamped to [0, 1].
+float32 LookupGgxDirectionalAlbedo(float32 alpha, float32 cosine)
+{
+    float32 clampedAlpha = saturate(alpha);
+    float32 clampedCosine = saturate(cosine);
+    float32 sine = sqrt(max(0, 1 - clampedCosine * clampedCosine));
+    float32 stretchedInclination = atan2(clampedAlpha * sine, clampedCosine);
+    float32 x = 1 - sqrt(max(0, 1 - stretchedInclination / (0.5 * PI)));
+    float32 columnCoordinate = saturate(x) * float32(LUDUS_GGX_ALBEDO_TABLE_VIEW_COUNT - 1);
+    float32 rowCoordinate = GetGgxAlbedoRowCoordinate(clampedAlpha);
+    uint32 row = min(uint32(rowCoordinate), uint32(LUDUS_GGX_ALBEDO_TABLE_ROUGHNESS_COUNT - 2));
+    uint32 column = min(uint32(columnCoordinate), uint32(LUDUS_GGX_ALBEDO_TABLE_VIEW_COUNT - 2));
+    float32 rowFraction = rowCoordinate - float32(row);
+    float32 columnFraction = columnCoordinate - float32(column);
+    uint32 low = row * LUDUS_GGX_ALBEDO_TABLE_VIEW_COUNT + column;
+    uint32 high = low + LUDUS_GGX_ALBEDO_TABLE_VIEW_COUNT;
+    float32 lowRow = lerp(ReadGgxAlbedoTable(low), ReadGgxAlbedoTable(low + 1), columnFraction);
+    float32 highRow = lerp(ReadGgxAlbedoTable(high), ReadGgxAlbedoTable(high + 1), columnFraction);
+    return saturate(lerp(lowRow, highRow, rowFraction));
+}
+// Average deficit 2 * integral of (1 - E(mu)) mu dmu, linearly interpolated over sqrt(alpha).
+float32 LookupGgxAverageDeficit(float32 alpha)
+{
+    float32 rowCoordinate = GetGgxAlbedoRowCoordinate(alpha);
+    uint32 row = min(uint32(rowCoordinate), uint32(LUDUS_GGX_ALBEDO_TABLE_ROUGHNESS_COUNT - 2));
+    uint32 low = LUDUS_GGX_ALBEDO_TABLE_DEFICIT_OFFSET + row;
+    return saturate(lerp(ReadGgxAlbedoTable(low), ReadGgxAlbedoTable(low + 1), rowCoordinate - float32(row)));
+}

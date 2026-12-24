@@ -1,0 +1,32 @@
+// A sensor experiment copied before calls named their arguments. A pixel that hits a surface returns its
+// share of the sensor area; an invalid footprint and a failed query reach the graph as a query failure.
+#include "graph_resources.luslh"
+#include "sensor_footprint.luslh"
+
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                           in ShadeRecordedHitResources resources)
+{
+    float32x2 pixel = float32x2(launch.PositionPixel);
+    float32x2 extent = float32x2(launch.ExtentPixel);
+    float32x2 sensorLowerWorld;
+    float32x2 sensorUpperWorld;
+    float32 sensorAreaWorld;
+    if (TryComputeSensorFootprint(launch    = launch, lowerPixel = float32x2(0.0), upperPixel = extent, lowerWorld => sensorLowerWorld, upperWorld => sensorUpperWorld,
+                                  areaWorld => sensorAreaWorld) == false)
+    {
+        return RejectSensorSample(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+    }
+    float32 pixelAreaWorld;
+    if (TryComputeSensorFootprint(launch     = launch, lowerPixel = pixel, upperPixel = pixel + 1.0, /* unused */ lowerWorld => sensorLowerWorld,
+                                  upperWorld => sensorUpperWorld, areaWorld => pixelAreaWorld) == false)
+    {
+        return RejectSensorSample(reason = SCENE_FAILURE_INVALID_ARGUMENT, queries <=> queries);
+    }
+    SurfaceHit hit;
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => hit);
+    if (status != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+    return float32x3(pixelAreaWorld / sensorAreaWorld);
+}

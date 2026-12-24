@@ -3,20 +3,20 @@
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeConditionalRestirResources resources)
+float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeConditionalRestirResources resources)
 {
     if (HasCapacity(resources.SpatialReservoirs.Words, resources.SpatialReservoirs.Words, launch, false) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     Reservoir reservoir = LoadReservoir(resources.SpatialReservoirs.Words, resources.SpatialReservoirs.Words, GetRayLaunchPixelIndex(launch), false);
-    if (IsCurrentRecord(reservoir, scene, launch, inout inoutQueries) == false)
+    if (IsCurrentRecord(source = reservoir, scene = scene, launch = launch, queries <=> queries) == false)
     {
         return float32x3(0);
     }
     SurfaceHit primary = 0;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out primary);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => primary);
     if (status == SceneQuery::Miss)
     {
         return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
@@ -27,7 +27,11 @@ float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, ino
     }
     // The primary is the first surface past any smooth glass, as in the initial pass.
     SpecularChain chain =
-        FollowSpecularChain(scene, launch, inout inoutQueries, primary, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+        FollowSpecularChain(scene          = scene,
+                            launch         = launch,
+                            queries       <=> queries,
+                            hit            = primary,
+                            firstDimension = SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
     if (chain.IsSurface == false)
     {
         return chain.Radiance;
@@ -44,19 +48,19 @@ float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, ino
     // orders belong to the secondary prefix, preventing overlap with its variable-length suffix.
     if (CRIS_PREFIX_BOUNCES == 0 || reservoir.SuffixBounces == 0)
     {
-        radiance += GatherSuffix(scene, direct, reservoir, inout inoutQueries);
+        radiance += GatherSuffix(scene = scene, prefix = direct, reservoir = reservoir, queries <=> queries);
     }
     if (CRIS_PREFIX_BOUNCES > 0)
     {
         // Independent of the supporting prefixes AND the reservoir coins. The joint UCW is the
         // stored conditional area weight times this new prefix's f*cos/pdf throughput (Equation 22).
-        Prefix gather = TracePrefix(scene, launch, primary, inout inoutQueries);
-        radiance += GatherSuffix(scene, gather, reservoir, inout inoutQueries);
+        Prefix gather = TracePrefix(scene = scene, launch = launch, primary = primary, queries <=> queries);
+        radiance += GatherSuffix(scene = scene, prefix = gather, reservoir = reservoir, queries <=> queries);
     }
     radiance = chain.Radiance + chain.Throughput * radiance;
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
     return radiance;
 }

@@ -290,7 +290,7 @@ void ComputeMain(in uint32x3 group : GroupId, in uint32x3 thread : DispatchThrea
 
 TEST_CASE("LUSL rejects misplaced uniform qualifiers", "[shader-language][uniformity]")
 {
-    const CheckedSource output("void Store(out uniform float32 outValue)\n{\n    outValue = 0;\n}\n");
+    const CheckedSource output("void Store(out uniform float32 value)\n{\n    value = 0;\n}\n");
     INFO(output.DescribeDiagnostics());
     CHECK(output.HasDiagnostic(DiagnosticCode::InvalidUniformParameter) == true);
     const CheckedSource entry(R"(static const uint32 GROUP_WIDTH = 8;

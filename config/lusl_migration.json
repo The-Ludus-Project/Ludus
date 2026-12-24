@@ -2,10 +2,9 @@
   "$comment": [
     "LUSL migration scope, checked by scripts/python/lusl_migration.py through source_policy.py",
     "(docs/architecture/shading-language.md#l5d-migration-waves). 'migrated' lists directories whose",
-    "shaders are LUSL: each wave adds the directories it ports, and the gate then rejects any Slang",
-    "source (.slang/.slangh) there that 'retained' does not name. 'retained' lists the Slang files or",
-    "directories the repository keeps, each with the reason it stays Slang. Paths are",
-    "checkout-relative; every entry must exist."
+    "shaders are LUSL. The root covers the whole tree. 'retained' names Slang inputs and their reasons.",
+    "Each 'generated' path is the published Slang output of the adjacent .lusl owner.",
+    "Paths are checkout-relative. The generated-source tests also check every output byte."
   ],
   "migrated": [
     {
@@ -143,6 +142,10 @@
     {
       "path": "tools/sms-benchmark/shaders",
       "issue": 1735
+    },
+    {
+      "path": ".",
+      "issue": 1739
     }
   ],
   "retained": [
@@ -220,7 +223,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_reference_bindings.slang",
-      "reason": "Manual bindings and Slang libraries of the LUSL reference kernels (L5d wave 2): ray_bvh_traversal.slang, reference_medium.slang and reference_light_sampling.slang read the Parameters fields as Slang globals, and ltc_table.slang and ggx_albedo_table.slang declare their table at a slot defined before inclusion, which LUSL bindings cannot express until wave 5 ports these libraries"
+      "reason": "Native reference binding slots and callback imports shared by the GPU reference kernels"
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_reference_optical.slang",
@@ -228,7 +231,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_reference_optical_bindings.slang",
-      "reason": "The wave scene queries of renderer_reference_optical.lusl after the reference kernels' bindings (renderer_reference_bindings.slang); retained with them until wave 5"
+      "reason": "Optical reference binding adapter, exposing wave queries after the base kernel bindings"
     },
     {
       "path": "modules/graphics/renderer/shaders/renderer_reference_permuted.slang",
@@ -331,38 +334,6 @@
       "reason": "Differential oracle of the LUSL recipe renderer_gpu_preview_image (renderer_gpu_preview_image.lusl, L5d wave 2): the renderer GPU suites draw its pass-through, Reinhard and PBR Neutral modes with both programs on one device and require identical pixels"
     },
     {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview.slang",
-      "reason": "GPU preview kernel (recipes renderer_gpu_preview and its variants), retained in L5d wave 2 and ported in wave 5 (issue 1739) with the scene shader API it depends on. LUSL cannot yet express it: scene_shader.slang, visibility_buffer.slang and the generated ray wrappers write its 10 mutable top-level statics, which LUSL rejects (LUSL0524); it owns the native ray traversal, and LUSL has no RayQuery type; and render_graph_ray.py includes it in every ray wrapper after defining the wrapper's macros and supplies its forward-declared TraceCustomWorld, InterpolateTriangle and EvaluateGraphRay"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group32.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 32x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group64.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 64x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group128.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: a 128x1 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_group8x8.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: an 8x8 transport workgroup experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_hit_cached.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the opt-in per-hit material address and UV caching experiment. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_software.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the explicit GPU triangle traversal recipe renderer_gpu_preview_software. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
-      "path": "modules/graphics/renderer/shaders/renderer_gpu_preview_visibility_full.slang",
-      "reason": "Variant of the retained GPU preview kernel renderer_gpu_preview.slang: the full-hit shadow visibility diagnostic baseline. It defines its macros and includes the kernel, so it moves with it in wave 5 (issue 1739)"
-    },
-    {
       "path": "scripts/python/fixtures",
       "reason": "Legacy-format render-graph template fixtures that the template update and capture warmup tests read"
     },
@@ -397,6 +368,325 @@
     {
       "path": "tests/sdk_consumer/shaders/raster.slang",
       "reason": "Slang input of verify_raster_build.py's manual-binding checks (slot 15 accepted, group 1 and register t16 rejected), which LUSL's declaration-order slots cannot spell"
+    },
+    {
+      "path": "modules/foundation/math/shaders/math_interop.slang",
+      "reason": "Slang clients instantiate the type- and length-generic random samplers and use 8-bit constants and color aliases unavailable in LUSL."
+    },
+    {
+      "path": "modules/foundation/math/shaders/categorical_precision.slang",
+      "reason": "Slang target switch preserves precise ticket boundaries outside Metal, which uses safe math."
+    },
+    {
+      "path": "modules/foundation/math/shaders/double_float_target.slang",
+      "reason": "Slang target switch identifies native Metal for fused product errors. The arithmetic stays in double_float.lusl."
+    },
+    {
+      "path": "modules/foundation/math/shaders/metropolis_precision.slang",
+      "reason": "Slang precise intermediate rounding for compensated addition has no LUSL qualifier."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/fixtures",
+      "reason": "Original Slang graph packages for differential pixels and backward compatibility tests."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/lusl_shared_memory",
+      "reason": "Slang resource, barrier, output parameter and atomic oracles for LUSL differential tests."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/lusl_textures",
+      "reason": "Slang texture oracle for LUSL differential tests."
+    },
+    {
+      "path": "tests/scenes/materials/normal_minification",
+      "reason": "Material comparison fixture with independent Slang reference, candidate and baseline programs."
+    },
+    {
+      "path": "tests/sdk_consumer/rg2",
+      "reason": "Installed graph compiler interoperability fixtures exercise Slang callbacks and mixed-language packages."
+    },
+    {
+      "path": "tests/sdk_consumer/raster_baseline",
+      "reason": "Retained Slang baseline packages for installed raster and visibility comparisons."
+    },
+    {
+      "path": "tests/sdk_consumer/dedicated_ray",
+      "reason": "Installed Slang dedicated ray pipeline interoperability fixture."
+    },
+    {
+      "path": "tests/sdk_consumer/random_parity.slang",
+      "reason": "Full installed Slang math corpus and reversed operand oracle for multiply_wide.lusl."
+    },
+    {
+      "path": "tests/sdk_consumer/l3_layout.slang",
+      "reason": "Slang binding layout interoperability oracle for LUSL."
+    },
+    {
+      "path": "tests/sdk_consumer/masked_prepass/revision_lighting.slang",
+      "reason": "Legacy Slang revision input for the installed masked prepass test."
+    },
+    {
+      "path": "tests/sdk_consumer/patch_seam/color.slang",
+      "reason": "Slang patch seam color fixture for the installed SDK."
+    },
+    {
+      "path": "tests/sdk_consumer/wave_fft/main_shaders/capture.slang",
+      "reason": "Installed SDK Slang wave capture fixture."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/anisotropic_ggx_probe.slang",
+      "reason": "Renderer GPU test input for anisotropic ggx probe, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/depth_bits.slang",
+      "reason": "Renderer GPU test input for depth bits, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/guided_fg_frozen_histogram.slang",
+      "reason": "Renderer GPU test input for guided fg frozen histogram, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/guided_fg_parity.slang",
+      "reason": "Renderer GPU test input for guided fg parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/hair_card_visibility.slang",
+      "reason": "Renderer GPU test input for hair card visibility, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/linearly_transformed_cosine_parity.slang",
+      "reason": "Renderer GPU test input for linearly transformed cosine parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/ltc_table_parity.slang",
+      "reason": "Renderer GPU test input for ltc table parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/metropolis_parity.slang",
+      "reason": "Renderer GPU test input for metropolis parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/orthonormal_basis_gpu.slang",
+      "reason": "Renderer GPU test input for orthonormal basis gpu, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/pairwise_reuse.slang",
+      "reason": "Renderer GPU test input for pairwise reuse, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/polygonal_light_sampling_estimators.slang",
+      "reason": "Renderer GPU test input for polygonal light sampling estimators, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/power_cdf_parity.slang",
+      "reason": "Renderer GPU test input for power cdf parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/projected_solid_angle_parity.slang",
+      "reason": "Renderer GPU test input for projected solid angle parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/raster_eye_parity.slang",
+      "reason": "Renderer GPU test input for raster eye parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/raster_ggx_trial.slang",
+      "reason": "Renderer GPU test input for raster ggx trial, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/reference_fiber_bundle_fixture.slang",
+      "reason": "Renderer GPU test input for reference fiber bundle fixture, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/reference_fiber_parity.slang",
+      "reason": "Renderer GPU test input for reference fiber parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/reference_light_sampling_parity.slang",
+      "reason": "Renderer GPU test input for reference light sampling parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/reference_strand_parity.slang",
+      "reason": "Renderer GPU test input for reference strand parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/restir_selection.slang",
+      "reason": "Renderer GPU test input for restir selection, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/ris_projected_solid_angle_clipped_receivers.slang",
+      "reason": "Renderer GPU test input for ris projected solid angle clipped receivers, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/ris_projected_solid_angle_weights.slang",
+      "reason": "Renderer GPU test input for ris projected solid angle weights, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/slice_sampling_luminaire_estimators.slang",
+      "reason": "Renderer GPU test input for slice sampling luminaire estimators, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/steinberg_physical_optics_parity.slang",
+      "reason": "Renderer GPU test input for steinberg physical optics parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/transparency_trial.slang",
+      "reason": "Renderer GPU test input for transparency trial, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/wave_polarization_parity.slang",
+      "reason": "Renderer GPU test input for wave polarization parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/wave_polarization_sweep_gpu.slang",
+      "reason": "Renderer GPU test input for wave polarization sweep gpu, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/wave_scene_query_fixture.slang",
+      "reason": "Renderer GPU test input for wave scene query fixture, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/tests/wave_tracing_parity.slang",
+      "reason": "Renderer GPU test input for wave tracing parity, kept independent of LUSL lowering."
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/atmosphere_sampler.slang",
+      "reason": "Renderer register and sampler slot for raster table filtering"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/scene_stable_order.slang",
+      "reason": "Conformance to the BVH tie-order interface imported from another compilation unit"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/scene_callbacks.slang",
+      "reason": "Optional atmosphere resources and per-invocation path capture and resolve state provided by the ray wrapper"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/scene_word_atomics.slang",
+      "reason": "Atomic intrinsics on caller-supplied graph buffers, unsupported by LUSL for resource parameters"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/scene_weighted_index.slang",
+      "reason": "Slang integer generic for caller-sized weight arrays"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/visibility_bindings.slang",
+      "reason": "Optional visibility texture slots and ray capture event adapter"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/pairwise_buffer_reader.slang",
+      "reason": "Slang conformance storing an RWStructuredBuffer in the reader, unsupported in LUSL structs"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/ray_triangle_capture.slang",
+      "reason": "Increment of the native ray wrapper’s mutable per-invocation rejection counter"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/ltc_table_binding.slang",
+      "reason": "LTC resource slot supplied by the including kernel"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/ggx_albedo_table_binding.slang",
+      "reason": "GGX resource slot supplied by the including kernel"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/native_metal_ray.slang",
+      "reason": "Metal native ray intersection and payload intrinsics, outside the portable shader language"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/preview_bindings.slang",
+      "reason": "Preview native descriptors and invocation-local resolution flag"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/preview_ray_query.slang",
+      "reason": "RayQuery intrinsics, traversal dispatch, mutable capture state and generated graph callback adapters"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/probe_ray_query.slang",
+      "reason": "Native probe RayQuery intrinsics and resource slots"
+    },
+    {
+      "path": "tests/sdk_consumer/composite_recipe/shared_stages.slang",
+      "reason": "Independent installed Slang caller of the game helper at vertex and fragment rates, compared with LUSL and the composite image baseline"
     }
+  ],
+  "generated": [
+    "modules/foundation/geometry/shaders/point_search.slang",
+    "modules/foundation/math/shaders/complex.slang",
+    "modules/foundation/math/shaders/double_float.slang",
+    "modules/foundation/math/shaders/elliptical_cone.slang",
+    "modules/foundation/math/shaders/gaussian.slang",
+    "modules/foundation/math/shaders/linearly_transformed_cosine.slang",
+    "modules/foundation/math/shaders/math.slang",
+    "modules/foundation/math/shaders/metropolis.slang",
+    "modules/foundation/math/shaders/multiple_importance.slang",
+    "modules/foundation/math/shaders/orthonormal_basis.slang",
+    "modules/foundation/math/shaders/prepared_categorical.slang",
+    "modules/foundation/math/shaders/projected_solid_angle.slang",
+    "modules/foundation/math/shaders/ray_triangle.slang",
+    "modules/foundation/math/shaders/shading_normal.slang",
+    "modules/foundation/math/shaders/stochastic_pairwise_mis.slang",
+    "modules/foundation/math/shaders/weighted_reservoir.slang",
+    "modules/graphics/renderer/shaders/coated_diffuse.slang",
+    "modules/graphics/renderer/shaders/dielectric.slang",
+    "modules/graphics/renderer/shaders/display_tone_mapping.slang",
+    "modules/graphics/renderer/shaders/emitter_chord.slang",
+    "modules/graphics/renderer/shaders/ggx_albedo_table.slang",
+    "modules/graphics/renderer/shaders/ltc_table.slang",
+    "modules/graphics/renderer/shaders/material_program.slang",
+    "modules/graphics/renderer/shaders/material_scattering.slang",
+    "modules/graphics/renderer/shaders/primary_hit_record.slang",
+    "modules/graphics/renderer/shaders/ray_bvh_box.slang",
+    "modules/graphics/renderer/shaders/ray_bvh_nodes.slang",
+    "modules/graphics/renderer/shaders/ray_bvh_traversal.slang",
+    "modules/graphics/renderer/shaders/ray_line_visibility.slang",
+    "modules/graphics/renderer/shaders/ray_shader.slang",
+    "modules/graphics/renderer/shaders/ray_triangle_loop.slang",
+    "modules/graphics/renderer/shaders/reference_fiber.slang",
+    "modules/graphics/renderer/shaders/reference_light_sampling.slang",
+    "modules/graphics/renderer/shaders/reference_medium.slang",
+    "modules/graphics/renderer/shaders/reference_strand_intersection.slang",
+    "modules/graphics/renderer/shaders/reference_strand_scene.slang",
+    "modules/graphics/renderer/shaders/reference_subsurface.slang",
+    "modules/graphics/renderer/shaders/renderer_atmosphere_celestial.slang",
+    "modules/graphics/renderer/shaders/renderer_atmosphere_surface.slang",
+    "modules/graphics/renderer/shaders/renderer_atmosphere_transport.slang",
+    "modules/graphics/renderer/shaders/renderer_aurora_layer.slang",
+    "modules/graphics/renderer/shaders/renderer_cloud_layer.slang",
+    "modules/graphics/renderer/shaders/renderer_deferred_fullscreen.slang",
+    "modules/graphics/renderer/shaders/renderer_dynamic_diffuse.slang",
+    "modules/graphics/renderer/shaders/renderer_eye.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_group128.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_group32.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_group64.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_group8x8.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_hit_cached.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_software.slang",
+    "modules/graphics/renderer/shaders/renderer_gpu_preview_visibility_full.slang",
+    "modules/graphics/renderer/shaders/renderer_mesh_lights.slang",
+    "modules/graphics/renderer/shaders/renderer_reference_strand_bridge.slang",
+    "modules/graphics/renderer/shaders/renderer_shadow_depth.slang",
+    "modules/graphics/renderer/shaders/renderer_shadow_depth.slang",
+    "modules/graphics/renderer/shaders/renderer_surface_functions.slang",
+    "modules/graphics/renderer/shaders/renderer_voxel_cloud.slang",
+    "modules/graphics/renderer/shaders/scene_analytic.slang",
+    "modules/graphics/renderer/shaders/scene_edge_hit.slang",
+    "modules/graphics/renderer/shaders/scene_payload.slang",
+    "modules/graphics/renderer/shaders/scene_query.slang",
+    "modules/graphics/renderer/shaders/scene_shader.slang",
+    "modules/graphics/renderer/shaders/spectral_sensor.slang",
+    "modules/graphics/renderer/shaders/stochastic_reuse.slang",
+    "modules/graphics/renderer/shaders/visibility_buffer.slang",
+    "modules/graphics/renderer/shaders/wave_connection.slang",
+    "modules/graphics/renderer/shaders/wave_edge_diffraction.slang",
+    "modules/graphics/renderer/shaders/wave_field.slang",
+    "modules/graphics/renderer/shaders/wave_fraunhofer_diffraction.slang",
+    "modules/graphics/renderer/shaders/wave_polarization.slang",
+    "modules/graphics/renderer/shaders/wave_reference_scene.slang",
+    "modules/graphics/renderer/shaders/wave_relay.slang",
+    "modules/graphics/renderer/shaders/wave_sampling.slang",
+    "modules/graphics/renderer/shaders/wave_scene_queries.slang",
+    "modules/graphics/renderer/shaders/wave_utd_edge.slang"
   ]
 }

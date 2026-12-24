@@ -2,7 +2,7 @@
 // https://jcgt.org/published/0003/04/04/. This baseline uses bounded linear world steps from §1.1 and one visible
 // depth layer. It classifies exhausted traces separately and leaves offscreen rays unresolved.
 #include "deferred_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_deferred_fullscreen.luslh"
 
 extern slang "display_tone_mapping.slang"
@@ -68,9 +68,9 @@ float32x4 ProjectPositionClip(float32x3 positionWorld)
 }
 
 ScreenTraceResult TraceDiffuseRay(int32x2 originPixel, float32x3 originWorld, float32x3 directionWorld,
-                                  out float32x3 outRadiance)
+                                  out float32x3 radiance)
 {
-    outRadiance = float32x3(0);
+    radiance = float32x3(0);
     bool isReverseDepth = giView.ExtentPixel.w == 0;
     for (uint32 step = 1; step <= GI_STEP_COUNT; ++step)
     {
@@ -110,7 +110,7 @@ ScreenTraceResult TraceDiffuseRay(int32x2 originPixel, float32x3 originWorld, fl
         {
             return ScreenTraceResult::Miss;
         }
-        outRadiance = giSenderTexture.Load(addressPixel).rgb;
+        radiance = giSenderTexture.Load(addressPixel).rgb;
         return ScreenTraceResult::Hit;
     }
     return ScreenTraceResult::Exhausted;
@@ -146,7 +146,10 @@ float32x4 TraceScreenSpaceDiffuseMain(in DeferredVarying value)
         float32x3 directionWorld = radius * (cos(angle) * tangentWorld + sin(angle) * bitangentWorld) +
             sqrt(1 - radialSquared) * normalWorld;
         float32x3 radiance;
-        ScreenTraceResult result = TraceDiffuseRay(positionPixel, originWorld, directionWorld, out radiance);
+        ScreenTraceResult result = TraceDiffuseRay(originPixel    = positionPixel,
+                                                   originWorld    = originWorld,
+                                                   directionWorld = directionWorld,
+                                                   radiance       => radiance);
         hits += result == ScreenTraceResult::Hit ? 1 : 0;
         exhausted += result == ScreenTraceResult::Exhausted ? 1 : 0;
         sum += radiance;

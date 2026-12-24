@@ -4108,6 +4108,15 @@ void RenderGraphCanvas::cancelLink()
     }
 }
 
+void RenderGraphCanvas::RevealPort(const QString& endpoint, bool isOutput)
+{
+    centerOn(GetPortPosition(endpoint, isOutput));
+    mHoveredPort = endpoint;
+    mIsHoveredOutput = isOutput;
+    mHoveredNode.clear();
+    updateConnectionHighlight();
+}
+
 void RenderGraphCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
     const QStringList selection = GetSelectedNodes();
@@ -4150,6 +4159,40 @@ void RenderGraphCanvas::contextMenuEvent(QContextMenuEvent* event)
         const QString inspectedConfiguration = mConfiguration;
         const uint64 inspectedRevision = GetDocumentRevision();
         const QVector<RenderGraphHistoryLocation> inspectedPath = mHistoryOrNull->GetPath();
+        if (port.isEmpty() == false)
+        {
+            const QString owner = GetEndpointNode(port);
+            for (const RenderGraphNodeStage& stage : ListRenderGraphNodeStages(mDocument, mFile, mConfiguration, owner))
+            {
+                if ((stage.Stage != QStringLiteral("compute") && stage.Stage != QStringLiteral("ray_generation")) ||
+                    stage.Problem.isEmpty() == false)
+                {
+                    continue;
+                }
+                QAction* reveal = menu.addAction(QStringLiteral("Reveal Binding · %1").arg(stage.Label));
+                reveal->setObjectName(QStringLiteral("renderGraphRevealBinding"));
+                connect(reveal,
+                        &QAction::triggered,
+                        this,
+                        [this,
+                         port,
+                         isOutput,
+                         slot = stage.Slot,
+                         inspectedFile,
+                         inspectedConfiguration,
+                         inspectedRevision,
+                         inspectedPath]() {
+                            if (mFile != inspectedFile || mConfiguration != inspectedConfiguration ||
+                                GetDocumentRevision() != inspectedRevision ||
+                                AreRenderGraphResourcePathsEqual(inspectedPath, mHistoryOrNull->GetPath()) == false)
+                            {
+                                ShowNavigationProblem(QStringLiteral("The pass changed. Open the port menu again."));
+                                return;
+                            }
+                            Q_EMIT ShaderBindingRequested(port, isOutput, slot);
+                        });
+            }
+        }
         QAction* inspect = menu.addAction(QStringLiteral("Inspect Resource"));
         inspect->setObjectName(QStringLiteral("renderGraphInspectResource"));
         connect(inspect,

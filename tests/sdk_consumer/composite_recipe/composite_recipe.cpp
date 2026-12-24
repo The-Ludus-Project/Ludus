@@ -7,7 +7,11 @@
 #include "renderer_composite.h"
 #include "renderer_composite_slots.h"
 
+#include "shared_lusl.h"
+#include "shared_slang.h"
+
 #include <cstdio>
+#include <cstring>
 
 namespace
 {
@@ -48,7 +52,41 @@ bool CheckReflection(const rhi::RasterShaderDescription& fragment) noexcept
     return isExpected;
 }
 
-int32 Run() noexcept
+// A compatible edit increments the high word returned by the game helper. Only covered
+// pixels change. Red and green diagnose vertex and fragment errors independently.
+bool CheckStages(rhi::DeviceHandle device,
+                 rhi::SurfaceHandle surface,
+                 const fixture::CompositeStages& stages,
+                 const fixture::Pixels& expected) noexcept
+{
+    fixture::Pixels pixels{};
+    const char* step = "";
+    if (stages.Vertex.Bindings.GetSize() != 0 || CheckReflection(stages.Fragment) == false ||
+        fixture::RenderComposite(device, surface, stages, rhi::RasterFilter::Nearest, pixels, step) == false)
+    {
+        std::fprintf(stderr, "Shared stages could not %s\n", step);
+        return false;
+    }
+    std::printf("SHARED_STAGES,%016llx\n", static_cast<unsigned long long>(fixture::HashPixels(pixels)));
+    for (usize i = 0; i < fixture::TARGET_BYTES; ++i)
+    {
+        if (pixels[i] != expected[i])
+        {
+            const usize channel = i % fixture::CHANNELS;
+            const char* stage = channel == 0 ? "vertex" : (channel == 1 ? "fragment" : "composite");
+            std::fprintf(stderr,
+                         "%s mismatch at byte %zu, expected %u and received %u\n",
+                         stage,
+                         i,
+                         static_cast<unsigned>(expected[i]),
+                         static_cast<unsigned>(pixels[i]));
+            return false;
+        }
+    }
+    return true;
+}
+
+int32 Run(bool hasEditedHelper) noexcept
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
@@ -109,14 +147,40 @@ int32 Run() noexcept
         std::fprintf(stderr, "Composite recipe fixture pixels are wrong\n");
         return 1;
     }
+    if (hasEditedHelper == true)
+    {
+        for (usize y = fixture::CROP_BEGIN; y < fixture::CROP_END; ++y)
+        {
+            for (usize x = fixture::CROP_BEGIN; x < fixture::CROP_END; ++x)
+            {
+                const usize red = (y * fixture::TARGET_EXTENT + x) * fixture::CHANNELS;
+                ++expected[red];
+                ++expected[red + 1];
+            }
+        }
+    }
+    fixture::CompositeStages game = stages;
+    game.Vertex = ludus::shaders::shared_lusl::Vertex();
+    game.Fragment = ludus::shaders::shared_lusl::Fragment();
+    if (CheckStages(device, surface, game, expected) == false)
+    {
+        return 1;
+    }
+    game.Vertex = ludus::shaders::shared_slang::Vertex();
+    game.Fragment = ludus::shaders::shared_slang::Fragment();
+    if (CheckStages(device, surface, game, expected) == false)
+    {
+        return 1;
+    }
     std::printf("composite recipe passed\n");
     return 0;
 }
 } // namespace
 
-int main()
+int main(int argumentCount, char** arguments)
 {
-    const int32 result = Run();
+    const bool hasEditedHelper = argumentCount == 2 && std::strcmp(arguments[1], "--edited-helper") == 0;
+    const int32 result = Run(hasEditedHelper);
     rhi::Shutdown();
     return result;
 }

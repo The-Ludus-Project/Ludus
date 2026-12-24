@@ -151,37 +151,37 @@ bool HasFgIdentity(in uint32x4 identity, in SceneContext scene, in RayLaunch lau
         identity.z == (isHistory == true ? launch.SampleIndex : launch.SampleIndex + 1) &&
         (isHistory == false || launch.SampleIndex > 0);
 }
-bool HasFgPoolCapacity(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+bool HasFgPoolCapacity(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     if (launch.IsFullImageDispatch == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PHOTON_DISPATCH);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_PHOTON_DISPATCH);
         return false;
     }
     uint32 count = inputWords.GetDimensions();
     if (count < FG_POOL_WORDS || GetFgPixelCount(launch) > FG_MAXIMUM_PIXELS ||
         GetLightCount(scene) > FG_MAXIMUM_LIGHTS)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PHOTON_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_PHOTON_CAPACITY);
         return false;
     }
     return true;
 }
-bool HasCurrentFgPool(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+bool HasCurrentFgPool(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
-    if (HasFgPoolCapacity(inputWords, scene, launch, inout inoutQueries) == false)
+    if (HasFgPoolCapacity(inputWords = inputWords, scene = scene, launch = launch, queries <=> queries) == false)
     {
         return false;
     }
     if (all(inputWords[0] == uint32x4(scene.Generation, launch.ExtentPixel)) == false ||
         all(inputWords[1] == uint32x4(launch.Seed, launch.SampleIndex + 1, FG_VERSION)) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return false;
     }
     if (inputWords[3].x != 0)
     {
-        FailSceneQuery(inout inoutQueries, inputWords[3].x - 1);
+        FailSceneQuery(queries <=> queries, reason = inputWords[3].x - 1);
         return false;
     }
     return true;
@@ -191,6 +191,11 @@ void RecordFgPoolFailure(in RWStructuredBuffer<uint32x4> inputWords, in RayQuery
     if (queries.HasFailed == true)
     {
         uint32 previous = 0;
-        CompareExchangeGraphWord(inputWords, 3, 0, 0, queries.FailureReason + 1, out previous);
+        CompareExchangeGraphWord(words       = inputWords,
+                                 index       = 3,
+                                 component   = 0,
+                                 expected    = 0,
+                                 value       = queries.FailureReason + 1,
+                                 outPrevious => previous);
     }
 }

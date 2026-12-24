@@ -284,6 +284,7 @@ the name.
 | LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. A [fix](#fixes) makes that change where it is proven safe. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
 | LUSL0562 | `unnamed-argument` | A positional argument of a call with an `out` or `inout` parameter, under the [directional rule](#argument-rules) |
 | LUSL0563 | `legacy-argument-mark` | `name = out value` or `name = inout value` under the [directional rule](#argument-rules) |
+| LUSL0564 | `legacy-argument-name` | A label that keeps the `out` or `inout` prefix its parameter dropped, such as `outRadiance => result` for `radiance`, under the [directional rule](#argument-rules) |
 | LUSL0601 | `naming-style` | A name that breaks the naming rules (style) |
 | LUSL0602 | `bare-bool-operand` | A `bool` used directly as a condition or `&&`/`||` operand (style) |
 | LUSL0701 | `extern-slang-not-found` | The file an `extern slang` block names is not in the snapshot |
@@ -565,11 +566,15 @@ bool hasHit = TraceRadiance(scene = scene, ray = ray, radiance => radiance);
 FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
 ```
 
-| Parameter | Named argument | Marked forms, until projects migrate |
+| Parameter | Named argument | Older forms, rejected by default |
 | --- | --- | --- |
-| `in` | `name = value` | |
+| `in` | `name = value` | A positional value, when another parameter is writable |
 | `out` | `name => destination` | `out destination`, `name = out destination` |
 | `inout` | `name <=> state` | `inout state`, `name = inout state` |
+
+A call whose selected function has an `out` or `inout` parameter names every
+argument it supplies. A call with inputs only may stay positional, as in
+`length(positionWorld.xz)`.
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once. Only inputs with constant defaults may be omitted. An output
@@ -647,19 +652,22 @@ initializer for each concrete type.
 writable parameters are written. It is a language rule, so its errors do not
 depend on the style setting.
 
-- **`ArgumentRule::Compatible`** (the default) accepts every form in the table
-  and requires the [`out` and `inout` name prefixes](#style-rules).
-- **`ArgumentRule::Directional`** is the target rule. When the selected function
-  has an `out` or `inout` parameter, every argument the call supplies is named
+- **`ArgumentRule::Directional`** (the default) is the rule every graph build,
+  the Editor and the shader worker use. When the selected function has an `out`
+  or `inout` parameter, every argument the call supplies is named
   (`unnamed-argument`) and the operator alone states its direction
-  (`legacy-argument-mark`). Parameter names drop their prefixes. Calls with
-  inputs only stay positional or named.
+  (`legacy-argument-mark`). [Parameter names](#style-rules) have no direction
+  prefix, and a label is the parameter's current name (`legacy-argument-name`).
+  Calls with inputs only stay positional or named.
+- **`ArgumentRule::Compatible`** also accepts the older forms in the table. Use
+  it to read or compare sources from before the rule. A label and an authored
+  parameter may differ by the `out` or `inout` prefix, so a project that has
+  updated only some of its copied helpers can still be migrated.
 
-Every shipped source and project still uses the default. Try the target rule on
-a source with `luslc check --argument-bindings directional`, and rewrite existing
-calls with the [argument migration](#argument-migration);
-[#4001](https://github.com/The-Ludus-Project/Ludus/issues/4001) switches
-existing projects together.
+Each of the three errors has a [fix](#fixes) and names the
+[argument migration](#argument-migration), which rewrites a file or a whole
+project. To upgrade a render graph copied from an older SDK, follow
+[Migrate calls to direction operators](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators).
 
 Built-in functions take positional arguments, except that the
 [atomic operations](#resources-and-bindings) also have labels. Most lower to the Slang intrinsic of the same name.
@@ -692,7 +700,7 @@ fragment shader, `clip(x)` discards the fragment if any component is negative.
 These lower through helpers accepted by the pinned Slang on Metal and WGSL.
 
 Metal fast math can fold `isfinite`, `isnan`, and `isinf`. Include
-FoundationMath's `math.luslh` and use the scalar bit tests `IsFiniteBits`,
+FoundationMath's `foundation_math.luslh` and use the scalar bit tests `IsFiniteBits`,
 `IsNanBits`, and `IsInfBits`. The checker diagnoses the Slang spelling and
 offers a rename for a `float32` argument. For a vector, apply the scalar test
 per component to preserve the component mask. Use `IsFiniteBits(float32x3)`
@@ -902,16 +910,16 @@ blocks are exempt, because they mirror Slang names.
 | --- | --- |
 | Structs, enums, enumerators, functions, methods, fields | PascalCase |
 | Parameters, locals, `groupshared` variables | lowerCamelCase |
-| `out` and `inout` parameters, `ArgumentRule::Compatible` | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
-| `out` and `inout` parameters, `ArgumentRule::Directional` | As every parameter: `radiance`, `seed`, `isVisible` |
+| `out` and `inout` parameters | As every parameter, without a direction prefix: `radiance`, `seed`, `isVisible` |
 | `static const` constants | UPPER_CASE |
-| `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
+| `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, also with Has, Should or Can |
 
-The [argument rule](#argument-rules) decides how writable parameters are named.
-Keep the prefixes until your project switches to the directional rule. A `bool`
-then has to start with its question, so `outIsVisible` becomes `isVisible`; a
-prefix left on another name is still lowerCamelCase and is not reported. C, C++
-and Slang keep their prefixes in either case.
+The declaration's `out` or `inout` and the [operator](#calls) at each call state a
+parameter's direction, so its name does not repeat it: `out float32 outArea` is
+reported with `area` as the suggested name. A word that only starts with those
+letters, such as `outgoingWorld`, is not a prefix. C, C++ and Slang keep their
+prefixes, and so do the labels of `extern slang` functions. Under
+`ArgumentRule::Compatible` the prefixes are required instead.
 
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
@@ -939,6 +947,7 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `invalid-initializer` on an output | Remove the initializer |
 | `unnamed-argument` | Name the call's last positional argument, `name => value`; apply it again for the one before |
 | `legacy-argument-mark` | `name = out value` becomes `name => value`, and `name = inout value` becomes `name <=> value` |
+| `legacy-argument-name` | `outRadiance => value` becomes `radiance => value`, together with an older mark |
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
@@ -980,21 +989,23 @@ an input is a default, so the call may omit the argument. On an output it is the
 
 ```c
 // Before
-RejectKnifeSample(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+TryMeasure(extent, outAreaWorld = out sensorAreaWorld);
 // After
-RejectKnifeSample(queries <=> inoutQueries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+TryMeasure(extent = extent, areaWorld => sensorAreaWorld);
 ```
 
 - **Whole calls.** Each supplied argument gets its name and operator from the
   parameter the checker resolved. Expressions, their order, comments and omitted
   defaults stay as written. Calls with inputs only do not change.
-- **Both argument rules accept the result**, so a project can migrate its calls
-  before it changes the [argument rule](#argument-rules).
 - **Parameter names.** `ShouldRenameParameters` also drops `out` and `inout`
   prefixes, together with the body's references and the callers' labels.
   `outAreaWorld` becomes `areaWorld`; the caller's variable and unrelated names
-  such as `outgoingWorld` keep theirs. Use it only with the directional rule: the
-  compatible rule's strict style still requires the prefixes.
+  such as `outgoingWorld` keep theirs. Parameters of `extern slang` functions keep
+  the names of their Slang module.
+- **Labels from an older SDK.** A copied project may still write
+  `outAreaWorld = out area` for an SDK parameter now named `areaWorld`. The label
+  binds that parameter and is rewritten to its current name. A parameter spelled
+  exactly like the label always wins.
 - **Several programs** are planned together, so text that programs compile with
   different configurations is edited only where they agree.
 - **Checked before it is offered.** The edited programs must resolve every
@@ -1111,7 +1122,7 @@ groupshared uint32 bins[BIN_COUNT] = 0;
 RWStructuredBuffer<uint32> counters;
 
 uint32 ticket = 0;
-InterlockedAdd(counters[0], 1, out ticket);
+InterlockedAdd(destination = counters[0], value = 1, original => ticket);
 InterlockedMax(bins[groupIndex % BIN_COUNT], value);
 ```
 
@@ -1409,9 +1420,9 @@ The IR is internal. It is the seam for direct backends later.
 | Shifts by a runtime count | The count masked to the operand's width: `value << (count & 31u)` |
 | `[[fallthrough]]` | The next case's statements are copied into the case, each case's statements in their own block, so no target needs switch fallthrough |
 | `image.GetDimensions()` | A generated `_luslDimensionsN(image)` per resource type that calls Slang's `GetDimensions(out ...)` and returns the size |
-| `InterlockedAdd(counters[i], 1, out original)` | `original = counters[i].add(1u)` on `Atomic<T>` storage; Slang's `InterlockedAdd(...)` for `extern slang` storage |
+| `InterlockedAdd(destination = counters[i], value = 1, original => original)` | `original = counters[i].add(1u)` on `Atomic<T>` storage; Slang's `InterlockedAdd(...)` for `extern slang` storage |
 | An `Interlocked` call with a call inside an argument, when the arguments are reordered, the operation is an exchange, or the original's target contains the call | A block that first evaluates the values and the indices of both targets into `_luslArgumentN` locals, in written order. A `for` header has no room for the block, so reordered arguments with calls are `invalid-atomic` there |
-| `InterlockedExchange(counters[i], value, out original)` | A `__target_switch`: SPIR-V, whose compare-exchange is strong, exchanges through a compare-exchange loop, because the pinned Slang (2026.1.2) crashes emitting SPIR-V 1.3 for a buffer-element exchange whose original is used; other targets call `exchange`. `groupshared` exchanges lower directly |
+| `InterlockedExchange(destination = counters[i], value = value, original => original)` | A `__target_switch`: SPIR-V, whose compare-exchange is strong, exchanges through a compare-exchange loop, because the pinned Slang (2026.1.2) crashes emitting SPIR-V 1.3 for a buffer-element exchange whose original is used; other targets call `exchange`. `groupshared` exchanges lower directly |
 | `barrier groupshared;`, `barrier all;` | `GroupMemoryBarrierWithGroupSync();`, `AllMemoryBarrierWithGroupSync();` |
 | `groupshared T name = 0;` | Every compute entry point that reaches the variable, through any calls, clears it first: each thread zeroes a strided slice of its elements, then `GroupMemoryBarrierWithGroupSync()`. The entry point reuses its `GroupIndex` parameter, or gains a hidden `SV_GroupIndex` one. `= void` variables are not cleared |
 | Fields inside methods | `this.Field`, `this.Method(...)` |
@@ -1530,7 +1541,7 @@ When a compute or ray shader on Metal or WebGPU needs extended precision (for
 example propagation phase over thousands of wavelengths from `float32`
 positions), use FoundationMath's explicit
 [`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
-(`double_float.slang` / `math.luslh`). It stores a canonical pair of `float32`
+(`double_float.slang` / `foundation_math.luslh`). It stores a canonical pair of `float32`
 values (~48 significant bits) and never substitutes implicitly for `float64`.
 Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
 error-free transforms; Metal vertex and fragment stages compile with fast math
@@ -1602,7 +1613,7 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
   - `--define NAME=VALUE` passes a configuration value; repeat it for more.
   - `--style strict|warn|off` selects the [style setting](#style-rules).
   - `--argument-bindings compatible|directional` selects the
-    [argument rule](#argument-rules); `compatible` is the default.
+    [argument rule](#argument-rules); `directional` is the default.
   - `--bounds-checks` emits [development bounds checks](#development-bounds-checks).
   - `--byte-address-record STRUCT` makes `lower` spell the structured buffers of
     that struct as [byte-address records](#byte-address-records); repeat it for
@@ -1627,9 +1638,11 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
   modules together:
   - by default it prints the changes as a diff, and what it left unchanged with
     the reason; `--check` fails when there are changes and `--write` applies them;
-  - with `--argument-bindings directional` it also drops the `out` and `inout`
-    prefixes of parameter names. A header's parameters keep theirs unless
-    `--all-callers` says that the listed modules are all that include it;
+  - it reads every older form and also drops the `out` and `inout` prefixes of
+    parameter names. A header's parameters keep theirs unless `--all-callers` says
+    that the listed modules are all that include it;
+  - `--argument-bindings compatible` rewrites the calls and keeps every parameter
+    name;
   - `--group` starts another set of modules with its own `--define` and
     `--include-directory` options, for programs with different configurations.
 
@@ -1917,10 +1930,14 @@ anything. The native worker does the same for requests it receives.
 
 ## SDK declarations
 
-The SDK's `.luslh` headers are generated from Slang reflection, so they cannot
-drift from the Slang they declare.
+LUSL is the default for game shaders and shared libraries. Include
+`foundation_math.luslh` in place of the retired `math.luslh`. A standalone
+installed CMake project can pass `INCLUDES "${Ludus_DIR}/shaders"` to
+`ludus_compile_shader`. Slang projects keep including `math.slang`, which the
+SDK ships at the same public path. Both languages call the implementation in
+[math.lusl](../../../modules/foundation/math/shaders/math.lusl).
 
-`math.luslh` declares FoundationMath's `math.slang` for LUSL:
+`foundation_math.luslh` declares FoundationMath's `math.slang` for LUSL:
 - its [shader math and numeric constants](#shader-math-and-numeric-constants), plus constants such as
   `RANDOM_MAX_DIMENSION`;
 - `RandomAddress`;
@@ -1940,7 +1957,7 @@ unit-based threshold. The three-argument `NearlyEqual` overload compares
 reject non-finite operands and negative or non-finite tolerances.
 
 ```c
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 bool AreEdgeEndpointsNear(in float32x3 firstWorld,
                           in float32x3 secondWorld,
@@ -1954,14 +1971,14 @@ Slang shaders call the same overloads via `#include "math.slang"`.
 
 #### Colors
 
-`math.luslh` declares `space LinearRgb;`, the linear RGB space of shading
+`foundation_math.luslh` declares `space LinearRgb;`, the linear RGB space of shading
 colors. Tag a color `float32x3<LinearRgb>`, or `float32x4<LinearRgb>` with
 alpha. Like any [coordinate space](../../architecture/shading-language.md#matrices-and-coordinate-spaces),
 the tag is erased when LUSL lowers to Slang. The compiler rejects a color that
 meets a value in another space, such as a position in `World`.
 
 ```c
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 float32x3 Glow(in float32x3 radiance)
 {
@@ -1981,7 +1998,7 @@ include it by name, because includes resolve beside the including file.
 
 #### Shader math and numeric constants
 
-Include `math.luslh` in LUSL or `math.slang` in Slang. The headers expose the
+Include `foundation_math.luslh` in LUSL or `math.slang` in Slang. The headers expose the
 same typed constants for their shared scalar types.
 
 | Group | Constants |
@@ -2010,8 +2027,7 @@ specific target with Slang. Slang also exposes `INT8_MIN`, `INT8_MAX`, and
 
 `renderer_reference_bindings.luslh` declares the renderer reference kernels' bindings and Slang libraries
 (`renderer_reference_bindings.slang`) for `renderer_reference_transport.luslh`: the `Parameters` fields and
-buffers as `extern slang` variables, then the libraries' types, constants and functions. Its template reflects the
-bindings file with a `@prelude` prototype of `SceneValue`, the kernel callback the libraries call.
+buffers as `extern slang` variables, then the libraries' types, constants and functions. The import test supplies the `SceneValue` prototype that the kernel provides.
 `renderer_reference_optical_bindings.luslh` adds the wave scene queries of the optical kernel.
 
 `ray_shader.luslh` declares the ray callback types `Ray`, `RayLaunch` and
@@ -2041,7 +2057,7 @@ wrapper includes `scene_shader.slang` before any callback:
 See [Migrate existing shader draws](../../development/render-graph-authoring.md#migrate-existing-shader-draws)
 for the call replacements in existing Slang and LUSL projects.
 
-It includes `math.luslh`. A scene-interface program includes
+It includes `foundation_math.luslh`. A scene-interface program includes
 `scene_payload.luslh`, which adds the default `ScenePayload` and
 `TraceAndShade`; a graph with an authored payload source declares its own
 `ScenePayload` and `TraceAndShade` in a path-less block instead:
@@ -2049,9 +2065,9 @@ It includes `math.luslh`. A scene-interface program includes
 ```c
 #include "scene_payload.luslh"
 
-void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext queries, inout ScenePayload payload)
 {
-    inoutPayload.Radiance = EvaluateEnvironment(scene, ray.DirectionWorld);
+    payload.Radiance = EvaluateEnvironment(scene, ray.DirectionWorld);
 }
 ```
 
@@ -2063,62 +2079,14 @@ The scene ray wrapper defines them before it includes the build's generated
 query entry. Neither query declares a default for `excludedTriangles`, so a
 provider passes that argument explicitly.
 
-**How the headers are generated.** Each header has a template beside it,
-`<name>.luslh.in`: the header with its `extern slang` blocks written as
-directives.
-
-```c
-// LUSL declarations of FoundationMath's shader library (math.slang) ...
-#pragma once
-
-@extern "math.slang"
-@declare PI FLOAT_EXPONENT_BITS RANDOM_MAX_DIMENSION
-
-/// One addressed draw of the counter-based random generator.
-@declare RandomAddress
-@declare ComputeErrorFunction IsFiniteBits MultiplyWide
-@end
-```
-
-- `@extern "file.slang"` opens a block that names the file; `@extern from
-  "file.slang"` opens a path-less block and only reflects the file.
-- `@declare` names functions (every overload), structs, enums and
-  `static const` constants of that file, in the order to declare them.
-  Comments, blank lines and hand-written declarations, such as `TraceAndShade`
-  which the scene wrapper defines, are copied. `@end` closes the block.
-- `@search "directory"` adds a directory that includes resolve in, by file
-  name, as the render-graph build stages its flat helper directory.
-- `@prelude <Slang text>` places text before the reflected file, reproducing
-  what a wrapper declares first: `scene_shader.slang` reads uniforms that the
-  ray wrapper's `renderer_gpu_preview.slang` declares.
-- `@macro uint32 NAME = MACRO from "file"` emits a LUSL constant with the
-  value of a C macro, reflected through a probe module. The LUSL name must
-  differ from the macro's, which the generated Slang would expand.
-- `tools/lusl-declarations` loads the Slang file through
-  `shader_compiler::Compiler::ReflectDeclarations`, which walks Slang's
-  declaration reflection: return and parameter types with `in`/`out`/`inout`,
-  struct fields, and constant types, spelled as LUSL. Generic declarations are
-  skipped. One call reports at most `MAX_REFLECTED_DECLARATIONS` declarations
-  (4096; `scene_shader.slang` and its includes hold about 1030) and
-  `MAX_REFLECTED_MEMBERS` parameters and fields; a larger module fails with a
-  diagnostic that names the limit to raise.
-- `cmake/shaders/generate_luslh.py` expands the templates and wraps long
-  signatures one parameter per line. A name the file does not declare, a
-  resource or other type LUSL cannot spell, or an array (LUSL needs a named
-  size) is an error that names the template line.
-- The generated headers are checked in and installed as before. A change to
-  any Slang file or C header a template reflects, such as a new `RayLaunch`
-  field in `scene_shader.slang`, must regenerate them in the same commit. In a
-  shader-worker build (which links Slang), one command rewrites them:
-
-  ```bash
-  cmake --build out/build/<preset> --target ludus_generate_luslh
-  ```
-
-  The CTest `lusl_declarations_tests` regenerates them in memory and fails when
-  one is stale, naming that command. It carries the `generated-source` label,
-  which every pull request's Editor build runs
-  ([generated sources](../../development/continuous-integration.md#generated-sources)).
+**Maintaining an import.** Edit the LUSL owner and regenerate the Slang
+module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).
+A compatible implementation edit leaves the public header alone. For a new
+public symbol, add its import to the corresponding `.luslh` and list the
+symbol in [public_imports.json](../../../tools/lusl-declarations/public_imports.json).
+The `lusl_declarations_tests` check independently reflects each published
+module with its wrapper prelude and compares every listed overload, type
+and layout value. Reflection never writes the SDK headers.
 
 ## Interfaces and templates
 
@@ -2503,7 +2471,8 @@ skip or inspection of the Metal intermediate leaves that gap open.
   source and checked again;
 - directional argument bindings under both argument rules: each operator and
   repair, naming at every style setting, atomic labels, evaluation order, and
-  the same generated Slang as the marked calls (`directional_argument_tests.cpp`);
+  the same generated Slang as the marked calls, and labels that keep a dropped
+  prefix (`directional_argument_tests.cpp`);
 - the parameter occurrences and resolved arguments published to tools
   (`parameter_binding_tests.cpp`);
 - the argument migration: whole calls, renames, each reason to leave text

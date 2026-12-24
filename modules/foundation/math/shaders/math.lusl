@@ -1,0 +1,628 @@
+#pragma once
+
+// GPU counterparts of FoundationMath operations.
+/// Ratio of a circle's circumference to its diameter.
+static const float32 PI = 3.14159265358979323846;
+/// Full turn in radians.
+static const float32 TAU = 2 * PI;
+/// Quarter turn in radians.
+static const float32 HALF_PI = 0.5 * PI;
+/// Eighth turn in radians.
+static const float32 QUARTER_PI = 0.5 * HALF_PI;
+/// Reciprocal of pi.
+static const float32 INV_PI = 0.31830988618379067154;
+/// Reciprocal of tau.
+static const float32 INV_TAU = 0.5 * INV_PI;
+/// Multiply an angle in degrees by this factor to obtain radians.
+static const float32 DEGREES_TO_RADIANS = 0.01745329251994329577;
+/// Multiply an angle in radians by this factor to obtain degrees.
+static const float32 RADIANS_TO_DEGREES = 57.29577951308232087680;
+/// Base of the natural logarithm.
+static const float32 E = 2.71828182845904523536;
+/// Natural logarithm of two.
+static const float32 LN_2 = 0.69314718055994530942;
+/// Natural logarithm of ten.
+static const float32 LN_10 = 2.30258509299404568402;
+/// Base-two logarithm of e.
+static const float32 LOG2_E = 1.44269504088896340736;
+/// Base-ten logarithm of e.
+static const float32 LOG10_E = 0.43429448190325182765;
+/// Positive square root of two.
+static const float32 SQRT_2 = 1.41421356237309504880;
+/// Reciprocal of the positive square root of two.
+static const float32 INV_SQRT_2 = 0.70710678118654752440;
+
+space LinearRgb;
+
+/// Ratio of a circle's circumference to its diameter in binary64.
+static const float64 PI_F64 = 3.141592653589793238462643383279502884;
+/// Full turn in radians in binary64.
+static const float64 TAU_F64 = 2 * PI_F64;
+/// Quarter turn in radians in binary64.
+static const float64 HALF_PI_F64 = 0.5 * PI_F64;
+/// Eighth turn in radians in binary64.
+static const float64 QUARTER_PI_F64 = 0.5 * HALF_PI_F64;
+/// Reciprocal of pi in binary64.
+static const float64 INV_PI_F64 = 0.318309886183790671537767526745028724;
+/// Reciprocal of tau in binary64.
+static const float64 INV_TAU_F64 = 0.5 * INV_PI_F64;
+/// Multiply an angle in degrees by this binary64 factor to obtain radians.
+static const float64 DEGREES_TO_RADIANS_F64 = 0.017453292519943295769236907684886127;
+/// Multiply an angle in radians by this binary64 factor to obtain degrees.
+static const float64 RADIANS_TO_DEGREES_F64 = 57.29577951308232087679815481410517033;
+/// Base of the natural logarithm in binary64.
+static const float64 E_F64 = 2.718281828459045235360287471352662498;
+/// Natural logarithm of two in binary64.
+static const float64 LN_2_F64 = 0.693147180559945309417232121458176568;
+/// Natural logarithm of ten in binary64.
+static const float64 LN_10_F64 = 2.302585092994045684017991454684364208;
+/// Base-two logarithm of e in binary64.
+static const float64 LOG2_E_F64 = 1.442695040888963407359924681001892137;
+/// Base-ten logarithm of e in binary64.
+static const float64 LOG10_E_F64 = 0.434294481903251827651128918916605082;
+/// Positive square root of two in binary64.
+static const float64 SQRT_2_F64 = 1.414213562373095048801688724209698079;
+/// Reciprocal of the positive square root of two in binary64.
+static const float64 INV_SQRT_2_F64 = 0.707106781186547524400844362104849039;
+
+/// Gap between one and the next larger binary16 value.
+static const float16 FLOAT16_EPSILON = 0.0009765625;
+/// Smallest positive normal binary16 value.
+static const float16 FLOAT16_MIN_NORMAL = 6.103515625e-05;
+/// Largest finite binary16 value.
+static const float16 FLOAT16_MAX = 65504.0;
+/// Gap between one and the next larger binary32 value.
+static const float32 FLOAT32_EPSILON = 1.1920928955078125e-07;
+/// Smallest positive normal binary32 value.
+static const float32 FLOAT32_MIN_NORMAL = 1.1754943508222875e-38;
+/// Largest finite binary32 value.
+static const float32 FLOAT32_MAX = 3.4028234663852886e+38;
+/// Gap between one and the next larger binary64 value.
+static const float64 FLOAT64_EPSILON = 2.220446049250313e-16;
+/// Smallest positive normal binary64 value.
+static const float64 FLOAT64_MIN_NORMAL = 2.2250738585072014e-308;
+/// Largest finite binary64 value.
+static const float64 FLOAT64_MAX = 1.7976931348623157e+308;
+
+/// Least signed 16-bit integer.
+static const int16 INT16_MIN = -32768;
+/// Greatest signed 16-bit integer.
+static const int16 INT16_MAX = 32767;
+/// Greatest unsigned 16-bit integer.
+static const uint16 UINT16_MAX = 65535;
+/// Least signed 32-bit integer.
+static const int32 INT32_MIN = -2147483647 - 1;
+/// Greatest signed 32-bit integer.
+static const int32 INT32_MAX = 2147483647;
+/// Greatest unsigned 32-bit integer.
+static const uint32 UINT32_MAX = 0xffffffff;
+/// Least signed 64-bit integer.
+static const int64 INT64_MIN = -9223372036854775807 - 1;
+/// Greatest signed 64-bit integer.
+static const int64 INT64_MAX = 9223372036854775807;
+/// Greatest unsigned 64-bit integer.
+extern slang
+{
+    static const uint64 UINT64_MAX;
+};
+
+// The golden angle pi * (3 - sqrt(5)), which spreads successive azimuths of a sunflower (Vogel) disk evenly.
+static const float32 GOLDEN_ANGLE_RADIANS = 2.39996322972865332;
+// Thanks to Milton Abramowitz and Irene A. Stegun (eds.), Handbook of Mathematical
+// Functions, NBS Applied Mathematics Series 55 (1964), p.299, equation 7.1.26:
+// https://digital.library.unt.edu/ark:/67531/metadc40302/ . Independently evaluate
+// the published erf approximation (real-arithmetic absolute error <= 1.5e-7).
+// Binary32 rounding adds to that bound; CPU libm remains the independent oracle.
+static const float32 ERROR_FUNCTION_P = 0.3275911;
+static const float32 ERROR_FUNCTION_A1 = 0.254829592;
+static const float32 ERROR_FUNCTION_A2 = -0.284496736;
+static const float32 ERROR_FUNCTION_A3 = 1.421413741;
+static const float32 ERROR_FUNCTION_A4 = -1.453152027;
+static const float32 ERROR_FUNCTION_A5 = 1.061405429;
+float32 ComputeErrorFunction(float32 value)
+{
+    if (value == 0)
+        return value;
+    float32 magnitude = abs(value);
+    float32 t = 1 / (1 + ERROR_FUNCTION_P * magnitude);
+    float32 polynomial =
+        ((((ERROR_FUNCTION_A5 * t + ERROR_FUNCTION_A4) * t + ERROR_FUNCTION_A3) * t + ERROR_FUNCTION_A2) * t +
+         ERROR_FUNCTION_A1) *
+        t;
+    float32 result = 1 - polynomial * exp(-magnitude * magnitude);
+    return value < 0 ? -result : result;
+}
+static const uint32 FLOAT_EXPONENT_BITS = 0x7f800000;
+// Finite test on the representation, which fast-math compilation cannot assume away.
+bool IsFiniteBits(float32 value)
+{
+    return (asuint(value) & FLOAT_EXPONENT_BITS) != FLOAT_EXPONENT_BITS;
+}
+bool IsFiniteBits(float32x2 value)
+{
+    return IsFiniteBits(value.x) == true && IsFiniteBits(value.y) == true;
+}
+bool IsFiniteBits(float32x4 value)
+{
+    return IsFiniteBits(value.x) == true && IsFiniteBits(value.y) == true && IsFiniteBits(value.z) == true && IsFiniteBits(value.w) == true;
+}
+bool IsFiniteBits(float32x3 value)
+{
+    return IsFiniteBits(value.x) == true && IsFiniteBits(value.y) == true && IsFiniteBits(value.z) == true;
+}
+// Strip the sign bit before comparing the IEEE binary32 infinity and NaN encodings.
+static const uint32 FLOAT_MAGNITUDE_BITS = 0x7fffffff;
+bool IsNanBits(float32 value)
+{
+    return (asuint(value) & FLOAT_MAGNITUDE_BITS) > FLOAT_EXPONENT_BITS;
+}
+bool IsInfBits(float32 value)
+{
+    return (asuint(value) & FLOAT_MAGNITUDE_BITS) == FLOAT_EXPONENT_BITS;
+}
+
+/// Compare finite scalars using the larger of the absolute tolerance and the relative tolerance times the
+/// larger operand magnitude. Both tolerances must be finite and nonnegative. Arithmetic uses binary32.
+bool NearlyEqual(float32 first, float32 second, float32 absoluteTolerance, float32 relativeTolerance)
+{
+    if (IsFiniteBits(first) == false || IsFiniteBits(second) == false || IsFiniteBits(absoluteTolerance) == false ||
+        IsFiniteBits(relativeTolerance) == false || absoluteTolerance < 0 || relativeTolerance < 0)
+    {
+        return false;
+    }
+
+    float32 difference = abs(first - second);
+    float32 scale = max(abs(first), abs(second));
+    if (IsFiniteBits(difference) == false)
+    {
+        // A finite absolute tolerance cannot cover an overflowing difference.
+        // Halve the operands before subtraction so both sides can be compared in range.
+        if (relativeTolerance >= 2)
+        {
+            return true;
+        }
+        float32 halfDifference = abs((first * 0.5) - (second * 0.5));
+        float32 halfScale = (scale * 0.5);
+        return halfDifference <= relativeTolerance * halfScale;
+    }
+    return difference <= max(absoluteTolerance, relativeTolerance * scale);
+}
+
+/// Compare finite positions by Euclidean distance. The nonnegative, finite tolerance uses world units.
+/// A zero tolerance requires coincident positions.
+bool NearlyEqual(float32x3 firstWorld, float32x3 secondWorld, float32 toleranceWorld)
+{
+    if (IsFiniteBits(firstWorld) == false || IsFiniteBits(secondWorld) == false ||
+        IsFiniteBits(toleranceWorld) == false || toleranceWorld < 0)
+    {
+        return false;
+    }
+
+    float32x3 differenceWorld = abs(firstWorld - secondWorld);
+    if (any(differenceWorld > float32x3(toleranceWorld)) == true)
+    {
+        return false;
+    }
+    if (toleranceWorld == 0)
+    {
+        return true;
+    }
+
+    // Scale before squaring to keep the distance test in range for large and small tolerances.
+    float32x3 normalizedDifference = differenceWorld / toleranceWorld;
+    return dot(normalizedDifference, normalizedDifference) <= 1;
+}
+
+float32x3 NormalizeOrZero(float32x3 v)
+{
+    float32 s = dot(v, v);
+    return s > 0 ? v * rsqrt(s) : float32x3(0);
+}
+// A unit (cos, sin) pair for a finite angle in turns. Evaluate Taylor series through sine x^9 and
+// cosine x^8 after reducing to the nearest quadrant, where |x| <= pi/4. This keeps both the
+// phase and length accurate on backends with lower-precision sine and cosine instructions.
+static const uint32 THREE_QUARTER_TURN_QUADRANT = 3;
+float32x2 ComputeUnitAzimuth(float32 angleTurns)
+{
+    static const uint32 QUADRANT_COUNT = 4;
+    static const float32 QUARTER_TURN = 0.25;
+    static const float32 SINE_CUBIC = -1.0 / 6;
+    static const float32 SINE_QUINTIC = 1.0 / 120;
+    static const float32 SINE_SEPTIC = -1.0 / 5040;
+    static const float32 SINE_NONIC = 1.0 / 362880;
+    static const float32 COSINE_QUARTIC = 1.0 / 24;
+    static const float32 COSINE_SEXTIC = -1.0 / 720;
+    static const float32 COSINE_OCTIC = 1.0 / 40320;
+    float32 wrappedTurns = frac(angleTurns);
+    uint32 nearestQuadrant = uint32(floor(wrappedTurns * float32(QUADRANT_COUNT) + 0.5));
+    float32 angleRadians = (wrappedTurns - QUARTER_TURN * float32(nearestQuadrant)) * TAU;
+    float32 square = angleRadians * angleRadians;
+    float32 sine = angleRadians *
+        (1 + square * (SINE_CUBIC + square * (SINE_QUINTIC + square * (SINE_SEPTIC + square * SINE_NONIC))));
+    float32 cosine = 1 + square * (-0.5 + square * (COSINE_QUARTIC + square * (COSINE_SEXTIC + square * COSINE_OCTIC)));
+    float32x2 pair = normalize(float32x2(cosine, sine));
+    switch (nearestQuadrant)
+    {
+        case 1:
+            return float32x2(-pair.y, pair.x);
+        case 2:
+            return -pair;
+        case THREE_QUARTER_TURN_QUADRANT:
+            return float32x2(pair.y, -pair.x);
+        default:
+            return pair;
+    }
+}
+bool HasPositiveComponent(float32x3 v)
+{
+    return any(v > float32x3(0));
+}
+// Arctangent within 3 ulp on every backend, measured against float64 over float32 inputs of
+// magnitude 1e-6 to 1e6. Vulkan bounds atan only to 4096 ulp; Mesa lowers it to a polynomial
+// whose absolute error reaches 3.3e-6 near |x| = 1 on lavapipe 25.2, and differences of such
+// angles lose that much in every result. Thanks to Stephen L. Moshier, Cephes Math Library,
+// single precision atanf.c, https://www.netlib.org/cephes/ (single.tgz): reduction by
+// tan(3 pi / 8) and tan(pi / 8) to |x| <= tan(pi / 8), then its odd degree-9 polynomial.
+static const float32 ARCTANGENT_UPPER_REDUCTION = 2.414213562373095; // tan(3 pi / 8)
+static const float32 ARCTANGENT_LOWER_REDUCTION = 0.4142135623730950; // tan(pi / 8)
+// Odd polynomial coefficients of x^9, x^7, x^5 and x^3; the x coefficient is one.
+static const float32 ARCTANGENT_COEFFICIENT_9 = 8.05374449538e-2;
+static const float32 ARCTANGENT_COEFFICIENT_7 = -1.38776856032e-1;
+static const float32 ARCTANGENT_COEFFICIENT_5 = 1.99777106478e-1;
+static const float32 ARCTANGENT_COEFFICIENT_3 = -3.33329491539e-1;
+float32 ComputeArctangent(float32 x)
+{
+    float32 magnitude = abs(x);
+    float32 offset = 0;
+    float32 reduced = magnitude;
+    if (magnitude > ARCTANGENT_UPPER_REDUCTION)
+    {
+        offset = 0.5 * PI;
+        reduced = -1.0 / magnitude;
+    }
+    else if (magnitude > ARCTANGENT_LOWER_REDUCTION)
+    {
+        offset = 0.25 * PI;
+        reduced = (magnitude - 1.0) / (magnitude + 1.0);
+    }
+    float32 square = reduced * reduced;
+    float32 polynomial = ARCTANGENT_COEFFICIENT_9 * square + ARCTANGENT_COEFFICIENT_7;
+    polynomial = polynomial * square + ARCTANGENT_COEFFICIENT_5;
+    polynomial = polynomial * square + ARCTANGENT_COEFFICIENT_3;
+    float32 result = offset + (polynomial * square * reduced + reduced);
+    return x < 0 ? -result : result;
+}
+// Standard normal quantile. Thanks to Michael J. Wichura, "Algorithm AS 241: The Percentage Points of the Normal
+// Distribution", Journal of the Royal Statistical Society, Series C (Applied Statistics) 37(3), 1988, pp. 477-484,
+// https://doi.org/10.2307/2347330 : PPND16's three degree-7 rational approximations, with the published coefficients.
+// The GPU counterpart of ComputeStandardNormalQuantile(float32) in ludus/foundation/math/scalar.hpp, which evaluates
+// the same polynomials in the same Horner order; scalar_tests.cpp checks that overload against the float64 one and
+// the normal CDF. Each helper lists its coefficients from the highest degree to the constant term.
+float32 EvaluateQuantileCentralNumerator(float32 x)
+{
+    float32 result = 2.5090809287301226727e+3;
+    result = result * x + 3.3430575583588128105e+4;
+    result = result * x + 6.7265770927008700853e+4;
+    result = result * x + 4.5921953931549871457e+4;
+    result = result * x + 1.3731693765509461125e+4;
+    result = result * x + 1.9715909503065514427e+3;
+    result = result * x + 1.3314166789178437745e+2;
+    result = result * x + 3.3871328727963666080e+0;
+    return result;
+}
+float32 EvaluateQuantileCentralDenominator(float32 x)
+{
+    float32 result = 5.2264952788528545610e+3;
+    result = result * x + 2.8729085735721942674e+4;
+    result = result * x + 3.9307895800092710610e+4;
+    result = result * x + 2.1213794301586595867e+4;
+    result = result * x + 5.3941960214247511077e+3;
+    result = result * x + 6.8718700749205790830e+2;
+    result = result * x + 4.2313330701600911252e+1;
+    result = result * x + 1.0;
+    return result;
+}
+float32 EvaluateQuantileIntermediateNumerator(float32 x)
+{
+    float32 result = 7.74545014278341407640e-4;
+    result = result * x + 2.27238449892691845833e-2;
+    result = result * x + 2.41780725177450611770e-1;
+    result = result * x + 1.27045825245236838258e+0;
+    result = result * x + 3.64784832476320460504e+0;
+    result = result * x + 5.76949722146069140550e+0;
+    result = result * x + 4.63033784615654529590e+0;
+    result = result * x + 1.42343711074968357734e+0;
+    return result;
+}
+float32 EvaluateQuantileIntermediateDenominator(float32 x)
+{
+    float32 result = 1.05075007164441684324e-9;
+    result = result * x + 5.47593808499534494600e-4;
+    result = result * x + 1.51986665636164571966e-2;
+    result = result * x + 1.48103976427480074590e-1;
+    result = result * x + 6.89767334985100004550e-1;
+    result = result * x + 1.67638483018380384940e+0;
+    result = result * x + 2.05319162663775882187e+0;
+    result = result * x + 1.0;
+    return result;
+}
+float32 EvaluateQuantileTailNumerator(float32 x)
+{
+    float32 result = 2.01033439929228813265e-7;
+    result = result * x + 2.71155556874348757815e-5;
+    result = result * x + 1.24266094738807843860e-3;
+    result = result * x + 2.65321895265761230930e-2;
+    result = result * x + 2.96560571828504891230e-1;
+    result = result * x + 1.78482653991729133580e+0;
+    result = result * x + 5.46378491116411436990e+0;
+    result = result * x + 6.65790464350110377720e+0;
+    return result;
+}
+float32 EvaluateQuantileTailDenominator(float32 x)
+{
+    float32 result = 2.04426310338993978564e-15;
+    result = result * x + 1.42151175831644588870e-7;
+    result = result * x + 1.84631831751005468180e-5;
+    result = result * x + 7.86869131145613259100e-4;
+    result = result * x + 1.48753612908506148525e-2;
+    result = result * x + 1.36929880922735805310e-1;
+    result = result * x + 5.99832206555887937690e-1;
+    result = result * x + 1.0;
+    return result;
+}
+/// Inverse standard normal CDF: the x with Phi(x) = probability, for probability in the open interval (0, 1). Metal
+/// compiles with fast math, so there is no NaN sentinel: 0, 1 and values outside the interval return 0. A caller
+/// mapping a [0, 1) random number moves it into the open interval first.
+float32 ComputeStandardNormalQuantile(float32 probability)
+{
+    static const float32 CENTRAL_LIMIT = 0.425;
+    static const float32 CENTRAL_OFFSET = 0.180625; // 0.425^2
+    static const float32 INTERMEDIATE_LIMIT = 5;
+    static const float32 INTERMEDIATE_OFFSET = 1.6;
+    if (probability <= 0 || probability >= 1)
+        return 0;
+    float32 q = probability - 0.5;
+    if (abs(q) <= CENTRAL_LIMIT)
+    {
+        float32 r = CENTRAL_OFFSET - q * q;
+        return q * EvaluateQuantileCentralNumerator(r) / EvaluateQuantileCentralDenominator(r);
+    }
+    // The smaller tail probability, so that 1 - probability does not cancel below the median.
+    float32 tail = q < 0 ? probability : 1 - probability;
+    float32 r = sqrt(-log(tail));
+    float32 magnitude;
+    if (r <= INTERMEDIATE_LIMIT)
+    {
+        r -= INTERMEDIATE_OFFSET;
+        magnitude = EvaluateQuantileIntermediateNumerator(r) / EvaluateQuantileIntermediateDenominator(r);
+    }
+    else
+    {
+        r -= INTERMEDIATE_LIMIT;
+        magnitude = EvaluateQuantileTailNumerator(r) / EvaluateQuantileTailDenominator(r);
+    }
+    return q < 0 ? -magnitude : magnitude;
+}
+// Decode a channel known to be in [0, 1]. Thanks to W3C, "CSS Color Module
+// Level 4", section 10.2, https://www.w3.org/TR/css-color-4/#predefined-sRGB,
+// for the piecewise transfer. GPU pow/division can round encoded white above one;
+// preserve exact endpoints and bound only normalized color, never radiance.
+float32 DecodeNormalizedSrgb(float32 value)
+{
+    static const float32 LINEAR_THRESHOLD = .04045;
+    static const float32 LINEAR_SCALE = 12.92;
+    static const float32 POWER_OFFSET = .055;
+    static const float32 POWER_SCALE = 1.055;
+    static const float32 GAMMA = 2.4;
+    if (value == 0 || value == 1)
+        return value;
+    float32 linear = value <= LINEAR_THRESHOLD ? value / LINEAR_SCALE : pow((value + POWER_OFFSET) / POWER_SCALE, GAMMA);
+    return clamp(linear, 0, 1);
+}
+// Match the bounded CPU contract for callers with unvalidated input.
+float32 DecodeSrgb(float32 value)
+{
+    static const uint32 INVALID_COLOR_BITS = 0x7fc00000;
+    // Setting every exponent bit and the quiet bit makes a NaN from any input. WGSL constant expressions
+    // cannot hold NaN, so Dawn rejects a constant bitcast to NaN when it creates the shader module; derive
+    // the bits from the runtime value. Its sign and other payload bits do not affect the not-finite contract.
+    if (IsFiniteBits(value) == false || value < 0 || value > 1)
+        return asfloat(asuint(value) | INVALID_COLOR_BITS);
+    return DecodeNormalizedSrgb(value);
+}
+// Exact 32x32->64-bit product from 16-bit limbs, because WGSL has no 64-bit
+// integers. Every partial sum stays below 2^32: a limb product is at most
+// (2^16-1)^2 = 2^32-2^17+1 and each added carry/middle term is below 2^16.
+void MultiplyWide(uint32 a, uint32 b, out uint32 low, out uint32 high)
+{
+    uint32 aLow = a & 0xffff;
+    uint32 aHigh = a >> 16;
+    uint32 bLow = b & 0xffff;
+    uint32 bHigh = b >> 16;
+    uint32 partial = aLow * bLow;
+    uint32 lowest = partial & 0xffff;
+    uint32 carry = partial >> 16;
+    partial = aHigh * bLow + carry;
+    uint32 middle = partial & 0xffff;
+    high = partial >> 16;
+    partial = aLow * bHigh + middle;
+    high += aHigh * bHigh + (partial >> 16);
+    low = (partial << 16) | lowest;
+}
+
+// Addressed random v1 for kernels: a bit-exact port of FoundationMath's
+// ludus/foundation/math/addressed_random.hpp, not a separate visual hash.
+// docs/architecture/randomness.md#gpu-addressed-sampling owns the contract;
+// renderer GPU tests compare this code with the CPU reference and pinned
+// Random123 known answers. The owner's C++ constants define these values;
+// those tests read the shader copies back and compare them.
+static const uint32 RANDOM_ADDRESS_LAYOUT_VERSION = 1;
+static const uint32 RANDOM_BOUNDED_MAPPING_VERSION = 1;
+// Largest Dimension in layout v1 (the CPU field is uint16).
+static const uint32 RANDOM_MAX_DIMENSION = 0xffff;
+// Retry budget of TrySampleRandomBounded: attempts 0..65535.
+static const uint32 RANDOM_ATTEMPT_COUNT = 0x10000;
+
+// CPU RandomAddress with Scope split into (low32, high32) words. WGSL has no
+// uint64, so a 64-bit scope is carried as two explicit words; a 32-bit owner
+// identity passes uint2(identity, 0). Dimension must not exceed
+// RANDOM_MAX_DIMENSION. Check IsRandomAddressInRange (or use the bounded sampler,
+// which checks it) before relying on a computed dimension.
+struct RandomAddress
+{
+    uint32x2 Scope;
+    uint32 Event;
+    uint32 Dimension;
+};
+
+RandomAddress MakeRandomAddress(uint32x2 scope, uint32 event, uint32 dimension)
+{
+    RandomAddress address = void;
+    address.Scope = scope;
+    address.Event = event;
+    address.Dimension = dimension;
+    return address;
+}
+
+bool IsRandomAddressInRange(RandomAddress address)
+{
+    return address.Dimension <= RANDOM_MAX_DIMENSION;
+}
+
+// Thanks to John K. Salmon et al., "Parallel Random Numbers: As Easy as 1, 2, 3",
+// SC11 (2011), section 4.3, Philox4x32-10; constants and round order match the
+// CPU reference, which pins Random123 revision 9545ff6413f258be2f04c1d319d99aaef7521150.
+// https://www.thesalmons.org/john/random123/papers/random123sc11.pdf
+// key.x/key.y are the low/high words of the CPU RandomKey value.
+uint32x4 Philox4x32(uint32x4 counter, uint32x2 key)
+{
+    for (uint32 roundIndex = 0; roundIndex < 10; ++roundIndex)
+    {
+        uint32 product0Low;
+        uint32 product0High;
+        uint32 product1Low;
+        uint32 product1High;
+        MultiplyWide(a = 0xd2511f53, b = counter.x, low => product0Low, high => product0High);
+        MultiplyWide(a = 0xcd9e8d57, b = counter.z, low => product1Low, high => product1High);
+        counter = uint32x4(product1High ^ counter.y ^ key.x, product1Low, product0High ^ counter.w ^ key.y, product0Low);
+        key += uint32x2(0x9e3779b9, 0xbb67ae85);
+    }
+    return counter;
+}
+
+// Layout v1 packing. Masking the dimension to 16 bits makes an out-of-range
+// dimension alias dimension % 65536, exactly like CPU uint16 narrowing; it can
+// never spill into the attempt bits [16,31] and alias another address's retry.
+uint32x4 PackRandomCounter(RandomAddress address, uint32 attempt)
+{
+    return uint32x4(address.Scope.x,
+                    address.Scope.y,
+                    address.Event,
+                    ((address.Dimension & RANDOM_MAX_DIMENSION) >> 2) | (attempt << 16));
+}
+
+// CPU SampleUInt32: attempt zero, lane Dimension & 3.
+uint32 SampleRandomUInt32(uint32x2 key, RandomAddress address)
+{
+    return Philox4x32(PackRandomCounter(address, 0), key)[address.Dimension & 3];
+}
+
+// CPU SampleFloat01 and PCG v1 float conversion: high 24 bits times 2^-24, [0,1).
+float32 RandomFloat01(uint32 bits)
+{
+    return float32(bits >> 8) * (1.0 / 16777216.0);
+}
+
+float32 SampleRandomFloat01(uint32x2 key, RandomAddress address)
+{
+    return RandomFloat01(SampleRandomUInt32(key, address));
+}
+
+// The Slang generic also accepts the SDK parity fixture's forced rejection sources.
+extern slang "math_interop.slang"
+{
+    struct AddressedRandomAttemptSource
+    {
+        uint32x2 Key;
+        RandomAddress Address;
+    };
+    bool TrySampleRandomBoundedFrom(AddressedRandomAttemptSource source, uint32 bound, out uint32 outValue);
+};
+
+// CPU TrySampleBounded in [0,bound). Also returns false for an address outside
+// layout v1, so a computed dimension cannot wrap silently here.
+bool TrySampleRandomBounded(uint32x2 key, RandomAddress address, uint32 bound, out uint32 value)
+{
+    value = 0;
+    if (IsRandomAddressInRange(address) == false)
+        return false;
+    AddressedRandomAttemptSource source = void;
+    source.Key = key;
+    source.Address = address;
+    return TrySampleRandomBoundedFrom(source = source, bound = bound, outValue => value);
+}
+
+static const uint32 FLOAT_MINIMUM_NORMAL_BITS = 0x00800000;
+// Shift binary32 exponents before summing, including when the largest weight is subnormal.
+int32 ComputeWeightExponentOffset(uint32 largestWeightBits)
+{
+    const uint32 unitExponent = asuint(float32(1.0));
+    const uint32 largestExponent = largestWeightBits & FLOAT_EXPONENT_BITS;
+    const uint32 scaleExponent = max(unitExponent + unitExponent - largestExponent, FLOAT_MINIMUM_NORMAL_BITS);
+    return int32(scaleExponent) - int32(unitExponent);
+}
+
+float32 ComputeSubnormalWeightScale(int32 exponentOffset)
+{
+    // Decode subnormal inputs without subnormal arithmetic.
+    return exponentOffset >= 0 ? asfloat(uint32(exponentOffset) + FLOAT_MINIMUM_NORMAL_BITS) : 0;
+}
+
+float32 ScaleNonnegativeWeight(float32 weight, int32 exponentOffset, float32 subnormalScale)
+{
+    const uint32 magnitudeBits = asuint(weight) & FLOAT_MAGNITUDE_BITS;
+    if (magnitudeBits < FLOAT_MINIMUM_NORMAL_BITS)
+        return (float32(magnitudeBits) / float32(FLOAT_MINIMUM_NORMAL_BITS)) * subnormalScale;
+    const int32 scaledBits = int32(magnitudeBits) + exponentOffset;
+    return scaledBits >= int32(FLOAT_MINIMUM_NORMAL_BITS) ? asfloat(uint32(scaledBits)) : 0;
+}
+// UV-derived frame used by renderer raster and ray profiles; see
+// docs/architecture/renderer-systems.md#material-and-lighting-fidelity.
+// Orthonormalizes against the supplied unit normal, preserving mirrored UV sign.
+// Numerically degenerate frames return the original normal without perturbation.
+// Input vectors use Slang copy-in semantics; local edge normalization does not
+// modify the caller. Do not use inout to express read-only input or avoid copies.
+// Thanks to the Slang project, Language Reference, "Declarations", Parameters:
+// https://docs.shader-slang.org/en/stable/external/slang/docs/language-reference/declarations.html#parameters
+float32x3 ApplyNormalWorld(in float32x3 normalWorld,
+                           in float32x3 normalTangent,
+                           in float32x3 edgeUWorld,
+                           in float32x3 edgeVWorld,
+                           in float32x2 edgeUUv,
+                           in float32x2 edgeVUv)
+{
+    // Normalize edge magnitudes before solving; this makes admission independent
+    // of pixel footprint, triangle size and uniform UV tiling scale.
+    float32 uvMagnitude = max(max(abs(edgeUUv.x), abs(edgeUUv.y)), max(abs(edgeVUv.x), abs(edgeVUv.y)));
+    float32 worldMagnitude = max(max(max(abs(edgeUWorld.x), abs(edgeUWorld.y)), abs(edgeUWorld.z)),
+                                 max(max(abs(edgeVWorld.x), abs(edgeVWorld.y)), abs(edgeVWorld.z)));
+    if (uvMagnitude <= 1e-30 || worldMagnitude <= 1e-30)
+        return normalWorld;
+    edgeUUv /= uvMagnitude;
+    edgeVUv /= uvMagnitude;
+    edgeUWorld /= worldMagnitude;
+    edgeVWorld /= worldMagnitude;
+    float32 determinant = edgeUUv.x * edgeVUv.y - edgeUUv.y * edgeVUv.x;
+    if (abs(determinant) <= 1e-6 * max(abs(edgeUUv.x * edgeVUv.y), abs(edgeUUv.y * edgeVUv.x)))
+        return normalWorld;
+    float32x3 tangentWorld = (edgeUWorld * edgeVUv.y - edgeVWorld * edgeUUv.y) / determinant;
+    float32x3 bitangentWorld = (edgeVWorld * edgeUUv.x - edgeUWorld * edgeVUv.x) / determinant;
+    tangentWorld -= normalWorld * dot(normalWorld, tangentWorld);
+    if (dot(tangentWorld, tangentWorld) <= 1e-20)
+        return normalWorld;
+    tangentWorld = NormalizeOrZero(tangentWorld);
+    float32 handedness = dot(cross(normalWorld, tangentWorld), bitangentWorld) < 0 ? -1 : 1;
+    bitangentWorld = cross(normalWorld, tangentWorld) * handedness;
+    return NormalizeOrZero(tangentWorld * normalTangent.x + bitangentWorld * normalTangent.y +
+                           normalWorld * normalTangent.z);
+}

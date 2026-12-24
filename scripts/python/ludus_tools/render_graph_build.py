@@ -189,6 +189,8 @@ class Snapshot:
         # Slang modules lowered from LUSL during this build; they have no file to re-read.
         self.generated = set()
         self.language_tool = None
+        # luslc's --argument-bindings while a migration reads sources from before its default; None for a build.
+        self.argument_rule = None
         self.language_reports = {}
         self.language_configurations = {}
         self.language_resource_headers = {}
@@ -1278,10 +1280,11 @@ def compile_stages(jobs, stage, schemas, snapshot, helper, tools, cancel, worker
 
 def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, cancel=None, luslc=None,
                                 lusl_style='strict', check_ray_targets=True, allow_resource_upgrades=False,
-                                saved_buffer_layouts=()):
+                                saved_buffer_layouts=(), argument_rule=None):
     """Capture graph connections and their shader interfaces before checking the editable sources."""
     manifest = Path(manifest).resolve()
     snapshot = Snapshot(root if root is not None else manifest.parent)
+    snapshot.argument_rule = argument_rule
     require(manifest.is_relative_to(snapshot.root), 'Source', str(manifest), 'manifest outside root')
     manifest_label = manifest.relative_to(snapshot.root).as_posix()
     value = document(snapshot.load(manifest_label), manifest_label)

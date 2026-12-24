@@ -10,7 +10,7 @@ static const uint32 MAX_EDGE_COUNT = 256;
 // The one weight the writer enables; the reader must sample exactly this index.
 static const uint32 SELECTED_WEIGHT = 42;
 
-float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                        in TracePrimaryResources resources)
 {
     if (launch.PositionPixel.x == 0 && launch.PositionPixel.y == 0)

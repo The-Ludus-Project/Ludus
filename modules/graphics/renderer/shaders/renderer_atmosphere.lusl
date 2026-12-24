@@ -4,7 +4,7 @@
 // The transport, celestial, cloud and aurora libraries stay Slang, because the deferred lighting
 // recipes and render-graph helpers include them, and are reached through `extern slang`.
 #include "lighting_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_atmosphere_layout.luslh"
 #include "renderer_deferred_fullscreen.luslh"
 
@@ -536,11 +536,11 @@ float32x4 AtmosphereDisplayMain(in DeferredVarying input)
     float32 angularFootprint = max(length(ddx(directionWorld)), length(ddy(directionWorld)));
     float32 sunCoverage = void;
     float32 sunChord = length(directionWorld - sunWorld);
-    float32x3 solarDisk = EvaluateSolarDisk(sunChord,
-                                            atmosphereView.SolarIlluminance.w,
-                                            max(fwidth(sunChord), DIRECTION_EPSILON),
-                                            angularFootprint,
-                                            out sunCoverage);
+    float32x3 solarDisk = EvaluateSolarDisk(chord            = sunChord,
+                                            chordRadius      = atmosphereView.SolarIlluminance.w,
+                                            chordWidth       = max(fwidth(sunChord), DIRECTION_EPSILON),
+                                            angularFootprint = angularFootprint,
+                                            outCoverage      => sunCoverage);
     float32 moonChord = length(directionWorld - moonWorld);
     float32 moonCoverage = ComputeCelestialDiskCoverage(moonChord,
                                                         atmosphereView.LunarRadiance.w,

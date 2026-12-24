@@ -202,6 +202,8 @@ add_executable(ludus_sdk_random_parity_consumer ../random_parity.cpp)
 target_link_libraries(ludus_sdk_random_parity_consumer PRIVATE Ludus::GraphicsRhi Ludus::FoundationMath Ludus::FoundationTime)
 target_compile_options(ludus_sdk_random_parity_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_shader(TARGET ludus_sdk_random_parity_consumer NAME random_parity SOURCE ../random_parity.slang COMPUTE ComputeMain)
+ludus_compile_shader(TARGET ludus_sdk_random_parity_consumer NAME multiply_wide SOURCE ../multiply_wide.lusl COMPUTE ComputeMain
+    INCLUDES "${Ludus_DIR}/shaders")
 if(EMSCRIPTEN)
     target_link_options(ludus_sdk_random_parity_consumer PRIVATE -fno-exceptions -g2 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1)
     set_target_properties(ludus_sdk_random_parity_consumer PROPERTIES OUTPUT_NAME random_parity SUFFIX ".js")

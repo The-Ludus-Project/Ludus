@@ -109,6 +109,37 @@ releases the pin.
 To browse every stage without the canvas, use
 [Shader Explorer](code-editor.md#shader-explorer).
 
+## Follow a pass binding
+
+1. With **Properties** hidden, add a **ComputePipeline** on the canvas. Double-click
+   it and add a **Read Input** and a **Writable Resource**. Connect the two inputs
+   from compatible producers. Use the writable output for the next pass. For an
+   executable [scene compute pass](#author-scene-compute-passes), add the Scene
+   and View inputs and use a package with a scene interface.
+2. In **Details → Shaders**, add a compute stage. Keep the generated program or
+   enter a compatible program ID from the package manifest. Open the stage at
+   its entry point.
+3. Right-click an input or output on a compute or ray-generation pass and choose
+   **Reveal Binding**. **Shader API** selects that direction of the pair. The
+   binding list shows the pass instance, program and draft revision. When shader
+   analysis resolves a named member, its row also shows `resources.Member`.
+   A returned color target can have a port without a named member.
+4. Pick a binding and choose **Show Port** to return to that caller and highlight
+   its connections. Unpin before revealing a different pass. If the assignment or
+   context changed, reopen the stage from its port. The list describes the draft.
+   Only reflection from a specific compiled artifact verifies its bindings.
+   After a graph or include edit, wait for analysis to refresh before using
+   completion. If preparation fails, fix the reported input and retry assistance.
+5. To change a returned texture to named access, choose **Shader read/write**
+   under **Writable Resources**. If a legacy scene callback needs a resource
+   parameter, expand **Details** in the confirmation to review the source diff,
+   users and links. **Cancel** keeps the accepted draft. **Repair and apply**
+   changes the port and callback together. One **Undo** restores both. An
+   ambiguous signature needs a manual edit at the named function.
+6. Choose **Build & Preview**. Check the presented generation below World.
+   After an error, correct the draft and rebuild. Save with Graph or Code active
+   and reopen the package to see the accepted files together.
+
 ## Author pipeline nodes
 
 The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
@@ -116,7 +147,8 @@ The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
 Present remain supporting nodes; OutputSize is the final-resolution provider. A new pipeline has no inputs, outputs or shader
 assignments. It is an editable draft, not a ready rendering pass.
 
-Select the node in Properties. **Read Inputs** declares resources and values the
+Double-click the pass to open **Details** or select it in Properties.
+**Read Inputs** declares resources and values the
 pass consumes. **Writable Resources** declares paired input/output ports: each
 row owns the input receiving the texture or buffer and the output exposing its
 updated contents. Add one row instead of declaring those ports separately. New
@@ -133,8 +165,8 @@ port types and selects its corresponding format.
 
 **Shaders**, **Pipeline State** and **Invocation** edit the rest of the node.
 Completed edits enter the undoable draft directly in Properties or the canvas node editor.
-There is no **Apply Pipeline** button. **Save** publishes the draft and updates Live Preview;
-unsaved edits do not build shaders. Removing a
+There is no **Apply Pipeline** button. **Build & Preview** builds the accepted
+graph and shader drafts together. **Save** publishes the package. Removing a
 writable row removes both ports. Disconnect affected links before removing,
 renaming or changing the type of a connected port. A rejected edit preserves
 the draft and identifies the affected endpoint and repair. Duplicate or invalid
@@ -1204,7 +1236,7 @@ struct LoopTriangleQueries : TriangleQueries
 
 The header declares `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE`,
 `TraceTriangleLoop` (reads `Triangles`) and `TraceComputeBvh` (reads `Triangles`
-and `BvhNodes`). It is generated from the renderer's Slang reflection like the
+and `BvhNodes`). Its signatures are checked against compiler reflection with the
 other [SDK declarations](../modules/tooling/shader-language.md#sdk-declarations).
 `Closest` returns the nearest accepted triangle in the interval; `Opaque` returns
 any accepted triangle, or a miss when the segment is unoccluded. A provider can
@@ -2012,7 +2044,7 @@ record at index zero and pass its fixed-size weights array to the scene sampler.
 ```c
 EdgesData edges = resources.Edges[0];
 Edge first = edges.Edges[0];
-uint32 sampledIndex = SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+uint32 sampledIndex = SampleSceneWeightedIndex(queries <=> queries, weights = edges.Weights);
 ```
 
 Keep unused weights zero and check the populated edge count before indexing.
@@ -2856,19 +2888,22 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes shipped initial-RIS callbacks, the shipped alias
-helper and the initial-reservoir helper shipped before the proposal binding by
-exact content hash. It updates standalone and imported/prefixed programs
+This operation recognizes shipped initial-RIS callbacks, emitter selectors,
+initial-reservoir helpers and default providers by exact content hash. It also
+replaces an unedited `emitter_sampling.luslh` and leaves one with your sampling
+mode as it is. It updates standalone and imported/prefixed programs
 and publishes the emitter selector and initial-reservoir helper before replacing
 an older callback. It adds the default provider and, when the package has none,
 the proposal binding. An existing `initial_candidate_proposal.luslh` is never
 replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v6/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v7/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
-then reopen it and rebuild so the editor captures the updated include closure.
+then reopen it and rebuild so the editor captures the updated include closure. If the package predates
+named arguments, run [`migrate-arguments`](#migrate-calls-to-direction-operators) before rebuilding: the
+new helpers name the parameters of the package's other copied helpers.
 
 The opt-in native editor test `[.restir-benchmark]` compares baseline/candidate
 runtime packages against a supplied project's `assets/staircase2.world.json`.
@@ -6043,14 +6078,23 @@ for the full rules.
 
 #### Migrate calls to direction operators
 
-LUSL can state each argument's direction at the call: `name = input`,
-`name => output` and `name <=> state`
-([argument rules](../modules/tooling/shader-language.md#argument-rules)). Projects
-that copied a graph template can rewrite their own calls. Both spellings build
-today, so migrating is optional.
+A LUSL call with an `out` or `inout` parameter names every argument and states its
+direction: `name = input`, `name => output` and `name <=> state`
+([argument rules](../modules/tooling/shader-language.md#argument-rules)).
+Parameter names no longer carry an `out` or `inout` prefix. A call with inputs
+only may stay positional, and Slang sources keep their syntax.
 
-1. Save and close the package's sources in the Editor.
-2. Preview the changes. Nothing is written:
+Graphs created with this SDK already use this form. A graph copied from an older
+SDK stops building with `unnamed-argument`, `legacy-argument-mark` or
+`legacy-argument-name` errors. Upgrade it once, with the tools of the new SDK:
+
+1. Commit or back up the project, then save and close the package's sources in the
+   Editor.
+2. For a ReSTIR DI graph, first run
+   [`update-template`](#use-the-built-in-restir-di-template) if you want the
+   current initial-sampling helpers. It recognizes only shipped files that you have
+   not edited, and a migrated file counts as edited.
+3. Preview the changes. Nothing is written:
 
     ```bash
     ludus render-graph migrate-arguments graphs/Main/main.lushader.json --project .
@@ -6058,17 +6102,37 @@ today, so migrating is optional.
 
     The command prints a diff for every LUSL program of the manifest and the
     headers they share. It then lists each place it left unchanged with the reason
-    and what to do, such as text a macro writes or a file a generator owns.
+    and what to do, such as text a macro writes, a name that is already taken or a
+    file a generator owns.
 
-3. Run it again with `--write` to replace the sources. If a file changed since it
+4. Run it again with `--write` to replace the sources. If a file changed since it
    was read, or `luslc` could not read the whole package, nothing is written and
    the command says why.
-4. Align the new operators with **Format Document** or `luslc format --write`,
+5. Repair the listed places by hand, then run the command once more. It prints no
+   changes when the package is done.
+6. Align the new operators with **Format Document** or `luslc format --write`,
    then build the graph.
 
-Running the migration again changes nothing. `--rename-parameters` also drops the
-`out` and `inout` prefixes of parameter names. Leave it out for now: the default
-build still requires the prefixes. For one call or one file, use
+For example, a copied sensor-footprint helper and its caller change together:
+
+```c
+// Before
+void ComputeFootprint(in float32 extent, out float32 outAreaWorld)
+// ...
+ComputeFootprint(extent, outAreaWorld = out sensorAreaWorld);
+
+// After
+void ComputeFootprint(in float32 extent, out float32 areaWorld)
+// ...
+ComputeFootprint(extent = extent, areaWorld => sensorAreaWorld);
+```
+
+The caller's `sensorAreaWorld` keeps its name, and the generated shader computes
+the same result. SDK functions that Slang implements keep their labels, for
+example `TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit)`;
+[signature help](code-editor.md#lusl-parameters-and-arguments) lists them.
+`--keep-parameter-names` rewrites only the calls; the strict style then reports
+the prefixes that remain. For one call or one file, use
 [code actions in the editor](code-editor.md#lusl-parameters-and-arguments).
 
 #### Name results and kinds with the scene enumerations
@@ -6365,6 +6429,11 @@ and every path vertex, and compares raw linear radiance.
 
 ### Reuse engine shader functions
 
+Use LUSL by default. For a new helper, find the
+[owner and SDK compatibility check](../architecture/shading-language.md#changing-a-shared-helper)
+before changing an implementation. LUSL projects include `foundation_math.luslh`.
+The generated `math.slang` remains available for Slang projects.
+
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
@@ -6617,7 +6686,7 @@ normal, replace the preview return with this code in `GenerateRay`.
 ```cpp
 Ray ray = SpawnSurfaceRay(hit, hit.GeometricNormalWorld, launch.CameraRay.MaxDistanceWorld);
 ScenePayload payload = 0;
-TraceAndShade(scene, inout inoutQueries, ray, inout payload);
+TraceAndShade(scene = scene, queries <=> queries, ray = ray, payload <=> payload);
 return payload.Radiance;
 ```
 

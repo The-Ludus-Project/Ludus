@@ -46,7 +46,7 @@ def compile_entry(output, compiler, luslc, source_name, entry, includes=()):
     """
     source_directory = output / 'source'
     source_directory.mkdir(parents=True)
-    for source in [ROOT / 'modules/foundation/math/shaders/math.luslh',
+    for source in [ROOT / 'modules/foundation/math/shaders/foundation_math.luslh',
                    ROOT / 'modules/foundation/math/shaders/math.slang',
                    ROOT / 'modules/foundation/math/shaders/complex.slang',
                    ROOT / 'modules/foundation/math/shaders/double_float.slang',

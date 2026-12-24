@@ -3,11 +3,11 @@
 #include "graph_settings.luslh"
 #include "pairwise_common.luslh"
 
-float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in BuildPairwiseGiCellsResources resources)
+float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in BuildPairwiseGiCellsResources resources)
 {
     if (HasGiPairwiseCapacity(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     if (any(launch.PositionPixel % uint32x2(REUSE_CELL_WIDTH) != uint32x2(0)) == true)
@@ -25,7 +25,11 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         float32 target = 0;
         if (IsWrittenThisFrame(source, scene, launch, 1) == false)
         {
-            FailFromStoredRecord(launch, source.SampleIndex, source.HasFailed, source.FailureReason, inout inoutQueries);
+            FailFromStoredRecord(launch        = launch,
+                                 sampleIndex   = source.SampleIndex,
+                                 hasFailed     = source.HasFailed,
+                                 failureReason = source.FailureReason,
+                                 queries      <=> queries);
         }
         else if (source.CandidateCount > 0)
         {
@@ -34,7 +38,10 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
             {
                 Receiver receiver = LoadGiPairwiseReceiver(scene, launch, source);
                 TargetContext context = 0;
-                if (TryMakeTargetContext(scene, receiver, inout inoutQueries, out context) == true)
+                if (TryMakeTargetContext(scene    = scene,
+                                         receiver = receiver,
+                                         queries <=> queries,
+                                         target   => context) == true)
                 {
                     target = EvaluateGiPairwiseTarget(context,
                                                       source.Sample,
@@ -45,7 +52,7 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         }
         if (IsPairwiseFinite(prefix) == false || prefix < 0)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
         StoreGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
     }
@@ -56,7 +63,7 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         StoreGiPairwiseCell(resources.SpatialReservoirs.Words,
                             launch,
                             pixel,
-                            uint32x4(record.xy, confidenceSum, inoutQueries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));
+                            uint32x4(record.xy, confidenceSum, queries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));
     }
     return float32x3(0);
 }

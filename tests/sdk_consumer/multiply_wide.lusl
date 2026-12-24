@@ -1,0 +1,27 @@
+// Thanks to Donaldson et al., Automated Testing of Graphics Shader Compilers,
+// OOPSLA 2017, sections 1.1 and 3, for comparing semantics-preserving variants.
+// https://www.doc.ic.ac.uk/~afd/homepages/papers/pdfs/2017/OOPSLA.pdf
+// The Slang pass wrote the reverse product to xy. Preserve it for host comparison.
+#include "foundation_math.luslh"
+#include "random_parity_layout.luslh"
+
+StructuredBuffer<uint32x4> cases;
+RWStructuredBuffer<uint32x4> results;
+
+[stage(compute), threads(LUDUS_RANDOM_PARITY_GROUP_SIZE, 1, 1)]
+void ComputeMain(uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 index = dispatchThreadId.x;
+    uint32 first = index * LUDUS_RANDOM_PARITY_WORDS_PER_CASE;
+    if (cases[first].x == LUDUS_RANDOM_PARITY_CASE_MULTIPLY)
+    {
+        uint32x2 operand = cases[first + 1].xy;
+        if (operand.x == LUDUS_RANDOM_PARITY_PAIR_LEFT && operand.y >= LUDUS_RANDOM_PARITY_PAIR_MIN_RIGHT)
+        {
+            uint32 low;
+            uint32 high;
+            MultiplyWide(a = operand.x, b = operand.y, outLow => low, outHigh => high);
+            results[index] = uint32x4(results[index].xy, low, high);
+        }
+    }
+}

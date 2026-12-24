@@ -138,6 +138,8 @@ FindValueRange(const InspectedTexture& texture,
                TextureChannel channel,
                bool shouldIgnoreDepthBackground,
                const TextureConversionCancellation* cancellationOrNull = nullptr) noexcept;
+/// Values of a one-texel readback, labelled with its coordinates in the original attachment.
+[[nodiscard]] QString DescribePixel(const InspectedTexture& pixel, foundation::uint32 x, foundation::uint32 y);
 /// Probe text for one texel: coordinates, decoded values and stored bits in the texture's format.
 /// @return An empty string outside the texture.
 [[nodiscard]] QString DescribeTexel(const InspectedTexture& texture, foundation::uint32 x, foundation::uint32 y);

@@ -169,7 +169,7 @@ TEST_CASE("Shader context preparation sees the unsaved package and reports missi
     REQUIRE(disk.readAll() == saved);
 }
 TEST_CASE("Choosing a shader context from the status bar picker drops the previous context's preparation",
-          "[editor][render-graph][assistance]")
+          "[editor][render-graph][assistance][rw3]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -236,6 +236,32 @@ TEST_CASE("Choosing a shader context from the status bar picker drops the previo
     CHECK(editor.GetShaderContextState().Selected == QStringLiteral("Depth"));
     CHECK(contextsOrNull->currentData().toString() == QStringLiteral("Depth"));
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
+    REQUIRE(assistance.HasCurrentResourceApi() == true);
+    CHECK(assistance.MatchesProgram(QStringLiteral("Color")) == false);
+    CHECK(assistance.MatchesProgram(QStringLiteral("Depth")) == true);
+
+    // Supersede a running request with two graph edits while the source bytes stay identical.
+    const QString graphFile = QStringLiteral("rasterize.lurender.json");
+    const QByteArray original = graph.GetDraft(graphFile);
+    REQUIRE(editor.RequestShaderContext(QStringLiteral("Depth")) == true);
+    REQUIRE(jobOrNull->IsActive() == true);
+    QSignalSpy published(&assistance, &RenderGraphShaderAssistance::ResourceApiChanged);
+    QByteArray disconnected = original;
+    disconnected.replace("draw.color", "draw.stale");
+    REQUIRE(disconnected != original);
+    for (const QByteArray& bytes : {disconnected, original})
+    {
+        REQUIRE(graph.SetText(graphFile, bytes) == RenderGraphDocumentStatus::Ok);
+        assistance.Update(temporary.path(),
+                          1,
+                          QStringLiteral("main.lushader.json"),
+                          sourceFile,
+                          MakeSettings(temporary));
+        CHECK(assistance.HasCurrentResourceApi() == false);
+    }
+    REQUIRE(QTest::qWaitFor([&]() { return assistance.HasCurrentResourceApi(); }, PREPARATION_WAIT_MILLISECONDS));
+    CHECK(published.size() == 1);
+    CHECK(assistance.GetSelectedContext() == QStringLiteral("Depth"));
 }
 
 TEST_CASE("F12 and modifier-click resolve definitions in a shared LUSL header's selected draft",
@@ -497,7 +523,7 @@ public:
         const QDir helper(mTemporary.filePath(QStringLiteral("helper")));
         for (const QString& header :
              {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/scene_shader.luslh"),
-              QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/math.luslh")})
+              QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/foundation_math.luslh")})
         {
             REQUIRE(QFile::copy(header, helper.filePath(QFileInfo(header).fileName())) == true);
         }
@@ -616,13 +642,14 @@ private:
 QByteArray MakeVisibilitySource(const QByteArray& lightType, const QByteArray& call)
 {
     return "#include \"scene_shader.luslh\"\n"
-           "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+           "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,\n"
            "              in " +
            lightType +
            " light)\n"
            "{\n"
            "    SurfaceHit hit = void;\n"
-           "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+           "    if (LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit) !=\n"
+           "        SceneQuery::Surface)\n"
            "    {\n"
            "        return 0.0;\n"
            "    }\n"
@@ -645,8 +672,9 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
         SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
     }
     const QByteArray origin = "hit.PositionWorld";
-    const QByteArray warned =
-        MakeVisibilitySource("IncidentLightSample", "TestVisibility(scene, inout inoutQueries, " + origin + ", light)");
+    const QByteArray warned = MakeVisibilitySource(
+        "IncidentLightSample",
+        "TestVisibility(scene = scene, queries <=> queries, originWorld = " + origin + ", light = light)");
     VisibilityWorkspace session(warned);
     REQUIRE(session.WaitForWarning(true) == true);
     CodeEditor& editor = session.GetEditor();
@@ -661,11 +689,11 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
     REQUIRE(entries.size() == 1);
     CHECK(entries[0].Severity == ErrorListSeverity::Warning);
     CHECK(entries[0].File == VisibilityWorkspace::SOURCE);
-    CHECK(entries[0].Location == QStringLiteral("10:54"));
+    CHECK(entries[0].Location == QStringLiteral("11:77"));
 
     // Passing the hit as the receiver clears the warning from the draft, without a save.
     QByteArray repaired = warned;
-    repaired.replace(origin, "hit");
+    repaired.replace("originWorld = " + origin, "receiver = hit");
     QTextCursor cursor(editor.document());
     cursor.select(QTextCursor::Document);
     cursor.insertText(QString::fromUtf8(repaired));
@@ -687,13 +715,13 @@ TEST_CASE("The surface receiver fix confirms, applies as one edit and refreshes 
     };
     const QList<Call> calls{
         {"IncidentLightSample",
-         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "TestVisibility(scene = scene, queries <=> queries,\n"
          "                          originWorld = hit.PositionWorld, light = light)",
-         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "TestVisibility(scene = scene, queries <=> queries,\n"
          "                          receiver = hit, light = light)"},
         {"LightSample",
-         "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)",
-         "TestVisibility(scene, inout inoutQueries, hit, light)"},
+         "TestVisibility(scene = scene, queries <=> queries, originWorld = hit.PositionWorld, light = light)",
+         "TestVisibility(scene = scene, queries <=> queries, receiver = hit, light = light)"},
     };
     for (const Call& call : calls)
     {

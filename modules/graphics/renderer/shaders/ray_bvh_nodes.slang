@@ -1,4 +1,6 @@
+// Generated from ray_bvh_nodes.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
+// clang-format off
 // Reader for the renderer's packed binned-SAH BVH (PackGpuScene, gpu_preview_services.h), shared by
 // the ray walk in ray_bvh_traversal.slang and the line walk in ray_line_visibility.slang, so the node
 // layout, the leaf order and the traversal stack bound have one owner.
@@ -7,38 +9,33 @@
 // fields Offsets (x: nodes, y: leaf order) and Counts (y: node count).
 #include "renderer_gpu_preview_layout.h"
 #include "renderer_reference_layout.h"
-
-/// Packed float4 words per node: lower bound and Left, upper bound and Right, then the triangle range.
-static const uint BVH_NODE_WORDS = 3;
-/// Most entries a walk may hold before pushing an inner node's two children into its
-/// LUDUS_REFERENCE_STACK_SIZE-entry stack. BuildReferenceBvh bounds the depth so that a walk keeping
-/// one deferred sibling per level stays below it; exceeding it means a malformed pack.
-static const uint BVH_MAXIMUM_PENDING = LUDUS_REFERENCE_STACK_SIZE - 2;
-
-/// One decoded ReferenceBvhNode.
+#line 24 "ray_bvh_nodes.lusl"
+static const uint BVH_NODE_WORDS = 3u;
+#line 28 "ray_bvh_nodes.lusl"
+static const uint BVH_MAXIMUM_PENDING = 62u;
+#line 31 "ray_bvh_nodes.lusl"
 struct BvhNode
 {
     float3 MinimumWorld;
     float3 MaximumWorld;
-    /// Child holding the lower centroids along SplitAxis; inner nodes only.
+#line 36 "ray_bvh_nodes.lusl"
     uint Left;
-    /// The other child; inner nodes only.
+#line 38 "ray_bvh_nodes.lusl"
     uint Right;
-    /// First leaf-order slot of a leaf.
+#line 40 "ray_bvh_nodes.lusl"
     uint First;
-    /// Triangles in a leaf; zero for an inner node.
+#line 42 "ray_bvh_nodes.lusl"
     uint Count;
-    /// Axis (0-2) that separated Left from Right; zero for leaves.
+#line 44 "ray_bvh_nodes.lusl"
     uint SplitAxis;
 };
-
-/// Decode node `index` of the packed array at Offsets.x. The caller keeps index below Counts.y.
+#line 48 "ray_bvh_nodes.lusl"
 BvhNode LoadBvhNode(uint index)
 {
-    uint word = Offsets.x + index * BVH_NODE_WORDS;
+    uint word = Offsets.x + (index * BVH_NODE_WORDS);
     float4 lower = SceneValue(word);
-    float4 upper = SceneValue(word + 1);
-    uint3 range = asuint(SceneValue(word + 2).xyz);
+    float4 upper = SceneValue(word + 1u);
+    uint3 range = asuint(SceneValue(word + 2u).xyz);
     BvhNode node;
     node.MinimumWorld = lower.xyz;
     node.MaximumWorld = upper.xyz;
@@ -49,10 +46,9 @@ BvhNode LoadBvhNode(uint index)
     node.SplitAxis = range.z;
     return node;
 }
-
-/// Packed triangle at leaf-order slot `slot`. Order word Z keeps the BVH leaf order even when word X
-/// holds the native opacity partition (PackGpuPreviewRayOrder), so leaf ranges address it in every plan.
+#line 67 "ray_bvh_nodes.lusl"
 uint GetBvhLeafTriangle(uint slot)
 {
     return asuint(SceneValue(Offsets.y + slot).z);
 }
+// clang-format on

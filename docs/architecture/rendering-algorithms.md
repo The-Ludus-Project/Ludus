@@ -147,16 +147,16 @@ Here is the corresponding LUSL call shape. The interface syntax exists.
 ```cpp
 interface SurfaceQueries
 {
-    SceneQuery Trace(in Ray ray, inout RayQueryContext inoutQueries,
-                     out Interaction outHit);
+    SceneQuery Trace(in Ray ray, inout RayQueryContext queries,
+                     out Interaction hit);
 };
 
 template <SurfaceQueries Geometry>
 SceneQuery TraceContinuation(in Geometry geometry, in Ray ray,
-                             inout RayQueryContext inoutQueries,
-                             out Interaction outHit)
+                             inout RayQueryContext queries,
+                             out Interaction hit)
 {
-    return geometry.Trace(ray, inout inoutQueries, out outHit);
+    return geometry.Trace(ray = ray, queries <=> queries, hit => hit);
 }
 ```
 

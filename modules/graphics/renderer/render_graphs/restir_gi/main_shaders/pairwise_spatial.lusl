@@ -3,11 +3,11 @@
 #include "graph_settings.luslh"
 #include "pairwise_common.luslh"
 
-float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResamplePairwiseGiResources resources)
+float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResamplePairwiseGiResources resources)
 {
     if (HasGiPairwiseCapacity(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetRayLaunchPixelIndex(launch);
@@ -15,20 +15,24 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(current, scene, launch, 1) == false)
     {
-        FailFromStoredRecord(launch, current.SampleIndex, current.HasFailed, current.FailureReason, inout inoutQueries);
-        FinishReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+        FailFromStoredRecord(launch        = launch,
+                             sampleIndex   = current.SampleIndex,
+                             hasFailed     = current.HasFailed,
+                             failureReason = current.FailureReason,
+                             queries      <=> queries);
+        FinishReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, queries);
         return float32x3(0);
     }
     Receiver receiver = 0;
     TargetContext target = 0;
-    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true &&
-        TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
+    if (TryTraceReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver) == true &&
+        TryMakeTargetContext(scene = scene, receiver = receiver, queries <=> queries, target => target) == true)
     {
         uint32x4 cell = LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel);
         if (AreSameReceiver(current, receiver) == false || cell.z < current.CandidateCount ||
             IsPairwiseFinite(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         }
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
         result.ReceiverBarycentric = receiver.Hit.Barycentric;
@@ -36,9 +40,11 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         uint32 neighborCount = extentPixel.x * extentPixel.y - 1;
         uint32 canonicalSlot = GetReuseCanonicalSlot(launch);
         float32 scale = 0;
-        if (TryComputePairwiseConfidenceScale(RESTIR_PAIRWISE_SAMPLES, neighborCount, inout scale) == false)
+        if (TryComputePairwiseConfidenceScale(drawCount     = RESTIR_PAIRWISE_SAMPLES,
+                                              neighborCount = neighborCount,
+                                              inoutScale   <=> scale) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         }
         float32 confidenceSum = IS_RESTIR_GI_SPATIAL_ENABLED == true ? float32(cell.z - current.CandidateCount) * scale : 0;
         float32 canonicalConfidence = float32(current.CandidateCount);
@@ -48,14 +54,20 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         if (current.Sample.TriangleIndex != SCENE_INVALID_INDEX && canonicalTarget > 0)
         {
             float32 mis = 0;
-            if (TryComputePairwiseCanonicalBase(confidenceSum, canonicalConfidence, inout mis) == false)
+            if (TryComputePairwiseCanonicalBase(confidenceSum       = confidenceSum,
+                                                canonicalConfidence = canonicalConfidence,
+                                                inoutWeight        <=> mis) == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
             SurfaceHit samplePoint = LoadGiPairwiseSamplePoint(scene, current.Sample);
             for (uint32 draw = 0; confidenceSum > 0 && draw < RESTIR_PAIRWISE_CANONICAL_SAMPLES; ++draw)
             {
-                uint32 slot = SampleReuseCellIndex(launch, GetGraphPassIndex(), draw, neighborCount, inout inoutQueries);
+                uint32 slot = SampleReuseCellIndex(launch    = launch,
+                                                   scope     = GetGraphPassIndex(),
+                                                   dimension = draw,
+                                                   bound     = neighborCount,
+                                                   queries  <=> queries);
                 slot += slot >= canonicalSlot ? 1 : 0;
                 Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, GetReuseCellPixel(launch, slot));
                 if (neighbor.CandidateCount == 0)
@@ -64,43 +76,55 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                 }
                 Receiver other = LoadGiPairwiseReceiver(scene, launch, neighbor);
                 TargetContext source = 0;
-                if (TryMakeTargetContext(scene, other, inout inoutQueries, out source) == false)
+                if (TryMakeTargetContext(scene    = scene,
+                                         receiver = other,
+                                         queries <=> queries,
+                                         target   => source) == false)
                 {
                     continue;
                 }
-                float32 proxy = ComputeGiPairwiseProxy(scene, source, receiver, current.Sample, samplePoint, inout inoutQueries);
+                float32 proxy = ComputeGiPairwiseProxy(scene       = scene,
+                                                       source      = source,
+                                                       destination = receiver,
+                                                       sample      = current.Sample,
+                                                       samplePoint = samplePoint,
+                                                       queries    <=> queries);
                 float32 term = 0;
                 float32 corrected = 0;
-                if (TryComputePairwiseCanonicalTerm(float32(neighbor.CandidateCount) * scale,
-                                                    confidenceSum,
-                                                    canonicalConfidence,
-                                                    proxy,
-                                                    canonicalTarget,
-                                                    inout term) == false ||
-                    TryComputeStochasticMisWeight(term,
-                                                  1 / float32(neighborCount),
-                                                  RESTIR_PAIRWISE_CANONICAL_SAMPLES,
-                                                  inout corrected) == false)
+                if (TryComputePairwiseCanonicalTerm(neighborConfidence               = float32(neighbor.CandidateCount) * scale,
+                                                    confidenceSum                    = confidenceSum,
+                                                    canonicalConfidence              = canonicalConfidence,
+                                                    sourceTargetInDestinationMeasure = proxy,
+                                                    destinationTarget                = canonicalTarget,
+                                                    inoutWeight                     <=> term) == false ||
+                    TryComputeStochasticMisWeight(misWeight    = term,
+                                                  selectionPmf = 1 / float32(neighborCount),
+                                                  drawCount    = RESTIR_PAIRWISE_CANONICAL_SAMPLES,
+                                                  inoutWeight <=> corrected) == false)
                 {
-                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                    FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
                 }
                 mis += corrected;
             }
             float32 weight = 0;
-            if (TryComputePairwiseResamplingWeight(mis, canonicalTarget, current.Weight, 1, inout weight) == false)
+            if (TryComputePairwiseResamplingWeight(misWeight                = mis,
+                                                   destinationTarget        = canonicalTarget,
+                                                   sourceContributionWeight = current.Weight,
+                                                   forwardJacobian          = 1,
+                                                   inoutWeight             <=> weight) == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
             uint32 canonicalCoinDimension = 32;
-            StreamCandidate(current.Sample,
-                            weight,
-                            0,
-                            CANDIDATE_INITIAL,
-                            SampleReuseCellRandom(launch, GetGraphPassIndex(), canonicalCoinDimension),
-                            inout result,
-                            inout weightSum,
-                            inout selected,
-                            inout inoutQueries);
+            StreamCandidate(sample             = current.Sample,
+                            weight             = weight,
+                            candidateCount     = 0,
+                            candidate          = CANDIDATE_INITIAL,
+                            randomValue        = SampleReuseCellRandom(launch, GetGraphPassIndex(), canonicalCoinDimension),
+                            reservoir         <=> result,
+                            weightSum         <=> weightSum,
+                            selectedCandidate <=> selected,
+                            queries           <=> queries);
         }
         uint32 cellOffset = GetGiPairwiseCellOffset(launch);
         float32 totalMass = max(asfloat(cell.w) - ComputeBufferReuseCellMass(launch, resources.SpatialReservoirs.Words, cellOffset, canonicalSlot), 0);
@@ -110,15 +134,15 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
         {
             uint32 dimension = neighborRandomBase + draw * dimensionsPerDraw;
             float32 probability = 0.0;
-            uint32 slot = SampleBufferReuseCellNeighbor(launch,
-                                                        resources.SpatialReservoirs.Words,
-                                                        cellOffset,
-                                                        GetGraphPassIndex(),
-                                                        dimension,
-                                                        canonicalSlot,
-                                                        totalMass,
-                                                        out probability,
-                                                        inout inoutQueries);
+            uint32 slot = SampleBufferReuseCellNeighbor(launch         = launch,
+                                                        records        = resources.SpatialReservoirs.Words,
+                                                        offset         = cellOffset,
+                                                        scope          = GetGraphPassIndex(),
+                                                        dimension      = dimension,
+                                                        canonicalSlot  = canonicalSlot,
+                                                        totalMass      = totalMass,
+                                                        outProbability => probability,
+                                                        queries       <=> queries);
             uint32 neighborPixel = GetReuseCellPixel(launch, slot);
             Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixel);
             if (neighbor.CandidateCount == 0 || neighbor.Sample.TriangleIndex == SCENE_INVALID_INDEX ||
@@ -132,7 +156,11 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
             float32 jacobian =
                 ComputeReconnectionJacobian(other.Hit.PositionWorld, receiver.Hit.PositionWorld, samplePoint);
             if (destinationTarget <= 0 || jacobian <= 0 ||
-                CanGenerateSample(scene, receiver, samplePoint, true, inout inoutQueries) == false)
+                CanGenerateSample(scene                = scene,
+                                  receiver             = receiver,
+                                  samplePoint          = samplePoint,
+                                  shouldTestVisibility = true,
+                                  queries             <=> queries) == false)
             {
                 continue;
             }
@@ -140,42 +168,51 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
             float32 mis = 0;
             float32 corrected = 0;
             float32 weight = 0;
-            if (TryComputePairwiseShiftedTarget(asfloat(LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, neighborPixel).y),
-                                                jacobian,
-                                                inout proxy) == false ||
-                TryComputePairwiseNeighborMis(float32(neighbor.CandidateCount) * scale,
-                                              confidenceSum,
-                                              canonicalConfidence,
-                                              proxy,
-                                              destinationTarget,
-                                              inout mis) == false ||
-                TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout corrected) == false ||
-                TryComputePairwiseResamplingWeight(corrected, destinationTarget, neighbor.Weight, jacobian, inout weight) ==
+            if (TryComputePairwiseShiftedTarget(sourceTarget    = asfloat(LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, neighborPixel).y),
+                                                forwardJacobian = jacobian,
+                                                inoutTarget    <=> proxy) == false ||
+                TryComputePairwiseNeighborMis(neighborConfidence               = float32(neighbor.CandidateCount) * scale,
+                                              confidenceSum                    = confidenceSum,
+                                              canonicalConfidence              = canonicalConfidence,
+                                              sourceTargetInDestinationMeasure = proxy,
+                                              destinationTarget                = destinationTarget,
+                                              inoutWeight                     <=> mis) == false ||
+                TryComputeStochasticMisWeight(misWeight    = mis,
+                                              selectionPmf = probability,
+                                              drawCount    = RESTIR_PAIRWISE_SAMPLES,
+                                              inoutWeight <=> corrected) == false ||
+                TryComputePairwiseResamplingWeight(misWeight                = corrected,
+                                                   destinationTarget        = destinationTarget,
+                                                   sourceContributionWeight = neighbor.Weight,
+                                                   forwardJacobian          = jacobian,
+                                                   inoutWeight             <=> weight) ==
                 false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
-            StreamCandidate(neighbor.Sample,
-                            weight,
-                            0,
-                            CANDIDATE_FIRST_NEIGHBOR,
-                            SampleReuseCellRandom(launch, GetGraphPassIndex(), dimension + dimensionsPerDraw - 1),
-                            inout result,
-                            inout weightSum,
-                            inout selected,
-                            inout inoutQueries);
+            StreamCandidate(sample             = neighbor.Sample,
+                            weight             = weight,
+                            candidateCount     = 0,
+                            candidate          = CANDIDATE_FIRST_NEIGHBOR,
+                            randomValue        = SampleReuseCellRandom(launch, GetGraphPassIndex(), dimension + dimensionsPerDraw - 1),
+                            reservoir         <=> result,
+                            weightSum         <=> weightSum,
+                            selectedCandidate <=> selected,
+                            queries           <=> queries);
         }
         result.CandidateCount = current.CandidateCount;
         if (result.Sample.TriangleIndex != SCENE_INVALID_INDEX)
         {
             float32 selectedTarget =
                 EvaluateGiPairwiseTarget(target, result.Sample, LoadGiPairwiseSamplePoint(scene, result.Sample));
-            if (TryComputePairwiseContributionWeight(weightSum, selectedTarget, inout result.Weight) == false)
+            if (TryComputePairwiseContributionWeight(weightSum      = weightSum,
+                                                     selectedTarget = selectedTarget,
+                                                     inoutWeight   <=> result.Weight) == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             }
         }
     }
-    FinishReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, queries);
     return float32x3(0);
 }

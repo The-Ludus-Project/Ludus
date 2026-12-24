@@ -1,0 +1,149 @@
+#pragma once
+#include "foundation_math.luslh"
+
+bool IsMetropolisFinite(float32x4 value)
+{
+    return IsFiniteBits(value.xyz) == true && IsFiniteBits(value.w) == true;
+}
+
+// GPU counterpart of metropolis.hpp/metropolis.cpp. Thanks to Sascha Holl,
+// Gurprit Singh and Hans-Peter Seidel, "Rao-Blackwellized Markov chain Monte
+// Carlo Light Transport", arXiv v1 2026, section 5.4, Algorithm 5.2,
+// https://arxiv.org/abs/2605.09117 . Include the accepting proposal in P and
+// HoldingWeight; preserve an unfinished tour across dispatch boundaries.
+static const uint32 METROPOLIS_VERSION = 1;
+static const float32 METROPOLIS_MINIMUM_NORMAL = 1.1754943508222875e-38;
+
+struct MetropolisTour
+{
+    float32 RejectionProduct;
+    float32 HoldingWeight;
+};
+struct WeightedRadiance
+{
+    float32x4 Sum;
+    float32x4 Compensation;
+};
+
+// Holl, Singh and Seidel (2026), sections 6.1/6.3 and Appendix C; see metropolis.cpp.
+struct JumpRestoreRates
+{
+    float32 RestoreProbability;
+    float32 MeanHoldingTime;
+};
+bool TryComputeJumpRestoreRates(float32 target, float32 restorationScale, out JumpRestoreRates rates)
+{
+    rates = 0;
+    if (IsFiniteBits(target) == false || IsFiniteBits(restorationScale) == false || target < METROPOLIS_MINIMUM_NORMAL ||
+        restorationScale < METROPOLIS_MINIMUM_NORMAL)
+        return false;
+    if (target >= restorationScale)
+    {
+        float32 ratio = restorationScale / target;
+        rates.MeanHoldingTime = 1 / (1 + ratio);
+        rates.RestoreProbability = ratio * rates.MeanHoldingTime;
+    }
+    else
+    {
+        float32 ratio = target / restorationScale;
+        rates.RestoreProbability = 1 / (1 + ratio);
+        rates.MeanHoldingTime = ratio * rates.RestoreProbability;
+    }
+    return rates.MeanHoldingTime > 0 && rates.RestoreProbability > 0;
+}
+bool TrySampleJumpRestoreHoldingTime(float32 ticket, float32 meanHoldingTime, out float32 time)
+{
+    time = 0;
+    if (IsFiniteBits(ticket) == false || IsFiniteBits(meanHoldingTime) == false || ticket < 0 || ticket >= 1 ||
+        meanHoldingTime <= 0 || meanHoldingTime > 1)
+        return false;
+    time = -log(1 - ticket) * meanHoldingTime;
+    return IsFiniteBits(time);
+}
+
+bool TryComputeSymmetricMetropolisAcceptance(float32 currentTarget, float32 proposedTarget, out float32 acceptance)
+{
+    acceptance = 0;
+    if (IsFiniteBits(currentTarget) == false || IsFiniteBits(proposedTarget) == false ||
+        currentTarget < METROPOLIS_MINIMUM_NORMAL || proposedTarget < METROPOLIS_MINIMUM_NORMAL)
+        return false;
+    acceptance = proposedTarget >= currentTarget ? 1 : proposedTarget / currentTarget;
+    return true;
+}
+
+bool TryMutateMetropolisPrimary(float32 current, float32 ticket, float32 radius, bool isLargeStep, out float32 sample)
+{
+    sample = 0;
+    if (IsFiniteBits(current) == false || IsFiniteBits(ticket) == false || IsFiniteBits(radius) == false || current < 0 ||
+        current >= 1 || ticket < 0 || ticket >= 1 || radius <= 0 || radius > 0.5)
+        return false;
+    // Metal contracts a multiply-add written as one MSL expression, which rounds differently from the CPU oracle
+    // (built without contraction). The finiteness test gives the product a second use, so translated sources keep it
+    // in its own statement; the Metropolis parity case checks the bits.
+    float32 offset = (2 * ticket - 1) * radius;
+    if (IsFiniteBits(offset) == false)
+        return false;
+    float32 wrappedSample = isLargeStep == true ? ticket : current + offset;
+    if (wrappedSample < 0)
+        wrappedSample += 1;
+    if (wrappedSample >= 1)
+        wrappedSample -= 1;
+    sample = wrappedSample;
+    return true;
+}
+
+bool TryAdvanceMetropolisTour(float32 acceptance, inout MetropolisTour tour)
+{
+    if (IsFiniteBits(acceptance) == false || IsFiniteBits(tour.RejectionProduct) == false ||
+        IsFiniteBits(tour.HoldingWeight) == false || acceptance < 0 || acceptance > 1 ||
+        tour.RejectionProduct < 0 || tour.RejectionProduct > 1 || tour.HoldingWeight < 1)
+        return false;
+    MetropolisTour candidate = tour;
+    candidate.RejectionProduct *= 1 - acceptance;
+    candidate.HoldingWeight += candidate.RejectionProduct;
+    if (IsFiniteBits(candidate.HoldingWeight) == false)
+        return false;
+    tour = candidate;
+    return true;
+}
+
+// Preserve precise arithmetic across compiler targets for compensated summation.
+extern slang "metropolis_precision.slang"
+{
+    void AccumulateMetropolisRadiance(float32x3 radiance, float32 weight, float32x4 sum, float32x4 compensation,
+                                      out float32x4 outContribution, out float32x4 outCombined, out float32x4 outCompensation);
+};
+
+bool TryAddWeightedRadiance(float32x3 radiance, float32 weight, inout WeightedRadiance accumulation)
+{
+    if (IsFiniteBits(radiance) == false || IsFiniteBits(weight) == false || any(radiance < float32x3(0)) == true || weight < 0 ||
+        IsMetropolisFinite(accumulation.Sum) == false || IsMetropolisFinite(accumulation.Compensation) == false ||
+        any(accumulation.Sum < float32x4(0)) == true)
+        return false;
+    if (weight == 0)
+        return true;
+    float32x4 contribution;
+    float32x4 combined;
+    float32x4 compensation;
+    AccumulateMetropolisRadiance(radiance        = radiance, weight = weight, sum = accumulation.Sum, compensation = accumulation.Compensation,
+                                 outContribution => contribution, outCombined => combined, outCompensation => compensation);
+    if (IsMetropolisFinite(contribution) == false || IsMetropolisFinite(combined) == false ||
+        IsMetropolisFinite(compensation) == false || any(combined < float32x4(0)) == true)
+        return false;
+    accumulation.Sum = combined;
+    accumulation.Compensation = compensation;
+    return true;
+}
+
+bool TryResolveWeightedRadiance(WeightedRadiance accumulation, out float32x3 radiance)
+{
+    radiance = float32x3(0);
+    if (IsMetropolisFinite(accumulation.Sum) == false || IsMetropolisFinite(accumulation.Compensation) == false ||
+        any(accumulation.Sum < float32x4(0)) == true || (accumulation.Sum.w == 0 && any(accumulation.Sum.xyz != float32x3(0)) == true))
+        return false;
+    float32x3 result = accumulation.Sum.w > 0 ? accumulation.Sum.xyz / accumulation.Sum.w : float32x3(0);
+    if (IsFiniteBits(result) == false)
+        return false;
+    radiance = result;
+    return true;
+}

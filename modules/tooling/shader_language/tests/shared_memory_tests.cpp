@@ -144,16 +144,16 @@ TEST_CASE("LUSL atomics update buffer elements and groupshared memory", "[shader
     const CheckedSource ready = CheckCompute(R"(    uint32 original = 0;
     int32 balance = 0;
     InterlockedAdd(total, 1);
-    InterlockedAdd(bins[groupIndex % BIN_COUNT], 1, out original);
+    InterlockedAdd(destination = bins[groupIndex % BIN_COUNT], value = 1, original => original);
     InterlockedMax(bins[0], groupIndex);
-    InterlockedMin(bins[1], groupIndex, out original);
+    InterlockedMin(destination = bins[1], value = groupIndex, original => original);
     InterlockedAnd(counters[0], 0xff);
-    InterlockedOr(counters[1], 1, out original);
+    InterlockedOr(destination = counters[1], value = 1, original => original);
     InterlockedXor(counters[2], 2);
-    InterlockedExchange(counters[3], id.x, out original);
-    InterlockedCompareExchange(counters[4], 0, id.x, out original);
+    InterlockedExchange(destination = counters[3], value = id.x, original => original);
+    InterlockedCompareExchange(destination = counters[4], compare = 0, value = id.x, original => original);
     InterlockedCompareStore(counters[5], 0, 7);
-    InterlockedAdd(balances[0], -1, out balance);
+    InterlockedAdd(destination = balances[0], value = -1, original => balance);
     counters[6] = total + bins[2];
     total = 3;
     results[id.x] = original + uint32(balance) + counters[7];
@@ -175,9 +175,9 @@ TEST_CASE("LUSL atomics lower to Atomic<T> storage", "[shader-language][shared-m
 void Main(in uint32x3 id : DispatchThreadId, in uint32 groupIndex : GroupIndex)
 {
     uint32 original = 0;
-    InterlockedAdd(bins[groupIndex % BIN_COUNT], 1, out original);
+    InterlockedAdd(destination = bins[groupIndex % BIN_COUNT], value = 1, original => original);
     InterlockedAdd(total, 1);
-    InterlockedCompareExchange(counters[0], 0, id.x, out original);
+    InterlockedCompareExchange(destination = counters[0], compare = 0, value = id.x, original => original);
     InterlockedCompareStore(counters[1], 0, 7);
     barrier groupshared;
     counters[2] = total + bins[1];
@@ -210,8 +210,8 @@ TEST_CASE("LUSL buffer exchanges compare-exchange on SPIR-V", "[shader-language]
 void Main(in uint32x3 id : DispatchThreadId)
 {
     uint32 swapped = 0;
-    InterlockedExchange(counters[id.x], 5, out swapped);
-    InterlockedExchange(total, swapped, out swapped);
+    InterlockedExchange(destination = counters[id.x], value = 5, original => swapped);
+    InterlockedExchange(destination = total, value = swapped, original => swapped);
     results[id.x] = swapped;
 }
 )");
@@ -235,8 +235,8 @@ TEST_CASE("LUSL atomics on extern slang storage keep Slang's Interlocked calls",
 void Main(in uint32x3 id : DispatchThreadId)
 {
     uint32 previous = 0;
-    InterlockedAdd(GraphBuffer0[id.x].y, 1, out previous);
-    InterlockedCompareExchange(GraphBuffer0[0].x, 0, previous, out previous);
+    InterlockedAdd(destination = GraphBuffer0[id.x].y, value = 1, original => previous);
+    InterlockedCompareExchange(destination = GraphBuffer0[0].x, compare = 0, value = previous, original => previous);
     GraphBuffer0[1].z = previous + GraphBuffer0.GetDimensions();
 }
 )");
@@ -254,14 +254,16 @@ TEST_CASE("LUSL rejects invalid atomic calls with a repair", "[shader-language][
     RequireCode(Check("RWTexture2D<uint32> marks;\n[stage(compute), threads(1, 1, 1)]\nvoid Main()\n{\n    "
                       "InterlockedAdd(marks[uint32x2(0, 0)], 1);\n}\n"),
                 DiagnosticCode::InvalidAtomic);
-    RequireCode(CheckCompute("    int32 original = 0;\n    InterlockedAdd(counters[0], 1, out original);\n"),
+    RequireCode(CheckCompute("    int32 original = 0;\n    InterlockedAdd(destination = counters[0], value = 1, "
+                             "original => original);\n"),
                 DiagnosticCode::InvalidAtomic);
     RequireCode(CheckCompute("    InterlockedAdd(counters[0], amount = 1);\n"), DiagnosticCode::UnknownNamedArgument);
     RequireCode(CheckCompute("    InterlockedAdd(counters[0], 1.5);\n"), DiagnosticCode::TypeMismatch);
     RequireCode(CheckCompute("    InterlockedExchange(counters[0], 1);\n"), DiagnosticCode::NoMatchingOverload);
-    RequireCode(CheckCompute("    uint32 original = 0;\n    InterlockedCompareStore(counters[0], 0, 1, out "
-                             "original);\n"),
-                DiagnosticCode::NoMatchingOverload);
+    RequireCode(
+        CheckCompute("    uint32 original = 0;\n    InterlockedCompareStore(destination = counters[0], compare = 0, "
+                     "value = 1, original => original);\n"),
+        DiagnosticCode::UnknownNamedArgument);
 
     const CheckedSource marked = CheckCompute("    InterlockedAdd(out total, 1);\n");
     RequireCode(marked, DiagnosticCode::InvalidAtomic);
@@ -269,11 +271,13 @@ TEST_CASE("LUSL rejects invalid atomic calls with a repair", "[shader-language][
     REQUIRE(markedDiagnostic != nullptr);
     CHECK(Contains(marked.ApplyFix(markedDiagnostic->Fix), "InterlockedAdd(total, 1);"));
 
-    const CheckedSource unmarked = CheckCompute("    uint32 original = 0;\n    InterlockedAdd(total, 1, original);\n");
+    const CheckedSource unmarked =
+        CheckCompute("    uint32 original = 0;\n    InterlockedAdd(destination = total, value = 1, original = "
+                     "original);\n");
     RequireCode(unmarked, DiagnosticCode::DirectionMismatch);
     const language::Diagnostic* unmarkedDiagnostic = unmarked.FindDiagnosticOrNull(DiagnosticCode::DirectionMismatch);
     REQUIRE(unmarkedDiagnostic != nullptr);
-    CHECK(Contains(unmarked.ApplyFix(unmarkedDiagnostic->Fix), "InterlockedAdd(total, 1, out original);"));
+    CHECK(Contains(unmarked.ApplyFix(unmarkedDiagnostic->Fix), "original => original);"));
 }
 
 TEST_CASE("LUSL atomic storage is used through loads, stores and atomics", "[shader-language][shared-memory]")
@@ -288,7 +292,7 @@ TEST_CASE("LUSL atomic storage is used through loads, stores and atomics", "[sha
 [stage(compute), threads(1, 1, 1)]
 void Main()
 {
-    Read(out total);
+    Read(value => total);
     InterlockedAdd(total, 1);
 }
 )"),
@@ -357,7 +361,8 @@ void Main(in uint32x3 id : DispatchThreadId)
 )"),
                 DiagnosticCode::NonUniformBarrier);
     // An atomic's original value reads shared memory, so it varies.
-    RequireCode(CheckCompute("    uint32 original = 0;\n    InterlockedAdd(total, 1, out original);\n    if (original "
+    RequireCode(CheckCompute("    uint32 original = 0;\n    InterlockedAdd(destination = total, value = 1, original => "
+                             "original);\n    if (original "
                              "== 0)\n    {\n        barrier groupshared;\n    }\n"),
                 DiagnosticCode::NonUniformBarrier);
     // The group's id is uniform within the group.

@@ -65,19 +65,25 @@ float32 ComputeGiPairwiseProxy(in SceneContext scene,
                                in Receiver destination,
                                in GiSample sample,
                                in SurfaceHit samplePoint,
-                               inout RayQueryContext inoutQueries)
+                               inout RayQueryContext queries)
 {
     float32 jacobian =
         ComputeReconnectionJacobian(source.Point.Hit.PositionWorld, destination.Hit.PositionWorld, samplePoint);
-    if (jacobian <= 0 || CanGenerateSample(scene, source.Point, samplePoint, true, inout inoutQueries) == false)
+    if (jacobian <= 0 || CanGenerateSample(scene                = scene,
+                                           receiver             = source.Point,
+                                           samplePoint          = samplePoint,
+                                           shouldTestVisibility = true,
+                                           queries             <=> queries) == false)
     {
         return 0;
     }
     float32 proxy = 0;
-    if (TryComputePairwiseShiftedTarget(EvaluateGiPairwiseTarget(source, sample, samplePoint), jacobian, inout proxy) ==
+    if (TryComputePairwiseShiftedTarget(sourceTarget    = EvaluateGiPairwiseTarget(source, sample, samplePoint),
+                                        forwardJacobian = jacobian,
+                                        inoutTarget    <=> proxy) ==
         false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
     }
     return proxy;
 }

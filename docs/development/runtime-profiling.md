@@ -1148,7 +1148,7 @@ p95 metric is the median across repetitions of their individual p95 values.
 | --- | --- | --- |
 | Editor camera navigation | `editor-viewport-navigation`, `EDVIEW/workload=<workload>/latency_p95_ns` | Review analytic-light and mesh-light workloads individually. Inspect `cpu_p95_ns`, `gpu_p95_ns`, the log's `EDVIEWPASS` rows and the trace to attribute a change. The latency metric reaches the test's new-presentation and GPU-sample observation, so it moves in display-refresh steps: a frame whose GPU work no longer fits before the next refresh adds a whole interval. |
 | Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/long_interval_time_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Compare how often intervals run long with how much time they occupy. The frame marker follows presented frames only. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work, `scope=WorldPresent/p95_ns` for surface acquisition and presentation, and `mark=WorldUnpresentedFrame/count` for frames the renderer refused. |
-| Engine simulation | `world-headless`, `scope=WorldTick/p95_ns` | Track the fixed simulation fixture. Inspect tick phase scopes when the total moves. |
+| Engine simulation | `world-headless`, `scope=WorldTick/p95_ns`, `scope=WorldWater/p95_ns` and `scope=WorldTick-without-WorldWater/p95_ns` | Track the fixed simulation fixture. The room's water field is most of the tick, so review the tick without it as well; otherwise a slower phase stays hidden. Inspect tick phase scopes when either moves. |
 
 Use `renderer-view-preparation`, `editor-texture-display`, and the other module
 benchmarks to investigate affected paths. Keep build and iteration costs in
@@ -1880,7 +1880,7 @@ Add an entry with every field:
 
 | Parser `kind` | Fields | Reads |
 | --- | --- | --- |
-| `perfetto-scopes` | — | The requested trace (only with `trace: true`). |
+| `perfetto-scopes` | optional `excluding` | The requested trace (only with `trace: true`). `excluding` maps a scope to one scope nested in it, and adds the outer scope's duration without the nested one as `scope=<outer>-without-<nested>/...`. A trace missing either scope fails the repetition. |
 | `key-value` | `identity`, `metrics` | Lines of `key=value` tokens; identity keys name the row. |
 | `csv` | `header`, `key`, `metrics`, `ignore` | The table after the exact `header` line; rows whose key is in `ignore` are skipped. |
 | `regex` | `pattern` | Lines matching the pattern; named groups other than `label` are metrics. |

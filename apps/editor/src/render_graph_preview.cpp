@@ -1,5 +1,6 @@
 #include "internal/render_graph_preview.h"
 #include "internal/gpu_fault_message.h"
+#include "internal/graph_pixel_reader.h"
 #include "internal/graph_preview_size.h"
 #include "internal/light_transformer_preview_setup.h"
 #include "internal/preview_lighting.h"
@@ -740,7 +741,9 @@ struct RenderGraphPreview::State final
     bool CanFitViewport = false;
     LUDUS_INLINE QSize GetReference(const Target& target) const noexcept
     {
-        return CanFitViewport == true ? target.FitReference(ReferenceSize) : ReferenceSize;
+        const QSize size = HasStepRequest == true ? StepReferenceSize : ReferenceSize;
+        const bool canFit = HasStepRequest == true ? CanFitStep : CanFitViewport;
+        return canFit == true ? target.FitReference(size) : size;
     }
     const Target& GetNextTarget() const noexcept
     {
@@ -833,6 +836,18 @@ struct RenderGraphPreview::State final
     uint64 AwaitedValueRevision = 0;
     RenderGraphResultReader Results;
     RenderGraphCompletedRender Completed;
+    RenderGraphCompletedRender Presented;
+    GraphPixelReader Pixels;
+    QString PixelProblem;
+    bool IsPaused = false;
+    bool HasStepRequest = false;
+    QSize StepReferenceSize;
+    bool CanFitStep = false;
+    [[nodiscard]] LUDUS_INLINE bool HasFrameInFlight() const noexcept
+    {
+        return HasOpenSubmission == true || IsAwaitingProducer == true || Reader.IsBusy() == true ||
+               IsCopyingDisplay == true;
+    }
     /// Completed submissions of every generation; never restarts.
     uint64 CompletedSerial = 0;
     uint64 OpenSubmissionGeneration = 0;
@@ -925,6 +940,33 @@ struct RenderGraphPreview::State final
     uint64 LiveRevision = 0;
     RenderGraphExtraction PendingExtraction;
     bool HasPendingExtraction = false;
+    /// A step and a ray-path inspection are exclusive. Both keep later World edits for the next live frame.
+    void ApplyDeferredInputs()
+    {
+        if (HasPendingExtraction == true)
+        {
+            Extraction = PendingExtraction;
+            HasExtraction = Extraction.Revision != 0;
+            PendingExtraction = {};
+            HasPendingExtraction = false;
+        }
+        // Revisions only grow, so a camera supplied after the last extraction carries a newer one.
+        if (LiveRevision != 0 && LiveRevision != Extraction.Revision)
+        {
+            Extraction.View = LiveView;
+            Extraction.Revision = LiveRevision;
+        }
+
+        LiveRevision = 0;
+    }
+    void FinishStep()
+    {
+        if (HasStepRequest == true)
+        {
+            HasStepRequest = false;
+            ApplyDeferredInputs();
+        }
+    }
     RayPathCapture Capture;
 };
 
@@ -969,6 +1011,7 @@ RenderGraphPreview::~RenderGraphPreview()
     mState->Capture.Reset();
     mState->Display.Reset();
     mState->Reader.Release();
+    mState->Pixels.Reset();
     mState->Inspector.Release();
     mState->Activation.Reset();
 }
@@ -1048,6 +1091,9 @@ bool RenderGraphPreview::initializeActivation(rhi::DeviceHandle device)
 void RenderGraphPreview::BeginTargetSession(const QString& choice)
 {
     State& state = *mState;
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    state.FinishStep();
     ++state.OutputRevision;
     ++state.Session;
     state.TargetChoice = choice;
@@ -1138,6 +1184,9 @@ void RenderGraphPreview::Detach() noexcept
     {
         state.LoadProblem.clear();
     }
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    state.FinishStep();
     state.Trace.Cancel("preview detached");
     state.FinishCandidateTrace("preview detached");
     EndViewportTrace(state.Active.Source.EditTrace.Lifetime, "preview detached");
@@ -1232,6 +1281,11 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
                                                 const RenderGraphPreviewSource& source)
 {
     State& state = *mState;
+    if (state.HasStepRequest == true && state.ShouldReselectRenderer == false)
+    {
+        state.FinishStep();
+        state.PixelProblem = QStringLiteral("The configuration changed. Step the replacement when it is ready.");
+    }
     state.RequestedPath = runtimePackagePath;
     state.RequestedSource = source;
     state.RasterFallbackPath = rasterFallbackPath;
@@ -1809,14 +1863,17 @@ bool RenderGraphPreview::IsCopyingOutput() const noexcept
 void RenderGraphPreview::SetExtraction(const RenderGraphExtraction& extraction)
 {
     State& state = *mState;
-    if (state.IsFrozen == true)
+    if (state.IsFrozen == true || state.HasStepRequest == true)
     {
         // The live graph keeps the frozen inputs; the edit applies when inspection ends.
         state.PendingExtraction = extraction;
         state.HasPendingExtraction = true;
         state.LiveView = extraction.View;
         state.LiveRevision = extraction.Revision;
-        markRayPathStale(QStringLiteral("The World changed after this capture; capture again to trace the edit."));
+        if (state.IsFrozen == true)
+        {
+            markRayPathStale(QStringLiteral("The World changed after this capture; capture again to trace the edit."));
+        }
         return;
     }
     state.Extraction = extraction;
@@ -1826,7 +1883,7 @@ void RenderGraphPreview::SetExtraction(const RenderGraphExtraction& extraction)
 void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64 revision)
 {
     State& state = *mState;
-    if (state.IsFrozen == true)
+    if (state.IsFrozen == true || state.HasStepRequest == true)
     {
         // Navigation explores the frozen paths; it never moves the frozen graph camera.
         state.LiveView = view;
@@ -2001,16 +2058,101 @@ bool RenderGraphPreview::HasOpenSubmission() const noexcept
 {
     return mState->HasOpenSubmission;
 }
+void RenderGraphPreview::SetPaused(bool isPaused)
+{
+    State& state = *mState;
+    if (state.IsPaused == isPaused)
+    {
+        return;
+    }
+    state.IsPaused = isPaused;
+    state.FinishStep();
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    Q_EMIT DebugChanged();
+}
+bool RenderGraphPreview::IsPaused() const noexcept
+{
+    return mState->IsPaused;
+}
+bool RenderGraphPreview::IsStepping() const noexcept
+{
+    return mState->IsPaused == true && (mState->HasStepRequest == true || mState->HasFrameInFlight() == true);
+}
+bool RenderGraphPreview::Step()
+{
+    State& state = *mState;
+    if (state.IsPaused == false || IsStepping() == true)
+    {
+        return false;
+    }
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    if (state.IsFrozen == true)
+    {
+        state.PixelProblem = QStringLiteral("Finish Ray Paths inspection before stepping the World graph.");
+    }
+    else if (state.IsAttached == false || state.HasExtraction == false || state.ReferenceSize.isEmpty() == true ||
+             GetTargetSize().isEmpty() == true)
+    {
+        state.PixelProblem = QStringLiteral("Open a drawable World and build its graph before stepping.");
+    }
+    else if (state.LoadProblem.isEmpty() == true)
+    {
+        state.StepReferenceSize = state.ReferenceSize;
+        state.CanFitStep = state.CanFitViewport;
+        state.LiveRevision = 0;
+        state.HasStepRequest = true;
+        state.FailedOutputGeneration = 0;
+        state.FailedOutputRevision = 0;
+    }
+    Q_EMIT DebugChanged();
+    return state.HasStepRequest;
+}
+RenderGraphCompletedRender RenderGraphPreview::GetPresentedRender() const noexcept
+{
+    return mState->Presented;
+}
+void RenderGraphPreview::InspectPixel(QPointF position)
+{
+    State& state = *mState;
+    if (state.IsPaused == false)
+    {
+        return;
+    }
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    if (IsStepping() == true || HasPresentedCatalogue() == false || state.Completed.Serial == 0 ||
+        state.Completed.Serial != state.Presented.Serial)
+    {
+        state.PixelProblem = QStringLiteral("Wait for a complete step, then click the displayed image again.");
+    }
+    else
+    {
+        state.Pixels.Begin(position);
+    }
+    Q_EMIT DebugChanged();
+}
+bool RenderGraphPreview::IsReadingPixel() const noexcept
+{
+    return mState->Pixels.IsBusy();
+}
+QString RenderGraphPreview::GetPixelReport() const
+{
+    return mState->PixelProblem.isEmpty() == true ? mState->Pixels.GetReport() : mState->PixelProblem;
+}
+
 bool RenderGraphPreview::HasPendingWork() const noexcept
 {
     const State& state = *mState;
     const renderer::RenderGraphCandidateState candidate = state.Activation.GetReport().Candidate;
-    return state.ShouldRetireTarget == true || state.HasOpenSubmission == true || state.IsAwaitingProducer == true ||
-           state.Reader.IsBusy() == true || state.IsCopyingDisplay == true || state.Inspector.IsBusy() == true ||
-           state.HasPendingPreparation == true || state.Display.HasPendingSelectionOutline() == true ||
+    const bool canPrepare = state.IsPaused == false || state.HasStepRequest == true || state.IsFrozen == true;
+    return state.ShouldRetireTarget == true || state.HasFrameInFlight() == true || state.Inspector.IsBusy() == true ||
+           state.Pixels.IsBusy() == true || state.Display.HasPendingSelectionOutline() == true ||
            state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
-           candidate == renderer::RenderGraphCandidateState::Preparing ||
-           (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true);
+           (canPrepare == true &&
+            (state.HasPendingPreparation == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
+             (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
 }
 bool RenderGraphPreview::HasGpuFrame() const noexcept
 {
@@ -2045,7 +2187,12 @@ void RenderGraphPreview::Tick(float64 preparationMilliseconds, RenderGraphPrevie
         // Moves the selection outline over the shown image without waiting for a new graph frame.
         static_cast<void>(state.Display.PollSelectionOutline());
     }
+    const bool wasStepping = IsStepping();
     tick(work);
+    if (wasStepping == true && IsStepping() == false)
+    {
+        Q_EMIT DebugChanged();
+    }
     if (state.IsAttached == false)
     {
         return;
@@ -2174,15 +2321,19 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
             state.Trace.Cancel("target changed");
             return;
         }
-        ++state.CompletedSerial;
-        state.Completed =
+        // Retrying a busy display slot still refers to the same completed submission.
+        if (state.Completed.Serial == 0)
         {
-            .Serial = state.CompletedSerial,
-            .Generation = state.RenderedGeneration,
-            .Revision = state.RenderedRevision,
-            .Samples = activeOrNull->GetSubmittedRaySamples(),
-            .IsAccumulationComplete = activeOrNull->HasPendingSamples() == false,
-        };
+            ++state.CompletedSerial;
+            state.Completed =
+            {
+                .Serial = state.CompletedSerial,
+                .Generation = state.RenderedGeneration,
+                .Revision = state.RenderedRevision,
+                .Samples = activeOrNull->GetSubmittedRaySamples(),
+                .IsAccumulationComplete = activeOrNull->HasPendingSamples() == false,
+            };
+        }
         format::Resource description;
         const bool canUseGpuDisplay = state.ShouldPresentDirectly == true && aspect == rhi::TextureAspect::Color &&
                                       activeOrNull->GetResourceDescription(resource, description) == true &&
@@ -2279,15 +2430,51 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
     {
         return;
     }
+    if (state.Pixels.IsBusy() == true)
+    {
+        const renderer::RenderGraph* graphOrNull = state.Activation.GetActiveOrNull();
+        if (graphOrNull == nullptr || state.Completed.Serial != state.Presented.Serial)
+        {
+            state.Pixels.Reset();
+            state.PixelProblem = QStringLiteral("The graph changed. Step it and pick the pixel again.");
+        }
+        else
+        {
+            state.Pixels.Poll(state.Device, state.Surface, *graphOrNull, state.Active.Catalogue);
+        }
+        if (state.Pixels.IsBusy() == false)
+        {
+            Q_EMIT DebugChanged();
+        }
+        return;
+    }
+    // Keep the producer allocations as well as the display snapshot while idle. A resize or
+    // activation could otherwise retire the textures underneath a click on the paused image.
+    if (state.IsPaused == true && state.HasStepRequest == false && state.IsFrozen == false)
+    {
+        return;
+    }
     if (state.ShouldReselectRenderer == true)
     {
         static_cast<void>(Load(state.RequestedPath, state.RasterFallbackPath, state.RequestedSource));
     }
-    else if (state.WaitingOrNull.Get() != nullptr && state.ReferenceSize.isEmpty() == false)
+    else if (state.WaitingOrNull.Get() != nullptr &&
+             (state.HasStepRequest == true || state.ReferenceSize.isEmpty() == false))
     {
         static_cast<void>(stage());
     }
-    advance(work == RenderGraphPreviewWork::Render);
+    advance(state.HasStepRequest == true || (work == RenderGraphPreviewWork::Render && state.IsPaused == false));
+    if (state.HasStepRequest == true)
+    {
+        const renderer::RenderGraphCandidateState candidate = state.Activation.GetReport().Candidate;
+        if (candidate == renderer::RenderGraphCandidateState::Failed ||
+            candidate == renderer::RenderGraphCandidateState::RestartRequired || state.IsResizeRejected == true ||
+            state.LoadProblem.isEmpty() == false || state.IsFrozen == true ||
+            (state.UpdatedRevision == state.Extraction.Revision && IsAccepted(state.ExtractionUpdateStatus) == false))
+        {
+            state.FinishStep();
+        }
+    }
 }
 
 void RenderGraphPreview::finishCopy()
@@ -2339,6 +2526,7 @@ const GraphFrameOrigin& RenderGraphPreview::GetImageOrigin() const noexcept
 void RenderGraphPreview::publishFrame(bool isGpuFrame)
 {
     State& state = *mState;
+    state.Presented = state.Completed;
     state.HasGpuFrame = isGpuFrame;
     state.PublishedLighting = state.DescribeOutputLighting();
     if (isGpuFrame == true)
@@ -2473,7 +2661,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         Q_EMIT RayPathCaptureChanged();
     }
-    if (state.ReferenceSize.isEmpty() == true)
+    if (state.HasStepRequest == false && state.ReferenceSize.isEmpty() == true)
     {
         return;
     }
@@ -2789,11 +2977,19 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         }
         state.AwaitedValueRevision = 0;
     }
+    // A replacement may prepare alongside a still-drawable old graph. Never spend a step
+    // on that graph or on the previous camera while the requested revision prepares.
+    if (state.HasStepRequest == true && (modelReport.Candidate != renderer::RenderGraphCandidateState::None ||
+                                         state.LoadProblem.isEmpty() == false || drawable != state.Extraction.Revision))
+    {
+        return;
+    }
     if (state.IsFrozen == true ||
         (state.FailedOutputGeneration == report.ActiveGeneration && state.FailedOutputRevision == drawable) ||
         drawable == 0 ||
-        (mPresentedSession == state.Session && report.ActiveGeneration == mPresentedGeneration &&
-         drawable == mPresentedRevision && activeOrNull->HasPendingSamples() == false))
+        (state.HasStepRequest == false && mPresentedSession == state.Session &&
+         report.ActiveGeneration == mPresentedGeneration && drawable == mPresentedRevision &&
+         activeOrNull->HasPendingSamples() == false))
     {
         return;
     }
@@ -2826,6 +3022,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         state.Trace.SetStage("Await graph submission admission (NotReady)");
         return;
     }
+    state.FinishStep();
     if (IsAccepted(rendered) == false)
     {
         state.Trace.Cancel("render submission rejected");
@@ -2849,6 +3046,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         state.Execution != renderer::RenderGraphExecution::Direct && execution.Execution == state.Execution
             ? DescribeRenderGraphExecution(execution) + QStringLiteral(" · editor grid hidden")
             : QString());
+    state.Completed = {};
     Q_EMIT SubmissionRecorded(state.Active.RuntimeIdentity);
     state.RenderedGeneration = generation;
     // Progressive samples of one drawable scene keep its view even after newer revisions evict it.
@@ -3066,6 +3264,10 @@ void RenderGraphPreview::finishInspection()
 QString RenderGraphPreview::DescribeRayPathCaptureProblem() const
 {
     const State& state = *mState;
+    if (state.IsPaused == true)
+    {
+        return QStringLiteral("Resume the World graph before capturing ray paths.");
+    }
     if (state.IsAttached == false)
     {
         return QStringLiteral("Start the World viewport to capture ray paths.");
@@ -3132,19 +3334,7 @@ void RenderGraphPreview::ThawRayPaths()
     state.IsFrozen = false;
     state.Freeze = {};
     state.StaleReason.clear();
-    if (state.HasPendingExtraction == true)
-    {
-        state.Extraction = state.PendingExtraction;
-        state.HasExtraction = state.Extraction.Revision != 0;
-        state.PendingExtraction = {};
-        state.HasPendingExtraction = false;
-    }
-    // Revisions only grow, so a camera supplied after the last extraction carries a newer one.
-    if (state.LiveRevision != 0 && state.LiveRevision != state.Extraction.Revision)
-    {
-        state.Extraction.View = state.LiveView;
-        state.Extraction.Revision = state.LiveRevision;
-    }
+    state.ApplyDeferredInputs();
     Q_EMIT RayPathCaptureChanged();
     Q_EMIT Changed();
 }

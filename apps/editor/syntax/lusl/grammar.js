@@ -117,7 +117,9 @@ module.exports = grammar({
     initializer_list: $ => seq("{", optional(seq(separated($.initializer_pair, ","), optional(","))), "}"),
     initializer_pair: $ => seq(".", field("name", $.identifier), "=", field("value", $._expression)),
     argument_list: $ => seq("(", optional(separated($.argument, ",")), ")"),
-    argument: $ => seq(optional(seq(field("name", $.identifier), "=")), optional(choice("out", "inout")), $._expression),
+    // `=`, `=>` and `<=>` bind an input, an output and an updated variable. The compatible rule also marks a value.
+    argument: $ => seq(optional(seq(field("name", $.identifier), field("operator", choice("=", "=>", "<=>")))),
+      optional(choice("out", "inout")), $._expression),
     call_expression: $ => prec(POSTFIX, seq(field("function", $._expression), $.argument_list)),
     subscript_expression: $ => prec(POSTFIX, seq($._expression, "[", $._expression, "]")),
     field_expression: $ => prec(POSTFIX, seq($._expression, ".", field("field", alias($.identifier, $.field_identifier)))),

@@ -30,6 +30,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QObject>
+#include <QPointF>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -266,6 +267,19 @@ public:
     void SetViewportSize(const QSize& drawable);
     /// Export extent of the generation the next frame will show (candidate first), or 0x0.
     [[nodiscard]] QSize GetTargetSize() const noexcept;
+    /// Stop new submissions at a frame boundary. Work already submitted still drains.
+    void SetPaused(bool isPaused);
+    [[nodiscard]] bool IsPaused() const noexcept;
+    /// Request one submission, waiting for the selected generation and World revision to become drawable.
+    /// Returns false outside pause, while a frame is in flight or if the request cannot run.
+    [[nodiscard]] bool Step();
+    [[nodiscard]] bool IsStepping() const noexcept;
+    /// Metadata of the published frame, independent of newer, pending or rejected generations.
+    [[nodiscard]] RenderGraphCompletedRender GetPresentedRender() const noexcept;
+    /// Probe a normalized top-left position on the paused image. Completion emits DebugChanged.
+    void InspectPixel(QPointF position);
+    [[nodiscard]] bool IsReadingPixel() const noexcept;
+    [[nodiscard]] QString GetPixelReport() const;
     /// Advance activation, preparation, rendering and the asynchronous copy without waiting.
     /// @param preparationMilliseconds Active caller work converting the current World/camera, in ms.
     /// @param work Prepare without drawing when hidden, or finish pending work while a capture uses the device.
@@ -494,6 +508,8 @@ Q_SIGNALS:
     void SubmissionRecorded(const QByteArray& runtimeIdentity);
     /// A new complete GPU snapshot or CPU fallback image replaced the presented frame.
     void FramePresented();
+    /// A pause, step or pixel request changed state.
+    void DebugChanged();
     /// Activation or candidate state changed; the status text may differ.
     void Changed();
     /// A new generation became active; GetTargetCatalogue may list other textures.

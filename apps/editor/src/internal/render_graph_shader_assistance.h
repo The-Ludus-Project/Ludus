@@ -69,6 +69,11 @@ public:
                                                     foundation::int32 caret,
                                                     const char* name) override;
 
+    /// Whether the context picker currently permits a visit to this program's pass bindings.
+    [[nodiscard]] bool MatchesProgram(const QString& program) const;
+    /// True only after preparing the selected context against this revision.
+    [[nodiscard]] bool HasCurrentResourceApi() const;
+
     /// Prepare the connected Buffer interface while Shader API is open.
     void RequestResourceApi();
     [[nodiscard]] QJsonArray GetResourceApi() const;
@@ -184,6 +189,8 @@ private:
     QTimer mContextCheckDelay;
     /// Authored inputs of this tab's compiler snapshot, shared with the draft until edited.
     QMap<QString, QByteArray> mDependencies;
+    // Graph links, variants and registrations also determine the generated language-server overlay.
+    QMap<QString, QByteArray> mInterfaces;
     QByteArray mSourceDraft;
     QStringList mDirectIncludes;
     /// Generated headers and service arguments of the staged in-process context; empty without one.

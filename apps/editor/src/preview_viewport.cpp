@@ -78,6 +78,7 @@
 #    include "internal/ray_path_inspection.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/renderer_workspace.h"
+#    include "internal/viewport_debug_panel.h"
 #    include "internal/viewport_object_overlay_item.h"
 #    include "internal/viewport_render_recovery.h"
 #    include "internal/world_graph_view.h"
@@ -3158,6 +3159,7 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     QMenu* renderingMenu = rendering.menu<QMenu*>();
     LUDUS_REQUIRE(renderingMenu != nullptr);
     QAction* fallback = mState->RenderingFallbackSeparatorOrNull;
+    inoutWorkspace.GetDebugPanelOrNull()->AddActions(*renderingMenu);
     renderingMenu->insertAction(fallback, graphControls.ExposureOrNull);
     AddRenderingSwitch(rendering, *renderingMenu, fallback, *graphControls.WorkLightOrNull);
     QAction* trials = renderingMenu->insertSection(fallback, QStringLiteral("Trial features"));
@@ -3812,6 +3814,46 @@ void PreviewViewport::finishPowerPick(float32 zWorld,
     {
         Q_EMIT ReceiverPickFinished(zWorld, name, error);
     }
+}
+bool PreviewViewport::pickGraphPixel(QPointF globalPosition)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mState->ProjectGraph.isNull() == true || mState->ProjectGraph->IsPaused() == false ||
+        mState->ProjectWorkspace == nullptr || isShowingBuiltInView() == true || mState->IsShowingHostedFrames == true)
+    {
+        return false;
+    }
+    RenderGraphPreview& preview = *mState->ProjectGraph;
+    const QRect frame = mState->FrameLayoutOrNull->GetFrameRectangle();
+    const QPointF local = mapFromGlobal(globalPosition) - QPointF(frame.topLeft());
+    QRectF image;
+    if (preview.HasGpuFrame() == true)
+    {
+        if (mState->Item != nullptr && GetPresentedGraphFrameSerial() == preview.GetDisplayFrames().GetLatestSerial())
+        {
+            image = mState->getActiveFrameRectangle();
+        }
+    }
+    else if (mState->Window != nullptr && mState->PresentedCpuImageKey == preview.GetImage().cacheKey())
+    {
+        const QSizeF size = QSizeF(preview.GetImage().size()).scaled(frame.size(), Qt::KeepAspectRatio);
+        image = QRectF(QPointF((frame.width() - size.width()) / 2, (frame.height() - size.height()) / 2), size);
+    }
+    else if (mState->Window == nullptr &&
+             mState->GraphViewOrNull->GetImage().cacheKey() == preview.GetImage().cacheKey())
+    {
+        const QSize size = preview.GetImage().size().scaled(frame.size(), Qt::KeepAspectRatio);
+        image = QRect(QPoint((frame.width() - size.width()) / 2, (frame.height() - size.height()) / 2), size);
+    }
+    const QPointF position = image.isEmpty() == true ? QPointF(-1, -1)
+                                                     : QPointF((local.x() - image.left()) / image.width(),
+                                                               (local.y() - image.top()) / image.height());
+    mState->ProjectWorkspace->GetDebugPanelOrNull()->InspectPixel(position);
+    return true;
+#else
+    static_cast<void>(globalPosition);
+    return false;
+#endif
 }
 bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)
 {

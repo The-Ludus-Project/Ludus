@@ -1,0 +1,128 @@
+#include "reference_strand_layout.luslh"
+extern slang
+{
+    struct BvhRay
+    {
+        float32x3 OriginWorld;
+        float32x3 DirectionWorld;
+        float32 MinimumDistanceWorld;
+        float32 MaximumDistanceWorld;
+    };
+    struct Hit
+    {
+        uint32 Triangle;
+        float32 DistanceWorld;
+        float32x2 Barycentric;
+    };
+    void MakeOrthonormalBasis(in float32x3 normal, out float32x3 outTangent, out float32x3 outBitangent);
+    float32x3 PositionWorld(uint32 t, float32x2 uv);
+    struct ReferenceFiberParameters
+    {
+        float32x3 Absorption;
+        float32 Index;
+        float32 Variance;
+        float32 AzimuthalScale;
+        float32 TiltRadians;
+    };
+    struct ReferenceFiberSample
+    {
+        float32x3 DirectionTangent;
+        float32x3 Weight;
+        float32 Pdf;
+    };
+    struct ReferenceStrandHit
+    {
+        float32x3 TangentWorld;
+        float32x3 NormalWorld;
+        float32 DistanceWorld;
+        float32 Parameter;
+        float32 SignedOffset;
+        uint32 Strand;
+        uint32 Primitive;
+        bool IsCap;
+    };
+    enum class ReferenceStrandIntersection : uint32
+    {
+        Miss = LUDUS_REFERENCE_STRAND_MISS,
+        Hit = LUDUS_REFERENCE_STRAND_HIT,
+        Unresolved = LUDUS_REFERENCE_STRAND_UNRESOLVED,
+    };
+    struct ReferenceStrandRay
+    {
+        float32x3 OriginWorld;
+        float32x3 DirectionWorld;
+        float32 MinimumDistanceWorld;
+        float32 MaximumDistanceWorld;
+    };
+    ReferenceFiberSample SampleReferenceFiber(in ReferenceFiberParameters parameters, float32 signedOffset, in float32x3 viewTangent, in float32x4 draws);
+    uint32x4 Tile;
+    ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord, in ReferenceStrandRay ray, out ReferenceStrandHit outHit, uint32 excludedPrimitive = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE);
+    StructuredBuffer<uint32x4> sceneWords;
+};
+
+#pragma once
+
+extern slang "reference_fiber.slang"
+{
+};
+extern slang "reference_strand_scene.slang"
+{
+};
+extern slang "renderer_reference_bindings.slang"
+{
+};
+
+uint32x4 ReadReferenceStrandWord(uint32 index)
+{
+    return sceneWords[index];
+}
+
+struct ReferenceStrandStep
+{
+    uint32 Status;
+    uint32 Primitive;
+    float32x3 PositionWorld;
+    float32x3 DirectionWorld;
+    float32x3 Weight;
+    bool HasSample;
+};
+
+ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrimitive, in float32x4 draws)
+{
+    ReferenceStrandStep step = 0;
+    ReferenceStrandRay strandRay = { .OriginWorld = ray.OriginWorld, .DirectionWorld = ray.DirectionWorld, .MinimumDistanceWorld = ray.MinimumDistanceWorld, .MaximumDistanceWorld = ray.MaximumDistanceWorld };
+    ReferenceStrandHit hit;
+    ReferenceStrandIntersection result = TraceReferenceStrandScene(firstWord = Tile.y, ray = strandRay, outHit => hit, excludedPrimitive = excludedPrimitive);
+    step.Status = uint32(result);
+    if (result != ReferenceStrandIntersection::Hit || hit.IsCap == true)
+        return step;
+    float32x4 absorptionIndex = asfloat(sceneWords[Tile.z]);
+    float32x4 optics = asfloat(sceneWords[Tile.z + 1]);
+    ReferenceFiberParameters material = void;
+    material.Absorption = absorptionIndex.xyz;
+    material.Index = absorptionIndex.w;
+    material.Variance = optics.x;
+    material.AzimuthalScale = optics.y;
+    material.TiltRadians = optics.z;
+    float32x3 viewWorld = -ray.DirectionWorld;
+    float32x3 transverseWorld = viewWorld - hit.TangentWorld * dot(viewWorld, hit.TangentWorld);
+    float32x3 facingWorld;
+    if (dot(transverseWorld, transverseWorld) != 0)
+        facingWorld = normalize(transverseWorld);
+    else
+    {
+        float32x3 unusedWorld;
+        MakeOrthonormalBasis(normal = hit.TangentWorld, outTangent => facingWorld, outBitangent => unusedWorld);
+    }
+    float32x3 bitangentWorld = cross(hit.TangentWorld, facingWorld);
+    float32x3 viewTangent = float32x3(dot(viewWorld, hit.TangentWorld), dot(viewWorld, facingWorld), 0);
+    ReferenceFiberSample scatter = SampleReferenceFiber(material, hit.SignedOffset, viewTangent, draws);
+    step.PositionWorld = ray.OriginWorld + ray.DirectionWorld * hit.DistanceWorld;
+    step.DirectionWorld =
+        normalize(hit.TangentWorld * scatter.DirectionTangent.x + facingWorld * scatter.DirectionTangent.y +
+                  bitangentWorld * scatter.DirectionTangent.z);
+    step.Weight = scatter.Weight;
+    step.Primitive = hit.Primitive;
+    step.HasSample = scatter.Pdf > 0;
+    return step;
+}

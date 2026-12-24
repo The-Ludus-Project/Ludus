@@ -1,5 +1,5 @@
 #pragma once
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "luminaire.luslh"
 // Direct-light proposals for the luminaire of luminaire.slang. Thanks to Shlomi Steinberg, "Slice Sampling: Importance
 // sampling with an auxiliary map" (draft, University of Waterloo); section and equation numbers below are the draft's.
@@ -91,7 +91,7 @@ bool TrySolveSeedEquation(in LuminaireTile tile,
                           in uint32 tileIndex,
                           in LuminaireReceiver receiver,
                           in float32x2 standardSeed,
-                          out float32x2 outSlopePanel)
+                          out float32x2 slopePanel)
 {
     float32x2x2 system = float32x2x2(1, 0, 0, 1) + receiver.HeightPanel * tile.EmissionToSlope;
     float32x2 rightSide = float32x2(dot(tile.EmissionToSlope[0], receiver.PositionPanelTangent),
@@ -100,10 +100,10 @@ bool TrySolveSeedEquation(in LuminaireTile tile,
         float32x2(dot(tile.WidthFactor[0], standardSeed), dot(tile.WidthFactor[1], standardSeed));
     float32 systemDeterminant = determinant(system);
     // Cramer's rule; the determinant is at least one for the luminaire's nonnegative spread and twist.
-    outSlopePanel = float32x2(rightSide.x * system[1][1] - rightSide.y * system[0][1],
-                              rightSide.y * system[0][0] - rightSide.x * system[1][0]) /
+    slopePanel = float32x2(rightSide.x * system[1][1] - rightSide.y * system[0][1],
+                           rightSide.y * system[0][0] - rightSide.x * system[1][0]) /
         systemDeterminant;
-    return FindLuminaireTile(receiver.PositionPanelTangent - receiver.HeightPanel * outSlopePanel) == tileIndex;
+    return FindLuminaireTile(receiver.PositionPanelTangent - receiver.HeightPanel * slopePanel) == tileIndex;
 }
 
 /// Seed weight W(eta), the sum of the branch weights of every regular root (Eq. 9). A tile already known to hold a
@@ -117,7 +117,11 @@ float32 ComputeSeedWeight(in Luminaire luminaire, in LuminaireReceiver receiver,
         LuminaireTile tile = GetLuminaireTile(luminaire, tileIndex);
         float32x2 slopePanel = float32x2(0.0);
         if (tileIndex == knownRootTile ||
-            TrySolveSeedEquation(tile, tileIndex, receiver, standardSeed, out slopePanel) == true)
+            TrySolveSeedEquation(tile         = tile,
+                                 tileIndex    = tileIndex,
+                                 receiver     = receiver,
+                                 standardSeed = standardSeed,
+                                 slopePanel   => slopePanel) == true)
         {
             weight += ComputeBranchWeight(tile, receiver.HeightPanel);
         }
@@ -173,17 +177,17 @@ LuminaireLightSample
 
 /// Uniform-seed slice sampling: draw the seed, enumerate its roots and choose one with probability omega_j / W.
 /// seedSample is a [0, 1)^2 random pair, branchSample a [0, 1) random number. A seed without a root is a null outcome.
-/// RadianceOverDensity is L_o a(z) / q(z) = RS tint_j a(z) W (Eq. 13); outSeedWeight is W and outGuideDensity is f(z),
+/// RadianceOverDensity is L_o a(z) / q(z) = RS tint_j a(z) W (Eq. 13); seedWeight is W and guideDensity is f(z),
 /// both per unit slope area, for the defensive mixture. All three are 0 for a null outcome.
 LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
                                           in LuminaireReceiver receiver,
                                           in float32x2 seedSample,
                                           in float32 branchSample,
-                                          out float32 outSeedWeight,
-                                          out float32 outGuideDensity)
+                                          out float32 seedWeight,
+                                          out float32 guideDensity)
 {
-    outSeedWeight = 0;
-    outGuideDensity = 0;
+    seedWeight = 0;
+    guideDensity = 0;
     if (receiver.IsLit == false)
     {
         LuminaireLightSample empty = 0;
@@ -191,14 +195,14 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
     }
     float32x2 standardSeed = float32x2(ComputeStandardNormalQuantile(seedSample.x + LUMINAIRE_SEED_HALF_SPACING),
                                        ComputeStandardNormalQuantile(seedSample.y + LUMINAIRE_SEED_HALF_SPACING));
-    float32 seedWeight = ComputeSeedWeight(luminaire, receiver, standardSeed, LUMINAIRE_INVALID_TILE);
-    if (seedWeight <= 0)
+    float32 totalSeedWeight = ComputeSeedWeight(luminaire, receiver, standardSeed, LUMINAIRE_INVALID_TILE);
+    if (totalSeedWeight <= 0)
     {
         LuminaireLightSample empty = 0;
         return empty;
     }
     // Select the root whose cumulative weight interval contains branchSample * W; the last root absorbs rounding.
-    float32 target = branchSample * seedWeight;
+    float32 target = branchSample * totalSeedWeight;
     float32 cumulative = 0;
     uint32 selectedTile = LUMINAIRE_INVALID_TILE;
     float32x2 selectedSlope = float32x2(0);
@@ -206,7 +210,11 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
     {
         LuminaireTile tile = GetLuminaireTile(luminaire, tileIndex);
         float32x2 slopePanel = float32x2(0.0);
-        if (TrySolveSeedEquation(tile, tileIndex, receiver, standardSeed, out slopePanel) == false)
+        if (TrySolveSeedEquation(tile         = tile,
+                                 tileIndex    = tileIndex,
+                                 receiver     = receiver,
+                                 standardSeed = standardSeed,
+                                 slopePanel   => slopePanel) == false)
         {
             continue;
         }
@@ -225,10 +233,10 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
     }
     LuminaireTile selected = GetLuminaireTile(luminaire, selectedTile);
     LuminaireLightSample result = MakeLuminaireLightSample(luminaire, receiver, selectedTile, selectedSlope);
-    outSeedWeight = seedWeight;
-    outGuideDensity = selected.Strength * EvaluateEmissionDensity(selected, standardSeed);
+    seedWeight = totalSeedWeight;
+    guideDensity = selected.Strength * EvaluateEmissionDensity(selected, standardSeed);
     result.RadianceOverDensity =
-        luminaire.RadianceScale * selected.Tint * (ComputeSolidAnglePerSlopeArea(selectedSlope) * seedWeight);
+        luminaire.RadianceScale * selected.Tint * (ComputeSolidAnglePerSlopeArea(selectedSlope) * totalSeedWeight);
     return result;
 }
 
@@ -303,7 +311,12 @@ LuminaireLightSample SampleLuminaireDefensive(in Luminaire luminaire,
     }
     else
     {
-        result = SampleLuminaireSlice(luminaire, receiver, seedSample, branchSample, out seedWeight, out guideDensity);
+        result = SampleLuminaireSlice(luminaire    = luminaire,
+                                      receiver     = receiver,
+                                      seedSample   = seedSample,
+                                      branchSample = branchSample,
+                                      seedWeight   => seedWeight,
+                                      guideDensity => guideDensity);
         if (result.HasSample == false)
         {
             return result;

@@ -1,0 +1,469 @@
+#include "renderer_gpu_preview_layout.luslh"
+#include "renderer_reference_layout.luslh"
+static const uint32 RAY_LINE_VISIBILITY_REFERENCE_STACK_SIZE = LUDUS_REFERENCE_STACK_SIZE;
+static const uint32 LINE_CLIP_CAPACITY = LUDUS_SCENE_LINE_INTERVAL_CAPACITY;
+#undef LUDUS_SCENE_LINE_TRIANGLE_LOOP
+#include "foundation_math.luslh"
+extern slang
+{
+    static const uint32 BVH_MAXIMUM_PENDING;
+    struct BvhNode
+    {
+        float32x3 MinimumWorld;
+        float32x3 MaximumWorld;
+        uint32 Left;
+        uint32 Right;
+        uint32 First;
+        uint32 Count;
+        uint32 SplitAxis;
+    };
+    struct LineVisibility
+    {
+        float32x2 Intervals[LINE_CLIP_CAPACITY];
+        uint32 IntervalCount;
+        float32 VisibleLengthWorld;
+        bool HasMaskedOccluders;
+    };
+    void ClearLineVisibility(out LineVisibility outVisibility);
+    uint32x4 Counts;
+    uint32 GetBvhLeafTriangle(uint32 slot);
+    BvhNode LoadBvhNode(uint32 index);
+    static const float32 SCENE_LINE_INTERVAL_MERGE_TOLERANCE;
+    uint32x4 Sampling;
+    float32x4 SceneValue(uint32 index);
+    float32x4 Surface(uint32 t, uint32 field);
+    static const float32 TRIANGLE_PARALLEL_COSINE_TOLERANCE;
+};
+
+#pragma once
+// Private line visibility traversal behind FindVisibleLineIntervals (scene_shader.slang), which owns
+// the public types, budgets, input validation and failure latching.
+//
+// Thanks to Niels Billen and Philip Dutre, "Line Sampling for Direct Illumination", Computer Graphics
+// Forum 35(4) (EGSR 2016), pp. 93-102, https://doi.org/10/f84z2h , section 4: the visible parts of a
+// line are found by intersecting the shadow triangle spanned by the receiver and the line with every
+// occluder, then taking the complement of the occluded intervals. Restated here for the packed World
+// triangles, in the shadow triangle's (alpha, beta) coordinates so that one clip region serves every
+// occluder (point-line design D2).
+// Thanks to Katherine Salesin and Wojciech Jarosz, "Combining Point and Line Samples for Direct
+// Illumination", Computer Graphics Forum 38(4) (EGSR 2019), pp. 159-169,
+// https://doi.org/10.1111/cgf.13779 : their line strategies consume these visible intervals.
+// Departures (design section 2 and D2-D5): intervals are bounded by LINE_CLIP_CAPACITY and
+// overflow fails instead of approximating; occluded intervals closer than
+// SCENE_LINE_INTERVAL_MERGE_TOLERANCE merge; each occluder edge is intersected from its
+// lexicographically smaller endpoint, so triangles sharing an edge compute a bitwise-identical point
+// and leave no crack; alpha-tested triangles are reported through HasMaskedOccluders instead of
+// clipped; and traversal runs on the GPU, over the renderer's packed BVH or, for comparison, as a
+// linear scan of the packed triangles (design D5).
+// Thanks to Tomas Akenine-Moller, "Fast 3D Triangle-Box Overlap Testing", Journal of Graphics Tools
+// 6(1), 2001, pp. 29-33, https://doi.org/10.1080/10867651.2001.10487535 , for the separating-axis
+// node test against the shadow triangle: the box axes, the triangle normal and the nine edge cross
+// products. Departure: the box grows by a rounding margin so that the test stays conservative for
+// the float clip below (D5).
+extern slang "ray_bvh_nodes.slang"
+{
+};
+extern slang "ray_triangle_loop.slang"
+{
+};
+
+/// Rounding allowance of the BVH node test in units of 2^-24 of the coordinate scale, before the
+/// 1 / sine growth of the clip's shadow-plane coordinates (design D5).
+static const float32 LINE_BVH_MARGIN_ULPS = 64.0;
+static const float32 LINE_BVH_UNIT_ROUNDOFF = 5.96046448e-8; // 2^-24
+
+/// True when a precedes b in (x, y, z) lexicographic order.
+bool IsLineVertexLess(float32x3 a, float32x3 b)
+{
+    if (a.x != b.x)
+        return a.x < b.x;
+    if (a.y != b.y)
+        return a.y < b.y;
+    return a.z < b.z;
+}
+
+/// Point where the edge between two vertices on opposite sides of the shadow plane crosses it. The
+/// edge is always parameterized from its lexicographically smaller vertex (design D2 step 2).
+float32x3 IntersectLineShadowEdge(float32x3 aWorld, float32 aDistance, float32x3 bWorld, float32 bDistance)
+{
+    if (IsLineVertexLess(bWorld, aWorld) == true)
+        return bWorld + (aWorld - bWorld) * (bDistance / (bDistance - aDistance));
+    return aWorld + (bWorld - aWorld) * (aDistance / (aDistance - bDistance));
+}
+
+/// Shadow-triangle coordinates (alpha, beta) of a point in the shadow plane, relative to the apex.
+float32x2 GetLineShadowCoordinates(float32x3 offsetWorld, float32x3 edgeAWorld, float32x3 edgeBWorld, float32x3 planeNormalWorld)
+{
+    float32 normalLengthSquared = dot(planeNormalWorld, planeNormalWorld);
+    return float32x2(dot(cross(offsetWorld, edgeBWorld), planeNormalWorld),
+                     dot(cross(edgeAWorld, offsetWorld), planeNormalWorld)) /
+        normalLengthSquared;
+}
+
+/// Clip one occluder triangle against the shadow triangle (apex, apex + edgeA, apex + edgeB).
+/// Returns false when it does not occlude: it misses the shadow plane, is coplanar within the
+/// triangle loop's parallel tolerance, or lies behind the apex or beyond the segment. Otherwise
+/// outInterval is its occluded segment parameter range [start, end] in [0, 1].
+bool ClipLineOccluder(float32x3 apexWorld,
+                      float32x3 edgeAWorld,
+                      float32x3 edgeBWorld,
+                      float32x3 planeNormalWorld,
+                      float32x3 position0World,
+                      float32x3 position1World,
+                      float32x3 position2World,
+                      out float32x2 interval)
+{
+    interval = float32x2(0, 0);
+    float32 distance0 = dot(planeNormalWorld, position0World - apexWorld);
+    float32 distance1 = dot(planeNormalWorld, position1World - apexWorld);
+    float32 distance2 = dot(planeNormalWorld, position2World - apexWorld);
+    if ((distance0 > 0 && distance1 > 0 && distance2 > 0) || (distance0 < 0 && distance1 < 0 && distance2 < 0))
+        return false;
+    float32 edgeLengthWorld = max(length(position1World - position0World),
+                                  max(length(position2World - position1World), length(position0World - position2World)));
+    float32 coplanarDistance = TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(planeNormalWorld) * edgeLengthWorld;
+    if (abs(distance0) <= coplanarDistance && abs(distance1) <= coplanarDistance && abs(distance2) <= coplanarDistance)
+        return false;
+    // In exact arithmetic a crossing triangle meets the plane in at most two points.
+    static const uint32 CROSSING_POINTS = 2;
+    float32x3 pointsWorld[CROSSING_POINTS] = void;
+    uint32 count = 0;
+    if (distance0 == 0)
+    {
+        pointsWorld[count] = position0World;
+        ++count;
+    }
+    if (distance1 == 0 && count < 2)
+    {
+        pointsWorld[count] = position1World;
+        ++count;
+    }
+    if (distance2 == 0 && count < 2)
+    {
+        pointsWorld[count] = position2World;
+        ++count;
+    }
+    if (distance0 * distance1 < 0 && count < 2)
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position0World, distance0, position1World, distance1);
+        ++count;
+    }
+    if (distance1 * distance2 < 0 && count < 2)
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position1World, distance1, position2World, distance2);
+        ++count;
+    }
+    if (distance2 * distance0 < 0 && count < 2)
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position2World, distance2, position0World, distance0);
+        ++count;
+    }
+    if (count < 2)
+        return false;
+    float32x2 coordinates0 =
+        GetLineShadowCoordinates(pointsWorld[0] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
+    float32x2 coordinates1 =
+        GetLineShadowCoordinates(pointsWorld[1] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
+    // Half-planes alpha >= 0, beta >= 0, s >= 0 and 1 - s >= 0, with s = alpha + beta. The PL03
+    // offsets already move the apex and the endpoints off the receiver and light planes, so the
+    // near and far clip distances are zero; the receiver and carrying triangles are excluded by index.
+    float32x4 bounds0 = float32x4(coordinates0, coordinates0.x + coordinates0.y, 1 - coordinates0.x - coordinates0.y);
+    float32x4 bounds1 = float32x4(coordinates1, coordinates1.x + coordinates1.y, 1 - coordinates1.x - coordinates1.y);
+    float32 minimumFraction = 0;
+    float32 maximumFraction = 1;
+    for (uint32 k = 0; k < 4; ++k)
+    {
+        if (bounds0[k] < 0 && bounds1[k] < 0)
+            return false;
+        if (bounds0[k] < 0)
+            minimumFraction = max(minimumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+        else if (bounds1[k] < 0)
+            maximumFraction = min(maximumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+    }
+    if (minimumFraction >= maximumFraction)
+        return false;
+    float32x2 nearCoordinates = lerp(coordinates0, coordinates1, minimumFraction);
+    float32x2 farCoordinates = lerp(coordinates0, coordinates1, maximumFraction);
+    float32 nearFraction = nearCoordinates.x + nearCoordinates.y;
+    float32 farFraction = farCoordinates.x + farCoordinates.y;
+    // s = 0 only at the apex itself, where the ray to the segment is undefined.
+    if (nearFraction <= 0 || farFraction <= 0)
+        return false;
+    // t = beta / s is projective along the clipped segment, with s > 0, so it is monotonic.
+    float32 nearParameter = saturate(nearCoordinates.y / nearFraction);
+    float32 farParameter = saturate(farCoordinates.y / farFraction);
+    interval = float32x2(min(nearParameter, farParameter), max(nearParameter, farParameter));
+    return interval.y > interval.x;
+}
+
+/// Insert one occluded interval into the sorted, disjoint set, merging every interval within the
+/// tolerance of it. Returns false when the set would exceed LINE_CLIP_CAPACITY - 1 entries,
+/// so that its visible complement always fits in LINE_CLIP_CAPACITY (design D3).
+bool InsertLineOccludedInterval(inout float32x2 occluded[LINE_CLIP_CAPACITY],
+                                inout uint32 count,
+                                float32x2 interval)
+{
+    uint32 first = 0;
+    while (first < count && occluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE < interval.x)
+        ++ first;
+    uint32 last = first;
+    while (last < count && occluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE <= interval.y)
+        ++ last;
+    if (last == first)
+    {
+        if (count + 1 > LINE_CLIP_CAPACITY - 1)
+            return false;
+        for (uint32 i = count; i > first; --i)
+            occluded[i] = occluded[i - 1];
+        occluded[first] = interval;
+        count += 1;
+        return true;
+    }
+    // Entries [first, last) overlap the new interval or lie within the tolerance of it.
+    occluded[first] = float32x2(min(interval.x, occluded[first].x), max(interval.y, occluded[last - 1].y));
+    uint32 removed = last - first - 1;
+    if (removed > 0)
+    {
+        for (uint32 i = last; i < count; ++i)
+            occluded[i - removed] = occluded[i];
+        count -= removed;
+    }
+    return true;
+}
+
+/// True when the projections of the three vertices, relative to the box center, on axis lie wholly
+/// outside the box's projected radius.
+bool IsLineShadowSeparated(float32x3 axis, float32x3 vertex0, float32x3 vertex1, float32x3 vertex2, float32x3 halfExtentWorld)
+{
+    float32 projection0 = dot(axis, vertex0);
+    float32 projection1 = dot(axis, vertex1);
+    float32 projection2 = dot(axis, vertex2);
+    float32 radius = dot(abs(axis), halfExtentWorld);
+    return min(projection0, min(projection1, projection2)) > radius ||
+        max(projection0, max(projection1, projection2)) < -radius;
+}
+
+/// True when a cross product of a box axis with edgeWorld separates the triangle from the box.
+bool IsLineShadowSeparatedByEdge(float32x3 edgeWorld,
+                                 float32x3 vertex0,
+                                 float32x3 vertex1,
+                                 float32x3 vertex2,
+                                 float32x3 halfExtentWorld)
+{
+    for (uint32 axis = 0; axis < 3; ++axis)
+    {
+        float32x3 unit = float32x3(0, 0, 0);
+        unit[axis] = 1;
+        if (IsLineShadowSeparated(cross(unit, edgeWorld), vertex0, vertex1, vertex2, halfExtentWorld) == true)
+            return true;
+    }
+    return false;
+}
+
+/// Conservative overlap of the shadow triangle (apex, start, end) with a node box, by the
+/// Akenine-Moller separating-axis test. The half extents grow by marginScale times the largest
+/// coordinate magnitude of the query (queryScaleWorld) and the box, so float rounding in this test
+/// and in ClipLineOccluder never culls a box whose triangles the linear scan would clip.
+bool OverlapsLineShadowBox(float32x3 apexWorld,
+                           float32x3 startWorld,
+                           float32x3 endWorld,
+                           float32x3 planeNormalWorld,
+                           float32 queryScaleWorld,
+                           float32 marginScale,
+                           float32x3 minimumWorld,
+                           float32x3 maximumWorld)
+{
+    if (any(minimumWorld > maximumWorld) == true)
+        return false;
+    float32x3 centerWorld = (minimumWorld + maximumWorld) * 0.5;
+    float32x3 boxScaleWorld = max(abs(minimumWorld), abs(maximumWorld));
+    float32 scaleWorld = max(queryScaleWorld, max(boxScaleWorld.x, max(boxScaleWorld.y, boxScaleWorld.z)));
+    float32x3 halfExtentWorld = (maximumWorld - minimumWorld) * 0.5 + marginScale * scaleWorld;
+    float32x3 vertex0 = apexWorld - centerWorld;
+    float32x3 vertex1 = startWorld - centerWorld;
+    float32x3 vertex2 = endWorld - centerWorld;
+    // The three box axes: the triangle's bounds against the box.
+    if (any(min(vertex0, min(vertex1, vertex2)) > halfExtentWorld) == true ||
+        any(max(vertex0, max(vertex1, vertex2)) < -halfExtentWorld) == true)
+        return false;
+    if (IsLineShadowSeparated(planeNormalWorld, vertex0, vertex1, vertex2, halfExtentWorld) == true)
+        return false;
+    return IsLineShadowSeparatedByEdge(vertex1 - vertex0, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
+        IsLineShadowSeparatedByEdge(vertex2 - vertex1, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
+        IsLineShadowSeparatedByEdge(vertex0 - vertex2, vertex0, vertex1, vertex2, halfExtentWorld) == false;
+}
+
+/// Candidate outcomes of one occluder triangle.
+static const uint32 LINE_CANDIDATE_NONE = 0;
+static const uint32 LINE_CANDIDATE_OCCLUDER = 1;
+static const uint32 LINE_CANDIDATE_MASKED = 2;
+static const uint32 LINE_CANDIDATE_FAILED = 3;
+
+/// Clip packed triangle `triangle` against the shadow triangle. An occluder returns its interval; an
+/// alpha-tested triangle that would occlude is reported as masked instead (PL05); a nonfinite interval
+/// fails. Both traversals call this, so they compute bitwise-identical intervals per triangle.
+uint32 ClipLineCandidate(uint32 triangle,
+                         float32x3 apexWorld,
+                         float32x3 edgeAWorld,
+                         float32x3 edgeBWorld,
+                         float32x3 planeNormalWorld,
+                         bool isOpaqueScene,
+                         out float32x2 interval)
+{
+    uint32 firstWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+    if (ClipLineOccluder(apexWorld        = apexWorld,
+                         edgeAWorld       = edgeAWorld,
+                         edgeBWorld       = edgeBWorld,
+                         planeNormalWorld = planeNormalWorld,
+                         position0World   = SceneValue(firstWord).xyz,
+                         position1World   = SceneValue(firstWord + 1).xyz,
+                         position2World   = SceneValue(firstWord + 2).xyz,
+                         interval         => interval) == false)
+        return LINE_CANDIDATE_NONE;
+    if (IsFiniteBits(interval) == false)
+        return LINE_CANDIDATE_FAILED;
+    // An opaque scene never reports masked occluders and never reads the alpha options (PL05).
+    if (isOpaqueScene == false && asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0)
+        return LINE_CANDIDATE_MASKED;
+    return LINE_CANDIDATE_OCCLUDER;
+}
+
+/// True when the running occluded set leaves no visible interval longer than the merge tolerance.
+/// Later insertions only merge into it, so the traversal can stop (design D5).
+bool IsLineFullyOccluded(float32x2 firstOccluded, uint32 occludedCount)
+{
+    return occludedCount == 1 && firstOccluded.x <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE &&
+        1 - firstOccluded.y <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE;
+}
+
+/// Find the visible complement of the opaque occluders (design D2-D5). By default the traversal walks
+/// the packed BVH, visiting nodes whose boxes overlap the shadow triangle; with
+/// LUDUS_SCENE_LINE_TRIANGLE_LOOP (scene_interface.line_traversal "TriangleLoop") it scans every packed
+/// triangle in index order. Both clip each candidate identically and stop once the segment is fully
+/// occluded. The caller has validated the inputs and offset the apex and endpoints (PL03). The
+/// receiver and carrying triangles may be SCENE_INVALID_INDEX. Returns false on capacity overflow, a
+/// nonfinite interval, an exhausted BVH stack or a pack with triangles but no nodes. Otherwise
+/// outVisibility holds the visible complement with VisibleLengthWorld zero (the caller scales it),
+/// HasMaskedOccluders only when some length is visible, and outIsOccluded says whether any opaque
+/// occluder removed length.
+/// The occluded set is kept in outVisibility.Intervals itself and complemented in place, so the
+/// query holds one interval array, not two: with two, Metal lost the interval stores of large
+/// merged kernels at capacity 32 (Apple M5, macOS 26.6, PL1).
+bool TraceLineVisibility(float32x3 apexWorld,
+                         float32x3 startWorld,
+                         float32x3 endWorld,
+                         uint32 receiverTriangle,
+                         uint32 segmentTriangle,
+                         out LineVisibility visibility,
+                         out bool isOccluded)
+{
+    ClearLineVisibility(outVisibility => visibility);
+    isOccluded = false;
+    float32x3 edgeAWorld = startWorld - apexWorld;
+    float32x3 edgeBWorld = endWorld - apexWorld;
+    float32x3 planeNormalWorld = cross(edgeAWorld, edgeBWorld);
+    uint32 occludedCount = 0;
+    bool hasMaskedOccluders = false;
+    bool isFullyOccluded = false;
+    bool isOpaqueScene = (Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) != 0;
+#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
+    if (Counts.y == 0 && Counts.x != 0)
+        return false;
+    // The clip's shadow-plane coordinates lose precision as 1 / sine of the apex angle, which the
+    // caller bounds below by TRIANGLE_PARALLEL_COSINE_TOLERANCE.
+    float32 sine = length(planeNormalWorld) / (length(edgeAWorld) * length(edgeBWorld));
+    float32 marginScale = LINE_BVH_MARGIN_ULPS * LINE_BVH_UNIT_ROUNDOFF / sine;
+    float32x3 queryScaleWorld = max(abs(apexWorld), max(abs(startWorld), abs(endWorld)));
+    float32 queryScale = max(queryScaleWorld.x, max(queryScaleWorld.y, queryScaleWorld.z));
+    uint32 stack[RAY_LINE_VISIBILITY_REFERENCE_STACK_SIZE] = void;
+    stack[0] = 0;
+    uint32 pending = Counts.y == 0 ? 0 : 1;
+#else
+    // One pass over a single range of every triangle in index order.
+    uint32 pending = 1;
+#endif
+    while (pending != 0 && isFullyOccluded == false)
+    {
+        --pending;
+#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
+        BvhNode node = LoadBvhNode(stack[pending]);
+        if (OverlapsLineShadowBox(apexWorld,
+                                  startWorld,
+                                  endWorld,
+                                  planeNormalWorld,
+                                  queryScale,
+                                  marginScale,
+                                  node.MinimumWorld,
+                                  node.MaximumWorld) == false)
+            continue;
+        if (node.Count == 0)
+        {
+            if (pending > BVH_MAXIMUM_PENDING)
+                return false;
+            stack[pending] = node.Right;
+            stack[pending + 1] = node.Left;
+            pending += 2;
+            continue;
+        }
+        uint32 firstSlot = node.First;
+        uint32 endSlot = node.First + node.Count;
+#else
+        uint32 firstSlot = 0;
+        uint32 endSlot = Counts.x;
+#endif
+        for (uint32 slot = firstSlot; slot < endSlot && isFullyOccluded == false; ++slot)
+        {
+#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
+            uint32 triangle = GetBvhLeafTriangle(slot);
+#else
+            uint32 triangle = slot;
+#endif
+            if (triangle == receiverTriangle || triangle == segmentTriangle)
+                continue;
+            float32x2 interval;
+            uint32 candidate = ClipLineCandidate(triangle         = triangle,
+                                                 apexWorld        = apexWorld,
+                                                 edgeAWorld       = edgeAWorld,
+                                                 edgeBWorld       = edgeBWorld,
+                                                 planeNormalWorld = planeNormalWorld,
+                                                 isOpaqueScene    = isOpaqueScene,
+                                                 interval         => interval);
+            if (candidate == LINE_CANDIDATE_FAILED)
+                return false;
+            if (candidate == LINE_CANDIDATE_MASKED)
+                hasMaskedOccluders = true;
+            if (candidate != LINE_CANDIDATE_OCCLUDER)
+                continue;
+            if (InsertLineOccludedInterval(occluded <=> visibility.Intervals, count <=> occludedCount, interval = interval) == false)
+                return false;
+            isFullyOccluded = IsLineFullyOccluded(visibility.Intervals[0], occludedCount);
+        }
+    }
+    // Gap k lies between occluded intervals k - 1 and k. Going down, each gap reads only entries that
+    // it has not yet overwritten; there are occludedCount + 1 <= LINE_CLIP_CAPACITY gaps.
+    for (uint32 gap = occludedCount + 1; gap > 0; --gap)
+    {
+        uint32 k = gap - 1;
+        float32 start = k == 0 ? 0 : visibility.Intervals[k - 1].y;
+        float32 end = k == occludedCount ? 1 : visibility.Intervals[k].x;
+        visibility.Intervals[k] = float32x2(start, end);
+    }
+    // Keep the gaps longer than the tolerance, in order; later entries are zero.
+    uint32 visibleCount = 0;
+    for (uint32 k = 0; k <= occludedCount; ++k)
+    {
+        float32x2 gap = visibility.Intervals[k];
+        visibility.Intervals[k] = float32x2(0, 0);
+        if (gap.y - gap.x > SCENE_LINE_INTERVAL_MERGE_TOLERANCE)
+        {
+            visibility.Intervals[visibleCount] = gap;
+            visibleCount += 1;
+        }
+    }
+    visibility.IntervalCount = visibleCount;
+    // With nothing visible no line point is drawn, so no masked confirmation is needed (PL05); this
+    // also keeps the flag independent of where the traversal stopped.
+    visibility.HasMaskedOccluders = hasMaskedOccluders == true && visibleCount > 0;
+    isOccluded = occludedCount > 0;
+    return true;
+}

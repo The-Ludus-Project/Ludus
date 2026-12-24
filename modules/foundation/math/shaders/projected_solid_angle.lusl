@@ -1,0 +1,837 @@
+#pragma once
+#include "foundation_math.luslh"
+
+// Projected solid angle sampling of convex polygonal lights; the GPU port of
+// FoundationMath's projected_solid_angle.hpp with the same operations and fused
+// multiply-adds. Thanks to Christoph Peters, "BRDF Importance Sampling for
+// Polygonal Lights", ACM Transactions on Graphics 40(4), Article 140, 2021,
+// section 3 and supplement sections A.1-A.7, https://doi.org/10.1145/3450626.3459672.
+// Ported from the author's polygon_sampling.glsl under the three-clause BSD
+// license (the author also offers the GPLv3):
+//
+//   Copyright (C) 2021, Christoph Peters, Karlsruhe Institute of Technology
+//
+//   Redistribution and use in source and binary forms, with or without
+//   modification, are permitted provided that the following conditions are met:
+//
+//   1. Redistributions of source code must retain the above copyright notice,
+//      this list of conditions and the following disclaimer.
+//
+//   2. Redistributions in binary form must reproduce the above copyright
+//      notice, this list of conditions and the following disclaimer in the
+//      documentation and/or other materials provided with the distribution.
+//
+//   3. Neither the name of the copyright holder nor the names of its
+//      contributors may be used to endorse or promote products derived from
+//      this software without specific prior written permission.
+//
+//   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+//   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+//   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+//   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+//   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+//   CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+//   SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+//   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+//   CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+//   ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+//   POSSIBILITY OF SUCH DAMAGE.
+//
+// Departures from that file, none of which changes the sampled distribution:
+// ellipse kinds are explicit instead of the sign bit and infinity encodings, the
+// [0, pi] arctangent never divides by zero and finiteness is tested on bit
+// patterns, because Ludus compiles Metal shaders with fast math and WGSL does not
+// guarantee infinities, NaNs or signed zeros; that arctangent is math.slang's
+// ComputeArctangent, not the backend's atan; sector selection skips sectors
+// without area; the iteration uses an exact reciprocal; horizon clipping is an
+// independent implementation. See the FoundationMath module page. Loops keep
+// compile-time bounds and unroll, so array indices stay constant on GPUs (paper
+// section 3.7). Kahan's difference of products relies on fma being fused;
+// targets that evaluate fma unfused keep the algorithm but lose its 1.5 ulp bound.
+
+#define PROJECTED_POLYGON_IMPLEMENTATION 1
+#include "projected_solid_angle.luslh"
+static const uint32 PROJECTED_POLYGON_ITERATION_COUNT = 2;
+static const float32 PROJECTED_POLYGON_ITERATION_BOUNDARY_TOLERANCE = 1.0e-5;
+// ProjectedEllipseKind values of the C++ header.
+static const uint32 PROJECTED_ELLIPSE_OUTER = 0;
+static const uint32 PROJECTED_ELLIPSE_INNER = 1;
+static const uint32 PROJECTED_ELLIPSE_DEGENERATE = 2;
+
+// The ellipses bounding one sector: an inner one (or none in the central case) and an outer one.
+struct SectorEllipses
+{
+    float32x2 Inner;
+    float32x2 Outer;
+    uint32 OuterKind;
+};
+
+// a * b - c * d with Kahan's algorithm.
+float32 ComputeDifferenceOfProducts(float32 a, float32 b, float32 c, float32 d)
+{
+    float32 product = c * d;
+    float32 error = fma(c, d, -product);
+    float32 result = fma(a, b, -product);
+    return result - error;
+}
+float32x3 ComputeStableCross(float32x3 left, float32x3 right)
+{
+    return float32x3(ComputeDifferenceOfProducts(left.y, right.z, left.z, right.y),
+                     ComputeDifferenceOfProducts(left.z, right.x, left.x, right.z),
+                     ComputeDifferenceOfProducts(left.x, right.y, left.y, right.x));
+}
+float32x2 Rotate90(float32x2 value)
+{
+    return float32x2(-value.y, value.x);
+}
+float32x2 TransformByEllipse(float32x2 ellipse, float32x2 point)
+{
+    float32 projection = dot(ellipse, point);
+    return float32x2(fma(projection, ellipse.x, point.x), fma(projection, ellipse.y, point.y));
+}
+float32 GetEllipseDeterminant(float32x2 ellipse)
+{
+    return fma(ellipse.x, ellipse.x, fma(ellipse.y, ellipse.y, 1.0));
+}
+float32 GetEllipseReciprocalSquareRootDeterminant(float32x2 ellipse)
+{
+    return 1.0 / sqrt(GetEllipseDeterminant(ellipse));
+}
+float32 GetEllipseDirectionFactorReciprocalSquare(float32x2 ellipse, float32x2 direction)
+{
+    float32 ellipseDotDirection = dot(ellipse, direction);
+    float32 directionDotDirection = dot(direction, direction);
+    return fma(ellipseDotDirection, ellipseDotDirection, directionDotDirection);
+}
+float32 GetEllipseDirectionFactor(float32x2 ellipse, float32x2 direction)
+{
+    return 1.0 / sqrt(GetEllipseDirectionFactorReciprocalSquare(ellipse, direction));
+}
+float32 GetEllipseNormalizedDirectionFactor(float32x2 ellipse, float32x2 normalizedDirection)
+{
+    float32 ellipseDotDirection = dot(ellipse, normalizedDirection);
+    return 1.0 / sqrt(fma(ellipseDotDirection, ellipseDotDirection, 1.0));
+}
+// The angle in [0, pi] of the direction (x, y) with y >= 0: positive_atan(y / x) without dividing by zero.
+// Areas are differences of these angles, so the arctangent must not depend on the backend's atan precision.
+float32 ComputeSectorAngle(float32 y, float32 x)
+{
+    if (x > 0.0)
+    {
+        return ComputeArctangent(y / x);
+    }
+    if (x < 0.0)
+    {
+        return ComputeArctangent(y / x) + PI;
+    }
+    return y > 0.0 ? 0.5 * PI : 0.0;
+}
+float32 ComputeAreaBetweenEllipsesFromAngles(float32 innerReciprocalSquareRootDeterminant,
+                                             float32 innerAngle,
+                                             float32 outerReciprocalSquareRootDeterminant,
+                                             float32 outerAngle)
+{
+    float32 innerArea = innerReciprocalSquareRootDeterminant * innerAngle;
+    float32 result = fma(outerReciprocalSquareRootDeterminant, outerAngle, -innerArea);
+    return result > 0.0 ? 0.5 * result : 0.0;
+}
+float32 ComputeAreaBetweenEllipsesInSector(float32x2 innerEllipse, float32x2 outerEllipse, float32x2 direction0, float32x2 direction1)
+{
+    float32 innerReciprocalSquareRootDeterminant = GetEllipseReciprocalSquareRootDeterminant(innerEllipse);
+    float32 outerReciprocalSquareRootDeterminant = GetEllipseReciprocalSquareRootDeterminant(outerEllipse);
+    float32 directionDeterminant = max(0.0, dot(direction1, Rotate90(direction0)));
+    float32 innerDot =
+        innerReciprocalSquareRootDeterminant * dot(direction0, TransformByEllipse(innerEllipse, direction1));
+    float32 outerDot =
+        outerReciprocalSquareRootDeterminant * dot(direction0, TransformByEllipse(outerEllipse, direction1));
+    return ComputeAreaBetweenEllipsesFromAngles(innerReciprocalSquareRootDeterminant,
+                                                ComputeSectorAngle(directionDeterminant, innerDot),
+                                                outerReciprocalSquareRootDeterminant,
+                                                ComputeSectorAngle(directionDeterminant, outerDot));
+}
+float32 ComputeEllipseAreaInSector(float32x2 ellipse, float32x2 direction0, float32x2 direction1)
+{
+    float32 reciprocalSquareRootDeterminant = GetEllipseReciprocalSquareRootDeterminant(ellipse);
+    float32 directionDeterminant = max(0.0, dot(direction1, Rotate90(direction0)));
+    float32 ellipseDot = reciprocalSquareRootDeterminant * dot(direction0, TransformByEllipse(ellipse, direction1));
+    return 0.5 * reciprocalSquareRootDeterminant * ComputeSectorAngle(directionDeterminant, ellipseDot);
+}
+float32 MixWithMultiplyAdd(float32 x, float32 y, float32 t)
+{
+    return fma(t, y, fma(-t, x, x));
+}
+float32 ComputeDeterminant(float32x2 column0, float32x2 column1)
+{
+    return column0.x * column1.y - column1.x * column0.y;
+}
+// The entries Xx, Xy, Yx, Yy of a 2x2 matrix whose quadratic form w^T M w is solved for w.
+float32x4 MakeOuterProduct(float32x2 left, float32x2 right)
+{
+    return float32x4(left.x * right.x, left.x * right.y, left.y * right.x, left.y * right.y);
+}
+// A nonzero root of w^T M w = 0 that depends continuously on M (Blinn 2006).
+float32x2 SolveHomogeneousQuadratic(float32x4 quadratic)
+{
+    float32 coefficient = 0.5 * (quadratic.z + quadratic.y);
+    float32 discriminantSquareRoot = sqrt(max(0.0, coefficient * coefficient - quadratic.x * quadratic.w));
+    float32 scaledRoot = abs(coefficient) + discriminantSquareRoot;
+    return coefficient >= 0.0 ? float32x2(scaledRoot, -quadratic.x) : float32x2(quadratic.w, scaledRoot);
+}
+float32x2 NormalizeApproximatelyAndFlip(float32x2 value, float32x2 semiCircle)
+{
+    float32 norm = abs(value.x) + abs(value.y);
+    float32 scaling = norm > 0.0 ? 1.0 / norm : 1.0;
+    scaling = dot(value, semiCircle) >= 0.0 ? scaling : -scaling;
+    return value * scaling;
+}
+// Ellipse vector u = n_xy / n_z for the great circle through two vertices and its kind (supplement A.7,
+// Algorithm 1); a degenerate edge returns a zero vector.
+float32x2 MakeEllipseFromEdge(float32x3 vertex0, float32x3 vertex1, out uint32 kind)
+{
+    float32x3 normal = ComputeStableCross(vertex0, vertex1);
+    if (normal.z == 0.0)
+    {
+        kind = PROJECTED_ELLIPSE_DEGENERATE;
+        return float32x2(0.0);
+    }
+    kind = normal.z < 0.0 ? PROJECTED_ELLIPSE_INNER : PROJECTED_ELLIPSE_OUTER;
+    return normal.xy * (1.0 / normal.z);
+}
+// Swap two vertices with their ellipses when the shorter path from left to right is clockwise. Equal angles put a
+// degenerate ellipse first (supplement A.2, rule 3). Callers pass compile-time indices.
+void CompareAndSwap(inout ProjectedSolidAnglePolygon polygon, uint32 left, uint32 right)
+{
+    float32x2 leftVertex = polygon.VerticesXy[left];
+    float32x2 rightVertex = polygon.VerticesXy[right];
+    float32 normalZ = ComputeDifferenceOfProducts(leftVertex.x, -rightVertex.y, leftVertex.y, -rightVertex.x);
+    bool shouldSwap = normalZ == 0.0 ? polygon.EllipseKinds[right] == PROJECTED_ELLIPSE_DEGENERATE : normalZ > 0.0;
+    float32x2 leftEllipse = polygon.Ellipses[left];
+    float32x2 rightEllipse = polygon.Ellipses[right];
+    uint32 leftKind = polygon.EllipseKinds[left];
+    uint32 rightKind = polygon.EllipseKinds[right];
+    polygon.VerticesXy[left] = shouldSwap == true ? rightVertex : leftVertex;
+    polygon.VerticesXy[right] = shouldSwap == true ? leftVertex : rightVertex;
+    polygon.Ellipses[left] = shouldSwap == true ? rightEllipse : leftEllipse;
+    polygon.Ellipses[right] = shouldSwap == true ? leftEllipse : rightEllipse;
+    polygon.EllipseKinds[left] = shouldSwap == true ? rightKind : leftKind;
+    polygon.EllipseKinds[right] = shouldSwap == true ? leftKind : rightKind;
+}
+// Counterclockwise sort of the bitonic vertex sequence with the sorting networks of supplement A.6.
+void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon polygon)
+{
+    uint32 count = polygon.VertexCount;
+    if (count == 3)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 2);
+    }
+    else if (count == 4)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+    }
+    else if (count == 5)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 2);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 4);
+    }
+    else if (count == 6)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+    }
+    else if (count == 7)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 5, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
+    }
+    else if (count == 8)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 3, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 0, right = 4);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 6);
+        CompareAndSwap(polygon <=> polygon, left = 5, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 6, right = 7);
+        CompareAndSwap(polygon <=> polygon, left = 4, right = 5);
+        CompareAndSwap(polygon <=> polygon, left = 1, right = 3);
+    }
+    CompareAndSwap(polygon <=> polygon, left = 0, right = 2);
+    if (count >= 4)
+    {
+        CompareAndSwap(polygon <=> polygon, left = 2, right = 3);
+    }
+    CompareAndSwap(polygon <=> polygon, left = 0, right = 1);
+}
+// Advance the inner/outer pairing to sector i (paper section 3.7).
+void AdvanceSectorEllipses(ProjectedSolidAnglePolygon polygon, uint32 i, inout SectorEllipses ellipses)
+{
+    if (i == 0)
+    {
+        ellipses.Inner = polygon.InnerEllipse0;
+        ellipses.Outer = polygon.Ellipses[0];
+        ellipses.OuterKind = polygon.EllipseKinds[0];
+    }
+    else if (polygon.EllipseKinds[i] == PROJECTED_ELLIPSE_INNER)
+    {
+        ellipses.Inner = polygon.Ellipses[i];
+    }
+    else
+    {
+        ellipses.Outer = polygon.Ellipses[i];
+        ellipses.OuterKind = polygon.EllipseKinds[i];
+    }
+}
+// Uniform sample of the area between two ellipses within one sector (supplement A.7, Algorithm 3).
+float32x2 SampleSectorBetweenEllipses(float32x2 randomNumbers,
+                                      float32 targetArea,
+                                      float32x2 innerEllipse,
+                                      float32x2 outerEllipse,
+                                      float32x2 direction0,
+                                      float32x2 direction1,
+                                      uint32 iterationCount)
+{
+    // Split the sector in half for the initialization (paper section 3.4).
+    float32x2 quadDirection0 = normalize(direction0);
+    float32x2 quadDirection2 = normalize(direction1);
+    float32x2 quadDirection1 = quadDirection0 + quadDirection2;
+    float32 innerFactor0 = GetEllipseNormalizedDirectionFactor(innerEllipse, quadDirection0);
+    float32 innerFactor1 = GetEllipseDirectionFactor(innerEllipse, quadDirection1);
+    float32 innerFactor2 = GetEllipseNormalizedDirectionFactor(innerEllipse, quadDirection2);
+    float32 outerFactor0 = GetEllipseNormalizedDirectionFactor(outerEllipse, quadDirection0);
+    float32 outerFactor1 = GetEllipseDirectionFactor(outerEllipse, quadDirection1);
+    float32 outerFactor2 = GetEllipseNormalizedDirectionFactor(outerEllipse, quadDirection2);
+    float32 quadArea0 = outerFactor0 * outerFactor1 - innerFactor0 * innerFactor1;
+    float32 quadArea1 = outerFactor1 * outerFactor2 - innerFactor1 * innerFactor2;
+    // Select the quad to initialize from; move its data to index 2.
+    float32 targetQuadArea = MixWithMultiplyAdd(-quadArea0, quadArea1, randomNumbers.x);
+    bool isFirstQuad = targetQuadArea <= 0.0;
+    quadDirection2 = isFirstQuad == true ? quadDirection0 : quadDirection2;
+    innerFactor2 = isFirstQuad == true ? innerFactor0 : innerFactor2;
+    outerFactor2 = isFirstQuad == true ? outerFactor0 : outerFactor2;
+    targetQuadArea += isFirstQuad == true ? quadArea0 : -quadArea1;
+    targetQuadArea *= abs(ComputeDeterminant(quadDirection1, quadDirection2));
+    // Edge normals of the selected quad, built like half vectors (supplement A.4).
+    float32x2 innerNormal = quadDirection1 * innerFactor1 + quadDirection2 * innerFactor2;
+    float32x2 outerNormal = quadDirection1 * outerFactor1 + quadDirection2 * outerFactor2;
+    innerNormal = TransformByEllipse(innerEllipse, innerNormal);
+    outerNormal = TransformByEllipse(outerEllipse, outerNormal);
+    float32 innerOffset = dot(innerNormal, quadDirection1) * innerFactor1;
+    float32 outerOffset = dot(outerNormal, quadDirection1) * outerFactor1;
+    float32x4 quadratic =
+        MakeOuterProduct(Rotate90(quadDirection2) * (outerOffset * outerFactor2), innerNormal) -
+        MakeOuterProduct(Rotate90(quadDirection2) * (innerOffset * innerFactor2) + innerNormal * targetQuadArea,
+                         outerNormal);
+    float32x2 currentDirection = SolveHomogeneousQuadratic(quadratic);
+
+    // Near the sector boundaries the initialization is exact but the iteration may be unstable.
+    iterationCount =
+        abs(randomNumbers.x - 0.5) <= 0.5 - PROJECTED_POLYGON_ITERATION_BOUNDARY_TOLERANCE ? iterationCount : 0;
+    float32 innerReciprocalSquareRootDeterminant = GetEllipseReciprocalSquareRootDeterminant(innerEllipse);
+    float32 outerReciprocalSquareRootDeterminant = GetEllipseReciprocalSquareRootDeterminant(outerEllipse);
+    [loop] for (uint32 i = 0; i != iterationCount; ++i)
+    {
+        currentDirection = NormalizeApproximatelyAndFlip(currentDirection, quadDirection1);
+        float32x2 innerDirection = TransformByEllipse(innerEllipse, currentDirection);
+        float32x2 outerDirection = TransformByEllipse(outerEllipse, currentDirection);
+        // Residual error of the current direction (Equation 7).
+        float32 directionDeterminant = max(0.0, dot(currentDirection, Rotate90(quadDirection0)));
+        float32 error =
+            targetArea -
+            ComputeAreaBetweenEllipsesFromAngles(
+                innerReciprocalSquareRootDeterminant,
+                ComputeSectorAngle(directionDeterminant,
+                                   innerReciprocalSquareRootDeterminant * dot(quadDirection0, innerDirection)),
+                outerReciprocalSquareRootDeterminant,
+                ComputeSectorAngle(directionDeterminant,
+                                   outerReciprocalSquareRootDeterminant * dot(quadDirection0, outerDirection)));
+        // The tangent-line quadratic T whose root is the next direction (Equation 5).
+        quadratic = MakeOuterProduct(innerDirection - outerDirection, Rotate90(currentDirection)) -
+            MakeOuterProduct(innerDirection * (2.0 * error), outerDirection);
+        currentDirection = SolveHomogeneousQuadratic(quadratic);
+    }
+
+    currentDirection = dot(currentDirection, quadDirection1) >= 0.0 ? currentDirection : -currentDirection;
+    float32 innerFactor = 1.0 / GetEllipseDirectionFactorReciprocalSquare(innerEllipse, currentDirection);
+    float32 outerFactor = 1.0 / GetEllipseDirectionFactorReciprocalSquare(outerEllipse, currentDirection);
+    return currentDirection * sqrt(MixWithMultiplyAdd(innerFactor, outerFactor, randomNumbers.y));
+}
+// Clip to z >= 0, keeping vertices on the horizon once. Returns the vertex count, zero when fewer than three remain.
+uint32 ClipPolygonToUpperHemisphere(float32x3 positions[MAX_PROJECTED_POLYGON_INPUT_VERTICES],
+                                    uint32 vertexCount,
+                                    out float32x3 clippedPositions[MAX_PROJECTED_POLYGON_VERTICES])
+{
+    clippedPositions = 0;
+    uint32 outCount = 0;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
+    {
+        if (i >= vertexCount)
+        {
+            break;
+        }
+        float32x3 start = positions[i];
+        float32x3 end = positions[i + 1 < vertexCount ? i + 1 : 0];
+        if (start.z >= 0.0)
+        {
+            clippedPositions[outCount] = start;
+            ++outCount;
+        }
+        if ((start.z > 0.0 && end.z < 0.0) || (start.z < 0.0 && end.z > 0.0))
+        {
+            float32 t = start.z / (start.z - end.z);
+            clippedPositions[outCount] =
+                float32x3(MixWithMultiplyAdd(start.x, end.x, t), MixWithMultiplyAdd(start.y, end.y, t), 0.0);
+            ++outCount;
+        }
+    }
+    return outCount >= 3 ? outCount : 0;
+}
+// Clip in the receiver frame before an LTC transform. Matches the C++ API; failure preserves output.
+bool TryClipProjectedPolygonToUpperHemisphere(in ProjectedPolygonInput polygon,
+                                              inout ProjectedPolygonInput clippedPolygon)
+{
+    static const uint32 MINIMUM_VERTEX_COUNT = 3;
+    if (polygon.VertexCount < MINIMUM_VERTEX_COUNT || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
+    {
+        return false;
+    }
+    for (uint32 i = 0; i < polygon.VertexCount; ++i)
+    {
+        if (IsFiniteBits(polygon.PositionsTangent[i]) == false)
+        {
+            return false;
+        }
+    }
+    float32 maximumMagnitude = 0;
+    for (uint32 i = 0; i < polygon.VertexCount; ++i)
+    {
+        float32x3 value = abs(polygon.PositionsTangent[i]);
+        maximumMagnitude = max(maximumMagnitude, max(value.x, max(value.y, value.z)));
+    }
+    if (maximumMagnitude == 0)
+    {
+        clippedPolygon = 0;
+        return true;
+    }
+    float32x3 positions[MAX_PROJECTED_POLYGON_INPUT_VERTICES] = void;
+    for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
+    {
+        positions[i] = i < polygon.VertexCount ? polygon.PositionsTangent[i] / maximumMagnitude : float32x3(0);
+    }
+    float32x3 clipped[MAX_PROJECTED_POLYGON_VERTICES];
+    uint32 count = ClipPolygonToUpperHemisphere(positions = positions, vertexCount = polygon.VertexCount, clippedPositions => clipped);
+    if (count > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
+    {
+        return false;
+    }
+    ProjectedPolygonInput result = 0;
+    result.VertexCount = count;
+    for (uint32 i = 0; i < count; ++i)
+    {
+        result.PositionsTangent[i] = clipped[i];
+    }
+    clippedPolygon = result;
+    return true;
+}
+// Integrate cosine over a convex polygon without constructing importance-sampling state.
+// Thanks to Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt,
+// "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", TOG 35(4),
+// Article 41 (2016), section 3 and Algorithm 1, https://doi.org/10.1145/2897824.2925895.
+// The spherical edge vector area is half the sum of edge angle times unit edge normal.
+// Clip first; abs preserves the sampling API's winding-independent polygon contract.
+float32x3 NormalizeProjectedDirection(float32x3 directionTangent)
+{
+    float32 magnitude = max(abs(directionTangent.x), max(abs(directionTangent.y), abs(directionTangent.z)));
+    return magnitude > 0 ? NormalizeOrZero(directionTangent / magnitude) : float32x3(0);
+}
+float32 ComputeProjectedSolidAngleEdge(float32x3 startTangent, float32x3 endTangent)
+{
+    float32x3 edgeNormalTangent = ComputeStableCross(startTangent, endTangent);
+    float32 sine = length(edgeNormalTangent);
+    if (sine == 0)
+    {
+        return 0;
+    }
+    // Match the sampling path's bounded arctangent; native atan2 errors survive cancellation for thin polygons.
+    return edgeNormalTangent.z * (ComputeSectorAngle(sine, dot(startTangent, endTangent)) / sine);
+}
+// Raster-only approximation of the same spherical edge integral credited above.
+// Inputs must be unit directions or zero, as produced by NormalizeProjectedDirection.
+// Fit acos(x)/sqrt(1-x*x), with its limit 1 at x=1, at ten Chebyshev nodes
+// x=(1+cos(pi*(j+0.5)/10))/2; a DCT then conversion to powers of x gives
+// these independently generated coefficients. A 100001-point float64 sweep
+// measures <2e-8 absolute ratio error on [0,1]; GPU tests allow 2e-6 radians
+// in the signed edge term, including float32 normalization and obtuse edges.
+// For negative cosine use angle(-x)=PI-angle(x), keeping the measured cross
+// length rather than sqrt(1-dot*dot) near opposite directions. Exact sampling,
+// reference transport and the independent CPU oracle keep the atan2 path.
+float32 ComputeRasterProjectedSolidAngleEdge(float32x3 startTangent, float32x3 endTangent)
+{
+    static const float32 EDGE_RATIO_COEFFICIENT_0 = 1.570796307;
+    static const float32 EDGE_RATIO_COEFFICIENT_1 = -0.9999960003;
+    static const float32 EDGE_RATIO_COEFFICIENT_2 = 0.785263024;
+    static const float32 EDGE_RATIO_COEFFICIENT_3 = -0.664857777;
+    static const float32 EDGE_RATIO_COEFFICIENT_4 = 0.57641359;
+    static const float32 EDGE_RATIO_COEFFICIENT_5 = -0.480613399;
+    static const float32 EDGE_RATIO_COEFFICIENT_6 = 0.3483872593;
+    static const float32 EDGE_RATIO_COEFFICIENT_7 = -0.1921039182;
+    static const float32 EDGE_RATIO_COEFFICIENT_8 = 0.06787372794;
+    static const float32 EDGE_RATIO_COEFFICIENT_9 = -0.01116282393;
+    float32x3 edgeNormalTangent = ComputeStableCross(startTangent, endTangent);
+    float32 cosine = clamp(dot(startTangent, endTangent), -1, 1);
+    bool isObtuse = cosine < 0;
+    cosine = abs(cosine);
+    float32 ratio = EDGE_RATIO_COEFFICIENT_9;
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_8);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_7);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_6);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_5);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_4);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_3);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_2);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_1);
+    ratio = fma(ratio, cosine, EDGE_RATIO_COEFFICIENT_0);
+    if (isObtuse == true)
+    {
+        float32 sine = length(edgeNormalTangent);
+        if (sine == 0)
+        {
+            return 0;
+        }
+        return edgeNormalTangent.z * (PI / sine - ratio);
+    }
+    return edgeNormalTangent.z * ratio;
+}
+// Returns steradians projected onto +z, in [0, PI]; invalid or empty inputs return zero.
+float32 ComputeProjectedSolidAngleIntegral(ProjectedPolygonInput polygon)
+{
+    static const uint32 MINIMUM_VERTEX_COUNT = 3;
+    if (polygon.VertexCount < MINIMUM_VERTEX_COUNT || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
+    {
+        return 0;
+    }
+    float32x3 aTangent = NormalizeProjectedDirection(polygon.PositionsTangent[0]);
+    float32x3 bTangent = NormalizeProjectedDirection(polygon.PositionsTangent[1]);
+    float32x3 cTangent = NormalizeProjectedDirection(polygon.PositionsTangent[2]);
+    if (dot(aTangent, ComputeStableCross(bTangent, cTangent)) == 0)
+    {
+        return 0;
+    }
+    float32x3 firstTangent = float32x3(0);
+    float32x3 previousTangent = float32x3(0);
+    uint32 count = 0;
+    float32 integral = 0;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
+    {
+        if (i >= polygon.VertexCount)
+        {
+            break;
+        }
+        float32x3 startTangent = polygon.PositionsTangent[i];
+        float32x3 endTangent = polygon.PositionsTangent[0];
+        if (i + 1 < polygon.VertexCount)
+        {
+            endTangent = polygon.PositionsTangent[(i + 1) % MAX_PROJECTED_POLYGON_INPUT_VERTICES];
+        }
+        if (IsFiniteBits(startTangent) == false)
+        {
+            return 0;
+        }
+        // Positive per-vertex scaling preserves spherical edges and horizon intersections.
+        startTangent = NormalizeProjectedDirection(startTangent);
+        endTangent = NormalizeProjectedDirection(endTangent);
+        if (startTangent.z >= 0)
+        {
+            integral += ComputeProjectedSolidAngleEdge(previousTangent, startTangent);
+            if (count == 0)
+            {
+                firstTangent = startTangent;
+            }
+            previousTangent = startTangent;
+            ++count;
+        }
+        if ((startTangent.z > 0 && endTangent.z < 0) || (startTangent.z < 0 && endTangent.z > 0))
+        {
+            float32 t = startTangent.z / (startTangent.z - endTangent.z);
+            float32x3 intersectionTangent = NormalizeOrZero(float32x3(lerp(startTangent.xy, endTangent.xy, t), 0));
+            integral += ComputeProjectedSolidAngleEdge(previousTangent, intersectionTangent);
+            if (count == 0)
+            {
+                firstTangent = intersectionTangent;
+            }
+            previousTangent = intersectionTangent;
+            ++count;
+        }
+    }
+    integral += ComputeProjectedSolidAngleEdge(previousTangent, firstTangent);
+    return count >= MINIMUM_VERTEX_COUNT ? min(abs(integral) * 0.5, PI) : 0;
+}
+// Fast triangle case for raster area lights. Horizon crossings use the same streamed clip.
+float32 ComputeProjectedTriangleIntegral(float32x3 aTangent, float32x3 bTangent, float32x3 cTangent)
+{
+    if (IsFiniteBits(aTangent) == false || IsFiniteBits(bTangent) == false || IsFiniteBits(cTangent) == false)
+    {
+        return 0;
+    }
+    if (aTangent.z >= 0 && bTangent.z >= 0 && cTangent.z >= 0)
+    {
+        aTangent = NormalizeProjectedDirection(aTangent);
+        bTangent = NormalizeProjectedDirection(bTangent);
+        cTangent = NormalizeProjectedDirection(cTangent);
+        if (dot(aTangent, ComputeStableCross(bTangent, cTangent)) == 0)
+        {
+            return 0;
+        }
+        float32 integral = ComputeProjectedSolidAngleEdge(aTangent, bTangent) +
+            ComputeProjectedSolidAngleEdge(bTangent, cTangent) +
+            ComputeProjectedSolidAngleEdge(cTangent, aTangent);
+        return min(abs(integral) * 0.5, PI);
+    }
+    ProjectedPolygonInput polygon = 0;
+    static const uint32 TRIANGLE_CORNER_COUNT = 3;
+    polygon.VertexCount = TRIANGLE_CORNER_COUNT;
+    polygon.PositionsTangent[0] = aTangent;
+    polygon.PositionsTangent[1] = bTangent;
+    polygon.PositionsTangent[2] = cTangent;
+    return ComputeProjectedSolidAngleIntegral(polygon);
+}
+ProjectedSolidAnglePolygon MakeEmptyProjectedSolidAnglePolygon(bool isMirrored)
+{
+    ProjectedSolidAnglePolygon result = void;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+    {
+        result.VerticesXy[i] = float32x2(0.0);
+        result.Ellipses[i] = float32x2(0.0);
+        result.EllipseKinds[i] = PROJECTED_ELLIPSE_OUTER;
+        result.SectorProjectedSolidAngles[i] = 0.0;
+    }
+    result.InnerEllipse0 = float32x2(0.0);
+    result.IsCentralCase = true;
+    result.ProjectedSolidAngle = 0.0;
+    result.VertexCount = 0;
+    result.IsMirrored = isMirrored;
+    return result;
+}
+// Clip and prepare a polygon. Returns false for a vertex count outside [3, 7] or a nonfinite coordinate, the C++
+// InvalidArgument and NonFiniteInput statuses; an empty or edge-on polygon succeeds with ProjectedSolidAngle == 0.
+bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon preparedPolygon)
+{
+    preparedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    if (polygon.VertexCount < 3 || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
+    {
+        return false;
+    }
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
+    {
+        if (i < polygon.VertexCount && IsFiniteBits(polygon.PositionsTangent[i]) == false)
+        {
+            return false;
+        }
+    }
+    float32 orientation =
+        dot(polygon.PositionsTangent[0], ComputeStableCross(polygon.PositionsTangent[1], polygon.PositionsTangent[2]));
+    if ((orientation > 0.0 || orientation < 0.0) == false)
+    {
+        return true;
+    }
+    bool isMirrored = orientation < 0.0;
+    float32x3 positions[MAX_PROJECTED_POLYGON_INPUT_VERTICES] = void;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
+    {
+        positions[i] = polygon.PositionsTangent[i];
+        positions[i].y = isMirrored == true ? -positions[i].y : positions[i].y;
+    }
+    float32x3 clipped[MAX_PROJECTED_POLYGON_VERTICES];
+    uint32 count = ClipPolygonToUpperHemisphere(positions = positions, vertexCount = polygon.VertexCount, clippedPositions => clipped);
+    ProjectedSolidAnglePolygon result = MakeEmptyProjectedSolidAnglePolygon(isMirrored);
+    if (count == 0)
+    {
+        preparedPolygon = result;
+        return true;
+    }
+
+    // Associate each vertex with the next ellipse counterclockwise (paper section 3.7).
+    result.VertexCount = count;
+    float32x2 ellipses[MAX_PROJECTED_POLYGON_VERTICES] = void;
+    uint32 kinds[MAX_PROJECTED_POLYGON_VERTICES] = void;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+    {
+        ellipses[i] = float32x2(0.0);
+        kinds[i] = PROJECTED_ELLIPSE_OUTER;
+        if (i < count)
+        {
+            result.VerticesXy[i] = clipped[i].xy;
+            ellipses[i] = MakeEllipseFromEdge(vertex0 = clipped[i], vertex1 = clipped[i + 1 < count ? i + 1 : 0], kind => kinds[i]);
+        }
+    }
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+    {
+        if (i >= count)
+        {
+            break;
+        }
+        uint32 previous = i > 0 ? i - 1 : count - 1;
+        bool isInner = kinds[i] == PROJECTED_ELLIPSE_INNER;
+        result.Ellipses[i] = isInner == true ? ellipses[previous] : ellipses[i];
+        result.EllipseKinds[i] = isInner == true ? kinds[previous] : kinds[i];
+        if (kinds[previous] == PROJECTED_ELLIPSE_INNER && isInner == false)
+        {
+            result.InnerEllipse0 = ellipses[previous];
+            result.IsCentralCase = false;
+        }
+    }
+
+    if (result.IsCentralCase == true)
+    {
+        // Central case: one outer ellipse bounds each sector; degenerate ones enclose nothing (supplement A.2).
+        [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+        {
+            if (i >= count)
+            {
+                break;
+            }
+            result.SectorProjectedSolidAngles[i] =
+                result.EllipseKinds[i] == PROJECTED_ELLIPSE_DEGENERATE
+                ? 0.0
+                : ComputeEllipseAreaInSector(result.Ellipses[i],
+                                             result.VerticesXy[i],
+                                             result.VerticesXy[i + 1 < count ? i + 1 : 0]);
+            result.ProjectedSolidAngle += result.SectorProjectedSolidAngles[i];
+        }
+    }
+    else
+    {
+        // Decentral case: VertexCount - 1 sectors, each between an inner and an outer ellipse.
+        SortConvexPolygonVertices(polygon <=> result);
+        SectorEllipses sector = void;
+        sector.Inner = float32x2(0.0);
+        sector.Outer = float32x2(0.0);
+        sector.OuterKind = PROJECTED_ELLIPSE_OUTER;
+        [unroll] for (uint32 i = 0; i + 1 < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+        {
+            if (i + 1 >= count)
+            {
+                break;
+            }
+            AdvanceSectorEllipses(polygon = result, i = i, ellipses <=> sector);
+            result.SectorProjectedSolidAngles[i] = sector.OuterKind == PROJECTED_ELLIPSE_DEGENERATE
+                ? 0.0
+                : ComputeAreaBetweenEllipsesInSector(sector.Inner,
+                                                     sector.Outer,
+                                                     result.VerticesXy[i],
+                                                     result.VerticesXy[i + 1]);
+            result.ProjectedSolidAngle += result.SectorProjectedSolidAngles[i];
+        }
+    }
+    preparedPolygon = result;
+    return true;
+}
+// Map random numbers in [0, 1]^2 to a unit direction uniform in projected solid angle. Returns false, leaving
+// outDirectionTangent zero, for random numbers outside [0, 1], an empty polygon or a nonfinite sample.
+bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon,
+                                         float32x2 randomNumbers,
+                                         out float32x3 directionTangent)
+{
+    directionTangent = float32x3(0.0);
+    uint32 count = polygon.VertexCount;
+    if ((all(randomNumbers >= float32x2(0.0)) == true && all(randomNumbers <= float32x2(1.0)) == true) == false ||
+        (polygon.ProjectedSolidAngle > 0.0) == false || count < 3 || count > MAX_PROJECTED_POLYGON_VERTICES)
+    {
+        return false;
+    }
+    // Select the sector containing the first random number; sectors without area are never selected.
+    float32 remaining = randomNumbers.x * polygon.ProjectedSolidAngle;
+    uint32 sectorCount = polygon.IsCentralCase == true ? count : count - 1;
+    uint32 selected = MAX_PROJECTED_POLYGON_VERTICES;
+    float32 selectedTarget = 0.0;
+    SectorEllipses ellipses = void;
+    ellipses.Inner = float32x2(0.0);
+    ellipses.Outer = float32x2(0.0);
+    ellipses.OuterKind = PROJECTED_ELLIPSE_OUTER;
+    SectorEllipses selectedEllipses = ellipses;
+    [unroll] for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_VERTICES; ++i)
+    {
+        if (i >= sectorCount)
+        {
+            break;
+        }
+        float32 area = polygon.SectorProjectedSolidAngles[i];
+        if (polygon.IsCentralCase == false)
+        {
+            AdvanceSectorEllipses(polygon = polygon, i = i, ellipses <=> ellipses);
+        }
+        if (area > 0.0)
+        {
+            selected = i;
+            selectedTarget = remaining;
+            selectedEllipses = ellipses;
+        }
+        if (remaining < area)
+        {
+            break;
+        }
+        remaining -= area;
+    }
+    if (selected == MAX_PROJECTED_POLYGON_VERTICES)
+    {
+        return false;
+    }
+    float32 sectorArea = polygon.SectorProjectedSolidAngles[selected];
+    selectedTarget = min(selectedTarget, sectorArea);
+    float32x2 direction0 = polygon.VerticesXy[selected];
+    float32x2 sampled;
+    if (polygon.IsCentralCase == true)
+    {
+        // Central case: invert the ellipse sector area in closed form (paper section 3.2 and supplement A.7).
+        float32x2 outerEllipse = polygon.Ellipses[selected];
+        float32 squareRootDeterminant = sqrt(GetEllipseDeterminant(outerEllipse));
+        float32 angle = 2.0 * selectedTarget * squareRootDeterminant;
+        sampled = direction0 * (cos(angle) * squareRootDeterminant) +
+            Rotate90(TransformByEllipse(outerEllipse, direction0)) * sin(angle);
+        sampled = sampled * sqrt(randomNumbers.y / GetEllipseDirectionFactorReciprocalSquare(outerEllipse, sampled));
+    }
+    else
+    {
+        // Decentral case: the two-quad initialization refined by tangent-line iterations (paper section 3.3).
+        sampled = SampleSectorBetweenEllipses(float32x2(selectedTarget / sectorArea, randomNumbers.y),
+                                              selectedTarget,
+                                              selectedEllipses.Inner,
+                                              selectedEllipses.Outer,
+                                              direction0,
+                                              polygon.VerticesXy[selected + 1],
+                                              PROJECTED_POLYGON_ITERATION_COUNT);
+    }
+    // Lift the sample to the hemisphere (Equation 2) and undo the mirroring.
+    float32 z = sqrt(max(0.0, fma(-sampled.x, sampled.x, fma(-sampled.y, sampled.y, 1.0))));
+    float32x3 direction = float32x3(sampled.x, polygon.IsMirrored == true ? -sampled.y : sampled.y, z);
+    if (IsFiniteBits(direction) == false)
+    {
+        return false;
+    }
+    directionTangent = direction;
+    return true;
+}
+// cos(theta) / ProjectedSolidAngle for a direction inside the polygon's solid angle; zero below the horizon, for a
+// nonfinite direction or an empty polygon. No containment test is performed.
+float32 EvaluateProjectedSolidAnglePolygonDensity(ProjectedSolidAnglePolygon polygon, float32x3 directionTangent)
+{
+    if (IsFiniteBits(directionTangent) == false || (polygon.ProjectedSolidAngle > 0.0) == false ||
+        directionTangent.z <= 0.0)
+    {
+        return 0.0;
+    }
+    return directionTangent.z / polygon.ProjectedSolidAngle;
+}

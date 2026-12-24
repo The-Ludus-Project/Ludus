@@ -179,7 +179,7 @@ float32x3 SelectLightingView(int32 lightingView,
             return LIGHTING_VIEW_UNMAPPED_COLOUR;
         }
         int32 coverage;
-        float32 visible = ComputeShadowCoverage(isolatedLight, input, out coverage);
+        float32 visible = ComputeShadowCoverage(light = isolatedLight, input = input, coverage => coverage);
         if (coverage == SHADOW_COVERAGE_NONE)
         {
             return LIGHTING_VIEW_UNMAPPED_COLOUR;
@@ -311,16 +311,20 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     shouldSeparate = true;
 #endif
     LightingTerms terms;
-    float32x3 radiance = ShadeMaterialTerms(surface, input, isolatedLight, shouldSeparate, out terms).rgb;
+    float32x3 radiance = ShadeMaterialTerms(surface               = surface,
+                                            input                 = input,
+                                            isolatedLight         = isolatedLight,
+                                            shouldSeparateDiffuse = shouldSeparate,
+                                            terms                 => terms).rgb;
     float32x3 areaDiffuse;
-    float32x3 areaLights = EvaluateRasterMeshLightLobes(surface,
-                                                        input.PositionWorld,
-                                                        input.PositionUncertaintyWorld,
-                                                        value.PositionClip.xy,
-                                                        uint32(deferredView.TargetSizePixel.z),
-                                                        uint32(deferredView.TargetSizePixel.w),
-                                                        shouldSeparate,
-                                                        out areaDiffuse);
+    float32x3 areaLights = EvaluateRasterMeshLightLobes(surface                  = surface,
+                                                        positionWorld            = input.PositionWorld,
+                                                        positionUncertaintyWorld = input.PositionUncertaintyWorld,
+                                                        positionPixel            = value.PositionClip.xy,
+                                                        polygonCount             = uint32(deferredView.TargetSizePixel.z),
+                                                        gridWord                 = uint32(deferredView.TargetSizePixel.w),
+                                                        shouldSeparateDiffuse    = shouldSeparate,
+                                                        outDiffuse               => areaDiffuse);
     radiance += areaLights;
     if (deferredView.LightingView.z > 0)
     {
@@ -334,7 +338,9 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
         // the inscattered light is added once, to the unspread part.
         float32x3 transmittance;
         float32x3 inscattered;
-        IntegrateAtmosphereViewSegment(input.PositionWorld, out transmittance, out inscattered);
+        IntegrateAtmosphereViewSegment(positionWorld    = input.PositionWorld,
+                                       outTransmittance => transmittance,
+                                       outInscattered   => inscattered);
         radiance = radiance * transmittance + inscattered;
         output.Diffuse *= transmittance;
     }

@@ -258,7 +258,8 @@ output and `<=>` updates a variable. If the binding is missing from the list, th
 variable is out of scope, has another type, is not initialized or cannot be
 written, or several overloads still fit. Signature help shows what the call needs.
 
-To rewrite existing calls such as `Load(inout queries, 1)`:
+Calls from an older project, such as `Load(inout queries, 1)`, are errors that
+name these steps. To rewrite them:
 
 1. Put the caret in the call and press Ctrl+.
 2. Choose **Write this call's arguments with direction operators**, or **Write
@@ -266,8 +267,9 @@ To rewrite existing calls such as `Load(inout queries, 1)`:
    and then apply or cancel them. Either is one undo step.
 
 An action shown in gray names what prevents it in its tooltip, for example an
-argument that a macro writes. Change that text yourself, then ask again. To migrate
-a whole render graph, use
+argument that a macro writes. Change that text yourself, then ask again. A file
+that calls helpers from other files of the graph is easier to migrate with them:
+to migrate a whole render graph, use
 [`ludus render-graph migrate-arguments`](render-graph-authoring.md#migrate-calls-to-direction-operators).
 
 ### Luau in Scripts
@@ -585,7 +587,7 @@ shaders; there the window says Target Code needs the native editor.
 In Slang and LUSL sources, a color constructor shows a small swatch before it.
 Mark a value as a color with its type: the Slang aliases `ColorRgb` and
 `ColorRgba` from `math.slang`, or the LUSL [`LinearRgb` space](../modules/tooling/shader-language.md#colors)
-from `math.luslh`:
+from `foundation_math.luslh`:
 
 ```slang
 ColorRgb tint = float3(0.8, 0.1, 0.1);

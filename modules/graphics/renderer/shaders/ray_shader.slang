@@ -1,5 +1,10 @@
+// Generated from ray_shader.lusl by the Ludus LUSL compiler; do not edit.
+#pragma once
+// clang-format off
 // Callback data for the Ray/Color render-graph profile.
-#ifndef LUDUS_SCENE_RAY_INTERFACE
+#if defined(LUDUS_SCENE_RAY_INTERFACE)
+#else
+#line 5 "ray_shader.lusl"
 struct Ray
 {
     float3 OriginWorld;
@@ -14,6 +19,7 @@ struct RayLaunch
     Ray CameraRay;
 };
 #endif
+#line 25 "ray_shader.lusl"
 struct RayHit
 {
     Ray IncomingRay;
@@ -24,3 +30,4 @@ struct RayHit
     float2 Barycentric;
     float4 Color;
 };
+// clang-format on

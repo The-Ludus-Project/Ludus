@@ -45,7 +45,7 @@ struct MigrationRequest final
 {
     std::string_view RootPath = ".";
     Array<ProgramGroup> Groups;
-    bool ShouldRenameParameters = false;
+    bool ShouldRenameParameters = true;
     bool AreAllCallersGiven = false;
     MigrationMode Mode = MigrationMode::Preview;
 };
@@ -88,7 +88,7 @@ ParseGroupArgument(int argumentCount, char** arguments, int& inoutIndex, Program
     {
         const std::string_view argument = arguments[i];
         const bool hasValue = i + 1 < argumentCount;
-        language::ArgumentRule rule = language::ArgumentRule::Compatible;
+        language::ArgumentRule rule = language::ArgumentRule::Directional;
         bool isValid = true;
         if (argument == "--root" && hasValue == true)
         {

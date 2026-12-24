@@ -4,7 +4,7 @@
 // Pass 1 of 3: score this tile's emitters. The tile's invocations split its bins: each
 // writes whole uint32x4 words (four bins), so no two invocations store to the same word and
 // no atomics are needed. Words are unnormalized weights until the prefix pass.
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in GenerateRayResources resources)
 {
     TileLocation tile = GetTileLocation(launch);
     uint32 emitterCount = GetEmitterCount(scene);
@@ -16,7 +16,12 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     }
     TileReceiver receivers[TILED_NEE_REPRESENTATIVE_COUNT] = void;
     uint32 receiverCount = 0;
-    LoadTileReceivers(scene, launch, tile, inoutQueries, out receivers, out receiverCount);
+    LoadTileReceivers(scene     = scene,
+                      launch    = launch,
+                      tile      = tile,
+                      queries   = queries,
+                      receivers => receivers,
+                      count     => receiverCount);
     uint32 invocationCount = tile.ExtentPixel.x * tile.ExtentPixel.y;
     for (uint32 word = tile.LocalIndex; word < wordCount; word += invocationCount)
     {
@@ -26,9 +31,9 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
             uint32 bin = word * TILED_NEE_BINS_PER_WORD + component;
             if (bin < scoredBinCount)
             {
-                SetWordComponent(inout weights,
-                                 component,
-                                 asuint(ScoreTileEmitter(scene, bin, receivers, receiverCount)));
+                SetWordComponent(word     <=> weights,
+                                 component = component,
+                                 value     = asuint(ScoreTileEmitter(scene, bin, receivers, receiverCount)));
             }
         }
         resources.Table.Words[GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word)] = weights;

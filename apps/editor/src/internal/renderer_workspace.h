@@ -83,8 +83,10 @@ class CodeDocumentController;
 class GraphBindingsDocument;
 class CodeFormatter;
 class RenderGraphShaderAssistance;
+class RenderGraphPassBindings;
 struct ErrorListEntry;
 class RayPathInspection;
+class ViewportDebugPanel;
 class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
@@ -650,6 +652,11 @@ public:
     {
         return mPreviewOrNull;
     }
+    /// Shared World graph controls in native GPU builds.
+    [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
+    {
+        return mDebugPanelOrNull;
+    }
     /// Renderer tab texture viewer, or null in builds without the native GPU preview.
     [[nodiscard]] TextureViewer* GetTextureViewerOrNull() noexcept
     {
@@ -964,6 +971,7 @@ private:
     [[nodiscard]] bool isGraphCodeVisible() const;
     void updateSourceInterfaceVisibility();
     void updateSourceInterfaceContents();
+    [[nodiscard]] RenderGraphShaderTarget getBindingTarget() const;
     void updateChromeVisibility();
     void openSubgraph(const QString& asset, const QString& configuration, const QString& instance);
 
@@ -1076,6 +1084,7 @@ private:
     CodeFormatter* mSourceFormatter;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
+    RenderGraphPassBindings* mPassBindings;
     QSplitter* mSourceSplit;
     QPushButton* mSourceInterfaceToggle;
     QPushButton* mAddShaderBufferAccess;
@@ -1137,6 +1146,7 @@ private:
     RenderPreview* mPreviewSourceOrNull = nullptr;
     ViewportGraphBinding* mBindingOrNull = nullptr;
     RenderGraphPreview* mPreviewOrNull = nullptr;
+    ViewportDebugPanel* mDebugPanelOrNull = nullptr;
     /// Renderer tab texture viewer; null in builds without the native GPU preview.
     TextureViewer* mTextureViewerOrNull = nullptr;
     /// Ray path inspection of mPreviewOrNull; null in builds without the native GPU preview.

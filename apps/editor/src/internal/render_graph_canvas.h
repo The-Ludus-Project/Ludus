@@ -190,6 +190,8 @@ public:
     /// Add canvas layout actions with current selection availability to a caller-owned menu.
     /// Actions use the shared MoveRequested operation; keep the menu on the GUI thread.
     void AddLayoutMenu(QMenu& inoutMenu);
+    /// Center a directed port and highlight its connections until pointer movement.
+    void RevealPort(const QString& endpoint, bool isOutput);
     /// Request one saved-position edit for selected authored nodes, or all authored nodes when
     /// shouldArrangeAll is true (Arrange only). Preserves selection and dependency tracing.
     /// Invalid/insufficient input or an active gesture returns false without an edit. Unchanged
@@ -364,6 +366,7 @@ Q_SIGNALS:
     /// Open the source of stage `slot` of displayed node `node` at its entry function (stage button,
     /// context menu or RequestShaderStage). Never edits the draft.
     void ShaderStageRequested(const QString& node, const QString& slot);
+    void ShaderBindingRequested(const QString& endpoint, bool isOutput, const QString& slot);
     /// The displayed configuration is about to be replaced; its selection and framing are still shown.
     /// Listeners capture them synchronously (RW2 pins). Never emitted for a re-render of the same one.
     void ConfigurationLeaving(const QString& file, const QString& configuration);

@@ -47,6 +47,9 @@ PARSER_KEYS = {
     "tagged-rows": frozenset({"kind", "tables", "observe"}),
     "editor-startup": frozenset({"kind", "state"}),
 }
+PARSER_OPTIONAL_KEYS: Mapping[str, frozenset[str]] = {
+    "perfetto-scopes": frozenset({"excluding"}),
+}
 TABLE_KEYS = frozenset({"tag", "columns", "key", "metrics", "where", "rows"})
 # Capabilities the runner detects itself; anything else (presentation, a GPU
 # class) must be declared by the lane with --capability.
@@ -162,7 +165,8 @@ def validate_parser(parser: object, where: str) -> Mapping[str, object]:
     if not isinstance(parser, dict) or parser.get("kind") not in PARSER_KINDS:
         raise ProfileError(f"{where}.kind must be one of {', '.join(PARSER_KINDS)}")
     kind = str(parser["kind"])
-    if set(parser) != PARSER_KEYS[kind]:
+    optional = PARSER_OPTIONAL_KEYS.get(kind, frozenset())
+    if set(parser) - optional != PARSER_KEYS[kind]:
         raise ProfileError(f"{where} for {kind} requires exactly {sorted(PARSER_KEYS[kind])}")
     if kind == "key-value":
         require_strings(parser["identity"], f"{where}.identity")
@@ -195,6 +199,12 @@ def validate_parser(parser: object, where: str) -> Mapping[str, object]:
             raise ProfileError(f"{where} table and observation tags must be distinct and match {ROW_TAG.pattern}")
     elif kind == "editor-startup" and parser["state"] not in ("cold", "warm"):
         raise ProfileError(f"{where}.state must be cold or warm")
+    elif kind == "perfetto-scopes" and "excluding" in parser:
+        excluding = parser["excluding"]
+        if not isinstance(excluding, dict) or not excluding or any(
+                not outer or not isinstance(inner, str) or not inner or inner == outer
+                for outer, inner in excluding.items()):
+            raise ProfileError(f"{where}.excluding must map a scope to a different scope nested in it")
     return dict(parser)
 
 
@@ -529,12 +539,20 @@ def decode_adapter(fields: Sequence[str]) -> dict[str, object]:
             "driver_conformance_version": conformance_version}
 
 
-def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dict[str, float]:
-    """Per-scope duration distributions and frame intervals from Chrome/Perfetto JSON."""
+def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object],
+                          excluding: Mapping[str, str] | None = None) -> dict[str, float]:
+    """Per-scope duration distributions and frame intervals from Chrome/Perfetto JSON.
+
+    `excluding` maps an outer scope to one nested scope. The outer scope then also reports its
+    per-instance duration without that nested scope, so one dominant phase cannot hide the others.
+    """
+    excluding = excluding or {}
+    remainders: dict[str, list[float]] = {}
     events = trace.get("traceEvents") if isinstance(trace, Mapping) else trace
     if not isinstance(events, list):
         raise ProfileError("trace has no traceEvents list")
-    stacks: dict[tuple[object, object], list[tuple[str, float]]] = {}
+    # Each open scope holds its name, start and the excluded nested time seen so far.
+    stacks: dict[tuple[object, object], list[tuple[str, float, float]]] = {}
     durations: dict[str, list[float]] = {}
     frames: list[float] = []
     marks: dict[str, int] = {}
@@ -548,20 +566,34 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
         timestamp = number(str(event.get("ts")), f"trace event {name} ts")
         stack = stacks.setdefault((event.get("pid"), event.get("tid")), [])
         if phase == "B":
-            stack.append((name, timestamp))
+            stack.append((name, timestamp, 0.0))
         elif phase == "E":
             if not stack or stack[-1][0] != name:
                 raise ProfileError(f"trace end event {name} does not close the innermost open scope")
-            started = stack.pop()[1]
+            _, started, excluded = stack.pop()
+            for index in range(len(stack) - 1, -1, -1):
+                outer, outer_started, outer_excluded = stack[index]
+                if outer == name:
+                    break  # A recursive instance: its outermost call counts the time once.
+                if excluding.get(outer) == name:
+                    stack[index] = (outer, outer_started, outer_excluded + timestamp - started)
+                    break
             arguments = event.get("args")
             if not (isinstance(arguments, dict) and arguments.get("incomplete") is True):
                 durations.setdefault(name, []).append(timestamp - started)
+                if name in excluding:
+                    remainders.setdefault(name, []).append(timestamp - started - excluded)
         elif phase == "X":
             durations.setdefault(name, []).append(number(str(event.get("dur")), f"trace event {name} dur"))
         elif name == FRAME_MARK:
             frames.append(timestamp)
         else:
             marks[name] = marks.get(name, 0) + 1
+    for outer, inner in excluding.items():
+        # A renamed or removed scope must fail instead of reporting the whole duration as the remainder.
+        if outer not in remainders or inner not in durations:
+            raise ProfileError(f"trace has no {inner} scope to exclude from {outer}")
+        durations[f"{outer}-without-{inner}"] = remainders[outer]
     metrics: dict[str, float] = {}
     # Other instants are annotations; their counts make what a scenario saw between frame marks visible.
     for name, count in sorted(marks.items()):
@@ -664,7 +696,7 @@ def parse_metrics(scenario: Scenario, output: str, trace_path: Path | None) -> d
             trace = json.loads(trace_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise ProfileError(f"trace is not valid JSON: {error}") from error
-        trace_metrics = parse_perfetto_scopes(trace)
+        trace_metrics = parse_perfetto_scopes(trace, parser.get("excluding") if kind == "perfetto-scopes" else None)
     if kind == "editor-startup":
         if not isinstance(trace, dict):
             raise ProfileError("startup trace must be a traceEvents document")

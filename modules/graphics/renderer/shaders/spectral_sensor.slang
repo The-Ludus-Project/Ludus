@@ -1,5 +1,6 @@
+// Generated from spectral_sensor.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
-#include "spectral_sensor_layout.h"
+// clang-format off
 // Spectral camera shared by the steinberg-plt, steinberg-physical-optics and wave-tracing templates and by spectral
 // reference captures: wavelengths, the camera's three channel sensitivities and an RGB-to-spectrum uplift for the
 // scene's linear RGB emissions and reflectances. spectral_sensor.cpp is the CPU oracle's twin; both read the
@@ -24,113 +25,80 @@
 // the triple, so the sensor reads the triple back exactly and white becomes a flat spectrum. A band value below
 // zero, which only strongly saturated colours need, is clamped to zero, which breaks the round trip for them.
 // The sensor scale and the uplift rows were integrated from the fit with the midpoint rule at 0.001 nm steps.
-
-static const float SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS = LUDUS_SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
-static const float SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS = LUDUS_SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS;
-static const float SPECTRUM_WAVELENGTH_RANGE_NANOMETERS =
-    SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS - SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
-/// Equally spaced wavelengths per sample for the estimates that are cheap to repeat per wavelength.
-static const uint SPECTRUM_HERO_WAVELENGTH_COUNT = 4;
-/// Lower edges of the uplift's green and red bands; the blue band starts at the range minimum.
-static const float SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS = LUDUS_SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS;
-static const float SPECTRUM_RED_BAND_MINIMUM_NANOMETERS = LUDUS_SPECTRUM_RED_BAND_MINIMUM_NANOMETERS;
-/// CIE XYZ to linear sRGB (D65 white), IEC 61966-2-1.
-static const float3x3 SPECTRUM_XYZ_TO_LINEAR_SRGB = float3x3(LUDUS_XYZ_TO_SRGB_00,
-                                                             LUDUS_XYZ_TO_SRGB_01,
-                                                             LUDUS_XYZ_TO_SRGB_02,
-                                                             LUDUS_XYZ_TO_SRGB_10,
-                                                             LUDUS_XYZ_TO_SRGB_11,
-                                                             LUDUS_XYZ_TO_SRGB_12,
-                                                             LUDUS_XYZ_TO_SRGB_20,
-                                                             LUDUS_XYZ_TO_SRGB_21,
-                                                             LUDUS_XYZ_TO_SRGB_22);
-/// Per-channel reciprocal of the clipped sensitivity integral over the range, in nanometres^-1.
-static const float3 SPECTRUM_SENSOR_SCALE =
-    float3(LUDUS_SPECTRUM_SENSOR_SCALE_RED, LUDUS_SPECTRUM_SENSOR_SCALE_GREEN, LUDUS_SPECTRUM_SENSOR_SCALE_BLUE);
-/// Rows of the inverse band-integral matrix: dot(row, linearRgb) is that band's spectral value.
-static const float3 SPECTRUM_UPLIFT_RED_BAND = float3(LUDUS_SPECTRUM_UPLIFT_RED_BAND_RED,
-                                                      LUDUS_SPECTRUM_UPLIFT_RED_BAND_GREEN,
-                                                      LUDUS_SPECTRUM_UPLIFT_RED_BAND_BLUE);
-static const float3 SPECTRUM_UPLIFT_GREEN_BAND = float3(LUDUS_SPECTRUM_UPLIFT_GREEN_BAND_RED,
-                                                        LUDUS_SPECTRUM_UPLIFT_GREEN_BAND_GREEN,
-                                                        LUDUS_SPECTRUM_UPLIFT_GREEN_BAND_BLUE);
-static const float3 SPECTRUM_UPLIFT_BLUE_BAND = float3(LUDUS_SPECTRUM_UPLIFT_BLUE_BAND_RED,
-                                                       LUDUS_SPECTRUM_UPLIFT_BLUE_BAND_GREEN,
-                                                       LUDUS_SPECTRUM_UPLIFT_BLUE_BAND_BLUE);
-
-/// One lobe of the fit: a Gaussian with separate deviations below and above its mean.
-float EvaluatePiecewiseGaussian(float wavelengthNanometers,
-                                float meanNanometers,
-                                float lowerDeviationNanometers,
-                                float upperDeviationNanometers)
+#include "spectral_sensor_layout.h"
+#line 31 "spectral_sensor.lusl"
+static const float SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS = 380.0f;
+static const float SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS = 780.0f;
+static const float SPECTRUM_WAVELENGTH_RANGE_NANOMETERS = SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS - SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
+#line 36 "spectral_sensor.lusl"
+static const uint SPECTRUM_HERO_WAVELENGTH_COUNT = 4u;
+#line 38 "spectral_sensor.lusl"
+static const float SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS = 490.0f;
+static const float SPECTRUM_RED_BAND_MINIMUM_NANOMETERS = 580.0f;
+#line 41 "spectral_sensor.lusl"
+static const float3x3 SPECTRUM_XYZ_TO_LINEAR_SRGB = float3x3(3.2404542f, -1.5371385f, -0.4985314f, -0.9692660f, 1.8760108f, 0.0415560f, 0.0556434f, -0.2040259f, 1.0572252f);
+#line 51 "spectral_sensor.lusl"
+static const float3 SPECTRUM_SENSOR_SCALE = float3(0.00567609944f, 0.00866659498f, 0.00914758626f);
+#line 54 "spectral_sensor.lusl"
+static const float3 SPECTRUM_UPLIFT_RED_BAND = float3(1.22711003f, -0.174578626f, -0.0525314062f);
+#line 57 "spectral_sensor.lusl"
+static const float3 SPECTRUM_UPLIFT_GREEN_BAND = float3(-0.116550276f, 1.15365767f, -0.0371073909f);
+#line 60 "spectral_sensor.lusl"
+static const float3 SPECTRUM_UPLIFT_BLUE_BAND = float3(0.00536857538f, -0.0531401414f, 1.04777157f);
+#line 65 "spectral_sensor.lusl"
+float EvaluatePiecewiseGaussian(float wavelengthNanometers, float meanNanometers, float lowerDeviationNanometers, float upperDeviationNanometers)
 {
-    float deviation = wavelengthNanometers < meanNanometers ? lowerDeviationNanometers : upperDeviationNanometers;
+#line 70 "spectral_sensor.lusl"
+    float deviation = (wavelengthNanometers < meanNanometers) ? lowerDeviationNanometers : upperDeviationNanometers;
     float t = (wavelengthNanometers - meanNanometers) / deviation;
-    return exp(-0.5 * t * t);
+    return exp(((-0.5f) * t) * t);
 }
-
-/// CIE 1931 colour-matching functions (x, y, z) at one wavelength, Wyman, Sloan and Shirley's fit.
+#line 76 "spectral_sensor.lusl"
 float3 EvaluateCieXyz1931(float wavelengthNanometers)
 {
-    float x = LUDUS_CIE_X_LOBE0_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_X_LOBE0_MEAN,
-                                                                   LUDUS_CIE_X_LOBE0_LOWER,
-                                                                   LUDUS_CIE_X_LOBE0_UPPER) +
-              LUDUS_CIE_X_LOBE1_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_X_LOBE1_MEAN,
-                                                                   LUDUS_CIE_X_LOBE1_LOWER,
-                                                                   LUDUS_CIE_X_LOBE1_UPPER) +
-              LUDUS_CIE_X_LOBE2_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_X_LOBE2_MEAN,
-                                                                   LUDUS_CIE_X_LOBE2_LOWER,
-                                                                   LUDUS_CIE_X_LOBE2_UPPER);
-    float y = LUDUS_CIE_Y_LOBE0_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_Y_LOBE0_MEAN,
-                                                                   LUDUS_CIE_Y_LOBE0_LOWER,
-                                                                   LUDUS_CIE_Y_LOBE0_UPPER) +
-              LUDUS_CIE_Y_LOBE1_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_Y_LOBE1_MEAN,
-                                                                   LUDUS_CIE_Y_LOBE1_LOWER,
-                                                                   LUDUS_CIE_Y_LOBE1_UPPER);
-    float z = LUDUS_CIE_Z_LOBE0_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_Z_LOBE0_MEAN,
-                                                                   LUDUS_CIE_Z_LOBE0_LOWER,
-                                                                   LUDUS_CIE_Z_LOBE0_UPPER) +
-              LUDUS_CIE_Z_LOBE1_WEIGHT * EvaluatePiecewiseGaussian(wavelengthNanometers,
-                                                                   LUDUS_CIE_Z_LOBE1_MEAN,
-                                                                   LUDUS_CIE_Z_LOBE1_LOWER,
-                                                                   LUDUS_CIE_Z_LOBE1_UPPER);
+    float x = ((1.056f * EvaluatePiecewiseGaussian(wavelengthNanometers, 599.8f, 37.9f, 31.0f)) + (0.362f * EvaluatePiecewiseGaussian(wavelengthNanometers, 442.0f, 16.0f, 26.7f))) + ((-0.065f) * EvaluatePiecewiseGaussian(wavelengthNanometers, 501.1f, 20.4f, 26.2f));
+#line 90 "spectral_sensor.lusl"
+    float y = (0.821f * EvaluatePiecewiseGaussian(wavelengthNanometers, 568.8f, 46.9f, 40.5f)) + (0.286f * EvaluatePiecewiseGaussian(wavelengthNanometers, 530.9f, 16.3f, 31.1f));
+#line 98 "spectral_sensor.lusl"
+    float z = (1.217f * EvaluatePiecewiseGaussian(wavelengthNanometers, 437.0f, 11.8f, 36.0f)) + (0.681f * EvaluatePiecewiseGaussian(wavelengthNanometers, 459.0f, 26.0f, 13.8f));
+#line 106 "spectral_sensor.lusl"
     return float3(x, y, z);
 }
-
-/// The sensor's linear RGB response per unit spectral radiance at one wavelength, in nanometres^-1.
+#line 110 "spectral_sensor.lusl"
 float3 EvaluateSensorSensitivity(float wavelengthNanometers)
 {
-    return max(mul(SPECTRUM_XYZ_TO_LINEAR_SRGB, EvaluateCieXyz1931(wavelengthNanometers)), float3(0)) *
-           SPECTRUM_SENSOR_SCALE;
+    return max(mul(SPECTRUM_XYZ_TO_LINEAR_SRGB, EvaluateCieXyz1931(wavelengthNanometers)), float3(0.0f)) * SPECTRUM_SENSOR_SCALE;
 }
-
-/// Spectral value at one wavelength of the uplifted linear RGB triple; never negative.
+#line 117 "spectral_sensor.lusl"
 float EvaluateUpliftedSpectrum(float3 linearRgb, float wavelengthNanometers)
 {
     float3 band = SPECTRUM_UPLIFT_BLUE_BAND;
     if (wavelengthNanometers >= SPECTRUM_RED_BAND_MINIMUM_NANOMETERS)
+    {
+#line 121 "spectral_sensor.lusl"
         band = SPECTRUM_UPLIFT_RED_BAND;
-    else if (wavelengthNanometers >= SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS)
-        band = SPECTRUM_UPLIFT_GREEN_BAND;
-    return max(dot(band, linearRgb), 0);
+    }
+    else
+    {
+#line 122 "spectral_sensor.lusl"
+        if (wavelengthNanometers >= SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS)
+        {
+#line 123 "spectral_sensor.lusl"
+            band = SPECTRUM_UPLIFT_GREEN_BAND;
+        }
+    }
+#line 124 "spectral_sensor.lusl"
+    return max(dot(band, linearRgb), 0.0f);
 }
-
-/// The heroIndex-th of SPECTRUM_HERO_WAVELENGTH_COUNT equally spaced wavelengths rotated by randomValue in [0, 1).
-/// Each is uniform over the range, with density 1 / SPECTRUM_WAVELENGTH_RANGE_NANOMETERS.
+#line 129 "spectral_sensor.lusl"
 float SampleWavelengthNanometers(float randomValue, uint heroIndex)
 {
-    float fraction = frac(randomValue + float(heroIndex) / float(SPECTRUM_HERO_WAVELENGTH_COUNT));
-    return SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS + fraction * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS;
+    float fraction = frac(randomValue + (float(heroIndex) / float(SPECTRUM_HERO_WAVELENGTH_COUNT)));
+    return SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS + (fraction * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS);
 }
-
-/// Linear RGB estimate of a spectral radiance sampled at one uniformly drawn wavelength.
+#line 136 "spectral_sensor.lusl"
 float3 ConvertSpectralRadiance(float spectralRadiance, float wavelengthNanometers)
 {
-    return spectralRadiance * EvaluateSensorSensitivity(wavelengthNanometers) * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS;
+    return (spectralRadiance * EvaluateSensorSensitivity(wavelengthNanometers)) * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS;
 }
+// clang-format on

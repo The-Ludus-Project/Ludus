@@ -9,11 +9,11 @@
 // kept when its visible point passes the similarity test and is shifted to this frame's visible point with the
 // Jacobian of Equation 11 (exactly one for a still camera). Queries: the camera ray and, for the unbiased variant
 // after the visible point moved, one visibility ray for the shift and one for the count Z.
-float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleTemporalResources resources)
+float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResampleTemporalResources resources)
 {
     if (HasRecordCapacity(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, SAMPLE_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetRayLaunchPixelIndex(launch);
@@ -21,15 +21,19 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (initial.SampleIndex != launch.SampleIndex || initial.HasFailed == true)
     {
-        FailFromStoredRecord(launch, initial.SampleIndex, initial.HasFailed, initial.FailureReason, inout inoutQueries);
-        FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+        FailFromStoredRecord(launch        = launch,
+                             sampleIndex   = initial.SampleIndex,
+                             hasFailed     = initial.HasFailed,
+                             failureReason = initial.FailureReason,
+                             queries      <=> queries);
+        FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, queries);
         return float32x3(0);
     }
     Reservoir history = LoadReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, pixel);
     Receiver receiver = 0;
     TargetContext target = 0;
-    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true &&
-        TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
+    if (TryTraceReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver) == true &&
+        TryMakeTargetContext(scene = scene, receiver = receiver, queries <=> queries, target => target) == true)
     {
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
         result.ReceiverBarycentric = receiver.Hit.Barycentric;
@@ -44,16 +48,21 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         bool isSameReceiver = AreSameReceiver(history, receiver);
         if (hasHistory == true)
         {
-            float32 weight = ComputeShiftedWeight(scene, target, historyReceiver, history, isSameReceiver, inout inoutQueries);
-            StreamCandidate(history.Sample,
-                            weight,
-                            history.CandidateCount,
-                            CANDIDATE_HISTORY,
-                            SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_HISTORY),
-                            inout result,
-                            inout weightSum,
-                            inout selected,
-                            inout inoutQueries);
+            float32 weight = ComputeShiftedWeight(scene          = scene,
+                                                  target         = target,
+                                                  sourceReceiver = historyReceiver,
+                                                  source         = history,
+                                                  isSameReceiver = isSameReceiver,
+                                                  queries       <=> queries);
+            StreamCandidate(sample             = history.Sample,
+                            weight             = weight,
+                            candidateCount     = history.CandidateCount,
+                            candidate          = CANDIDATE_HISTORY,
+                            randomValue        = SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_HISTORY),
+                            reservoir         <=> result,
+                            weightSum         <=> weightSum,
+                            selectedCandidate <=> selected,
+                            queries           <=> queries);
         }
         // Lines 4-5: w <- p_q(S) / p_q(S) with the source PDF of the sampled direction.
         float32 initialWeight = 0;
@@ -61,7 +70,7 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         {
             if (IsFiniteBits(initial.SourcePdf) == false || initial.SourcePdf <= 0)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
             }
             else
             {
@@ -72,30 +81,36 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
                     initial.SourcePdf;
             }
         }
-        StreamCandidate(initial.Sample,
-                        initialWeight,
-                        1,
-                        CANDIDATE_INITIAL,
-                        SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_INITIAL),
-                        inout result,
-                        inout weightSum,
-                        inout selected,
-                        inout inoutQueries);
+        StreamCandidate(sample             = initial.Sample,
+                        weight             = initialWeight,
+                        candidateCount     = 1,
+                        candidate          = CANDIDATE_INITIAL,
+                        randomValue        = SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_INITIAL),
+                        reservoir         <=> result,
+                        weightSum         <=> weightSum,
+                        selectedCandidate <=> selected,
+                        queries           <=> queries);
         // Line 6 with Algorithm 4's count Z: the history counts when its own visible point could have proposed z.
         uint32 normalizationCount = result.CandidateCount;
         if (IS_RESTIR_GI_UNBIASED == true && hasHistory == true && isSameReceiver == false &&
             selected == CANDIDATE_INITIAL &&
-            CanGenerateSample(scene,
-                              historyReceiver,
-                              GetSurfaceHit(scene, result.Sample.TriangleIndex, result.Sample.Barycentric),
-                              true,
-                              inout inoutQueries) == false)
+            CanGenerateSample(scene                = scene,
+                              receiver             = historyReceiver,
+                              samplePoint          = GetSurfaceHit(scene, result.Sample.TriangleIndex, result.Sample.Barycentric),
+                              shouldTestVisibility = true,
+                              queries             <=> queries) == false)
         {
             normalizationCount -= history.CandidateCount;
         }
-        FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_TEMPORAL_MAX_M, inout result, inout inoutQueries);
+        FinalizeReservoir(scene              = scene,
+                          target             = target,
+                          weightSum          = weightSum,
+                          normalizationCount = normalizationCount,
+                          maxCandidates      = RESTIR_GI_TEMPORAL_MAX_M,
+                          reservoir         <=> result,
+                          queries           <=> queries);
     }
     // Line 7; a camera miss stores an empty reservoir without a visible point.
-    FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, queries);
     return float32x3(0);
 }

@@ -454,6 +454,16 @@ before considering coverage dithering or impostors. For budgeted cosmetic
 density reduction, use nested subsets by stable rank. Gameplay trunks retain
 their declared presentation range.
 
+Derive the cosmetic rank from the cooked placements of one page and layer.
+Order them farthest-first, starting from a placement addressed by the page, so
+that every prefix spreads over the page. Measure distance with wrap-around at
+the page edges and divide it by the local placement spacing. Without the
+wrap-around, early ranks collect on page borders. Without the division, thinning
+skews a painted density gradient. The rank needs no neighbouring page and does
+not change `LUFOL` bytes. An
+[offline probe](#density-rank-probe) supports this candidate; F1 qualifies it
+against a random rank on cooked pages before adopting it.
+
 Batch compatible geometry, material, LOD and pass into direct indexed
 instanced draws. Use compact page runs and bounded view scratch rather than
 expanding each plant into a World entity or a LUSCN object. Compute
@@ -492,6 +502,40 @@ reuse the accepted time across passes. Anchor phase independently of
 camera-relative projection and bound clock precision for long sessions.
 Invalidate optional previous-pose history on a clock or revision change.
 Calm reproduces rest pose, including on an explicitly reported lower profile.
+
+### Density rank probe
+
+A standalone CPU probe thinned synthetic placements that follow the cook's
+jitter and priority rule on a flat, equal-radius region of 64 × 64 minimum
+distances (d) with 16 d pages. It is not the shipped cook, and it measured
+neither rendered coverage nor motion. With uniform density and a candidate cell
+of d ÷ 2, the variance-to-mean ratio of counts in windows of about 16 kept
+placements was as follows (mean of four seeds, lower is more even). The last
+column is the kept density within d ÷ 2 of a page border at 1/8, relative to the
+page average. A random rank expects 1, so departures of about 0.3 are noise.
+
+| Rank | Keep 1/2 | Keep 1/4 | Keep 1/8 | Border density |
+| --- | --- | --- | --- | --- |
+| Random | 0.75 | 1.05 | 1.23 | 1.27 |
+| Recursive tile order by candidate cell (Ahmed et al.) | 0.65 | 0.62 | 0.76 | 1.03 |
+| Page farthest-first, no wrap-around | 0.23 | 0.21 | 0.39 | 2.52 |
+| Page farthest-first, wrap-around | 0.22 | 0.21 | 0.21 | 0.93 |
+
+A second run (six seeds) painted a density ramp from 3 % to 100 % of capacity.
+It measured the variance of kept counts around the authored share, relative to
+the expected count, and the largest difference in retention between the denser
+and sparser halves of a page column, averaged over seeds. Local spacing is the
+distance to the twelfth-nearest placement in the page.
+
+| Rank | Count error at 1/2, 1/4, 1/8 | Retention difference at 1/2, 1/4, 1/8 |
+| --- | --- | --- |
+| Random | 0.47, 0.69, 0.84 | 15 %, 33 %, 44 % |
+| Wrap-around | 0.28, 0.35, 0.44 | 21 %, 28 %, 28 % |
+| Wrap-around, divided by local spacing | 0.24, 0.33, 0.44 | 10 %, 17 %, 21 % |
+
+The brute-force order took 11 ms of CPU time for a page of 1,000 placements and
+189 ms for 4,000 on a loaded Apple M5, so a 250,000-placement target needs a
+grid search or cook-time preparation.
 
 ## World authoring and packaged play
 
@@ -552,6 +596,18 @@ contracts. Its performance targets require new measurements.
   and transform across rendering and collision. Explicit cross-layer occupancy
   and persistent deltas cover the additional terrain use cases.
   [Existing chapter review](procedural-content-generation-gems-review.md#vegetation-placement-and-collision).
+- Thanks to **Abdalla G. M. Ahmed, Till Niese, Hui Huang and Oliver Deussen**,
+  *An Adaptive Point Sampler on a Regular Lattice*, ACM Transactions on Graphics
+  36(4), article 138 (SIGGRAPH 2017), §§3–4 and 6. Their recursive square tiles
+  hold one sample each, identified by Thue–Morse words, and rank child tiles so
+  that any prefix of the samples is well spread. Ludus adapts the goal of ranked
+  prefixes to the [cosmetic density rank](#raster-visibility-and-wind), ordering
+  the placements themselves because thinning leaves most candidate cells empty.
+  It does not adopt the tiles for placement. In a reimplementation with the
+  paper's 64 × 64 IDs, the adaptive tiles placed 9 % more than the cook rule with
+  a narrower jitter at the same spacing, and 91 % of neighbourhoods recurred
+  within 96 × 96 tiles. They also assume one radius, while the cook resolves
+  mixed radii, strata and keep-outs. [DOI](https://doi.org/10.1145/3072959.3073588).
 - Thanks to **Tiago Sousa**, *Vegetation Procedural Animation and Shading in
   Crysis*, *GPU Gems 3*, ch. 16 §§16.1–16.2, and **Renaldas Zioma**,
   *GPU-Generated Procedural Wind Animations for Trees*, ch. 6 §§6.3–6.5.

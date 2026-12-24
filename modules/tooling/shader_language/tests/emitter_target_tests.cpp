@@ -59,7 +59,7 @@ private:
 /// Lower `files` from ROOT, add the generated module to them and return its text.
 std::string LowerInto(Files& inoutFiles,
                       bool shouldCheckBounds,
-                      language::ArgumentRule arguments = language::ArgumentRule::Compatible)
+                      language::ArgumentRule arguments = language::ArgumentRule::Directional)
 {
     const foundation::Array<compiler::SourceFile> views = inoutFiles.GetViews();
     language::PreprocessRequest request;
@@ -115,9 +115,9 @@ Files MakeFeatureFiles()
         "shaders/math.slang",
         "float ComputeLuminance(float3 linearRgb) { return dot(linearRgb, float3(0.2126f, 0.7152f, 0.0722f)); }\n");
     files.Add(
-        "shaders/math.luslh",
+        "shaders/foundation_math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n");
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 space Pixel;
 static const uint32 TAP_COUNT = 4;
 static const uint32 TILE = 8;
@@ -168,9 +168,9 @@ int32 Wrap(in int32 a, in int32 b)
     int32x2 v = int32x2(a, b) * 3;
     return -c + v.x;
 }
-bool Trace(const float32x3 origin, out float32x3 outRadiance)
+bool Trace(const float32x3 origin, out float32x3 radiance)
 {
-    outRadiance = origin * 0.5;
+    radiance = origin * 0.5;
     return true;
 }
 Lobe MakeLobe(const in float32 weight)
@@ -192,7 +192,7 @@ float32 Pick(in uint32 index, in uint32 count)
                                           float32x4(0, 0, 0, 1));
     float32x4 positionClip = worldToClip * float32x4(lobe.NormalWorld, 1.0);
     float32x3 radiance;
-    bool hasHit = Trace(outRadiance = out radiance, origin = float32x3(Constant()));
+    bool hasHit = Trace(radiance => radiance, origin = float32x3(Constant()));
     Mode mode = Mode::On;
     float32 total = 0;
     switch (index)
@@ -340,11 +340,11 @@ TEST_CASE("ShaderCompiler lowers a .lusl source before Slang", "[shader-language
     Files files;
     files.Add("shaders/unused.slang", "float Unused() { return 0.0f; }\n");
     files.Add("shaders/math.slang", "float Twice(float x) { return x * 2.0f; }\n");
-    files.Add("shaders/math.luslh",
+    files.Add("shaders/foundation_math.luslh",
               "#pragma once\nextern slang \"math.slang\"\n{\n    float32 Twice(in float32 x);\n};\n");
     // A stale generated module in the snapshot is replaced.
     files.Add(std::string(GENERATED), "this does not compile\n");
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -450,21 +450,22 @@ TEST_CASE("The SDK math declarations match math.slang on every target", "[shader
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
     // Use the portable declarations so Slang checks them against their definitions.
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
 {
     uint32 low;
     uint32 high;
-    MultiplyWide(dispatchThread.x, FLOAT_EXPONENT_BITS, out low, out high);
+    MultiplyWide(a = dispatchThread.x, b = FLOAT_EXPONENT_BITS, outLow => low, outHigh => high);
     RandomAddress address = MakeRandomAddress(scope = dispatchThread.xy, event = RANDOM_ADDRESS_LAYOUT_VERSION,
                                               dimension = RANDOM_MAX_DIMENSION);
     uint32 bounded;
-    bool isBounded = TrySampleRandomBounded(dispatchThread.xy, address,
-                                            RANDOM_ATTEMPT_COUNT + RANDOM_BOUNDED_MAPPING_VERSION, out bounded);
+    bool isBounded = TrySampleRandomBounded(key = dispatchThread.xy, address = address,
+                                            bound = RANDOM_ATTEMPT_COUNT + RANDOM_BOUNDED_MAPPING_VERSION,
+                                            outValue => bounded);
     float32x3 normal = ApplyNormalWorld(NormalizeOrZero(float32x3(1.0)), float32x3(0.0, 0.0, 1.0),
                                         float32x3(1.0, 0.0, 0.0), float32x3(0.0, 1.0, 0.0), float32x2(1.0, 0.0),
                                         float32x2(0.0, 1.0));
@@ -505,8 +506,8 @@ TEST_CASE("The SDK math declarations support half-precision shaders", "[shader-l
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -536,8 +537,8 @@ TEST_CASE("The SDK math declarations support native fixed-width shaders", "[shad
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -889,19 +890,19 @@ void Main(in uint32x3 id : DispatchThreadId, in uint32 groupIndex : GroupIndex)
     uint32 original = 0;
     int32 balance = 0;
     InterlockedAdd(total, 1);
-    InterlockedAdd(bins[groupIndex % BIN_COUNT], 1, out original);
+    InterlockedAdd(destination = bins[groupIndex % BIN_COUNT], value = 1, original => original);
     InterlockedMax(bins[0], groupIndex);
     InterlockedMin(bins[1], groupIndex);
     InterlockedAnd(counters[0], 0xff);
     InterlockedOr(counters[1], 1);
-    InterlockedXor(counters[2], 2, out original);
+    InterlockedXor(destination = counters[2], value = 2, original => original);
     // A used buffer-element exchange: the pinned Slang crashes on its direct SPIR-V 1.3 form.
     uint32 swapped = 0;
-    InterlockedExchange(counters[3], id.x, out swapped);
-    InterlockedExchange(bins[2], swapped, out swapped);
-    InterlockedCompareExchange(counters[4], 0, id.x, out original);
+    InterlockedExchange(destination = counters[3], value = id.x, original => swapped);
+    InterlockedExchange(destination = bins[2], value = swapped, original => swapped);
+    InterlockedCompareExchange(destination = counters[4], compare = 0, value = id.x, original => original);
     InterlockedCompareStore(counters[5], 0, 7);
-    InterlockedAdd(balances[0], -1, out balance);
+    InterlockedAdd(destination = balances[0], value = -1, original => balance);
     InterlockedMin(balances[1], -3);
     uint32 reduced = Reduce(groupIndex);
     barrier all;
@@ -971,9 +972,9 @@ void Main(in uint32x3 id : DispatchThreadId)
 void Main(in uint32x3 id : DispatchThreadId)
 {
     uint32 previous = 0;
-    InterlockedAdd(GraphBuffer0[id.x].y, 1, out previous);
-    InterlockedCompareExchange(GraphBuffer0[0].x, 0, previous, out previous);
-    InterlockedExchange(GraphBuffer0[2].w, id.x, out previous);
+    InterlockedAdd(destination = GraphBuffer0[id.x].y, value = 1, original => previous);
+    InterlockedCompareExchange(destination = GraphBuffer0[0].x, compare = 0, value = previous, original => previous);
+    InterlockedExchange(destination = GraphBuffer0[2].w, value = id.x, original => previous);
     GraphBuffer0[1].z = previous;
 }
 )");
@@ -1004,17 +1005,17 @@ struct Path
     float32 Throughput;
     uint32 Depth;
 };
-uint32 Next(inout uint32 inoutState)
+uint32 Next(inout uint32 state)
 {
-    inoutState = inoutState * 3 + 1;
-    return inoutState;
+    state = state * 3 + 1;
+    return state;
 }
-void Split(in float32 value, out float32 outLow, out float32 outHigh, inout Path inoutPath)
+void Split(in float32 value, out float32 low, out float32 high, inout Path path)
 {
-    outLow = value * inoutPath.Throughput;
-    outHigh = value - outLow;
-    inoutPath.Throughput = outHigh;
-    inoutPath.Depth++;
+    low = value * path.Throughput;
+    high = value - low;
+    path.Throughput = high;
+    path.Depth++;
 }
 [stage(compute), threads(8, 1, 1)]
 void Main(in uint32x3 id : DispatchThreadId)
@@ -1073,10 +1074,10 @@ TEST_CASE("Directional arguments compile like the marked calls they replace", "[
     InterlockedAdd(counters[path.Depth & 1], 2, out original);
     InterlockedCompareExchange(counters[1], 0, original, out original);)");
     Files directional = MakeArgumentFiles(
-        R"(    Split(inoutPath <=> path, outHigh => values[id.x & 1], value = results[id.x % RESULT_COUNT], outLow => low);
+        R"(    Split(path <=> path, high => values[id.x & 1], value = results[id.x % RESULT_COUNT], low => low);
     InterlockedAdd(original => original, value = 2, destination = counters[path.Depth & 1]);
     InterlockedCompareExchange(compare = 0, original => original, destination = counters[1], value = original);)");
-    (void)LowerInto(marked, false);
+    (void)LowerInto(marked, false, language::ArgumentRule::Compatible);
     (void)LowerInto(directional, false);
     for (const compiler::Target target :
          {compiler::Target::Spirv, compiler::Target::SpirvRayQuery, compiler::Target::Wgsl, compiler::Target::Metal})
@@ -1091,7 +1092,7 @@ TEST_CASE("Directional arguments compile like the marked calls they replace", "[
 
     // The same arguments in declaration order lower to the same module, byte for byte.
     Files ordered = MakeArgumentFiles(
-        R"(    Split(value = results[id.x % RESULT_COUNT], outLow => low, outHigh => values[id.x & 1], inoutPath <=> path);
+        R"(    Split(value = results[id.x % RESULT_COUNT], low => low, high => values[id.x & 1], path <=> path);
     InterlockedAdd(destination = counters[path.Depth & 1], value = 2, original => original);
     InterlockedCompareExchange(destination = counters[1], compare = 0, value = original, original => original);)");
     (void)LowerInto(ordered, false);
@@ -1121,10 +1122,10 @@ struct Sampler2
     bool TrySample(in float32 value, )") +
                   std::string(parameters) + ") { " + std::string(entry) + R"(
         if (value < Weight) { return false; }
-        outRay.Range = value;
-        outWeights[1] = outDensity;
+        ray.Range = value;
+        weights[1] = density;
         if (value > 1.0) { return false; }
-        outTriangle = 3;
+        triangle = 3;
         return true;
     }
 };
@@ -1136,7 +1137,8 @@ void Main(in uint32x3 id : DispatchThreadId)
     float32 density;
     uint32 triangles[VALUE_COUNT] = 0;
     float32 weights[VALUE_COUNT];
-    bool isOk = sampler.TrySample(results[id.x], out ray, out density, out triangles[id.x & 1], out weights);
+    bool isOk = sampler.TrySample(value = results[id.x], ray => ray, density => density,
+                                  triangle => triangles[id.x & 1], weights => weights);
     results[id.x] = (isOk == true ? 1.0 : 0.0) + ray.Origin.x + ray.Range + density + float32(triangles[0]) + weights[1];
 }
 )");
@@ -1148,12 +1150,12 @@ TEST_CASE("Output initializers compile like assignments that start the body", "[
 {
     // docs/modules/tooling/shader-language.md#output-initializers
     compiler::Compiler& slang = GetCompiler();
-    Files initialized = MakeOutputFiles("out Ray outRay = 0, out float32 outDensity = 0.25, "
-                                        "out uint32 outTriangle = NO_TRIANGLE, out float32 outWeights[VALUE_COUNT] = 0",
+    Files initialized = MakeOutputFiles("out Ray ray = 0, out float32 density = 0.25, "
+                                        "out uint32 triangle = NO_TRIANGLE, out float32 weights[VALUE_COUNT] = 0",
                                         "");
-    Files assigned = MakeOutputFiles(
-        "out Ray outRay, out float32 outDensity, out uint32 outTriangle, out float32 outWeights[VALUE_COUNT]",
-        "outRay = 0; outDensity = 0.25; outTriangle = NO_TRIANGLE; outWeights = 0;");
+    Files assigned =
+        MakeOutputFiles("out Ray ray, out float32 density, out uint32 triangle, out float32 weights[VALUE_COUNT]",
+                        "ray = 0; density = 0.25; triangle = NO_TRIANGLE; weights = 0;");
     (void)LowerInto(initialized, false);
     (void)LowerInto(assigned, false);
     for (const compiler::Target target :
@@ -1179,12 +1181,12 @@ TEST_CASE("Sequenced atomic arguments compile for every portable target", "[shad
     // an exchange names its destination in each target's branch.
     compiler::Compiler& slang = GetCompiler();
     Files files = MakeArgumentFiles(
-        R"(    InterlockedAdd(value = Next(inoutState <=> state), destination = counters[Next(inoutState <=> state) & 3]);
-    InterlockedMax(original => original, value = Next(inoutState <=> state), destination = counters[state & 3]);
-    InterlockedExchange(destination = counters[Next(inoutState <=> state) & 3],
-                        value = Next(inoutState <=> state),
+        R"(    InterlockedAdd(value = Next(state <=> state), destination = counters[Next(state <=> state) & 3]);
+    InterlockedMax(original => original, value = Next(state <=> state), destination = counters[state & 3]);
+    InterlockedExchange(destination = counters[Next(state <=> state) & 3],
+                        value = Next(state <=> state),
                         original => original);
-    InterlockedCompareStore(value = 7, compare = Next(inoutState <=> state), destination = counters[2]);)");
+    InterlockedCompareStore(value = 7, compare = Next(state <=> state), destination = counters[2]);)");
     (void)LowerInto(files, false);
     for (const compiler::Target target :
          {compiler::Target::Spirv, compiler::Target::SpirvRayQuery, compiler::Target::Wgsl, compiler::Target::Metal})
@@ -1202,7 +1204,7 @@ TEST_CASE("Slang diagnostics on directional calls name the call's LUSL line", "[
     compiler::Compiler& slang = GetCompiler();
     std::string reports[2];
     foundation::usize index = 0;
-    for (const std::string_view call : {"Load(id.x, out value);", "Load(value => value, key = id.x);"})
+    for (const std::string_view call : {"Load(key = id.x, value => value);", "Load(value => value, key = id.x);"})
     {
         Files files;
         files.Add("shaders/load.slang", "void LoadOther(uint key, out float value) { value = key; }\n");
@@ -1521,7 +1523,7 @@ compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
     files.Add("shaders/scene_shader.luslh", sceneHeader);
     files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };
 struct SceneContext { uint Version; };
@@ -1561,11 +1563,12 @@ void Main(in uint32x3 dispatchThread : DispatchThreadId)
     RayQueryContext queries = GetStubQueries();
     IncidentLightSample light = GetStubLight();
     SurfaceHit hit = void;
-    if (LoadVisibilitySurface(scene, launch, inout queries, out hit) != SceneQuery::Surface)
+    if (LoadVisibilitySurface(scene = scene, launch = launch, queries <=> queries, hit => hit) != SceneQuery::Surface)
     {
         return;
     }
-    visibility[dispatchThread.x] = TestVisibility(scene, inout queries, hit.PositionWorld, light) == SceneQuery::Miss ? 1.0 : 0.0;
+    visibility[dispatchThread.x] = TestVisibility(scene = scene, queries <=> queries, originWorld = hit.PositionWorld,
+                                                  light = light) == SceneQuery::Miss ? 1.0 : 0.0;
 }
 )");
     compiler::Request options;

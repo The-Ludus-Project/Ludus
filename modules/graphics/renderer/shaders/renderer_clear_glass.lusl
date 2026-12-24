@@ -4,7 +4,7 @@
 // tracing visibility. Thanks to Douglas Scott Kay and Donald P. Greenberg, "Transparency for Computer Synthesized
 // Images", SIGGRAPH 1979, pp. 158–164, https://doi.org/10.1145/800249.807438, for background-image refraction.
 #include "renderer_clear_glass_view.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 extern slang "dielectric.slang"
 {
@@ -134,7 +134,7 @@ static const float32x2 WATER_RIPPLE_WAVE_VECTOR_PER_METRE = float32x2(17, 24);
 static const float32 WATER_REFLECTION_STEP_METRES = 0.35;
 static const int32 WATER_REFLECTION_STEP_COUNT = 8;
 
-bool TryProjectWaterPixel(in float32x3 positionWorld, out float32x2 outPositionPixel, out float32 outDepth)
+bool TryProjectWaterPixel(in float32x3 positionWorld, out float32x2 positionPixel, out float32 depth)
 {
     float32x4 positionHomogeneousWorld = float32x4(positionWorld, 1);
     float32x4 positionClip = float32x4(dot(glassView.WorldToClipRows[0], positionHomogeneousWorld),
@@ -143,9 +143,9 @@ bool TryProjectWaterPixel(in float32x3 positionWorld, out float32x2 outPositionP
                                        dot(glassView.WorldToClipRows[3], positionHomogeneousWorld));
     float32x3 positionNdc = positionClip.xyz / max(positionClip.w, MINIMUM_EXIT_COSINE);
     float32x2 uv = positionNdc.xy * float32x2(0.5, -0.5) + float32x2(0.5);
-    outPositionPixel = uv * glassView.TargetSizePixel.xy;
-    outDepth = positionNdc.z;
-    return positionClip.w > 0 && outDepth > 0 && outDepth < 1 &&
+    positionPixel = uv * glassView.TargetSizePixel.xy;
+    depth = positionNdc.z;
+    return positionClip.w > 0 && depth > 0 && depth < 1 &&
         uv.x >= 0 && uv.x < 1 && uv.y >= 0 && uv.y < 1;
 }
 
@@ -196,7 +196,9 @@ float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 posit
     float32x3 undistorted = ApplyWaterExtinction(opaqueRadiance, pathMetres);
     float32x2 projectedPixel;
     float32 probeDepth;
-    if (TryProjectWaterPixel(positionWorld + insideWorld * pathMetres, out projectedPixel, out probeDepth) == false)
+    if (TryProjectWaterPixel(positionWorld = positionWorld + insideWorld * pathMetres,
+                             positionPixel => projectedPixel,
+                             depth         => probeDepth) == false)
     {
         return undistorted;
     }
@@ -229,7 +231,9 @@ float32x3 SampleWaterReflection(in float32x3 positionWorld, in float32x3 directi
         float32x3 probeWorld = positionWorld + directionWorld * (float32(step) * WATER_REFLECTION_STEP_METRES);
         float32x2 projectedPixel;
         float32 probeDepth;
-        if (TryProjectWaterPixel(probeWorld, out projectedPixel, out probeDepth) == false)
+        if (TryProjectWaterPixel(positionWorld = probeWorld,
+                                 positionPixel => projectedPixel,
+                                 depth         => probeDepth) == false)
         {
             break;
         }

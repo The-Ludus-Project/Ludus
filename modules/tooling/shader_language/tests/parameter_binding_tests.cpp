@@ -103,6 +103,8 @@ private:
     {
         CheckOptions options;
         options.Style = StyleSetting::Off;
+        // Bindings also describe the calls of sources that are still to be migrated.
+        options.Arguments = language::ArgumentRule::Compatible;
         return options;
     }
 
