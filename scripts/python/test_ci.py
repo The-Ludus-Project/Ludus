@@ -1612,11 +1612,42 @@ class BatchJobCheckPlanTests(unittest.TestCase):
     def test_every_check_follows_the_build(self):
         checks = load_macos_native_plan()
         self.assertEqual(checks[0].id, "build")
-        reaches = {"build"}
-        for check in checks[1:]:
-            with self.subTest(check=check.id):
-                self.assertTrue(set(check.needs) & reaches, "a check that does not need the build runs without one")
-                reaches.add(check.id)
+        # These build or install everything they use, so a failed engine build must not hide them.
+        independent = {"threading-races", "project-tooling-cli", "documentation-tools"}
+        self.assertEqual({check.id for check in checks[1:] if len(check.needs) == 0}, independent,
+                         "a check that does not need the build runs without one")
+
+    def test_short_arm_checks_run_in_the_native_job_and_not_in_batch_jobs_of_their_own(self):
+        # Each was a separate macos-15 job that repeated this setup; 18 of 41 such jobs in seven batches found
+        # no runner. A batch asks for ARM runners in ci.yml only.
+        checks = {check.id: check for check in load_macos_native_plan()}
+        for identifier, command in (("threading-races", "-DLUDUS_ENABLE_TSAN=ON"),
+                                    ("threading-races", "--label-regex sanitizer-control"),
+                                    ("threading-races", "--repeat until-fail:10"),
+                                    ("butler-install", "tests/sdk_consumer/verify_butler_install.py"),
+                                    ("butler-install", 'module="test_ludus_butler"'),
+                                    ("documentation-tools", "scripts/build-api --bootstrap"),
+                                    ("documentation-tools", "scripts/check-wiki --documentation-only"),
+                                    ("documentation-tools", "scripts/package-docs")):
+            with self.subTest(check=identifier, command=command):
+                self.assertIn(command, checks[identifier].run)
+                self.assertIsNotNone(checks[identifier].timeout_minutes)
+        # The saved setup choices of the native job would add the Editor to the race-detection build.
+        self.assertIn("-DLUDUS_USE_INIT_OPTIONS=OFF", checks["threading-races"].run)
+        workflows = self.ROOT / ".github/workflows"
+        batch = (workflows / "batch-ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("batch_platform: macos", batch)
+        self.assertNotRegex(batch, r"batch_macos_tools_runner: macos-15\n")
+        butler = (workflows / "project-sdk.yml").read_text(encoding="utf-8")
+        self.assertIn("|| inputs.batch_sha && '[\"ubuntu-24.04\", \"macos-15-intel\"]' ||", butler)
+        # Runs outside batches use the same commands instead of a second copy.
+        for name, identifier in (("threading-platforms.yml", "threading-races"), ("wiki.yml", "documentation-tools")):
+            with self.subTest(workflow=name):
+                self.assertIn(f"scripts/python/ci_checks.py scripts/ci/macos_native.py --only {identifier}\n",
+                              (workflows / name).read_text(encoding="utf-8"))
+        native = (workflows / "ci.yml").read_text(encoding="utf-8")
+        job = re.split(r"\n  [A-Za-z0-9_-]+:\n", native.split("\n  macos-compile:\n", 1)[1], maxsplit=1)[0]
+        self.assertIn("name: threading-macos-tsan", job)
 
     def test_hair_skin_bust_qualifies_from_the_installed_sdk_and_uploads_its_evidence(self):
         # Issue 1400: the standalone hair/skin game ran only locally while its composite action

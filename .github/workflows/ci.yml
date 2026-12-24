@@ -227,6 +227,16 @@ jobs:
           name: macos-native-tests
           path: ${{ runner.temp }}/macos-native-tests.xml
           if-no-files-found: warn
+      - name: Preserve race-detection diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: threading-macos-tsan
+          path: |
+            out/build/threading-tsan/Testing/Temporary/
+            out/build/threading-tsan/tests/quality/*-evidence/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload cooked patch seam captures
         if: always()
         uses: actions/upload-artifact@v4
@@ -302,8 +312,8 @@ jobs:
           key: ${{ steps.setup.outputs.compiler-cache-key }}
 
   # The CPU/GPU reference oracle cases, 30 minutes of the native job, run here beside it.
-  # Together with the native job and the sanitizers this holds three ARM runners; the
-  # batch's short macOS chain adds at most one (batch-ci.yml).
+  # Together with the native job and the sanitizers this holds three ARM runners, all
+  # that a batch asks for.
   macos-reference:
     needs: changes
     if: needs.changes.outputs.native_required == 'true' && needs.changes.outputs.validation_tier != 'integration' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'macos-reference')

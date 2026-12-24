@@ -184,10 +184,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests install on Ubuntu only; macOS installs run in the queue
-        # and on main. Use supported runners with explicit Intel coverage.
+        # Pull requests install on Ubuntu only. A batch's macOS native job installs on
+        # ARM (scripts/ci/macos_native.py, butler-install), so a batch asks for no ARM
+        # runner here. Use supported runners with explicit Intel coverage.
         # https://github.com/actions/runner-images/issues/13518
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15", "macos-15-intel"]') }}
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || inputs.batch_sha && '["ubuntu-24.04", "macos-15-intel"]' || '["ubuntu-24.04", "macos-15", "macos-15-intel"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
