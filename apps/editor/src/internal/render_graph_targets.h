@@ -63,6 +63,10 @@ struct RenderGraphTargetCatalogue final
     QVector<RenderGraphOperation> Operations;
     /// Expanded camera ID to the resource name it renders to.
     QVector<QPair<QString, QString>> Cameras;
+    /// Expanded ID of the Scene node that supplies the graph's passes, such as `Main/scene`; empty without names.
+    QString SceneNode;
+    /// Service word (scene_domains.h) of each pass that reads the Scene, as the build derived it.
+    QVector<foundation::uint32> SceneServices;
     /// True when a matching names sidecar supplied resource names.
     bool HasNames = false;
     /// True only when the sidecar also binds the exact runtime bytes, distinguishing configurations.
@@ -120,6 +124,8 @@ ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString&
 /// Plan index of an operation that draws, dispatches or upscales, by expanded operation ID; -1 when the drawing
 /// generation has no such pass or no names.
 [[nodiscard]] foundation::int32 FindPlanPass(const RenderGraphTargetCatalogue& catalogue, const QString& operation);
+/// Expanded operation ID of each plan pass, in plan order; empty without names. The inverse of FindPlanPass.
+[[nodiscard]] QVector<QString> ListPlanPasses(const RenderGraphTargetCatalogue& catalogue);
 
 /// Info line: resolution, format and uses, for example
 /// "640 × 360 · RGBA8Unorm · colour attachment of Main/raster/draw (Clear → Store) · exported".

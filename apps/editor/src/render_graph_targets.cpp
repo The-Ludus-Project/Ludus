@@ -1,5 +1,7 @@
 #include "internal/render_graph_targets.h"
 
+#include "internal/render_graph_scene_domains.h"
+
 #include <ludus/content/render_graph_format/plan.h>
 
 #include <QFileInfo>
@@ -175,6 +177,13 @@ bool ReadNames(const renderer::RenderGraphPlan& plan,
         const QJsonObject object = value.toObject();
         inoutCatalogue.Cameras.append(
             {object.value(QStringLiteral("id")).toString(), object.value(QStringLiteral("target")).toString()});
+    }
+    const QJsonObject scene = root.value(QStringLiteral("scene")).toObject();
+    inoutCatalogue.SceneNode = scene.value(QStringLiteral("id")).toString();
+    for (const QJsonValueConstRef value : scene.value(QStringLiteral("services")).toArray())
+    {
+        inoutCatalogue.SceneServices.append(
+            ReadRenderGraphSceneService(value.toObject().value(QStringLiteral("roles")).toObject()));
     }
     ReadUniformNames(root, inoutCatalogue);
     return true;
@@ -424,24 +433,24 @@ ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString&
     return names;
 }
 
-int32 FindPlanPass(const RenderGraphTargetCatalogue& catalogue, const QString& operation)
+QVector<QString> ListPlanPasses(const RenderGraphTargetCatalogue& catalogue)
 {
     // The cooked plan keeps these kinds only, in this order (render_graph_execution.runtime_operations).
-    int32 pass = 0;
-    for (const RenderGraphOperation& candidate : catalogue.Operations)
+    QVector<QString> passes;
+    for (const RenderGraphOperation& operation : catalogue.Operations)
     {
-        if (candidate.Kind != QStringLiteral("Raster") && candidate.Kind != QStringLiteral("RayTracing") &&
-            candidate.Kind != QStringLiteral("Upscale"))
+        if (operation.Kind == QStringLiteral("Raster") || operation.Kind == QStringLiteral("RayTracing") ||
+            operation.Kind == QStringLiteral("Upscale"))
         {
-            continue;
+            passes.append(operation.Id);
         }
-        if (candidate.Id == operation)
-        {
-            return pass;
-        }
-        ++pass;
     }
-    return -1;
+    return passes;
+}
+
+int32 FindPlanPass(const RenderGraphTargetCatalogue& catalogue, const QString& operation)
+{
+    return static_cast<int32>(ListPlanPasses(catalogue).indexOf(operation));
 }
 
 QString DescribeTarget(const RenderGraphTarget& target)

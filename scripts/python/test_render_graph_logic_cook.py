@@ -311,6 +311,17 @@ class RenderLogicTests(unittest.TestCase):
         draw["persistent_buffers"] = [{"resource": "Main/color", "input_version": 2, "output_version": 3}]
         self.assertIn("Main/probe_draw", [item["id"] for item in strip.strip_exports(kept, ["Main/probe"])["passes"]])
 
+    def test_stripping_the_last_pass_that_serves_a_declared_role_is_rejected(self):
+        plan = deepcopy(render_graph.compile_graph(self.root / self.rows["meter"]["root"]))
+        plan["scene_domains"] = {"id": "Main/scene", "source": "main.lurender.json", "configuration": "Default",
+                                 "node": "scene", "domains": {"receiver": ["Opaque"]}}
+        for operation in plan["passes"]:
+            if operation["id"] == "Main/probe_draw":
+                operation["scene_service"] = {"receiver": {"classes": ["Opaque"], "quality": "Exact"}}
+        with self.assertRaisesRegex(ToolingError, "missing receiver coverage"):
+            strip.strip_exports(plan, ["Main/probe"])
+        self.assertIs(strip.strip_exports(plan, []), plan)
+
     def test_missing_or_damaged_compilers_name_the_repair(self):
         self.reject("Install an SDK with the Behavior component",
                     compiler.make_provider(self.base / "nowhere", is_shipping=True), "RenderLogicProvider")

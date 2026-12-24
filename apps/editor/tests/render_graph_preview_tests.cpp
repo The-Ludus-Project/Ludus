@@ -5,6 +5,7 @@
 // drawable view as documented, and that preview pixels equal the live path's pixels. Hosts
 // without a GPU adapter skip; this is not native Qt presentation evidence.
 #include "../../../tests/scenes/materials/normal_minification/sweep.h"
+#include "../../../tests/sdk_consumer/scene_lifecycle.h"
 #include "editor_default_graph.h"
 #include "editor_renderer_static.h"
 #include "internal/builtin_world.h"
@@ -37,7 +38,10 @@
 #include "internal/render_graph_provider_binding.h"
 #include "internal/render_graph_provider_library_window.h"
 #include "internal/render_graph_resource_inspection.h"
+#include "internal/render_graph_scene_domains.h"
+#include "internal/render_graph_scene_participation.h"
 #include "internal/render_graph_targets.h"
+#include "internal/render_graph_world_members.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/render_target_reader.h"
@@ -112,6 +116,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -160,6 +165,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -1213,6 +1219,204 @@ TEST_CASE("A World with more distinct per-draw values than a technique admits na
 }
 #endif
 
+TEST_CASE("A World object names every extracted item made from it", "[editor][render-graph][preview][scene-domains]")
+{
+    RenderGraphWorldMembers members;
+    members.Objects.resize(3);
+    members.Objects[0].Id = QStringLiteral("house");
+    members.Objects[1].Id = QStringLiteral("tree");
+    members.Objects[2].Id = QStringLiteral("house");
+    CHECK(members.FindSourceIds(QStringLiteral("house")) == QVector<uint64>{1, 3});
+    CHECK(members.FindSourceIds(QStringLiteral("missing")).isEmpty() == true);
+}
+
+#if defined(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)
+TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixels without another generation",
+          "[editor][render-graph][preview][scene-domains]")
+{
+    namespace lifecycle = ludus::sdk_consumer::scene_lifecycle;
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderScene scene = MakeScene({0, 0, 1, 1});
+    PreviewObject plate = scene.Objects[0];
+    plate.Id = QStringLiteral("plate");
+    plate.Transform.Translation.Z = lifecycle::PLATE_DEPTH_OFFSET;
+    PreviewObject pane = plate;
+    pane.Id = QStringLiteral("pane");
+    pane.Tint = {1, 0, 0, .5F};
+    pane.Transform.Translation.Z = lifecycle::PANE_DEPTH_OFFSET;
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    uint64 revision = 0;
+    for (const lifecycle::Step& step : lifecycle::STEPS)
+    {
+        INFO(step.Name);
+        scene.Objects.clear();
+        if (step.Members > 0)
+        {
+            scene.Objects.append(plate);
+        }
+        if (step.Members > 1)
+        {
+            scene.Objects.append(pane);
+        }
+        RenderGraphExtraction extraction;
+        QString error;
+        REQUIRE(MakeRenderGraphExtraction(scene, lifecycle::MakeCamera(step), ++revision, extraction, error) == true);
+        preview.SetExtraction(extraction);
+        if (revision == 1)
+        {
+            REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)) ==
+                    RenderGraphPreviewLoad::Staged);
+        }
+        const bool isPresented = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision; });
+        INFO(preview.GetStatus().toStdString());
+        REQUIRE(isPresented == true);
+        CHECK(lifecycle::MatchesReport(step, preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing)) ==
+              true);
+        QVector<RenderGraphParticipationRow> rows;
+        REQUIRE(preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, plate.Id, rows) == true);
+        CHECK(rows.isEmpty() == (step.Members == 0));
+        for (const RenderGraphParticipationRow& row : rows)
+        {
+            CHECK(lifecycle::MatchesPlate(step, row.Record) == true);
+        }
+        const QImage image = preview.GetImage().convertToFormat(QImage::Format_RGBA8888);
+        REQUIRE(image.size() == QSize(WIDTH, HEIGHT));
+        REQUIRE(image.bytesPerLine() == static_cast<qsizetype>(WIDTH * lifecycle::CHANNEL_COUNT));
+        CHECK(lifecycle::MatchesPixels(step, image.constBits(), WIDTH, HEIGHT) == true);
+        CHECK(preview.GetReport().ActiveGeneration == 1);
+        CHECK(preview.GetReport().CandidateGeneration == 1);
+    }
+    preview.Detach();
+}
+#endif
+
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+TEST_CASE("Scene participation follows a saved World through empty, added, off-camera, removed and reinserted objects",
+          "[editor][render-graph][preview][scene-domains]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    QFile schemaFile(QStringLiteral(":/world-demo/world.schema.json"));
+    REQUIRE(schemaFile.open(QIODevice::ReadOnly) == true);
+    const QByteArray schema = schemaFile.readAll();
+    const std::string_view level = ludus::world_demo::ExampleLevel();
+    const QByteArray populated(level.data(), static_cast<qsizetype>(level.size()));
+    QString error;
+    // Every step loads the World from saved bytes, as opening the project does.
+    const auto load = [&schema, &error](const QByteArray& bytes, WorldDocument& outWorld, RenderScene& outScene) {
+        REQUIRE(outWorld.LoadSchema(schema, error) == true);
+        REQUIRE(outWorld.Load(bytes, error) == true);
+        REQUIRE(RenderScene::Load({}, outWorld, outScene, error) == true);
+    };
+    WorldDocument world;
+    RenderScene scene;
+    load(populated, world, scene);
+    REQUIRE(scene.Objects.isEmpty() == false);
+    const QString objectId = scene.Objects.first().Id;
+    QStringList objects;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        objects.append(object.Id);
+    }
+    const qsizetype objectCount = scene.Objects.size();
+    PreviewViewOptions options;
+    options.Camera = scene.DefaultCamera;
+    options.Width = WIDTH;
+    options.Height = HEIGHT;
+    options.ShouldUseConventionalDepth = true;
+    renderer::ViewDescription view;
+    REQUIRE(scene.View(options, view, error) == true);
+    renderer::ViewDescription away = view;
+    // Four half-widths to the right in clip space: every object leaves the view at any depth.
+    constexpr float32 CLIP_SHIFT = 4;
+    for (math::Vector4& column : away.WorldToClip.Columns)
+    {
+        column.X += CLIP_SHIFT * column.W;
+    }
+    const bool isRemoved = world.RemoveEntities(objects, error);
+    INFO(error.toStdString());
+    REQUIRE(isRemoved == true);
+    const QByteArray emptied = QJsonDocument(world.Draft()).toJson();
+
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    uint64 revision = 0;
+    const auto show = [&](const QByteArray& bytes, const renderer::ViewDescription& camera) {
+        WorldDocument saved;
+        RenderScene drawn;
+        load(bytes, saved, drawn);
+        RenderGraphExtraction extraction;
+        REQUIRE(MakeRenderGraphExtraction(drawn, camera, ++revision, extraction, error) == true);
+        preview.SetExtraction(extraction);
+    };
+    const auto draw = [&]() {
+        const bool isPresented = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision; });
+        INFO(preview.GetStatus().toStdString());
+        REQUIRE(isPresented == true);
+        return preview.GetImage();
+    };
+    const auto getReceivers = [&]() {
+        QVector<RenderGraphParticipationRow> rows;
+        REQUIRE(preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, objectId, rows) == true);
+        QVector<RenderGraphParticipationRow> receivers;
+        for (const RenderGraphParticipationRow& row : rows)
+        {
+            if (row.Record.Role == format::SceneRole::Receiver)
+            {
+                receivers.append(row);
+            }
+        }
+        return receivers;
+    };
+    show(emptied, view);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const QImage emptyImage = draw();
+    const uint64 generation = preview.GetReport().ActiveGeneration;
+    renderer::SceneParticipationReport report = preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+    CHECK(report.SceneRevision == revision);
+    CHECK(report.Members == 0);
+    CHECK(report.PendingMembers == 0);
+    CHECK(getReceivers().isEmpty() == true);
+
+    show(populated, view);
+    const QImage populatedImage = draw();
+    CHECK(populatedImage != emptyImage);
+    report = preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+    CHECK(report.Members == objectCount);
+    REQUIRE(getReceivers().size() == 1);
+    CHECK(getReceivers().first().Record.Status == renderer::SceneParticipation::Covered);
+    CHECK(getReceivers().first().Pass.isEmpty() == false);
+
+    // Off camera, the object stays a member and only its primary draw is culled.
+    show(populated, away);
+    CHECK(draw() == emptyImage);
+    CHECK(preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).Members == objectCount);
+    REQUIRE(getReceivers().size() == 1);
+    CHECK(getReceivers().first().Record.Status == renderer::SceneParticipation::Covered);
+    CHECK(getReceivers().first().Record.IsOutsideView == true);
+
+    show(emptied, view);
+    CHECK(draw() == emptyImage);
+    CHECK(getReceivers().isEmpty() == true);
+    show(populated, view);
+    CHECK(draw() == populatedImage);
+    CHECK(getReceivers().size() == 1);
+    // Insertion and removal reuse the prepared generation; nothing was compiled again.
+    CHECK(preview.GetReport().ActiveGeneration == generation);
+    CHECK(preview.GetReport().CandidateGeneration == generation);
+    preview.Detach();
+    CHECK(preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).SceneRevision == 0);
+}
+#endif
+
 #if defined(LUDUS_EDITOR_MODEL_PACKAGE)
 TEST_CASE("Native preview retains the presented frame across sparse encoder budget rejection and recovery",
           "[editor][render-graph][preview][encoder-budget]")
@@ -1733,6 +1937,248 @@ TEST_CASE("Ray preview advances stochastic samples without a scene edit and rast
     CHECK(preview.GetImage() == raster);
     preview.Detach();
 }
+
+namespace
+{
+/// Identity of a cooked fixture as the build of a project graph would report it.
+RenderGraphPreviewSource MakeProjectSource(const QString& package, const QString& rootFile)
+{
+    QFile runtime(package);
+    REQUIRE(runtime.open(QIODevice::ReadOnly) == true);
+    QFile names(GetTargetNamesPath(package));
+    REQUIRE(names.open(QIODevice::ReadOnly) == true);
+    RenderGraphPreviewSource source;
+    source.InputIdentity = QByteArrayLiteral("project-source");
+    source.Configuration = QStringLiteral("Default");
+    source.Generation =
+        QJsonDocument::fromJson(names.readAll()).object().value(QStringLiteral("generation")).toString().toLatin1();
+    source.RuntimeIdentity = QCryptographicHash::hash(runtime.readAll(), QCryptographicHash::Sha256).toHex();
+    source.RootFile = rootFile;
+    source.SourceRevision = 1;
+    return source;
+}
+
+/// Copy an SDK consumer graph into the project and open it with Properties hidden, as from the canvas alone.
+void OpenConsumerGraph(RendererWorkspace& inoutWorkspace,
+                       const QTemporaryDir& project,
+                       const QString& fixture,
+                       const QStringList& files)
+{
+    const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/rg2/") + fixture);
+    for (const QString& file : files)
+    {
+        REQUIRE(QFile::copy(source.filePath(file), QDir(project.path()).filePath(file)) == true);
+    }
+    inoutWorkspace.SetProject(project.path(), 1);
+    inoutWorkspace.SetLivePreview(false);
+    REQUIRE(inoutWorkspace.OpenGraph(QDir(project.path()).filePath(files.first())) == true);
+    inoutWorkspace.show();
+    QWidget* properties = inoutWorkspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    properties->hide();
+}
+
+/// Select the first participation row of a role.
+void SelectParticipationRole(const RenderGraphSceneParticipationView& panel, format::SceneRole role)
+{
+    QTableWidget* rows = panel.findChild<QTableWidget*>(QStringLiteral("renderGraphParticipationRows"));
+    REQUIRE(rows != nullptr);
+    const QVector<RenderGraphParticipationRow>& drawing = panel.GetSnapshot().Drawing;
+    for (qsizetype row = 0; row < drawing.size(); ++row)
+    {
+        if (drawing[row].Record.Role == role)
+        {
+            rows->setCurrentCell(static_cast<int32>(row), 0);
+            return;
+        }
+    }
+    FAIL("The object has no row for this role");
+}
+} // namespace
+
+TEST_CASE("Rejected and superseded replacements keep the drawing plan and an object's way to its nested pass",
+          "[editor][render-graph][preview][scene-domains]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QString root = QStringLiteral("main.lurender.json");
+    const QString library = QStringLiteral("rasterize.lurender.json");
+    OpenConsumerGraph(workspace, project, QStringLiteral("offscreen"), {root, library});
+    const QString package = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    const RenderGraphPreviewSource source = MakeProjectSource(package, root);
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(MakeExtraction({0, 1, 0, 1}, 1));
+    REQUIRE(preview.Load(package, {}, source) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage green = preview.GetImage();
+    const uint64 generation = preview.GetReport().ActiveGeneration;
+
+    // World object -> its drawing pass, which a nested graph authors -> back to the object.
+    const QString object = MakeScene({0, 1, 0, 1}).Objects.first().Id;
+    RenderGraphSceneParticipationView* panelOrNull = workspace.findChild<RenderGraphSceneParticipationView*>();
+    REQUIRE(panelOrNull != nullptr);
+    workspace.ShowObjectParticipation(object, QStringLiteral("World.Triangle"));
+    CHECK(panelOrNull->GetSnapshot().HasGraph == true);
+    CHECK(panelOrNull->GetSnapshot().Replacement.isEmpty() == true);
+    CHECK(panelOrNull->GetSnapshot().ObjectName == QStringLiteral("World.Triangle"));
+    const QString plan = panelOrNull->GetSnapshot().Plan;
+    CHECK(plan.contains(root) == true);
+    CHECK(plan.contains(QString::fromLatin1(source.Generation.first(12))) == true);
+    SelectParticipationRole(*panelOrNull, format::SceneRole::Receiver);
+    QPushButton* openOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationOpenPass"));
+    REQUIRE(openOrNull != nullptr);
+    openOrNull->click();
+    CHECK(workspace.GetCanvas().GetFile() == library);
+    CHECK(workspace.GetCanvas().GetSelectedNodes() == QStringList{QStringLiteral("draw")});
+    QSignalSpy shown(&workspace, &RendererWorkspace::WorldObjectRequested);
+    QPushButton* showOrNull =
+        panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationShowObject"));
+    REQUIRE(showOrNull != nullptr);
+    showOrNull->click();
+    REQUIRE(shown.count() == 1);
+    CHECK(shown.first().first().toString() == object);
+
+    // A rejected package draws nothing: the plan, the object's rows and the image stay, and the cause is beside them.
+    QFile runtime(package);
+    REQUIRE(runtime.open(QIODevice::ReadOnly) == true);
+    CHECK(preview.Load(
+              WriteBytes(project, QStringLiteral("truncated.lurgrt"), runtime.readAll().left(TRUNCATED_BYTES))) ==
+          RenderGraphPreviewLoad::Malformed);
+    workspace.ShowObjectParticipation(object, QStringLiteral("World.Triangle"));
+    CHECK(panelOrNull->GetSnapshot().Plan == plan);
+    CHECK(panelOrNull->GetSnapshot().Replacement.contains(QStringLiteral("rejected")) == true);
+    SelectParticipationRole(*panelOrNull, format::SceneRole::Receiver);
+    CHECK(openOrNull->isEnabled() == true);
+    CHECK(preview.GetImage() == green);
+
+    // Two builds and two Worlds arrive before a frame. Only the last pair replaces the drawing one, never a mixture.
+    REQUIRE(preview.Load(package, {}, source) == RenderGraphPreviewLoad::Staged);
+    const uint64 superseded = preview.GetReport().CandidateGeneration;
+    preview.SetExtraction(MakeExtraction({0, 0, 1, 1}, 2));
+    REQUIRE(preview.Load(package, {}, source) == RenderGraphPreviewLoad::Staged);
+    const uint64 replacement = preview.GetReport().CandidateGeneration;
+    CHECK(replacement > superseded);
+    preview.SetExtraction(MakeExtraction({1, 0, 0, 1}, 3));
+    bool hasMixed = false;
+    REQUIRE(TickUntil(preview, [&]() {
+                const renderer::SceneParticipationReport drawing =
+                    preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+                QVector<RenderGraphParticipationRow> rows;
+                hasMixed = hasMixed == true || drawing.Members != 1 || drawing.SceneRevision == 2 ||
+                           preview.GetReport().ActiveGeneration == superseded || preview.GetImage().isNull() == true ||
+                           preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, object, rows) == false ||
+                           rows.isEmpty() == true;
+                return preview.GetPresentedRevision() == 3 && preview.GetPresentedGeneration() == replacement;
+            }) == true);
+    CHECK(hasMixed == false);
+    CHECK(generation != replacement);
+    CheckCenter(preview.GetImage(), 255, 0, 0);
+    workspace.ShowObjectParticipation(object, QStringLiteral("World.Triangle"));
+    CHECK(panelOrNull->GetSnapshot().Replacement.isEmpty() == true);
+    preview.Detach();
+}
+
+#if defined(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)
+TEST_CASE("A broken role is repaired from its object without editing a shader, then undone and reopened",
+          "[editor][render-graph][preview][scene-domains]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QString root = QStringLiteral("main.lurender.json");
+    OpenConsumerGraph(workspace, project, QStringLiteral("scene_domains"), {root});
+    const QString package = QStringLiteral(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE);
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(MakeExtraction({0, 1, 0, 1}, 1));
+    REQUIRE(preview.Load(package, {}, MakeProjectSource(package, root)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    RenderGraphDocument& document = workspace.GetDocument();
+    const QByteArray original = document.GetDraft(root);
+    const auto readIntent = [&root](const RenderGraphDocument& saved) {
+        const QJsonArray nodes = QJsonDocument::fromJson(saved.GetDraft(root))
+                                     .object()
+                                     .value(QStringLiteral("configurations"))
+                                     .toArray()
+                                     .first()
+                                     .toObject()
+                                     .value(QStringLiteral("nodes"))
+                                     .toArray();
+        uint32 intent = 0;
+        QString problem;
+        for (const QJsonValueConstRef node : nodes)
+        {
+            if (node.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("Scene"))
+            {
+                REQUIRE(ReadRenderGraphSceneIntent(node.toObject(), intent, problem) == true);
+            }
+        }
+        return intent;
+    };
+    const uint32 authored = readIntent(document);
+    const uint32 repaired = IncludeSceneClass(authored, format::SceneRole::Blocker, format::SceneClass::Opaque, true);
+    REQUIRE(repaired != authored);
+
+    RenderGraphSceneParticipationView* panelOrNull = workspace.findChild<RenderGraphSceneParticipationView*>();
+    REQUIRE(panelOrNull != nullptr);
+    workspace.ShowObjectParticipation(MakeScene({0, 1, 0, 1}).Objects.first().Id, QStringLiteral("World.Triangle"));
+    SelectParticipationRole(*panelOrNull, format::SceneRole::Blocker);
+    QPushButton* repairOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationRepair"));
+    REQUIRE(repairOrNull != nullptr);
+    CHECK(repairOrNull->isHidden() == false);
+    CHECK(repairOrNull->text() == QStringLiteral("Include Opaque as Blocker"));
+    repairOrNull->click();
+    CHECK(readIntent(document) == repaired);
+    CHECK(document.GetFiles() == QStringList{root});
+    workspace.Undo();
+    CHECK(document.GetDraft(root) == original);
+    workspace.Redo();
+    CHECK(readIntent(document) == repaired);
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(document.GetPackageRoot(), root) == RenderGraphDocumentStatus::Ok);
+    CHECK(readIntent(reopened) == repaired);
+
+    // Excluding a class removes an authored choice: it asks first, and Cancel is the default.
+    const auto answer = [&workspace, panelOrNull](bool isAccepted) {
+        bool hasAsked = false;
+        QTimer::singleShot(0, &workspace, [&hasAsked, isAccepted]() {
+            QMessageBox* questionOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            REQUIRE(questionOrNull != nullptr);
+            hasAsked = questionOrNull->text().contains(QStringLiteral("Transparent")) == true &&
+                       questionOrNull->defaultButton() == questionOrNull->button(QMessageBox::Cancel);
+            for (QAbstractButton* button : questionOrNull->buttons())
+            {
+                if ((questionOrNull->buttonRole(button) == QMessageBox::AcceptRole) == isAccepted)
+                {
+                    button->click();
+                    return;
+                }
+            }
+        });
+        Q_EMIT panelOrNull->RepairRequested(format::SceneRole::Receiver, format::SceneClass::Transparent, false);
+        CHECK(hasAsked == true);
+    };
+    answer(false);
+    CHECK(readIntent(document) == repaired);
+    answer(true);
+    CHECK(readIntent(document) ==
+          IncludeSceneClass(repaired, format::SceneRole::Receiver, format::SceneClass::Transparent, false));
+    workspace.Undo();
+    CHECK(readIntent(document) == repaired);
+    preview.Detach();
+}
+#endif
 
 TEST_CASE("RG3b failed and pending candidates keep the last drawable view",
           "[editor][render-graph][preview][resource-inspection-preview]")

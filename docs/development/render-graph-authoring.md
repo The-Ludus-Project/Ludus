@@ -7450,6 +7450,120 @@ A graph classed as a reference path tracer must add each feature to its CPU
 oracle and its GPU kernel together, with parity evidence, under the
 [CPU and GPU reference rule](../architecture/renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
 
+### Declare scene domains per role
+
+A Scene feeds several kinds of work. A **role** names what a pass uses an object
+for:
+
+| Role | Field | What the pass uses the object for |
+| --- | --- | --- |
+| Receiver | `receiver` | A surface the camera sees directly |
+| Blocker | `blocker` | An occluder of shadow and visibility tests |
+| Surface | `surface` | A surface that reflected and continued paths hit |
+| Boundary | `boundary` | An edge that diffracts |
+
+Each role takes objects of four classes: `Opaque`, `Masked`, `Transparent` and
+`Analytic` (the World's spheres and planes). A Scene node can state which
+classes it supplies to each role:
+
+```json
+{"id": "scene", "kind": "Scene",
+ "domains": {"receiver": ["Opaque", "Masked"], "blocker": ["Opaque"], "surface": []}}
+```
+
+- A role with classes is required: some pass must serve each of them.
+- A role with an empty list is intentionally excluded.
+- A role that is absent is undeclared. The build does not check it, and the
+  Editor reports what it can establish.
+
+The declaration belongs to the Scene node and follows its wire through Subgraph
+inputs to every pass that reads it, so one Scene has one declaration however
+many nested graphs use it. Classes are listed once each, in the order above.
+A graph without `domains` builds the same package as before.
+
+#### Edit the domains
+
+1. Right-click the Scene node on the canvas and choose **Scene Domains → Edit
+   Scene Domains...**. The same check boxes are in Properties and in the node's
+   modal Details.
+2. Check a role to declare it, then check its classes. A checked role without
+   classes is excluded.
+3. Save and build. Undo and redo treat each change as one step.
+
+After a build is drawing, **Declare What This Graph Uses** fills in the roles
+that its passes serve. **Clear Scene Domains** removes the declaration.
+
+#### What each pass serves
+
+The build derives a pass's service from its technique. It then compares the
+service with the declaration before it compiles shaders:
+
+| Pass | Receiver | Blocker | Surface | Boundary |
+| --- | --- | --- | --- | --- |
+| Raster | The class of its Coverage | Opaque, approximated by shadow maps, in the ForwardLit and ClusteredDeferred profiles | — | — |
+| Ray pass with a scene interface | Opaque when it traces camera rays | Opaque with visibility queries | Opaque with a surface query beyond the camera ray's | Not established |
+| Ray pass with authored traversal, or without a scene interface | Not established for authored traversal; otherwise Opaque | Not established | Not established | Not established for authored traversal |
+
+A ray technique with the `Analytic` scene query provider serves Analytic
+wherever the table says Opaque.
+
+A build fails with code `SceneDomain` in two cases. Each message names the role,
+the class, the pass when there is one, and both repairs:
+
+- **Missing coverage.** The Scene includes a class that no pass serves.
+- **Conflicting coverage.** The Scene excludes a class that a pass still draws or
+  traces.
+
+#### See how one object takes part
+
+1. Right-click an object in the World and choose **Show Render Participation**.
+   Render Preview opens at **Scene participation**, with one row per role.
+2. Select a row to read why the object is or is not used.
+3. Choose **Open Pass** to see the node that serves the role, inside its nested
+   graph. **Back** in the canvas returns to where you were.
+4. Choose **Show in World** to return to the object.
+
+| Status | Meaning |
+| --- | --- |
+| Covered | A pass serves the object. *Approximate* marks shadow maps. *Culled, off camera* means only the direct view skips it; blockers and reflected surfaces still take part |
+| Intentionally excluded | The Scene leaves the class out of the role, or the World excludes the object |
+| Unsupported | The role needs the object and no pass can serve it |
+| Conflicting | The Scene excludes the class and a pass still includes it, or two objects have the same identity |
+| Unknown | No declaration establishes whether a pass uses the object |
+| Loading | The object's content has not arrived, which differs from an empty World |
+
+**Include ...** changes the declaration as one undoable edit. **Exclude ...**
+asks first, because it applies to every object of that class. **Edit Domains...**
+opens the Scene's Details.
+
+The first line names the graph, build and World revision that draw now. While a
+new build or World prepares, or after it fails, a second line says so. The rows
+keep describing the image on screen; **Latest World** shows the extraction that
+is not drawing yet.
+
+#### Empty work
+
+A raster pass with nothing to draw is skipped only when skipping cannot be seen:
+each attachment either keeps its loaded contents or is discarded afterwards. A
+pass that clears still runs, so exports, history and readback never show an
+earlier frame. Adding the first object reuses the prepared generation without
+compiling. Hosts read the outcome of each pass from
+`RenderGraph::GetSceneParticipationReport` and one object's records from
+`GetSceneParticipation`.
+
+#### Limits
+
+- A declaration covers a class in a role. One object cannot be excluded from one
+  role only.
+- Service comes from declared budgets and profiles. It does not prove that a
+  shader calls a query.
+- Boundary is always Unknown for ray passes: no budget declares edge queries.
+- Empty passes are skipped in direct execution. Ordered and merged execution keep
+  them.
+- No World source streams content yet. Hosts report such objects through
+  `SceneShaderInputs::PendingMembers`.
+- Built-in templates declare no domains.
+
 ### Explain failed pixels
 
 A pixel shows the failure colour (magenta) once one of its samples fails: a query
@@ -11401,7 +11515,7 @@ Every node accepts the optional [`enabled` Boolean](#disable-a-node).
 
 | Node kind | Additional fields | Inputs / outputs |
 | --- | --- | --- |
-| Scene | None | Outputs `scene: Scene`; declares a future scene-snapshot binding |
+| Scene | Optional [`domains`](#declare-scene-domains-per-role) | Outputs `scene: Scene`; declares a future scene-snapshot binding |
 | Camera | `active`, `role` (`Presentation` or `Offscreen`), `target_type` | Input `target` of the specified texture type; output `view: View`. An inactive camera may leave target unbound and needs no route, but cannot drive a raster pass |
 | Target | `type`, `format`, `extent: [width, height]` or `"RenderSize"`, `samples`, `imported`, `initialized`, `presentation` | Optional `size: RenderSize` input; outputs `texture` of the specified texture type; names physical resource version 0 |
 | Buffer | Fixed `bytes`, `bytes_per_pixel` and `extent: "RenderSize"`, or [`shader_struct`](#size-an-ordered-buffer-from-a-shader-struct) | Optional `size: RenderSize` input for per-pixel sizing, plus a shared persistent `buffer: Buffer` output for [ordered ray passes](#order-ray-passes-and-share-persistent-buffers) |

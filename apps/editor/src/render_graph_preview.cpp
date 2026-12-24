@@ -28,6 +28,7 @@
 #include "internal/offscreen_frame_reader.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_resources.h"
+#include "internal/render_graph_world_members.h"
 #include "internal/render_target_reader.h"
 
 #include <QCryptographicHash>
@@ -880,14 +881,42 @@ struct RenderGraphPreview::State final
         renderer::ViewDescription View{};
         QByteArray BakeKey{};
         WorldSurfaceBakeMode BakeMode{};
+        RenderGraphWorldMembers Members{};
     };
+    [[nodiscard]] static RenderGraphWorldMembers MakeMembers(const RenderGraphExtraction& extraction)
+    {
+        return { .Objects = extraction.Scene.Objects, .AnalyticSurfaces = extraction.Scene.AnalyticSurfaces };
+    }
+    /// Objects of the submitted frame's revision and of the latest Update, which the graph may have refused.
+    RenderGraphWorldMembers RenderedMembers;
+    RenderGraphWorldMembers UpdatedMembers;
+    /// Objects that a graph extraction of this revision was made from, or null when they were not retained.
+    [[nodiscard]] const RenderGraphWorldMembers* FindMembersOrNull(uint64 revision) const noexcept
+    {
+        if (revision == 0)
+        {
+            return nullptr;
+        }
+        if (revision == UpdatedRevision)
+        {
+            return &UpdatedMembers;
+        }
+        for (const SubmittedView& submitted : SubmittedViews)
+        {
+            if (submitted.Revision == revision)
+            {
+                return &submitted.Members;
+            }
+        }
+        return HasRenderedView == true && revision == RenderedRevision ? &RenderedMembers : nullptr;
+    }
     /// Covers the camera revisions a pending preparation can trail during navigation.
     static constexpr usize MAX_SUBMITTED_VIEWS = 16;
     FixedArray<SubmittedView, MAX_SUBMITTED_VIEWS> SubmittedViews;
     void RecordSubmittedView(const RenderGraphExtraction& extraction, const renderer::ViewDescription& view)
     {
         const uint64 revision = extraction.Revision;
-        SubmittedView submitted{ .Revision = revision, .View = view };
+        SubmittedView submitted{ .Revision = revision, .View = view, .Members = MakeMembers(extraction) };
         if (extraction.SurfaceBake.isNull() == false && extraction.SurfaceBake->ProbeAtlas.Pixels.isEmpty() == false)
         {
             submitted.BakeKey = extraction.SurfaceBake->LightingKey;
@@ -2852,6 +2881,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         if (updated != rhi::RasterStatus::NotReady)
         {
             state.UpdatedRevision = state.Extraction.Revision;
+            state.UpdatedMembers = State::MakeMembers(state.Extraction);
             state.ExtractionUpdateStatus = updated;
             state.RefusingCandidateSerial =
                 IsAccepted(updated) == false && report.ActiveGeneration == 0 ? state.Candidate.Serial : 0;
@@ -3055,6 +3085,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
         State::SubmittedView submitted;
         state.HasRenderedView = state.FindSubmittedView(drawableRevision, submitted);
         state.RenderedView = submitted.View;
+        state.RenderedMembers = Move(submitted.Members);
         state.RenderedLighting.BakeKey = Move(submitted.BakeKey);
         state.RenderedLighting.BakeMode = submitted.BakeMode;
     }
@@ -3476,6 +3507,61 @@ bool RenderGraphPreview::GetWorldFeatureSupport(renderer::WorldFeature feature,
     }
     outSupport = activeOrNull->GetWorldFeatureSupport(feature);
     return true;
+}
+
+renderer::SceneParticipationReport
+RenderGraphPreview::GetSceneParticipationReport(renderer::SceneExtraction extraction) const noexcept
+{
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
+    return activeOrNull != nullptr ? activeOrNull->GetSceneParticipationReport(extraction)
+                                   : renderer::SceneParticipationReport{};
+}
+
+bool RenderGraphPreview::GetObjectParticipation(renderer::SceneExtraction extraction,
+                                                const QString& objectId,
+                                                QVector<RenderGraphParticipationRow>& outRows) const
+{
+    const State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    const RenderGraphWorldMembers* membersOrNull =
+        state.FindMembersOrNull(GetSceneParticipationReport(extraction).SceneRevision);
+    if (activeOrNull == nullptr || membersOrNull == nullptr)
+    {
+        return false;
+    }
+    QVector<renderer::SceneParticipationRecord> records;
+    for (const uint64 sourceId : membersOrNull->FindSourceIds(objectId))
+    {
+        StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT> roles;
+        if (activeOrNull->GetSceneParticipation(extraction, sourceId, roles) == true)
+        {
+            for (const renderer::SceneParticipationRecord& record : roles)
+            {
+                records.append(record);
+            }
+        }
+    }
+    outRows = MakeRenderGraphParticipationRows(records, ListPlanPasses(state.Active.Catalogue));
+    return true;
+}
+
+QByteArray RenderGraphPreview::GetParticipationIdentity() const
+{
+    const State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
+    QByteArray identity;
+    for (const uint64 value : {state.Session,
+                               report.ActiveGeneration,
+                               activeOrNull != nullptr ? activeOrNull->GetDrawableSceneRevision() : uint64{0},
+                               state.UpdatedRevision,
+                               static_cast<uint64>(state.ExtractionUpdateStatus),
+                               static_cast<uint64>(report.Candidate),
+                               state.RenderedRevision})
+    {
+        identity += QByteArray::number(value) + ' ';
+    }
+    return identity + state.LoadProblem.toUtf8();
 }
 
 QString RenderGraphPreview::GetPresentedIndirectDiffuseStatus() const

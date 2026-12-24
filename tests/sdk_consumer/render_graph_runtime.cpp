@@ -6,7 +6,8 @@
 // activates it twice through RenderGraphActivation. Every exported RGBA8 byte of
 // each activated generation must equal the compiled header's bytes; reading back
 // the export avoids comparing browser canvas presentation instead of the graph's
-// own output.
+// own output. The last native graph declares scene domains and then replays the
+// World edits of scene_lifecycle.h, which the Editor's preview test runs as well.
 #include "renderer_composite.h"
 #include "rg3_masked.h"
 #include "rg3_masked_package.h"
@@ -15,8 +16,11 @@
 
 #include <ludus/foundation/base/config.h>
 #if !defined(LUDUS_PLATFORM_WEB)
+#    include "rg3_scene_domains.h"
+#    include "rg3_scene_domains_package.h"
 #    include "rg3_transparent.h"
 #    include "rg3_transparent_package.h"
+#    include "scene_lifecycle.h"
 #endif
 #include <ludus/foundation/base/pointer.hpp>
 
@@ -82,12 +86,16 @@ struct GraphFixture final
     BorrowedView<const renderer::RenderGraphRecipeKey> Recipes;
     bool IsMasked = false;
     Composite Scene = Composite::None;
+    /// Run the World edits of scene_lifecycle.h after the last activation.
+    bool HasLifecycle = false;
 };
 #if defined(LUDUS_PLATFORM_WEB)
 constexpr usize FIXTURE_COUNT = 2;
 #else
 namespace panes = ludus::render_graph_packages::rg3_transparent;
-constexpr usize FIXTURE_COUNT = 6;
+namespace domains = ludus::render_graph_packages::rg3_scene_domains;
+namespace lifecycle = ludus::sdk_consumer::scene_lifecycle;
+constexpr usize FIXTURE_COUNT = 7;
 GraphFixture MakeTransparentFixture(Composite scene) noexcept
 {
     return {panes::MakePlan,
@@ -117,6 +125,14 @@ const StaticArray<GraphFixture, FIXTURE_COUNT> FIXTURES{{
     MakeTransparentFixture(Composite::Blocked),
     MakeTransparentFixture(Composite::LayerOverride),
     MakeTransparentFixture(Composite::EqualDepth),
+    {domains::MakePlan,
+     domains::MakePrograms,
+     {domains::INTERFACE_IDENTITY.GetData(), domains::INTERFACE_IDENTITY.GetSize()},
+     {RG3_SCENE_DOMAINS_PACKAGE.GetData(), RG3_SCENE_DOMAINS_PACKAGE.GetSize()},
+     {domains::RECIPE_KEYS.GetData(), domains::RECIPE_KEYS.GetSize()},
+     false,
+     Composite::Panes,
+     true},
 #endif
 }};
 /// Per-draw Mask values for the masked graph: cover mesh x >= 0.
@@ -130,6 +146,8 @@ enum class Step : uint8
     StartActivation,
     Activate,
     CaptureActivated,
+    UpdateLifecycle,
+    CaptureLifecycle,
 };
 /// Sub-steps of rendering one frame and reading its export back.
 enum class Capture : uint8
@@ -489,6 +507,118 @@ bool AdvanceActivation() noexcept
     }
     return isTargetActive == true && activeOrNull->GetDrawableSceneRevision() != 0;
 }
+#if !defined(LUDUS_PLATFORM_WEB)
+struct LifecycleState final
+{
+    usize Step = 0;
+    uint32 Pipelines = 0;     ///< Native pipelines of the generation before the first edit.
+    bool IsPreparing = false; ///< The current step's World is submitted and not drawable yet.
+};
+LifecycleState gLifecycle;
+/// Native pipelines of the active generation; zero when a draw had to create one.
+uint32 CountPreparedPipelines(const renderer::RenderGraph& graph) noexcept
+{
+    renderer::RenderGraphPipelineReport report;
+    if (graph.GetPipelineReport(report) != rhi::RasterStatus::Ready)
+    {
+        return 0;
+    }
+    uint32 pipelines = 0;
+    for (usize index = 0; index < report.RecipeCount; ++index)
+    {
+        if (report.Recipes[index].FirstUseMisses != 0)
+        {
+            return 0;
+        }
+        pipelines += report.Recipes[index].NativePipelines;
+    }
+    return pipelines;
+}
+/// Submit the next World edit to the active generation; true once that World is drawable.
+bool AdvanceLifecycleUpdate() noexcept
+{
+    renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
+    if (gLifecycle.IsPreparing == true)
+    {
+        const rhi::RasterStatus polled = gActivation.Poll();
+        if (IsAccepted(polled) == false && polled != rhi::RasterStatus::NotReady)
+        {
+            Fail(polled);
+            return false;
+        }
+        gLifecycle.IsPreparing = gRevision != graph.GetDrawableSceneRevision();
+        return gLifecycle.IsPreparing == false;
+    }
+    const lifecycle::Step& step = lifecycle::STEPS[gLifecycle.Step];
+    StaticArray<renderer::RenderGraphItem, lifecycle::MAX_MEMBERS> items{};
+    items[0].SourceId = lifecycle::PLATE_ID;
+    items[0].Material.Color = PLATE;
+    items[0].MeshToWorld.Translation.Z = lifecycle::PLATE_DEPTH_OFFSET;
+    items[1].SourceId = lifecycle::PANE_ID;
+    items[1].Coverage = renderer::RenderGraphMaterial::Transparent;
+    items[1].Material.Color = NEAR_PANE;
+    items[1].MeshToWorld.Translation.Z = lifecycle::PANE_DEPTH_OFFSET;
+    gCameras[0] = lifecycle::MakeCamera(step);
+    renderer::RenderGraphReport report;
+    const rhi::RasterStatus updated = gActivation.Update({gMeshes.GetData(), gMeshes.GetSize()},
+                                                         {items.GetData(), step.Members},
+                                                         {gCameras.GetData(), gCameras.GetSize()},
+                                                         gRevision + 1,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report);
+    if (updated == rhi::RasterStatus::NotReady)
+    {
+        return false;
+    }
+    if (IsAccepted(updated) == false)
+    {
+        Fail(updated);
+        return false;
+    }
+    ++gRevision;
+    gLifecycle.IsPreparing = gRevision != graph.GetDrawableSceneRevision();
+    return gLifecycle.IsPreparing == false;
+}
+/// Whether the plate takes part in every role as the step expects, or in none when it is absent.
+bool MatchesLifecyclePlate(const lifecycle::Step& step, const renderer::RenderGraph& graph) noexcept
+{
+    StaticArray<renderer::SceneParticipationRecord, lifecycle::format::SCENE_ROLE_COUNT> roles;
+    if (graph.GetSceneParticipation(renderer::SceneExtraction::Drawing, lifecycle::PLATE_ID, roles) == false)
+    {
+        return step.Members == 0;
+    }
+    for (const renderer::SceneParticipationRecord& record : roles)
+    {
+        if (lifecycle::MatchesPlate(step, record) == false)
+        {
+            return false;
+        }
+    }
+    return step.Members != 0;
+}
+/// Compare the drawn frame with the step's plan work, members and pixels, then move to the next step.
+void FinishLifecycleStep() noexcept
+{
+    const renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
+    const lifecycle::Step& step = lifecycle::STEPS[gLifecycle.Step];
+    if (lifecycle::MatchesReport(step, graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing)) ==
+            false ||
+        MatchesLifecyclePlate(step, graph) == false ||
+        lifecycle::MatchesPixels(step, gPixels.GetData(), WIDTH, HEIGHT) == false ||
+        gActivation.GetReport().ActiveGeneration != GENERATION_COUNT ||
+        CountPreparedPipelines(graph) != gLifecycle.Pipelines)
+    {
+        Stop(false);
+        return;
+    }
+    ++gLifecycle.Step;
+    gStep = Step::UpdateLifecycle;
+    if (gLifecycle.Step == lifecycle::STEP_COUNT)
+    {
+        Stop(true);
+    }
+}
+#endif
 void Tick() noexcept
 {
     if (gIsDone == true)
@@ -620,6 +750,20 @@ void Tick() noexcept
             Stop(false);
             return;
         }
+#if !defined(LUDUS_PLATFORM_WEB)
+        if (gGeneration == GENERATION_COUNT && FIXTURES[gFixture].HasLifecycle == true)
+        {
+            // The last fixture: its World edits end the qualification.
+            gLifecycle.Pipelines = CountPreparedPipelines(*gActivation.GetActiveOrNull());
+            if (gLifecycle.Pipelines == 0)
+            {
+                Fail(rhi::RasterStatus::InvalidState);
+                return;
+            }
+            gStep = Step::UpdateLifecycle;
+            return;
+        }
+#endif
         if (gGeneration == GENERATION_COUNT && gFixture + 1 == FIXTURE_COUNT)
         {
             Stop(true);
@@ -641,6 +785,20 @@ void Tick() noexcept
         }
         gStep = Step::Activate;
     }
+#if !defined(LUDUS_PLATFORM_WEB)
+    if (gStep == Step::UpdateLifecycle)
+    {
+        if (AdvanceLifecycleUpdate() == false)
+        {
+            return;
+        }
+        gStep = Step::CaptureLifecycle;
+    }
+    if (gStep == Step::CaptureLifecycle && CaptureFrame(*gActivation.GetActiveOrNull()) == true)
+    {
+        FinishLifecycleStep();
+    }
+#endif
 }
 } // namespace
 int main()
@@ -690,6 +848,14 @@ int main()
     if (gIsDone == false)
     {
         Fail(rhi::RasterStatus::Pending);
+    }
+#endif
+#if !defined(LUDUS_PLATFORM_WEB)
+    // Name the World edit that differed, for a log that shows only the exit code.
+    constexpr int32 LIFECYCLE_EXIT_CODE = 10;
+    if (gHasFailed == true && gStep >= Step::UpdateLifecycle)
+    {
+        return LIFECYCLE_EXIT_CODE + static_cast<int32>(gLifecycle.Step);
     }
 #endif
     return gHasFailed == true ? 1 : 0;

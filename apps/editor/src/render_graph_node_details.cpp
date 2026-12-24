@@ -140,9 +140,20 @@ bool RenderGraphNodeDetails::ContainsControl(const QWidget* controlOrNull) const
 }
 void RenderGraphNodeDetails::RevealDiagnostic(const QString& field, const QString& description)
 {
+    QWidget* controlOrNull = RevealField(field);
+    if (controlOrNull != nullptr)
+    {
+        controlOrNull->setProperty("isRenderGraphDiagnosticTarget", true);
+        DiagnosticOutline::Attach(controlOrNull);
+        controlOrNull->setAccessibleDescription(description);
+    }
+}
+
+QWidget* RenderGraphNodeDetails::RevealField(const QString& field)
+{
     if (field.isEmpty() == true)
     {
-        return;
+        return nullptr;
     }
     for (QWidget* control : mScroll->findChildren<QWidget*>())
     {
@@ -151,8 +162,6 @@ void RenderGraphNodeDetails::RevealDiagnostic(const QString& field, const QStrin
         {
             continue;
         }
-        control->setProperty("isRenderGraphDiagnosticTarget", true);
-        DiagnosticOutline::Attach(control);
         for (QTabWidget* tabs : mScroll->findChildren<QTabWidget*>())
         {
             for (int32 index = 0; index < tabs->count(); ++index)
@@ -164,7 +173,6 @@ void RenderGraphNodeDetails::RevealDiagnostic(const QString& field, const QStrin
             }
         }
         control->setFocusPolicy(Qt::StrongFocus);
-        control->setAccessibleDescription(description);
         control->setFocus(Qt::OtherFocusReason);
         const QPointer<QWidget> targetOrNull(control);
         QTimer::singleShot(0, this, [this, targetOrNull]() {
@@ -173,7 +181,8 @@ void RenderGraphNodeDetails::RevealDiagnostic(const QString& field, const QStrin
                 mScroll->ensureWidgetVisible(targetOrNull.data());
             }
         });
-        break;
+        return control;
     }
+    return nullptr;
 }
 } // namespace ludus::editor

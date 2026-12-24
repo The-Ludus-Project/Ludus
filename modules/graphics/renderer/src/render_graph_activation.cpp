@@ -12,6 +12,7 @@
 
 #include "../shaders/renderer_gpu_preview_layout.h"
 #include "internal/gpu_denoiser.h"
+#include "internal/scene_participation.h"
 
 #include <cstring>
 #include <new>
@@ -1191,7 +1192,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
+        (version != format::SCENE_DOMAIN_PACKAGE_VERSION && version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
          version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
          version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
          version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
@@ -1671,6 +1672,19 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
             {
                 return RenderGraphPackageStatus::Malformed;
             }
+        }
+    }
+    if (version >= format::SCENE_DOMAIN_PACKAGE_VERSION)
+    {
+        for (usize index = 0; index < candidate->Header.PassCount; ++index)
+        {
+            format::Pass& pass = candidate->Passes[index];
+            pass.SceneIntent = reader.ReadWord();
+            pass.SceneService = reader.ReadWord();
+        }
+        if (internal::AreSceneDomainsConsistent({candidate->Passes.GetData(), candidate->Header.PassCount}) == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
         }
     }
     if (reader.IsComplete() == false)

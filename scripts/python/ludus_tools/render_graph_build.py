@@ -33,6 +33,7 @@ from . import render_graph_sampled_resources as sampled_resources
 from . import render_graph_ray as ray
 from . import render_graph_compute as compute
 from . import render_graph_forward as forward
+from . import render_graph_domains as domains
 from . import render_graph_language as language
 from . import render_graph_buffers as buffers
 from . import render_graph_query_slots as query_slots
@@ -759,6 +760,7 @@ def tool_identity(helper, compiler, validator, cross, *, worker_socket=None, has
     paths['generator/render_graph_compute.py'] = Path(compute.__file__)
     paths['generator/render_graph_buffers.py'] = Path(buffers.__file__)
     paths['generator/render_graph_forward.py'] = Path(forward.__file__)
+    paths['generator/render_graph_domains.py'] = Path(domains.__file__)
     paths['tool/slangc'] = Path(compiler).resolve()
     if luslc:
         # LUSL programs and buffer layouts record the compiler that lowered them.
@@ -1502,6 +1504,11 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
             require(any(all((ray.resolve_state(recipe) if node['kind'] == 'RayTracingPipeline' else recipe)[key] == value
                             for key, value in state.items()) for recipe in technique['recipes']), 'Capability', operation['id'],
                     'no authored recipe matches the complete node-owned pipeline state')
+    for plan in plans:
+        for operation in plan['passes']:
+            if 'scene' in operation:
+                operation['scene_service'] = domains.derive_service(operation, techniques[operation['technique']])
+        domains.check(plan, sys.modules[__name__])
     variants, selected_programs = select_graph_programs(plans, techniques)
     require(len(variants) <= ray.MAX_RAY_PROGRAMS, 'Capacity', 'ray programs',
             f'{len(variants)} distinct ray callback sets exceed the package limit {ray.MAX_RAY_PROGRAMS}; '
@@ -1785,7 +1792,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 'schemas': [schemas[s] for s in sorted(used) if s in schemas], 'target': target,
                                 'sources': {p: digest(snapshot.files[p]) for p in closure}, 'wrapper': shader_source(program, schemas),
                                 'tools': {k: h for k, h in tool_hashes.items()
-                                          if k not in ('generator/render_graph.py', 'generator/render_graph_options.py', 'generator/render_graph_pipeline.py', 'generator/render_graph_compute.py', 'generator/render_graph_diagnostics.py', 'generator/render_graph_endpoints.py', 'generator/render_graph_upscale.py', 'generator/render_graph_sizes.py')
+                                          if k not in ('generator/render_graph.py', 'generator/render_graph_options.py', 'generator/render_graph_pipeline.py', 'generator/render_graph_compute.py', 'generator/render_graph_diagnostics.py', 'generator/render_graph_endpoints.py', 'generator/render_graph_upscale.py', 'generator/render_graph_sizes.py', 'generator/render_graph_domains.py')
                                           and not (target in ('metal', 'wgsl', 'dxil') and k == 'tool/spirv-val')
                                           and not (target != 'dxil' and k in ('tool/dxcompiler.dll', 'tool/dxil.dll'))
                                           and not (target != 'glsl' and not (program.get('native_ray_queries') or program.get('software_ray_queries')) and ('spirv-cross' in k or k.endswith('spirv_cross_toolchain.json')))}}

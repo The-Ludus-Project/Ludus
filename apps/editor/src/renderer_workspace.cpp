@@ -40,6 +40,8 @@
 #include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_resource_repair.h"
 #include "internal/render_graph_resources.h"
+#include "internal/render_graph_scene_domains.h"
+#include "internal/render_graph_scene_participation.h"
 #include "internal/render_graph_scripts.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_creation.h"
@@ -730,7 +732,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
       mPreviewStatus(new QLabel(mPreviewPage)),
       mPreviewButton(new QPushButton(QStringLiteral("&Preview Runtime"), mPreviewPage)),
       mWorldFeatures(new QTableWidget(mPreviewPage)), mWorldFeatureDetail(new QLabel(mPreviewPage)),
-      mPreviewSources(new RenderGraphPreviewSources(*this, *this, mPreviewPage))
+      mPreviewSources(new RenderGraphPreviewSources(*this, *this, mPreviewPage)),
+      mSceneParticipation(new RenderGraphSceneParticipationView(mPreviewPage))
 {
     setObjectName(QStringLiteral("rendererWorkspace"));
     // The rarely needed explicit copy of the engine default sits in the source tree's context
@@ -1124,6 +1127,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     previewLayout->addWidget(worldFeaturesHeading);
     previewLayout->addWidget(mWorldFeatures);
     previewLayout->addWidget(mWorldFeatureDetail);
+    previewLayout->addWidget(mSceneParticipation);
+    setupSceneParticipation();
     // Shader sources (code editor M7): the programs the presented preview runs, linked to their sources.
     previewLayout->addWidget(mPreviewSources);
     previewLayout->addStretch();
@@ -4398,6 +4403,10 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         availability->setWordWrap(true);
         outFields.addRow(availability);
     }
+    if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Scene"))
+    {
+        populateSceneDomains(node, outFields, inoutParent);
+    }
     if (HasSceneBundle(node) == true)
     {
         // A setting of this node's scene input, so it reads as one beside its label rather than as a full-width
@@ -4596,6 +4605,8 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         if (name == QStringLiteral("id") || name == QStringLiteral("kind") || name == QStringLiteral("enabled") ||
             name == QStringLiteral("overrides") || name == QStringLiteral("options") ||
             name == QStringLiteral("shader_struct") ||
+            (name == QLatin1String(RENDER_GRAPH_SCENE_DOMAINS_FIELD) &&
+             node.value(QStringLiteral("kind")).toString() == QStringLiteral("Scene")) ||
             (name == QStringLiteral("scale") &&
              node.value(QStringLiteral("kind")).toString() == QStringLiteral("RenderSize")) ||
             IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == true)
@@ -6057,6 +6068,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         mSelectedConfiguration == mCanvas->GetConfiguration())
     {
         addAvailabilityActions(menu, node);
+        addSceneDomainActions(menu, node);
         addScriptActions(menu, node.value(QStringLiteral("id")).toString());
         addProviderActions(menu, node);
     }
@@ -7528,6 +7540,10 @@ void RendererWorkspace::ServicePreview()
                                         : hasVisibleConsumer == true ? RenderGraphPreviewWork::Render
                                                                      : RenderGraphPreviewWork::Prepare;
     preview.Tick(static_cast<foundation::float64>(preparationTimer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND, work);
+    if (mSceneParticipation->isVisible() == true)
+    {
+        refreshSceneParticipation();
+    }
     mPreviewPump.SetProducerPending(preview.HasPendingWork());
     if (mPreviewSourceOrNull == nullptr || mPreviewSourceOrNull->HasDevice() == false ||
         (preview.GetTargetSize().isEmpty() == true && preview.HasPendingWork() == false))

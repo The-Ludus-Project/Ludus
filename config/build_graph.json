@@ -66,6 +66,7 @@
       "sources": [
         "apps/editor/src/renderer_workspace.cpp",
         "apps/editor/src/renderer_workspace_resources.cpp",
+        "apps/editor/src/renderer_workspace_scene_domains.cpp",
         "apps/editor/src/render_graph_defaults.cpp"
       ],
       "reason": "ludus_render_graph_configuration_tests compiles the Renderer workspace without the GPU preview and its default graph package; the editor objects compile them with the preview."

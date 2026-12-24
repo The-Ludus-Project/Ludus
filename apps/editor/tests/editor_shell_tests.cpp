@@ -17,6 +17,7 @@
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
+#include "internal/render_graph_scene_participation.h"
 #include "internal/render_graph_shader_language.h"
 #if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
 #    include "internal/render_graph_preview.h"
@@ -699,6 +700,55 @@ TEST_CASE("Tool windows and document groups restore and corrupt layouts fall bac
         CheckDefaultToolWindows(window);
         CloseWindow(window);
     }
+}
+
+TEST_CASE("A World object opens its render participation and the panel selects it again",
+          "[editor][layout][shell][scene-domains]")
+{
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.resize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS);
+    window.show();
+    controller.OpenProject(WriteCleanProject(project));
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(world->Create(QFileInfo(project.path()).canonicalFilePath() + QStringLiteral("/objects.world.json")) ==
+            true);
+    Settle();
+    DocumentWell& well = Well(window);
+    REQUIRE(well.OpenDocument(world) == true);
+    QAction* add = Action(window, QStringLiteral("worldAdd"));
+    add->trigger();
+    const QString first = world->GetSelectedEntity();
+    add->trigger();
+    const QString second = world->GetSelectedEntity();
+    REQUIRE(first.isEmpty() == false);
+    REQUIRE(second.isEmpty() == false);
+    REQUIRE(first != second);
+    REQUIRE(world->SelectEntity(first) == true);
+    Dock(window, QStringLiteral("propertiesDock"))->hide();
+    QDockWidget* dock = Dock(window, QStringLiteral("renderPreviewDock"));
+    dock->hide();
+    QAction* show = world->findChild<QAction*>(QStringLiteral("worldShowRenderParticipation"));
+    REQUIRE(show != nullptr);
+    REQUIRE(show->isEnabled() == true);
+    show->trigger();
+    Settle();
+    CHECK(dock->isHidden() == false);
+    RenderGraphSceneParticipationView* panel = window.findChild<RenderGraphSceneParticipationView*>();
+    REQUIRE(panel != nullptr);
+    CHECK(panel->GetSnapshot().ObjectId == first);
+    CHECK(panel->GetSnapshot().ObjectName.isEmpty() == false);
+
+    REQUIRE(world->SelectEntity(second) == true);
+    QPushButton* back = panel->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationShowObject"));
+    REQUIRE(back != nullptr);
+    back->click();
+    CHECK(world->GetSelectedEntity() == first);
+    CHECK(well.IsDocumentCurrent(world) == true);
+    CloseWindow(window);
 }
 
 TEST_CASE("Rendering Workspace keeps a single editable package beside its World",

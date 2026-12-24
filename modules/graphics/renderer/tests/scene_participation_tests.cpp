@@ -1,0 +1,441 @@
+#include "../src/internal/scene_participation.h"
+#include "internal/lifecycle.h"
+#include "reference_raster.h"
+
+#include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/scene_participation.hpp>
+#include <ludus/graphics/rhi/device.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace ludus::foundation;
+namespace renderer = ludus::graphics::renderer;
+namespace rhi = ludus::graphics::rhi;
+namespace format = ludus::content::render_graph_format;
+namespace ludus::graphics::rhi::backend
+{
+extern uint32 PendingToken;
+extern StartupError ImmediateError;
+extern FrameStatus NextFrame;
+extern Backend ActiveKind;
+} // namespace ludus::graphics::rhi::backend
+namespace
+{
+using format::SceneClass;
+using format::SceneRole;
+using renderer::SceneExtraction;
+using renderer::SceneParticipation;
+constexpr uint32 WIDTH = 96;
+constexpr uint32 HEIGHT = 64;
+constexpr usize INPUT_COUNT = 6;
+constexpr usize COMPOSITE_BINDING_COUNT = 2;
+constexpr usize PASS_COUNT = 2;
+constexpr uint64 OPAQUE_ID = 42;
+constexpr uint64 TRANSPARENT_ID = 43;
+constexpr float32 OFF_CAMERA_X = 100;
+using Records = StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT>;
+
+/// Intent bits that declare a role with the classes in mask, one bit per SceneClass.
+[[nodiscard]] constexpr uint32 Declare(SceneRole role, uint32 mask) noexcept
+{
+    const uint32 index = static_cast<uint32>(role);
+    return (mask << (index * format::SCENE_CLASS_COUNT)) | (uint32{1} << (format::SCENE_ROLE_FLAG_SHIFT + index));
+}
+constexpr uint32 OPAQUE_MASK = 1;
+
+/// Opaque pass that clears, then a transparent pass that loads and stores both aspects.
+struct ParticipationFixture final
+{
+    rhi::DeviceHandle Device{};
+    rhi::SurfaceHandle Surface{};
+    renderer::RenderGraph Graph;
+    StaticArray<format::Resource, 2> Resources{
+        {{WIDTH, HEIGHT, format::Aspect::Color, 0, 0, 1}, {WIDTH, HEIGHT, format::Aspect::Depth, 0, 0, 0}}};
+    StaticArray<format::Pass, PASS_COUNT> Passes{};
+    StaticArray<format::Camera, 1> Targets{{{0}}};
+    StaticArray<rhi::RasterShaderInput, INPUT_COUNT> Inputs{};
+    StaticArray<rhi::RasterShaderInput, 1> CompositeInputs{{{0, rhi::RasterVertexFormat::Float4}}};
+    StaticArray<rhi::RasterBinding, COMPOSITE_BINDING_COUNT> CompositeBindings{
+        {{0, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
+         {1, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0}}};
+    StaticArray<math::Vector3, 3> Positions{{{-.1F, -.1F, .5F}, {.1F, -.1F, .5F}, {0, .1F, .5F}}};
+    StaticArray<uint32, 3> Indices{{0, 1, 2}};
+    StaticArray<renderer::RenderGraphMesh, 1> Meshes{};
+    StaticArray<renderer::RenderGraphItem, 2> Items{};
+    StaticArray<renderer::ViewDescription, 1> Cameras{};
+    renderer::RenderGraphReport Report;
+
+    ParticipationFixture()
+    {
+        rhi::Shutdown();
+        rhi::reference::Reset();
+        rhi::reference::ProfileAvailable = true;
+        rhi::backend::ImmediateError = rhi::StartupError::None;
+        rhi::backend::NextFrame = rhi::FrameStatus::Ready;
+        rhi::backend::ActiveKind = rhi::Backend::WebGPU;
+        REQUIRE(rhi::CreateDevice({}, {}, {}, Device, Surface) == rhi::DeviceStatus::Pending);
+        rhi::internal::Complete(rhi::backend::PendingToken, rhi::StartupError::None, {4096, 16384});
+        for (uint32 i = 0; i < INPUT_COUNT; ++i)
+        {
+            Inputs[i] = {i, i == 0 ? rhi::RasterVertexFormat::Float3 : rhi::RasterVertexFormat::Float4};
+        }
+        for (format::Pass& pass : Passes)
+        {
+            pass = {format::Technique::ColorAndDepth,
+                    0,
+                    0,
+                    1,
+                    format::Load::Clear,
+                    format::Store::Store,
+                    format::Load::Clear,
+                    format::Store::Store,
+                    0};
+        }
+        Passes[1].Program = static_cast<format::Technique>(format::LEGACY_TECHNIQUE_COUNT);
+        Passes[1].Selection = format::DrawSelection::Transparent;
+        Passes[1].ColorLoad = format::Load::Load;
+        Passes[1].DepthLoad = format::Load::Load;
+        Meshes[0].Geometry.Positions = Positions.GetData();
+        Meshes[0].Geometry.VertexCount = Positions.GetSize();
+        Meshes[0].Geometry.Indices = Indices.GetData();
+        Meshes[0].Geometry.IndexCount = Indices.GetSize();
+        Items[0].SourceId = OPAQUE_ID;
+        Items[0].Material.Color = {1, 1, 1, 1};
+        Items[1].SourceId = TRANSPARENT_ID;
+        Items[1].Material.Color = {1, 1, 1, .5F};
+        Items[1].Coverage = renderer::RenderGraphMaterial::Transparent;
+    }
+    ParticipationFixture(const ParticipationFixture&) = delete;
+    ParticipationFixture& operator=(const ParticipationFixture&) = delete;
+    ~ParticipationFixture()
+    {
+        Graph.Reset();
+        rhi::Shutdown();
+    }
+    [[nodiscard]] rhi::RasterStatus Initialize(usize passCount = PASS_COUNT)
+    {
+        renderer::RenderGraphPrograms programs;
+        programs.ColorVertex.Artifact.Stage = rhi::ShaderStage::Vertex;
+        programs.ColorVertex.Artifact.Wgsl = "flat vertex fixture";
+        programs.ColorVertex.Artifact.WgslEntry = "VertexMain";
+        programs.ColorVertex.Inputs = {Inputs.GetData(), Inputs.GetSize()};
+        programs.ColorFragment.Artifact.Stage = rhi::ShaderStage::Fragment;
+        programs.ColorFragment.Artifact.Wgsl = "flat fragment fixture";
+        programs.ColorFragment.Artifact.WgslEntry = "FragmentMain";
+        programs.DepthVertex = programs.ColorVertex;
+        programs.DepthFragment = programs.ColorFragment;
+        programs.CompositeVertex.Artifact.Stage = rhi::ShaderStage::Vertex;
+        programs.CompositeVertex.Artifact.Wgsl = "composite vertex fixture";
+        programs.CompositeVertex.Artifact.WgslEntry = "VertexMain";
+        programs.CompositeVertex.Inputs = {CompositeInputs.GetData(), CompositeInputs.GetSize()};
+        programs.CompositeFragment.Artifact.Stage = rhi::ShaderStage::Fragment;
+        programs.CompositeFragment.Artifact.Wgsl = "composite fragment fixture";
+        programs.CompositeFragment.Artifact.WgslEntry = "FragmentMain";
+        programs.CompositeFragment.Bindings = {CompositeBindings.GetData(), CompositeBindings.GetSize()};
+        programs.AdditionalRasterStages[0] = programs.ColorVertex;
+        programs.AdditionalRasterStages[1] = programs.ColorFragment;
+        return Graph.Initialize(Device,
+                                {{format::VERSION, 2, static_cast<uint32>(passCount), 1, 0, 0, 0, 0},
+                                 {Resources.GetData(), Resources.GetSize()},
+                                 {Targets.GetData(), Targets.GetSize()},
+                                 {Passes.GetData(), passCount},
+                                 {},
+                                 {},
+                                 {}},
+                                programs);
+    }
+    [[nodiscard]] rhi::RasterStatus Update(usize itemCount,
+                                           uint64 revision,
+                                           const renderer::SceneShaderInputs* inputsOrNull = nullptr,
+                                           uint64 contentRevision = 0)
+    {
+        return Graph.Update({Meshes.GetData(), Meshes.GetSize()},
+                            {Items.GetData(), itemCount},
+                            {Cameras.GetData(), Cameras.GetSize()},
+                            revision,
+                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                            Report,
+                            inputsOrNull,
+                            contentRevision);
+    }
+    /// Render one frame and return the native passes it recorded.
+    [[nodiscard]] usize Render()
+    {
+        const usize before = rhi::reference::Passes;
+        rhi::SubmissionToken completion;
+        REQUIRE(Graph.Render(Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+        rhi::reference::Completed = rhi::reference::Submitted;
+        rhi::TextureHandle output;
+        rhi::TextureAspect aspect = rhi::TextureAspect::Color;
+        REQUIRE(Graph.GetExport(0, output, aspect) == rhi::RasterStatus::Ready);
+        return rhi::reference::Passes - before;
+    }
+    [[nodiscard]] renderer::SceneParticipationRecord
+    Query(uint64 source, SceneRole role, SceneExtraction extraction = SceneExtraction::Drawing) const
+    {
+        Records records;
+        REQUIRE(Graph.GetSceneParticipation(extraction, source, records) == true);
+        return records[static_cast<usize>(role)];
+    }
+};
+[[nodiscard]] uint32
+GetCount(const renderer::SceneParticipationReport& report, SceneRole role, SceneParticipation status) noexcept
+{
+    return report.Counts[static_cast<usize>(role)][static_cast<usize>(status)];
+}
+/// Rules of a visibility raster pass followed by a scene ray pass that traces shadow and reflection rays.
+[[nodiscard]] renderer::internal::SceneRoleRules MakeHybridRules(uint32 intent) noexcept
+{
+    StaticArray<format::Pass, 2> passes{};
+    passes[0].Program = format::Technique::ColorAndDepth;
+    passes[1].Program = format::Technique::RayTracing;
+    passes[0].SceneService = format::GetSceneClassBit(SceneRole::Receiver, SceneClass::Opaque);
+    passes[1].SceneService = format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Opaque) |
+                             format::GetSceneClassBit(SceneRole::Surface, SceneClass::Opaque) |
+                             format::GetSceneUnprovedBit(SceneRole::Boundary);
+    passes[0].SceneIntent = intent;
+    passes[1].SceneIntent = intent;
+    renderer::internal::SceneRoleRules rules;
+    rules.Resolve({passes.GetData(), passes.GetSize()}, {}, false);
+    return rules;
+}
+} // namespace
+
+TEST_CASE("Scene domain words are admitted only with matching declared roles", "[scene-participation]")
+{
+    CHECK(format::IsSceneIntentAdmitted(Declare(SceneRole::Blocker, OPAQUE_MASK)) == true);
+    CHECK(format::IsSceneIntentAdmitted(Declare(SceneRole::Surface, 0)) == true);
+    CHECK(format::IsSceneIntentAdmitted(format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Opaque)) == false);
+    CHECK(format::IsSceneIntentAdmitted(uint32{1} << format::SCENE_UNPROVED_SHIFT) == false);
+    const uint32 served = format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Opaque);
+    CHECK(format::IsSceneServiceAdmitted(served | format::GetSceneApproximateBit(SceneRole::Blocker)) == true);
+    CHECK(format::IsSceneServiceAdmitted(format::GetSceneApproximateBit(SceneRole::Blocker)) == false);
+    CHECK(format::IsSceneServiceAdmitted(served | format::GetSceneUnprovedBit(SceneRole::Blocker)) == false);
+
+    StaticArray<format::Pass, 2> passes{};
+    const BorrowedView<const format::Pass> view{passes.GetData(), passes.GetSize()};
+    CHECK(renderer::internal::AreSceneDomainsConsistent(view) == true);
+    passes[0].SceneIntent = Declare(SceneRole::Blocker, OPAQUE_MASK);
+    CHECK(renderer::internal::AreSceneDomainsConsistent(view) == false); // Service missing.
+    passes[0].SceneService = served;
+    CHECK(renderer::internal::AreSceneDomainsConsistent(view) == false); // The other pass reads the same Scene.
+    passes[1].SceneIntent = passes[0].SceneIntent;
+    passes[1].SceneService = served;
+    CHECK(renderer::internal::AreSceneDomainsConsistent(view) == true);
+    passes[1].SceneIntent = Declare(SceneRole::Blocker, 0);
+    CHECK(renderer::internal::AreSceneDomainsConsistent(view) == false);
+}
+
+TEST_CASE("Role rules separate served, excluded, missing and unproved classes", "[scene-participation]")
+{
+    const renderer::internal::SceneRoleRules undeclared = MakeHybridRules(0);
+    CHECK(undeclared.Classify(SceneRole::Receiver, SceneClass::Opaque).Status == SceneParticipation::Covered);
+    CHECK(undeclared.Classify(SceneRole::Blocker, SceneClass::Opaque).Pass == 1);
+    CHECK(undeclared.Classify(SceneRole::Receiver, SceneClass::Masked).Status == SceneParticipation::Unsupported);
+    // The rays may still hit a masked triangle: no declaration says how.
+    CHECK(undeclared.Classify(SceneRole::Blocker, SceneClass::Masked).Status == SceneParticipation::Unknown);
+    CHECK(undeclared.Classify(SceneRole::Boundary, SceneClass::Opaque).Status == SceneParticipation::Unknown);
+    CHECK(undeclared.IsRaySceneExcluded(SceneClass::Transparent) == false);
+
+    // Excluding a class from every traced role removes it from the shared ray scene.
+    const renderer::internal::SceneRoleRules excluded =
+        MakeHybridRules(Declare(SceneRole::Blocker, OPAQUE_MASK) | Declare(SceneRole::Surface, OPAQUE_MASK));
+    CHECK(excluded.IsRaySceneExcluded(SceneClass::Transparent) == true);
+    CHECK(excluded.IsRaySceneExcluded(SceneClass::Opaque) == false);
+    CHECK(excluded.Classify(SceneRole::Blocker, SceneClass::Transparent).Status ==
+          SceneParticipation::IntentionallyExcluded);
+
+    // One undeclared traced role keeps the class in the scene, so the shadow rays still hit it.
+    const renderer::internal::SceneRoleRules partial = MakeHybridRules(Declare(SceneRole::Blocker, OPAQUE_MASK));
+    CHECK(partial.IsRaySceneExcluded(SceneClass::Transparent) == false);
+    CHECK(partial.Classify(SceneRole::Blocker, SceneClass::Transparent).Status == SceneParticipation::Conflicting);
+    CHECK(partial.Classify(SceneRole::Blocker, SceneClass::Transparent).Pass == 1);
+}
+
+TEST_CASE("Plans without cooked service derive it from their techniques", "[scene-participation]")
+{
+    StaticArray<format::Pass, 2> passes{};
+    passes[0].Program = format::Technique::ColorAndDepth;
+    passes[1].Program = format::Technique::RayTracing;
+    renderer::RenderGraphPrograms programs;
+    programs.HasSceneShaderInterface = true;
+    programs.HasAnalyticQueries = true;
+    renderer::internal::SceneRoleRules rules;
+    rules.Resolve({passes.GetData(), passes.GetSize()}, programs, true);
+    const renderer::SceneParticipationRecord blocker = rules.Classify(SceneRole::Blocker, SceneClass::Opaque);
+    CHECK(blocker.Status == SceneParticipation::Covered);
+    CHECK(blocker.IsApproximate == true);
+    CHECK(rules.Classify(SceneRole::Receiver, SceneClass::Analytic).Pass == 1);
+    CHECK(rules.Classify(SceneRole::Surface, SceneClass::Opaque).Status == SceneParticipation::Unknown);
+    passes[1].Traversal = format::RayTraversal::Custom;
+    rules.Resolve({passes.GetData(), passes.GetSize()}, programs, false);
+    CHECK(rules.Classify(SceneRole::Receiver, SceneClass::Analytic).Status == SceneParticipation::Unknown);
+}
+
+TEST_CASE("An empty transparent pass is skipped until a member returns", "[scene-participation]")
+{
+    ParticipationFixture fixture;
+    REQUIRE(fixture.Initialize() == rhi::RasterStatus::Ready);
+    const usize shaders = rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Shader)];
+    const usize pipelines = rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Pipeline)];
+
+    // Empty World: the clear still defines the exported image.
+    REQUIRE(fixture.Update(0, 1) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == 1);
+    renderer::SceneParticipationReport report = fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
+    CHECK(report.SceneRevision == 1);
+    CHECK(report.Members == 0);
+    CHECK(report.PendingMembers == 0);
+    CHECK(report.PassCount == PASS_COUNT);
+    CHECK(report.Passes[0].Activity == renderer::ScenePassActivity::Encoded);
+    CHECK(report.Passes[1].Activity == renderer::ScenePassActivity::SkippedEmpty);
+
+    // Add both members.
+    REQUIRE(fixture.Update(2, 2) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == PASS_COUNT);
+    report = fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
+    CHECK(report.Members == 2);
+    CHECK(report.Passes[1].Members == 1);
+    CHECK(report.Passes[1].Activity == renderer::ScenePassActivity::Encoded);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).Pass == 1);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).IsOutsideView == false);
+
+    // Off camera: the member stays covered and its pass stays live; only culling skips the draw.
+    fixture.Items[1].MeshToWorld.Translation.X = OFF_CAMERA_X;
+    REQUIRE(fixture.Update(2, 3) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == PASS_COUNT);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).Status == SceneParticipation::Covered);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).IsOutsideView == true);
+    CHECK(fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing).MembersOutsideView == 1);
+
+    // Remove, then reinsert.
+    REQUIRE(fixture.Update(1, 4) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == 1);
+    Records records;
+    CHECK(fixture.Graph.GetSceneParticipation(SceneExtraction::Drawing, TRANSPARENT_ID, records) == false);
+    fixture.Items[1].MeshToWorld.Translation.X = 0;
+    REQUIRE(fixture.Update(2, 5) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == PASS_COUNT);
+    // Insertion prepared no shader or pipeline.
+    CHECK(rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Shader)] == shaders);
+    CHECK(rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Pipeline)] == pipelines);
+}
+
+TEST_CASE("Only passes that leave their attachments unchanged count as dead", "[scene-participation]")
+{
+    format::Pass pass;
+    pass.ColorLoad = format::Load::Load;
+    pass.DepthLoad = format::Load::Load;
+    pass.ColorStore = format::Store::Store;
+    pass.DepthStore = format::Store::Store;
+    CHECK(renderer::internal::IsDeadWithoutDraws(pass) == true);
+    pass.DepthLoad = format::Load::Clear;
+    CHECK(renderer::internal::IsDeadWithoutDraws(pass) == false);
+    pass.DepthStore = format::Store::Discard;
+    CHECK(renderer::internal::IsDeadWithoutDraws(pass) == true);
+    pass.ColorLoad = format::Load::Discard;
+    CHECK(renderer::internal::IsDeadWithoutDraws(pass) == false);
+}
+
+TEST_CASE("Streaming members are pending instead of absent", "[scene-participation]")
+{
+    ParticipationFixture fixture;
+    REQUIRE(fixture.Initialize() == rhi::RasterStatus::Ready);
+    StaticArray<renderer::ScenePendingMember, 1> pending{{{TRANSPARENT_ID, SceneClass::Transparent}}};
+    renderer::SceneShaderInputs inputs;
+    inputs.PendingMembers = {pending.GetData(), pending.GetSize()};
+    REQUIRE(fixture.Update(1, 1, &inputs) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == 1);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).Status == SceneParticipation::Pending);
+    const renderer::SceneParticipationReport report =
+        fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
+    CHECK(report.Members == 1);
+    CHECK(report.PendingMembers == 1);
+    CHECK(GetCount(report, SceneRole::Receiver, SceneParticipation::Pending) == 1);
+    CHECK(report.Passes[1].Members == 0);
+    REQUIRE(fixture.Update(2, 2) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).Status == SceneParticipation::Covered);
+    pending[0].SourceId = 0;
+    CHECK(fixture.Update(1, 3, &inputs) == rhi::RasterStatus::InvalidDescription);
+}
+
+TEST_CASE("A refused update explains itself while the drawing extraction stays", "[scene-participation]")
+{
+    ParticipationFixture fixture;
+    REQUIRE(fixture.Initialize(1) == rhi::RasterStatus::Ready);
+    constexpr uint64 CONTENT = 7;
+    REQUIRE(fixture.Update(1, 1, nullptr, CONTENT) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == 1);
+    CHECK(fixture.Update(2, 2) == rhi::RasterStatus::Unsupported);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver, SceneExtraction::Latest).Status ==
+          SceneParticipation::Unsupported);
+    Records records;
+    CHECK(fixture.Graph.GetSceneParticipation(SceneExtraction::Drawing, TRANSPARENT_ID, records) == false);
+    CHECK(fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing).SceneRevision == 1);
+    CHECK(fixture.Graph.GetSceneParticipationReport(SceneExtraction::Latest).SceneRevision == 2);
+    CHECK(fixture.Render() == 1);
+    // A camera-only update of the drawing content makes it the latest again and moves the view test with the camera.
+    fixture.Cameras[0].WorldToClip.Columns[3].X = OFF_CAMERA_X;
+    REQUIRE(fixture.Update(1, 3, nullptr, CONTENT) == rhi::RasterStatus::Pending);
+    CHECK(fixture.Graph.GetSceneParticipation(SceneExtraction::Latest, TRANSPARENT_ID, records) == false);
+    // Until the new camera's resources are ready, the graph draws, and reports, the previous view.
+    CHECK(fixture.Query(OPAQUE_ID, SceneRole::Receiver).IsOutsideView == false);
+    CHECK(fixture.Query(OPAQUE_ID, SceneRole::Receiver, SceneExtraction::Latest).IsOutsideView == true);
+    CHECK(fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing).SceneRevision == 1);
+    REQUIRE(fixture.Graph.Poll() == rhi::RasterStatus::Ready);
+    CHECK(fixture.Query(OPAQUE_ID, SceneRole::Receiver).IsOutsideView == true);
+    CHECK(fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing).SceneRevision == 3);
+}
+
+TEST_CASE("An excluded class is accepted, not drawn and not reported as unsupported", "[scene-participation]")
+{
+    ParticipationFixture fixture;
+    fixture.Passes[0].SceneIntent = Declare(SceneRole::Receiver, OPAQUE_MASK);
+    fixture.Passes[0].SceneService = format::GetSceneClassBit(SceneRole::Receiver, SceneClass::Opaque);
+    REQUIRE(fixture.Initialize(1) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Update(2, 1) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Report.Unsupported == 0);
+    CHECK(fixture.Report.Excluded == 2);
+    const usize draws = rhi::reference::Draws;
+    CHECK(fixture.Render() == 1);
+    CHECK(rhi::reference::Draws - draws == 1);
+    const renderer::SceneParticipationRecord record = fixture.Query(TRANSPARENT_ID, SceneRole::Receiver);
+    CHECK(record.Status == SceneParticipation::IntentionallyExcluded);
+    CHECK(record.IsDeclared == true);
+    CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Blocker).IsDeclared == false);
+}
+
+TEST_CASE("Repeated identities and unreadable layouts are reported for every role", "[scene-participation]")
+{
+    ParticipationFixture fixture;
+    fixture.Items[1].SourceId = OPAQUE_ID;
+    renderer::internal::SceneMemberTablePtr table;
+    const BorrowedView<const renderer::RenderGraphMesh> meshes{fixture.Meshes.GetData(), fixture.Meshes.GetSize()};
+    const BorrowedView<const renderer::RenderGraphItem> items{fixture.Items.GetData(), fixture.Items.GetSize()};
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 0, {}, table) == true);
+    const renderer::internal::SceneRoleRules rules = MakeHybridRules(0);
+    CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[0], SceneRole::Receiver, {}).Status ==
+          SceneParticipation::Conflicting);
+    fixture.Items[1].SourceId = TRANSPARENT_ID;
+    fixture.Items[1].Coverage = renderer::RenderGraphMaterial::Unsupported;
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 0, table, table) == true);
+    CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[1], SceneRole::Blocker, {}).Status ==
+          SceneParticipation::Unsupported);
+    // An unbounded plane is never outside a view; a sphere is tested by its bounds.
+    StaticArray<renderer::AnalyticSurface, 2> surfaces{};
+    surfaces[0].SourceId = OPAQUE_ID + 2;
+    surfaces[0].Kind = renderer::AnalyticSurfaceKind::Plane;
+    surfaces[1].SourceId = OPAQUE_ID + 3;
+    surfaces[0].ShapeToWorld.Translation.X = OFF_CAMERA_X;
+    surfaces[1].ShapeToWorld.Translation.X = OFF_CAMERA_X;
+    renderer::SceneShaderInputs inputs;
+    inputs.AnalyticSurfaces = {surfaces.GetData(), surfaces.GetSize()};
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, {}, &inputs, 0, {}, table) == true);
+    const BorrowedView<const renderer::ViewDescription> cameras{fixture.Cameras.GetData(), fixture.Cameras.GetSize()};
+    CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[0], SceneRole::Blocker, cameras)
+              .IsOutsideView == false);
+    CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[1], SceneRole::Blocker, cameras)
+              .IsOutsideView == true);
+}
