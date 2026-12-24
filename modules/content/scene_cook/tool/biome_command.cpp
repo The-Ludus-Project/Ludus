@@ -1,5 +1,6 @@
 #include "biome_command.h"
-
+#include "biome_classify_command.h"
+#include "biome_command_io.h"
 #include "tool_output.h"
 
 #include <ludus/content/content.h>
@@ -14,20 +15,12 @@ namespace ludus::tools::cook
 namespace
 {
 using foundation::Array;
-using foundation::core::uint32;
 using foundation::core::uint8;
 using foundation::core::usize;
 namespace procedural = content::procedural;
 
 /// Catalog a palette is checked against when --catalog is absent, relative to ROOT.
 constexpr std::string_view DEFAULT_CATALOG_PATH = "assets/catalog.json";
-/// Hexadecimal digits of one byte.
-constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
-/// Bits in a hexadecimal digit.
-constexpr uint32 HEX_DIGIT_BITS = 4;
-/// Mask of the low hexadecimal digit of a byte.
-constexpr uint32 HEX_DIGIT_MASK = 0xF;
-
 /// Parsed `biome` command line: ROOT, the definition or source files and options.
 struct BiomeArguments final
 {
@@ -71,97 +64,6 @@ struct BiomeArguments final
     return true;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the descriptor precedes the value, as in WriteAll.
-void WriteUnsigned(int descriptor, usize value) noexcept
-{
-    constexpr usize MAX_DIGITS = 20;
-    constexpr usize DECIMAL_BASE = 10;
-    char digits[MAX_DIGITS];
-    usize count = 0;
-    do
-    {
-        digits[MAX_DIGITS - 1 - count] = static_cast<char>('0' + value % DECIMAL_BASE);
-        value /= DECIMAL_BASE;
-        ++count;
-    } while (value != 0 && count < MAX_DIGITS);
-    WriteAll(descriptor, std::string_view(digits + MAX_DIGITS - count, count));
-}
-
-void WriteDigest(const procedural::GenerationDigest& digest) noexcept
-{
-    for (const uint8 byte : digest.Data)
-    {
-        const char text[2] = {HEX_DIGITS[(byte >> HEX_DIGIT_BITS) & HEX_DIGIT_MASK], HEX_DIGITS[byte & HEX_DIGIT_MASK]};
-        WriteAll(1, std::string_view(text, 2));
-    }
-}
-
-void WriteDiagnostic(int descriptor, std::string_view file, const procedural::BiomeDiagnostic& diagnostic) noexcept
-{
-    WriteAll(descriptor, file);
-    WriteAll(descriptor, ": ");
-    if (diagnostic.Property.GetView().empty() == false)
-    {
-        WriteAll(descriptor, diagnostic.Property.GetView());
-        WriteAll(descriptor, ": ");
-    }
-    WriteAll(descriptor, diagnostic.Message.View());
-    WriteAll(descriptor, "\n");
-    if (diagnostic.Repair.Description.View().empty() == false)
-    {
-        WriteAll(descriptor, diagnostic.Repair.IsConfirmationRequired == true ? "  repair (confirm): " : "  repair: ");
-        WriteAll(descriptor, diagnostic.Repair.Description.View());
-        WriteAll(descriptor, "\n");
-    }
-}
-
-/// Read a ROOT-relative file, reporting a failure on standard error.
-[[nodiscard]] bool
-TryReadInput(std::string_view root, std::string_view path, usize cap, content::Bytes& outBytes) noexcept
-{
-    const content::Status status = content::ReadFile(root, path, cap, outBytes);
-    if (status == content::Status::Ok)
-    {
-        return true;
-    }
-    WriteAll(2, path);
-    WriteAll(2,
-             status == content::Status::NotFound ? ": file not found below ROOT\n"
-             : status == content::Status::Limit  ? ": file exceeds the biome source limit\n"
-                                                 : ": file could not be read\n");
-    return false;
-}
-
-[[nodiscard]] bool TryLoadDefinitions(const BiomeArguments& arguments,
-                                      Array<procedural::BiomeDefinition>& outDefinitions) noexcept
-{
-    bool isOk = true;
-    for (const std::string_view path : arguments.Files)
-    {
-        content::Bytes bytes;
-        procedural::BiomeDefinition definition;
-        procedural::BiomeSourceReport report;
-        if (TryReadInput(arguments.Root, path, procedural::MAX_BIOME_SOURCE_BYTES, bytes) == false)
-        {
-            isOk = false;
-            continue;
-        }
-        if (procedural::TryReadBiomeDefinitionSource(bytes.String(), definition, report) !=
-            procedural::BiomeStatus::Success)
-        {
-            WriteDiagnostic(2, path, report.Failure);
-            isOk = false;
-            continue;
-        }
-        if (outDefinitions.TryAdd(definition) == false)
-        {
-            WriteAll(2, "biome: out of memory\n");
-            return false;
-        }
-    }
-    return isOk;
-}
-
 [[nodiscard]] bool TryLoadPalette(const BiomeArguments& arguments, procedural::BiomePalette& outPalette) noexcept
 {
     content::Bytes bytes;
@@ -181,7 +83,7 @@ TryReadInput(std::string_view root, std::string_view path, usize cap, content::B
 int RunCheck(const BiomeArguments& arguments) noexcept
 {
     Array<procedural::BiomeDefinition> definitions;
-    if (TryLoadDefinitions(arguments, definitions) == false)
+    if (TryLoadDefinitions(arguments.Root, arguments.Files, definitions) == false)
     {
         return EXIT_FAILED;
     }
@@ -242,7 +144,7 @@ int RunCheck(const BiomeArguments& arguments) noexcept
     return EXIT_FAILED;
 }
 
-/// Canonical bytes of one definition or palette source; false after reporting a read failure.
+/// Canonical bytes of one definition, palette or recipe source; false after reporting a read failure.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): the path names the text, as in a diagnostic.
 [[nodiscard]] bool
 TryFormatSource(std::string_view path, std::string_view text, Array<uint8>& outBytes, bool& outWasUpgraded) noexcept
@@ -257,6 +159,15 @@ TryFormatSource(std::string_view path, std::string_view text, Array<uint8>& outB
         if (status == procedural::BiomeStatus::Success)
         {
             status = procedural::TryWriteBiomePaletteSource(palette, outBytes);
+        }
+    }
+    else if (EndsWith(path, procedural::BIOME_RECIPE_SUFFIX) == true)
+    {
+        procedural::BiomeClassificationRecipe recipe;
+        status = procedural::TryReadBiomeRecipeSource(text, recipe, report);
+        if (status == procedural::BiomeStatus::Success)
+        {
+            status = procedural::TryWriteBiomeRecipeSource(recipe, outBytes);
         }
     }
     else
@@ -344,7 +255,7 @@ int RunFormat(const BiomeArguments& arguments) noexcept
 int RunDigest(const BiomeArguments& arguments) noexcept
 {
     Array<procedural::BiomeDefinition> definitions;
-    if (TryLoadDefinitions(arguments, definitions) == false)
+    if (TryLoadDefinitions(arguments.Root, arguments.Files, definitions) == false)
     {
         return EXIT_FAILED;
     }
@@ -376,6 +287,14 @@ int RunDigest(const BiomeArguments& arguments) noexcept
 int RunBiome(int argc, char** argv) noexcept
 {
     constexpr int SUBCOMMAND = 2;
+    if (argc > SUBCOMMAND)
+    {
+        const std::string_view name = argv[SUBCOMMAND];
+        if (name == "classify" || name == "inspect")
+        {
+            return RunBiomeClassification(argc, argv, name == "inspect");
+        }
+    }
     BiomeArguments arguments;
     if (argc <= SUBCOMMAND || TryParseArguments(argc, argv, arguments) == false)
     {

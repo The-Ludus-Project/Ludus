@@ -1,7 +1,7 @@
 #pragma once
 
 // `ludus-cook biome`: headless checks, canonical formatting, schema upgrade and digests of EG1 biome definitions and
-// project palettes (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented).
+// project palettes, and EG2 classification (docs/architecture/environment-generation.md).
 
 namespace ludus::tools::cook
 {
