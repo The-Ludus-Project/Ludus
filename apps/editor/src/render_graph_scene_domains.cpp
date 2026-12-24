@@ -222,11 +222,12 @@ uint32 MakeSceneIntentFromServices(const QVector<uint32>& services) noexcept
     return intent;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the drawing configuration, then an operation in it.
-bool FindRenderGraphOperationSource(const RenderGraphDocument& document,
-                                    const QString& configuration,
-                                    const QString& operation,
-                                    RenderGraphOperationSource& outSource)
+bool FindRenderGraphOperationSource(
+    const RenderGraphDocument& document,
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the drawing configuration, then an operation in it.
+    const QString& configuration,
+    const QString& operation,
+    RenderGraphOperationSource& outSource)
 {
     const QStringList parts = operation.split(QLatin1Char('/'));
     QJsonObject graph;
