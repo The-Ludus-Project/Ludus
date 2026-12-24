@@ -118,13 +118,18 @@ narrowing or CPU dispatch.
 The installed random parity consumer and native renderer exercise the same
 binary32 cases. Each component must be finite and within
 `1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
-fused operations and transcendental approximations. WGSL and Vulkan bound f32
-`sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹. The real and imaginary
-parts of polar and exponential results therefore also accept that error times
-`abs(real) + abs(imaginary)`. The comparison separately counts components outside
-the bound without that allowance. Physical qualification requires that count to
-be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
-for the browser command. See the
+fused operations and transcendental approximations.
+
+WGSL and Vulkan bound f32 `sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹.
+On an Intel UHD Graphics 620, the built-in `cos` put 3 of 120 components outside
+the bound. `MakeComplexPolar32` and `ComputeComplexExponential32` therefore reduce
+the phase to a quarter turn and evaluate a Taylor polynomial from basic
+operations. `EvaluateDoubleFloatPhase` uses the same polynomial. Past one turn,
+the reduction error grows with the phase like its binary32 spacing. Reduce long
+paths first, or use `DoubleFloat`.
+
+See [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
+for the browser command and the
 [GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
 
 ## Double-float (binary32 pair)
@@ -224,12 +229,17 @@ unfused one costs a few `u^2`.
   probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
   to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
   rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
-- **SPIR-V and WGSL:** Slang 2026.1.2 emits un-reassociated
-  `OpFAdd`/`OpFSub`/`OpFMul` with no `NoContraction` or `RelaxedPrecision`
-  decorations. WGSL preserves parenthesized error terms and exact `f32` literals
-  for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the parity corpus has 0
-  mismatches both with fused `fma` (arm64 Mac) and with `fma` rewritten as a
-  rounded product and a sum.
+- **SPIR-V:** each operation of an error-free transform carries `NoContraction`.
+  Without it, Mesa simplifies `(a + b) - a` to `b`, so every `Low` word became 0
+  on Intel ANV and lavapipe. Slang 2026.1.2 drops `precise` from SPIR-V, even with
+  `-fp-mode precise`, so `double_float_target.slang` decorates the instructions in
+  `spirv_asm`. HLSL uses `precise`.
+- **WGSL:** has no equivalent qualifier. The source preserves parenthesized error
+  terms and exact `f32` literals for `DOUBLE_FLOAT_TAU`. In Chromium's
+  SwiftShader, the parity corpus has 0 mismatches both with fused `fma` (arm64
+  Mac) and with `fma` rewritten as a rounded product and a sum. A browser that
+  runs WebGPU on Mesa's Vulkan drivers may still simplify the transforms; that
+  pair is [not yet qualified](https://github.com/The-Ludus-Project/Ludus/issues/3975).
 
 ### References
 

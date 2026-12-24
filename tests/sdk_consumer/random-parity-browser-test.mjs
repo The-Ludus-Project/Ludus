@@ -18,9 +18,9 @@ const root = resolve(process.argv[2]);
 const output = resolve(process.argv[3] || 'out/random-parity-browser');
 // Cases in random_parity_corpus.h after padding to whole 64-invocation groups;
 // update together with the corpus so a truncated run cannot pass.
-const EXPECTED_CASES = 173440;
-// Complex32 result components: six operand pairs, five cases each, four lanes per case.
-const EXPECTED_COMPLEX_COMPONENTS = 120;
+const EXPECTED_CASES = 173504;
+// Complex32 result components: nine operand pairs, five cases each, four lanes per case.
+const EXPECTED_COMPLEX_COMPONENTS = 180;
 const isDefaultAdapter = process.env.LUDUS_BROWSER_DEFAULT_ADAPTER === '1';
 await mkdir(output, {recursive:true});
 for (const name of ['random_parity.html','random_parity.js','random_parity.wasm']) await access(resolve(root,name));
@@ -74,13 +74,13 @@ try {
   assert.deepEqual(errors,[]);
   const complex = {components:Number(status.complexComponents),strictExcess:Number(status.complexStrictExcess),maximumNormalizedError:Number(status.complexMaximumError)};
   if (isDefaultAdapter) {
-    // A fallback or software adapter is not physical evidence; the strict bound is the qualification.
+    // A fallback or software adapter is not physical evidence.
     for (const adapter of adapters) {
       assert.equal(adapter.isFallbackAdapter,false,JSON.stringify(adapters));
       assert.ok(!/swiftshader/i.test(`${adapter.vendor} ${adapter.architecture} ${adapter.description}`),JSON.stringify(adapters));
     }
-    assert.equal(complex.strictExcess,0,JSON.stringify(status));
   }
+  assert.equal(complex.strictExcess,0,JSON.stringify(status));
   report.cases.push({scenario:'random-parity-webgpu',outcome:'passed',cases:Number(status.cases),mismatches:0,complex,adapters});
   await context.close();
   report.outcome = 'passed';

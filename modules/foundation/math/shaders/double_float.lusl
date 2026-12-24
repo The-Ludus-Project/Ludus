@@ -9,7 +9,7 @@ extern slang "complex.slang"
         float32 Real;
         float32 Imaginary;
     };
-    Complex32 MakeComplex32(float32 real, float32 imaginary);
+    Complex32 EvaluateQuadrantPhasor32(float32 quarterTurns, float32 angle);
 };
 
 // Explicit extended-precision scalar: an unevaluated sum (High + Low) of two
@@ -22,7 +22,8 @@ extern slang "complex.slang"
 // an implicit stand-in.
 //
 // Fast-math requirement: error-free transforms require IEEE round-to-nearest
-// without reassociation. Only native Metal relies on a fused fma. Metal compute
+// without reassociation. SPIR-V decorates them with NoContraction. Only native
+// Metal relies on a fused fma. Metal compute
 // and ray passes use MTLMathModeSafe. Metal raster stages compile with fast math
 // and reject DoubleFloat emission.
 //
@@ -54,27 +55,25 @@ static const DoubleFloat DOUBLE_FLOAT_TAU = { .High = TAU, .Low = -1.74845553146
 /// Quarter turn (pi / 2) split into two IEEE binary32 parts (residual error 1.72e-15).
 static const DoubleFloat DOUBLE_FLOAT_HALF_PI = { .High = HALF_PI, .Low = -4.371138828673793e-08 };
 
-// Taylor coefficients for cos(theta) and sin(theta) on [-pi/4, pi/4].
-// Omitted terms: cos theta^12 / 12! < 1.2e-10, sin theta^11 / 11! < 1.8e-9 (< 0.04 float32 ulp).
-static const float32 DOUBLE_FLOAT_COS_TERM_2 = -1.0 / 2.0;
-static const float32 DOUBLE_FLOAT_COS_TERM_4 = 1.0 / 24.0;
-static const float32 DOUBLE_FLOAT_COS_TERM_6 = -1.0 / 720.0;
-static const float32 DOUBLE_FLOAT_COS_TERM_8 = 1.0 / 40320.0;
-static const float32 DOUBLE_FLOAT_COS_TERM_10 = -1.0 / 3628800.0;
-static const float32 DOUBLE_FLOAT_SIN_TERM_3 = -1.0 / 6.0;
-static const float32 DOUBLE_FLOAT_SIN_TERM_5 = 1.0 / 120.0;
-static const float32 DOUBLE_FLOAT_SIN_TERM_7 = -1.0 / 5040.0;
-static const float32 DOUBLE_FLOAT_SIN_TERM_9 = 1.0 / 362880.0;
-static const float32 DOUBLE_FLOAT_SIN_TERM_11 = -1.0 / 39916800.0;
 static const float32 DOUBLE_FLOAT_QUARTER_CYCLES_PER_TURN = 4.0;
 static const float32 DOUBLE_FLOAT_QUARTER_CYCLE = 0.25;
-static const uint32 DOUBLE_FLOAT_QUADRANT_MASK = 3;
+
+extern slang "double_float_target.slang"
+{
+    bool HasDoubleFloatFusedProduct();
+    float32 AddDoubleFloatParts(float32 first, float32 second);
+    float32 SubtractDoubleFloatParts(float32 first, float32 second);
+    float32 MultiplyDoubleFloatParts(float32 first, float32 second);
+};
+
+// The error terms below are zero in real arithmetic, and a Vulkan driver may simplify them to that.
+// The *DoubleFloatParts operations forbid it.
 
 // Dekker (1971) QuickTwoSum / FastTwoSum. Requires |first| >= |second| (or first == 0).
 DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 {
-    float32 sum = first + second;
-    float32 error = second - (sum - first);
+    float32 sum = AddDoubleFloatParts(first, second);
+    float32 error = SubtractDoubleFloatParts(second, SubtractDoubleFloatParts(sum, first));
     DoubleFloat result = { .High = sum, .Low = error };
     return result;
 }
@@ -82,19 +81,14 @@ DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 // Knuth (1998) TwoSum. No ordering assumption; exact when sum does not overflow.
 DoubleFloat ComputeDoubleFloatTwoSum(float32 first, float32 second)
 {
-    float32 sum = first + second;
-    float32 virtualSecond = sum - first;
-    float32 virtualFirst = sum - virtualSecond;
-    float32 errorFirst = first - virtualFirst;
-    float32 errorSecond = second - virtualSecond;
-    DoubleFloat result = { .High = sum, .Low = errorFirst + errorSecond };
+    float32 sum = AddDoubleFloatParts(first, second);
+    float32 virtualSecond = SubtractDoubleFloatParts(sum, first);
+    float32 virtualFirst = SubtractDoubleFloatParts(sum, virtualSecond);
+    float32 errorFirst = SubtractDoubleFloatParts(first, virtualFirst);
+    float32 errorSecond = SubtractDoubleFloatParts(second, virtualSecond);
+    DoubleFloat result = { .High = sum, .Low = AddDoubleFloatParts(errorFirst, errorSecond) };
     return result;
 }
-
-extern slang "double_float_target.slang"
-{
-    bool HasDoubleFloatFusedProduct();
-};
 
 // Keep the leading 12 significant bits. The remainder also has at most 12.
 static const uint32 DOUBLE_FLOAT_LEADING_HALF_MASK = 0xfffff000;
@@ -106,20 +100,19 @@ float32 ComputeDoubleFloatProductError(float32 first, float32 second, float32 pr
     if (HasDoubleFloatFusedProduct() == true)
         return fma(first, second, -product);
     float32 firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 firstLow = first - firstHigh;
+    float32 firstLow = SubtractDoubleFloatParts(first, firstHigh);
     float32 secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 secondLow = second - secondHigh;
-    float32 error = firstHigh * secondHigh - product;
-    error += firstHigh * secondLow;
-    error += firstLow * secondHigh;
-    error += firstLow * secondLow;
-    return error;
+    float32 secondLow = SubtractDoubleFloatParts(second, secondHigh);
+    float32 error = SubtractDoubleFloatParts(MultiplyDoubleFloatParts(firstHigh, secondHigh), product);
+    error = AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstHigh, secondLow));
+    error = AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstLow, secondHigh));
+    return AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstLow, secondLow));
 }
 
 // TwoProduct (Dekker 1971, Hida-Li-Bailey 2001 for the FMA form).
 DoubleFloat ComputeDoubleFloatTwoProduct(float32 first, float32 second)
 {
-    float32 product = first * second;
+    float32 product = MultiplyDoubleFloatParts(first, second);
     float32 error = ComputeDoubleFloatProductError(first, second, product);
     DoubleFloat result = { .High = product, .Low = error };
     return result;
@@ -242,8 +235,8 @@ DoubleFloat DivideDoubleFloat(DoubleFloat numerator, float32 denominator)
 {
     float32 quotientHigh = numerator.High / denominator;
     DoubleFloat product = ComputeDoubleFloatTwoProduct(quotientHigh, denominator);
-    float32 diffHigh = numerator.High - product.High;
-    float32 diffLow = diffHigh - product.Low;
+    float32 diffHigh = SubtractDoubleFloatParts(numerator.High, product.High);
+    float32 diffLow = SubtractDoubleFloatParts(diffHigh, product.Low);
     float32 residual = diffLow + numerator.Low;
     float32 quotientLow = residual / denominator;
     return ComputeDoubleFloatQuickTwoSum(quotientHigh, quotientLow);
@@ -322,29 +315,7 @@ Complex32 EvaluateDoubleFloatPhase(DoubleFloat cycles)
     float32 roundedQuarter = quadrantFloat + quadrantAdjust;
     DoubleFloat reducedCycles = SubtractDoubleFloat(unitCycles, roundedQuarter * DOUBLE_FLOAT_QUARTER_CYCLE);
     float32 angle = RoundDoubleFloatToFloat32(MultiplyDoubleFloat(reducedCycles, DOUBLE_FLOAT_TAU));
-    float32 square = angle * angle;
-    float32 cosinePolynomial =
-        fma(fma(fma(fma(DOUBLE_FLOAT_COS_TERM_10, square, DOUBLE_FLOAT_COS_TERM_8), square, DOUBLE_FLOAT_COS_TERM_6),
-                square,
-                DOUBLE_FLOAT_COS_TERM_4),
-            square,
-            DOUBLE_FLOAT_COS_TERM_2);
-    float32 cosine = fma(cosinePolynomial, square, 1.0);
-    float32 sinePolynomial =
-        fma(fma(fma(fma(DOUBLE_FLOAT_SIN_TERM_11, square, DOUBLE_FLOAT_SIN_TERM_9), square, DOUBLE_FLOAT_SIN_TERM_7),
-                square,
-                DOUBLE_FLOAT_SIN_TERM_5),
-            square,
-            DOUBLE_FLOAT_SIN_TERM_3);
-    float32 sine = fma(sinePolynomial * square, angle, angle);
-    uint32 quadrant = uint32(int32(roundedQuarter)) & DOUBLE_FLOAT_QUADRANT_MASK;
-    if (quadrant == 0)
-        return MakeComplex32(cosine, sine);
-    if (quadrant == 1)
-        return MakeComplex32(-sine, cosine);
-    if (quadrant == 2)
-        return MakeComplex32(-cosine, -sine);
-    return MakeComplex32(sine, -cosine);
+    return EvaluateQuadrantPhasor32(roundedQuarter, angle);
 }
 
 /// True when two canonical DoubleFloat values are numerically equal (IEEE semantics: -0 == +0, NaN is false).
