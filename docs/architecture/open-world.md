@@ -124,8 +124,8 @@ and name that palette in `ludus.environment.json`:
 }
 ```
 
-A project binding replaces the pack's binding of the same biome slot. The pack
-and other projects are not changed. In the same way `materials` entries
+Choose **Install** again to apply it. A project binding replaces the pack's
+binding of the same biome slot. The pack and other projects are not changed. In the same way `materials` entries
 (`{mesh, material}`) replace the material of a bound mesh, and `climates` and
 `audio` entries replace a pack climate or cue with the same ID.
 
@@ -156,6 +156,10 @@ so resolution never depends on directory order:
 A pack folder is a content store plus a manifest, `environment.pack.json`. Its
 meshes and materials live in `assets/`, written by the normal scene import. Its
 sounds and music live in `content/`. Every path is relative to the pack folder.
+The scene import also stores the source folder's absolute path in the imported
+scene's artifact. No binding uses that artifact and projects never receive it.
+Before sharing the pack folder, remove the `scene/` entry from its
+`assets/catalog.json` and delete the file that the entry's `path` names.
 
 | Member | Meaning |
 | --- | --- |
@@ -188,16 +192,17 @@ The engine ships `ludus.ground` and `ludus.meadow` as minimal examples in
   newer pack in the library does not change an existing project. A conflict
   names both requirements.
 - **Closure.** Only resources that a palette binding, the LOD chain or material
-  of a bound mesh, or a cue reaches are installed. Each artifact's record, size, digest and
-  dependency keys are verified first. A pack may bind its own assets and those
-  of packs it declares.
+  of a bound mesh, or a cue reaches are installed. Each artifact's record, size,
+  digest and dependency keys are verified first. A pack may bind its own assets
+  and those of packs it declares.
 - **Identity.** Installed assets keep their resource IDs. Two packs, or a pack
   and the project, may share an ID only with identical content.
 - **Lock.** `environment-packs/environment.lock.json` records the profile, the
   exact pack versions and digests, every binding with its source, resource
   digests, credits and file digests. LOD levels and mesh materials are bindings
-  too, named `lods[<mesh>]` and `materials[<mesh>]`. It holds no absolute path or time, so equal
-  inputs give equal bytes in every project and from a relocated SDK.
+  too, named `lods[<mesh>]` and `materials[<mesh>]`. The lock holds no absolute
+  path or time, so equal inputs give equal bytes in every project and from a
+  relocated SDK.
 - **Installation.** A project conflict, an edited generated file or a missing
   reference is reported before anything is written. The project's own resources
   are never replaced. An update replaces only what the previous lock recorded.
