@@ -18,10 +18,13 @@ import urllib.request
 
 
 ATTEMPT_BRANCH = "ci/last-batch-attempt"
-VALIDATION_JOBS = ("native", "sdk", "wiki", "wiki-macos", "wiki-macos-intel",
-                   "browser", "threading", "threading-windows", "windows")
+VALIDATION_JOBS = ("native", "sdk", "wiki", "wiki-macos-intel",
+                   "browser", "threading-windows", "windows")
 # Batch job names are "<caller id> / <reusable job name>".
 SUITE_JOBS = (*VALIDATION_JOBS, "recovery")
+# Suites that earlier definitions called. Batches run main's definitions, so until the
+# change is promoted, and in past runs, their jobs still count as suite results.
+RETIRED_SUITE_JOBS = ("wiki-macos", "threading")
 # A failed suite job rejects the candidate. Once one has failed, the jobs still
 # running get this long to report their own results. After that the run is cancelled
 # as soon as another batch waits with new changes, so a red batch frees the queue for
@@ -386,7 +389,7 @@ def is_suite_job(name: object) -> bool:
     if not isinstance(name, str) or " / " not in name:
         return False
     suite, job = name.split(" / ", 1)
-    return suite in SUITE_JOBS and bool(job)
+    return suite in (*SUITE_JOBS, *RETIRED_SUITE_JOBS) and bool(job)
 
 
 def parse_time(value: object) -> datetime | None:

@@ -803,15 +803,13 @@ class WorkflowContractTests(unittest.TestCase):
         jobs = split_jobs(wiki)
         self.assertIn("    needs: snapshot\n", batch["wiki"])
         self.assertIn("    needs: snapshot\n", batch["wiki-macos-intel"])
-        self.assertIn("    needs: [snapshot, sdk]\n", batch["wiki-macos"])
-        # The short ARM workflows run in order beside native, not after it: native holds at
-        # most two ARM runners, so the batch asks for at most three.
-        self.assertIn("    needs: [snapshot]\n", batch["threading"])
-        self.assertIn("    needs: [snapshot, threading]\n", batch["sdk"])
+        # The short ARM checks run inside the macOS native job, not as jobs of their own.
+        self.assertIn("    needs: snapshot\n", batch["sdk"])
+        for name in batch_ci.RETIRED_SUITE_JOBS:
+            self.assertNotIn(name, batch)
         self.assertNotIn("batch_macos_tools_runner", batch["wiki"])
-        self.assertIn("      batch_macos_tools_runner: macos-15\n", batch["wiki-macos"])
         self.assertIn("      batch_macos_tools_runner: macos-15-intel\n", batch["wiki-macos-intel"])
-        for name in ("wiki", "wiki-macos", "wiki-macos-intel"):
+        for name in ("wiki", "wiki-macos-intel"):
             self.assertIn(f"needs.{name}.result == 'success'", batch["promote"])
         self.assertIn("format('-{0}', inputs.batch_macos_tools_runner)", wiki)
         for name in ("api-documentation", "editor"):
@@ -823,6 +821,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("fromJSON(format('[\"{0}\"]', inputs.batch_macos_tools_runner))", macos_tools)
         self.assertIn("fromJSON('[\"macos-15\", \"macos-15-intel\"]')", macos_tools)
         self.assertIn("if: inputs.batch_sha == ''", jobs["deploy"])
+
+    def test_retired_suites_still_count_in_runs_of_an_earlier_definition(self):
+        # Batches run main's definitions, so these jobs appear until the change is promoted.
+        self.assertTrue(batch_ci.is_suite_job("threading / macOS threading race detection"))
+        self.assertTrue(batch_ci.is_suite_job("wiki-macos / Documentation tools (macos-15)"))
+        self.assertFalse(batch_ci.is_suite_job("unknown / job"))
+        self.assertFalse(set(batch_ci.RETIRED_SUITE_JOBS) & set(batch_ci.SUITE_JOBS))
 
     def test_tick_that_validates_nothing_is_cancelled_rather_than_green(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
