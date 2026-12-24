@@ -105,6 +105,8 @@ TEST_CASE("A new First Person project opens its room and Play reaches a controll
                   return stage == PlayProgressStage::Controllable || stage == PlayProgressStage::Hidden;
               },
               WAIT_MILLISECONDS) == true);
+    INFO("Play status: " << controller.PlayState().Message.toStdString()
+                         << "\nLast result: " << controller.State().Result.Message.toStdString());
     REQUIRE(noticeOrNull->GetStage() == PlayProgressStage::Controllable);
     CHECK(worldOrNull->IsPlayingInViewport() == true);
 

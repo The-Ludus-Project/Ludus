@@ -1970,6 +1970,72 @@ player could not take an object out of its collision.
 General script-defined contracts, animated doors and doors that close are not
 part of this decision. Scope them from an app that needs them.
 
+### Starter and second-app evidence
+
+`apps/first_person_player/tests/starter_fixture.py` creates the starter projects,
+edits them, and compares Play with a packaged app that it extracts and moves away
+from the project. It takes the Editor and two installed Release SDKs: one built
+with the Behavior provider and one without it.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --editor <ludus_editor> --sdk <SDK with Behavior> \
+  --native-sdk <SDK without Behavior> --workspace <new directory>
+```
+
+These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
+Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not
+measure performance. In every pair, Play and the moved Release app gave the same
+outcome, tick count and final position.
+
+| Case | Provider | Play and Release |
+| --- | --- | --- |
+| Starter as created | Absent | Reached the marker and turned on the lamp in 197 ticks. A second Release run without network access gave the same result. |
+| Starter, practice block moved onto the route | Absent | The same steps jumped over it and arrived in 215 ticks. The fixed timeline stopped at the barrier (checked in Play). |
+| Starter, route closed | Absent | Stalled at the obstacle (checked in Play). |
+| Two projects, one with **Player Spawn** moved and turned | Absent | Each started at its own saved pose. The other project's World did not change. |
+| Locked Door Room, two presses required | Present | Two presses and three presses both opened the door. |
+| Locked Door Room, script changed to three | Present | Two presses stalled at the closed door. Three opened it. |
+| Locked Door Room, script package removed from the export | Present | Refused before the first frame, naming the missing script package. Restoring it opened the door again. |
+
+| Identity | World SHA-256 | Archive SHA-256 | Script package SHA-256 |
+| --- | --- | --- | --- |
+| Starter | `93ebda70169c…` | `95744992e6ff…` | None |
+| Door, two presses | `8443c69de7d5…` | `830150718494…` | `81bb77981f26…` |
+| Door, three presses | `8443c69de7d5…` | `1cfc466f63ff…` | `39d471fdab8a…` |
+
+The door's World digest stays the same because only the script changed.
+
+Three automated checks keep these paths working:
+
+- The hidden macOS editor case `[first-person-starter]` creates a project with
+  the command **New Project** uses, opens it and chooses **Play** until the game
+  takes input. The macOS batch runs it with the other `[.play-native]` cases.
+- `ludus_first_person_world_door` checks the closed door, the opened door and
+  both refused packages on Metal.
+- `ludus_player_walk_trial_tests` checks the route walk's rules without a GPU.
+
+**Trials with people have not been run.** The checks above show that the route,
+collision, input map and packages agree. They do not show whether a person
+understands the starter. These questions from
+[issue 1609](https://github.com/The-Ludus-Project/Ludus/issues/1609) stay open:
+
+- Does a first-time player find the first action without coaching, with the
+  controls reference alone or with a cue at the obstacle?
+- Do players use the practice block, and does that practice help at the barrier or
+  at an unfamiliar obstacle? Do obstacle width, a landing cue, rehearsal or
+  watching first change that?
+- Does the green marker give a reason to jump, and is a refused action explained
+  well enough to recover from?
+- At the locked door, does a player notice that a press counted, find the
+  multi-press rule and predict the next result? Does a hint or a progress cue
+  help?
+- Can another contributor follow the starter export and the interaction recipe,
+  and can a creator hand over the door app, without help from a maintainer?
+
+Until those trials exist, the starter adds no hint, landing cue or changed
+obstacle. Do not change it on the evidence of the automated walk.
+
 ## Reference decisions
 
 The local books and talk decks were read at the passages below. The design
