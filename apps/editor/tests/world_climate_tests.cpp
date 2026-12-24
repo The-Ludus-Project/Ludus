@@ -135,7 +135,7 @@ TEST_CASE("World climate failures name the record and its repair", "[world][clim
     SECTION("A newer layout asks for the Editor that saved it")
     {
         QJsonObject climate = golden;
-        climate.insert("version"_L1, WORLD_CLIMATE_VERSION + 1);
+        climate.insert("version"_L1, WORLD_CLIMATE_GENERATED_VERSION + 1);
         CHECK(CookError(climate).contains(u"Editor version that saved it"_s) == true);
     }
 }

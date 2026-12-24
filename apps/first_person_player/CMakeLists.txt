@@ -214,6 +214,14 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_weather_play COMMAND ludus_weather_player)
     set_tests_properties(ludus_weather_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
 
+    # Seasonal climates of environment generation EG5 through the player's session, across region and season boundaries.
+    add_executable(ludus_climate_player "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/climate_player.cpp")
+    target_link_libraries(ludus_climate_player PRIVATE ludus_player_simulation Ludus::ProceduralClimate
+        Ludus::GameplayPlayableWorld Ludus::FoundationParsingJson)
+    ludus_apply_project_defaults(ludus_climate_player)
+    add_test(NAME ludus_climate_play COMMAND ludus_climate_player)
+    set_tests_properties(ludus_climate_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
+
     add_executable(ludus_player_cloud_weather_tests tests/player_cloud_weather_tests.cpp)
     target_link_libraries(ludus_player_cloud_weather_tests
         PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::ContentWeather Catch2::Catch2WithMain)
