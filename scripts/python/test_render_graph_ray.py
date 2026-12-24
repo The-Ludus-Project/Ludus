@@ -1020,13 +1020,20 @@ class RayPipelineTests(unittest.TestCase):
         build.validate_manifest(value)
         self.assertFalse(ray.has_analytic_queries(interface))
         for accepted in (['TriangleBvh'], ['TriangleScan'], ['TriangleBvh', 'Analytic'], ['Analytic', 'TriangleBvh'],
-                         ['TriangleScan', 'Analytic']):
+                         ['TriangleScan', 'Analytic'], ['TriangleBvh', 'Voxel'], ['Analytic', 'TriangleScan', 'Voxel']):
             with self.subTest(accepted=accepted):
                 interface['scene_query_providers'] = accepted
                 build.validate_manifest(value)
                 self.assertEqual(ray.has_analytic_queries(interface), 'Analytic' in accepted)
+                self.assertEqual(ray.has_voxel_queries(interface), 'Voxel' in accepted)
+        interface['requires_voxel_light_proposal'] = True
+        with self.assertRaises(ToolingError) as caught:
+            build.validate_manifest(value)
+        self.assertEqual(caught.exception.code, 'RenderGraphBuildCapability')
+        self.assertIn('no light proposal', caught.exception.message)
+        del interface['requires_voxel_light_proposal']
         for rejected in ([], ['Analytic'], ['TriangleBvh', 'TriangleScan'], ['Analytic', 'TriangleBvh', 'Analytic'],
-                         ['TriangleBvh', 'Sphere'], ['trianglebvh'], 'TriangleBvh', [1], None):
+                         ['Voxel', 'TriangleScan'], ['TriangleBvh', 'Sphere'], ['trianglebvh'], 'TriangleBvh', [1], None):
             with self.subTest(rejected=rejected):
                 interface['scene_query_providers'] = rejected
                 with self.assertRaises(ToolingError) as caught:
@@ -1415,7 +1422,7 @@ class RayCompilerAcceptance(unittest.TestCase):
 
     def test_analytic_provider_marks_the_runtime_package(self):
         from test_render_graph_authoring import parse_runtime
-        for providers in (['TriangleBvh'], ['Analytic', 'TriangleScan']):
+        for providers in (['TriangleBvh'], ['Analytic', 'TriangleScan'], ['TriangleBvh', 'Analytic', 'Voxel']):
             with self.subTest(providers=providers), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / 'source'
@@ -1436,7 +1443,11 @@ class RayCompilerAcceptance(unittest.TestCase):
                 self.assertEqual(has_analytic,
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_ANALYTIC_QUERIES != 0)
                 execution.emit_runtime(str(package), root / 'graph.h', name='Graph', configuration='Default')
-                self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in (root / 'graph.h').read_text())
+                header = (root / 'graph.h').read_text()
+                self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in header)
+                self.assertEqual('Voxel' in providers, 'result.HasVoxelQueries = true;' in header)
+                self.assertEqual('Voxel' in providers,
+                                 parsed['scene_resources'] & execution.SCENE_RESOURCE_VOXEL_QUERIES != 0)
 
     def test_custom_traversal_compiles_without_native_queries_and_invalidates_with_its_source(self):
         with tempfile.TemporaryDirectory() as temporary:

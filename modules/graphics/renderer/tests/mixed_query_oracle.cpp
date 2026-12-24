@@ -3,6 +3,7 @@
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 
 #include <cmath>
 #include <limits>
@@ -114,6 +115,19 @@ ShadingInputs GetShading(const internal::ReferenceSceneData& scene,
                          const MixedQueryOracleHit& hit) noexcept
 {
     ShadingInputs result;
+    if (hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL)
+    {
+        const content::voxel::VoxelMaterial& entry =
+            source.Inputs.Voxels[hit.GridIndex].AssetOrNull->GetPalette()[hit.PaletteIndex - 1];
+        constexpr float32 UNORM = content::voxel_format::UNORM_MAXIMUM;
+        result.Bsdf.BaseColor = {math::DecodeSrgb(entry.Red / UNORM),
+                                 math::DecodeSrgb(entry.Green / UNORM),
+                                 math::DecodeSrgb(entry.Blue / UNORM)};
+        result.Bsdf.Roughness = entry.Roughness / UNORM;
+        result.Bsdf.Metallic = entry.Metallic / UNORM;
+        result.Emission = result.Bsdf.BaseColor * entry.EmissionNits;
+        return result;
+    }
     const bool isTriangle = hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE;
     const uint32 index =
         isTriangle == true ? scene.Triangles[hit.Index].ShaderMaterial : source.Surfaces[hit.Index].MaterialIndex;
@@ -266,6 +280,29 @@ MixedQueryOracleHit TraceMixedQueryOracle(const internal::ReferenceSceneData& sc
             result.Index = static_cast<uint32>(index);
         }
     }
+    VoxelInteraction voxel;
+    VoxelQueryRay voxelRay{ray.OriginWorld, ray.DirectionWorld, ray.MinimumDistanceWorld, ray.MaximumDistanceWorld};
+    if (excludedKind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL)
+    {
+        voxelRay.FirstExcluded = {0, excludedIndex};
+    }
+    if (TryTraceVoxels(source.Inputs.Voxels, voxelRay, voxel) == true)
+    {
+        const uint64 id = source.Inputs.Voxels[voxel.InstanceIndex].SourceId;
+        if (result.Kind == LUDUS_SCENE_PRIMITIVE_KIND_NONE || voxel.Hit.Distance < result.DistanceWorld ||
+            (voxel.Hit.Distance == result.DistanceWorld && id < result.SourceId))
+        {
+            result.Kind = LUDUS_SCENE_PRIMITIVE_KIND_VOXEL;
+            result.SourceId = id;
+            result.Index = voxel.PrimitiveIndex;
+            result.GridIndex = voxel.InstanceIndex;
+            result.PaletteIndex = voxel.Hit.Material;
+            result.DistanceWorld = voxel.Hit.Distance;
+            result.PositionWorld = voxel.PositionWorld;
+            result.NormalWorld = voxel.NormalWorld;
+            result.IsFrontFace = math::Dot(result.NormalWorld, ray.DirectionWorld) < 0;
+        }
+    }
     return result;
 }
 
@@ -301,6 +338,11 @@ MixedPathOracleSample TraceMixedPathOracle(const internal::ReferenceSceneData& s
             return result;
         }
         const ShadingInputs shading = GetShading(scene, source, hit);
+        if (hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL)
+        {
+            // No area proposal competes with BSDF continuation to a voxel.
+            result.Radiance = result.Radiance + Scale(throughput, shading.Emission);
+        }
         if (shading.Emitter != NO_INDEX)
         {
             const Vector3d offset = hit.PositionWorld - previousWorld;

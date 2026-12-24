@@ -308,7 +308,9 @@ Status PackGpuScene(const ReferenceJob& job,
         }
     }
     const uint64 analyticsWide = programsWide + programWords;
-    const uint64 sizeWide = analyticsWide + uint64(job.AnalyticSurfaces.GetSize()) * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
+    const uint64 voxelsWide = analyticsWide + uint64(job.AnalyticSurfaces.GetSize()) * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
+    // A Voxel kernel can also render a scene with no grids. It reads a zero-count descriptor there.
+    const uint64 sizeWide = voxelsWide + math::Max(job.VoxelWords.GetSize(), usize{1});
     if (sizeWide > ~uint32{0})
     {
         return Status::CapacityExceeded;
@@ -622,6 +624,11 @@ Status PackGpuScene(const ReferenceJob& job,
                                                 job.Description.EnvironmentCoherenceWidthMeters,
                                                 GpuBits(static_cast<uint32>(job.AnalyticSurfaces.GetSize())),
                                                 GpuBits(static_cast<uint32>(analyticsWide))};
+    data[static_cast<usize>(voxelsWide)] = {};
+    for (usize i = 0; i < job.VoxelWords.GetSize(); ++i)
+    {
+        data[static_cast<usize>(voxelsWide) + i] = job.VoxelWords[i];
+    }
     for (usize i = 0; i < job.AnalyticSurfaces.GetSize(); ++i)
     {
         PackGpuAnalyticSurface(job.AnalyticSurfaces[i],

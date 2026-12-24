@@ -8,6 +8,10 @@ using namespace foundation;
 WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, WorldFeature feature) noexcept
 {
     // No raster pass draws an analytic surface, so its support follows the ray kernels' declared query providers.
+    if (feature == WorldFeature::VoxelGrids)
+    {
+        return programs.HasVoxelQueries == true ? WorldFeatureSupport::Approximated : WorldFeatureSupport::NotRendered;
+    }
     if (feature == WorldFeature::AnalyticSurfaces)
     {
         return programs.HasAnalyticQueries == true ? WorldFeatureSupport::Approximated
@@ -29,6 +33,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
                                                          : WorldFeatureSupport::NotRendered;
         case WorldFeature::Aurora:
         case WorldFeature::CloudLayer:
+        case WorldFeature::VoxelGrids:
         case WorldFeature::AnalyticSurfaces:
             return WorldFeatureSupport::NotRendered;
     }

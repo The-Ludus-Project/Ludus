@@ -9,6 +9,9 @@
 #include "mixed_query_oracle.h"
 #include "mixed_query_scene.h"
 #include "renderer_composite.h"
+#include <ludus/content/voxel/voxel_cook.h>
+#include <ludus/content/voxel/voxel_source.h>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
@@ -478,6 +481,7 @@ void CheckPaths(const testing::MixedQueryScene& source,
     uint32 diverged = 0;
     uint32 coincident = 0;
     uint32 mismatched = 0;
+    uint32 voxelContinuations = 0;
     uint32 analyticVertices = 0;
     uint32 triangleVertices = 0;
     uint32 lightSamples = 0;
@@ -512,6 +516,7 @@ void CheckPaths(const testing::MixedQueryScene& source,
                     IsOnBackPlane(source, word) == true && IsOnBackPlane(source, expected.Vertices[vertex]) == true;
             }
             const uint32 kind = word >> MIXED_PATH_KIND_SHIFT;
+            voxelContinuations += vertex > 0 && kind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL ? 1U : 0U;
             triangleVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE ? 1U : 0U;
             analyticVertices +=
                 kind == LUDUS_SCENE_PRIMITIVE_KIND_SPHERE || kind == LUDUS_SCENE_PRIMITIVE_KIND_PLANE ? 1U : 0U;
@@ -537,6 +542,8 @@ void CheckPaths(const testing::MixedQueryScene& source,
     CHECK(diverged <= MAXIMUM_DIVERGED_PATHS);
     CHECK(coincident <= MAXIMUM_COINCIDENT_PATHS);
     // The samples exercise every representation, next-event estimation and continuation.
+    if (source.Inputs.Voxels.IsEmpty() == false)
+        CHECK(voxelContinuations > 0);
     CHECK(analyticVertices > MIXED_PATH_COUNT);
     CHECK(triangleVertices > 0);
     CHECK(lightSamples > MIXED_PATH_COUNT / 2);
@@ -627,7 +634,83 @@ TEST_CASE("A ray graph without the analytic provider rejects a scene with analyt
     CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider);
     CHECK(report.SceneDiagnostics.AnalyticError == renderer::AnalyticSurfaceError::MissingProvider);
     CHECK(report.SceneDiagnostics.ErrorSourceId == source.Surfaces[0].SourceId);
-    // The accepted scene stays drawable after the rejection.
+    renderer::VoxelInstance grid;
+    grid.SourceId = 39;
+    triangles.Voxels = {&grid, 1};
+    CHECK(Submit(graph, source, triangles, 3, report) == rhi::RasterStatus::Unsupported);
+    CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::VoxelProvider);
+    CHECK(report.SceneDiagnostics.ErrorSourceId == grid.SourceId);
+    // The accepted scene stays drawable after both rejections.
     rhi::SubmissionToken completion;
     CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+}
+
+TEST_CASE("Transformed voxel records match V1 and mixed paths see emissive cells",
+          "[render-graph][gpu][mixed-query][voxel-query][reference-compute]")
+{
+    namespace voxel = ludus::content::voxel;
+    voxel::VoxelGrid grid;
+    REQUIRE(voxel::TryParseVoxelSource(R"({"format":"ludus.voxel-source","version":1,"size":[32,16,24],
+        "cellSizeMetres":0.5,"palette":[{"baseColor":[255,0,0]},{"baseColor":[255,255,255],"emission":1}],
+        "boxes":[{"minimum":[16,4,4],"maximum":[28,12,20],"material":2}],
+        "cells":[[16,1,6,1]]})",
+                                       grid)
+                .IsSuccess() == true);
+    Array<uint8> bytes;
+    REQUIRE(voxel::TryCookVoxelGrid(grid, bytes).IsSuccess() == true);
+    renderer::VoxelAsset asset;
+    REQUIRE(asset.Load({bytes.GetData(), bytes.GetSize()}).IsSuccess() == true);
+    const renderer::VoxelInstance instance{39,
+                                           {{{0, 0.25F, 0}, {-0.5F, 0, 0}, {0, 0, 0.25F}}, {-1, -3, 0.25F}},
+                                           &asset};
+    testing::MixedQueryScene source;
+    source.Inputs.Voxels = {&instance, 1};
+    const FixtureOutput output =
+        RunFixture({LUDUS_RG3_MIXED_QUERY_VOXEL_DIRECTORY, "rg2_mixed_query_voxel.lurgrt"}, source);
+    for (uint32 i = 0; i <= MIXED_VOXEL_INSIDE; ++i)
+    {
+        CAPTURE(i);
+        const RecordView record = output.GetCase(i);
+        REQUIRE(record.GetUint(CaseDiagnostics, 1) == MIXED_QUERY_NO_FAILURE);
+        REQUIRE(record.GetUint(CaseSource, 2) == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL);
+        CHECK(record.GetUint(CaseMaterial, 2) == 1);
+        // Independently invert the quarter turn, scale and half-metre cells for the V1 oracle.
+        const math::Vector3d origin = record.GetVector(CaseOrigin);
+        const math::Vector3d direction = record.GetVector(CaseDirection);
+        const voxel::VoxelRay ray{{(origin.Y + 3) * 8, -(origin.X + 1) * 4, (origin.Z - 0.25) * 8},
+                                  {direction.Y * 8, -direction.X * 4, direction.Z * 8},
+                                  record.GetFloat(CaseDirection, 3)};
+        voxel::VoxelRayHit expected;
+        REQUIRE(voxel::RaycastVoxelCells(grid, ray, expected) == voxel::VoxelStatus::Success);
+        REQUIRE(expected.IsHit == true);
+        CHECK(record.GetUint(CasePayload, 0) == expected.CellX);
+        CHECK(record.GetUint(CasePayload, 1) == expected.CellY);
+        CHECK(record.GetUint(CasePayload, 2) == expected.CellZ);
+        CHECK(record.GetUint(CasePayload, 3) == static_cast<uint32>(expected.EnteredFace));
+        CHECK(record.GetUint(CaseMaterial, 0) == expected.Material);
+        CHECK(math::Abs(record.GetFloat(CasePosition, 3) - expected.Distance) <= DISTANCE_TOLERANCE);
+        CHECK(AreNear(record.GetVector(CasePosition), origin + direction * expected.Distance, POSITION_TOLERANCE) ==
+              true);
+        renderer::VoxelInteraction cpu;
+        REQUIRE(renderer::TryTraceVoxels(source.Inputs.Voxels, {origin, direction, 0, ray.MaxDistance}, cpu) == true);
+        CHECK(cpu.Hit.Material == expected.Material);
+        CHECK(cpu.Hit.EnteredFace == expected.EnteredFace);
+        CHECK(cpu.PrimitiveIndex == record.GetUint(CaseIdentity, 2));
+        CHECK(AreNear(record.GetVector(CaseNormal), cpu.NormalWorld, NORMAL_TOLERANCE) == true);
+    }
+    CHECK(output.GetCase(MIXED_VOXEL_CLEAR).GetUint(CaseDiagnostics, 0) == RESULT_MISS);
+    CHECK(output.GetCase(MIXED_VOXEL_BLOCKED).GetUint(CaseDiagnostics, 0) == RESULT_SURFACE);
+    CHECK(output.GetCase(MIXED_VOXEL_EXCLUDE).GetUint(CasePayload, 0) == 17);
+    CHECK(output.GetCase(MIXED_VOXEL_CORRUPT).GetUint(CaseDiagnostics, 1) == LUDUS_SCENE_FAILURE_HIT_RECORD);
+    renderer::RenderGraphSceneDescription description;
+    description.Meshes = {source.Meshes.GetData(), source.Meshes.GetSize()};
+    description.Items = {source.Items.GetData(), source.Items.GetSize()};
+    description.Inputs = source.Inputs;
+    description.HasMaterialInterface = true;
+    renderer::ReferenceCaptureDescription camera;
+    camera.OrthographicCamera = true;
+    core::UniquePtr<renderer::internal::ReferenceJob> job;
+    REQUIRE(renderer::internal::BuildMaterialGraphRayScene(description, camera, CPU_SCENE_BYTES, job) ==
+            rhi::RasterStatus::Ready);
+    CheckPaths(source, job->Scene, output);
 }

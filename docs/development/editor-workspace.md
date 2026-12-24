@@ -817,7 +817,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), [**Voxel Grid**](#place-a-voxel-grid), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1202,6 +1202,26 @@ does not draw analytic surfaces, clicks pass through them to the mesh behind.
 An Analytic Surface needs its own entity, without Renderable, Terrain, Aperture,
 Absorbing Medium or imported geometry. A World holds at most 256 of them. They do not
 collide in Play.
+
+### Place a voxel grid
+
+1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the
+   project, for example in `assets/blocks.luvox`. Keep the file with the project.
+2. Choose **Add World Preset → Voxel Grid**. In **Cooked asset**, enter
+   `assets/blocks.luvox` and choose **Apply Changes**. An empty path or a cleared
+   **Enabled** checkbox leaves the grid out of the view.
+3. Use **Transform** to position the corner at cell (0, 0, 0). You can rotate
+   the grid and scale each axis independently. Keep all three scales nonzero.
+4. Use the **Mixed geometry** ray template for the viewport. Click a visible
+   cell to select its entity and read the cell coordinates, local entry face,
+   palette index and camera distance in metres. A nearer mesh or analytic
+   surface can hide a cell.
+5. Save and reopen the World. Click the same cell again to inspect it. The
+   World stores the asset path and placement. The label belongs to the current pick.
+
+The template displays base color plus emission. Raster and Play omit the
+grid. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
+for query limits and material behavior.
 
 ### Absorbing media
 

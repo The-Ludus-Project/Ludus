@@ -847,6 +847,15 @@ bool ViewportObjectInteraction::refreshMeshBounds()
     mMeshBoundsIdentity = scene.Identity;
     return true;
 }
+void ViewportObjectInteraction::SetVoxelsShown(bool areShown)
+{
+    if (mAreVoxelsShown != areShown)
+    {
+        mAreVoxelsShown = areShown;
+        mAnalyticSurfacePick = {};
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
 {
     if (mAreAnalyticSurfacesShown != areShown)
@@ -866,11 +875,17 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
-    if (mAreAnalyticSurfacesShown == false || framePixel.contains(positionPixel) == false ||
-        describe(framePixel, worldToClip) == false ||
+    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false) ||
+        framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
-        TryPickAnalyticSurface(mPreviewOrNull->Scene(), rayWorld, distance, clipToWorld, mAnalyticSurfacePick) == false)
+        TryPickAnalyticSurface(mPreviewOrNull->Scene(),
+                               rayWorld,
+                               distance,
+                               clipToWorld,
+                               mAnalyticSurfacePick,
+                               mAreAnalyticSurfacesShown,
+                               mAreVoxelsShown) == false)
     {
         return meshId;
     }

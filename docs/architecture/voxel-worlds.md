@@ -2,7 +2,9 @@
 
 **Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3784)
 
-Ludus has no voxel geometry today. This page plans it for three consumers:
+Ludus cooks bounded grids and traces them through the
+[voxel query provider](../development/render-graph-authoring.md#trace-voxel-grids).
+The remaining phases extend this work to three uses.
 
 - **Rendering research.** A voxel grid is another surface that an unchanged path
   tracer can query beside meshes, analytic shapes and distance fields.

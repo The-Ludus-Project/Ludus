@@ -1,0 +1,17 @@
+#include "scene_shader.luslh"
+
+// Inspect the nearest World surface with a deterministic pixel-centre ray.
+float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
+{
+    Ray ray = MakeCameraRay(launch, float32x2(0.5));
+    SceneInteraction hit;
+    SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => hit);
+    if (status == SceneQuery::Miss)
+        return EvaluateEnvironment(scene, ray.DirectionWorld);
+    if (status != SceneQuery::Surface)
+        return float32x3(0);
+    MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
+    float32x3 emission = EvaluateInteractionEmission(scene = scene, queries <=> queries, interaction = hit,
+                                                    directionAwayWorld = -ray.DirectionWorld);
+    return material.BaseColor + emission;
+}

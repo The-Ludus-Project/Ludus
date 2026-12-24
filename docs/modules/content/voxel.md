@@ -10,7 +10,10 @@ share. Both modules depend only on Foundation, build for native and browser
 targets and are installed in the SDK.
 
 This is phase V1 of the [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model).
-Rendering, World placement, editing and collision come in later phases.
+The [V2 query provider](../../development/render-graph-authoring.md#trace-voxel-grids)
+reads these same bytes for CPU queries and GPU rendering. You can
+[place a cooked grid in the Editor](../../development/editor-workspace.md#place-a-voxel-grid).
+Cell editing and collision remain future work.
 
 ## Cells, palette and limits
 

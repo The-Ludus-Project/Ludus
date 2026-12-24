@@ -91,6 +91,15 @@
     },
     {
       "kind": "graph",
+      "identity": "mixed-geometry",
+      "label": "Mixed geometry — meshes, analytic shapes and voxels",
+      "category": "ray-traced",
+      "requirements": ["compute-ray-tracing"],
+      "keywords": ["voxel", "LUVOX", "sphere", "plane", "ray tracing"],
+      "description": "Trace one camera ray per pixel and display the nearest surface's unlit base color and emission. Select a voxel to inspect its cell, face, material and distance. Requires Metal or Vulkan compute."
+    },
+    {
+      "kind": "graph",
       "identity": "simple-compute-ray-tracing",
       "label": "Simple compute ray tracing — triangle loop",
       "category": "ray-traced",

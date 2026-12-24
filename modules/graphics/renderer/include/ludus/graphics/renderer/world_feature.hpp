@@ -24,9 +24,10 @@ enum class WorldFeature : foundation::uint8
     CloudLayer,
     /// Analytic spheres and unbounded planes of the World.
     AnalyticSurfaces,
+    VoxelGrids, ///< Cooked grids drawn by v2 queries.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 5;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 6;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -116,6 +117,16 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Approximation = "Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes "
                          "of the same graph omit them.",
     };
+    constexpr WorldFeatureDescription VOXEL_GRIDS
+    {
+        .Name = "Voxel grids",
+        .Function = "TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)",
+        .Callback =
+            "Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries.",
+        .Omission = "The World's voxel assets are not drawn.",
+        .Approximation = "Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster "
+                         "passes omit the grid.",
+    };
     switch (feature)
     {
         case WorldFeature::AtmosphereSky:
@@ -126,6 +137,8 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
             return AURORA;
         case WorldFeature::CloudLayer:
             return CLOUD_LAYER;
+        case WorldFeature::VoxelGrids:
+            return VOXEL_GRIDS;
         case WorldFeature::AnalyticSurfaces:
             return ANALYTIC_SURFACES;
     }

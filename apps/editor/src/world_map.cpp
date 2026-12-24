@@ -186,7 +186,7 @@ constexpr usize BOX_CORNER_COUNT = 8;
     const bool isAnalyticSurface =
         (isBuiltIn == true && components.contains(GetAnalyticSurfaceComponentId()) == true) ||
         (sceneOrNull != nullptr && IsAttached(components, sceneOrNull->AnalyticSurfaceBinding) == true);
-    if (isAnalyticSurface == true ||
+    if ((isBuiltIn == true && components.contains(GetVoxelComponentId()) == true) || isAnalyticSurface == true ||
         ReadWorldRenderable(entity, renderableBinding).Source != WorldRenderableSource::None)
     {
         return WorldMapLayer::Objects;
