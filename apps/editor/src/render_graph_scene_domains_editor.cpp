@@ -18,7 +18,9 @@ namespace
 {
 constexpr int32 CLASSES_PER_ROW = 2;
 constexpr int32 ROWS_PER_ROLE = 1 + (static_cast<int32>(format::SCENE_CLASS_COUNT) + 1) / CLASSES_PER_ROW;
-constexpr int32 CLASS_INDENT = 20;
+constexpr int32 CLASS_INDENT = 12;
+/// Gap between columns that still fits the narrowest Properties dock.
+constexpr int32 COLUMN_SPACING = 4;
 
 QString DescribeIntent(uint32 intent)
 {
@@ -44,12 +46,13 @@ QString DescribeIntent(uint32 intent)
 }
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): authored intent, then the one suggested from the passes.
 RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
                                                              uint32 suggestedIntent,
                                                              const QString& problem,
                                                              QWidget* parentOrNull)
-    : QWidget(parentOrNull), mIntent(intent), mSuggestedIntent(suggestedIntent), mRoles{}, mClasses{},
-      mSuggest(new QPushButton(QStringLiteral("Declare What This Graph Uses"), this)),
+    : QWidget(parentOrNull), mIntent(intent), mSuggestedIntent(suggestedIntent),
+      mSuggest(new QPushButton(QStringLiteral("Declare Used Roles"), this)),
       mClear(new QPushButton(QStringLiteral("Clear Domains"), this)), mMessage(new QLabel(this))
 {
     setObjectName(QStringLiteral("renderGraphSceneDomainsEditor"));
@@ -58,6 +61,7 @@ RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     QGridLayout* grid = new QGridLayout;
+    grid->setHorizontalSpacing(COLUMN_SPACING);
     grid->setColumnMinimumWidth(0, CLASS_INDENT);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(2, 1);

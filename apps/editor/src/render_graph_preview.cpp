@@ -3522,7 +3522,7 @@ bool RenderGraphPreview::GetObjectParticipation(renderer::SceneExtraction extrac
                                                 QVector<RenderGraphParticipationRow>& outRows) const
 {
     const State& state = *mState;
-    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
     const RenderGraphWorldMembers* membersOrNull =
         state.FindMembersOrNull(GetSceneParticipationReport(extraction).SceneRevision);
     if (activeOrNull == nullptr || membersOrNull == nullptr)
@@ -3548,7 +3548,7 @@ bool RenderGraphPreview::GetObjectParticipation(renderer::SceneExtraction extrac
 QByteArray RenderGraphPreview::GetParticipationIdentity() const
 {
     const State& state = *mState;
-    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
     const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
     QByteArray identity;
     for (const uint64 value : {state.Session,

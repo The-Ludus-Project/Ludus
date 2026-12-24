@@ -16,7 +16,8 @@ struct RenderGraphWorldMembers final
     QVector<PreviewObject> Objects;                   ///< Items; the SourceId of entry i is i + 1.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces; ///< Analytic surfaces with their own SourceId.
 
-    /// SourceIds of every member that belongs to a World object, in extraction order; empty when it has none.
+    /// SourceIds of every member that belongs to a World object, including a terrain's water, in extraction order;
+    /// empty when it has none.
     [[nodiscard]] QVector<foundation::uint64> FindSourceIds(const QString& objectId) const;
 };
 } // namespace ludus::editor

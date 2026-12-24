@@ -38,16 +38,17 @@ struct Step final
     const char* Name = "";
     foundation::uint32 Members = 0; ///< The plate when 1, the plate then the pane when 2.
     bool IsAway = false;            ///< The camera looks past every member.
-    renderer::ScenePassActivity Pane = renderer::ScenePassActivity::SkippedEmpty; ///< The opaque pass always clears.
-    bool HasTriangle = false;                                                     ///< Otherwise only the background.
-    Color Center{};                                                               ///< With HasTriangle.
+    /// Skipped without a pane; one outside the view keeps its pass. The opaque pass always clears.
+    renderer::ScenePassActivity Pane = renderer::ScenePassActivity::SkippedEmpty;
+    bool HasTriangle = false; ///< Otherwise only the background.
+    Color Center{};           ///< With HasTriangle.
 };
 inline constexpr foundation::usize STEP_COUNT = 7;
 inline constexpr foundation::StaticArray<Step, STEP_COUNT> STEPS{{
     {"empty", 0, false, renderer::ScenePassActivity::SkippedEmpty, false, {}},
     {"add", 1, false, renderer::ScenePassActivity::SkippedEmpty, true, PLATE_COLOR},
     {"add pane", 2, false, renderer::ScenePassActivity::Encoded, true, BLENDED_COLOR},
-    {"off camera", 2, true, renderer::ScenePassActivity::SkippedEmpty, false, {}},
+    {"off camera", 2, true, renderer::ScenePassActivity::Encoded, false, {}},
     {"remove pane", 1, false, renderer::ScenePassActivity::SkippedEmpty, true, PLATE_COLOR},
     {"reinsert pane", 2, false, renderer::ScenePassActivity::Encoded, true, BLENDED_COLOR},
     {"remove all", 0, false, renderer::ScenePassActivity::SkippedEmpty, false, {}},

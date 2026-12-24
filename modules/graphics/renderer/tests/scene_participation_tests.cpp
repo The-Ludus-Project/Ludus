@@ -424,10 +424,13 @@ TEST_CASE("Repeated identities and unreadable layouts are reported for every rol
     CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[1], SceneRole::Blocker, {}).Status ==
           SceneParticipation::Unsupported);
     // An unbounded plane is never outside a view; a sphere is tested by its bounds.
+    // Both kinds are assigned below; the enum has no zero value.
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     StaticArray<renderer::AnalyticSurface, 2> surfaces{};
     surfaces[0].SourceId = OPAQUE_ID + 2;
     surfaces[0].Kind = renderer::AnalyticSurfaceKind::Plane;
     surfaces[1].SourceId = OPAQUE_ID + 3;
+    surfaces[1].Kind = renderer::AnalyticSurfaceKind::Sphere;
     surfaces[0].ShapeToWorld.Translation.X = OFF_CAMERA_X;
     surfaces[1].ShapeToWorld.Translation.X = OFF_CAMERA_X;
     renderer::SceneShaderInputs inputs;

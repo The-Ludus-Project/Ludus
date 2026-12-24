@@ -253,9 +253,10 @@ RenderGraphSceneParticipationView::RenderGraphSceneParticipationView(QWidget* pa
     mRepair->setObjectName(QStringLiteral("renderGraphParticipationRepair"));
     actions->addWidget(mOpenPass);
     actions->addWidget(mEditDomains);
-    actions->addWidget(mRepair);
     actions->addStretch();
     layout->addLayout(actions);
+    // On its own line, so the row above fits a narrow dock.
+    layout->addWidget(mRepair, 0, Qt::AlignLeft);
 
     const auto requestPass = [this]() {
         const RenderGraphParticipationRow* rowOrNull = findCurrentRowOrNull();
@@ -284,10 +285,13 @@ RenderGraphSceneParticipationView::RenderGraphSceneParticipationView(QWidget* pa
 void RenderGraphSceneParticipationView::SetSnapshot(const RenderGraphParticipationSnapshot& snapshot)
 {
     mSnapshot = snapshot;
+    // Without a graph or an object the panel is one hint, so it leaves a small dock to the lists around it.
+    const bool hasObject = snapshot.ObjectId.isEmpty() == false;
     mPlan->setText(snapshot.HasGraph == true ? snapshot.Plan : QStringLiteral("No graph draws the World yet."));
+    mPlan->setVisible(snapshot.HasGraph == true || hasObject == true);
     mReplacement->setText(snapshot.Replacement);
     mReplacement->setVisible(snapshot.Replacement.isEmpty() == false);
-    QString object = snapshot.ObjectId.isEmpty() == true
+    QString object = hasObject == false
                          ? QStringLiteral("Right-click an object in the World and choose Show Render Participation.")
                          : QStringLiteral("Object: %1").arg(snapshot.ObjectName);
     if (snapshot.HasGraph == true && snapshot.Members == 0)
@@ -298,11 +302,12 @@ void RenderGraphSceneParticipationView::SetSnapshot(const RenderGraphParticipati
                             .arg(snapshot.PendingMembers);
     }
     mObject->setText(object);
-    mShowObject->setEnabled(snapshot.ObjectId.isEmpty() == false);
-    mEditDomains->setEnabled(snapshot.HasGraph);
+    mShowObject->setVisible(hasObject);
+    mOpenPass->setVisible(hasObject);
+    mEditDomains->setVisible(snapshot.HasGraph);
     {
         const QSignalBlocker blocker(mExtraction);
-        mExtraction->setEnabled(snapshot.HasNewerExtraction);
+        mExtraction->setVisible(hasObject == true && snapshot.HasNewerExtraction == true);
         if (snapshot.HasNewerExtraction == false)
         {
             mExtraction->setCurrentIndex(0);
@@ -378,14 +383,20 @@ void RenderGraphSceneParticipationView::refreshDetail()
                              ? QString()
                              : QStringLiteral("This World extraction has no drawable content for the object. It may be "
                                               "hidden, removed, or an entity without a mesh, such as a light."));
+        mDetail->setVisible(mDetail->text().isEmpty() == false);
         return;
     }
     mDetail->setText(DescribeSceneParticipation(rowOrNull->Record, rowOrNull->Pass));
+    mDetail->show();
     if (hasRepair == true)
     {
+        const QString sceneClass = GetSceneClassName(rowOrNull->Record.Class);
+        const QString role = GetSceneRoleName(rowOrNull->Record.Role);
         mRepair->setText(
-            (isIncluded == true ? QStringLiteral("Include %1 as %2") : QStringLiteral("Exclude %1 as %2..."))
-                .arg(GetSceneClassName(rowOrNull->Record.Class), GetSceneRoleName(rowOrNull->Record.Role)));
+            (isIncluded == true ? QStringLiteral("Include %1") : QStringLiteral("Exclude %1...")).arg(sceneClass));
+        mRepair->setToolTip((isIncluded == true ? QStringLiteral("Include %1 objects in the Scene's %2 role.")
+                                                : QStringLiteral("Exclude %1 objects from the Scene's %2 role."))
+                                .arg(sceneClass, role));
     }
 }
 } // namespace ludus::editor

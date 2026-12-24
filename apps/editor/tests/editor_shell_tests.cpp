@@ -748,6 +748,7 @@ TEST_CASE("A World object opens its render participation and the panel selects i
     back->click();
     CHECK(world->GetSelectedEntity() == first);
     CHECK(well.IsDocumentCurrent(world) == true);
+    REQUIRE(world->Save() == true);
     CloseWindow(window);
 }
 

@@ -418,6 +418,34 @@ TEST_CASE("The participation panel separates culling, exclusion, approximation a
     CHECK(repairs.last().last().toBool() == false);
 }
 
+TEST_CASE("The participation panel is one hint until an object is chosen and then fits a narrow dock",
+          "[editor][render-graph][scene-domains][layout]")
+{
+    constexpr int32 NARROW_DOCK_WIDTH = 240;
+    RenderGraphSceneParticipationView view;
+    view.resize(NARROW_DOCK_WIDTH, 400);
+    view.show();
+    for (const QPushButton* button : view.findChildren<QPushButton*>())
+    {
+        INFO(button->objectName().toStdString());
+        CHECK(button->isVisible() == false);
+    }
+    RenderGraphParticipationSnapshot snapshot;
+    snapshot.HasGraph = true;
+    snapshot.Plan = QStringLiteral("Drawing: main.lurender.json#Default, build 0123456789ab, World revision 7");
+    snapshot.ObjectId = QStringLiteral("house");
+    snapshot.HasNewerExtraction = true;
+    renderer::SceneParticipationRecord unsupported =
+        MakeRecord(format::SceneRole::Receiver, renderer::SceneParticipation::Unsupported, format::ABSENT);
+    unsupported.IsDeclared = true;
+    unsupported.Class = format::SceneClass::Transparent;
+    snapshot.Members = 1;
+    snapshot.Drawing = MakeRenderGraphParticipationRows({unsupported}, {});
+    view.SetSnapshot(snapshot);
+    QCoreApplication::processEvents();
+    CHECK(view.minimumSizeHint().width() <= NARROW_DOCK_WIDTH);
+}
+
 TEST_CASE("The participation panel tells an empty World from one that is still loading",
           "[editor][render-graph][scene-domains]")
 {

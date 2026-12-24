@@ -43,10 +43,10 @@ private:
 
     foundation::uint32 mIntent;
     foundation::uint32 mSuggestedIntent;
-    foundation::StaticArray<QCheckBox*, content::render_graph_format::SCENE_ROLE_COUNT> mRoles;
+    foundation::StaticArray<QCheckBox*, content::render_graph_format::SCENE_ROLE_COUNT> mRoles{};
     foundation::StaticArray<foundation::StaticArray<QCheckBox*, content::render_graph_format::SCENE_CLASS_COUNT>,
                             content::render_graph_format::SCENE_ROLE_COUNT>
-        mClasses;
+        mClasses{};
     QPushButton* mSuggest;
     QPushButton* mClear;
     QLabel* mMessage;

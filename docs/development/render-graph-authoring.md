@@ -7490,7 +7490,7 @@ A graph without `domains` builds the same package as before.
    classes is excluded.
 3. Save and build. Undo and redo treat each change as one step.
 
-After a build is drawing, **Declare What This Graph Uses** fills in the roles
+After a build is drawing, **Declare Used Roles** fills in the roles
 that its passes serve. **Clear Scene Domains** removes the declaration.
 
 #### What each pass serves
@@ -7546,8 +7546,9 @@ is not drawing yet.
 A raster pass with nothing to draw is skipped only when skipping cannot be seen:
 each attachment either keeps its loaded contents or is discarded afterwards. A
 pass that clears still runs, so exports, history and readback never show an
-earlier frame. Adding the first object reuses the prepared generation without
-compiling. Hosts read the outcome of each pass from
+earlier frame. Objects outside the camera's view still count, so moving the
+camera never skips a pass. Adding the first object reuses the prepared
+generation without compiling. Hosts read the outcome of each pass from
 `RenderGraph::GetSceneParticipationReport` and one object's records from
 `GetSceneParticipation`.
 
@@ -13016,6 +13017,12 @@ What each fixture establishes:
   each activation it reads the exported color back through the RHI and compares
   every byte with the compiled-header frame. The masked graph must also keep its
   covered half and leave the discarded half at the cleared background.
+- The native consumer also edits a World in one activated `scene_domains` graph:
+  empty, one plate, off camera, back in view, a transparent pane, both removed and
+  the plate inserted again. After each edit it compares the pass report, the
+  plate's roles and the pixels with the table in
+  `tests/sdk_consumer/scene_lifecycle.h`, and checks that no pipeline was
+  prepared. An Editor preview test runs the same table.
 - Editor `[render-graph]` tests cover canonical JSON bytes, draft/save separation,
   undo coalescing, save conflicts, snapshots and diagnostic navigation. They run
   the real CLI to check that the editor and CLI produce the same plan and the same

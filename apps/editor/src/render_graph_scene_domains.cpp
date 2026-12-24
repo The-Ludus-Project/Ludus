@@ -222,6 +222,7 @@ uint32 MakeSceneIntentFromServices(const QVector<uint32>& services) noexcept
     return intent;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the drawing configuration, then an operation in it.
 bool FindRenderGraphOperationSource(const RenderGraphDocument& document,
                                     const QString& configuration,
                                     const QString& operation,
@@ -260,7 +261,7 @@ bool FindRenderGraphOperationSource(const RenderGraphDocument& document,
         return false;
     }
     source.Node = parts.last();
-    outSource = source;
+    outSource = foundation::Move(source);
     return true;
 }
 } // namespace ludus::editor

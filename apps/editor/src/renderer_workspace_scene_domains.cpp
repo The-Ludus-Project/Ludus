@@ -11,6 +11,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QTimer>
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/render_graph_preview.h"
@@ -137,7 +139,7 @@ void RendererWorkspace::addSceneDomainActions(QMenu& inoutMenu, const QJsonObjec
         editNodeOnCanvas({}, QString::fromLatin1(RENDER_GRAPH_SCENE_DOMAINS_FIELD));
     });
     const uint32 suggested = findSuggestedSceneIntent();
-    QAction* declare = menu->addAction(QStringLiteral("Declare What This Graph Uses"));
+    QAction* declare = menu->addAction(QStringLiteral("Declare Used Roles"));
     declare->setObjectName(QStringLiteral("renderGraphDeclareSceneDomainsAction"));
     declare->setEnabled(canEdit == true && suggested != 0);
     declare->setToolTip(suggested != 0 ? QStringLiteral("Declare the roles and classes that the drawing graph serves.")
@@ -153,6 +155,7 @@ void RendererWorkspace::addSceneDomainActions(QMenu& inoutMenu, const QJsonObjec
 
 void RendererWorkspace::setupSceneParticipation()
 {
+    mSceneParticipation->hide();
     connect(mSceneParticipation,
             &RenderGraphSceneParticipationView::PassRequested,
             this,
@@ -268,6 +271,18 @@ void RendererWorkspace::ShowObjectParticipation(const QString& objectId, const Q
     mParticipationIdentity.clear();
     refreshSceneParticipation();
     mSceneParticipation->setFocus(Qt::OtherFocusReason);
+    // The rows may have changed the panel's height, so scroll the hosting dock after its layout has run.
+    QTimer::singleShot(0, mSceneParticipation, [this]() {
+        for (QWidget* ancestor = mSceneParticipation->parentWidget(); ancestor != nullptr;
+             ancestor = ancestor->parentWidget())
+        {
+            if (QScrollArea* scroll = qobject_cast<QScrollArea*>(ancestor); scroll != nullptr)
+            {
+                scroll->ensureWidgetVisible(mSceneParticipation);
+                return;
+            }
+        }
+    });
 }
 
 void RendererWorkspace::refreshSceneParticipation()
@@ -324,5 +339,7 @@ void RendererWorkspace::refreshSceneParticipation()
     }
 #endif
     mSceneParticipation->SetSnapshot(snapshot);
+    // With neither a drawing graph nor an object it has nothing to say, so the lists around it keep the space.
+    mSceneParticipation->setVisible(snapshot.HasGraph == true || mParticipationObject.isEmpty() == false);
 }
 } // namespace ludus::editor

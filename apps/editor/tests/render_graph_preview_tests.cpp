@@ -8,6 +8,7 @@
 #include "../../../tests/sdk_consumer/scene_lifecycle.h"
 #include "editor_default_graph.h"
 #include "editor_renderer_static.h"
+#include "entropy_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/captured_image_view.h"
 #include "internal/code_document_tab.h"
@@ -61,6 +62,7 @@
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_surface_bake.h"
+#include "internal/world_terrain.h"
 #include "internal/world_workspace.h"
 #include "orbital_atmosphere_probes.hpp"
 #include "renderer_composite.h"
@@ -1222,12 +1224,14 @@ TEST_CASE("A World with more distinct per-draw values than a technique admits na
 TEST_CASE("A World object names every extracted item made from it", "[editor][render-graph][preview][scene-domains]")
 {
     RenderGraphWorldMembers members;
-    members.Objects.resize(3);
+    members.Objects.resize(4);
     members.Objects[0].Id = QStringLiteral("house");
     members.Objects[1].Id = QStringLiteral("tree");
     members.Objects[2].Id = QStringLiteral("house");
     CHECK(members.FindSourceIds(QStringLiteral("house")) == QVector<uint64>{1, 3});
     CHECK(members.FindSourceIds(QStringLiteral("missing")).isEmpty() == true);
+    members.Objects[3].Id = GetTerrainWaterObjectId(QStringLiteral("tree"));
+    CHECK(members.FindSourceIds(QStringLiteral("tree")) == QVector<uint64>{2, 4});
 }
 
 #if defined(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)
@@ -1275,8 +1279,12 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
         const bool isPresented = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision; });
         INFO(preview.GetStatus().toStdString());
         REQUIRE(isPresented == true);
-        CHECK(lifecycle::MatchesReport(step, preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing)) ==
-              true);
+        const renderer::SceneParticipationReport drawing =
+            preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+        INFO("Members " << drawing.Members << ", outside " << drawing.MembersOutsideView << ", passes "
+                        << drawing.PassCount << ", pane activity "
+                        << static_cast<uint32>(drawing.Passes[lifecycle::PANE_PASS].Activity));
+        CHECK(lifecycle::MatchesReport(step, drawing) == true);
         QVector<RenderGraphParticipationRow> rows;
         REQUIRE(preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, plate.Id, rows) == true);
         CHECK(rows.isEmpty() == (step.Members == 0));
@@ -1295,7 +1303,6 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
 }
 #endif
 
-#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Scene participation follows a saved World through empty, added, off-camera, removed and reinserted objects",
           "[editor][render-graph][preview][scene-domains]")
 {
@@ -1304,47 +1311,38 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     {
         SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
     }
-    QFile schemaFile(QStringLiteral(":/world-demo/world.schema.json"));
-    REQUIRE(schemaFile.open(QIODevice::ReadOnly) == true);
-    const QByteArray schema = schemaFile.readAll();
-    const std::string_view level = ludus::world_demo::ExampleLevel();
-    const QByteArray populated(level.data(), static_cast<qsizetype>(level.size()));
+    QTemporaryDir project;
+    QByteArray schema;
     QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
     // Every step loads the World from saved bytes, as opening the project does.
-    const auto load = [&schema, &error](const QByteArray& bytes, WorldDocument& outWorld, RenderScene& outScene) {
-        REQUIRE(outWorld.LoadSchema(schema, error) == true);
-        REQUIRE(outWorld.Load(bytes, error) == true);
-        REQUIRE(RenderScene::Load({}, outWorld, outScene, error) == true);
-    };
+    const auto load =
+        [&schema, &error, &project](const QByteArray& bytes, WorldDocument& outWorld, RenderScene& outScene) {
+            REQUIRE(outWorld.LoadSchema(schema, error) == true);
+            REQUIRE(outWorld.Load(bytes, error) == true);
+            REQUIRE(RenderScene::Load(project.path(), outWorld, outScene, error, false) == true);
+        };
     WorldDocument world;
-    RenderScene scene;
-    load(populated, world, scene);
-    REQUIRE(scene.Objects.isEmpty() == false);
-    const QString objectId = scene.Objects.first().Id;
-    QStringList objects;
-    for (const PreviewObject& object : scene.Objects)
-    {
-        objects.append(object.Id);
-    }
-    const qsizetype objectCount = scene.Objects.size();
-    PreviewViewOptions options;
-    options.Camera = scene.DefaultCamera;
-    options.Width = WIDTH;
-    options.Height = HEIGHT;
-    options.ShouldUseConventionalDepth = true;
-    renderer::ViewDescription view;
-    REQUIRE(scene.View(options, view, error) == true);
-    renderer::ViewDescription away = view;
-    // Four half-widths to the right in clip space: every object leaves the view at any depth.
-    constexpr float32 CLIP_SHIFT = 4;
-    for (math::Vector4& column : away.WorldToClip.Columns)
-    {
-        column.X += CLIP_SHIFT * column.W;
-    }
-    const bool isRemoved = world.RemoveEntities(objects, error);
-    INFO(error.toStdString());
-    REQUIRE(isRemoved == true);
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
     const QByteArray emptied = QJsonDocument(world.Draft()).toJson();
+    QString objectId;
+    REQUIRE(CreateWorldObject(world, tests::MakeFixedEntropySource(), QStringLiteral("Cube"), objectId, error) == true);
+    const QByteArray populated = QJsonDocument(world.Draft()).toJson();
+    REQUIRE(world.RemoveEntities({objectId}, error) == true);
+    const QByteArray removed = QJsonDocument(world.Draft()).toJson();
+    // An orthographic view four units wide holds the unit cube at mid depth.
+    constexpr float32 LATERAL_SCALE = .5F;
+    constexpr float32 DEPTH_SCALE = .25F;
+    constexpr float32 MIDDLE_DEPTH = .5F;
+    renderer::ViewDescription view;
+    view.WorldToClip.Columns[0].X = LATERAL_SCALE;
+    view.WorldToClip.Columns[1].Y = LATERAL_SCALE;
+    view.WorldToClip.Columns[2].Z = DEPTH_SCALE;
+    view.WorldToClip.Columns[3].Z = MIDDLE_DEPTH;
+    renderer::ViewDescription away = view;
+    constexpr float32 AWAY_CLIP_OFFSET = 4;
+    away.WorldToClip.Columns[3].X = AWAY_CLIP_OFFSET;
 
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
@@ -1390,7 +1388,7 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     const QImage populatedImage = draw();
     CHECK(populatedImage != emptyImage);
     report = preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
-    CHECK(report.Members == objectCount);
+    CHECK(report.Members == 1);
     REQUIRE(getReceivers().size() == 1);
     CHECK(getReceivers().first().Record.Status == renderer::SceneParticipation::Covered);
     CHECK(getReceivers().first().Pass.isEmpty() == false);
@@ -1398,12 +1396,12 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     // Off camera, the object stays a member and only its primary draw is culled.
     show(populated, away);
     CHECK(draw() == emptyImage);
-    CHECK(preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).Members == objectCount);
+    CHECK(preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).Members == 1);
     REQUIRE(getReceivers().size() == 1);
     CHECK(getReceivers().first().Record.Status == renderer::SceneParticipation::Covered);
     CHECK(getReceivers().first().Record.IsOutsideView == true);
 
-    show(emptied, view);
+    show(removed, view);
     CHECK(draw() == emptyImage);
     CHECK(getReceivers().isEmpty() == true);
     show(populated, view);
@@ -1415,8 +1413,6 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     preview.Detach();
     CHECK(preview.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).SceneRevision == 0);
 }
-#endif
-
 #if defined(LUDUS_EDITOR_MODEL_PACKAGE)
 TEST_CASE("Native preview retains the presented frame across sparse encoder budget rejection and recovery",
           "[editor][render-graph][preview][encoder-budget]")
@@ -2136,7 +2132,7 @@ TEST_CASE("A broken role is repaired from its object without editing a shader, t
     QPushButton* repairOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationRepair"));
     REQUIRE(repairOrNull != nullptr);
     CHECK(repairOrNull->isHidden() == false);
-    CHECK(repairOrNull->text() == QStringLiteral("Include Opaque as Blocker"));
+    CHECK(repairOrNull->text() == QStringLiteral("Include Opaque"));
     repairOrNull->click();
     CHECK(readIntent(document) == repaired);
     CHECK(document.GetFiles() == QStringList{root});

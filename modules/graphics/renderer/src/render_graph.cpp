@@ -2296,7 +2296,7 @@ struct RenderGraph::State final
     struct SceneMembersView final
     {
         const internal::SceneMemberTable* TableOrNull = nullptr;
-        BorrowedView<const ViewDescription> Cameras{};
+        BorrowedView<const ViewDescription> Cameras;
         uint64 Revision = 0;
     };
     [[nodiscard]] SceneMembersView GetMembers(SceneExtraction extraction) const noexcept

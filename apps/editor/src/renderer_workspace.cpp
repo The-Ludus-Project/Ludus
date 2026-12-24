@@ -7540,7 +7540,7 @@ void RendererWorkspace::ServicePreview()
                                         : hasVisibleConsumer == true ? RenderGraphPreviewWork::Render
                                                                      : RenderGraphPreviewWork::Prepare;
     preview.Tick(static_cast<foundation::float64>(preparationTimer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND, work);
-    if (mSceneParticipation->isVisible() == true)
+    if (mPreviewPage->isVisible() == true)
     {
         refreshSceneParticipation();
     }
