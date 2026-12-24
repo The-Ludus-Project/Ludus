@@ -378,7 +378,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         // 99 pixels per world unit with the panel open, too few for the final edit's window).
         // Use the shortcut: each tool window added to View moves the Bottom Panel row down, and a click at its old
         // place opened the Toolbars submenu and left the menu over the viewport.
-        await page.keyboard.press('Control+j', {delay: 50}); // View > Bottom Panel.
+        await page.keyboard.press('ControlOrMeta+j', {delay: 50}); // View > Bottom Panel.
         await page.waitForTimeout(200);
         await rendered(page);
         assert.equal(await canvas(page).getAttribute('data-api'), api);
