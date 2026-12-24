@@ -18,7 +18,7 @@ namespace
 LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER_GRAPHS, "FirstPersonPlayerGraphs");
 // The macOS player draws Metal; another cooked profile is unavailable here.
 constexpr std::string_view PLAYER_PROFILE = "metal";
-constexpr std::string_view ENGINE_RASTER_NAME = "Engine Raster";
+[[maybe_unused]] constexpr std::string_view ENGINE_RASTER_NAME = "Engine Raster";
 // Choices named in one rejection; the full list stays in the table.
 constexpr usize MAX_LISTED_CHOICES = 16;
 
