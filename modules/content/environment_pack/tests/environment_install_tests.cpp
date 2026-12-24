@@ -83,7 +83,8 @@ content::Digest HashTree(const std::string& root)
             return;
         }
         content::Hasher hasher;
-        const std::string_view relative = entry.Path.substr(state.Root.size());
+        std::string_view relative = entry.Path;
+        relative.remove_prefix(state.Root.size());
         const bool isRead = test_support::ReadFile(entry.Path, bytes);
         const std::string_view text = bytes.GetView();
         state.IsOk = state.IsOk == true && isRead == true &&
@@ -203,6 +204,7 @@ void RequireInstalled(const Outcome& outcome)
 void RequireRejected(const Workspace& workspace,
                      const EnvironmentProjectSource& source,
                      PackFindingCode code,
+                     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the binding, then the message text.
                      std::string_view binding,
                      std::string_view message)
 {

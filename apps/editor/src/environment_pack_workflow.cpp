@@ -97,6 +97,7 @@ constexpr qsizetype SHOWN_DIGEST_DIGITS = 16;
 } // namespace
 
 EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
+                                                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): project first.
                                                  const QString& projectRoot,
                                                  const QString& library)
     : QDialog(parentOrNull), mProjectRoot(projectRoot), mPackList(new QListWidget(this)), mDetails(new QLabel(this)),

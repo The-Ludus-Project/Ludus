@@ -56,6 +56,7 @@ constexpr std::string_view PROJECT = R"({
 })";
 
 /// MANIFEST or PROJECT with one spelling replaced; the spelling must occur.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the source, then the spelling to replace.
 std::string Replace(std::string_view source, std::string_view before, std::string_view after)
 {
     std::string text(source);
