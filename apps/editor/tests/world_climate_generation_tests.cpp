@@ -518,18 +518,20 @@ TEST_CASE("Two saved seasonal starts replay in standalone Play with the same pla
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
+    // The workspace refuses paths through a link, and macOS reaches its temporary folder through one.
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
     const QString relative = u"seasons.world.json"_s;
-    const QString path = directory.filePath(relative);
+    const QString path = QDir(root).filePath(relative);
     REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
                         path) == true);
     QString error;
     {
         WorldDocument world;
-        REQUIRE(LoadSavedProjectWorld(directory.path(), relative, world, error) == true);
+        REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
         WriteTerrainWorld(world, path);
     }
     WorldWorkspace workspace;
-    workspace.SetProject(directory.path(), 1);
+    workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
     QWidget properties;
     workspace.TakePropertiesPanel(&properties)->hide();
@@ -547,8 +549,8 @@ TEST_CASE("Two saved seasonal starts replay in standalone Play with the same pla
         INFO(Find<QLabel>(panel, u"worldEnvironmentStatus"_s).text().toStdString());
         REQUIRE(panel.HasPendingEdits() == false);
         REQUIRE(workspace.Save() == true);
-        const QString snapshot = directory.filePath(season + u".luplay"_s);
-        const bool isPrepared = PrepareSavedPlayableWorld(directory.path(), relative, u"raster"_s, snapshot, error);
+        const QString snapshot = QDir(root).filePath(season + u".luplay"_s);
+        const bool isPrepared = PrepareSavedPlayableWorld(root, relative, u"raster"_s, snapshot, error);
         INFO(error.toStdString());
         REQUIRE(isPrepared == true);
         arguments.append(snapshot);
