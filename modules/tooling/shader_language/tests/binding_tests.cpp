@@ -354,7 +354,7 @@ void WriteWeight(in WriteResources resources, in uint32 edgeIndex)
 {
     resources.Edges[0].Weights[edgeIndex] = 1.0;
 }
-uint32 SampleEdge(in ReadResources resources, inout RayQueryContext inoutQueries)
+uint32 SampleEdge(in ReadResources resources, inout RayQueryContext queries)
 {
     EdgesData edges = resources.Edges[0];
     Edge first = edges.Edges[0];
@@ -362,14 +362,14 @@ uint32 SampleEdge(in ReadResources resources, inout RayQueryContext inoutQueries
     {
         return 0;
     }
-    return SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+    return SampleSceneWeightedIndex(queries <=> queries, weights = edges.Weights);
 }
 )";
         std::string slang;
         const language::LoweringResult result = Lower(source, slang);
         CHECK(result.Bindings.GetSize() == 0);
         CHECK(Contains(slang, "resources.Edges[0u].Weights[edgeIndex] = 1.0"));
-        CHECK(Contains(slang, "return SampleSceneWeightedIndex(inoutQueries, edges.Weights);"));
+        CHECK(Contains(slang, "return SampleSceneWeightedIndex(queries, edges.Weights);"));
         CHECK(Contains(slang, "struct WriteResources") == false);
     }
     SECTION("Read-only elements and resource handles cannot be assigned")

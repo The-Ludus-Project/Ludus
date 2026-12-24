@@ -1238,22 +1238,22 @@ SceneQuery TraceClosestExcludingTriangles(SceneContext scene, inout RayQueryCont
         return SceneQuery::Failure;
     }
     inoutQueries.SurfaceQueries += 1u;
-    Hit hit = Trace(ray.OriginWorld, ray.DirectionWorld, ray.MinDistanceWorld, ray.MaxDistanceWorld, false, excludedTriangles);
+    Hit traced = Trace(ray.OriginWorld, ray.DirectionWorld, ray.MinDistanceWorld, ray.MaxDistanceWorld, false, excludedTriangles);
 #line 1030 "scene_shader.lusl"
-    if (hit.Triangle == 4294967294u)
+    if (traced.Triangle == 4294967294u)
     {
         FailSceneQuery(inoutQueries, 7u);
         return SceneQuery::Failure;
     }
-    if (hit.Triangle == SCENE_INVALID_INDEX)
+    if (traced.Triangle == SCENE_INVALID_INDEX)
     {
 #line 1036 "scene_shader.lusl"
         return SceneQuery::Miss;
     }
 #line 1037 "scene_shader.lusl"
-    uint base = hit.Triangle * 16u;
+    uint base = traced.Triangle * 16u;
     outHit.IncomingRay = ray;
-    outHit.TriangleIndex = hit.Triangle;
+    outHit.TriangleIndex = traced.Triangle;
     outHit.Primitive = asuint(SceneValue(base + 2u).w);
     outHit.InstanceIndex = asuint(SceneValue(base + 3u).w);
     outHit.MaterialIndex = asuint(SceneValue(base).w);
@@ -1262,15 +1262,15 @@ SceneQuery TraceClosestExcludingTriangles(SceneContext scene, inout RayQueryCont
     outHit.MaterialKind = SceneMaterialKind(asuint(SceneValue(base + 5u).w));
     outHit.SourceId = asuint(SceneValue(base + 7u).zw);
     outHit.EmitterIndex = asuint(SceneValue(base + 9u).w);
-    outHit.PositionWorld = PositionWorld(hit.Triangle, hit.Barycentric);
-    outHit.DistanceWorld = hit.DistanceWorld;
+    outHit.PositionWorld = PositionWorld(traced.Triangle, traced.Barycentric);
+    outHit.DistanceWorld = traced.DistanceWorld;
     outHit.PositionErrorWorld = SceneValue(base + 9u).xyz;
     outHit.GeometricNormalWorld = SceneValue(base + 8u).xyz;
-    outHit.ShadingNormalWorld = NormalizeOrZero(((SceneValue(base + 3u).xyz * ((1.0f - hit.Barycentric.x) - hit.Barycentric.y)) + (SceneValue(base + 4u).xyz * hit.Barycentric.x)) + (SceneValue(base + 5u).xyz * hit.Barycentric.y));
+    outHit.ShadingNormalWorld = NormalizeOrZero(((SceneValue(base + 3u).xyz * ((1.0f - traced.Barycentric.x) - traced.Barycentric.y)) + (SceneValue(base + 4u).xyz * traced.Barycentric.x)) + (SceneValue(base + 5u).xyz * traced.Barycentric.y));
 #line 1055 "scene_shader.lusl"
-    outHit.TangentWorld = InterpolateTriangle(hit.Triangle, 10u, hit.Barycentric);
-    outHit.Barycentric = hit.Barycentric;
-    outHit.TexcoordUv = TexcoordUv(hit.Triangle, hit.Barycentric);
+    outHit.TangentWorld = InterpolateTriangle(traced.Triangle, 10u, traced.Barycentric);
+    outHit.Barycentric = traced.Barycentric;
+    outHit.TexcoordUv = TexcoordUv(traced.Triangle, traced.Barycentric);
     outHit.IsFrontFace = dot(outHit.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
     outHit.IsValid = true;
     return SceneQuery::Surface;
@@ -2873,22 +2873,22 @@ bool TryMakeCameraRayFromWorldPosition(RayLaunch launch, float3 positionWorld, o
 #line 2723 "scene_shader.lusl"
         return false;
     }
-    float2 positionClip = float2(dot(offsetEye, horizontalNormalEye), dot(horizontalEye, cross(offsetEye, depthEye))) / determinant;
+    float2 projectedClip = float2(dot(offsetEye, horizontalNormalEye), dot(horizontalEye, cross(offsetEye, depthEye))) / determinant;
 #line 2727 "scene_shader.lusl"
-    if (IsFiniteBits(positionClip) == false)
+    if (IsFiniteBits(projectedClip) == false)
     {
 #line 2728 "scene_shader.lusl"
         return false;
     }
-    Ray ray = MakeCameraRayAtClipPosition(launch, positionClip);
-    if ((IsSceneRayValid(ray) == false) || ((launch.IsOrthographic == false) && (dot(positionEye, ray.DirectionWorld) <= 0.0f)))
+    Ray cameraRay = MakeCameraRayAtClipPosition(launch, projectedClip);
+    if ((IsSceneRayValid(cameraRay) == false) || ((launch.IsOrthographic == false) && (dot(positionEye, cameraRay.DirectionWorld) <= 0.0f)))
     {
 #line 2732 "scene_shader.lusl"
         return false;
     }
 #line 2733 "scene_shader.lusl"
-    outRay = ray;
-    outPositionClip = positionClip;
+    outRay = cameraRay;
+    outPositionClip = projectedClip;
     return true;
 }
 #line 2741 "scene_shader.lusl"

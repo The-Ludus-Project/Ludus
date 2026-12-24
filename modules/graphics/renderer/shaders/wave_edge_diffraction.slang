@@ -1204,22 +1204,22 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene, WaveEdgeConnection connec
     }
     float cycles = pathDifferenceWorld / connection.WavelengthWorld;
     float2 delay = MakeWavePhase(((-2.0f) * PI) * (cycles - floor(cycles)));
-    float2 field = MultiplyWaveField(chainCoefficient * amplitude, delay);
-    WaveJonesAnisotropy anisotropy = LudusWaveEdgeDiffractionZero7();
+    float2 chainField = MultiplyWaveField(chainCoefficient * amplitude, delay);
+    WaveJonesAnisotropy chainAnisotropy = LudusWaveEdgeDiffractionZero7();
     if (isAnyConducting == true)
     {
-        field = MultiplyWaveField(chainMatrix.Isotropic * amplitude, delay);
-        anisotropy.Linear = MultiplyWaveField(chainMatrix.Linear * amplitude, delay);
-        anisotropy.Diagonal = MultiplyWaveField(chainMatrix.Diagonal * amplitude, delay);
-        anisotropy.Rotation = MultiplyWaveField(chainMatrix.Rotation * amplitude, delay);
-        if ((((((IsFiniteBits(anisotropy.Linear.x) == false) || (IsFiniteBits(anisotropy.Linear.y) == false)) || (IsFiniteBits(anisotropy.Diagonal.x) == false)) || (IsFiniteBits(anisotropy.Diagonal.y) == false)) || (IsFiniteBits(anisotropy.Rotation.x) == false)) || (IsFiniteBits(anisotropy.Rotation.y) == false))
+        chainField = MultiplyWaveField(chainMatrix.Isotropic * amplitude, delay);
+        chainAnisotropy.Linear = MultiplyWaveField(chainMatrix.Linear * amplitude, delay);
+        chainAnisotropy.Diagonal = MultiplyWaveField(chainMatrix.Diagonal * amplitude, delay);
+        chainAnisotropy.Rotation = MultiplyWaveField(chainMatrix.Rotation * amplitude, delay);
+        if ((((((IsFiniteBits(chainAnisotropy.Linear.x) == false) || (IsFiniteBits(chainAnisotropy.Linear.y) == false)) || (IsFiniteBits(chainAnisotropy.Diagonal.x) == false)) || (IsFiniteBits(chainAnisotropy.Diagonal.y) == false)) || (IsFiniteBits(chainAnisotropy.Rotation.x) == false)) || (IsFiniteBits(chainAnisotropy.Rotation.y) == false))
         {
 #line 1151 "wave_edge_diffraction.lusl"
             return WaveQuery::Ready;
         }
     }
 #line 1153 "wave_edge_diffraction.lusl"
-    if ((IsFiniteBits(field.x) == false) || (IsFiniteBits(field.y) == false))
+    if ((IsFiniteBits(chainField.x) == false) || (IsFiniteBits(chainField.y) == false))
     {
 #line 1154 "wave_edge_diffraction.lusl"
         return WaveQuery::Ready;
@@ -1286,10 +1286,10 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene, WaveEdgeConnection connec
         }
     }
 #line 1204 "wave_edge_diffraction.lusl"
-    inoutField += field;
-    inoutAnisotropy.Linear += anisotropy.Linear;
-    inoutAnisotropy.Diagonal += anisotropy.Diagonal;
-    inoutAnisotropy.Rotation += anisotropy.Rotation;
+    inoutField += chainField;
+    inoutAnisotropy.Linear += chainAnisotropy.Linear;
+    inoutAnisotropy.Diagonal += chainAnisotropy.Diagonal;
+    inoutAnisotropy.Rotation += chainAnisotropy.Rotation;
     return WaveQuery::Ready;
 }
 #line 1212 "wave_edge_diffraction.lusl"

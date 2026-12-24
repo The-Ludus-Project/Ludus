@@ -132,16 +132,16 @@ bool IsSceneEdgeHitFaceMasked(uint32 triangleIndex)
 /// Check that pointWorld lies on the line through beginWorld and endWorld within its rounding error, and strictly
 /// inside the segment clear of both ends (CheckEdgeHitPlacement in the CPU twin). Ready publishes the error bound;
 /// Invalid means off the line or past an end, Unsupported an interval that touches a vertex (corner diffraction).
-WaveQuery CheckEdgeHitPlacement(float32x3 beginWorld, float32x3 endWorld, float32x3 pointWorld, out float32x3 outErrorWorld)
+WaveQuery CheckEdgeHitPlacement(float32x3 beginWorld, float32x3 endWorld, float32x3 pointWorld, out float32x3 errorWorld)
 {
-    outErrorWorld = float32x3(0);
+    errorWorld = float32x3(0);
     float32x3 edgeWorld = endWorld - beginWorld;
     float32x3 offsetWorld = pointWorld - beginWorld;
     float32 lengthWorld = sqrt(dot(edgeWorld, edgeWorld));
     float32 alongWorld = dot(offsetWorld, edgeWorld) / lengthWorld;
     float32x3 residualWorld = offsetWorld - edgeWorld * (alongWorld / lengthWorld);
-    float32x3 errorWorld = (abs(beginWorld) + abs(endWorld) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
-    float32 uncertaintyWorld = length(errorWorld);
+    float32x3 coordinateErrorWorld = (abs(beginWorld) + abs(endWorld) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
+    float32 uncertaintyWorld = length(coordinateErrorWorld);
     if (IsFiniteBits(lengthWorld) == false || IsFiniteBits(alongWorld) == false ||
         IsFiniteBits(residualWorld) == false || IsFiniteBits(uncertaintyWorld) == false)
         return WaveQuery::Invalid;
@@ -150,7 +150,7 @@ WaveQuery CheckEdgeHitPlacement(float32x3 beginWorld, float32x3 endWorld, float3
         return WaveQuery::Invalid;
     if (alongWorld - uncertaintyWorld <= 0 || alongWorld + uncertaintyWorld >= lengthWorld)
         return WaveQuery::Unsupported;
-    outErrorWorld = errorWorld;
+    errorWorld = coordinateErrorWorld;
     return WaveQuery::Ready;
 }
 /// A ball around an edge point in which FindEdgeHitFaces looks for triangles other than the edge's faces. A negative
@@ -194,29 +194,29 @@ WaveQuery FindEdgeHitFaces(SceneContext scene,
                            uint32 instance,
                            EdgeHitNeighborhood neighborhood,
                            uint32 stackCapacity,
-                           inout EdgeHitSearchCost inoutCost,
-                           out uint32x2 outFaces,
-                           out uint32 outFaceCount,
-                           out bool outHasNeighbor)
+                           inout EdgeHitSearchCost cost,
+                           out uint32x2 faces,
+                           out uint32 faceCount,
+                           out bool hasNeighbor)
 {
-    outFaces = uint32x2(SCENE_INVALID_INDEX);
-    outFaceCount = 0;
-    outHasNeighbor = false;
+    faces = uint32x2(SCENE_INVALID_INDEX);
+    faceCount = 0;
+    hasNeighbor = false;
     uint32 nodeCount = GetGeometryHierarchyNodeCount(scene);
     if (nodeCount == 0)
         return WaveQuery::Unsupported;
     uint32 stack[SCENE_EDGE_HIT_REFERENCE_STACK_SIZE] = void;
     uint32 stackCount = 1;
     stack[0] = 0;
-    inoutCost.StackPeak = 1;
+    cost.StackPeak = 1;
     while (stackCount > 0)
     {
         --stackCount;
         uint32 nodeIndex = stack[stackCount];
         // A tree reads each node once; more reads mean a cycle.
-        if (inoutCost.NodeVisits >= nodeCount)
+        if (cost.NodeVisits >= nodeCount)
             return WaveQuery::Invalid;
-        ++inoutCost.NodeVisits;
+        ++cost.NodeVisits;
         GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
         if (node.IsValid == false)
             return WaveQuery::Invalid;
@@ -231,7 +231,7 @@ WaveQuery FindEdgeHitFaces(SceneContext scene,
             ++stackCount;
             stack[stackCount] = node.Left;
             ++stackCount;
-            inoutCost.StackPeak = max(inoutCost.StackPeak, stackCount);
+            cost.StackPeak = max(cost.StackPeak, stackCount);
             continue;
         }
         for (uint32 slot = 0; slot < node.TriangleCount; ++slot)
@@ -245,14 +245,14 @@ WaveQuery FindEdgeHitFaces(SceneContext scene,
                 FindUtdCorner(candidate, endWorld) == WAVE_UTD_NO_CORNER ||
                 GetSceneEdgeHitInstance(triangleIndex) != instance)
             {
-                if (outHasNeighbor == false && IsTriangleNearEdgeHit(neighborhood, candidate) == true)
-                    outHasNeighbor = true;
+                if (hasNeighbor == false && IsTriangleNearEdgeHit(neighborhood, candidate) == true)
+                    hasNeighbor = true;
                 continue;
             }
-            if (outFaceCount == SCENE_EDGE_HIT_EDGE_FACES)
+            if (faceCount == SCENE_EDGE_HIT_EDGE_FACES)
                 return WaveQuery::Unsupported;
-            outFaces[outFaceCount] = triangleIndex;
-            ++outFaceCount;
+            faces[faceCount] = triangleIndex;
+            ++faceCount;
         }
     }
     return WaveQuery::Ready;
@@ -266,14 +266,14 @@ WaveQuery ResolveEdgeHit(SceneContext scene,
                          float32x3 pointWorld,
                          float32 lineErrorWorld,
                          uint32 stackCapacity,
-                         out EdgeHit outEdgeHit,
-                         out EdgeHitSearchCost outCost,
-                         out bool outHasNeighbor)
+                         out EdgeHit edgeHit,
+                         out EdgeHitSearchCost cost,
+                         out bool hasNeighbor)
 {
-    outEdgeHit = 0;
-    outEdgeHit.TriangleIndices = uint32x2(SCENE_INVALID_INDEX);
-    outCost = 0;
-    outHasNeighbor = false;
+    edgeHit = 0;
+    edgeHit.TriangleIndices = uint32x2(SCENE_INVALID_INDEX);
+    cost = 0;
+    hasNeighbor = false;
     if (scene.Version != SCENE_INTERFACE_VERSION || stackCapacity == 0 || stackCapacity > LUDUS_REFERENCE_STACK_SIZE)
         return WaveQuery::Invalid;
     if (IsSceneViewTriangleOnly(scene) == false)
@@ -290,10 +290,10 @@ WaveQuery ResolveEdgeHit(SceneContext scene,
     UtdEdge edge;
     if (IsFiniteBits(beginWorld) == false || IsFiniteBits(endWorld) == false ||
         IsFiniteBits(seedOppositeWorld) == false || IsFiniteBits(pointWorld) == false ||
-        TryMakeUtdEdge(beginWorld, endWorld, seedOppositeWorld, seedOppositeWorld, 1, out edge) == false)
+        TryMakeUtdEdge(beginWorld = beginWorld, endWorld = endWorld, firstOppositeWorld = seedOppositeWorld, secondOppositeWorld = seedOppositeWorld, faceCount = 1, outEdge => edge) == false)
         return WaveQuery::Invalid;
     float32x3 errorWorld;
-    WaveQuery placement = CheckEdgeHitPlacement(beginWorld, endWorld, pointWorld, out errorWorld);
+    WaveQuery placement = CheckEdgeHitPlacement(beginWorld = beginWorld, endWorld = endWorld, pointWorld = pointWorld, errorWorld => errorWorld);
     if (placement != WaveQuery::Ready)
         return placement;
     uint32 instance = GetSceneEdgeHitInstance(triangleIndex);
@@ -302,16 +302,16 @@ WaveQuery ResolveEdgeHit(SceneContext scene,
     neighborhood.RadiusWorld = lineErrorWorld < 0 ? -1 : length(errorWorld) + lineErrorWorld;
     uint32x2 faces;
     uint32 faceCount;
-    WaveQuery search = FindEdgeHitFaces(scene,
-                                        beginWorld,
-                                        endWorld,
-                                        instance,
-                                        neighborhood,
-                                        stackCapacity,
-                                        inout outCost,
-                                        out faces,
-                                        out faceCount,
-                                        out outHasNeighbor);
+    WaveQuery search = FindEdgeHitFaces(scene         = scene,
+                                        beginWorld    = beginWorld,
+                                        endWorld      = endWorld,
+                                        instance      = instance,
+                                        neighborhood  = neighborhood,
+                                        stackCapacity = stackCapacity,
+                                        cost         <=> cost,
+                                        faces         => faces,
+                                        faceCount     => faceCount,
+                                        hasNeighbor   => hasNeighbor);
     if (search != WaveQuery::Ready)
         return search;
     // The hierarchy must reach the seed itself.
@@ -329,7 +329,7 @@ WaveQuery ResolveEdgeHit(SceneContext scene,
         uint32 otherEnd = FindUtdCorner(other, endWorld);
         float32x3 otherOppositeWorld = GetUtdCorner(other, WAVE_UTD_CORNER_INDEX_SUM - otherBegin - otherEnd);
         if (IsFiniteBits(otherOppositeWorld) == false ||
-            TryMakeUtdEdge(beginWorld, endWorld, seedOppositeWorld, otherOppositeWorld, faceCount, out edge) == false)
+            TryMakeUtdEdge(beginWorld = beginWorld, endWorld = endWorld, firstOppositeWorld = seedOppositeWorld, secondOppositeWorld = otherOppositeWorld, faceCount = faceCount, outEdge => edge) == false)
             return WaveQuery::Invalid;
         // A repeated face, a zero-angle fin or a flat edge has no wedge to diffract.
         float32 cosine = dot(edge.FaceDirectionsWorld[0], edge.FaceDirectionsWorld[1]);
@@ -337,17 +337,17 @@ WaveQuery ResolveEdgeHit(SceneContext scene,
             cosine > 1 - LUDUS_WAVE_UTD_FLAT_EDGE_COSINE || cosine < LUDUS_WAVE_UTD_FLAT_EDGE_COSINE - 1)
             return WaveQuery::Unsupported;
     }
-    outEdgeHit.PositionWorld = pointWorld;
-    outEdgeHit.PositionErrorWorld = errorWorld;
-    outEdgeHit.Generation = scene.Generation;
-    outEdgeHit.InstanceIndex = instance;
-    outEdgeHit.SeedTriangleIndex = triangleIndex;
-    outEdgeHit.BeginCorner = beginCorner;
-    outEdgeHit.EndCorner = endCorner;
-    outEdgeHit.TriangleIndices =
+    edgeHit.PositionWorld = pointWorld;
+    edgeHit.PositionErrorWorld = errorWorld;
+    edgeHit.Generation = scene.Generation;
+    edgeHit.InstanceIndex = instance;
+    edgeHit.SeedTriangleIndex = triangleIndex;
+    edgeHit.BeginCorner = beginCorner;
+    edgeHit.EndCorner = endCorner;
+    edgeHit.TriangleIndices =
         faceCount == 1 ? uint32x2(faces.x, SCENE_INVALID_INDEX) : uint32x2(min(faces.x, faces.y), max(faces.x, faces.y));
-    outEdgeHit.FaceCount = faceCount;
-    outEdgeHit.IsValid = true;
+    edgeHit.FaceCount = faceCount;
+    edgeHit.IsValid = true;
     return WaveQuery::Ready;
 }
 /// MakeEdgeHit with an explicit traversal stack capacity, in [1, LUDUS_REFERENCE_STACK_SIZE], and the hierarchy cost
@@ -358,20 +358,20 @@ WaveQuery MakeEdgeHitWithCost(SceneContext scene,
                               uint32 endCorner,
                               float32x3 pointWorld,
                               uint32 stackCapacity,
-                              out EdgeHit outEdgeHit,
-                              out EdgeHitSearchCost outCost)
+                              out EdgeHit edgeHit,
+                              out EdgeHitSearchCost cost)
 {
     bool hasUnusedNeighbor;
-    return ResolveEdgeHit(scene,
-                          triangleIndex,
-                          beginCorner,
-                          endCorner,
-                          pointWorld,
-                          -1,
-                          stackCapacity,
-                          out outEdgeHit,
-                          out outCost,
-                          out hasUnusedNeighbor);
+    return ResolveEdgeHit(scene          = scene,
+                          triangleIndex  = triangleIndex,
+                          beginCorner    = beginCorner,
+                          endCorner      = endCorner,
+                          pointWorld     = pointWorld,
+                          lineErrorWorld = -1,
+                          stackCapacity  = stackCapacity,
+                          edgeHit        => edgeHit,
+                          cost           => cost,
+                          hasNeighbor    => hasUnusedNeighbor);
 }
 /// Associate a UTD diffraction point with the triangles of one mesh edge. Pass a packed GetTriangle index, two
 /// distinct local corners in [0, 2] and the unshifted PointWorld of a diffracting EvaluateUtdEdgeField result for the
@@ -389,17 +389,17 @@ WaveQuery MakeEdgeHit(SceneContext scene,
                       uint32 beginCorner,
                       uint32 endCorner,
                       float32x3 pointWorld,
-                      out EdgeHit outEdgeHit)
+                      out EdgeHit edgeHit)
 {
     EdgeHitSearchCost unusedCost;
-    return MakeEdgeHitWithCost(scene,
-                               triangleIndex,
-                               beginCorner,
-                               endCorner,
-                               pointWorld,
-                               LUDUS_REFERENCE_STACK_SIZE,
-                               out outEdgeHit,
-                               out unusedCost);
+    return MakeEdgeHitWithCost(scene         = scene,
+                               triangleIndex = triangleIndex,
+                               beginCorner   = beginCorner,
+                               endCorner     = endCorner,
+                               pointWorld    = pointWorld,
+                               stackCapacity = LUDUS_REFERENCE_STACK_SIZE,
+                               edgeHit       => edgeHit,
+                               cost          => unusedCost);
 }
 /// Whether edgeHit belongs to this scene: a Ready MakeEdgeHit result of the same generation whose faces still have
 /// its instance and both seed corners. Check it before using an EdgeHit that another pass or a buffer supplied. It

@@ -10,17 +10,17 @@ static const float32 QUERY_COUNT_SCALE = 0.25;
 
 float32x3 CountMultipleImportanceQueries(in SceneContext scene,
                                          in RayLaunch launch,
-                                         inout RayQueryContext inoutQueries,
+                                         inout RayQueryContext queries,
                                          in CountMultipleImportanceQueriesResources resources)
 {
-    uint32 visibilityQueries = inoutQueries.VisibilityQueries;
-    uint32 surfaceQueries = inoutQueries.SurfaceQueries;
+    uint32 visibilityQueries = queries.VisibilityQueries;
+    uint32 surfaceQueries = queries.SurfaceQueries;
     // The only field is a buffer view. Copy it directly because a resource handle cannot be zero-initialized.
     ShadeMultipleImportanceResources shadingResources = void;
     shadingResources.Hits = resources.Hits;
-    ShadeMultipleImportance(scene, launch, inout inoutQueries, shadingResources);
-    return float32x3(float32(inoutQueries.VisibilityQueries - visibilityQueries),
-                     float32(inoutQueries.SurfaceQueries - surfaceQueries),
+    ShadeMultipleImportance(scene = scene, launch = launch, queries <=> queries, resources = shadingResources);
+    return float32x3(float32(queries.VisibilityQueries - visibilityQueries),
+                     float32(queries.SurfaceQueries - surfaceQueries),
                      0) *
         QUERY_COUNT_SCALE;
 }

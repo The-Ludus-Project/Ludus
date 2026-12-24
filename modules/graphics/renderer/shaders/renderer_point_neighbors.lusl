@@ -59,7 +59,11 @@ void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
         all(abs(positionWorld) <= float32x3(MAX_COORDINATE)) == true;
     if (isValid == true)
     {
-        isValid = FindPointNeighbors(counts.x, counts.w, positionWorld, neighborCount, out neighbors);
+        isValid = FindPointNeighbors(nodeCount     = counts.x,
+                                     root          = counts.w,
+                                     positionWorld = positionWorld,
+                                     neighborCount = neighborCount,
+                                     outNeighbors  => neighbors);
     }
     for (uint32 i = 0; i < neighborCount; ++i)
     {

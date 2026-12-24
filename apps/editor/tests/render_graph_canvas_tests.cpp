@@ -3142,7 +3142,7 @@ TEST_CASE("Shader API can upgrade a legacy callback and undo the complete edit",
     const QString manifest = QStringLiteral("main.lushader.json");
     const QByteArray source = QByteArrayLiteral(
         "#include \"scene_shader.luslh\"\n"
-        "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)\n"
+        "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)\n"
         "{ return float32x3(0); }\n");
     WriteFile(package.filePath(file), source);
     QJsonObject descriptor = QJsonDocument::fromJson(ReadFile(package.filePath(manifest))).object();

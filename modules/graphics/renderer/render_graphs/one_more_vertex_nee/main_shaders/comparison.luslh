@@ -28,11 +28,11 @@ void StoreOmvComparisons(in RWStructuredBuffer<uint32x4> outputWords, in SceneCo
     outputWords[base + OMV_COMPARISON_STATUS_WORD] =
         uint32x4(queries.HasFailed == true ? 1 : 0, queries.FailureReason, launch.ExtentPixel);
 }
-float32x3 LoadOmvComparison(in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in bool isGeometry, inout RayQueryContext inoutQueries)
+float32x3 LoadOmvComparison(in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in bool isGeometry, inout RayQueryContext queries)
 {
     if (HasOmvComparisonCapacity(outputWords, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 base = GetOmvComparisonBase(launch);
@@ -41,12 +41,12 @@ float32x3 LoadOmvComparison(in RWStructuredBuffer<uint32x4> outputWords, in Scen
     if (all(identity == uint32x4(scene.Generation, launch.SampleIndex, OMV_COMPARISON_VERSION)) == false ||
         all(status.zw == launch.ExtentPixel) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return float32x3(0);
     }
     if (status.x != 0)
     {
-        FailSceneQuery(inout inoutQueries, status.y);
+        FailSceneQuery(queries <=> queries, reason = status.y);
         return float32x3(0);
     }
     return asfloat(outputWords[base + (isGeometry == true ? 0 : 1)].xyz);

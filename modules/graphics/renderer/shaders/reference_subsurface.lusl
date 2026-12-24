@@ -228,13 +228,13 @@ float32 ComputeSlabProfileScale(float32 albedo,
 }
 /// Visit the region's hits in the near-child-first order of TraceBvh. Return the count and write either the
 /// requested hit by index or the nearest hit of the segment.
-uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, uint32 stopIndex, out BvhHit outHit)
+uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, uint32 stopIndex, out BvhHit hit)
 {
-    outHit = 0;
-    outHit.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
-    outHit.DistanceWorld = mode == SubsurfaceProbeMode::FindNearest ? ray.MaximumDistanceWorld : 0;
-    outHit.Barycentric = 0;
-    outHit.HasExceededStack = false;
+    hit = 0;
+    hit.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    hit.DistanceWorld = mode == SubsurfaceProbeMode::FindNearest ? ray.MaximumDistanceWorld : 0;
+    hit.Barycentric = 0;
+    hit.HasExceededStack = false;
     uint32 visited = 0;
     if (Counts.y == 0 || ray.MaximumDistanceWorld <= 0)
         return visited;
@@ -251,7 +251,7 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
         {
             if (pending > BVH_MAXIMUM_PENDING)
             {
-                outHit.HasExceededStack = true;
+                hit.HasExceededStack = true;
                 return visited;
             }
             bool isReversed = ray.DirectionWorld[node.SplitAxis] < 0;
@@ -266,17 +266,17 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
             float32 distanceWorld;
             float32x2 barycentric;
             if (GetSubsurfaceRegion(triangle) != region ||
-                IntersectBvhTriangle(triangle, ray, ray.MaximumDistanceWorld, out distanceWorld, out barycentric) == false)
+                IntersectBvhTriangle(triangle = triangle, ray = ray, limitWorld = ray.MaximumDistanceWorld, outDistanceWorld => distanceWorld, outBarycentric => barycentric) == false)
                 continue;
             bool isIndexedHit = mode == SubsurfaceProbeMode::Select && visited == stopIndex;
             bool isNearest = mode == SubsurfaceProbeMode::FindNearest &&
-                (distanceWorld < outHit.DistanceWorld ||
-                 (distanceWorld == outHit.DistanceWorld && triangle < outHit.Triangle));
+                (distanceWorld < hit.DistanceWorld ||
+                 (distanceWorld == hit.DistanceWorld && triangle < hit.Triangle));
             if (isIndexedHit == true || isNearest == true)
             {
-                outHit.Triangle = triangle;
-                outHit.DistanceWorld = distanceWorld;
-                outHit.Barycentric = barycentric;
+                hit.Triangle = triangle;
+                hit.DistanceWorld = distanceWorld;
+                hit.Barycentric = barycentric;
                 if (isIndexedHit == true)
                     return visited;
             }
@@ -360,7 +360,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
     BvhRay probe =
         MakeSubsurfaceChord(entryWorld, radialWorld, GetSubsurfaceAxis(entryNormalWorld, axis), sphereRadiusWorld);
     BvhHit hit;
-    uint32 count = VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Count, 0, out hit);
+    uint32 count = VisitSubsurfaceHits(ray = probe, region = region, mode = SubsurfaceProbeMode::Count, stopIndex = 0, hit => hit);
     if (hit.HasExceededStack == true)
     {
         result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
@@ -369,7 +369,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
     if (count == 0)
         return result;
     uint32 chosen = min(uint32(randomsB.y * float32(count)), count - 1);
-    VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Select, chosen, out hit);
+    VisitSubsurfaceHits(ray = probe, region = region, mode = SubsurfaceProbeMode::Select, stopIndex = chosen, hit => hit);
     if (hit.HasExceededStack == true || hit.Triangle == LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
     {
         result.Outcome = hit.HasExceededStack == true ? SUBSURFACE_CAPACITY_EXCEEDED : SUBSURFACE_INVALID;
@@ -402,11 +402,11 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
         {
             BvhHit counted;
             otherCount =
-                VisitSubsurfaceHits(MakeSubsurfaceChord(entryWorld, otherRadialWorld, axisWorld, sphereRadiusWorld),
-                                    region,
-                                    SubsurfaceProbeMode::Count,
-                                    0,
-                                    out counted);
+                VisitSubsurfaceHits(ray       = MakeSubsurfaceChord(entryWorld, otherRadialWorld, axisWorld, sphereRadiusWorld),
+                                    region    = region,
+                                    mode      = SubsurfaceProbeMode::Count,
+                                    stopIndex = 0,
+                                    hit       => counted);
             if (counted.HasExceededStack == true)
             {
                 result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
@@ -431,7 +431,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
     thicknessProbe.MaximumDistanceWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE;
     thicknessProbe.MinimumDistanceWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE;
     BvhHit opposite;
-    VisitSubsurfaceHits(thicknessProbe, region, SubsurfaceProbeMode::FindNearest, 0, out opposite);
+    VisitSubsurfaceHits(ray = thicknessProbe, region = region, mode = SubsurfaceProbeMode::FindNearest, stopIndex = 0, hit => opposite);
     if (opposite.HasExceededStack == true)
     {
         result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;

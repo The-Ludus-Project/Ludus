@@ -302,31 +302,31 @@ WavePolarization
 /// polarizingWeight in [0, 1] is the fraction of the event's scalar value that it describes; the rest is ideally
 /// depolarizing. The scalar throughput carries the event's value, which this leaves unchanged when the covector is
 /// (1, 0, 0, 0) and the light is unpolarized.
-void ScatterWavePolarization(inout WavePolarization inoutState,
+void ScatterWavePolarization(inout WavePolarization state,
                              float32x3 incidentWorld,
                              float32x3 normalWorld,
                              float32x4 mueller,
                              float32 polarizingWeight)
 {
-    float32x3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    float32x3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
     float32x3 perpendicularWorld = cross(incidentWorld, normalWorld);
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
-        perpendicularWorld = cross(incidentWorld, inoutState.PropagationWorld);
+        perpendicularWorld = cross(incidentWorld, state.PropagationWorld);
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
         perpendicularWorld = axisYWorld;
     perpendicularWorld = normalize(perpendicularWorld);
-    float32x3 parallelOutWorld = cross(perpendicularWorld, inoutState.PropagationWorld);
+    float32x3 parallelOutWorld = cross(perpendicularWorld, state.PropagationWorld);
     float32x4 covector =
-        RotateWaveStokesToAxis(inoutState.Covector,
-                               float32x2(dot(parallelOutWorld, inoutState.AxisWorld), dot(parallelOutWorld, axisYWorld)));
+        RotateWaveStokesToAxis(state.Covector,
+                               float32x2(dot(parallelOutWorld, state.AxisWorld), dot(parallelOutWorld, axisYWorld)));
     float32 weight = clamp(polarizingWeight, 0.0, 1.0);
     float32x4 polarized = float32x4(covector.x + mueller.y * covector.y,
                                     mueller.y * covector.x + covector.y,
                                     mueller.z * covector.z - mueller.w * covector.w,
                                     mueller.w * covector.z + mueller.z * covector.w);
-    inoutState.Covector = polarized * weight + float32x4(covector.x * (1 - weight), 0, 0, 0);
-    inoutState.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
-    inoutState.PropagationWorld = incidentWorld;
+    state.Covector = polarized * weight + float32x4(covector.x * (1 - weight), 0, 0, 0);
+    state.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
+    state.PropagationWorld = incidentWorld;
 }
 /// The complex conjugate of a field.
 float32x2 ConjugateWavePolarizationField(float32x2 value)
@@ -346,16 +346,16 @@ struct WaveJonesMatrix
 /// cross(propagation, axisXWorld)) of the state's propagation (ScatterWaveJonesPolarization in wave_polarization.cpp):
 /// the covector becomes J^H Gamma J divided by the matrix's power |Isotropic|^2 + |Linear|^2 + |Diagonal|^2 +
 /// |Rotation|^2, which this returns. A power that is not positive and finite returns zero and leaves the state.
-float32 ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJonesMatrix jones, float32x3 axisXWorld)
+float32 ScatterWaveJonesPolarization(inout WavePolarization state, WaveJonesMatrix jones, float32x3 axisXWorld)
 {
     float32 power = dot(jones.Isotropic, jones.Isotropic) + dot(jones.Linear, jones.Linear) +
         dot(jones.Diagonal, jones.Diagonal) + dot(jones.Rotation, jones.Rotation);
     if ((power > 0) == false || IsFiniteBits(power) == false)
         return 0;
-    float32x3 axisWorld = MakeWavePolarizationAxis(inoutState.PropagationWorld, axisXWorld);
-    float32x3 stateYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
-    float32x4 covector = RotateWaveStokesToAxis(inoutState.Covector,
-                                                float32x2(dot(axisWorld, inoutState.AxisWorld), dot(axisWorld, stateYWorld)));
+    float32x3 axisWorld = MakeWavePolarizationAxis(state.PropagationWorld, axisXWorld);
+    float32x3 stateYWorld = cross(state.PropagationWorld, state.AxisWorld);
+    float32x4 covector = RotateWaveStokesToAxis(state.Covector,
+                                                float32x2(dot(axisWorld, state.AxisWorld), dot(axisWorld, stateYWorld)));
     // The operators' exp(-i k r) fields are the conjugates of the exp(+i k r) fields of the Stokes convention.
     float32x2 first = ConjugateWavePolarizationField(jones.Isotropic + jones.Linear);
     float32x2 upper = ConjugateWavePolarizationField(jones.Diagonal + jones.Rotation);
@@ -378,12 +378,12 @@ float32 ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJone
     float32 resultBottomRight = (MultiplyWaveField(ConjugateWavePolarizationField(upper), productTopRight) +
                                  MultiplyWaveField(ConjugateWavePolarizationField(last), productBottomRight))
         .x;
-    inoutState.Covector = float32x4(0.5 * (resultTopLeft + resultBottomRight),
-                                    0.5 * (resultTopLeft - resultBottomRight),
-                                    resultTopRight.x,
-                                    resultTopRight.y) /
+    state.Covector = float32x4(0.5 * (resultTopLeft + resultBottomRight),
+                               0.5 * (resultTopLeft - resultBottomRight),
+                               resultTopRight.x,
+                               resultTopRight.y) /
         power;
-    inoutState.AxisWorld = axisWorld;
+    state.AxisWorld = axisWorld;
     return power;
 }
 /// The declared phase model of a volume scattering event, in a medium or along a subsurface path
@@ -427,15 +427,15 @@ float32x4 MakeWavePhaseMueller(WavePhaseModel model, float32 cosine)
 /// Rayleigh matrix there is diag(1, 1, +-1, +-1), the same for every s. Depolarizing leaves (c0, 0, 0, 0), as the
 /// depolarized share of a surface event does. The scalar throughput carries EvaluateWavePhase, which this leaves
 /// unchanged when the covector is (1, 0, 0, 0) and the light is unpolarized.
-void ScatterWavePhasePolarization(inout WavePolarization inoutState, float32x3 incidentWorld, WavePhaseModel model)
+void ScatterWavePhasePolarization(inout WavePolarization state, float32x3 incidentWorld, WavePhaseModel model)
 {
-    float32 cosine = clamp(dot(incidentWorld, inoutState.PropagationWorld), -1.0, 1.0);
+    float32 cosine = clamp(dot(incidentWorld, state.PropagationWorld), -1.0, 1.0);
     float32 polarizingWeight = model == WavePhaseModel::Rayleigh ? 1.0 : 0.0;
-    ScatterWavePolarization(inout inoutState,
-                            incidentWorld,
-                            inoutState.PropagationWorld,
-                            MakeWavePhaseMueller(model, cosine),
-                            polarizingWeight);
+    ScatterWavePolarization(state           <=> state,
+                            incidentWorld    = incidentWorld,
+                            normalWorld      = state.PropagationWorld,
+                            mueller          = MakeWavePhaseMueller(model, cosine),
+                            polarizingWeight = polarizingWeight);
 }
 /// The measured fraction of unpolarized light of unit intensity arriving along the state's propagation.
 float32 MeasureWaveUnpolarized(WavePolarization state)
@@ -492,30 +492,30 @@ float32 ComputeWavePlateRetardance(float32x3 propagationWorld,
 /// (1, 0, cos delta, sin delta) of NormalizeWaveMueller, the extraordinary component's phase relative to the
 /// ordinary's. The faces' Fresnel transmission and internal reflections are omitted (render-graph-authoring.md,
 /// "Birefringent plate"); the state's propagation is unchanged.
-void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+void ApplyWaveBirefringentPlate(inout WavePolarization state,
                                 float32x3 normalWorld,
                                 float32x3 opticAxisWorld,
                                 float32x2 indices,
                                 float32 wavenumberThickness)
 {
-    float32 retardance = ComputeWavePlateRetardance(inoutState.PropagationWorld,
+    float32 retardance = ComputeWavePlateRetardance(state.PropagationWorld,
                                                     normalWorld,
                                                     opticAxisWorld,
                                                     indices,
                                                     wavenumberThickness);
     float32x3 ordinaryWorld =
-        MakeWavePolarizationAxis(inoutState.PropagationWorld, cross(inoutState.PropagationWorld, opticAxisWorld));
-    float32x3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+        MakeWavePolarizationAxis(state.PropagationWorld, cross(state.PropagationWorld, opticAxisWorld));
+    float32x3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
     float32x4 covector =
-        RotateWaveStokesToAxis(inoutState.Covector,
-                               float32x2(dot(ordinaryWorld, inoutState.AxisWorld), dot(ordinaryWorld, axisYWorld)));
+        RotateWaveStokesToAxis(state.Covector,
+                               float32x2(dot(ordinaryWorld, state.AxisWorld), dot(ordinaryWorld, axisYWorld)));
     float32 cosine = cos(retardance);
     float32 sine = sin(retardance);
-    inoutState.Covector = float32x4(covector.x,
-                                    covector.y,
-                                    cosine * covector.z - sine * covector.w,
-                                    sine * covector.z + cosine * covector.w);
-    inoutState.AxisWorld = ordinaryWorld;
+    state.Covector = float32x4(covector.x,
+                               covector.y,
+                               cosine * covector.z - sine * covector.w,
+                               sine * covector.z + cosine * covector.w);
+    state.AxisWorld = ordinaryWorld;
 }
 /// The measured fraction of unpolarized light of unit intensity that passed an ideal elliptical polarizer, which
 /// transmits the state of MakeWaveEllipticalStokes(ellipticity) in the frame whose x is axisWorld projected across the

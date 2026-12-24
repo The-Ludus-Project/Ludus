@@ -89,14 +89,14 @@ float32x4 SampleSliceConnection(in uint32 pixel, in uint32 sampleIndex, in uint3
     float32x2 residual = DrawNormal(pixel, sampleIndex, 0, RANDOM_POSITION_U) * (guideAlpha / SQRT_2);
     uint32 rootCount;
     float32 totalWeight;
-    return SampleAffineSlice(residual,
-                             DrawUniform(pixel, sampleIndex, 0, RANDOM_BRANCH),
-                             guideAlpha,
-                             resolution,
-                             offset,
-                             out rootCount,
-                             out totalWeight,
-                             guide);
+    return SampleAffineSlice(residual          = residual,
+                             branchUniform     = DrawUniform(pixel, sampleIndex, 0, RANDOM_BRANCH),
+                             alpha             = guideAlpha,
+                             resolution        = resolution,
+                             offset            = offset,
+                             rootCount         => rootCount,
+                             totalWeight       => totalWeight,
+                             accelerationGuide = guide);
 }
 
 float32x4 SampleReferenceConnection(in uint32 pixel, in uint32 sampleIndex, in uint32 guide, in float32x3 receiverWorld)
@@ -139,12 +139,17 @@ bool DrawSmsRoot(in uint32 pixel,
                  in float32x3 receiverWorld,
                  in float32x3 lightWorld,
                  in float32x2 residual,
-                 out float32x2 outCoordinatesUv)
+                 out float32x2 coordinatesUv)
 {
     float32x2 initialUv = float32x2(DrawUniform(pixel, sampleIndex, trial, RANDOM_INITIAL_U),
                                     DrawUniform(pixel, sampleIndex, trial, RANDOM_INITIAL_V));
     float32x2 normalDraw = DrawNormal(pixel, sampleIndex, trial, RANDOM_SMOOTH_U);
-    return SolveTwoStage(receiverWorld, lightWorld, residual, initialUv, normalDraw, out outCoordinatesUv);
+    return SolveTwoStage(receiverWorld = receiverWorld,
+                         lightWorld    = lightWorld,
+                         target        = residual,
+                         initialUv     = initialUv,
+                         normalDraw    = normalDraw,
+                         coordinatesUv => coordinatesUv);
 }
 
 float32x3 SampleSmsConnection(in uint32 pixel,
@@ -152,30 +157,42 @@ float32x3 SampleSmsConnection(in uint32 pixel,
                               in float32x3 receiverWorld,
                               in float32x3 color,
                               in float32x2 lightCoordinatesUv,
-                              out float32x3 outDiagnostics)
+                              out float32x3 diagnostics)
 {
-    outDiagnostics = float32x3(1, 0, 0);
+    diagnostics = float32x3(1, 0, 0);
     float32x3 lightWorld = GetLightPosition(lightCoordinatesUv);
     float32x2 residual = DrawNormal(pixel, sampleIndex, 0, RANDOM_POSITION_U) * (parameters.Alpha / SQRT_2);
     float32x2 coordinatesUv;
-    if (DrawSmsRoot(pixel, sampleIndex, 0, receiverWorld, lightWorld, residual, out coordinatesUv) == false)
+    if (DrawSmsRoot(pixel         = pixel,
+                    sampleIndex   = sampleIndex,
+                    trial         = 0,
+                    receiverWorld = receiverWorld,
+                    lightWorld    = lightWorld,
+                    residual      = residual,
+                    coordinatesUv => coordinatesUv) == false)
     {
-        outDiagnostics.z = 1;
+        diagnostics.z = 1;
         return float32x3(0);
     }
     ReflectionMap map = EvaluateReflectionMap(receiverWorld, lightWorld, coordinatesUv, false);
     float32 jacobian = abs(ComputeDeterminant(map.DerivativeU, map.DerivativeV));
     if (jacobian < MINIMUM_MAP_DETERMINANT)
     {
-        outDiagnostics.z = 1;
+        diagnostics.z = 1;
         return float32x3(0);
     }
     uint32 inverseProbability = 0;
     for (uint32 trial = 1; trial <= MAXIMUM_BERNOULLI_TRIALS; ++trial)
     {
         float32x2 trialUv;
-        bool hasRoot = DrawSmsRoot(pixel, sampleIndex, trial, receiverWorld, lightWorld, residual, out trialUv);
-        outDiagnostics.x += 1;
+        bool hasRoot = DrawSmsRoot(pixel         = pixel,
+                                   sampleIndex   = sampleIndex,
+                                   trial         = trial,
+                                   receiverWorld = receiverWorld,
+                                   lightWorld    = lightWorld,
+                                   residual      = residual,
+                                   coordinatesUv => trialUv);
+        diagnostics.x += 1;
         if (hasRoot == true && length(trialUv - coordinatesUv) < REHIT_DISTANCE_UV)
         {
             inverseProbability = trial;
@@ -184,7 +201,7 @@ float32x3 SampleSmsConnection(in uint32 pixel,
     }
     if (inverseProbability == 0)
     {
-        outDiagnostics.y = 1;
+        diagnostics.y = 1;
         return float32x3(0);
     }
     // Densities are per slope area and per UV area, respectively. The light
@@ -223,8 +240,12 @@ void RenderConnectionMethod(in uint32x3 threadIndex, in uniform uint32 method)
             if (method == METHOD_SMS)
             {
                 float32x3 samplerDiagnostics;
-                contribution = SampleSmsConnection(
-                    pixel, sampleIndex, receiver.xyz, color, lightCoordinatesUv, out samplerDiagnostics);
+                contribution = SampleSmsConnection(pixel              = pixel,
+                                                   sampleIndex        = sampleIndex,
+                                                   receiverWorld      = receiver.xyz,
+                                                   color              = color,
+                                                   lightCoordinatesUv = lightCoordinatesUv,
+                                                   diagnostics        => samplerDiagnostics);
                 diagnostics.xyz += samplerDiagnostics;
             }
             else

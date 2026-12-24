@@ -8,6 +8,7 @@
 
 #include "internal/fix_builder.hpp"
 #include "internal/name_style.hpp"
+#include "internal/parameter_name.hpp"
 
 namespace ludus::tooling::shader_language::internal
 {
@@ -272,9 +273,16 @@ private:
             }
             return;
         }
+        const FixText unprefixed = internal::MakeUnprefixedName(name, symbol.Direction, isBool);
         if (IsCamel(name) == false)
         {
             reportName(symbol, "lowerCamelCase", MakeCamel(name));
+        }
+        else if (unprefixed.IsEmpty() == false)
+        {
+            SuggestionText suggestion;
+            (void)suggestion.TryAssign(unprefixed.GetView());
+            reportName(symbol, "named without its direction, which the declaration and each call state", suggestion);
         }
         else if (isBool == true && IsQuestion(name, false) == false)
         {
@@ -367,7 +375,7 @@ private:
 
     const AnalysisInputs& mInputs;
     Severity mLevel = Severity::Error;
-    ArgumentRule mArguments = ArgumentRule::Compatible;
+    ArgumentRule mArguments = ArgumentRule::Directional;
     DiagnosticSink& mSink;
 };
 } // namespace

@@ -276,7 +276,7 @@ math::Vector2 Uv(const ReferenceTriangle& triangle, float32 u, float32 v) noexce
 constexpr uint32 BSDF_LOBE_SLOT = 3;
 constexpr uint32 BSDF_FIRST_SLOT = 4;
 constexpr uint32 BSDF_SECOND_SLOT = 5;
-constexpr uint32 ROULETTE_SLOT = 6;
+constexpr uint32 ROULETTE_SLOT = LUDUS_PATH_RANDOM_ROULETTE_SLOT;
 ReferenceBsdfRandomContext MakeMaterialRandomContext(const ReferenceJob& job, const ReferencePath& path) noexcept
 {
     return {job.Key, {path.Pixel, path.Sample, static_cast<uint16>(path.Depth)}};

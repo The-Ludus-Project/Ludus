@@ -119,19 +119,19 @@ struct MeshLightStream
     MeshLightEdgeSum Specular;
 };
 
-void AddMeshLightEdgeVertex(inout MeshLightEdgeSum inoutSum, float32x3 positionTangent)
+void AddMeshLightEdgeVertex(inout MeshLightEdgeSum sum, float32x3 positionTangent)
 {
     float32x3 directionTangent = NormalizeProjectedDirection(positionTangent);
-    if (inoutSum.Count > 0)
+    if (sum.Count > 0)
     {
-        inoutSum.Integral += ComputeRasterProjectedSolidAngleEdge(inoutSum.PreviousTangent, directionTangent);
+        sum.Integral += ComputeRasterProjectedSolidAngleEdge(sum.PreviousTangent, directionTangent);
     }
     else
     {
-        inoutSum.FirstTangent = directionTangent;
+        sum.FirstTangent = directionTangent;
     }
-    inoutSum.PreviousTangent = directionTangent;
-    ++inoutSum.Count;
+    sum.PreviousTangent = directionTangent;
+    ++sum.Count;
 }
 // Projected solid angle in [0, PI] of the closed loop; fewer than three clipped corners enclose nothing.
 float32 CloseMeshLightEdgeSum(MeshLightEdgeSum sum)
@@ -144,44 +144,44 @@ float32 CloseMeshLightEdgeSum(MeshLightEdgeSum sum)
     return min(abs(integral) * 0.5, PI);
 }
 // Emit the clipped part of the edge start -> end into a sum: its horizon crossing, then end when not below.
-void ClipMeshLightEdge(float32x3 startTangent, float32x3 endTangent, inout MeshLightEdgeSum inoutSum)
+void ClipMeshLightEdge(float32x3 startTangent, float32x3 endTangent, inout MeshLightEdgeSum sum)
 {
     if ((startTangent.z > 0 && endTangent.z < 0) || (startTangent.z < 0 && endTangent.z > 0))
     {
         float32 t = startTangent.z / (startTangent.z - endTangent.z);
-        AddMeshLightEdgeVertex(inout inoutSum, float32x3(lerp(startTangent.xy, endTangent.xy, t), 0));
+        AddMeshLightEdgeVertex(sum <=> sum, positionTangent = float32x3(lerp(startTangent.xy, endTangent.xy, t), 0));
     }
     if (endTangent.z >= 0)
     {
-        AddMeshLightEdgeVertex(inout inoutSum, endTangent);
+        AddMeshLightEdgeVertex(sum <=> sum, positionTangent = endTangent);
     }
 }
 // A corner of the receiver-clipped polygon: add it to the Lambert sum and stream it, transformed, into the
 // specular stage's own horizon clip.
-void AddMeshLightClippedCorner(inout MeshLightStream inoutStream,
+void AddMeshLightClippedCorner(inout MeshLightStream stream,
                                float32x3 positionTangent,
                                in LinearlyTransformedCosine distribution,
                                bool hasSpecular)
 {
-    AddMeshLightEdgeVertex(inout inoutStream.Diffuse, positionTangent);
+    AddMeshLightEdgeVertex(sum <=> stream.Diffuse, positionTangent = positionTangent);
     if (hasSpecular == false)
     {
         return;
     }
     float32x3 transformedTangent = MultiplyColumns(distribution.InverseTransform, positionTangent);
-    if (inoutStream.TransformedClip.Count > 0)
+    if (stream.TransformedClip.Count > 0)
     {
-        ClipMeshLightEdge(inoutStream.TransformedClip.PreviousTangent, transformedTangent, inout inoutStream.Specular);
+        ClipMeshLightEdge(startTangent = stream.TransformedClip.PreviousTangent, endTangent = transformedTangent, sum <=> stream.Specular);
     }
     else
     {
-        inoutStream.TransformedClip.FirstTangent = transformedTangent;
+        stream.TransformedClip.FirstTangent = transformedTangent;
     }
-    inoutStream.TransformedClip.PreviousTangent = transformedTangent;
-    ++inoutStream.TransformedClip.Count;
+    stream.TransformedClip.PreviousTangent = transformedTangent;
+    ++stream.TransformedClip.Count;
 }
 // The receiver-horizon stage for the edge start -> end of the record.
-void ClipMeshLightReceiverEdge(inout MeshLightStream inoutStream,
+void ClipMeshLightReceiverEdge(inout MeshLightStream stream,
                                float32x3 startTangent,
                                float32x3 endTangent,
                                in LinearlyTransformedCosine distribution,
@@ -190,14 +190,14 @@ void ClipMeshLightReceiverEdge(inout MeshLightStream inoutStream,
     if ((startTangent.z > 0 && endTangent.z < 0) || (startTangent.z < 0 && endTangent.z > 0))
     {
         float32 t = startTangent.z / (startTangent.z - endTangent.z);
-        AddMeshLightClippedCorner(inout inoutStream,
-                                  float32x3(lerp(startTangent.xy, endTangent.xy, t), 0),
-                                  distribution,
-                                  hasSpecular);
+        AddMeshLightClippedCorner(stream         <=> stream,
+                                  positionTangent = float32x3(lerp(startTangent.xy, endTangent.xy, t), 0),
+                                  distribution    = distribution,
+                                  hasSpecular     = hasSpecular);
     }
     if (endTangent.z >= 0)
     {
-        AddMeshLightClippedCorner(inout inoutStream, endTangent, distribution, hasSpecular);
+        AddMeshLightClippedCorner(stream <=> stream, positionTangent = endTangent, distribution = distribution, hasSpecular = hasSpecular);
     }
 }
 // Receiver terms shared by every record a shaded sample evaluates.
@@ -252,9 +252,9 @@ bool CanMeshLightRecordReach(uint32 first, float32x3 positionWorld, float32 cull
 // The far-field evaluation of the record whose header starts at word first, which CanMeshLightRecordReach accepted:
 // the point form factor at its bounding sphere's centre, with the specular LTC density in that direction. False when
 // the record is too near, or too large for the receiver's specular lobe; EvaluateMeshLightRecord then integrates it.
-bool TryEvaluateMeshLightFar(in MeshLightReceiver receiver, uint32 first, out MeshLightLobes outLobes)
+bool TryEvaluateMeshLightFar(in MeshLightReceiver receiver, uint32 first, out MeshLightLobes lobes)
 {
-    outLobes = 0;
+    lobes = 0;
     float32x4 bound = meshLightWords[first + MESH_LIGHT_POLYGON_BOUND_WORD];
     float32x3 toLightWorld = bound.xyz - receiver.PositionWorld;
     float32 distance = length(toLightWorld);
@@ -277,13 +277,13 @@ bool TryEvaluateMeshLightFar(in MeshLightReceiver receiver, uint32 first, out Me
     {
         return true;
     }
-    outLobes.Diffuse = receiver.DiffuseAlbedo * (directionTangent.z * solidAngle / PI);
+    lobes.Diffuse = receiver.DiffuseAlbedo * (directionTangent.z * solidAngle / PI);
     if (receiver.HasSpecular == true)
     {
-        outLobes.Specular = receiver.SpecularAlbedo *
+        lobes.Specular = receiver.SpecularAlbedo *
             (EvaluateLinearlyTransformedCosine(receiver.Distribution, directionTangent) * solidAngle);
     }
-    outLobes.Emission = emission.rgb;
+    lobes.Emission = emission.rgb;
     return true;
 }
 // Integrate the record whose header starts at word first; CanMeshLightRecordReach must hold.
@@ -305,22 +305,22 @@ MeshLightLobes EvaluateMeshLightRecord(in MeshLightReceiver receiver, uint32 fir
         float32x3 positionTangent = float32x3(dot(deltaWorld, receiver.TangentWorld),
                                               dot(deltaWorld, receiver.BitangentWorld),
                                               dot(deltaWorld, receiver.NormalWorld));
-        ClipMeshLightReceiverEdge(inout stream,
-                                  previousTangent,
-                                  positionTangent,
-                                  receiver.Distribution,
-                                  receiver.HasSpecular);
+        ClipMeshLightReceiverEdge(stream      <=> stream,
+                                  startTangent = previousTangent,
+                                  endTangent   = positionTangent,
+                                  distribution = receiver.Distribution,
+                                  hasSpecular  = receiver.HasSpecular);
         previousTangent = positionTangent;
     }
-    ClipMeshLightReceiverEdge(inout stream, previousTangent, firstTangent, receiver.Distribution, receiver.HasSpecular);
+    ClipMeshLightReceiverEdge(stream <=> stream, startTangent = previousTangent, endTangent = firstTangent, distribution = receiver.Distribution, hasSpecular = receiver.HasSpecular);
     lobes.Diffuse = receiver.DiffuseAlbedo * (CloseMeshLightEdgeSum(stream.Diffuse) / PI);
     if (receiver.HasSpecular == true)
     {
         if (stream.TransformedClip.Count > 0)
         {
-            ClipMeshLightEdge(stream.TransformedClip.PreviousTangent,
-                              stream.TransformedClip.FirstTangent,
-                              inout stream.Specular);
+            ClipMeshLightEdge(startTangent = stream.TransformedClip.PreviousTangent,
+                              endTangent   = stream.TransformedClip.FirstTangent,
+                              sum         <=> stream.Specular);
         }
         lobes.Specular = receiver.SpecularAlbedo * (CloseMeshLightEdgeSum(stream.Specular) / PI);
     }
@@ -344,7 +344,7 @@ MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 posi
     float32x3 fresnel = f0 + (1 - f0) * ComputeFifth(1 - nv);
     receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - fresnel);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
-    receiver.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out receiver.Distribution);
+    receiver.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform, outDistribution => receiver.Distribution);
     receiver.SpecularAlbedo = ComputeSpecularLtcAlbedo(specular, f0);
     receiver.SpecularAlpha = surface.Roughness * surface.Roughness;
     return receiver;
@@ -467,12 +467,12 @@ float32x2 ComputeMeshLightShadowNoise(float32x2 positionPixel)
                                                                dot(pixel.yx, MESH_LIGHT_SHADOW_NOISE_WEIGHTS))));
 }
 // The cube face whose frustum holds a nonzero direction from the caster, and the direction's component along it.
-uint32 GetMeshLightShadowFace(float32x3 directionWorld, out float32 outForward)
+uint32 GetMeshLightShadowFace(float32x3 directionWorld, out float32 forward)
 {
     float32x3 magnitude = abs(directionWorld);
     uint32 axis = magnitude.x >= magnitude.y && magnitude.x >= magnitude.z ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
     float32 component = axis == 0 ? directionWorld.x : (axis == 1 ? directionWorld.y : directionWorld.z);
-    outForward = abs(component);
+    forward = abs(component);
     return 2 * axis + (component < 0 ? 1 : 0);
 }
 // The atlas origin of a face of the view's caster, negative when the caster does not render it.
@@ -492,11 +492,11 @@ float32x2 TurnMeshLightShadowTap(float32x2 direction, float32x2 turn)
 // where its depth changes across the filter. The plane is taken as near the caster as the receiver's uncertainty
 // allows, which widens the comparison by the depth that displacement spans along the ray. A face the caster does not
 // render, behind its one-sided emitters, holds no occluder.
-bool ReadMeshLightShadowDirection(in MeshLightShadowView view, float32x3 directionWorld, out float32x3 outOccluderWorld)
+bool ReadMeshLightShadowDirection(in MeshLightShadowView view, float32x3 directionWorld, out float32x3 occluderWorld)
 {
-    outOccluderWorld = float32x3(0);
+    occluderWorld = float32x3(0);
     float32 forward;
-    uint32 face = GetMeshLightShadowFace(directionWorld, out forward);
+    uint32 face = GetMeshLightShadowFace(directionWorld = directionWorld, forward => forward);
     float32x2 origin = GetMeshLightShadowOrigin(view, face);
     if (origin.x < 0)
     {
@@ -521,7 +521,7 @@ bool ReadMeshLightShadowDirection(in MeshLightShadowView view, float32x3 directi
     float32 plane = (planeForward - view.NearMeters) * view.InverseRange -
         LUDUS_MESH_LIGHT_SHADOW_DEPTH_BIAS_CODES / SHADOW_DEPTH_CODE_MAXIMUM -
         view.RebuiltErrorScale * planeForward * planeForward;
-    outOccluderWorld = texelDirectionWorld * (view.NearMeters + stored / view.InverseRange);
+    occluderWorld = texelDirectionWorld * (view.NearMeters + stored / view.InverseRange);
     return stored < plane;
 }
 // Load the common cube projection for analytic and mesh emitters.
@@ -574,17 +574,17 @@ float32 ComparePunctualShadowTap(in MeshLightShadowView view,
 float32 ComputePunctualShadowVisibility(uint32 casterWord,
                                         float32x3 positionWorld,
                                         float32x3 positionUncertaintyWorld,
-                                        out bool outHasCoverage)
+                                        out bool hasCoverage)
 {
     const float32x4 placement = meshLightWords[casterWord];
     const float32x4 shape = meshLightWords[casterWord + 1];
     const MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, float32x3(0));
     const float32x3 offsetWorld = positionWorld - placement.xyz;
     float32 forward;
-    const uint32 face = GetMeshLightShadowFace(offsetWorld, out forward);
+    const uint32 face = GetMeshLightShadowFace(directionWorld = offsetWorld, forward => forward);
     const float32x2 originPixel = GetMeshLightShadowOrigin(view, face);
-    outHasCoverage = forward > view.NearMeters && length(offsetWorld) < view.FarMeters && originPixel.x >= 0;
-    if (outHasCoverage == false)
+    hasCoverage = forward > view.NearMeters && length(offsetWorld) < view.FarMeters && originPixel.x >= 0;
+    if (hasCoverage == false)
     {
         return 1;
     }
@@ -656,7 +656,7 @@ float32 ComputeMeshLightShadowVisibility(uint32 tableWord,
     // changes with every pixel and camera pose.
     view.PlaneReach = max(planeHeight - abs(dot(normalWorld, positionUncertaintyWorld)), 0);
     float32 forward;
-    uint32 face = GetMeshLightShadowFace(deltaWorld, out forward);
+    uint32 face = GetMeshLightShadowFace(directionWorld = deltaWorld, forward => forward);
     // A receiver facing away from the caster, behind its one-sided emitters, inside its near distance or beyond its
     // range is left unshadowed.
     if (GetMeshLightShadowOrigin(view, face).x < 0 || planeHeight <= 0 || forward <= view.NearMeters ||
@@ -703,7 +703,7 @@ float32 ComputeMeshLightShadowVisibility(uint32 tableWord,
     float32 farthestInverseHeight = 1 / view.NearMeters;
     float32x3 occluderWorld;
     // The receiver's own direction always counts, so a receiver the caster's point sees shadowed is never wholly lit.
-    if (ReadMeshLightShadowDirection(view, deltaWorld, out occluderWorld) == true)
+    if (ReadMeshLightShadowDirection(view = view, directionWorld = deltaWorld, occluderWorld => occluderWorld) == true)
     {
         float32 inverseHeight = 1 / clamp(dot(occluderWorld, lightNormalWorld), view.NearMeters, height);
         inverseHeightSum = inverseHeight;
@@ -736,7 +736,7 @@ float32 ComputeMeshLightShadowVisibility(uint32 tableWord,
             float32x3 directionWorld =
                 deltaWorld + (tangentWorld * spokeDirection.x + bitangentWorld * spokeDirection.y) * lateral;
             spokeDirection = TurnMeshLightShadowTap(spokeDirection, spokeTurn);
-            if (ReadMeshLightShadowDirection(view, directionWorld, out occluderWorld) == false)
+            if (ReadMeshLightShadowDirection(view = view, directionWorld = directionWorld, occluderWorld => occluderWorld) == false)
             {
                 continue;
             }
@@ -794,20 +794,20 @@ float32 ComputeMeshLightShadowVisibility(uint32 tableWord,
         bool isBlocked = false;
         if (isLayered == false)
         {
-            if (ReadMeshLightShadowDirection(view, deltaWorld + lateralWorld * meanLateral, out occluderWorld) == true)
+            if (ReadMeshLightShadowDirection(view = view, directionWorld = deltaWorld + lateralWorld * meanLateral, occluderWorld => occluderWorld) == true)
             {
                 isBlocked = dot(occluderWorld, lightNormalWorld) > 0;
             }
         }
         else
         {
-            if (ReadMeshLightShadowDirection(view, deltaWorld + lateralWorld * nearLateral, out occluderWorld) == true)
+            if (ReadMeshLightShadowDirection(view = view, directionWorld = deltaWorld + lateralWorld * nearLateral, occluderWorld => occluderWorld) == true)
             {
                 float32 occluderHeight = dot(occluderWorld, lightNormalWorld);
                 isBlocked = occluderHeight > 0 && occluderHeight < splitHeight;
             }
             if (isBlocked == false &&
-                ReadMeshLightShadowDirection(view, deltaWorld + lateralWorld * farLateral, out occluderWorld) == true)
+                ReadMeshLightShadowDirection(view = view, directionWorld = deltaWorld + lateralWorld * farLateral, occluderWorld => occluderWorld) == true)
             {
                 isBlocked = dot(occluderWorld, lightNormalWorld) >= splitHeight;
             }
@@ -838,9 +838,9 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
                                        uint32 polygonCount,
                                        uint32 gridWord,
                                        bool shouldSeparateDiffuse,
-                                       out float32x3 outDiffuse)
+                                       out float32x3 diffuse)
 {
-    outDiffuse = float32x3(0);
+    diffuse = float32x3(0);
     float32 nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0);
     if (nv <= 0 || polygonCount == 0)
     {
@@ -878,7 +878,7 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
     MeshLightReceiver receiver = 0;
     bool hasReceiver = false;
     float32x3 result = float32x3(0);
-    float32x3 diffuse = float32x3(0);
+    float32x3 diffuseSum = float32x3(0);
     uint32 first = 0;
     // Each cell lists a caster's records together, so one visibility serves a run of them.
     uint32 visibleCaster = 0xffffffff;
@@ -906,7 +906,7 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
             hasReceiver = true;
         }
         MeshLightLobes lobes;
-        if (TryEvaluateMeshLightFar(receiver, record, out lobes) == false)
+        if (TryEvaluateMeshLightFar(receiver = receiver, first = record, lobes => lobes) == false)
         {
             lobes = EvaluateMeshLightRecord(receiver, record);
         }
@@ -930,14 +930,14 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
         if (shouldSeparateDiffuse == true)
         {
             result += lobes.Emission * lobes.Specular * visibility;
-            diffuse += lobes.Emission * lobes.Diffuse * visibility;
+            diffuseSum += lobes.Emission * lobes.Diffuse * visibility;
         }
         else
         {
             result += contribution * visibility;
         }
     }
-    outDiffuse = max(diffuse, float32x3(0));
+    diffuse = max(diffuseSum, float32x3(0));
     return max(result, float32x3(0));
 }
 float32x3 EvaluateRasterMeshLights(in SurfaceSample surface,
@@ -948,12 +948,12 @@ float32x3 EvaluateRasterMeshLights(in SurfaceSample surface,
                                    uint32 gridWord)
 {
     float32x3 diffuse;
-    return EvaluateRasterMeshLightLobes(surface,
-                                        positionWorld,
-                                        positionUncertaintyWorld,
-                                        positionPixel,
-                                        polygonCount,
-                                        gridWord,
-                                        false,
-                                        out diffuse);
+    return EvaluateRasterMeshLightLobes(surface                  = surface,
+                                        positionWorld            = positionWorld,
+                                        positionUncertaintyWorld = positionUncertaintyWorld,
+                                        positionPixel            = positionPixel,
+                                        polygonCount             = polygonCount,
+                                        gridWord                 = gridWord,
+                                        shouldSeparateDiffuse    = false,
+                                        diffuse                  => diffuse);
 }

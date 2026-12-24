@@ -574,10 +574,10 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
         return ReferenceStrandIntersection::Unresolved;
     }
 #line 461 "reference_strand_intersection.lusl"
-    ReferenceStrandHit hit = LudusReferenceStrandIntersectionZero4();
-    hit.DistanceWorld = ray.MaximumDistanceWorld;
+    ReferenceStrandHit nearestHit = LudusReferenceStrandIntersectionZero4();
+    nearestHit.DistanceWorld = ray.MaximumDistanceWorld;
     bool hasHit = false;
-    if (IntersectStrandCaps(projected, span, ray, hit, hasHit) == false)
+    if (IntersectStrandCaps(projected, span, ray, nearestHit, hasHit) == false)
     {
 #line 465 "reference_strand_intersection.lusl"
         return ReferenceStrandIntersection::Unresolved;
@@ -603,7 +603,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
         StrandCurveSample middle = EvaluateStrandCurve(projected, midpoint);
         float2 radii = EncloseStrandValue(ComputeStrandRadius(span, midpoint), abs(projected.RadiusRateWorld) * halfWidth);
 #line 482 "reference_strand_intersection.lusl"
-        float2 distances = EncloseStrandInterval(ray.MinimumDistanceWorld - projected.AnchorDistanceWorld, hit.DistanceWorld - projected.AnchorDistanceWorld);
+        float2 distances = EncloseStrandInterval(ray.MinimumDistanceWorld - projected.AnchorDistanceWorld, nearestHit.DistanceWorld - projected.AnchorDistanceWorld);
 #line 484 "reference_strand_intersection.lusl"
         interval.Halves = GetPossibleStrandHalves(projected, middle, radii, distances, halfWidth, interval.Halves);
         if (interval.Halves == 0u)
@@ -614,7 +614,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
 #line 487 "reference_strand_intersection.lusl"
         if (interval.Depth == 19u)
         {
-            if (IntersectStrandLeaf(projected, span, ray, interval, hit, hasHit) == false)
+            if (IntersectStrandLeaf(projected, span, ray, interval, nearestHit, hasHit) == false)
             {
 #line 490 "reference_strand_intersection.lusl"
                 return ReferenceStrandIntersection::Unresolved;
@@ -633,7 +633,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
         return ReferenceStrandIntersection::Miss;
     }
 #line 500 "reference_strand_intersection.lusl"
-    outHit = hit;
+    outHit = nearestHit;
     return ReferenceStrandIntersection::Hit;
 }
 // clang-format on

@@ -190,11 +190,11 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, floa
 #line 210 "reference_light_sampling.lusl"
     bool hasVertexAboveHorizon = ((polygon.PositionsTangent[0u].z > 0.0f) || (polygon.PositionsTangent[1u].z > 0.0f)) || (polygon.PositionsTangent[2u].z > 0.0f);
 #line 212 "reference_light_sampling.lusl"
-    float2 integrals = float2(0.0f);
+    float2 lobeIntegrals = float2(0.0f);
     if (hasVertexAboveHorizon == true)
     {
 #line 214 "reference_light_sampling.lusl"
-        integrals.x = max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+        lobeIntegrals.x = max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
     }
     if (frame.HasSpecular == true)
     {
@@ -205,9 +205,9 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, floa
             return false;
         }
 #line 221 "reference_light_sampling.lusl"
-        integrals.y = specular.Integral;
+        lobeIntegrals.y = specular.Integral;
     }
-    outIntegrals = integrals;
+    outIntegrals = lobeIntegrals;
     return true;
 }
 #line 228 "reference_light_sampling.lusl"
@@ -267,23 +267,23 @@ bool TryIntersectReferenceTrianglePlane(float3 originWorld, float3 directionWorl
         return false;
     }
 #line 288 "reference_light_sampling.lusl"
-    float distanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
-    if ((IsFiniteBits(distanceWorld) == false) || ((distanceWorld > 0.0f) == false))
+    float planeDistanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
+    if ((IsFiniteBits(planeDistanceWorld) == false) || ((planeDistanceWorld > 0.0f) == false))
     {
 #line 290 "reference_light_sampling.lusl"
         return false;
     }
 #line 291 "reference_light_sampling.lusl"
-    float3 offsetWorld = (originWorld + (directionWorld * distanceWorld)) - position0World;
-    float2 barycentric = float2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared, dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
+    float3 offsetWorld = (originWorld + (directionWorld * planeDistanceWorld)) - position0World;
+    float2 hitBarycentric = float2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared, dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
 #line 294 "reference_light_sampling.lusl"
-    if (((((IsFiniteBits(barycentric.x) == false) || (IsFiniteBits(barycentric.y) == false)) || (barycentric.x < 0.0f)) || (barycentric.y < 0.0f)) || ((barycentric.x + barycentric.y) > 1.0f))
+    if (((((IsFiniteBits(hitBarycentric.x) == false) || (IsFiniteBits(hitBarycentric.y) == false)) || (hitBarycentric.x < 0.0f)) || (hitBarycentric.y < 0.0f)) || ((hitBarycentric.x + hitBarycentric.y) > 1.0f))
     {
         return false;
     }
 #line 297 "reference_light_sampling.lusl"
-    outDistanceWorld = distanceWorld;
-    outBarycentric = barycentric;
+    outDistanceWorld = planeDistanceWorld;
+    outBarycentric = hitBarycentric;
     return true;
 }
 // clang-format on

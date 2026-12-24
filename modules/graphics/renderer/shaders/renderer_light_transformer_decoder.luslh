@@ -138,7 +138,11 @@ void ComputeMain(in uint32x3 groupId : GroupId, in uint32 lane : GroupIndex)
     if (lane == 0)
     {
         PointNeighbor neighbors[MAX_NEIGHBORS];
-        bool hasNeighbors = FindPointNeighbors(parameters.y, parameters.z, positionModel, NEIGHBORS, out neighbors);
+        bool hasNeighbors = FindPointNeighbors(nodeCount     = parameters.y,
+                                               root          = parameters.z,
+                                               positionWorld = positionModel,
+                                               neighborCount = NEIGHBORS,
+                                               outNeighbors  => neighbors);
         for (uint32 i = 0; i < NEIGHBORS; ++i)
         {
             if (neighbors[i].PointIndex >= parameters.y)

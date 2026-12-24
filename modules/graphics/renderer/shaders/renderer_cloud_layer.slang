@@ -514,10 +514,10 @@ bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out flo
     }
     float HALF = 0.5f;
     float q = (-HALF) * (b + (((b < 0.0f) ? (-1.0f) : 1.0f) * sqrt(discriminant)));
-    float first = q / a;
-    float second = (q != 0.0f) ? (c / q) : first;
-    outFirst = min(first, second);
-    outSecond = max(first, second);
+    float firstRoot = q / a;
+    float secondRoot = (q != 0.0f) ? (c / q) : firstRoot;
+    outFirst = min(firstRoot, secondRoot);
+    outSecond = max(firstRoot, secondRoot);
     return true;
 }
 #line 435 "renderer_cloud_layer.lusl"
@@ -579,31 +579,31 @@ void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal
 bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, CloudLayerPiece piece, out float outNear, out float outFar)
 {
 #line 505 "renderer_cloud_layer.lusl"
-    float near = 0.0f;
-    float far = maximumMetres;
-    ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, near, far);
+    float clippedNear = 0.0f;
+    float clippedFar = maximumMetres;
+    ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, clippedNear, clippedFar);
     if (GetCloudLayerCurvature(cloud) > 0.0f)
     {
-        ClipCloudLayerCurvedAltitude(cloud, originLocal, directionLocal, piece, near, far);
+        ClipCloudLayerCurvedAltitude(cloud, originLocal, directionLocal, piece, clippedNear, clippedFar);
     }
     else
     {
 #line 512 "renderer_cloud_layer.lusl"
         if (piece == CloudLayerPiece::Near)
         {
-            ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, near, far);
+            ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, clippedNear, clippedFar);
         }
         else
         {
-            near = 1.0f;
-            far = 0.0f;
+            clippedNear = 1.0f;
+            clippedFar = 0.0f;
         }
     }
 #line 521 "renderer_cloud_layer.lusl"
-    ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, near, far);
-    outNear = near;
-    outFar = far;
-    return near < far;
+    ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, clippedNear, clippedFar);
+    outNear = clippedNear;
+    outFar = clippedFar;
+    return clippedNear < clippedFar;
 }
 #line 529 "renderer_cloud_layer.lusl"
 bool IntersectCloudLayer(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, out float outNear, out float outFar)

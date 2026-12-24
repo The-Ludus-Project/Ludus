@@ -510,13 +510,13 @@ float32x4 ApplyComponentDiffraction(in float32x4 stokes, in ComponentDiffraction
 }
 
 /// Eq. (20) without U: the incident shapes mixed by the frame rotation and expressed in the s/p axes. Returns the
-/// x (p) shape in outShapeX and the y (s) shape in outShapeY.
-void RotateShapesIntoScatteringFrame(in Beam incident, in float32 rotation, out float32x3 outShapeX, out float32x3 outShapeY)
+/// x (p) shape in shapeX and the y (s) shape in shapeY.
+void RotateShapesIntoScatteringFrame(in Beam incident, in float32 rotation, out float32x3 shapeX, out float32x3 shapeY)
 {
     float32 cosineSquared = cos(rotation) * cos(rotation);
     float32 sineSquared = 1 - cosineSquared;
-    outShapeX = RotateSymmetric(cosineSquared * incident.ShapeX + sineSquared * incident.ShapeY, rotation);
-    outShapeY = RotateSymmetric(sineSquared * incident.ShapeX + cosineSquared * incident.ShapeY, rotation);
+    shapeX = RotateSymmetric(cosineSquared * incident.ShapeX + sineSquared * incident.ShapeY, rotation);
+    shapeY = RotateSymmetric(sineSquared * incident.ShapeX + cosineSquared * incident.ShapeY, rotation);
 }
 
 /// (|f_pp|^2, |f_ss|^2) for light from incidentWorld scattered towards outgoingWorld, at their half vector.
@@ -627,8 +627,8 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
                                                 in float32x3 outgoingWorld,
                                                 in ScatteringFrames frames,
                                                 in Complex32 eta,
-                                                out float32x4 outDeformationX,
-                                                out float32x4 outDeformationY)
+                                                out float32x4 deformationX,
+                                                out float32x4 deformationY)
 {
     float32x3 firstAxisWorld = frames.OutgoingParallelWorld * OPTICS_HESSIAN_STEP;
     float32x3 secondAxisWorld = frames.PerpendicularWorld * OPTICS_HESSIAN_STEP;
@@ -650,8 +650,8 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
     }
     float32 stepSquared = OPTICS_HESSIAN_STEP * OPTICS_HESSIAN_STEP;
     // (pp, ps, ss) is already (xx, xy, yy) in the (p, s) = (x, y) axes.
-    outDeformationX = ComputeShapeDeformation(parallelHessian / stepSquared, center.x);
-    outDeformationY = ComputeShapeDeformation(perpendicularHessian / stepSquared, center.y);
+    deformationX = ComputeShapeDeformation(parallelHessian / stepSquared, center.x);
+    deformationY = ComputeShapeDeformation(perpendicularHessian / stepSquared, center.y);
 }
 
 /// What a scattering event does to one beam at one wavelength.
@@ -692,17 +692,17 @@ struct Interaction
     result.Stokes = EnforceRealizableStokes(result.Stokes * interaction.Weight);
     float32x3 shapeX = float32x3(0.0);
     float32x3 shapeY = float32x3(0.0);
-    RotateShapesIntoScatteringFrame(incident, rotation, out shapeX, out shapeY);
+    RotateShapesIntoScatteringFrame(incident = incident, rotation = rotation, shapeX => shapeX, shapeY => shapeY);
     if (interaction.HasShapeDeformation == true)
     {
         float32x4 deformationX = float32x4(0.0);
         float32x4 deformationY = float32x4(0.0);
-        ComputeFresnelShapeDeformations(incidentWorld,
-                                        outgoingWorld,
-                                        frames,
-                                        interaction.Eta,
-                                        out deformationX,
-                                        out deformationY);
+        ComputeFresnelShapeDeformations(incidentWorld = incidentWorld,
+                                        outgoingWorld = outgoingWorld,
+                                        frames        = frames,
+                                        eta           = interaction.Eta,
+                                        deformationX  => deformationX,
+                                        deformationY  => deformationY);
         shapeX = TransformSymmetric(shapeX, deformationX);
         shapeY = TransformSymmetric(shapeY, deformationY);
     }
@@ -741,16 +741,16 @@ float32x2 SampleEnvelopeHalfVector(in float32 variance, in float32x2 randomValue
 bool TryMakeDirectionFromHalfVector(in SurfaceFrame frame,
                                     in float32x3 knownWorld,
                                     in float32x2 halfVector,
-                                    out float32x3 outDirectionWorld)
+                                    out float32x3 directionWorld)
 {
     float32x2 projected = halfVector - float32x2(dot(knownWorld, frame.TangentWorld), dot(knownWorld, frame.BitangentWorld));
     float32 projectedSquared = dot(projected, projected);
-    outDirectionWorld = float32x3(0);
+    directionWorld = float32x3(0);
     if (projectedSquared >= 1)
     {
         return false;
     }
-    outDirectionWorld = projected.x * frame.TangentWorld + projected.y * frame.BitangentWorld +
+    directionWorld = projected.x * frame.TangentWorld + projected.y * frame.BitangentWorld +
         sqrt(1 - projectedSquared) * frame.NormalWorld;
     return true;
 }

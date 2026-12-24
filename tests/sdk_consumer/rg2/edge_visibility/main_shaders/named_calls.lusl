@@ -57,7 +57,7 @@ float32x3 GetVector(in CaseData data, in uint32 word)
     return float32x3(data.Values[word], data.Values[word + 1], data.Values[word + 2]);
 }
 
-float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                         in RunNamedCallsResources resources)
 {
     uint32 index = launch.WorkItemIndex;
@@ -83,9 +83,9 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
                                        beginCorner   = GetInteger(data, EDGE_VISIBILITY_WORD_BEGIN_CORNER),
                                        endCorner     = GetInteger(data, EDGE_VISIBILITY_WORD_END_CORNER),
                                        pointWorld    = GetVector(data, EDGE_VISIBILITY_WORD_POINT),
-                                       outEdgeHit    = out edgeHit);
+                                       outEdgeHit    => edgeHit);
     }
-    RayQueryContext caseQueries = inoutQueries;
+    RayQueryContext caseQueries = queries;
     uint32 state = GetInteger(data, EDGE_VISIBILITY_WORD_STATE);
     if (state == EDGE_VISIBILITY_STATE_SPENT)
     {
@@ -93,7 +93,7 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
     }
     else if (state == EDGE_VISIBILITY_STATE_FAILED)
     {
-        FailSceneQuery(inout caseQueries, EDGE_VISIBILITY_AUTHORED_REASON);
+        FailSceneQuery(queries <=> caseQueries, reason = EDGE_VISIBILITY_AUTHORED_REASON);
     }
     uint32 visibilityBefore = caseQueries.VisibilityQueries;
     uint32 leg = GetInteger(data, EDGE_VISIBILITY_WORD_LEG);
@@ -106,7 +106,7 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
         light.TriangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_LIGHT_TRIANGLE);
         light.HasFiniteEndpoint = GetInteger(data, EDGE_VISIBILITY_WORD_IS_FINITE) == 1;
         light.HasSample = GetInteger(data, EDGE_VISIBILITY_WORD_HAS_SAMPLE) == 1;
-        query = TestVisibility(light = light, receiver = edgeHit, queries = inout caseQueries, scene = scene);
+        query = TestVisibility(light = light, receiver = edgeHit, queries <=> caseQueries, scene = scene);
     }
     else if (leg == EDGE_VISIBILITY_LEG_LEGACY)
     {
@@ -116,7 +116,7 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
         light.TriangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_LIGHT_TRIANGLE);
         light.HasFiniteEndpoint = GetInteger(data, EDGE_VISIBILITY_WORD_IS_FINITE) == 1;
         light.HasSample = GetInteger(data, EDGE_VISIBILITY_WORD_HAS_SAMPLE) == 1;
-        query = TestVisibility(scene = scene, queries = inout caseQueries, receiver = edgeHit, light = light);
+        query = TestVisibility(scene = scene, queries <=> caseQueries, receiver = edgeHit, light = light);
     }
     else
     {
@@ -124,7 +124,7 @@ float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQue
                                           data.Values[EDGE_VISIBILITY_WORD_RECEIVER_BARYCENTRIC + 1]);
         SurfaceHit hit =
             GetSurfaceHit(scene, GetInteger(data, EDGE_VISIBILITY_WORD_RECEIVER_TRIANGLE), barycentric);
-        query = TestVisibilityToEdge(scene = scene, queries = inout caseQueries, receiver = hit, edge = edgeHit);
+        query = TestVisibilityToEdge(scene = scene, queries <=> caseQueries, receiver = hit, edge = edgeHit);
     }
     record.Result = uint32x4(uint32(query),
                              caseQueries.FailureReason,

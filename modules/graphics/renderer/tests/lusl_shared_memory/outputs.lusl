@@ -20,32 +20,32 @@ RWStructuredBuffer<uint32> results;
 
 bool TrySelect(
     in uint32 id,
-    out Ray outRay = 0,
-    out float32 outDensity = 0.25,
-    out uint32 outTriangle = NO_TRIANGLE,
-    out uint32 outVisits)
+    out Ray ray = 0,
+    out float32 density = 0.25,
+    out uint32 triangle = NO_TRIANGLE,
+    out uint32 visits)
 {
     // The initialized outputs are readable at once.
-    outVisits = outTriangle == NO_TRIANGLE && outRay.Range == 0.0 ? 1 : 0;
+    visits = triangle == NO_TRIANGLE && ray.Range == 0.0 ? 1 : 0;
     if (id % OUTCOME_COUNT == EARLY_FAILURE)
     {
         return false;
     }
-    outTriangle = id;
-    outRay.Origin.y = float32(id);
+    triangle = id;
+    ray.Origin.y = float32(id);
     if (id % OUTCOME_COUNT == SUCCESS)
     {
-        outRay.Range = 2.0;
-        outDensity = outDensity * float32(id);
+        ray.Range = 2.0;
+        density = density * float32(id);
         return true;
     }
     return false;
 }
 
-uint32 Advance(inout uint32 inoutCursor)
+uint32 Advance(inout uint32 cursor)
 {
-    inoutCursor++;
-    return inoutCursor % SLOT_COUNT;
+    cursor++;
+    return cursor % SLOT_COUNT;
 }
 
 [stage(compute), threads(64, 1, 1)]
@@ -56,7 +56,11 @@ void Main(in uint32x3 id : DispatchThreadId)
     uint32 triangles[SLOT_COUNT] = 0;
     uint32 cursor = id.x;
     uint32 visits = STALE;
-    bool isSelected = TrySelect(id.x, out ray, out density, out triangles[Advance(inout cursor)], out visits);
+    bool isSelected = TrySelect(id       = id.x,
+                                ray      => ray,
+                                density  => density,
+                                triangle => triangles[Advance(cursor <=> cursor)],
+                                visits   => visits);
     uint32 base = id.x * RESULT_WORDS;
     results[base] = isSelected == true ? 1 : 0;
     results[base + 1] = asuint(ray.Origin.x);

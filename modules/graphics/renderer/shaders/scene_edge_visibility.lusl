@@ -161,9 +161,9 @@ extern slang
                              float32x3 pointWorld,
                              float32 lineErrorWorld,
                              uint32 stackCapacity,
-                             out EdgeHit outEdgeHit,
-                             out EdgeHitSearchCost outCost,
-                             out bool outHasNeighbor);
+                             out EdgeHit edgeHit,
+                             out EdgeHitSearchCost cost,
+                             out bool hasNeighbor);
     float32x4 SceneValue(uint32 index);
     Ray SpawnSurfaceRay(SurfaceHit hit, float32x3 directionWorld, float32 maximumDistanceWorld);
     SceneQuery TestVisibilityExcludingTriangles(SceneContext scene,
@@ -256,58 +256,58 @@ bool AreEdgeFaceContactsBounded(SceneContext scene, EdgeHit edgeHit, EdgeVisibil
 /// Check that an EdgeHit still describes its edge completely and that the leg can be traced from it without losing an
 /// occluder, latching the reason otherwise. Spends no query.
 bool
-    TryAdmitEdgeVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit edgeHit, EdgeVisibilityLeg leg)
+    TryAdmitEdgeVisibility(SceneContext scene, inout RayQueryContext queries, EdgeHit edgeHit, EdgeVisibilityLeg leg)
 {
     // Resolving the edge again finds faces that the stored identities omit or invent.
     EdgeHit resolved;
     EdgeHitSearchCost unusedCost;
     bool hasNeighbor;
-    WaveQuery status = ResolveEdgeHit(scene,
-                                      edgeHit.SeedTriangleIndex,
-                                      edgeHit.BeginCorner,
-                                      edgeHit.EndCorner,
-                                      edgeHit.PositionWorld,
-                                      leg.LineErrorWorld,
-                                      LUDUS_REFERENCE_STACK_SIZE,
-                                      out resolved,
-                                      out unusedCost,
-                                      out hasNeighbor);
+    WaveQuery status = ResolveEdgeHit(scene          = scene,
+                                      triangleIndex  = edgeHit.SeedTriangleIndex,
+                                      beginCorner    = edgeHit.BeginCorner,
+                                      endCorner      = edgeHit.EndCorner,
+                                      pointWorld     = edgeHit.PositionWorld,
+                                      lineErrorWorld = leg.LineErrorWorld,
+                                      stackCapacity  = LUDUS_REFERENCE_STACK_SIZE,
+                                      edgeHit        => resolved,
+                                      cost           => unusedCost,
+                                      hasNeighbor    => hasNeighbor);
     if (status == WaveQuery::Capacity)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_TRAVERSAL);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return false;
     }
     if (status != WaveQuery::Ready || resolved.InstanceIndex != edgeHit.InstanceIndex ||
         resolved.FaceCount != edgeHit.FaceCount || all(resolved.TriangleIndices == edgeHit.TriangleIndices) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_HIT_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
         return false;
     }
     // Another surface within the error bounds may lie on either side of the point, so no trace can place it.
     if (hasNeighbor == true || AreEdgeFaceContactsBounded(scene, resolved, leg) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_RAY);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return false;
     }
     return true;
 }
 /// Whether an EdgeHit may be used in this scene generation, latching InvalidArgument for one that MakeEdgeHit never
 /// published and HitRecord for one of another generation.
-bool TryAdmitEdgeHit(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit edgeHit)
+bool TryAdmitEdgeHit(SceneContext scene, inout RayQueryContext queries, EdgeHit edgeHit)
 {
     if (scene.Version != SCENE_INTERFACE_VERSION)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
         return false;
     }
     if (edgeHit.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
         return false;
     }
     if (all(edgeHit.Generation == scene.Generation) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_HIT_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
         return false;
     }
     return true;
@@ -323,10 +323,10 @@ bool TryAdmitEdgeHit(SceneContext scene, inout RayQueryContext inoutQueries, Edg
 /// stale, edited or incomplete EdgeHit, InvalidArgument for one that MakeEdgeHit never published, and InvalidRay for a
 /// leg that grazes a face, collapses, or starts where another surface touches the edge.
 SceneQuery
-    TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit receiver, IncidentLightSample light)
+    TestVisibility(SceneContext scene, inout RayQueryContext queries, EdgeHit receiver, IncidentLightSample light)
 {
-    if (TryAdmitVisibilityQuery(scene, inout inoutQueries, light.HasSample) == false ||
-        TryAdmitEdgeHit(scene, inout inoutQueries, receiver) == false)
+    if (TryAdmitVisibilityQuery(scene = scene, queries <=> queries, hasSample = light.HasSample) == false ||
+        TryAdmitEdgeHit(scene = scene, queries <=> queries, edgeHit = receiver) == false)
         return SceneQuery::Failure;
     IncidentLightSample endpoint = light;
     EdgeVisibilityLeg leg = void;
@@ -341,7 +341,7 @@ SceneQuery
         {
             if (light.TriangleIndex >= Counts.x)
             {
-                FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+                FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
                 return SceneQuery::Failure;
             }
             leg.EndpointErrorWorld += GetEdgeVisibilityTriangleError(light.TriangleIndex);
@@ -350,34 +350,34 @@ SceneQuery
     Ray shadow = MakeSceneShadowRay(receiver.PositionWorld, endpoint);
     if (IsSceneRayValid(shadow) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_RAY);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return SceneQuery::Failure;
     }
     leg.DirectionWorld = shadow.DirectionWorld;
     leg.DistanceWorld = shadow.MaxDistanceWorld;
-    if (TryAdmitEdgeVisibility(scene, inout inoutQueries, receiver, leg) == false)
+    if (TryAdmitEdgeVisibility(scene = scene, queries <=> queries, edgeHit = receiver, leg = leg) == false)
         return SceneQuery::Failure;
     return TestVisibilityExcludingTriangles(
-        scene, inout inoutQueries, receiver.PositionWorld, endpoint, receiver.TriangleIndices);
+        scene = scene, queries <=> queries, originWorld = receiver.PositionWorld, light = endpoint, excludedTriangles = receiver.TriangleIndices);
 }
 /// Trace visibility from a diffraction point on a mesh edge to a legacy explicit-coordinate light sample.
 /// Uses the same endpoint handling, query budget and result codes as the incident sample overload.
-SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit receiver, LightSample light)
+SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, EdgeHit receiver, LightSample light)
 {
-    return TestVisibility(scene, inout inoutQueries, receiver, MakeVisibilityLightSample(light));
+    return TestVisibility(scene = scene, queries <=> queries, receiver = receiver, light = MakeVisibilityLightSample(light));
 }
 /// Trace visibility from a sensor or other surface hit to a diffraction point on a mesh edge. The ray leaves the
 /// receiver through SpawnSurfaceRay toward edge.PositionWorld, aims at that point and ends just before it. No light
 /// sample or PDF is involved. Excludes the edge's faces, spends the budget and returns the result codes as the
 /// EdgeHit overloads of TestVisibility do; InvalidArgument also reports a receiver that is not a valid hit.
-SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQueries, SurfaceHit receiver, EdgeHit edge)
+SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext queries, SurfaceHit receiver, EdgeHit edge)
 {
-    if (TryAdmitVisibilityQuery(scene, inout inoutQueries, true) == false ||
-        TryAdmitEdgeHit(scene, inout inoutQueries, edge) == false)
+    if (TryAdmitVisibilityQuery(scene = scene, queries <=> queries, hasSample = true) == false ||
+        TryAdmitEdgeHit(scene = scene, queries <=> queries, edgeHit = edge) == false)
         return SceneQuery::Failure;
     if (receiver.IsValid == false || receiver.TriangleIndex >= Counts.x)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
         return SceneQuery::Failure;
     }
     float32x3 towardEdgeWorld = NormalizeOrZero(edge.PositionWorld - receiver.PositionWorld);
@@ -391,7 +391,7 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQ
     Ray shadow = MakeSceneShadowRay(originWorld, endpoint);
     if (IsSceneRayValid(shadow) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_RAY);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return SceneQuery::Failure;
     }
     EdgeVisibilityLeg leg = void;
@@ -400,7 +400,7 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQ
     // Rounding the direction turns the line about its origin, so at the edge point it deviates with the length.
     leg.LineErrorWorld = shadow.MaxDistanceWorld * SCENE_EDGE_HIT_ERROR_FACTOR;
     leg.EndpointErrorWorld = GetEdgeVisibilityTriangleError(receiver.TriangleIndex);
-    if (TryAdmitEdgeVisibility(scene, inout inoutQueries, edge, leg) == false)
+    if (TryAdmitEdgeVisibility(scene = scene, queries <=> queries, edgeHit = edge, leg = leg) == false)
         return SceneQuery::Failure;
-    return TestVisibilityExcludingTriangles(scene, inout inoutQueries, originWorld, endpoint, edge.TriangleIndices);
+    return TestVisibilityExcludingTriangles(scene = scene, queries <=> queries, originWorld = originWorld, light = endpoint, excludedTriangles = edge.TriangleIndices);
 }

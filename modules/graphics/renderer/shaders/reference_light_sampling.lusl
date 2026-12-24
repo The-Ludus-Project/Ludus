@@ -124,7 +124,7 @@ ReferenceReceiverFrame MakeReferenceReceiverFrame(float32x3 positionWorld,
     // The table's F0 slice follows the luminance of this receiver's F0 (Peters 2021, section 4.1).
     SpecularLtc specular =
         LookupSpecularLtc(roughness, TransformReferenceWorldToTangent(frame, viewWorld), specularReflectance);
-    frame.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out frame.Specular);
+    frame.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform, outDistribution => frame.Specular);
     frame.SpecularAlbedoLuminance =
         frame.HasSpecular == true
         ? max(ComputeReferenceLuminance(ComputeSpecularLtcAlbedo(specular, specularReflectance)), 0)
@@ -179,18 +179,18 @@ bool TryPrepareReferenceTriangleLight(ReferenceReceiverFrame frame,
                                       float32x3 position0World,
                                       float32x3 position1World,
                                       float32x3 position2World,
-                                      out ReferenceTriangleLight outLight)
+                                      out ReferenceTriangleLight light)
 {
-    outLight = MakeEmptyReferenceTriangleLight(frame);
+    light = MakeEmptyReferenceTriangleLight(frame);
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
-    if (TryPrepareProjectedSolidAnglePolygon(polygon, out outLight.Diffuse) == false)
+    if (TryPrepareProjectedSolidAnglePolygon(polygon = polygon, outPolygon => light.Diffuse) == false)
         return false;
-    outLight.DiffuseIntegral = outLight.Diffuse.ProjectedSolidAngle / PI;
+    light.DiffuseIntegral = light.Diffuse.ProjectedSolidAngle / PI;
     if (frame.HasSpecular == false)
         return true;
-    if (TryPrepareLinearlyTransformedCosinePolygon(polygon, frame.Specular, out outLight.Specular) == false)
+    if (TryPrepareLinearlyTransformedCosinePolygon(polygon = polygon, distribution = frame.Specular, outPolygon => light.Specular) == false)
         return false;
-    outLight.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(outLight.Specular);
+    light.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(light.Specular);
     return true;
 }
 
@@ -200,27 +200,27 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame,
                                               float32x3 position0World,
                                               float32x3 position1World,
                                               float32x3 position2World,
-                                              out float32x2 outIntegrals)
+                                              out float32x2 integrals)
 {
-    outIntegrals = float32x2(0);
+    integrals = float32x2(0);
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
     ApproximatePolygonIntegral diffuse;
-    if (TryApproximateClampedCosinePolygonIntegral(polygon, out diffuse) == false)
+    if (TryApproximateClampedCosinePolygonIntegral(polygon = polygon, outIntegral => diffuse) == false)
         return false;
     bool hasVertexAboveHorizon =
         polygon.PositionsTangent[0].z > 0 || polygon.PositionsTangent[1].z > 0 || polygon.PositionsTangent[2].z > 0;
-    float32x2 integrals = float32x2(0);
+    float32x2 lobeIntegrals = float32x2(0);
     if (hasVertexAboveHorizon == true)
-        integrals.x =
+        lobeIntegrals.x =
         max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
     if (frame.HasSpecular == true)
     {
         ApproximatePolygonIntegral specular;
-        if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon, frame.Specular, out specular) == false)
+        if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon = polygon, distribution = frame.Specular, outIntegral => specular) == false)
             return false;
-        integrals.y = specular.Integral;
+        lobeIntegrals.y = specular.Integral;
     }
-    outIntegrals = integrals;
+    integrals = lobeIntegrals;
     return true;
 }
 
@@ -273,11 +273,11 @@ bool TryIntersectReferenceTrianglePlane(float32x3 originWorld,
                                         float32x3 position0World,
                                         float32x3 position1World,
                                         float32x3 position2World,
-                                        out float32 outDistanceWorld,
-                                        out float32x2 outBarycentric)
+                                        out float32 distanceWorld,
+                                        out float32x2 barycentric)
 {
-    outDistanceWorld = 0;
-    outBarycentric = float32x2(0);
+    distanceWorld = 0;
+    barycentric = float32x2(0);
     float32x3 edge1World = position1World - position0World;
     float32x3 edge2World = position2World - position0World;
     float32x3 normalWorld = cross(edge1World, edge2World);
@@ -285,16 +285,16 @@ bool TryIntersectReferenceTrianglePlane(float32x3 originWorld,
     float32 denominator = dot(normalWorld, directionWorld);
     if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
         return false;
-    float32 distanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
-    if (IsFiniteBits(distanceWorld) == false || (distanceWorld > 0) == false)
+    float32 planeDistanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
+    if (IsFiniteBits(planeDistanceWorld) == false || (planeDistanceWorld > 0) == false)
         return false;
-    float32x3 offsetWorld = originWorld + directionWorld * distanceWorld - position0World;
-    float32x2 barycentric = float32x2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared,
-                                      dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
-    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false || barycentric.x < 0 ||
-        barycentric.y < 0 || barycentric.x + barycentric.y > 1)
+    float32x3 offsetWorld = originWorld + directionWorld * planeDistanceWorld - position0World;
+    float32x2 hitBarycentric = float32x2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared,
+                                         dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
+    if (IsFiniteBits(hitBarycentric.x) == false || IsFiniteBits(hitBarycentric.y) == false || hitBarycentric.x < 0 ||
+        hitBarycentric.y < 0 || hitBarycentric.x + hitBarycentric.y > 1)
         return false;
-    outDistanceWorld = distanceWorld;
-    outBarycentric = barycentric;
+    distanceWorld = planeDistanceWorld;
+    barycentric = hitBarycentric;
     return true;
 }

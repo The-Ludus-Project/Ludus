@@ -50,18 +50,25 @@ float32x2 TransformPureLightFlow(in Luminaire luminaire,
                                  in float32 thetaCap,
                                  in float32x2 value,
                                  in bool isInverse,
-                                 out float32 outLogDensity)
+                                 out float32 logDensity)
 {
-    return TransformPureLightFlowAtCentre(luminaire.CenterWorld, positionWorld, thetaCap, value, isInverse,
-                                          out outLogDensity);
+    return TransformPureLightFlowAtCentre(centreWorld   = luminaire.CenterWorld,
+                                          positionWorld = positionWorld,
+                                          thetaCap      = thetaCap,
+                                          value         = value,
+                                          isInverse     = isInverse,
+                                          outLogDensity => logDensity);
 }
 
 float32x3 SamplePureLightCap(in Luminaire luminaire,
                              in float32x3 positionWorld,
                              in float32x2 seed,
-                             out float32 outDensitySolidAngle)
+                             out float32 densitySolidAngle)
 {
-    return SamplePureLightCapAtCentre(luminaire.CenterWorld, positionWorld, seed, out outDensitySolidAngle);
+    return SamplePureLightCapAtCentre(centreWorld          = luminaire.CenterWorld,
+                                      positionWorld        = positionWorld,
+                                      seed                 = seed,
+                                      outDensitySolidAngle => densitySolidAngle);
 }
 
 LuminaireLightSample SamplePortablePureLight(in Luminaire luminaire, in LuminaireReceiver receiver, in float32x2 seed)
@@ -74,7 +81,10 @@ LuminaireLightSample SamplePortablePureLight(in Luminaire luminaire, in Luminair
         return result;
     }
     float32 densitySolidAngle = 0;
-    float32x3 directionWorld = SamplePureLightCap(luminaire, receiver.PositionWorld, seed, out densitySolidAngle);
+    float32x3 directionWorld = SamplePureLightCap(luminaire         = luminaire,
+                                                  positionWorld     = receiver.PositionWorld,
+                                                  seed              = seed,
+                                                  densitySolidAngle => densitySolidAngle);
     float32 cosine = -dot(directionWorld, luminaire.NormalWorld);
     if (cosine <= 0)
     {

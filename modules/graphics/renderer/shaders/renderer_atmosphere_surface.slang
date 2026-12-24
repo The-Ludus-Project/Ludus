@@ -394,17 +394,17 @@ float3 EvaluateAtmosphereSpecular(float3 normalWorld, float3 viewDirectionWorld,
 void EvaluateAtmosphereEnvironment(float3 normalWorld, float3 viewDirectionWorld, float roughness, float3 f0, float cosineView, out float3 outIrradiance, out float3 outSpecular)
 {
 #line 418 "renderer_atmosphere_surface.lusl"
-    float3 irradiance = float3(0.0f);
+    float3 irradianceSum = float3(0.0f);
     AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
     AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(normalWorld);
     for (uint sampleIndex = 0u; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; sampleIndex++)
     {
         float quantile = (float(sampleIndex) + 0.5f) / float(ATMOSPHERE_ENVIRONMENT_SAMPLES);
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
-        irradiance += SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(basis, sqrt(1.0f - quantile), azimuth), environment);
+        irradianceSum += SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(basis, sqrt(1.0f - quantile), azimuth), environment);
     }
 #line 428 "renderer_atmosphere_surface.lusl"
-    outIrradiance = irradiance * (PI / float(ATMOSPHERE_ENVIRONMENT_SAMPLES));
+    outIrradiance = irradianceSum * (PI / float(ATMOSPHERE_ENVIRONMENT_SAMPLES));
     outSpecular = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView);
 }
 #line 438 "renderer_atmosphere_surface.lusl"
@@ -496,15 +496,15 @@ float4 UpsampleSkyVisibility(int2 positionPixel, float3 positionWorld, float3 no
 #line 563 "renderer_atmosphere_surface.lusl"
         float similarity = (facing > 0.0f) ? (plane * pow(facing, SKY_VISIBILITY_NORMAL_EXPONENT)) : 0.0f;
         float2 axisWeight = lerp(1.0f - fraction, fraction, float2(corner));
-        float weight = max(axisWeight.x * axisWeight.y, SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT) * similarity;
-        sum += weight * encoded;
-        if (weight > 0.0f)
+        float sampleWeight = max(axisWeight.x * axisWeight.y, SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT) * similarity;
+        sum += sampleWeight * encoded;
+        if (sampleWeight > 0.0f)
         {
             float2 measure = float2(dot(encoded.rgb, SKY_VISIBILITY_LUMINANCE_WEIGHTS), encoded.a);
             lowest = min(lowest, measure);
             highest = max(highest, measure);
         }
-        outWeight += weight;
+        outWeight += sampleWeight;
     }
     bool isEdge = ((highest.x - lowest.x) > (SKY_VISIBILITY_MAXIMUM_CONTRAST * highest.x)) || ((highest.y - lowest.y) > SKY_VISIBILITY_MAXIMUM_CONTRAST);
 #line 577 "renderer_atmosphere_surface.lusl"

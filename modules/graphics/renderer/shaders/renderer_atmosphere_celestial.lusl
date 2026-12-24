@@ -135,20 +135,20 @@ float32x3 EvaluateSolarLimb(float32 chord, float32 chordRadius)
 }
 
 float32x3
-    EvaluateSolarDisk(float32 chord, float32 chordRadius, float32 chordWidth, float32 angularFootprint, out float32 outCoverage)
+    EvaluateSolarDisk(float32 chord, float32 chordRadius, float32 chordWidth, float32 angularFootprint, out float32 coverage)
 {
-    float32 coverage = ComputeCelestialDiskCoverage(chord, chordRadius, chordWidth);
-    outCoverage = coverage;
+    float32 diskCoverage = ComputeCelestialDiskCoverage(chord, chordRadius, chordWidth);
+    coverage = diskCoverage;
     // Use the disk-average radiance when the pixel cannot resolve the profile.
     float32 profileWeight = saturate(2 - 2 * angularFootprint / chordRadius);
-    if (coverage == 0 || profileWeight == 0)
+    if (diskCoverage == 0 || profileWeight == 0)
     {
-        return float32x3(coverage);
+        return float32x3(diskCoverage);
     }
 
     // Sample the midpoint of the covered part of a partially covered pixel.
-    float32 sampleChord = max(0, min(chord, chordRadius - 0.5 * coverage * chordWidth));
-    return coverage * lerp(float32x3(1), EvaluateSolarLimb(sampleChord, chordRadius), profileWeight);
+    float32 sampleChord = max(0, min(chord, chordRadius - 0.5 * diskCoverage * chordWidth));
+    return diskCoverage * lerp(float32x3(1), EvaluateSolarLimb(sampleChord, chordRadius), profileWeight);
 }
 
 // Thanks to NASA Science, "Moon Phases", for the Sun-lit sphere geometry.

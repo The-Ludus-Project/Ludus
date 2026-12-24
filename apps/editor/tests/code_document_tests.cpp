@@ -2257,9 +2257,9 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
     const QByteArray warned =
         "#include \"scene_shader.luslh\"\r\n"
         "SceneQuery Shade(in SceneContext scene, in IncidentLightSample light,\r\n"
-        "                 inout RayQueryContext inoutQueries)\r\n{\r\n"
+        "                 inout RayQueryContext queries)\r\n{\r\n"
         "    SurfaceHit hit = GetSurfaceHit(scene, 0, float32x2(0.0));\r\n"
-        "    return TestVisibility(scene = scene, queries = inout inoutQueries,\r\n"
+        "    return TestVisibility(scene = scene, queries <=> queries,\r\n"
         "        /* \xc3\xa9\xf0\x9f\x98\x80 */ originWorld = hit.PositionWorld, light = light);\r\n"
         "}\r\n";
     QByteArray repaired = warned;
@@ -2412,8 +2412,8 @@ TEST_CASE("LUSL signature help from luslc explains visibility receivers and drop
     const QByteArray head =
         "#include \"scene_shader.luslh\"\n"
         "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
-        "                inout RayQueryContext inoutQueries)\n{\n"
-        "    SceneQuery query = TestVisibility(scene, inout inoutQueries, ";
+        "                inout RayQueryContext queries)\n{\n"
+        "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, ";
     const QByteArray tail = "\n    return float32x3(0.0);\n}\n";
     const QByteArray source = head + tail;
     MemoryCodeDocument host(source);

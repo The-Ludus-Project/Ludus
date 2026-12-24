@@ -1,0 +1,30 @@
+// The rectangle that a range of pixels covers on a sensor, and the shared failure of an invalid range.
+#pragma once
+#include "scene_shader.luslh"
+
+// Full width and height of the example's sensor, in world units.
+static const float32x2 SENSOR_EXTENT_WORLD = float32x2(0.036, 0.024);
+
+/// Map pixel corners to the sensor plane. Returns false, with zero outputs, for an empty or invalid range.
+bool TryComputeSensorFootprint(in RayLaunch launch, in float32x2 lowerPixel, in float32x2 upperPixel,
+                               out float32x2 lowerWorld = 0, out float32x2 upperWorld = 0,
+                               out float32 areaWorld = 0)
+{
+    float32x2 extentPixel = float32x2(launch.ExtentPixel);
+    if (any(extentPixel <= float32x2(0.0)) == true || any(upperPixel <= lowerPixel) == true)
+    {
+        return false;
+    }
+    lowerWorld = (lowerPixel / extentPixel - 0.5) * SENSOR_EXTENT_WORLD;
+    upperWorld = (upperPixel / extentPixel - 0.5) * SENSOR_EXTENT_WORLD;
+    float32x2 outgoingWorld = upperWorld - lowerWorld; // not a prefix: this name stays
+    areaWorld = outgoingWorld.x * outgoingWorld.y;
+    return true;
+}
+
+/// Latch an invalid sample and return its zero estimate.
+float32x3 RejectSensorSample(inout RayQueryContext queries, in uint32 reason)
+{
+    FailSceneQuery(queries <=> queries, reason = reason);
+    return float32x3(0.0);
+}
