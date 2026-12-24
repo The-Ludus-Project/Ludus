@@ -21,7 +21,9 @@ constexpr uint64 DISPLAY_PLANES = 2;
 constexpr uint64 LIVE_PLANE_BYTES =
     (INSPECTION_BYTES - REFERENCE_BYTES) / (READER_PLANES + CONVERSION_PLANES + DISPLAY_PLANES);
 
-QString DescribeTransfer(TextureTransfer transfer)
+} // namespace
+
+QString DescribeTextureTransfer(TextureTransfer transfer)
 {
     switch (transfer)
     {
@@ -36,7 +38,6 @@ QString DescribeTransfer(TextureTransfer transfer)
     }
     return {};
 }
-} // namespace
 
 QString GetTextureChannelName(TextureChannel channel)
 {
@@ -157,7 +158,7 @@ QString DescribeTextureSnapshot(const TextureSnapshot& snapshot)
         .arg(snapshot.Texture.Width)
         .arg(snapshot.Texture.Height)
         .arg(GetEncodingName(snapshot.Texture.Encoding),
-             DescribeTransfer(origin.Transfer),
+             DescribeTextureTransfer(origin.Transfer),
              GetTextureChannelName(settings.Channel))
         .arg(static_cast<float64>(snapshot.Range.Minimum))
         .arg(static_cast<float64>(snapshot.Range.Maximum))

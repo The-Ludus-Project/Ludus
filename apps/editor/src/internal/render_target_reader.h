@@ -43,6 +43,7 @@ public:
     /// @param surface Headless surface of the device; used only to encode the depth packing frame.
     /// @param shouldSnapshotSource Copy colour into owned GPU storage so band reads allow source reuse.
     /// False preserves the output reader's existing direct readback path. Depth always packs into owned storage.
+    /// @param region Optional top-oriented read rectangle. An empty rectangle reads the full attachment.
     /// @pre Every earlier read used the same device, or Release ran since.
     /// @return Pending when started, Undefined when the aspect holds no stored contents (nothing
     /// is started) or Failed when the device rejected setup. A read already in progress is cancelled.
@@ -52,7 +53,8 @@ public:
                                                graphics::rhi::TextureAspect aspect,
                                                foundation::uint32 width,
                                                foundation::uint32 height,
-                                               bool shouldSnapshotSource = false);
+                                               bool shouldSnapshotSource = false,
+                                               graphics::rhi::TextureRegion region = {});
     /// True while the source must remain unchanged: through snapshot capture, or the entire direct read.
     [[nodiscard]] LUDUS_INLINE bool IsSourcePending() const noexcept
     {
@@ -100,8 +102,7 @@ private:
     foundation::uint32 mSnapshotWidth = 0;
     foundation::uint32 mSnapshotHeight = 0;
     TexelEncoding mEncoding = TexelEncoding::Rgba8Unorm;
-    foundation::uint32 mWidth = 0;
-    foundation::uint32 mHeight = 0;
+    graphics::rhi::TextureRegion mRegion{};
     foundation::uint32 mPendingPolls = 0;
     InspectedTexture mTexture;
     bool mHasDevice = false;
