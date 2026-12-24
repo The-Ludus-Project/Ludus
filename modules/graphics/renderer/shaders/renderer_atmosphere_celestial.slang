@@ -146,17 +146,17 @@ float3 EvaluateSolarLimb(float chord, float chordRadius)
 float3 EvaluateSolarDisk(float chord, float chordRadius, float chordWidth, float angularFootprint, out float outCoverage)
 {
 #line 140 "renderer_atmosphere_celestial.lusl"
-    float coverage = ComputeCelestialDiskCoverage(chord, chordRadius, chordWidth);
-    outCoverage = coverage;
+    float diskCoverage = ComputeCelestialDiskCoverage(chord, chordRadius, chordWidth);
+    outCoverage = diskCoverage;
 #line 143 "renderer_atmosphere_celestial.lusl"
     float profileWeight = saturate(2.0f - ((2.0f * angularFootprint) / chordRadius));
-    if ((coverage == 0.0f) || (profileWeight == 0.0f))
+    if ((diskCoverage == 0.0f) || (profileWeight == 0.0f))
     {
-        return float3(coverage);
+        return float3(diskCoverage);
     }
 #line 150 "renderer_atmosphere_celestial.lusl"
-    float sampleChord = max(0.0f, min(chord, chordRadius - ((0.5f * coverage) * chordWidth)));
-    return coverage * lerp(float3(1.0f), EvaluateSolarLimb(sampleChord, chordRadius), profileWeight);
+    float sampleChord = max(0.0f, min(chord, chordRadius - ((0.5f * diskCoverage) * chordWidth)));
+    return diskCoverage * lerp(float3(1.0f), EvaluateSolarLimb(sampleChord, chordRadius), profileWeight);
 }
 #line 158 "renderer_atmosphere_celestial.lusl"
 float EvaluateLunarPhase(float3 directionWorld, float3 moonWorld, float3 sunWorld, float sineRadius)

@@ -38,44 +38,44 @@ float32x3 SampleLineStrategy(in SceneContext scene,
                              in PrimaryShadingPoint shadingPoint,
                              in LineDirection direction,
                              in bool isBsdfWeighted,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     bool isDirectionU = direction == LineDirection::U;
     EmitterLineProposal proposal = 0;
-    if (ProposeLine(scene,
-                    launch,
-                    shadingPoint.Hit,
-                    shadingPoint.ShadingNormalWorld,
-                    true,
-                    direction,
-                    isDirectionU == true ? SHADE_LINE_U_DIMENSION_FIRST : SHADE_LINE_V_DIMENSION_FIRST,
-                    isDirectionU == true ? SHADE_LINE_U_POSITION_DIMENSION : SHADE_LINE_V_POSITION_DIMENSION,
-                    inout inoutQueries,
-                    out proposal) == false)
+    if (ProposeLine(scene              = scene,
+                    launch             = launch,
+                    receiver           = shadingPoint.Hit,
+                    shadingNormalWorld = shadingPoint.ShadingNormalWorld,
+                    isHorizonTested    = true,
+                    direction          = direction,
+                    firstDimension     = isDirectionU == true ? SHADE_LINE_U_DIMENSION_FIRST : SHADE_LINE_V_DIMENSION_FIRST,
+                    positionDimension  = isDirectionU == true ? SHADE_LINE_U_POSITION_DIMENSION : SHADE_LINE_V_POSITION_DIMENSION,
+                    queries           <=> queries,
+                    proposal           => proposal) == false)
     {
         return float32x3(0);
     }
     LineSampleValue value = 0;
-    if (EvaluateLineProposal(scene,
-                             shadingPoint.Hit,
-                             shadingPoint.Material,
-                             shadingPoint.ShadingNormalWorld,
-                             shadingPoint.ViewDirectionWorld,
-                             proposal,
-                             inout inoutQueries,
-                             out value) == false)
+    if (EvaluateLineProposal(scene              = scene,
+                             receiver           = shadingPoint.Hit,
+                             material           = shadingPoint.Material,
+                             shadingNormalWorld = shadingPoint.ShadingNormalWorld,
+                             viewDirectionWorld = shadingPoint.ViewDirectionWorld,
+                             proposal           = proposal,
+                             queries           <=> queries,
+                             value              => value) == false)
     {
         return float32x3(0);
     }
     float32 otherLineDensity = value.Density;
     if (value.TriangleIndex != SCENE_INVALID_INDEX)
     {
-        otherLineDensity = EvaluateLineDensity(scene,
-                                               shadingPoint.Hit,
-                                               value.TriangleIndex,
-                                               value.Barycentric,
-                                               isDirectionU == true ? LineDirection::V : LineDirection::U,
-                                               inout inoutQueries);
+        otherLineDensity = EvaluateLineDensity(scene         = scene,
+                                               receiver      = shadingPoint.Hit,
+                                               triangleIndex = value.TriangleIndex,
+                                               barycentric   = value.Barycentric,
+                                               direction     = isDirectionU == true ? LineDirection::V : LineDirection::U,
+                                               queries      <=> queries);
     }
     float32 weight = ComputeMisWeight(value.Density, otherLineDensity, isBsdfWeighted == true ? value.BsdfDensity : 0);
     return value.IntegrandValue * (weight / value.Density);
@@ -86,15 +86,15 @@ float32x3 SampleLineStrategy(in SceneContext scene,
 float32x3 SamplePointStrategy(in SceneContext scene,
                               in RayLaunch launch,
                               in PrimaryShadingPoint shadingPoint,
-                              inout RayQueryContext inoutQueries)
+                              inout RayQueryContext queries)
 {
-    SceneLightSample sample = SampleLight(scene,
-                                          shadingPoint.Hit,
-                                          launch,
-                                          SHADE_POINT_DIMENSION_FIRST,
-                                          SHADE_POINT_DIMENSION_FIRST + 1,
-                                          LightSelectionPolicy::Uniform,
-                                          inout inoutQueries);
+    SceneLightSample sample = SampleLight(scene              = scene,
+                                          shadingHit         = shadingPoint.Hit,
+                                          launch             = launch,
+                                          selectionDimension = SHADE_POINT_DIMENSION_FIRST,
+                                          incidentDimension  = SHADE_POINT_DIMENSION_FIRST + 1,
+                                          policy             = LightSelectionPolicy::Uniform,
+                                          inoutQueries      <=> queries);
     IncidentLightSample light = sample.Incident;
     float32 lightDensity = sample.Selection.SelectionPmf * light.ConditionalProbability;
     if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
@@ -104,18 +104,21 @@ float32x3 SamplePointStrategy(in SceneContext scene,
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
-    EvaluateStandardBsdf(shadingPoint.Material,
-                         shadingPoint.ViewDirectionWorld,
-                         light.DirectionWorld,
-                         out bsdfValue,
-                         out bsdfDensity);
+    EvaluateStandardBsdf(material            = shadingPoint.Material,
+                         viewDirectionWorld  = shadingPoint.ViewDirectionWorld,
+                         lightDirectionWorld = light.DirectionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
     {
         return float32x3(0);
     }
     float32 weight = ComputeMisWeight(lightDensity, light.Measure == IncidentLightMeasure::Discrete ? 0 : bsdfDensity, 0);
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
-    if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    if (weight <= 0 || TestVisibility(scene    = scene,
+                                      queries <=> queries,
+                                      receiver = shadingPoint.Hit,
+                                      light    = light) != SceneQuery::Miss)
     {
         return float32x3(0);
     }
@@ -129,7 +132,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
                              in RayLaunch launch,
                              in PrimaryShadingPoint shadingPoint,
                              in bool isLineWeighted,
-                             inout RayQueryContext inoutQueries)
+                             inout RayQueryContext queries)
 {
     float32x3 directionSample = float32x3(SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST),
                                           SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
@@ -146,21 +149,21 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
-    EvaluateStandardBsdf(shadingPoint.Material,
-                         shadingPoint.ViewDirectionWorld,
-                         directionWorld,
-                         out bsdfValue,
-                         out bsdfDensity);
+    EvaluateStandardBsdf(material            = shadingPoint.Material,
+                         viewDirectionWorld  = shadingPoint.ViewDirectionWorld,
+                         lightDirectionWorld = directionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
     {
         return float32x3(0);
     }
     SurfaceHit endpoint = 0;
     SceneQuery status =
-        TraceClosest(scene,
-                     inout inoutQueries,
-                     SpawnSurfaceRay(shadingPoint.Hit, directionWorld, SHADE_MAXIMUM_TRACE_DISTANCE_WORLD),
-                     out endpoint);
+        TraceClosest(scene    = scene,
+                     queries <=> queries,
+                     ray      = SpawnSurfaceRay(shadingPoint.Hit, directionWorld, SHADE_MAXIMUM_TRACE_DISTANCE_WORLD),
+                     outHit   => endpoint);
     float32x3 incidentRadiance = float32x3(0);
     float32 otherDensity0 = 0;
     float32 otherDensity1 = 0;
@@ -177,18 +180,18 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         incidentRadiance = EvaluateEmission(scene, endpoint, -directionWorld);
         if (any(incidentRadiance > float32x3(0.0)) == true && isLineWeighted == true)
         {
-            otherDensity0 = EvaluateLineDensity(scene,
-                                                shadingPoint.Hit,
-                                                endpoint.TriangleIndex,
-                                                endpoint.Barycentric,
-                                                LineDirection::U,
-                                                inout inoutQueries);
-            otherDensity1 = EvaluateLineDensity(scene,
-                                                shadingPoint.Hit,
-                                                endpoint.TriangleIndex,
-                                                endpoint.Barycentric,
-                                                LineDirection::V,
-                                                inout inoutQueries);
+            otherDensity0 = EvaluateLineDensity(scene         = scene,
+                                                receiver      = shadingPoint.Hit,
+                                                triangleIndex = endpoint.TriangleIndex,
+                                                barycentric   = endpoint.Barycentric,
+                                                direction     = LineDirection::U,
+                                                queries      <=> queries);
+            otherDensity1 = EvaluateLineDensity(scene         = scene,
+                                                receiver      = shadingPoint.Hit,
+                                                triangleIndex = endpoint.TriangleIndex,
+                                                barycentric   = endpoint.Barycentric,
+                                                direction     = LineDirection::V,
+                                                queries      <=> queries);
         }
         else if (any(incidentRadiance > float32x3(0.0)) == true)
         {
@@ -207,66 +210,97 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
 }
 
 /// Emission plus BSDF, line U and line V samples, MIS-weighted. Weighted estimates are summed.
-float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeMultipleImportanceResources resources)
+float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeMultipleImportanceResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
-                                   scene,
-                                   launch,
-                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
-                                   inout inoutQueries,
-                                   out shadingPoint,
-                                   out radiance) == false)
+    if (TryLoadPrimaryShadingPoint(hits                        = resources.Hits.Words,
+                                   scene                       = scene,
+                                   launch                      = launch,
+                                   specularChainDimensionFirst = SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inoutQueries               <=> queries,
+                                   outPoint                    => shadingPoint,
+                                   outRadiance                 => radiance) == false)
     {
         return radiance;
     }
     radiance +=
-        shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, inout inoutQueries);
+        shadingPoint.Throughput * SampleLineStrategy(scene          = scene,
+                                                     launch         = launch,
+                                                     shadingPoint   = shadingPoint,
+                                                     direction      = LineDirection::U,
+                                                     isBsdfWeighted = true,
+                                                     queries       <=> queries);
     radiance +=
-        shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, true, inout inoutQueries);
-    radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+        shadingPoint.Throughput * SampleLineStrategy(scene          = scene,
+                                                     launch         = launch,
+                                                     shadingPoint   = shadingPoint,
+                                                     direction      = LineDirection::V,
+                                                     isBsdfWeighted = true,
+                                                     queries       <=> queries);
+    radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene          = scene,
+                                                             launch         = launch,
+                                                             shadingPoint   = shadingPoint,
+                                                             isLineWeighted = true,
+                                                             queries       <=> queries);
+    return ValidateSceneRadiance(radiance = radiance, inoutQueries <=> queries);
 }
 
 /// Emission plus line U and line V samples, each weighted against the other.
-float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeLineSamplingResources resources)
+float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeLineSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
-                                   scene,
-                                   launch,
-                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
-                                   inout inoutQueries,
-                                   out shadingPoint,
-                                   out radiance) == false)
+    if (TryLoadPrimaryShadingPoint(hits                        = resources.Hits.Words,
+                                   scene                       = scene,
+                                   launch                      = launch,
+                                   specularChainDimensionFirst = SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inoutQueries               <=> queries,
+                                   outPoint                    => shadingPoint,
+                                   outRadiance                 => radiance) == false)
     {
         return radiance;
     }
     radiance +=
-        shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, false, inout inoutQueries);
+        shadingPoint.Throughput * SampleLineStrategy(scene          = scene,
+                                                     launch         = launch,
+                                                     shadingPoint   = shadingPoint,
+                                                     direction      = LineDirection::U,
+                                                     isBsdfWeighted = false,
+                                                     queries       <=> queries);
     radiance +=
-        shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, false, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+        shadingPoint.Throughput * SampleLineStrategy(scene          = scene,
+                                                     launch         = launch,
+                                                     shadingPoint   = shadingPoint,
+                                                     direction      = LineDirection::V,
+                                                     isBsdfWeighted = false,
+                                                     queries       <=> queries);
+    return ValidateSceneRadiance(radiance = radiance, inoutQueries <=> queries);
 }
 
 /// Emission plus BSDF and area point samples, each weighted against the other.
-float32x3 ShadePointSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadePointSamplingResources resources)
+float32x3 ShadePointSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadePointSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
-                                   scene,
-                                   launch,
-                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
-                                   inout inoutQueries,
-                                   out shadingPoint,
-                                   out radiance) == false)
+    if (TryLoadPrimaryShadingPoint(hits                        = resources.Hits.Words,
+                                   scene                       = scene,
+                                   launch                      = launch,
+                                   specularChainDimensionFirst = SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inoutQueries               <=> queries,
+                                   outPoint                    => shadingPoint,
+                                   outRadiance                 => radiance) == false)
     {
         return radiance;
     }
-    radiance += shadingPoint.Throughput * SamplePointStrategy(scene, launch, shadingPoint, inout inoutQueries);
-    radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+    radiance += shadingPoint.Throughput * SamplePointStrategy(scene        = scene,
+                                                              launch       = launch,
+                                                              shadingPoint = shadingPoint,
+                                                              queries     <=> queries);
+    radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene          = scene,
+                                                             launch         = launch,
+                                                             shadingPoint   = shadingPoint,
+                                                             isLineWeighted = false,
+                                                             queries       <=> queries);
+    return ValidateSceneRadiance(radiance = radiance, inoutQueries <=> queries);
 }

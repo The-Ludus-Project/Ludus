@@ -6,8 +6,12 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from verify_argument_migration import qualify as qualify_argument_migration
 from verify_resource_contract import qualify as qualify_resource_contract
 from verify_sampled_resource_limit import qualify as qualify_sampled_limit
+
+# --helper and --compiler with their values: the options that migrate-arguments shares with build.
+MIGRATION_FLAG_COUNT = 4
 
 
 def main():
@@ -115,6 +119,9 @@ def main():
     relocated.parent.mkdir()
     shutil.copytree(package_path, relocated)
     run_cli('verify-package', relocated)
+    qualify_argument_migration(cli, flags[:MIGRATION_FLAG_COUNT], output / 'argument-migration', sdk=sdk,
+                               compiler=Path(args.slang).resolve(), profiles=args.profiles,
+                               build_flags=flags[MIGRATION_FLAG_COUNT:])
     if 'spirv' in args.profiles:
         qualify_sampled_limit(cli, flags, output / 'sampled-resource-limit', luslc=sdk / 'bin/luslc')
         qualify_resource_contract(cli, flags, output / 'resource-contract', sdk=sdk)

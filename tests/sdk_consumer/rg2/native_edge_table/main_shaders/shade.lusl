@@ -23,12 +23,12 @@ float32x4 GetEdgeEnd(in EdgesData edges, in uint32 index)
     return result;
 }
 
-float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                            in ShadeRecordedHitResources resources)
 {
     EdgesData edges = resources.Hits[0];
     Edge first = edges.Edges[0];
-    uint32 index = SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+    uint32 index = SampleSceneWeightedIndex(queries <=> queries, weights = edges.Weights);
     bool isHeaderValid = edges.EdgesCount == MAX_EDGE_COUNT && edges.TotalWeight == 1.0 &&
         edges.Padding.x == 7 && edges.Padding.y == 9;
     float32x4 last = GetEdgeEnd(edges, MAX_EDGE_COUNT - 1);

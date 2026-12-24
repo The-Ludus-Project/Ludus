@@ -143,7 +143,7 @@ WaveQuery EvaluateWaveEdgeBoundaryChain(SceneContext scene, WaveConnectionChain 
 #line 189 "wave_relay.lusl"
     bool isEdgeConducting = ((isConducting == true) && (connectionOperator != WaveConnectionOperator::FraunhoferEdgeDiffraction)) && (isRecordingTerms == false);
 #line 192 "wave_relay.lusl"
-    WaveJonesAnisotropy anisotropy = LudusWaveRelayZero0();
+    WaveJonesAnisotropy pathAnisotropy = LudusWaveRelayZero0();
     float distanceWorld;
     float endpointEscapeWorld;
     float roundoffWorld;
@@ -396,9 +396,9 @@ WaveQuery EvaluateWaveEdgeBoundaryChain(SceneContext scene, WaveConnectionChain 
         if (isEdgeConducting == true)
         {
 #line 416 "wave_relay.lusl"
-            anisotropy.Linear = (anisotropy.Linear * legBallistic) + (legAnisotropy.Linear * ballisticProduct);
-            anisotropy.Diagonal = (anisotropy.Diagonal * legBallistic) + (legAnisotropy.Diagonal * ballisticProduct);
-            anisotropy.Rotation = (anisotropy.Rotation * legBallistic) + (legAnisotropy.Rotation * ballisticProduct);
+            pathAnisotropy.Linear = (pathAnisotropy.Linear * legBallistic) + (legAnisotropy.Linear * ballisticProduct);
+            pathAnisotropy.Diagonal = (pathAnisotropy.Diagonal * legBallistic) + (legAnisotropy.Diagonal * ballisticProduct);
+            pathAnisotropy.Rotation = (pathAnisotropy.Rotation * legBallistic) + (legAnisotropy.Rotation * ballisticProduct);
         }
         ballisticProduct *= legBallistic;
     }
@@ -406,7 +406,7 @@ WaveQuery EvaluateWaveEdgeBoundaryChain(SceneContext scene, WaveConnectionChain 
     if (isEdgeConducting == true)
     {
 #line 424 "wave_relay.lusl"
-        inoutAnisotropy = anisotropy;
+        inoutAnisotropy = pathAnisotropy;
     }
 #line 425 "wave_relay.lusl"
     return WaveQuery::Ready;
@@ -443,14 +443,14 @@ WaveQuery EvaluateFraunhoferConnectionToReceiver(SceneContext scene, float3 sour
 WaveQuery CollectWaveSamplingTerms(SceneContext scene, float3 sourceWorld, float3 receiverWorld, float3 directionWorld, float distanceWorld, float wavelengthWorld, inout WaveSamplingTerms inoutTerms)
 {
 #line 516 "wave_relay.lusl"
-    WaveSamplingTerms terms = BeginWaveSamplingTerms();
+    WaveSamplingTerms samplingTerms = BeginWaveSamplingTerms();
     float2 field = float2(0.0f);
-    WaveQuery status = EvaluateWaveEdgeChain(scene, MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld), wavelengthWorld, WaveConnectionOperator::UtdEdgeDiffraction, true, terms, field);
+    WaveQuery status = EvaluateWaveEdgeChain(scene, MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld), wavelengthWorld, WaveConnectionOperator::UtdEdgeDiffraction, true, samplingTerms, field);
 #line 526 "wave_relay.lusl"
     if (status == WaveQuery::Ready)
     {
 #line 527 "wave_relay.lusl"
-        inoutTerms = terms;
+        inoutTerms = samplingTerms;
     }
 #line 528 "wave_relay.lusl"
     return status;

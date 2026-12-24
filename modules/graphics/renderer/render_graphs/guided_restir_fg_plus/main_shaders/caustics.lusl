@@ -7,11 +7,11 @@
 // Their reservoir is temporal only. Under the admitted static history, the camera
 // reprojection is identity and the confidence interpolation reduces to this pixel's
 // previous confidence, independently of how many photons reached its linked list.
-float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleCausticsResources resources)
+float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResampleCausticsResources resources)
 {
     if (HasFgCausticCapacity(resources.CausticHistory.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     FgCausticReservoir result = 0;
@@ -20,7 +20,10 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
     result.SampleIndex = launch.SampleIndex + 1;
     result.Version = FG_VERSION;
     result.Identity = uint32x4(scene.Generation, launch.ExtentPixel);
-    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == true)
+    if (HasCurrentFgPool(inputWords = resources.Pool.Words,
+                         scene      = scene,
+                         launch     = launch,
+                         queries   <=> queries) == true)
     {
         uint32 index = resources.Pool.Words[FG_HEAD_OFFSET + GetFgPixel(launch)].y;
         float32 weightSum = 0;
@@ -30,17 +33,20 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
         {
             if (index >= FG_PHOTON_CAPACITY || visits >= FG_PHOTON_CAPACITY)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
                 break;
             }
             visits += 1;
             uint32 photonIndex = index;
             FgPhoton photon = LoadFgPhoton(resources.Pool.Words, resources.CausticHistory.Words, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
             index = photon.NextCaustic;
-            float32 target = ComputeSceneLinearLuminance(EvaluateFgCaustic(scene, launch, photon, inout inoutQueries));
+            float32 target = ComputeSceneLinearLuminance(EvaluateFgCaustic(scene    = scene,
+                                                                           launch   = launch,
+                                                                           photon   = photon,
+                                                                           queries <=> queries));
             if (IsFiniteBits(target) == false || target < 0)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+                FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
                 break;
             }
             weightSum += target;
@@ -63,7 +69,10 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
         {
             uint32 confidence = min(history.Confidence, FG_HISTORY_LIMIT);
             float32 historyTarget =
-                ComputeSceneLinearLuminance(EvaluateFgCaustic(scene, launch, history.Photon, inout inoutQueries));
+                ComputeSceneLinearLuminance(EvaluateFgCaustic(scene    = scene,
+                                                              launch   = launch,
+                                                              photon   = history.Photon,
+                                                              queries <=> queries));
             float32 totalConfidence = float32(confidence + 1);
             float32 currentWeight = selectedTarget * result.Weight / totalConfidence;
             float32 historyWeight = historyTarget * history.Weight * float32(confidence) / totalConfidence;
@@ -76,17 +85,20 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
             result.Weight = selectedTarget > 0 ? sum / selectedTarget : 0;
             result.Confidence = min(confidence + 1, FG_HISTORY_LIMIT);
         }
-        RecordFgGuiding(resources.Pool.Words, result.Photon, EvaluateFgCaustic(scene, launch, result.Photon, inout inoutQueries) * result.Weight);
+        RecordFgGuiding(resources.Pool.Words, result.Photon, EvaluateFgCaustic(scene    = scene,
+                                                                               launch   = launch,
+                                                                               photon   = result.Photon,
+                                                                               queries <=> queries) * result.Weight);
     }
     if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
-    if (inoutQueries.HasFailed == true)
+    if (queries.HasFailed == true)
     {
         result.Version = 0;
         result.Weight = 0;
-        result.Confidence = inoutQueries.FailureReason;
+        result.Confidence = queries.FailureReason;
     }
     StoreFgCaustic(resources.Pool.Words, resources.CausticHistory.Words, launch, result);
     return float32x3(0);

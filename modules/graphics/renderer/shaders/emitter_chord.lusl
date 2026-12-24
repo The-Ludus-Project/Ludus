@@ -93,9 +93,9 @@ struct EmitterLineProposal
 bool TryMakeSceneEmitterChord(TriangleData triangle,
                               float32x2 barycentric,
                               float32x3 alongWorld,
-                              out SceneEmitterChord outChord)
+                              out SceneEmitterChord chord)
 {
-    outChord = 0;
+    chord = 0;
     float32x3 edge1World = triangle.Position1World - triangle.Position0World;
     float32x3 edge2World = triangle.Position2World - triangle.Position0World;
     float32x3 normalWorld = cross(edge1World, edge2World);
@@ -120,13 +120,13 @@ bool TryMakeSceneEmitterChord(TriangleData triangle,
         return false;
     // In exact arithmetic maximum == minimum only for a chord of zero length; rounding can reverse them.
     maximum = max(maximum, minimum);
-    outChord.StartBarycentric = barycentric + float32x2(deltaB1, deltaB2) * minimum;
-    outChord.EndBarycentric = barycentric + float32x2(deltaB1, deltaB2) * maximum;
+    chord.StartBarycentric = barycentric + float32x2(deltaB1, deltaB2) * minimum;
+    chord.EndBarycentric = barycentric + float32x2(deltaB1, deltaB2) * maximum;
     float32x3 pointWorld = triangle.Position0World + edge1World * barycentric.x + edge2World * barycentric.y;
-    outChord.Segment.StartWorld = pointWorld + alongWorld * minimum;
-    outChord.Segment.EndWorld = pointWorld + alongWorld * maximum;
-    outChord.Segment.TriangleIndex = triangle.TriangleIndex;
-    outChord.LengthWorld = length(outChord.Segment.EndWorld - outChord.Segment.StartWorld);
+    chord.Segment.StartWorld = pointWorld + alongWorld * minimum;
+    chord.Segment.EndWorld = pointWorld + alongWorld * maximum;
+    chord.Segment.TriangleIndex = triangle.TriangleIndex;
+    chord.LengthWorld = length(chord.Segment.EndWorld - chord.Segment.StartWorld);
     return true;
 }
 

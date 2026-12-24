@@ -25,7 +25,7 @@ interface EmitterCandidateProposal
     /// Prepare what every draw at this receiver shares. Return false when the proposal has no candidate here; the
     /// reservoir then stays empty. Latch invalid inputs with FailSceneQuery.
     [mutating]
-    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext inoutQueries);
+    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext queries);
 
     /// Draw candidate number `candidate`, below the Initial candidates setting, with the random source of the
     /// invocation. Return false without a latched failure for a rejected draw, which counts as a candidate of
@@ -33,33 +33,33 @@ interface EmitterCandidateProposal
     bool TrySample(in SceneContext scene,
                    in SurfaceHit receiver,
                    in uint32 candidate,
-                   inout RayQueryContext inoutQueries,
-                   out EmitterCandidate outCandidate);
+                   inout RayQueryContext queries,
+                   out EmitterCandidate drawnCandidate);
 };
 
 /// Draw a triangle and a uniform point given the proposal's emitter choice. Keep the point density and the
 /// selection mass together even when the template switches triangle sampling modes.
 bool TryDrawEmitterPoint(in SceneContext scene, in InitialEmitterSelection selection,
-                         inout RayQueryContext inoutQueries, out EmitterCandidate outCandidate)
+                         inout RayQueryContext queries, out EmitterCandidate candidate)
 {
-    outCandidate = 0;
+    candidate = 0;
     TriangleData triangle;
     float32 conditionalPdfArea;
-    if (TrySampleEmitterTriangle(scene,
-                                 selection.EmitterIndex,
-                                 inout inoutQueries,
-                                 out triangle,
-                                 out conditionalPdfArea) == false)
+    if (TrySampleEmitterTriangle(scene              = scene,
+                                 emitterIndex       = selection.EmitterIndex,
+                                 queries           <=> queries,
+                                 triangle           => triangle,
+                                 conditionalPdfArea => conditionalPdfArea) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_LIGHT_SAMPLE);
         return false;
     }
-    const float32 u = SampleUniformFloat01(inout inoutQueries);
-    const float32 v = SampleUniformFloat01(inout inoutQueries);
+    const float32 u = SampleUniformFloat01(queries <=> queries);
+    const float32 v = SampleUniformFloat01(queries <=> queries);
     const float32 root = sqrt(u);
-    outCandidate.TriangleIndex = triangle.TriangleIndex;
-    outCandidate.Barycentric = float32x2(root * (1 - v), root * v);
-    outCandidate.PdfArea = selection.SelectionPmf * conditionalPdfArea;
+    candidate.TriangleIndex = triangle.TriangleIndex;
+    candidate.Barycentric = float32x2(root * (1 - v), root * v);
+    candidate.PdfArea = selection.SelectionPmf * conditionalPdfArea;
     return true;
 }
 
@@ -70,17 +70,23 @@ struct StandardEmitterProposal : EmitterCandidateProposal
     InitialEmitterSelection Selections[MAX_RESTIR_INITIAL_CANDIDATES];
 
     [mutating]
-    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext inoutQueries)
+    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext queries)
     {
-        return TrySelectInitialEmitters(scene, receiver, inout inoutQueries, out Selections);
+        return TrySelectInitialEmitters(scene      = scene,
+                                        receiver   = receiver,
+                                        queries   <=> queries,
+                                        selections => Selections);
     }
 
     bool TrySample(in SceneContext scene,
                    in SurfaceHit receiver,
                    in uint32 candidate,
-                   inout RayQueryContext inoutQueries,
-                   out EmitterCandidate outCandidate)
+                   inout RayQueryContext queries,
+                   out EmitterCandidate drawnCandidate)
     {
-        return TryDrawEmitterPoint(scene, Selections[candidate], inout inoutQueries, out outCandidate);
+        return TryDrawEmitterPoint(scene     = scene,
+                                   selection = Selections[candidate],
+                                   queries  <=> queries,
+                                   candidate => drawnCandidate);
     }
 };

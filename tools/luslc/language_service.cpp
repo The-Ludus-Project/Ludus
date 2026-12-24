@@ -1865,6 +1865,19 @@ private:
         return function.MemberCount;
     }
 
+    /// Whether an argument of `site` names the parameter at `position` of `function`.
+    [[nodiscard]] bool isLabeled(const CallSite& site, const language::Symbol& function, uint32 position) const noexcept
+    {
+        for (usize i = 0; i < site.LabelCount; ++i)
+        {
+            if (findParameter(function, site.Labels[i]) == position)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// False when a value of type `argument` certainly cannot be passed for a parameter of type
     /// `parameter`. Untyped constants and unknown types stay possible; the checker decides exactly.
     [[nodiscard]] bool canPass(uint32 argument, uint32 parameter) const noexcept
@@ -1905,9 +1918,15 @@ private:
         }
         else
         {
-            inoutOverload.ActiveParameter = site.IsArgumentWritten == true ? site.PositionalBefore : 0;
+            // The author has not written this argument's name yet: explain the next parameter without one.
+            uint32 position = site.IsArgumentWritten == true ? site.PositionalBefore : 0;
+            while (position < count && isLabeled(site, function, position) == true)
+            {
+                ++position;
+            }
+            inoutOverload.ActiveParameter = position;
             inoutOverload.IsViable =
-                inoutOverload.IsViable == true && (site.IsArgumentWritten == false || site.PositionalBefore < count);
+                inoutOverload.IsViable == true && (site.IsArgumentWritten == false || position < count);
         }
         if (checked.Node == language::NO_NODE)
         {
@@ -2679,7 +2698,8 @@ private:
                 isWriting = isWriting == true || argument.Direction == language::ParameterDirection::Out ||
                             argument.Direction == language::ParameterDirection::Inout;
                 isLegacy = isLegacy == true || argument.Binding == language::ArgumentBinding::Positional ||
-                           argument.Mark.Bytes != 0;
+                           argument.Mark.Bytes != 0 ||
+                           spellToken(mAnalysis.Tree.Nodes[argument.Argument].Token) != argument.Name;
             }
             ByteSpan span;
             if (isWriting == true && isLegacy == true && getCallSpan(call, span) == true && span.First <= range.First &&

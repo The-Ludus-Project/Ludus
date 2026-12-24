@@ -4,9 +4,9 @@
 #include "graph_payload.luslh"
 #include "reservoir.luslh"
 
-void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload, in ShadeMissResources resources)
+void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext queries, inout ScenePayload payload, in ShadeMissResources resources)
 {
     Reservoir empty = 0;
-    StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, GetGraphPassIndex() == SPATIAL_PASS_INDEX, empty);
-    inoutPayload.Radiance = float32x3(0);
+    StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, GetGraphPassIndex() == SPATIAL_PASS_INDEX, empty);
+    payload.Radiance = float32x3(0);
 }

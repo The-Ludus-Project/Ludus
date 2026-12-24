@@ -2,8 +2,8 @@
 
 void ShadeClosest(in SceneContext scene,
                   in SurfaceHit hit,
-                  inout RayQueryContext inoutQueries,
-                  inout ScenePayload inoutPayload)
+                  inout RayQueryContext queries,
+                  inout ScenePayload payload)
 {
-    inoutPayload.Radiance = float32x3(1.0);
+    payload.Radiance = float32x3(1.0);
 }

@@ -380,10 +380,10 @@ bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorl
     }
 #line 399 "wave_utd_edge.lusl"
     float3 tangent = edgeWorld / lengthWorld;
-    UtdEdge edge = LudusWaveUtdEdgeZero2();
-    edge.BeginWorld = beginWorld;
-    edge.EndWorld = endWorld;
-    edge.FaceCount = faceCount;
+    UtdEdge preparedEdge = LudusWaveUtdEdgeZero2();
+    preparedEdge.BeginWorld = beginWorld;
+    preparedEdge.EndWorld = endWorld;
+    preparedEdge.FaceCount = faceCount;
     for (uint face = 0u; face < faceCount; face++)
     {
         float3 offsetWorld = ((face == 0u) ? firstOppositeWorld : secondOppositeWorld) - beginWorld;
@@ -395,9 +395,9 @@ bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorl
             return false;
         }
 #line 411 "wave_utd_edge.lusl"
-        edge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
+        preparedEdge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
     }
-    outEdge = edge;
+    outEdge = preparedEdge;
     return true;
 }
 #line 424 "wave_utd_edge.lusl"

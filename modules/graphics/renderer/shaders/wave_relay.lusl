@@ -181,20 +181,20 @@ enum class WaveConnectionOperator : uint32
                                                    float32 wavelengthWorld,
                                                    WaveConnectionOperator connectionOperator,
                                                    bool isRecordingTerms,
-                                                   inout WaveSamplingTerms inoutTerms,
+                                                   inout WaveSamplingTerms terms,
                                                    bool isConducting,
-                                                   inout WaveJonesAnisotropy inoutAnisotropy,
-                                                   inout float32x2 inoutField)
+                                                   inout WaveJonesAnisotropy anisotropy,
+                                                   inout float32x2 field)
 {
     bool isEdgeConducting = isConducting == true &&
         connectionOperator != WaveConnectionOperator::FraunhoferEdgeDiffraction &&
         isRecordingTerms == false;
-    WaveJonesAnisotropy anisotropy = 0;
+    WaveJonesAnisotropy pathAnisotropy = 0;
     float32 distanceWorld;
     float32 endpointEscapeWorld;
     float32 roundoffWorld;
     WaveQuery status =
-        MeasureWaveConnectionChain(chain, wavelengthWorld, out distanceWorld, out endpointEscapeWorld, out roundoffWorld);
+        MeasureWaveConnectionChain(chain = chain, wavelengthWorld = wavelengthWorld, outDistanceWorld => distanceWorld, outEndpointEscapeWorld => endpointEscapeWorld, outRoundoffWorld => roundoffWorld);
     if (status != WaveQuery::Ready)
         return status;
     float32 wavenumber = 2 * PI / wavelengthWorld;
@@ -215,12 +215,12 @@ enum class WaveConnectionOperator : uint32
     for (uint32 leg = 0; leg < chain.LegCount; ++leg)
     {
         if (leg > 0)
-            EnterWaveAstigmaticLeg(chain, leg, axisXWorld, handedness, inout walker);
-        if (leg > 0 && TryCarryWaveConnectionFrame(chain.DirectionWorld[leg - 1],
-                                                   chain.DirectionWorld[leg],
-                                                   (chain.ReflectedEntryMask & (1 << leg)) != 0,
-                                                   inout axisXWorld,
-                                                   inout handedness) == false)
+            EnterWaveAstigmaticLeg(chain = chain, leg = leg, axisXWorld = axisXWorld, handedness = handedness, inoutAstigmatism <=> walker);
+        if (leg > 0 && TryCarryWaveConnectionFrame(incidentWorld    = chain.DirectionWorld[leg - 1],
+                                                   outgoingWorld    = chain.DirectionWorld[leg],
+                                                   isReflected      = (chain.ReflectedEntryMask & (1 << leg)) != 0,
+                                                   inoutAxisXWorld <=> axisXWorld,
+                                                   inoutHandedness <=> handedness) == false)
             return WaveQuery::Invalid;
         float32 refractiveIndex = chain.RefractiveIndex[leg];
         float32 legLengthWorld = chain.LengthWorld[leg];
@@ -229,7 +229,7 @@ enum class WaveConnectionOperator : uint32
         float32 legStartReducedWorld = legStartWorld;
         legStartWorld += legLengthWorld / refractiveIndex;
         WaveAstigmatism legStart = walker;
-        AdvanceWaveAstigmatism(legLengthWorld / refractiveIndex, inout walker);
+        AdvanceWaveAstigmatism(reducedLengthWorld = legLengthWorld / refractiveIndex, inoutAstigmatism <=> walker);
         // Inside both endpoint escapes: the caller's own path traced this leg clear, and nothing diffracts.
         if (2 * endpointEscapeWorld >= legLengthWorld)
             continue;
@@ -244,7 +244,7 @@ enum class WaveConnectionOperator : uint32
         cone.NearWorld = endpointEscapeWorld;
         cone.FarWorld = legLengthWorld - endpointEscapeWorld;
         bool isBlocked;
-        status = TraceWaveBallistic(scene, cone, uint32x2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), out isBlocked);
+        status = TraceWaveBallistic(scene = scene, rayCone = cone, excluded = uint32x2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), outIsBlocked => isBlocked);
         if (status != WaveQuery::Ready)
             return status;
         float32 legBallistic = isBlocked == true ? 0 : 1;
@@ -253,7 +253,7 @@ enum class WaveConnectionOperator : uint32
         WaveJonesAnisotropy legAnisotropy = 0;
         bool isRecordingLeg = isRecordingTerms == true && chain.LegCount == 1;
         if (isRecordingLeg == true)
-            AddWaveSamplingTerm(inout inoutTerms, legField, chain.EndWorld[leg]);
+            AddWaveSamplingTerm(inoutTerms <=> terms, field = legField, pointWorld = chain.EndWorld[leg]);
         // Apparent depth: the leg's medium sees the source and receiver at its index times their reduced distances.
         float32 legOffsetWorld = refractiveIndex * legStartReducedWorld;
         float32 remainingWorld = refractiveIndex * max(0.0, distanceWorld - legStartWorld);
@@ -286,13 +286,13 @@ enum class WaveConnectionOperator : uint32
         float32 sourceEscapeWorld;
         bool isEscapeBlocked;
         bool isEntirelyBallistic;
-        status = EscapeWaveOrigin(scene,
-                                  cone,
-                                  wavelengthWorld,
-                                  false,
-                                  out sourceEscapeWorld,
-                                  out isEscapeBlocked,
-                                  out isEntirelyBallistic);
+        status = EscapeWaveOrigin(scene                  = scene,
+                                  cone                   = cone,
+                                  wavelengthWorld        = wavelengthWorld,
+                                  shouldTraceBallistic   = false,
+                                  outDistanceWorld       => sourceEscapeWorld,
+                                  outIsBlocked           => isEscapeBlocked,
+                                  outIsEntirelyBallistic => isEntirelyBallistic);
         if (status != WaveQuery::Ready)
             return status;
         bool hasRegions = isEntirelyBallistic == false;
@@ -305,13 +305,13 @@ enum class WaveConnectionOperator : uint32
             reverse.DirectionWorld = -directionWorld;
             reverse.RadiusWorld = cone.RadiusWorld + cone.Slope * legLengthWorld;
             reverse.Slope = 0;
-            status = EscapeWaveOrigin(scene,
-                                      reverse,
-                                      wavelengthWorld,
-                                      false,
-                                      out receiverEscapeWorld,
-                                      out isEscapeBlocked,
-                                      out isEntirelyBallistic);
+            status = EscapeWaveOrigin(scene                  = scene,
+                                      cone                   = reverse,
+                                      wavelengthWorld        = wavelengthWorld,
+                                      shouldTraceBallistic   = false,
+                                      outDistanceWorld       => receiverEscapeWorld,
+                                      outIsBlocked           => isEscapeBlocked,
+                                      outIsEntirelyBallistic => isEntirelyBallistic);
             if (status != WaveQuery::Ready)
                 return status;
             hasRegions = isEntirelyBallistic == false;
@@ -337,7 +337,7 @@ enum class WaveConnectionOperator : uint32
                     break;
                 }
                 WaveInteractionRegion region = 0;
-                status = FindWaveInteractionRegion(scene, cone, inout region);
+                status = FindWaveInteractionRegion(scene = scene, cone = cone, inoutRegion <=> region);
                 if (status != WaveQuery::Ready)
                     return status;
                 if (region.TriangleCount == 0)
@@ -353,18 +353,18 @@ enum class WaveConnectionOperator : uint32
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
                 if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction && isRecordingLeg == false)
-                    status = AddFraunhoferRegionFields(scene, connection, virtualRegion, inout legField);
+                    status = AddFraunhoferRegionFields(scene = scene, connection = connection, region = virtualRegion, inoutField <=> legField);
                 else
-                    status = AddUtdRegionEdgeFields(scene,
-                                                    connection,
-                                                    virtualRegion,
-                                                    isMultipleEdge,
-                                                    inout candidates,
-                                                    isRecordingLeg,
-                                                    inout inoutTerms,
-                                                    inout legField,
-                                                    isEdgeConducting,
-                                                    inout legAnisotropy);
+                    status = AddUtdRegionEdgeFields(scene            = scene,
+                                                    connection       = connection,
+                                                    region           = virtualRegion,
+                                                    isCollecting     = isMultipleEdge,
+                                                    inoutCandidates <=> candidates,
+                                                    isRecordingTerms = isRecordingLeg,
+                                                    inoutTerms      <=> terms,
+                                                    inoutField      <=> legField,
+                                                    isConducting     = isEdgeConducting,
+                                                    inoutAnisotropy <=> legAnisotropy);
                 if (status != WaveQuery::Ready)
                     return status;
                 ++candidates.CurrentRegion;
@@ -379,13 +379,13 @@ enum class WaveConnectionOperator : uint32
                     skip.FarWorld = cone.FarWorld - cone.NearWorld;
                     skip.NearWorld = min(skip.FarWorld, endpointEscapeWorld);
                     float32 skippedWorld;
-                    status = EscapeWaveOrigin(scene,
-                                              skip,
-                                              wavelengthWorld,
-                                              false,
-                                              out skippedWorld,
-                                              out isEscapeBlocked,
-                                              out isEntirelyBallistic);
+                    status = EscapeWaveOrigin(scene                  = scene,
+                                              cone                   = skip,
+                                              wavelengthWorld        = wavelengthWorld,
+                                              shouldTraceBallistic   = false,
+                                              outDistanceWorld       => skippedWorld,
+                                              outIsBlocked           => isEscapeBlocked,
+                                              outIsEntirelyBallistic => isEntirelyBallistic);
                     if (status != WaveQuery::Ready)
                         return status;
                     cone.NearWorld =
@@ -397,31 +397,31 @@ enum class WaveConnectionOperator : uint32
             ++interaction;
             if (isMultipleEdge == true)
             {
-                status = AddUtdChainFields(scene, connection, candidates, inout legField, isEdgeConducting, inout legAnisotropy);
+                status = AddUtdChainFields(scene = scene, connection = connection, candidates = candidates, inoutField <=> legField, isConducting = isEdgeConducting, inoutAnisotropy <=> legAnisotropy);
                 if (status != WaveQuery::Ready)
                     return status;
             }
         }
         if (chain.LegCount == 1)
         {
-            inoutField = legField;
+            field = legField;
             if (isEdgeConducting == true)
-                inoutAnisotropy = legAnisotropy;
+                anisotropy = legAnisotropy;
             return WaveQuery::Ready;
         }
         diffracted = diffracted * legBallistic + legField * ballisticProduct;
         if (isEdgeConducting == true)
         {
             // Single diffraction: the anisotropy of one leg's edges with the other legs ballistic.
-            anisotropy.Linear = anisotropy.Linear * legBallistic + legAnisotropy.Linear * ballisticProduct;
-            anisotropy.Diagonal = anisotropy.Diagonal * legBallistic + legAnisotropy.Diagonal * ballisticProduct;
-            anisotropy.Rotation = anisotropy.Rotation * legBallistic + legAnisotropy.Rotation * ballisticProduct;
+            pathAnisotropy.Linear = pathAnisotropy.Linear * legBallistic + legAnisotropy.Linear * ballisticProduct;
+            pathAnisotropy.Diagonal = pathAnisotropy.Diagonal * legBallistic + legAnisotropy.Diagonal * ballisticProduct;
+            pathAnisotropy.Rotation = pathAnisotropy.Rotation * legBallistic + legAnisotropy.Rotation * ballisticProduct;
         }
         ballisticProduct *= legBallistic;
     }
-    inoutField = float32x2(ballisticProduct + diffracted.x, diffracted.y);
+    field = float32x2(ballisticProduct + diffracted.x, diffracted.y);
     if (isEdgeConducting == true)
-        inoutAnisotropy = anisotropy;
+        anisotropy = pathAnisotropy;
     return WaveQuery::Ready;
 }
 /// The absorbing EvaluateWaveEdgeBoundaryChain: every edge absorbs, and the connection is scalar.
@@ -430,19 +430,19 @@ WaveQuery EvaluateWaveEdgeChain(SceneContext scene,
                                 float32 wavelengthWorld,
                                 WaveConnectionOperator connectionOperator,
                                 bool isRecordingTerms,
-                                inout WaveSamplingTerms inoutTerms,
-                                inout float32x2 inoutField)
+                                inout WaveSamplingTerms terms,
+                                inout float32x2 field)
 {
     WaveJonesAnisotropy ignoredAnisotropy = 0;
-    return EvaluateWaveEdgeBoundaryChain(scene,
-                                         chain,
-                                         wavelengthWorld,
-                                         connectionOperator,
-                                         isRecordingTerms,
-                                         inout inoutTerms,
-                                         false,
-                                         inout ignoredAnisotropy,
-                                         inout inoutField);
+    return EvaluateWaveEdgeBoundaryChain(scene              = scene,
+                                         chain              = chain,
+                                         wavelengthWorld    = wavelengthWorld,
+                                         connectionOperator = connectionOperator,
+                                         isRecordingTerms   = isRecordingTerms,
+                                         terms             <=> terms,
+                                         isConducting       = false,
+                                         anisotropy        <=> ignoredAnisotropy,
+                                         field             <=> field);
 }
 /// Ballistic field plus coherent single-edge UTD fields, relative to the unobstructed free-space field.
 /// Accepts and rejects the same inputs as EvaluateWaveConnectionToReceiver; failure preserves the output.
@@ -452,16 +452,16 @@ WaveQuery EvaluateUtdConnectionToReceiver(SceneContext scene,
                                           float32x3 directionWorld,
                                           float32 distanceWorld,
                                           float32 wavelengthWorld,
-                                          inout float32x2 inoutField)
+                                          inout float32x2 field)
 {
     WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
-    return EvaluateWaveEdgeChain(scene,
-                                 MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
-                                 wavelengthWorld,
-                                 WaveConnectionOperator::UtdEdgeDiffraction,
-                                 false,
-                                 inout ignoredTerms,
-                                 inout inoutField);
+    return EvaluateWaveEdgeChain(scene              = scene,
+                                 chain              = MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                                 wavelengthWorld    = wavelengthWorld,
+                                 connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction,
+                                 isRecordingTerms   = false,
+                                 terms             <=> ignoredTerms,
+                                 field             <=> field);
 }
 /// The multiple-edge UTD connection: the single-edge fields plus the chains of two to LUDUS_WAVE_UTD_MAX_CHAIN_EDGES
 /// edges in successive regions (EvaluateUtdMultipleEdgeConnectionToReceiver in the CPU oracle). Too many candidate
@@ -472,16 +472,16 @@ WaveQuery EvaluateUtdMultipleEdgeConnectionToReceiver(SceneContext scene,
                                                       float32x3 directionWorld,
                                                       float32 distanceWorld,
                                                       float32 wavelengthWorld,
-                                                      inout float32x2 inoutField)
+                                                      inout float32x2 field)
 {
     WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
-    return EvaluateWaveEdgeChain(scene,
-                                 MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
-                                 wavelengthWorld,
-                                 WaveConnectionOperator::UtdMultipleEdgeDiffraction,
-                                 false,
-                                 inout ignoredTerms,
-                                 inout inoutField);
+    return EvaluateWaveEdgeChain(scene              = scene,
+                                 chain              = MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                                 wavelengthWorld    = wavelengthWorld,
+                                 connectionOperator = WaveConnectionOperator::UtdMultipleEdgeDiffraction,
+                                 isRecordingTerms   = false,
+                                 terms             <=> ignoredTerms,
+                                 field             <=> field);
 }
 /// Ballistic field plus the coherent Fraunhofer boundary-diffraction waves of each region's projected obstacle,
 /// relative to the unobstructed Gaussian beam. Accepts and rejects the same inputs as
@@ -492,16 +492,16 @@ WaveQuery EvaluateFraunhoferConnectionToReceiver(SceneContext scene,
                                                  float32x3 directionWorld,
                                                  float32 distanceWorld,
                                                  float32 wavelengthWorld,
-                                                 inout float32x2 inoutField)
+                                                 inout float32x2 field)
 {
     WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
-    return EvaluateWaveEdgeChain(scene,
-                                 MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
-                                 wavelengthWorld,
-                                 WaveConnectionOperator::FraunhoferEdgeDiffraction,
-                                 false,
-                                 inout ignoredTerms,
-                                 inout inoutField);
+    return EvaluateWaveEdgeChain(scene              = scene,
+                                 chain              = MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                                 wavelengthWorld    = wavelengthWorld,
+                                 connectionOperator = WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                 isRecordingTerms   = false,
+                                 terms             <=> ignoredTerms,
+                                 field             <=> field);
 }
 /// The single-edge UTD terms of the straight connection from sourceWorld to receiverWorld (CollectWaveSamplingTerms in
 /// wave_edge_diffraction.cpp). Fails as EvaluateUtdConnectionToReceiver does and then preserves inoutTerms.
@@ -511,20 +511,20 @@ WaveQuery CollectWaveSamplingTerms(SceneContext scene,
                                    float32x3 directionWorld,
                                    float32 distanceWorld,
                                    float32 wavelengthWorld,
-                                   inout WaveSamplingTerms inoutTerms)
+                                   inout WaveSamplingTerms terms)
 {
-    WaveSamplingTerms terms = BeginWaveSamplingTerms();
+    WaveSamplingTerms samplingTerms = BeginWaveSamplingTerms();
     float32x2 field = float32x2(0);
     WaveQuery status =
-        EvaluateWaveEdgeChain(scene,
-                              MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
-                              wavelengthWorld,
-                              WaveConnectionOperator::UtdEdgeDiffraction,
-                              true,
-                              inout terms,
-                              inout field);
+        EvaluateWaveEdgeChain(scene              = scene,
+                              chain              = MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                              wavelengthWorld    = wavelengthWorld,
+                              connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction,
+                              isRecordingTerms   = true,
+                              terms             <=> samplingTerms,
+                              field             <=> field);
     if (status == WaveQuery::Ready)
-        inoutTerms = terms;
+        terms = samplingTerms;
     return status;
 }
 /// Wave-aware light sampling's model of the emitter triangle with corners corner0World, corner1World and corner2World
@@ -544,13 +544,13 @@ WaveSamplingModel MakeWaveLightSamplingModel(SceneContext scene,
     if ((distanceWorld > 0) == false || IsFiniteBits(distanceWorld) == false)
         return MakeClassicalWaveSamplingModel();
     WaveSamplingTerms terms = BeginWaveSamplingTerms();
-    if (CollectWaveSamplingTerms(scene,
-                                 centroidWorld,
-                                 receiverWorld,
-                                 offsetWorld / distanceWorld,
-                                 distanceWorld,
-                                 wavelengthWorld,
-                                 inout terms) != WaveQuery::Ready)
+    if (CollectWaveSamplingTerms(scene           = scene,
+                                 sourceWorld     = centroidWorld,
+                                 receiverWorld   = receiverWorld,
+                                 directionWorld  = offsetWorld / distanceWorld,
+                                 distanceWorld   = distanceWorld,
+                                 wavelengthWorld = wavelengthWorld,
+                                 terms          <=> terms) != WaveQuery::Ready)
         return MakeClassicalWaveSamplingModel();
     return MakeWaveSamplingModel(terms, corner0World, corner1World, corner2World, wavelengthWorld);
 }
@@ -561,37 +561,37 @@ WaveQuery EvaluateWaveBoundaryChain(SceneContext scene,
                                     float32 wavelengthWorld,
                                     WaveConnectionOperator connectionOperator,
                                     bool isConducting,
-                                    inout WaveJonesAnisotropy inoutAnisotropy,
-                                    inout float32x2 inoutField)
+                                    inout WaveJonesAnisotropy anisotropy,
+                                    inout float32x2 field)
 {
     if (connectionOperator == WaveConnectionOperator::AngularSpectrum)
-        return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inout inoutField);
+        return EvaluateWaveChainConnection(scene = scene, chain = chain, wavelengthWorld = wavelengthWorld, inoutField <=> field);
     WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
-    return EvaluateWaveEdgeBoundaryChain(scene,
-                                         chain,
-                                         wavelengthWorld,
-                                         connectionOperator,
-                                         false,
-                                         inout ignoredTerms,
-                                         isConducting,
-                                         inout inoutAnisotropy,
-                                         inout inoutField);
+    return EvaluateWaveEdgeBoundaryChain(scene              = scene,
+                                         chain              = chain,
+                                         wavelengthWorld    = wavelengthWorld,
+                                         connectionOperator = connectionOperator,
+                                         isRecordingTerms   = false,
+                                         terms             <=> ignoredTerms,
+                                         isConducting       = isConducting,
+                                         anisotropy        <=> anisotropy,
+                                         field             <=> field);
 }
 /// The connection of `connectionOperator` through the chain's interface events. Failure preserves the output.
 WaveQuery EvaluateWaveChain(SceneContext scene,
                             WaveConnectionChain chain,
                             float32 wavelengthWorld,
                             WaveConnectionOperator connectionOperator,
-                            inout float32x2 inoutField)
+                            inout float32x2 field)
 {
     WaveJonesAnisotropy ignoredAnisotropy = 0;
-    return EvaluateWaveBoundaryChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     connectionOperator,
-                                     false,
-                                     inout ignoredAnisotropy,
-                                     inout inoutField);
+    return EvaluateWaveBoundaryChain(scene              = scene,
+                                     chain              = chain,
+                                     wavelengthWorld    = wavelengthWorld,
+                                     connectionOperator = connectionOperator,
+                                     isConducting       = false,
+                                     anisotropy        <=> ignoredAnisotropy,
+                                     field             <=> field);
 }
 
 /// Camera segments of a specular chain since the last non-specular vertex (or the camera); see
@@ -620,36 +620,36 @@ WaveRelay BeginWaveRelay(float32x3 originWorld)
 /// Record a glass event at the end of the current camera segment (AppendWaveRelayEvent in wave_connection.cpp): a
 /// solid dielectric of index eta fills the viewer's side when isViewerInside; a reflection stays on that side and a
 /// transmission crosses. A thin dielectric has air on both sides.
-void AppendWaveRelayEvent(inout WaveRelay inoutRelay,
+void AppendWaveRelayEvent(inout WaveRelay relay,
                           bool isSolid,
                           float32 eta,
                           bool isViewerInside,
                           bool isReflected,
                           float32x3 nextOriginWorld)
 {
-    if (inoutRelay.SegmentCount == 0 || inoutRelay.SegmentCount >= LUDUS_WAVE_CONNECTION_LEGS)
+    if (relay.SegmentCount == 0 || relay.SegmentCount >= LUDUS_WAVE_CONNECTION_LEGS)
     {
-        inoutRelay.HasConflict = true;
+        relay.HasConflict = true;
         return;
     }
     float32 incomingIndex = isSolid == true && isViewerInside == true ? eta : 1;
     bool isOutgoingInside = isReflected == true ? isViewerInside : isViewerInside == false;
     float32 outgoingIndex = isSolid == true && isOutgoingInside == true ? eta : 1;
-    uint32 segment = inoutRelay.SegmentCount - 1;
-    if (inoutRelay.RefractiveIndices[segment] != 0 && inoutRelay.RefractiveIndices[segment] != incomingIndex)
-        inoutRelay.HasConflict = true;
-    inoutRelay.RefractiveIndices[segment] = incomingIndex;
+    uint32 segment = relay.SegmentCount - 1;
+    if (relay.RefractiveIndices[segment] != 0 && relay.RefractiveIndices[segment] != incomingIndex)
+        relay.HasConflict = true;
+    relay.RefractiveIndices[segment] = incomingIndex;
     if (isReflected == true)
-        inoutRelay.ReflectionMask |= 1 << segment;
-    inoutRelay.OriginsWorld[segment + 1] = nextOriginWorld;
-    inoutRelay.RefractiveIndices[segment + 1] = outgoingIndex;
-    inoutRelay.SegmentCount = segment + 2;
+        relay.ReflectionMask |= 1 << segment;
+    relay.OriginsWorld[segment + 1] = nextOriginWorld;
+    relay.RefractiveIndices[segment + 1] = outgoingIndex;
+    relay.SegmentCount = segment + 2;
 }
 /// The light-ordered chain from `sourceWorld` back through the relay's glass events to its receiver. False for a
 /// conflicting relay, one with no glass event or degenerate legs.
-bool TryMakeWaveRelayChain(WaveRelay relay, float32x3 sourceWorld, out WaveConnectionChain outChain)
+bool TryMakeWaveRelayChain(WaveRelay relay, float32x3 sourceWorld, out WaveConnectionChain chain)
 {
-    outChain = 0;
+    chain = 0;
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
         return false;
     float32x3 beginWorld = sourceWorld;
@@ -657,11 +657,11 @@ bool TryMakeWaveRelayChain(WaveRelay relay, float32x3 sourceWorld, out WaveConne
     {
         uint32 segment = relay.SegmentCount - 1 - leg;
         float32x3 endWorld = relay.OriginsWorld[segment];
-        if (TryAppendWaveConnectionLeg(inout outChain,
-                                       beginWorld,
-                                       endWorld,
-                                       relay.RefractiveIndices[segment],
-                                       leg > 0 && (relay.ReflectionMask & (1 << segment)) != 0) == false)
+        if (TryAppendWaveConnectionLeg(inoutChain      <=> chain,
+                                       beginWorld       = beginWorld,
+                                       endWorld         = endWorld,
+                                       refractiveIndex  = relay.RefractiveIndices[segment],
+                                       isReflectedEntry = leg > 0 && (relay.ReflectionMask & (1 << segment)) != 0) == false)
             return false;
         beginWorld = endWorld;
     }
@@ -675,27 +675,27 @@ WaveQuery EvaluateWaveBoundaryRelay(SceneContext scene,
                                     float32 wavelengthWorld,
                                     WaveConnectionOperator connectionOperator,
                                     bool isConducting,
-                                    out bool outIsAdmitted,
-                                    inout WaveJonesAnisotropy inoutAnisotropy,
-                                    out float32x3 outAxisXWorld,
-                                    inout float32x2 inoutField)
+                                    out bool isAdmitted,
+                                    inout WaveJonesAnisotropy anisotropy,
+                                    out float32x3 axisXWorld,
+                                    inout float32x2 field)
 {
-    outIsAdmitted = false;
-    outAxisXWorld = float32x3(1, 0, 0);
+    isAdmitted = false;
+    axisXWorld = float32x3(1, 0, 0);
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
         return WaveQuery::Ready;
     WaveConnectionChain chain;
-    if (TryMakeWaveRelayChain(relay, sourceWorld, out chain) == false)
+    if (TryMakeWaveRelayChain(relay = relay, sourceWorld = sourceWorld, chain => chain) == false)
         return WaveQuery::Invalid;
-    outIsAdmitted = true;
-    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
-    return EvaluateWaveBoundaryChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     connectionOperator,
-                                     isConducting,
-                                     inout inoutAnisotropy,
-                                     inout inoutField);
+    isAdmitted = true;
+    axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    return EvaluateWaveBoundaryChain(scene              = scene,
+                                     chain              = chain,
+                                     wavelengthWorld    = wavelengthWorld,
+                                     connectionOperator = connectionOperator,
+                                     isConducting       = isConducting,
+                                     anisotropy        <=> anisotropy,
+                                     field             <=> field);
 }
 /// Field of the light's connection from sourceWorld, relayed through the glass events to the receiver, divided by the
 /// unobstructed field of the same chain. Ready with outIsAdmitted false rejects the relay's media
@@ -705,21 +705,21 @@ WaveQuery EvaluateWaveRelay(SceneContext scene,
                             float32x3 sourceWorld,
                             float32 wavelengthWorld,
                             WaveConnectionOperator connectionOperator,
-                            out bool outIsAdmitted,
-                            inout float32x2 inoutField)
+                            out bool isAdmitted,
+                            inout float32x2 field)
 {
     WaveJonesAnisotropy ignoredAnisotropy = 0;
     float32x3 ignoredAxisXWorld;
-    return EvaluateWaveBoundaryRelay(scene,
-                                     relay,
-                                     sourceWorld,
-                                     wavelengthWorld,
-                                     connectionOperator,
-                                     false,
-                                     out outIsAdmitted,
-                                     inout ignoredAnisotropy,
-                                     out ignoredAxisXWorld,
-                                     inout inoutField);
+    return EvaluateWaveBoundaryRelay(scene              = scene,
+                                     relay              = relay,
+                                     sourceWorld        = sourceWorld,
+                                     wavelengthWorld    = wavelengthWorld,
+                                     connectionOperator = connectionOperator,
+                                     isConducting       = false,
+                                     isAdmitted         => isAdmitted,
+                                     anisotropy        <=> ignoredAnisotropy,
+                                     axisXWorld         => ignoredAxisXWorld,
+                                     field             <=> field);
 }
 /// The distant chain of a source in the unit direction towardLightWorld, along which the relay's last camera segment
 /// escaped, relayed back through the glass events (TryMakeDistantWaveRelayChain in wave_connection.cpp): from the
@@ -728,18 +728,18 @@ bool TryMakeDistantWaveRelayChain(SceneContext scene,
                                   WaveRelay relay,
                                   float32x3 towardLightWorld,
                                   float32 wavelengthWorld,
-                                  out WaveConnectionChain outChain)
+                                  out WaveConnectionChain chain)
 {
-    outChain = 0;
+    chain = 0;
     if (relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
         return false;
     float32x3 lastEventWorld = relay.OriginsWorld[relay.SegmentCount - 1];
     float32 distanceWorld;
-    if (TryMakeDistantWaveSourceDistance(scene, lastEventWorld, towardLightWorld, wavelengthWorld, out distanceWorld) ==
+    if (TryMakeDistantWaveSourceDistance(scene = scene, originWorld = lastEventWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outDistanceWorld => distanceWorld) ==
         false)
         return false;
-    bool isMade = TryMakeWaveRelayChain(relay, lastEventWorld + towardLightWorld * distanceWorld, out outChain);
-    outChain.IsDistantSource = true;
+    bool isMade = TryMakeWaveRelayChain(relay = relay, sourceWorld = lastEventWorld + towardLightWorld * distanceWorld, chain => chain);
+    chain.IsDistantSource = true;
     return isMade;
 }
 /// Field of a distant (directional or environment) light in the unit direction towardLightWorld at receiverWorld,
@@ -750,12 +750,12 @@ WaveQuery EvaluateDistantWaveConnection(SceneContext scene,
                                         float32x3 towardLightWorld,
                                         float32 wavelengthWorld,
                                         WaveConnectionOperator connectionOperator,
-                                        inout float32x2 inoutField)
+                                        inout float32x2 field)
 {
     WaveConnectionChain chain;
-    if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, out chain) == false)
+    if (TryMakeDistantWaveConnection(scene = scene, receiverWorld = receiverWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outChain => chain) == false)
         return WaveQuery::Invalid;
-    return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, inout inoutField);
+    return EvaluateWaveChain(scene = scene, chain = chain, wavelengthWorld = wavelengthWorld, connectionOperator = connectionOperator, field <=> field);
 }
 /// EvaluateDistantWaveRelay with the conducting edge model, as EvaluateWaveBoundaryRelay.
 WaveQuery EvaluateDistantWaveBoundaryRelay(SceneContext scene,
@@ -764,27 +764,27 @@ WaveQuery EvaluateDistantWaveBoundaryRelay(SceneContext scene,
                                            float32 wavelengthWorld,
                                            WaveConnectionOperator connectionOperator,
                                            bool isConducting,
-                                           out bool outIsAdmitted,
-                                           inout WaveJonesAnisotropy inoutAnisotropy,
-                                           out float32x3 outAxisXWorld,
-                                           inout float32x2 inoutField)
+                                           out bool isAdmitted,
+                                           inout WaveJonesAnisotropy anisotropy,
+                                           out float32x3 axisXWorld,
+                                           inout float32x2 field)
 {
-    outIsAdmitted = false;
-    outAxisXWorld = float32x3(1, 0, 0);
+    isAdmitted = false;
+    axisXWorld = float32x3(1, 0, 0);
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
         return WaveQuery::Ready;
     WaveConnectionChain chain;
-    if (TryMakeDistantWaveRelayChain(scene, relay, towardLightWorld, wavelengthWorld, out chain) == false)
+    if (TryMakeDistantWaveRelayChain(scene = scene, relay = relay, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, chain => chain) == false)
         return WaveQuery::Invalid;
-    outIsAdmitted = true;
-    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
-    return EvaluateWaveBoundaryChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     connectionOperator,
-                                     isConducting,
-                                     inout inoutAnisotropy,
-                                     inout inoutField);
+    isAdmitted = true;
+    axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    return EvaluateWaveBoundaryChain(scene              = scene,
+                                     chain              = chain,
+                                     wavelengthWorld    = wavelengthWorld,
+                                     connectionOperator = connectionOperator,
+                                     isConducting       = isConducting,
+                                     anisotropy        <=> anisotropy,
+                                     field             <=> field);
 }
 /// Field of a distant light in the unit direction towardLightWorld, along which the relay's last camera segment
 /// escaped, relayed back through the glass events to the receiver. Ready with outIsAdmitted false rejects the relay's
@@ -794,19 +794,19 @@ WaveQuery EvaluateDistantWaveRelay(SceneContext scene,
                                    float32x3 towardLightWorld,
                                    float32 wavelengthWorld,
                                    WaveConnectionOperator connectionOperator,
-                                   out bool outIsAdmitted,
-                                   inout float32x2 inoutField)
+                                   out bool isAdmitted,
+                                   inout float32x2 field)
 {
     WaveJonesAnisotropy ignoredAnisotropy = 0;
     float32x3 ignoredAxisXWorld;
-    return EvaluateDistantWaveBoundaryRelay(scene,
-                                            relay,
-                                            towardLightWorld,
-                                            wavelengthWorld,
-                                            connectionOperator,
-                                            false,
-                                            out outIsAdmitted,
-                                            inout ignoredAnisotropy,
-                                            out ignoredAxisXWorld,
-                                            inout inoutField);
+    return EvaluateDistantWaveBoundaryRelay(scene              = scene,
+                                            relay              = relay,
+                                            towardLightWorld   = towardLightWorld,
+                                            wavelengthWorld    = wavelengthWorld,
+                                            connectionOperator = connectionOperator,
+                                            isConducting       = false,
+                                            isAdmitted         => isAdmitted,
+                                            anisotropy        <=> ignoredAnisotropy,
+                                            axisXWorld         => ignoredAxisXWorld,
+                                            field             <=> field);
 }

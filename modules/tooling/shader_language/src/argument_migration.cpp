@@ -15,7 +15,7 @@
 #include "internal/diagnostic_sink.hpp"
 #include "internal/keywords.hpp"
 #include "internal/lexer.hpp"
-#include "internal/name_style.hpp"
+#include "internal/parameter_name.hpp"
 #include "internal/slang_names.hpp"
 #include "internal/token_text.hpp"
 
@@ -159,6 +159,8 @@ struct MigratedArgument final
     ArgumentBinding Binding = ArgumentBinding::Positional;
     /// Where a label goes before an unmarked positional value.
     SourceLocation Insertion;
+    /// The label to replace with the parameter's name; invalid when it is already that name.
+    SourceSpan Label;
     SourceSpan Operator;
     SourceSpan Mark;
 };
@@ -498,39 +500,6 @@ private:
 
     // ----- Parameters ----------------------------------------------------------------------------
 
-    /// The name of `parameter` without its direction prefix; empty when it has none.
-    [[nodiscard]] static FixText makeName(const Symbol& parameter, std::string_view name, bool isBool) noexcept
-    {
-        FixText result;
-        const std::string_view prefix = parameter.Direction == ParameterDirection::Out     ? "out"
-                                        : parameter.Direction == ParameterDirection::Inout ? "inout"
-                                                                                           : std::string_view{};
-        if (prefix.empty() == true || internal::HasWordPrefix(name, prefix) == false)
-        {
-            return result;
-        }
-        // A repeated prefix goes too, so migrating the result again changes nothing.
-        const std::string_view repeated = parameter.Direction == ParameterDirection::Out ? "Out" : "Inout";
-        std::string_view rest = name.substr(prefix.size());
-        while (internal::HasWordPrefix(rest, repeated) == true)
-        {
-            rest.remove_prefix(repeated.size());
-        }
-        const char first = internal::ToLower(rest[0]);
-        bool isOk = true;
-        if (isBool == true && internal::IsQuestion(rest, true) == false)
-        {
-            isOk = result.TryAssign("is") == foundation::StringStatus::Ok &&
-                   result.TryAppend(rest) == foundation::StringStatus::Ok;
-        }
-        else
-        {
-            isOk = result.TryAssign(std::string_view(&first, 1)) == foundation::StringStatus::Ok &&
-                   result.TryAppend(rest.substr(1)) == foundation::StringStatus::Ok;
-        }
-        return isOk == true ? result : FixText{};
-    }
-
     [[nodiscard]] bool isBoolean(uint32 type) const noexcept
     {
         const Array<SemanticType>& types = mProgramOrNull->Model.Types;
@@ -595,7 +564,7 @@ private:
             }
             const Symbol& parameter = model.Symbols[symbol];
             const std::string_view name = spell(parameter.NameToken);
-            const FixText newName = makeName(parameter, name, isBoolean(parameter.Type));
+            const FixText newName = internal::MakeUnprefixedName(name, parameter.Direction, isBoolean(parameter.Type));
             if (newName.IsEmpty() == true)
             {
                 continue;
@@ -874,6 +843,14 @@ private:
                                                         : ArgumentBinding::Equal;
     }
 
+    /// True when the label of `argument` and its parameter's name differ by a direction prefix, as in a
+    /// project copied before the SDK renamed the parameter, or one that has only some helpers updated.
+    [[nodiscard]] bool hasPrefixedLabel(const ResolvedArgument& argument) const noexcept
+    {
+        return argument.Binding != ArgumentBinding::Positional &&
+               spell(getNode(argument.Argument).Token) != argument.Name;
+    }
+
     /// Resolved arguments [first, end) are those of one call with a writable parameter.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first argument, then the end.
     void collectCall(usize first, usize end) noexcept
@@ -885,7 +862,8 @@ private:
         for (usize i = first; i < end; ++i)
         {
             isDirectional = isDirectional == true && arguments[i].Mark.Location.IsValid() == false &&
-                            arguments[i].Binding == getBinding(arguments[i].Direction);
+                            arguments[i].Binding == getBinding(arguments[i].Direction) &&
+                            hasPrefixedLabel(arguments[i]) == false;
         }
         if (isDirectional == true)
         {
@@ -1042,7 +1020,8 @@ private:
         {
             const MigratedArgument& a = mArguments[left.FirstArgument + i];
             const MigratedArgument& b = mArguments[right.FirstArgument + i];
-            if (a.Name != b.Name || a.Parameter != b.Parameter || a.Direction != b.Direction)
+            if (a.Name != b.Name || a.Parameter != b.Parameter || a.Direction != b.Direction ||
+                a.Label.Location.IsValid() != b.Label.Location.IsValid())
             {
                 return false;
             }
@@ -1073,9 +1052,13 @@ private:
         {
             return false;
         }
+        if (hasPrefixedLabel(argument) == true)
+        {
+            outArgument.Label = argument.Label;
+        }
         if (argument.Binding != ArgumentBinding::Positional)
         {
-            return argument.Operator.IsEditable;
+            return argument.Operator.IsEditable == true && argument.Label.IsEditable == true;
         }
         if (argument.Mark.Location.IsValid() == true)
         {
@@ -1302,7 +1285,8 @@ private:
     {
         for (const RenamedUse& use : mUses)
         {
-            if (mParameters[use.Parameter].IsBlocked == false)
+            const std::string_view written = getText(use.Location.FileIndex).substr(use.Location.ByteOffset, use.Bytes);
+            if (isRenamed(use.Parameter) == true && written != mParameters[use.Parameter].NewName.GetView())
             {
                 addEdit(MigrationEditKind::ParameterName, use.Location, use.Bytes, mParameters[use.Parameter].NewName);
             }
@@ -1313,11 +1297,15 @@ private:
         }
     }
 
+    [[nodiscard]] bool isRenamed(uint32 parameter) const noexcept
+    {
+        return parameter != NO_RECORD && mParameters[parameter].IsBlocked == false;
+    }
+
     [[nodiscard]] std::string_view getName(const MigratedArgument& argument) const noexcept
     {
-        return argument.Parameter != NO_RECORD && mParameters[argument.Parameter].IsBlocked == false
-                   ? mParameters[argument.Parameter].NewName.GetView()
-                   : argument.Name;
+        return isRenamed(argument.Parameter) == true ? mParameters[argument.Parameter].NewName.GetView()
+                                                     : argument.Name;
     }
 
     void addCalls() noexcept
@@ -1371,6 +1359,13 @@ private:
                     hasMark == true ? argument.Mark.Bytes : 0,
                     label);
             return;
+        }
+        // The rename of a parameter already writes its labels.
+        if (argument.Label.Location.IsValid() == true && isRenamed(argument.Parameter) == false)
+        {
+            FixText label;
+            static_cast<void>(label.TryAssign(getName(argument)));
+            addEdit(MigrationEditKind::ArgumentBinding, argument.Label.Location, argument.Label.Bytes, label);
         }
         if (argument.Binding != getBinding(argument.Direction))
         {

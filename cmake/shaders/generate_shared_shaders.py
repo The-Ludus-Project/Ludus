@@ -47,7 +47,52 @@ VARIANTS = {
     "scene_shader": ("LUDUS_ATMOSPHERE_SKY_BINDING", "LUDUS_AERIAL_PERSPECTIVE_BINDING"),
     "visibility_buffer": ("LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS",),
 }
+# Outputs whose unprefixed name an input already takes, with the name Slang and SDK imports publish.
+PUBLISHED_PARAMETERS = {
+    "ClipPolygonToUpperHemisphere": {"clippedPositions": "outPositions"},
+    "TryClipProjectedPolygonToUpperHemisphere": {"clippedPolygon": "inoutPolygon"},
+    "TryPrepareProjectedSolidAnglePolygon": {"preparedPolygon": "outPolygon"},
+    "TryPrepareLinearlyTransformedCosinePolygon": {"preparedPolygon": "outPolygon"},
+}
+FUNCTION = re.compile(r"\b(\w+)(?:<[^<>(){};]*>)?\(([^(){};]*)\)(?:\s*:\s*\w+)?\s*([{;])")
+WRITTEN_PARAMETER = re.compile(r"\b(out|inout)\s+[\w:]+(?:<[^<>]*>)?\s+(\w+)")
 TIMEOUT_SECONDS = 60
+
+
+def publish_parameter_names(body: str, private_prefix: str) -> str:
+    """Restore the direction prefix that Slang parameters carry and LUSL ones drop.
+
+    The published names are also the labels of the SDK's LUSL imports and the signatures
+    that the Editor's Shader API lists. Helpers the compiler generates keep their names.
+    """
+    output = []
+    position = 0
+    for match in FUNCTION.finditer(body):
+        if match[1].startswith(private_prefix):
+            continue
+        names = {}
+        for direction, name in WRITTEN_PARAMETER.findall(match[2]):
+            published = PUBLISHED_PARAMETERS.get(match[1], {}).get(name)
+            if published is None and re.match(r"(?:out|inout)[A-Z]|_?lusl", name) is None:
+                published = direction + name[0].upper() + name[1:]
+            if published is not None:
+                names[name] = published
+        if not names:
+            continue
+        end = match.end()
+        if match[3] == "{":
+            depth = 1
+            while depth != 0:
+                depth += {"{": 1, "}": -1}.get(body[end], 0)
+                end += 1
+        text = body[match.start():end]
+        for name, published in names.items():
+            if re.search(rf"\b{published}\b", text):
+                raise ValueError(f"{match[1]}: {published} is already used beside parameter {name}")
+            text = re.sub(rf"(?<!\.)\b{name}\b", published, text)
+        output += [body[position:match.start()], text]
+        position = end
+    return "".join(output) + body[position:]
 
 
 def combine(condition: str, enabled: str, disabled: str) -> str:
@@ -117,6 +162,7 @@ def lower(luslc: Path, directory: Path, name: str) -> str:
     prefix = "Ludus" + "".join(word.capitalize() for word in name.split("_"))
     body = re.sub(r"\b_luslParameter", "luslParameter", body)
     body = re.sub(r"\b_lusl", prefix, body)
+    body = publish_parameter_names(body, prefix)
     # The polygon import declares two private extents, shared with its owner
     # at LUSL compile time but local to each separately compiled Slang unit.
     body = re.sub(r"\bLTC_(INPUT|CLIPPED)_CAPACITY\b", prefix + r"\1Capacity", body)

@@ -2,9 +2,9 @@
 
 void ShadeClosest(in SceneContext scene,
                   in SurfaceHit hit,
-                  inout RayQueryContext inoutQueries,
-                  inout ScenePayload inoutPayload)
+                  inout RayQueryContext queries,
+                  inout ScenePayload payload)
 {
     // Shading traces only visibility rays; the pipeline still needs a closest-hit callback.
-    inoutPayload.Radiance = EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
+    payload.Radiance = EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
 }

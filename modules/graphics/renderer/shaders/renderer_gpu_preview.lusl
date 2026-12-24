@@ -369,9 +369,9 @@ uint32 SelectEmitter(uint32 value)
     }
     return low;
 }
-bool FindEmitter(uint32 t, out uint32 outEmitter)
+bool FindEmitter(uint32 t, out uint32 emitter)
 {
-    outEmitter = 0;
+    emitter = 0;
     uint32 low = 0;
     uint32 high = Counts.z;
     while (low < high)
@@ -384,7 +384,7 @@ bool FindEmitter(uint32 t, out uint32 outEmitter)
     }
     if (low == Counts.z || sceneWords[Offsets.z + low].x != t)
         return false;
-    outEmitter = low;
+    emitter = low;
     return true;
 }
 // GetReferenceEmitterProbability: the power CDF's probability of emitter, zero for an empty total.
@@ -405,7 +405,7 @@ float32 EmitterSelection(uint32 emitter, uint32 lightCount)
 float32 HitEmitterSelection(uint32 t, uint32 lightCount)
 {
     uint32 emitter;
-    return FindEmitter(t, out emitter) == true ? EmitterSelection(emitter, lightCount) : 0;
+    return FindEmitter(t = t, emitter => emitter) == true ? EmitterSelection(emitter, lightCount) : 0;
 }
 /// GGX terms of the shared specular reflection lobe for unit view and light directions above the shading hemisphere,
 /// whose cosines are nv and nl: Fresnel (Schlick, or complex-IOR for the conductor lobes), Filament's distribution and
@@ -455,11 +455,11 @@ void EvaluateScattering(float32x3 color,
                         float32x3 normalWorld,
                         float32x3 v,
                         float32x3 l,
-                        out float32x3 outValue,
-                        out float32 outPdf)
+                        out float32x3 value,
+                        out float32 pdf)
 {
-    outValue = 0;
-    outPdf = 0;
+    value = 0;
+    pdf = 0;
     float32 nv = dot(normalWorld, v);
     float32 nl = dot(normalWorld, l);
     if (nv <= 0 || nl <= 0)
@@ -471,22 +471,22 @@ void EvaluateScattering(float32x3 color,
         inputs.Roughness = roughness;
         inputs.Metallic = metallic;
         float32x4 evaluated = EvaluateMaterialProgram(programOffset, inputs, normalWorld, v, l);
-        outValue = evaluated.xyz;
-        outPdf = evaluated.w;
+        value = evaluated.xyz;
+        pdf = evaluated.w;
         return;
     }
     if (model == MaterialModel::ProjectBrdf)
     {
         float32x4 evaluated = EvaluateProjectBrdf(color, roughness, eta, extinction, nv, nl);
-        outValue = evaluated.xyz;
-        outPdf = evaluated.w;
+        value = evaluated.xyz;
+        pdf = evaluated.w;
         return;
     }
     bool isMix = model == MaterialModel::DiffuseConductorMix;
     if (model == MaterialModel::Diffuse || (isMix == true && metallic == 0))
     {
-        outValue = color / PI;
-        outPdf = nl / PI;
+        value = color / PI;
+        pdf = nl / PI;
         return;
     }
     GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color,
@@ -503,12 +503,12 @@ void EvaluateScattering(float32x3 color,
     float32x3 fresnel = specular.Fresnel;
     bool isConductor = model == MaterialModel::Conductor;
     float32 diffuseFraction = isConductor == true ? 0 : 1 - metallic;
-    outValue = fresnel * (specular.Distribution * specular.Visibility) + color * (1 - fresnel) * (diffuseFraction / PI);
+    value = fresnel * (specular.Distribution * specular.Visibility) + color * (1 - fresnel) * (diffuseFraction / PI);
     float32 probability = ComputeMaterialSpecularProbability(model, metallic);
     if (isMix == true)
-        outValue =
+        value =
         fresnel * (specular.Distribution * specular.Visibility * probability) + color * ((1 - probability) / PI);
-    outPdf = probability * specular.Distribution / (2 * (nv + specular.ViewLambda)) + (1 - probability) * nl / PI;
+    pdf = probability * specular.Distribution / (2 * (nv + specular.ViewLambda)) + (1 - probability) * nl / PI;
 }
 /// The GGX specular lobe of EvaluateScattering alone: its value without the lobe's mixture weight, which is one
 /// except for DiffuseConductorMix, times that weight, and the visible-normal reflection density SampleScatteringBsdf
@@ -525,11 +525,11 @@ void EvaluateScatteringSpecularLobe(float32x3 color,
                                     float32x3 normalWorld,
                                     float32x3 v,
                                     float32x3 l,
-                                    out float32x3 outValue,
-                                    out float32 outPdf)
+                                    out float32x3 value,
+                                    out float32 pdf)
 {
-    outValue = 0;
-    outPdf = 0;
+    value = 0;
+    pdf = 0;
     float32 nv = dot(normalWorld, v);
     float32 nl = dot(normalWorld, l);
     bool isMix = model == MaterialModel::DiffuseConductorMix;
@@ -548,8 +548,8 @@ void EvaluateScatteringSpecularLobe(float32x3 color,
                                                              nv,
                                                              nl);
     float32 weight = isMix == true ? ComputeMaterialSpecularProbability(model, metallic) : 1;
-    outValue = specular.Fresnel * (specular.Distribution * specular.Visibility * weight);
-    outPdf = specular.Distribution / (2 * (nv + specular.ViewLambda));
+    value = specular.Fresnel * (specular.Distribution * specular.Visibility * weight);
+    pdf = specular.Distribution / (2 * (nv + specular.ViewLambda));
 }
 float32x3 SampleScatteringBsdf(float32x3 normalWorld, float32x3 viewDirectionWorld, float32 alpha, float32 probability, float32x3 u)
 {
@@ -589,22 +589,22 @@ void Evaluate(float32x3 color,
               float32x3 normalWorld,
               float32x3 viewWorld,
               float32x3 lightWorld,
-              out float32x3 outValue,
-              out float32 outPdf)
+              out float32x3 value,
+              out float32 pdf)
 {
-    EvaluateScattering(color,
-                       metallic,
-                       roughness,
-                       MaterialModel::MetallicRoughness,
-                       float32x3(1),
-                       float32x3(0),
-                       1,
-                       0,
-                       normalWorld,
-                       viewWorld,
-                       lightWorld,
-                       out outValue,
-                       out outPdf);
+    EvaluateScattering(color          = color,
+                       metallic       = metallic,
+                       roughness      = roughness,
+                       model          = MaterialModel::MetallicRoughness,
+                       eta            = float32x3(1),
+                       extinction     = float32x3(0),
+                       conductorAlpha = 1,
+                       programOffset  = 0,
+                       normalWorld    = normalWorld,
+                       v              = viewWorld,
+                       l              = lightWorld,
+                       value          => value,
+                       pdf            => pdf);
 }
 float32x3 SampleBsdf(float32x3 normalWorld, float32x3 viewWorld, float32 roughness, float32 probability, float32x3 samples)
 {
@@ -650,17 +650,17 @@ float32x4 EvaluateEnvironmentWorld(in float32x3 directionWorld)
 }
 void SampleEnvironmentWorld(float32 selector,
                             float32 latitude,
-                            out float32x3 outDirectionWorld,
-                            out float32x3 outRadiance,
-                            out float32 outPdf)
+                            out float32x3 directionWorld,
+                            out float32x3 radiance,
+                            out float32 pdf)
 {
     if (SurfaceLayout.w == 0)
     {
         float32 cosine = 1 - 2 * selector;
         float32 radius = sqrt(max(0, 1 - cosine * cosine));
-        outDirectionWorld = float32x3(radius * cos(2 * PI * latitude), radius * sin(2 * PI * latitude), cosine);
-        outRadiance = Environment.xyz;
-        outPdf = 1 / (4 * PI);
+        directionWorld = float32x3(radius * cos(2 * PI * latitude), radius * sin(2 * PI * latitude), cosine);
+        radiance = Environment.xyz;
+        pdf = 1 / (4 * PI);
         return;
     }
     uint32 width = asuint(SceneValue(SurfaceLayout.w - 1).x);
@@ -682,9 +682,9 @@ void SampleEnvironmentWorld(float32 selector,
     float32 row = float32(low / width);
     float32 cosine = lerp(cos(PI * row / float32(height)), cos(PI * (row + 1) / float32(height)), latitude);
     float32 radius = sqrt(max(0, 1 - cosine * cosine));
-    outDirectionWorld = float32x3(radius * cos(longitude), cosine, radius * sin(longitude));
-    outRadiance = value.xyz;
-    outPdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
+    directionWorld = float32x3(radius * cos(longitude), cosine, radius * sin(longitude));
+    radiance = value.xyz;
+    pdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
 }
 float32x3 Integrate(uint32 pixel, uint32 sample)
 {
@@ -811,7 +811,7 @@ float32x3 Integrate(uint32 pixel, uint32 sample)
         if (lights > 0)
         {
             uint32 selected;
-            if (TrySampleRandomBounded(Sampling.xy, PixelRandomAddress(pixel, sample, dimension), lights, out selected) ==
+            if (TrySampleRandomBounded(key = Sampling.xy, address = PixelRandomAddress(pixel, sample, dimension), bound = lights, outValue => selected) ==
                 false)
                 return float32x3(-1);
             float32x3 lightDirectionWorld;
@@ -865,10 +865,10 @@ float32x3 Integrate(uint32 pixel, uint32 sample)
                 uint32 total = EmitterCumulative(Counts.z - 1);
                 uint32 value = 0;
                 if (total != 0 && TrySampleRandomBounded(
-                    Sampling.xy,
-                    PixelRandomAddress(pixel, sample, dimension + LUDUS_PATH_RANDOM_EMITTER_SLOT),
-                    total,
-                    out value) == false)
+                    key      = Sampling.xy,
+                    address  = PixelRandomAddress(pixel, sample, dimension + LUDUS_PATH_RANDOM_EMITTER_SLOT),
+                    bound    = total,
+                    outValue => value) == false)
                     return float32x3(-1);
                 uint32 selectedEmitter = total == 0 ? 0 : SelectEmitter(value);
                 emitter = asuint(SceneValue(Offsets.z + selectedEmitter).x);
@@ -895,28 +895,28 @@ float32x3 Integrate(uint32 pixel, uint32 sample)
             }
             else
             {
-                SampleEnvironmentWorld(Random01(pixel, sample, dimension + 1),
-                                       Random01(pixel, sample, dimension + 2),
-                                       out lightDirectionWorld,
-                                       out lightColor,
-                                       out pdf);
+                SampleEnvironmentWorld(selector       = Random01(pixel, sample, dimension + 1),
+                                       latitude       = Random01(pixel, sample, dimension + 2),
+                                       directionWorld => lightDirectionWorld,
+                                       radiance       => lightColor,
+                                       pdf            => pdf);
                 pdf /= float32(lights);
             }
             float32x3 value;
             float32 bsdfPdf;
-            EvaluateScattering(color,
-                               metallic,
-                               roughness,
-                               model,
-                               etaAndModel.xyz,
-                               extinctionAndAlpha.xyz,
-                               extinctionAndAlpha.w,
-                               programOffset,
-                               normalWorld,
-                               viewDirectionWorld,
-                               lightDirectionWorld,
-                               out value,
-                               out bsdfPdf);
+            EvaluateScattering(color          = color,
+                               metallic       = metallic,
+                               roughness      = roughness,
+                               model          = model,
+                               eta            = etaAndModel.xyz,
+                               extinction     = extinctionAndAlpha.xyz,
+                               conductorAlpha = extinctionAndAlpha.w,
+                               programOffset  = programOffset,
+                               normalWorld    = normalWorld,
+                               v              = viewDirectionWorld,
+                               l              = lightDirectionWorld,
+                               value          => value,
+                               pdf            => bsdfPdf);
             if (pdf > 0 && HasPositiveComponent(lightColor) == true && dot(normalWorld, lightDirectionWorld) > 0 &&
                 dot(scatteringNormalWorld, lightDirectionWorld) > 0)
             {
@@ -973,19 +973,19 @@ float32x3 Integrate(uint32 pixel, uint32 sample)
             break;
         float32x3 value;
         float32 pdf;
-        EvaluateScattering(color,
-                           metallic,
-                           roughness,
-                           model,
-                           etaAndModel.xyz,
-                           extinctionAndAlpha.xyz,
-                           extinctionAndAlpha.w,
-                           programOffset,
-                           normalWorld,
-                           viewDirectionWorld,
-                           outgoingDirectionWorld,
-                           out value,
-                           out pdf);
+        EvaluateScattering(color          = color,
+                           metallic       = metallic,
+                           roughness      = roughness,
+                           model          = model,
+                           eta            = etaAndModel.xyz,
+                           extinction     = extinctionAndAlpha.xyz,
+                           conductorAlpha = extinctionAndAlpha.w,
+                           programOffset  = programOffset,
+                           normalWorld    = normalWorld,
+                           v              = viewDirectionWorld,
+                           l              = outgoingDirectionWorld,
+                           value          => value,
+                           pdf            => pdf);
         if (pdf <= 0)
             break;
         throughput *= value * (dot(normalWorld, outgoingDirectionWorld) / pdf);

@@ -90,11 +90,11 @@ bool SolvePair(in float32x2 firstSeed,
                in float32x2 secondSeed,
                in float32x2 receiverWorld,
                in float32x2 lightWorld,
-               out float32x2 outFirstWorld,
-               out float32x2 outSecondWorld)
+               out float32x2 firstWorld,
+               out float32x2 secondWorld)
 {
-    outFirstWorld = float32x2(0.0);
-    outSecondWorld = float32x2(0.0);
+    firstWorld = float32x2(0.0);
+    secondWorld = float32x2(0.0);
     // Eliminate the two positions given their separation. The remaining
     // equation is strictly increasing and bracketed between zero and the
     // separation of the uncoupled roots. Safeguard Newton within this bracket.
@@ -107,9 +107,9 @@ bool SolvePair(in float32x2 firstSeed,
         float32x2 middleWarped = WarpSlope(middleSlope);
         float32x2 firstSlope = UnwarpSlope(firstSeed - middleWarped);
         float32x2 secondSlope = UnwarpSlope(secondSeed + middleWarped);
-        outFirstWorld = receiverWorld + firstSlope;
-        outSecondWorld = lightWorld + secondSlope;
-        float32x2 residual = middleSlope - (outFirstWorld - outSecondWorld);
+        firstWorld = receiverWorld + firstSlope;
+        secondWorld = lightWorld + secondSlope;
+        float32x2 residual = middleSlope - (firstWorld - secondWorld);
         boolx2 isConverged = abs(residual) <= float32x2(SLOPE_TOLERANCE);
         if (all(isConverged) == true)
         {
@@ -166,12 +166,12 @@ PairResult SamplePair(in bool isSlice, in float32x4 uniforms, in float32 split, 
     PairResult result = 0;
     if (isSlice == true)
     {
-        if (SolvePair(DrawGaussian(uniforms.xy),
-                      DrawGaussian(uniforms.zw),
-                      receiverWorld,
-                      ROUGH_PAIR_LIGHT_WORLD,
-                      out result.FirstPositionWorld,
-                      out result.SecondPositionWorld) == false)
+        if (SolvePair(firstSeed     = DrawGaussian(uniforms.xy),
+                      secondSeed    = DrawGaussian(uniforms.zw),
+                      receiverWorld = receiverWorld,
+                      lightWorld    = ROUGH_PAIR_LIGHT_WORLD,
+                      firstWorld    => result.FirstPositionWorld,
+                      secondWorld   => result.SecondPositionWorld) == false)
         {
             result.HasFailed = 1;
             return result;
@@ -220,11 +220,16 @@ bool MapPair(in float32x2 firstWorld,
              in float32x2 secondWorld,
              in float32x2 sourceWorld,
              in float32x2 targetWorld,
-             out float32x2 outFirstWorld,
-             out float32x2 outSecondWorld)
+             out float32x2 mappedFirstWorld,
+             out float32x2 mappedSecondWorld)
 {
     float32x4 seed = ReplayPairSeed(firstWorld, secondWorld, sourceWorld);
-    return SolvePair(seed.xy, seed.zw, targetWorld, ROUGH_PAIR_LIGHT_WORLD, out outFirstWorld, out outSecondWorld);
+    return SolvePair(firstSeed     = seed.xy,
+                     secondSeed    = seed.zw,
+                     receiverWorld = targetWorld,
+                     lightWorld    = ROUGH_PAIR_LIGHT_WORLD,
+                     firstWorld    => mappedFirstWorld,
+                     secondWorld   => mappedSecondWorld);
 }
 
 PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in float32x2 targetWorld)
@@ -237,12 +242,12 @@ PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in fl
 
     float32x2 firstWorld = float32x2(0.0);
     float32x2 secondWorld = float32x2(0.0);
-    if (MapPair(source.FirstPositionWorld,
-                source.SecondPositionWorld,
-                sourceWorld,
-                targetWorld,
-                out firstWorld,
-                out secondWorld) == false)
+    if (MapPair(firstWorld        = source.FirstPositionWorld,
+                secondWorld       = source.SecondPositionWorld,
+                sourceWorld       = sourceWorld,
+                targetWorld       = targetWorld,
+                mappedFirstWorld  => firstWorld,
+                mappedSecondWorld => secondWorld) == false)
     {
         result.HasFailed = 1;
         return result;
@@ -266,22 +271,22 @@ PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in fl
     return result;
 }
 
-float32 ComputeFreshMisWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool outHasFailed)
+float32 ComputeFreshMisWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool hasFailed)
 {
-    outHasFailed = false;
+    hasFailed = false;
     if (fresh.HasFailed > 0 || fresh.Density == 0)
     {
         return 1;
     }
     float32x2 firstWorld = float32x2(0.0);
     float32x2 secondWorld = float32x2(0.0);
-    outHasFailed = MapPair(fresh.FirstPositionWorld,
-                           fresh.SecondPositionWorld,
-                           targetWorld,
-                           sourceWorld,
-                           out firstWorld,
-                           out secondWorld) == false;
-    if (outHasFailed == true)
+    hasFailed = MapPair(firstWorld        = fresh.FirstPositionWorld,
+                        secondWorld       = fresh.SecondPositionWorld,
+                        sourceWorld       = targetWorld,
+                        targetWorld       = sourceWorld,
+                        mappedFirstWorld  => firstWorld,
+                        mappedSecondWorld => secondWorld) == false;
+    if (hasFailed == true)
     {
         return 0;
     }
@@ -295,9 +300,9 @@ float32x2 EvaluateSeparationResidual(in float32x4 seed, in float32x2 warpedSepar
     return UnwarpSlope(warpedSeparation) - (firstWorld - secondWorld);
 }
 
-float32 ComputeCachedFreshWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool outHasFailed)
+float32 ComputeCachedFreshWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool hasFailed)
 {
-    outHasFailed = false;
+    hasFailed = false;
     if (fresh.HasFailed > 0 || fresh.Density == 0)
     {
         return 1;
@@ -318,7 +323,10 @@ float32 ComputeCachedFreshWeight(in PairResult fresh, in float32x2 targetWorld, 
         any(abs(lowerResidual) <= float32x2(ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD)) == true ||
         any(abs(upperResidual) <= float32x2(ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD)) == true)
     {
-        return ComputeFreshMisWeight(fresh, targetWorld, sourceWorld, out outHasFailed);
+        return ComputeFreshMisWeight(fresh       = fresh,
+                                     targetWorld = targetWorld,
+                                     sourceWorld = sourceWorld,
+                                     hasFailed   => hasFailed);
     }
     return all(lower <= upper) == true && all(lowerResidual <= float32x2(0.0)) == true &&
         all(upperResidual >= float32x2(0.0)) == true
@@ -332,7 +340,10 @@ CachedPairSample CombineCachedRoughPair(in PairResult fresh, in PairResult sourc
     result.Fresh = fresh;
     result.Shifted = ShiftPairSample(source, sourceWorld, receiverWorld);
     bool hasFailed = false;
-    result.FreshWeight = ComputeCachedFreshWeight(fresh, receiverWorld, sourceWorld, out hasFailed);
+    result.FreshWeight = ComputeCachedFreshWeight(fresh       = fresh,
+                                                  targetWorld = receiverWorld,
+                                                  sourceWorld = sourceWorld,
+                                                  hasFailed   => hasFailed);
     result.HasFailed = max(fresh.HasFailed, max(result.Shifted.HasFailed, hasFailed == true ? 1 : 0));
     result.Radiance = fresh.Radiance * result.FreshWeight + result.Shifted.Radiance * 0.5;
     return result;

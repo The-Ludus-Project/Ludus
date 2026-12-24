@@ -10,7 +10,7 @@ uint32x2 GetGameProduct(uint32 factor)
 {
     uint32 low;
     uint32 high;
-    MultiplyWide(factor, UINT32_MAX, out low, out high);
+    MultiplyWide(a = factor, b = UINT32_MAX, outLow => low, outHigh => high);
     return uint32x2(low, high + GAME_HIGH_BIAS);
 }
 #else

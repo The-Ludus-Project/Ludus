@@ -81,17 +81,16 @@ float32x3 EvaluateBeckmann(in float32x2 coordinates,
                            in float32x3 viewWorld,
                            in float32x3 lightWorld,
                            in float32 alpha,
-                           out float32x3 outNormalWorld)
+                           out float32x3 normalWorld)
 {
     float32x2 slope = EvaluateSlopes(coordinates);
     float32x3 baseTangentWorld = sceneData[BASE_TANGENT_RECORD].xyz;
     float32x3 baseBitangentWorld = sceneData[BASE_BITANGENT_RECORD].xyz;
     float32x3 baseNormalWorld = sceneData[BASE_NORMAL_RECORD].xyz;
-    float32x3 normalWorld =
+    normalWorld =
         NormalizeOrZero(baseNormalWorld - slope.x * baseTangentWorld - slope.y * baseBitangentWorld);
     float32x3 tangentWorld = NormalizeOrZero(baseTangentWorld - normalWorld * dot(normalWorld, baseTangentWorld));
     float32x3 bitangentWorld = cross(normalWorld, tangentWorld);
-    outNormalWorld = normalWorld;
     float32x3 viewShading =
         float32x3(dot(viewWorld, tangentWorld), dot(viewWorld, bitangentWorld), dot(viewWorld, normalWorld));
     float32x3 lightShading =

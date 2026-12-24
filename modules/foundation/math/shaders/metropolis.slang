@@ -122,20 +122,20 @@ bool TryMutateMetropolisPrimary(float current, float ticket, float radius, bool 
         return false;
     }
 #line 86 "metropolis.lusl"
-    float sample = (isLargeStep == true) ? ticket : (current + offset);
-    if (sample < 0.0f)
+    float wrappedSample = (isLargeStep == true) ? ticket : (current + offset);
+    if (wrappedSample < 0.0f)
     {
 #line 88 "metropolis.lusl"
-        sample += 1.0f;
+        wrappedSample += 1.0f;
     }
 #line 89 "metropolis.lusl"
-    if (sample >= 1.0f)
+    if (wrappedSample >= 1.0f)
     {
 #line 90 "metropolis.lusl"
-        sample -= 1.0f;
+        wrappedSample -= 1.0f;
     }
 #line 91 "metropolis.lusl"
-    outSample = sample;
+    outSample = wrappedSample;
     return true;
 }
 #line 95 "metropolis.lusl"
