@@ -332,6 +332,12 @@ class InventoryTests(ProviderLibraryFixture):
     def test_text_output_lists_rejections_and_missing_measurements(self):
         self.slot['resources'] = ['Triangles']
         self.slot['providers'] = self.slot['providers'][:1]
+        # The shipped catalog may record measurements; this case lists an implementation without any.
+        path = self.helper / catalog.CATALOG_FILE
+        value = json.loads(path.read_text())
+        for item in value['implementations']:
+            item['evidence'] = []
+        path.write_text(json.dumps(value))
         text = library.format_inventory(self.describe_unchecked())
         self.assertIn('Ludus.ComputeBvh [SDK, read-only]', text)
         self.assertIn('SceneTriangles: rejected (resource)', text)
