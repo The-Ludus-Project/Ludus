@@ -1133,11 +1133,13 @@ overstated the miss.
 
 #### Measurements
 
-One build held the old and the new behaviour and alternated them on the scene of the
-#3214 trial: 1920 × 1080, 32 emissive triangles, Apple M5, Metal, macOS 26.6,
-2026-12-23. Each cell gives the lowest and highest run maximum of one-sample captures,
-in milliseconds. All runs used AC power. The load average was 9 to 19 when they
-started, from other work on the machine:
+The scene is that of the #3214 trial: 1920 × 1080, 32 emissive triangles, Apple M5, Metal,
+macOS 26.6, AC power, 2026-12-23 and 24. "Old" is one band per row without the first use at
+pipeline creation. Other work ran on the machine throughout, so each table names its load.
+
+**One sample, moderate load.** One build held every variant and alternated them. The load
+average was 9 to 19 and the CPU 30 to 50% idle when the runs started. Each cell gives the
+lowest and highest run maximum in milliseconds:
 
 | Bands | Pipeline used at creation | Runs | Drag: widget | Drag: viewport | Total |
 | --- | --- | --- | --- | --- | --- |
@@ -1146,24 +1148,53 @@ started, from other work on the machine:
 | Column tiles | No | 2 | **203** | **238–250** | 31.5–39.0 s |
 | Column tiles (adopted) | Yes | 3 | 38–60 | 57–91 | 30.5–31.9 s |
 
-- **Drag.** The adopted build stayed under 100 ms in all three runs. Most of the gain
-  comes from using the pipeline at creation. At this load, column tiles alone did not
-  show a further reduction in the maximum over rows: the ranges overlap.
+This build (`d70bc5cc6`) preceded the two bounds above, which only change later samples: over
+736,639 bands of simulated first samples with random band times, both versions chose the
+same size every time. The final build found no such quiet period to run in. The last run of
+the second and third rows started at a load average of 24 and 42, so the table leaves both
+out; they reached 188 and 355 ms.
+
+**One sample, saturated machine.** The final build alternated with the old behaviour. The CPU
+was 0% idle and the load average 31 to 71 when the runs started:
+
+| Behaviour | Runs | Drag: widget | Drag: viewport | Total |
+| --- | --- | --- | --- | --- |
+| Old | 3 | **372–602** | **310–497** | 30.7–34.1 s |
+| Final | 3 | 93–**151** | **129–242** | 31.7–62.6 s |
+
+**Sixteen samples, saturated machine.** The final build and the old behaviour alternated in
+three pairs at 0% idle CPU. The one-sample runs above and pair 1 used `743880366`, pairs 2
+and 3 `3e78c6f10`, a later merge of `develop` with the same capture code:
+
+| Pair | Load at start: final, old | Final | Old | Drag, final: widget, viewport | Drag, old |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 67, 94 | 490.5 s | 1483.0 s | 628, 620 ms | 2472, 3195 ms |
+| 2 | 69, 80 | 416.7 s | 402.1 s | 123, 160 ms | 234, 262 ms |
+| 3 | 66, 66 | 408.4 s | 411.2 s | **63, 84 ms** | 327, 319 ms |
+
+- **Drag.** At moderate load the adopted behaviour stayed under 100 ms in all three runs.
+  Most of the gain comes from using the pipeline at creation: the ranges of column tiles and
+  of rows overlap once both have it.
+- **A saturated machine can still miss the budget.** Five of the six final runs exceeded 100 ms
+  in the viewport, though each was below the old run of its pair. The control, which has no
+  capture, reached 109 ms in one of the one-sample runs and 321 ms in pair 1.
 - **Images.** Every one-sample run with 32 triangles gave the same digest of means and
-  counts (`618d7955…`), whatever the bands and the load.
-- **Screen lock.** The screen was locked during the first run of three variants, all but
-  column tiles without the first use. The old behaviour still missed the budget then
-  (125 and 123 ms), and the adopted build met it (55 and 91 ms).
-- **A loaded machine can still miss the budget.** Three more runs of the adopted build at
-  a load average of 18 to 60 reached 58 to 129 ms (widget) and 81 to 191 ms (viewport).
-  Two of them exceeded 100 ms. The control, which has no capture, reached 124 ms in one
-  loaded run. The last run of the second and third rows started at a load average of 24
-  and 42, so the table leaves both out; they reached 188 and 355 ms.
-- **128 triangles.** This scene was only measured at a load average of 26 to 140, where
-  both layouts exceeded 100 ms in both runs. One run with column tiles had frame gaps
-  and bands of 1.0 s, whose cause was not established. It has no usable comparison.
-- **TDR margin.** @TDR@
-- **Capture time.** @TOTAL@
+  counts (`618d7955…`), whatever the bands and the load, and every 16-sample run gave
+  `45afb0ef…`.
+- **Screen lock.** The screen was locked in the first run of three variants of the first table,
+  all but column tiles without the first use, in the first pair of the second and
+  in pair 2 of the third.
+- **128 triangles.** This scene was only measured on a saturated machine with the earlier
+  build, where both layouts exceeded 100 ms in both runs. One run with column tiles had frame
+  gaps and bands of 1.0 s, whose cause was not established. It has no usable comparison.
+- **TDR margin.** The longest band of the final 16-sample runs took 155, 335 and 621 ms,
+  including the wait behind other GPU work, against the 2 s default of Windows' GPU watchdog.
+  The earlier build's saturated 128-triangle run reached 1.0 s, so a busy queue can use up
+  half of the margin.
+- **Capture time.** Pairs 2 and 3 average 412.6 s for the final build and 406.7 s for the old
+  behaviour, 1.5% less, against 414 s for the measured bands of #3214. The first sample used
+  1,147 to 2,089 bands, and later ones settled at 1,080 to 1,096. Pair 1 ran while the load
+  rose from 67 to 147 and says little about either layout.
 
 ## Open questions
 
