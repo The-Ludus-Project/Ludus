@@ -49,5 +49,6 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List
-          python probe_save.py 240
+          python -m pip install --quiet --disable-pip-version-check PySide6-Essentials==6.8.3
+          python probe_watch.py 75
         shell: pwsh
