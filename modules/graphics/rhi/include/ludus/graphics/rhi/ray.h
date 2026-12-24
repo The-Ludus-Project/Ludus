@@ -279,6 +279,7 @@ struct RayResourceStats final
 [[nodiscard]] RasterStatus GetRayCapabilities(DeviceHandle, RayCapabilities&) noexcept;
 /// Create the fixed query program from the installed RT0 kernel artifact. Stage must
 /// be Compute. Vulkan uses SPIR-V RayQueryKHR; Metal uses its cooked MSL 2.4 variant.
+/// A Vulkan module requiring unavailable float64 returns Unsupported before dispatch.
 /// Owner-thread and between frames only. Failure preserves null output.
 /// Copies ShaderDescription::DebugName to the shader and pipeline where supported.
 /// Invalid name text returns InvalidDescription before native creation.

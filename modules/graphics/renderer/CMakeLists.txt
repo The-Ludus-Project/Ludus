@@ -554,6 +554,31 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
 endif()
+if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
+    add_executable(ludus_native_float64_tests tests/native_float64_tests.cpp)
+    target_link_libraries(ludus_native_float64_tests PRIVATE Ludus::GraphicsRhi Ludus::FoundationMath
+        Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_native_float64_tests)
+    ludus_enable_test_exceptions(ludus_native_float64_tests)
+    target_compile_definitions(ludus_native_float64_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    if(WIN32)
+        ludus_configure_win32_target(ludus_native_float64_tests)
+        ludus_attach_d3d12_agility(ludus_native_float64_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+            "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+    endif()
+    ludus_add_software_vulkan_thread_stack(ludus_native_float64_tests)
+    ludus_compile_shader(TARGET ludus_native_float64_tests NAME native_float64 NATIVE_FLOAT64
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_float64.lusl" COMPUTE ComputeMain
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_float64_layout.h")
+    add_test(NAME ludus_native_float64 COMMAND ludus_native_float64_tests "[reference-compute]")
+    set_tests_properties(ludus_native_float64 PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
+endif()
 if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
     target_sources(ludus_reference_fiber_tests PRIVATE tests/reference_fiber_gpu_tests.cpp tests/reference_strand_capture_tests.cpp)

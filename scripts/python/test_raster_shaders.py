@@ -625,7 +625,6 @@ class RasterReflectionTests(unittest.TestCase):
         data['parameters'][-1]['binding']['index'] = RASTER_BINDING_COUNT
         with self.assertRaisesRegex(RuntimeError,'bounded profile'):raster_interface(data,'compute')
 
-if __name__=='__main__':unittest.main()
 
 class MaterialUniformLayoutTests(unittest.TestCase):
     def test_matrix_and_fixed_vector_array_layouts_are_independent(self):
@@ -752,7 +751,7 @@ class SoftwareRayComputeProfileTests(unittest.TestCase):
             verify_ray_compute_metal(code + '// metal_raytracing', interface, False)
         with self.assertRaisesRegex(RuntimeError, 'must not require native ray traversal'):
             verify_ray_compute_metal(code, {'entries': [{'binding': 5, 'kind': 'RayScene'}]}, False)
-if __name__=='__main__':unittest.main()
+
 
 class RasterStorageProfileTests(unittest.TestCase):
     """R12b: vertex storage reads, fragment storage writes and write-only storage textures."""
@@ -841,8 +840,6 @@ class RasterStorageProfileTests(unittest.TestCase):
         self.assertEqual(raster_interface_usage(document, 'fragment'), {'image'})
 
 
-if __name__=='__main__':unittest.main()
-
 class WgslFiniteConstantTests(unittest.TestCase):
     """Dawn rejects a constant bitcast to a non-finite f32; the build rejects it before a browser does."""
 
@@ -886,4 +883,54 @@ class WgslFiniteConstantTests(unittest.TestCase):
         verify_wgsl_finite_constants(code)
 
 
-if __name__=='__main__':unittest.main()
+class NativeFloat64ShaderTests(unittest.TestCase):
+    def test_native_profile_builds_only_spirv_and_preserves_arithmetic_width(self):
+        import tempfile
+        compiler = ROOT / 'out/shader-tools/slang/bin/slangc'
+        validator = ROOT / 'out/shader-tools/spirv-tools/usr/bin/spirv-val'
+        if not compiler.is_file() or not validator.is_file():
+            self.skipTest('requires the pinned Linux shader tools')
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            source = output / 'test.slang'
+            source.write_text('''#include "complex.slang"
+RWStructuredBuffer<uint4> Data;
+[numthreads(1,1,1)]
+void Main(uint3 id : SV_DispatchThreadID)
+{
+    uint4 words = Data[id.x];
+    Complex64 z = MakeComplex64(asdouble(words.x, words.y), asdouble(words.z, words.w));
+    Complex64 result = AddComplex64(ComputeComplexExponential64(z), ComputeComplexSquareRoot64(z));
+    asuint(result.Real, words.x, words.y);
+    asuint(result.Imaginary, words.z, words.w);
+    Data[id.x] = words;
+}
+''')
+            command = [sys.executable, str(ROOT / 'cmake/shaders/compile_shader.py'),
+                       '--name', 'probe', '--source', str(source), '--output', str(output),
+                       '--compute', 'Main', '--native-float64', '--compiler', str(compiler),
+                       '--validator', str(validator), '--lock', str(ROOT / 'config/shader_toolchain.json'),
+                       '--include', str(ROOT / 'modules/foundation/math/shaders')]
+            subprocess.run(command, check=True)
+            manifest = json.loads((output / 'manifest.json').read_text())
+            self.assertEqual(list(manifest['interfaces']), ['spirv_compute'])
+            self.assertNotIn('WgslCompute', (output / 'probe.h').read_text())
+            binary = (output / 'probe.compute.spv').read_bytes()
+            words = struct.unpack(f'<{len(binary) // 4}I', binary)
+            # The driver ran spirv-val. Walk instruction boundaries after the five-word header.
+            widths = set()
+            offset = 5
+            while offset < len(words):
+                size, opcode = divmod(words[offset], 1 << 16)
+                self.assertGreater(size, 0)
+                if opcode == 22:  # OpTypeFloat
+                    widths.add(words[offset + 2])
+                offset += size
+            self.assertEqual(widths, {64})
+            metal = subprocess.run([*command, '--metal'], capture_output=True, text=True)
+            self.assertNotEqual(metal.returncode, 0)
+            self.assertIn('float32/Complex32', metal.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
