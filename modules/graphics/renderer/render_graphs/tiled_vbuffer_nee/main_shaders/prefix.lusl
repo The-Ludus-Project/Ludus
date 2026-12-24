@@ -4,7 +4,7 @@
 // Pass 2 of 3: the tile's first invocation turns the scored weights into an inclusive CDF
 // in place, applies the relative floor, fills the overflow bin and publishes the header.
 // Invalid weights publish an untagged header, so the shade pass selects uniformly.
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in GenerateRayResources resources)
 {
     TileLocation tile = GetTileLocation(launch);
     if (tile.LocalIndex != 0 || HasTileCapacity(resources.Table.Words, tile.Index) == false)
@@ -45,7 +45,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
                 weight = cumulative / float32(scoredBinCount) * float32(emitterCount - scoredBinCount);
             }
             cumulative += weight;
-            SetWordComponent(inout bins, component, asuint(cumulative));
+            SetWordComponent(word <=> bins, component = component, value = asuint(cumulative));
         }
         resources.Table.Words[address] = bins;
     }

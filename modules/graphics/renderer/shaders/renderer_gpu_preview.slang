@@ -1574,12 +1574,15 @@ float3 Integrate(uint pixel, uint sample)
         if ((depth + 1u) >= Dimensions.w)
         {
             float keep = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05f, 0.95f);
-            if (Random01(pixel, sample, dimension + 6u) >= keep)
-            {
 #line 998 "renderer_gpu_preview.lusl"
+            uint rouletteDimension = (dimension + 8u) + 6u;
+#line 1000 "renderer_gpu_preview.lusl"
+            if (Random01(pixel, sample, rouletteDimension) >= keep)
+            {
+#line 1001 "renderer_gpu_preview.lusl"
                 break;
             }
-#line 999 "renderer_gpu_preview.lusl"
+#line 1002 "renderer_gpu_preview.lusl"
             throughput /= keep;
         }
         previousPdf = pdf;
@@ -1591,26 +1594,26 @@ float3 Integrate(uint pixel, uint sample)
     }
     return radiance;
 }
-#line 1014 "renderer_gpu_preview.lusl"
+#line 1017 "renderer_gpu_preview.lusl"
 #ifndef LUDUS_RENDER_GRAPH_RAY_PIPELINE
 [numthreads(LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_WIDTH, LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_HEIGHT, 1)]
 #endif
 void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
 {
-#line 1017 "renderer_gpu_preview.lusl"
+#line 1020 "renderer_gpu_preview.lusl"
     if (TryDispatchGraphWork(dispatchPixel) == true)
-    {
-#line 1018 "renderer_gpu_preview.lusl"
-        return;
-    }
-#line 1019 "renderer_gpu_preview.lusl"
-    uint3 positionPixel = uint3(dispatchPixel.xy + Tile.xy, dispatchPixel.z);
-    if ((positionPixel.x >= Tile.z) || (positionPixel.y >= Tile.w))
     {
 #line 1021 "renderer_gpu_preview.lusl"
         return;
     }
 #line 1022 "renderer_gpu_preview.lusl"
+    uint3 positionPixel = uint3(dispatchPixel.xy + Tile.xy, dispatchPixel.z);
+    if ((positionPixel.x >= Tile.z) || (positionPixel.y >= Tile.w))
+    {
+#line 1024 "renderer_gpu_preview.lusl"
+        return;
+    }
+#line 1025 "renderer_gpu_preview.lusl"
     uint pixel = (positionPixel.y * Dimensions.x) + positionPixel.x;
     float4 sum = accumulation[pixel * 2u];
     float4 compensation = accumulation[(pixel * 2u) + 1u];
@@ -1622,7 +1625,7 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
         compensation = float4(0.0f, 0.0f, 0.0f, historyTag);
     }
     uint sampleCount = ReadPreviewCount(sum.w);
-#line 1034 "renderer_gpu_preview.lusl"
+#line 1037 "renderer_gpu_preview.lusl"
     bool hasAccumulation = Sampling.w != 0u;
     bool shouldSample = (hasAccumulation == false) || ((sampleCount < Sampling.w) && (compensation.w == historyTag));
     if (shouldSample == true)
@@ -1633,21 +1636,21 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
         {
             sum.xyz = sample;
             sampleCount += 1u;
-#line 1045 "renderer_gpu_preview.lusl"
+#line 1048 "renderer_gpu_preview.lusl"
             if ((isInvalid == true) && (compensation.w == historyTag))
             {
-#line 1046 "renderer_gpu_preview.lusl"
+#line 1049 "renderer_gpu_preview.lusl"
                 CountPreviewFailure();
             }
-#line 1047 "renderer_gpu_preview.lusl"
+#line 1050 "renderer_gpu_preview.lusl"
             compensation.w = (isInvalid == true) ? (historyTag + 1.0f) : historyTag;
         }
         else
         {
-#line 1049 "renderer_gpu_preview.lusl"
+#line 1052 "renderer_gpu_preview.lusl"
             if (isInvalid == true)
             {
-#line 1052 "renderer_gpu_preview.lusl"
+#line 1055 "renderer_gpu_preview.lusl"
                 CountPreviewFailure();
                 compensation.w = historyTag + 1.0f;
             }
@@ -1655,7 +1658,7 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
             {
                 if (HasResolvedGraphRadiance() == true)
                 {
-#line 1061 "renderer_gpu_preview.lusl"
+#line 1064 "renderer_gpu_preview.lusl"
                     float3 next = sample * float(sampleCount + 1u);
                     if (IsFiniteBits(next) == false)
                     {
@@ -1687,17 +1690,17 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
                 }
             }
         }
-#line 1091 "renderer_gpu_preview.lusl"
+#line 1094 "renderer_gpu_preview.lusl"
         sum.w = WritePreviewCount(sampleCount);
         accumulation[pixel * 2u] = sum;
         accumulation[(pixel * 2u) + 1u] = compensation;
     }
     float3 mean = ((hasAccumulation == true) && (sampleCount > 0u)) ? (sum.xyz / float(sampleCount)) : sum.xyz;
-#line 1098 "renderer_gpu_preview.lusl"
+#line 1101 "renderer_gpu_preview.lusl"
     if ((Sampling.z & 16u) != 0u)
     {
         colors[pixel] = float4((compensation.w != historyTag) ? float3(1.0f, 0.0f, 1.0f) : mean, (compensation.w != historyTag) ? (-1.0f) : float(pixel));
-#line 1102 "renderer_gpu_preview.lusl"
+#line 1105 "renderer_gpu_preview.lusl"
         return;
     }
     uint TONE_MAPPING_CHANNEL_COUNT = 3u;
@@ -1713,29 +1716,29 @@ void ComputeMain(uint3 dispatchPixel : SV_DispatchThreadID)
     }
     else
     {
-#line 1115 "renderer_gpu_preview.lusl"
+#line 1118 "renderer_gpu_preview.lusl"
         if (Options.y > 0.0f)
         {
             float3 linear = mean * Options.y;
             for (uint channel = 0u; channel < TONE_MAPPING_CHANNEL_COUNT; channel++)
             {
-#line 1122 "renderer_gpu_preview.lusl"
+#line 1125 "renderer_gpu_preview.lusl"
                 linear[channel] = (IsFiniteBits(linear[channel]) == true) ? (linear[channel] / (1.0f + linear[channel])) : 1.0f;
             }
             float3 encoded = select(linear > float3(SRGB_LINEAR_THRESHOLD), (SRGB_POWER_SCALE * pow(linear, 1.0f / SRGB_GAMMA)) - SRGB_POWER_OFFSET, linear * SRGB_LINEAR_SCALE);
-#line 1127 "renderer_gpu_preview.lusl"
+#line 1130 "renderer_gpu_preview.lusl"
             displayColor = encoded;
         }
     }
-#line 1129 "renderer_gpu_preview.lusl"
+#line 1132 "renderer_gpu_preview.lusl"
     colors[pixel] = float4((compensation.w != historyTag) ? float3(1.0f, 0.0f, 1.0f) : saturate(displayColor), float(pixel));
 }
-#line 1132 "renderer_gpu_preview.lusl"
+#line 1135 "renderer_gpu_preview.lusl"
 float4 Texture(uint t, float2 uv)
 {
     return Texture(t, uv, 0u);
 }
-#line 1137 "renderer_gpu_preview.lusl"
+#line 1140 "renderer_gpu_preview.lusl"
 float4 SampleHitTexture(HitMaterial material)
 {
     return SampleHitTexture(material, 0u);

@@ -45,24 +45,28 @@ float32 GetPairwiseMass(in RWStructuredBuffer<uint32x4> inputWords, in RayLaunch
 {
     return ComputeBufferReuseCellMass(launch, inputWords, GetPairwiseCellOffset(launch), slot);
 }
-uint32 SamplePairwiseIndex(in RayLaunch launch, in uint32 dimension, in uint32 bound, inout RayQueryContext inoutQueries)
+uint32 SamplePairwiseIndex(in RayLaunch launch, in uint32 dimension, in uint32 bound, inout RayQueryContext queries)
 {
-    return SampleReuseCellIndex(launch, GetGraphPassIndex(), dimension, bound, inout inoutQueries);
+    return SampleReuseCellIndex(launch    = launch,
+                                scope     = GetGraphPassIndex(),
+                                dimension = dimension,
+                                bound     = bound,
+                                queries  <=> queries);
 }
 uint32 SamplePairwiseNeighbor(in RWStructuredBuffer<uint32x4> inputWords, in RayLaunch launch,
                               in uint32 dimension,
                               in uint32 canonicalSlot,
                               in float32 totalMass,
-                              out float32 outProbability,
-                              inout RayQueryContext inoutQueries)
+                              out float32 probability,
+                              inout RayQueryContext queries)
 {
-    return SampleBufferReuseCellNeighbor(launch,
-                                         inputWords,
-                                         GetPairwiseCellOffset(launch),
-                                         GetGraphPassIndex(),
-                                         dimension,
-                                         canonicalSlot,
-                                         totalMass,
-                                         out outProbability,
-                                         inout inoutQueries);
+    return SampleBufferReuseCellNeighbor(launch         = launch,
+                                         records        = inputWords,
+                                         offset         = GetPairwiseCellOffset(launch),
+                                         scope          = GetGraphPassIndex(),
+                                         dimension      = dimension,
+                                         canonicalSlot  = canonicalSlot,
+                                         totalMass      = totalMass,
+                                         outProbability => probability,
+                                         queries       <=> queries);
 }

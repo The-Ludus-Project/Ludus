@@ -4,58 +4,68 @@
 #include "graph_payload.luslh"
 #include "reservoir.luslh"
 
-void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload, in ShadeClosestResources resources)
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload, in ShadeClosestResources resources)
 {
-    SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
-    inoutPayload.Radiance = float32x3(0);
+    SpecularChain chain = FollowReceiverGlass(scene = scene, launch = payload.Launch, queries <=> queries, hit = hit);
+    payload.Radiance = float32x3(0);
     if (chain.IsSurface == false)
     {
         return;
     }
     SurfaceHit receiver = chain.Hit;
-    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false);
-    Reservoir result = MakeReceiverReservoir(scene, inoutPayload.Launch, receiver);
-    if (HasMatchingIdentity(current, scene, inoutPayload.Launch) == false ||
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
+    Reservoir result = MakeReceiverReservoir(scene, payload.Launch, receiver);
+    if (HasMatchingIdentity(current, scene, payload.Launch) == false ||
         HasMatchingTemporalReceiver(current, result) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return;
     }
     float32x3 surfaceEmission = EvaluateEmission(scene, receiver, result.ViewDirectionWorld);
-    inoutPayload.Radiance = surfaceEmission;
+    payload.Radiance = surfaceEmission;
     if (any(surfaceEmission > float32x3(0.0)) == false && current.CandidateCount > 0)
     {
         float32 weightSum = 0;
-        MergeReservoir(scene, receiver, current, SampleReuseRandom(inoutPayload.Launch, 0), inout result, inout weightSum, inout inoutQueries);
+        MergeReservoir(scene       = scene,
+                       receiver    = receiver,
+                       source      = current,
+                       randomValue = SampleReuseRandom(payload.Launch, 0),
+                       reservoir  <=> result,
+                       weightSum  <=> weightSum,
+                       queries    <=> queries);
         for (uint32 i = 0; i < RESTIR_SPATIAL_NEIGHBOR_COUNT; ++i)
         {
             int32x2 offsetPixel = i < 2 ? int32x2(i == 0 ? -1 : 1, 0) : int32x2(0, i == 2 ? -1 : 1);
-            int32x2 positionPixel = int32x2(inoutPayload.Launch.PositionPixel) + offsetPixel;
-            if (any(positionPixel < int32x2(0)) == true || any(positionPixel >= int32x2(inoutPayload.Launch.ExtentPixel)) == true)
+            int32x2 positionPixel = int32x2(payload.Launch.PositionPixel) + offsetPixel;
+            if (any(positionPixel < int32x2(0)) == true || any(positionPixel >= int32x2(payload.Launch.ExtentPixel)) == true)
             {
                 continue;
             }
-            uint32 pixel = uint32(positionPixel.y) * inoutPayload.Launch.ExtentPixel.x + uint32(positionPixel.x);
+            uint32 pixel = uint32(positionPixel.y) * payload.Launch.ExtentPixel.x + uint32(positionPixel.x);
             Reservoir neighbor = LoadReservoir(resources.History.Words, resources.Reservoir.Words, pixel, false);
-            if (HasMatchingIdentity(neighbor, scene, inoutPayload.Launch) == true && neighbor.CandidateCount > 0 &&
+            if (HasMatchingIdentity(neighbor, scene, payload.Launch) == true && neighbor.CandidateCount > 0 &&
                 CanReuseSpatialReceiver(scene, receiver, neighbor) == true)
             {
-                MergeReservoir(scene,
-                               receiver,
-                               neighbor,
-                               SampleReuseRandom(inoutPayload.Launch, i + 1),
-                               inout result,
-                               inout weightSum,
-                               inout inoutQueries);
+                MergeReservoir(scene       = scene,
+                               receiver    = receiver,
+                               source      = neighbor,
+                               randomValue = SampleReuseRandom(payload.Launch, i + 1),
+                               reservoir  <=> result,
+                               weightSum  <=> weightSum,
+                               queries    <=> queries);
             }
         }
-        FinalizeReservoir(scene, receiver, weightSum, inout result, inout inoutQueries);
-        inoutPayload.Radiance = ShadeReservoir(scene, receiver, result, inout inoutQueries);
+        FinalizeReservoir(scene      = scene,
+                          receiver   = receiver,
+                          weightSum  = weightSum,
+                          reservoir <=> result,
+                          queries   <=> queries);
+        payload.Radiance = ShadeReservoir(scene = scene, receiver = receiver, reservoir = result, queries <=> queries);
     }
-    inoutPayload.Radiance = chain.Radiance + chain.Throughput * inoutPayload.Radiance;
-    if (inoutQueries.HasFailed == false)
+    payload.Radiance = chain.Radiance + chain.Throughput * payload.Radiance;
+    if (queries.HasFailed == false)
     {
         // All neighbor reads use scratch; no invocation reads the history being written.
-        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
     }
 }

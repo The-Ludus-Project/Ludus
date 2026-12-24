@@ -39,7 +39,7 @@ void StoreFgCaustic(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredB
         uint32x4(asuint(reservoir.Weight), reservoir.Confidence, reservoir.SampleIndex, reservoir.Version);
     outputWords[address + FG_PHOTON_WORDS + 1] = reservoir.Identity;
 }
-[noinline] float32x3 EvaluateFgCaustic(in SceneContext scene, in RayLaunch launch, in FgPhoton photon, inout RayQueryContext inoutQueries)
+[noinline] float32x3 EvaluateFgCaustic(in SceneContext scene, in RayLaunch launch, in FgPhoton photon, inout RayQueryContext queries)
 {
     if (photon.Triangle == FG_INVALID || (photon.Flags & FG_CAUSTIC_FLAG) == 0)
     {
@@ -48,13 +48,21 @@ void StoreFgCaustic(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredB
     SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
     FgPoint point = 0;
     float32x3 directionWorld = normalize(launch.CameraPositionWorld - hit.PositionWorld);
-    if (TryMakeFgPoint(scene, hit, directionWorld, inout inoutQueries, out point) == false)
+    if (TryMakeFgPoint(scene              = scene,
+                       hit                = hit,
+                       viewDirectionWorld = directionWorld,
+                       queries           <=> queries,
+                       point              => point) == false)
     {
         return float32x3(0);
     }
     uint32 pixel = 0;
     float32 jacobian = 0.0;
-    if (TryProjectFgPhoton(launch, hit.PositionWorld, point.Material.ShadingNormalWorld, out pixel, out jacobian) == false ||
+    if (TryProjectFgPhoton(launch        = launch,
+                           positionWorld = hit.PositionWorld,
+                           normalWorld   = point.Material.ShadingNormalWorld,
+                           pixel         => pixel,
+                           jacobian      => jacobian) == false ||
         pixel != GetFgPixel(launch))
     {
         return float32x3(0);

@@ -121,14 +121,14 @@ float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, u
         float4 intensityInner = probeInputs[base + 2u];
         bool isDistant = positionRange.w == 0.0f;
         float3 deltaWorld = positionRange.xyz - hitWorld;
-        float distanceWorld = (isDistant == true) ? rangeWorld : length(deltaWorld);
-        if ((distanceWorld <= (2.0f * RAY_BIAS_METRES)) || ((isDistant == false) && (distanceWorld >= positionRange.w)))
+        float lightDistanceWorld = (isDistant == true) ? rangeWorld : length(deltaWorld);
+        if ((lightDistanceWorld <= (2.0f * RAY_BIAS_METRES)) || ((isDistant == false) && (lightDistanceWorld >= positionRange.w)))
         {
 #line 74 "renderer_dynamic_diffuse.lusl"
             continue;
         }
 #line 75 "renderer_dynamic_diffuse.lusl"
-        float3 lightWorld = (isDistant == true) ? (-directionOuter.xyz) : (deltaWorld / distanceWorld);
+        float3 lightWorld = (isDistant == true) ? (-directionOuter.xyz) : (deltaWorld / lightDistanceWorld);
         float cosine = dot(lightWorld, normalWorld);
         if (cosine <= 0.0f)
         {
@@ -136,7 +136,7 @@ float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, u
             continue;
         }
 #line 79 "renderer_dynamic_diffuse.lusl"
-        float ratio = (isDistant == true) ? 0.0f : (distanceWorld / positionRange.w);
+        float ratio = (isDistant == true) ? 0.0f : (lightDistanceWorld / positionRange.w);
         float window = saturate(1.0f - (((ratio * ratio) * ratio) * ratio));
         if (directionOuter.w > (-1.0f))
         {
@@ -149,10 +149,10 @@ float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, u
             continue;
         }
 #line 86 "renderer_dynamic_diffuse.lusl"
-        if (IsProbeLightVisible(hitWorld + (normalWorld * RAY_BIAS_METRES), lightWorld, distanceWorld - RAY_BIAS_METRES) == true)
+        if (IsProbeLightVisible(hitWorld + (normalWorld * RAY_BIAS_METRES), lightWorld, lightDistanceWorld - RAY_BIAS_METRES) == true)
         {
 #line 87 "renderer_dynamic_diffuse.lusl"
-            sum += intensityInner.rgb * (((cosine * window) * window) / ((isDistant == true) ? 1.0f : max(distanceWorld * distanceWorld, MIN_DISTANCE_SQUARED)));
+            sum += intensityInner.rgb * (((cosine * window) * window) / ((isDistant == true) ? 1.0f : max(lightDistanceWorld * lightDistanceWorld, MIN_DISTANCE_SQUARED)));
         }
     }
     return (sum * albedo) * (DIFFUSE_FRACTION / PI);

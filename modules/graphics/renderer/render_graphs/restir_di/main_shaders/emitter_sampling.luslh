@@ -86,23 +86,23 @@ float32 ComputeSceneEmitterWeight(in SceneContext scene, in uint32 emitterIndex,
 // The total weight is retained so a BSDF hit can evaluate the same emitter PMF.
 bool TrySelectEmitter(in SceneContext scene,
                       in SurfaceHit receiver,
-                      inout RayQueryContext inoutQueries,
-                      out uint32 outEmitterIndex,
-                      out float32 outSelectionPmf,
-                      out float32 outTotalEmitterWeight)
+                      inout RayQueryContext queries,
+                      out uint32 emitterIndex,
+                      out float32 selectionPmf,
+                      out float32 totalEmitterWeight)
 {
-    outEmitterIndex = 0;
-    outSelectionPmf = 0.0;
-    outTotalEmitterWeight = 0.0;
+    emitterIndex = 0;
+    selectionPmf = 0.0;
+    totalEmitterWeight = 0.0;
     uint32 emitterCount = GetEmitterCount(scene);
     if (emitterCount == 0)
     {
         return false;
     }
 #if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_UNIFORM
-    outEmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
-    outSelectionPmf = 1.0 / float32(emitterCount);
-    outTotalEmitterWeight = float32(emitterCount);
+    emitterIndex = SampleUniformUInt(queries <=> queries, minimumInclusive = 0, maximumExclusive = emitterCount);
+    selectionPmf = 1.0 / float32(emitterCount);
+    totalEmitterWeight = float32(emitterCount);
 #else
     float32 selectedWeight = 0.0;
     // Thanks to Pharr, Jakob and Humphreys, PBRT 4e, Reservoir Sampling:
@@ -113,37 +113,37 @@ bool TrySelectEmitter(in SceneContext scene,
         float32 weight = ComputeSceneEmitterWeight(scene, i, receiver);
         if (IsFiniteBits(weight) == false || weight < 0.0)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return false;
         }
         if (weight == 0.0)
         {
             continue;
         }
-        outTotalEmitterWeight += weight;
-        if (IsFiniteBits(outTotalEmitterWeight) == false)
+        totalEmitterWeight += weight;
+        if (IsFiniteBits(totalEmitterWeight) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return false;
         }
-        float32 randomValue = SampleUniformFloat01(inout inoutQueries);
-        if (inoutQueries.HasFailed == true)
+        float32 randomValue = SampleUniformFloat01(queries <=> queries);
+        if (queries.HasFailed == true)
         {
             return false;
         }
-        if (randomValue < weight / outTotalEmitterWeight)
+        if (randomValue < weight / totalEmitterWeight)
         {
-            outEmitterIndex = i;
+            emitterIndex = i;
             selectedWeight = weight;
         }
     }
-    if (outTotalEmitterWeight <= 0.0 || selectedWeight <= 0.0)
+    if (totalEmitterWeight <= 0.0 || selectedWeight <= 0.0)
     {
         return false;
     }
-    outSelectionPmf = selectedWeight / outTotalEmitterWeight;
+    selectionPmf = selectedWeight / totalEmitterWeight;
 #endif
-    return inoutQueries.HasFailed == false;
+    return queries.HasFailed == false;
 }
 
 float32 EvaluateEmitterSelectionPmf(in SceneContext scene, in SurfaceHit receiver, in uint32 emitterIndex, in float32 totalEmitterWeight)
@@ -176,12 +176,12 @@ float32 EvaluateConditionalEmitterPdfArea(in SceneContext scene, in uint32 emitt
 
 bool TrySampleEmitterTriangle(in SceneContext scene,
                               in uint32 emitterIndex,
-                              inout RayQueryContext inoutQueries,
-                              out TriangleData outTriangle,
-                              out float32 outConditionalPdfArea)
+                              inout RayQueryContext queries,
+                              out TriangleData triangle,
+                              out float32 conditionalPdfArea)
 {
-    outTriangle = 0;
-    outConditionalPdfArea = 0.0;
+    triangle = 0;
+    conditionalPdfArea = 0.0;
     const float32x4 emitter = GetEmitter(scene, emitterIndex);
     uint32 triangleCount = uint32(emitter.y);
     if (triangleCount == 0)
@@ -189,43 +189,45 @@ bool TrySampleEmitterTriangle(in SceneContext scene,
         return false;
     }
 #if RESTIR_TRIANGLE_SAMPLING_MODE == RESTIR_TRIANGLE_SAMPLING_MODE_UNIFORM
-    uint32 triangleIndex = SampleUniformUInt(inout inoutQueries, 0, triangleCount);
-    outTriangle = GetEmitterTriangle(scene, emitterIndex, triangleIndex);
+    uint32 triangleIndex = SampleUniformUInt(queries         <=> queries,
+                                             minimumInclusive = 0,
+                                             maximumExclusive = triangleCount);
+    triangle = GetEmitterTriangle(scene, emitterIndex, triangleIndex);
 #else
     float32 totalAreaWorld = emitter.z;
     if (IsFiniteBits(totalAreaWorld) == false || totalAreaWorld <= 0.0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         return false;
     }
-    float32 targetAreaWorld = SampleUniformFloat01(inout inoutQueries) * totalAreaWorld;
+    float32 targetAreaWorld = SampleUniformFloat01(queries <=> queries) * totalAreaWorld;
     float32 cumulativeAreaWorld = 0.0;
     for (uint32 i = 0; i < triangleCount; ++i)
     {
-        TriangleData triangle = GetEmitterTriangle(scene, emitterIndex, i);
-        if (triangle.IsValid == false)
+        TriangleData candidateTriangle = GetEmitterTriangle(scene, emitterIndex, i);
+        if (candidateTriangle.IsValid == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
-            outTriangle = 0;
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
+            triangle = 0;
             return false;
         }
-        if (triangle.AreaWorld <= 0.0)
+        if (candidateTriangle.AreaWorld <= 0.0)
         {
             continue;
         }
-        // Last positive-area triangle is the cumulative-rounding fallback.
-        outTriangle = triangle;
-        cumulativeAreaWorld += triangle.AreaWorld;
+        // Last positive-area candidateTriangle is the cumulative-rounding fallback.
+        triangle = candidateTriangle;
+        cumulativeAreaWorld += candidateTriangle.AreaWorld;
         if (targetAreaWorld < cumulativeAreaWorld)
         {
             break;
         }
     }
 #endif
-    if (inoutQueries.HasFailed == true || outTriangle.IsValid == false || outTriangle.AreaWorld <= 0.0)
+    if (queries.HasFailed == true || triangle.IsValid == false || triangle.AreaWorld <= 0.0)
     {
         return false;
     }
-    outConditionalPdfArea = EvaluateConditionalEmitterPdfArea(scene, emitterIndex, outTriangle.TriangleIndex);
-    return IsFiniteBits(outConditionalPdfArea) == true && outConditionalPdfArea > 0.0;
+    conditionalPdfArea = EvaluateConditionalEmitterPdfArea(scene, emitterIndex, triangle.TriangleIndex);
+    return IsFiniteBits(conditionalPdfArea) == true && conditionalPdfArea > 0.0;
 }

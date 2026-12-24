@@ -462,8 +462,8 @@ Implement `EmitterCandidateProposal` from `standard_emitter_proposal.luslh`
 to customize the distribution. The graph calls the mutating `TryPrepare`
 once per eligible receiver. Store shared state in the provider. Returning
 false leaves an empty reservoir with count zero. For each requested draw,
-`TrySample` consumes the invocation's random stream and writes an
-`EmitterCandidate` with triangle index, barycentrics and joint density per
+`TrySample` consumes the invocation's random stream and writes
+`drawnCandidate`, an `EmitterCandidate` with triangle index, barycentrics and joint density per
 unit world area. A rejected draw counts once at zero weight. Latch invalid
 inputs with `FailSceneQuery`.
 

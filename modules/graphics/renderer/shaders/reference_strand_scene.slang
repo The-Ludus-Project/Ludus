@@ -151,8 +151,8 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
                 continue;
             }
 #line 166 "reference_strand_scene.lusl"
-            ReferenceStrandHit hit;
-            ReferenceStrandIntersection result = IntersectReferenceStrand(span, closest, hit);
+            ReferenceStrandHit candidateHit;
+            ReferenceStrandIntersection result = IntersectReferenceStrand(span, closest, candidateHit);
             if (result == ReferenceStrandIntersection::Unresolved)
             {
                 hasUnresolved = true;
@@ -161,12 +161,12 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
             else
             {
 #line 173 "reference_strand_scene.lusl"
-                if ((result == ReferenceStrandIntersection::Hit) && ((hit.DistanceWorld < closest.MaximumDistanceWorld) || (index < chosen)))
+                if ((result == ReferenceStrandIntersection::Hit) && ((candidateHit.DistanceWorld < closest.MaximumDistanceWorld) || (index < chosen)))
                 {
 #line 176 "reference_strand_scene.lusl"
-                    accepted = hit;
+                    accepted = candidateHit;
                     accepted.Primitive = index;
-                    closest.MaximumDistanceWorld = hit.DistanceWorld;
+                    closest.MaximumDistanceWorld = candidateHit.DistanceWorld;
                     chosen = index;
                 }
             }

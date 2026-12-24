@@ -5,18 +5,18 @@
 
 // Match ReSTIR DI's pixel-center ray. The installed Veach-Guibas template otherwise integrates a
 // jittered pixel footprint, which changes the visible area of the ceiling lights at this resolution.
-float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in TracePrimaryHitResources resources)
+float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in TracePrimaryHitResources resources)
 {
     if (HasPrimaryHitRecordCapacity(resources.Hits.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     PrimaryHitRecord record = 0;
     record.JitterPixel = float32x2(0.5);
     record.SampleIndex = launch.SampleIndex;
     SurfaceHit hit = 0;
-    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => hit);
     record.HasFailed = status == SceneQuery::Failure;
     record.IsHit = status == SceneQuery::Surface;
     if (record.IsHit == true)

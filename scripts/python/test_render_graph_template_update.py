@@ -69,8 +69,9 @@ class RestirTemplateUpdateTests(unittest.TestCase):
 
     def test_unbraced_callback_gains_its_block_beside_an_older_backup(self):
         block = (b'    {\n        GenerateInitialReservoir(', b'inout inoutQueries);\n    }\n')
-        self.assertEqual([self.updated.count(part) for part in block], [1, 1])
-        previous = self.updated.replace(block[0], b'        GenerateInitialReservoir(').replace(
+        braced = self.read_fixture('restir_initial_v4.lusl')
+        self.assertEqual([braced.count(part) for part in block], [1, 1])
+        previous = braced.replace(block[0], b'        GenerateInitialReservoir(').replace(
             block[1], b'inout inoutQueries);\n')
         self.assertEqual(hashlib.sha256(previous).hexdigest(), upgrade.RESTIR_INITIAL_V3_SHA256)
         # A package that already took the previous upgrade keeps that backup of its first callback.
@@ -86,6 +87,36 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertEqual(self.initial.read_bytes(), self.updated)
         self.assertEqual((Path(result['backup']) / 'main_shaders/initial.lusl').read_bytes(), previous)
         self.assertEqual(older_backup.read_bytes(), self.previous)
+
+    def test_sources_from_before_named_arguments_upgrade_together(self):
+        shipped = {self.initial: ('restir_initial_v4.lusl', (upgrade.RESTIR_INITIAL_V4_SHA256,)),
+                   self.helper: ('restir_initial_emitter_sampling_v3.luslh', upgrade.RESTIR_ALIAS_HELPER_SHA256),
+                   self.reservoir_helper: ('restir_initial_reservoir_v2.luslh', upgrade.RESTIR_INITIAL_RESERVOIR_SHA256),
+                   self.provider: ('restir_standard_emitter_proposal_v1.luslh', upgrade.RESTIR_STANDARD_PROPOSAL_SHA256),
+                   self.initial.with_name(upgrade.RESTIR_EMITTER_SAMPLING): (
+                       'restir_emitter_sampling_v1.luslh', upgrade.RESTIR_EMITTER_SAMPLING_SHA256)}
+        for path, (fixture, revisions) in shipped.items():
+            path.write_bytes(self.read_fixture(fixture))
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), revisions[-1])
+        result = upgrade.update_restir_sampling(self.manifest, apply=True)
+        for path, (fixture, _) in shipped.items():
+            self.assertIn(f'main_shaders/{path.name}', result['updates'])
+            self.assertEqual((Path(result['backup']) / 'main_shaders' / path.name).read_bytes(), self.read_fixture(fixture))
+            self.assertNotIn(b'inoutQueries', path.read_bytes())
+        self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
+
+    def test_an_edited_emitter_sampling_mode_is_left_to_the_argument_migration(self):
+        edited = self.read_fixture('restir_emitter_sampling_v1.luslh') + b'// authored mode\n'
+        emitter = self.initial.with_name(upgrade.RESTIR_EMITTER_SAMPLING)
+        emitter.write_bytes(edited)
+        result = upgrade.update_restir_sampling(self.manifest, apply=True)
+        self.assertTrue(result['applied'])
+        self.assertNotIn(f'main_shaders/{emitter.name}', result['updates'])
+        self.assertEqual(emitter.read_bytes(), edited)
+
+    @staticmethod
+    def read_fixture(name):
+        return (Path(__file__).with_name('fixtures') / name).read_bytes()
 
     def test_custom_callback_and_conflicting_helper_are_preserved(self):
         custom = self.previous + b'// authored change\n'
@@ -197,7 +228,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
 
     def test_nested_backup_symlink_cannot_write_outside_package(self):
-        backup = self.root / 'out/template-updates/restir-initial-sampling-v6'
+        backup = self.root / 'out/template-updates/restir-initial-sampling-v7'
         backup.mkdir(parents=True)
         outside = Path(self.directory.name) / 'outside'
         outside.mkdir()

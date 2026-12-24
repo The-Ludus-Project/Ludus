@@ -37,9 +37,9 @@ DifferentiatedVector MakeDifferentiatedDirection(in float32x3 endpointWorld, in 
 }
 
 void EvaluateSlopeDerivatives(in float32x2 coordinatesUv,
-                              out float32x2 outSlope,
-                              out float32x2 outDerivativeU,
-                              out float32x2 outDerivativeV)
+                              out float32x2 slope,
+                              out float32x2 derivativeU,
+                              out float32x2 derivativeV)
 {
     uint32 resolution = uint32(sceneData[BASE_TANGENT_RECORD].w);
     float32x2 rawPositionTexel = frac(coordinatesUv) * float32(resolution) - 0.5;
@@ -51,16 +51,16 @@ void EvaluateSlopeDerivatives(in float32x2 coordinatesUv,
     float32x2 b = slopes[lowerTexel.y * resolution + upperTexel.x].xy;
     float32x2 c = slopes[upperTexel.y * resolution + lowerTexel.x].xy;
     float32x2 d = slopes[upperTexel.y * resolution + upperTexel.x].xy;
-    outSlope = lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
-    outDerivativeU = lerp(b - a, d - c, weight.y) * float32(resolution);
-    outDerivativeV = lerp(c - a, d - b, weight.x) * float32(resolution);
+    slope = lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
+    derivativeU = lerp(b - a, d - c, weight.y) * float32(resolution);
+    derivativeV = lerp(c - a, d - b, weight.x) * float32(resolution);
     if (rawPositionTexel.x <= 0 || rawPositionTexel.x >= float32(resolution - 1))
     {
-        outDerivativeU = 0;
+        derivativeU = 0;
     }
     if (rawPositionTexel.y <= 0 || rawPositionTexel.y >= float32(resolution - 1))
     {
-        outDerivativeV = 0;
+        derivativeV = 0;
     }
 }
 
@@ -80,7 +80,10 @@ ReflectionMap EvaluateReflectionMap(in float32x3 receiverWorld,
     float32x2 slope;
     float32x2 slopeDerivativeU;
     float32x2 slopeDerivativeV;
-    EvaluateSlopeDerivatives(coordinatesUv, out slope, out slopeDerivativeU, out slopeDerivativeV);
+    EvaluateSlopeDerivatives(coordinatesUv = coordinatesUv,
+                             slope         => slope,
+                             derivativeU   => slopeDerivativeU,
+                             derivativeV   => slopeDerivativeV);
     if (isSmoothed == true)
     {
         slope = sceneData[SMOOTH_SLOPE_RECORD].xy;
@@ -173,6 +176,10 @@ float32x3 EvaluateConnection(in float32x3 receiverWorld,
     float32 emitted = sceneData[AREA_RADIANCE_RECORD].y * sceneData[LIGHT_NORMAL_AREA_RECORD].w * emitterCosine /
         dot(toLightWorld, toLightWorld);
     float32x3 normalWorld;
-    return color / PI * EvaluateBeckmann(coordinatesUv, viewWorld, lightWorld, alpha, out normalWorld) *
+    return color / PI * EvaluateBeckmann(coordinates = coordinatesUv,
+                                         viewWorld   = viewWorld,
+                                         lightWorld  = lightWorld,
+                                         alpha       = alpha,
+                                         normalWorld => normalWorld) *
         (floorCosine * solidAngleUv * emitted);
 }

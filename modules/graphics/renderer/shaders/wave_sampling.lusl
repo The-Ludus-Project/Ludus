@@ -33,29 +33,29 @@ WaveSamplingTerms BeginWaveSamplingTerms()
 }
 /// AddWaveSamplingTerm in wave_sampling.cpp: a full list replaces its weakest term by a stronger one; ties keep the
 /// earlier term; a zero or nonfinite field adds nothing.
-void AddWaveSamplingTerm(inout WaveSamplingTerms inoutTerms, float32x2 field, float32x3 pointWorld)
+void AddWaveSamplingTerm(inout WaveSamplingTerms terms, float32x2 field, float32x3 pointWorld)
 {
     float32 power = dot(field, field);
     if ((power > 0) == false || IsFiniteBits(power) == false || IsFiniteBits(pointWorld) == false)
         return;
-    if (inoutTerms.Count < WAVE_SAMPLING_TERMS)
+    if (terms.Count < WAVE_SAMPLING_TERMS)
     {
-        inoutTerms.Fields[inoutTerms.Count] = field;
-        inoutTerms.PointsWorld[inoutTerms.Count] = pointWorld;
-        ++inoutTerms.Count;
+        terms.Fields[terms.Count] = field;
+        terms.PointsWorld[terms.Count] = pointWorld;
+        ++terms.Count;
         return;
     }
     uint32 weakest = 0;
     for (uint32 index = 1; index < WAVE_SAMPLING_TERMS; ++index)
     {
-        if (dot(inoutTerms.Fields[index], inoutTerms.Fields[index]) <
-            dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
+        if (dot(terms.Fields[index], terms.Fields[index]) <
+            dot(terms.Fields[weakest], terms.Fields[weakest]))
             weakest = index;
     }
-    if (power > dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
+    if (power > dot(terms.Fields[weakest], terms.Fields[weakest]))
     {
-        inoutTerms.Fields[weakest] = field;
-        inoutTerms.PointsWorld[weakest] = pointWorld;
+        terms.Fields[weakest] = field;
+        terms.PointsWorld[weakest] = pointWorld;
     }
 }
 float32x2 MultiplyWaveSamplingFields(float32x2 first, float32x2 second)

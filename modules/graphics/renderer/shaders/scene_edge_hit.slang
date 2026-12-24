@@ -94,8 +94,8 @@ WaveQuery CheckEdgeHitPlacement(float3 beginWorld, float3 endWorld, float3 point
     float lengthWorld = sqrt(dot(edgeWorld, edgeWorld));
     float alongWorld = dot(offsetWorld, edgeWorld) / lengthWorld;
     float3 residualWorld = offsetWorld - (edgeWorld * (alongWorld / lengthWorld));
-    float3 errorWorld = ((abs(beginWorld) + abs(endWorld)) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
-    float uncertaintyWorld = length(errorWorld);
+    float3 coordinateErrorWorld = ((abs(beginWorld) + abs(endWorld)) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
+    float uncertaintyWorld = length(coordinateErrorWorld);
     if ((((IsFiniteBits(lengthWorld) == false) || (IsFiniteBits(alongWorld) == false)) || (IsFiniteBits(residualWorld) == false)) || (IsFiniteBits(uncertaintyWorld) == false))
     {
         return WaveQuery::Invalid;
@@ -112,7 +112,7 @@ WaveQuery CheckEdgeHitPlacement(float3 beginWorld, float3 endWorld, float3 point
         return WaveQuery::Unsupported;
     }
 #line 153 "scene_edge_hit.lusl"
-    outErrorWorld = errorWorld;
+    outErrorWorld = coordinateErrorWorld;
     return WaveQuery::Ready;
 }
 #line 158 "scene_edge_hit.lusl"

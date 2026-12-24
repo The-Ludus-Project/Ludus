@@ -283,18 +283,17 @@ QString DescribeRayInterface(const QJsonObject& program,
                 lines.append(QStringLiteral("// Connected Buffer and texture ports supply the Resources members."));
             }
         }
-        lines.append(QStringLiteral("%1 %2(\n    %6SceneContext scene,\n    %6%3 %4,\n    inout RayQueryContext %7%5);")
-                         .arg(isLaunch == true
-                                  ? (isLusl == true ? QStringLiteral("float32x3") : QStringLiteral("float3"))
-                                  : QStringLiteral("void"),
-                              function,
-                              input,
-                              isLaunch == true                  ? QStringLiteral("launch")
-                              : stage == QStringLiteral("miss") ? QStringLiteral("ray")
-                                                                : QStringLiteral("hit"),
-                              trailingParameters,
-                              isLusl == true ? QStringLiteral("in ") : QString(),
-                              isLusl == true ? QStringLiteral("inoutQueries") : QStringLiteral("queries")));
+        lines.append(
+            QStringLiteral("%1 %2(\n    %6SceneContext scene,\n    %6%3 %4,\n    inout RayQueryContext queries%5);")
+                .arg(isLaunch == true ? (isLusl == true ? QStringLiteral("float32x3") : QStringLiteral("float3"))
+                                      : QStringLiteral("void"),
+                     function,
+                     input,
+                     isLaunch == true                  ? QStringLiteral("launch")
+                     : stage == QStringLiteral("miss") ? QStringLiteral("ray")
+                                                       : QStringLiteral("hit"),
+                     trailingParameters,
+                     isLusl == true ? QStringLiteral("in ") : QString()));
     }
     else
     {

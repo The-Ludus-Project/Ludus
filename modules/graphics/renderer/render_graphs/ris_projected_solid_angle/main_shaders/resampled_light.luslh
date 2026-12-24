@@ -55,25 +55,25 @@ struct EmissiveTriangleTarget
 bool TryLoadEmissiveTriangle(in SceneContext scene,
                              in ReceiverLightingFrame frame,
                              in uint32 triangleIndex,
-                             out TriangleData outTriangle,
-                             out float32 outEmissionLuminance)
+                             out TriangleData triangle,
+                             out float32 emissionLuminance)
 {
-    outEmissionLuminance = 0;
-    outTriangle = GetTriangle(scene, triangleIndex);
-    if (outTriangle.IsValid == false)
+    emissionLuminance = 0;
+    triangle = GetTriangle(scene, triangleIndex);
+    if (triangle.IsValid == false)
     {
         return false;
     }
-    MaterialSample material = GetMaterial(scene, outTriangle.MaterialIndex);
+    MaterialSample material = GetMaterial(scene, triangle.MaterialIndex);
     if (material.IsValid == false)
     {
         return false;
     }
     // A planar triangle faces the receiver from every point on it, as EvaluateEmission tests at one point.
     if (material.IsEmissionTwoSided == true ||
-        dot(outTriangle.GeometricNormalWorld, frame.PositionWorld - outTriangle.Position0World) > 0)
+        dot(triangle.GeometricNormalWorld, frame.PositionWorld - triangle.Position0World) > 0)
     {
-        outEmissionLuminance = ComputeSceneLinearLuminance(max(material.Emission, float32x3(0)));
+        emissionLuminance = ComputeSceneLinearLuminance(max(material.Emission, float32x3(0)));
     }
     return true;
 }
@@ -82,21 +82,21 @@ bool TryLoadEmissiveTriangle(in SceneContext scene,
 bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
                                           in TriangleData triangle,
                                           in float32 emissionLuminance,
-                                          out float32 outTarget)
+                                          out float32 target)
 {
-    outTarget = 0;
+    target = 0;
     float32x2 integrals = float32x2(0.0);
-    if (TryApproximateTriangleLightIntegrals(frame,
-                                             triangle.Position0World,
-                                             triangle.Position1World,
-                                             triangle.Position2World,
-                                             out integrals) == false)
+    if (TryApproximateTriangleLightIntegrals(frame          = frame,
+                                             position0World = triangle.Position0World,
+                                             position1World = triangle.Position1World,
+                                             position2World = triangle.Position2World,
+                                             integrals      => integrals) == false)
     {
         return false;
     }
     float32x2 coefficients = ComputeLightTechniqueCoefficientsFromIntegrals(frame, integrals, emissionLuminance);
-    outTarget = coefficients.x + coefficients.y;
-    return IsFiniteBits(outTarget);
+    target = coefficients.x + coefficients.y;
+    return IsFiniteBits(target);
 }
 
 /// Evaluate p-hat for a scene triangle and prepare its exact polygons, for the selected triangle and BSDF hits. The
@@ -109,39 +109,43 @@ bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
 [noinline] bool TryEvaluateEmissiveTriangleTarget(in SceneContext scene,
                                                   in ReceiverLightingFrame frame,
                                                   in uint32 triangleIndex,
-                                                  out EmissiveTriangleTarget outTarget)
+                                                  out EmissiveTriangleTarget target)
 {
-    outTarget = 0;
-    outTarget.Polygons.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
-    outTarget.Polygons.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
-    outTarget.Polygons.Specular.Distribution = frame.Specular;
-    if (TryLoadEmissiveTriangle(scene, frame, triangleIndex, out outTarget.Triangle, out outTarget.EmissionLuminance) == false)
+    target = 0;
+    target.Polygons.Diffuse = MakeEmptyProjectedSolidAnglePolygon(false);
+    target.Polygons.Specular.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    target.Polygons.Specular.Distribution = frame.Specular;
+    if (TryLoadEmissiveTriangle(scene             = scene,
+                                frame             = frame,
+                                triangleIndex     = triangleIndex,
+                                triangle          => target.Triangle,
+                                emissionLuminance => target.EmissionLuminance) == false)
     {
         return false;
     }
-    if ((outTarget.EmissionLuminance > 0) == false)
+    if ((target.EmissionLuminance > 0) == false)
     {
         return true;
     }
-    if (TryPrepareTriangleLightPolygons(frame,
-                                        outTarget.Triangle.Position0World,
-                                        outTarget.Triangle.Position1World,
-                                        outTarget.Triangle.Position2World,
-                                        out outTarget.Polygons) == false)
+    if (TryPrepareTriangleLightPolygons(frame          = frame,
+                                        position0World = target.Triangle.Position0World,
+                                        position1World = target.Triangle.Position1World,
+                                        position2World = target.Triangle.Position2World,
+                                        polygons       => target.Polygons) == false)
     {
         return false;
     }
-    outTarget.Coefficients = ComputeLightTechniqueCoefficients(frame, outTarget.Polygons, outTarget.EmissionLuminance);
+    target.Coefficients = ComputeLightTechniqueCoefficients(frame, target.Polygons, target.EmissionLuminance);
     if (RisTarget(RIS_TARGET) == RisTarget::Exact)
     {
-        outTarget.Target = outTarget.Coefficients.x + outTarget.Coefficients.y;
-        return IsFiniteBits(outTarget.Target);
+        target.Target = target.Coefficients.x + target.Coefficients.y;
+        return IsFiniteBits(target.Target);
     }
-    return IsFiniteBits(outTarget.Coefficients.x) == true && IsFiniteBits(outTarget.Coefficients.y) == true &&
-        TryApproximateEmissiveTriangleTarget(frame,
-                                             outTarget.Triangle,
-                                             outTarget.EmissionLuminance,
-                                             out outTarget.Target) == true;
+    return IsFiniteBits(target.Coefficients.x) == true && IsFiniteBits(target.Coefficients.y) == true &&
+        TryApproximateEmissiveTriangleTarget(frame             = frame,
+                                             triangle          = target.Triangle,
+                                             emissionLuminance = target.EmissionLuminance,
+                                             target            => target.Target) == true;
 }
 
 /// Z-hat, the normalization estimate of the BSDF-hit surrogate density: an unbiased estimate of the target's total
@@ -164,19 +168,26 @@ TargetTotalEstimate MakeTargetTotalEstimate()
 /// returns, without preparing polygons under RisTarget::FormFactor. Returns false as
 /// TryEvaluateEmissiveTriangleTarget does.
 [noinline] bool
-    TryEvaluateResamplingTarget(SceneContext scene, ReceiverLightingFrame frame, uint32 triangleIndex, out float32 outTarget)
+    TryEvaluateResamplingTarget(SceneContext scene, ReceiverLightingFrame frame, uint32 triangleIndex, out float32 target)
 {
-    outTarget = 0;
+    target = 0;
     if (RisTarget(RIS_TARGET) == RisTarget::Exact)
     {
-        EmissiveTriangleTarget target;
-        bool isEvaluated = TryEvaluateEmissiveTriangleTarget(scene, frame, triangleIndex, out target);
-        outTarget = target.Target;
+        EmissiveTriangleTarget triangleTarget;
+        bool isEvaluated = TryEvaluateEmissiveTriangleTarget(scene         = scene,
+                                                             frame         = frame,
+                                                             triangleIndex = triangleIndex,
+                                                             target        => triangleTarget);
+        target = triangleTarget.Target;
         return isEvaluated;
     }
     TriangleData triangle;
     float32 emissionLuminance;
-    if (TryLoadEmissiveTriangle(scene, frame, triangleIndex, out triangle, out emissionLuminance) == false)
+    if (TryLoadEmissiveTriangle(scene             = scene,
+                                frame             = frame,
+                                triangleIndex     = triangleIndex,
+                                triangle          => triangle,
+                                emissionLuminance => emissionLuminance) == false)
     {
         return false;
     }
@@ -184,7 +195,10 @@ TargetTotalEstimate MakeTargetTotalEstimate()
     {
         return true;
     }
-    return TryApproximateEmissiveTriangleTarget(frame, triangle, emissionLuminance, out outTarget);
+    return TryApproximateEmissiveTriangleTarget(frame             = frame,
+                                                triangle          = triangle,
+                                                emissionLuminance = emissionLuminance,
+                                                target            => target);
 }
 
 /// Z-hat = (1/K) sum_k p-hat(t'_k) / p_src(t'_k) over K independent power-CDF draws from their own dimensions, so it is
@@ -193,9 +207,9 @@ TargetTotalEstimate MakeTargetTotalEstimate()
 bool TryEnsureTargetTotalEstimate(in SceneContext scene,
                                   in RayLaunch launch,
                                   in ReceiverLightingFrame frame,
-                                  inout TargetTotalEstimate inoutEstimate)
+                                  inout TargetTotalEstimate estimate)
 {
-    if (inoutEstimate.IsReady == true)
+    if (estimate.IsReady == true)
     {
         return true;
     }
@@ -209,19 +223,22 @@ bool TryEnsureTargetTotalEstimate(in SceneContext scene,
             continue;
         }
         float32 target = 0.0;
-        if (TryEvaluateResamplingTarget(scene, frame, candidate.TriangleIndex, out target) == false)
+        if (TryEvaluateResamplingTarget(scene         = scene,
+                                        frame         = frame,
+                                        triangleIndex = candidate.TriangleIndex,
+                                        target        => target) == false)
         {
             return false;
         }
         sum += target / candidate.SelectionPmf;
     }
-    float32 estimate = sum / float32(RIS_ACTIVE_NORMALIZATION_CANDIDATE_COUNT);
-    if (IsFiniteBits(estimate) == false)
+    float32 meanTarget = sum / float32(RIS_ACTIVE_NORMALIZATION_CANDIDATE_COUNT);
+    if (IsFiniteBits(meanTarget) == false)
     {
         return false;
     }
-    inoutEstimate.Value = estimate;
-    inoutEstimate.IsReady = true;
+    estimate.Value = meanTarget;
+    estimate.IsReady = true;
     return true;
 }
 
@@ -242,10 +259,10 @@ struct ResampledTriangle
 bool TryResampleEmissiveTriangle(in SceneContext scene,
                                  in RayLaunch launch,
                                  in ReceiverLightingFrame frame,
-                                 out ResampledTriangle outSelection)
+                                 out ResampledTriangle selection)
 {
-    outSelection = 0;
-    outSelection.TriangleIndex = SCENE_INVALID_INDEX;
+    selection = 0;
+    selection.TriangleIndex = SCENE_INVALID_INDEX;
     WeightedReservoir reservoir = MakeWeightedReservoir();
     for (uint32 i = 0; i < RIS_ACTIVE_CANDIDATE_COUNT; ++i)
     {
@@ -256,33 +273,38 @@ bool TryResampleEmissiveTriangle(in SceneContext scene,
             return true;
         }
         float32 target = 0.0;
-        if (TryEvaluateResamplingTarget(scene, frame, candidate.TriangleIndex, out target) == false)
+        if (TryEvaluateResamplingTarget(scene         = scene,
+                                        frame         = frame,
+                                        triangleIndex = candidate.TriangleIndex,
+                                        target        => target) == false)
         {
             return false;
         }
         bool isSelected = false;
-        if (TryAddReservoirCandidate(inout reservoir,
-                                     target / candidate.SelectionPmf,
-                                     SampleUniformFloat01(launch, dimension + 1),
-                                     out isSelected) == false)
+        if (TryAddReservoirCandidate(inoutReservoir <=> reservoir,
+                                     weight          = target / candidate.SelectionPmf,
+                                     ticket          = SampleUniformFloat01(launch, dimension + 1),
+                                     outIsSelected   => isSelected) == false)
         {
             return false;
         }
         if (isSelected == true)
         {
-            outSelection.TriangleIndex = candidate.TriangleIndex;
-            outSelection.SelectionPmf = candidate.SelectionPmf;
-            outSelection.Target = target;
+            selection.TriangleIndex = candidate.TriangleIndex;
+            selection.SelectionPmf = candidate.SelectionPmf;
+            selection.Target = target;
         }
     }
     if (HasReservoirSelection(reservoir) == false)
     {
         return true;
     }
-    if (TryComputeReservoirContributionWeight(reservoir, outSelection.Target, out outSelection.ContributionWeight) == false)
+    if (TryComputeReservoirContributionWeight(reservoir      = reservoir,
+                                              selectedTarget = selection.Target,
+                                              outWeight      => selection.ContributionWeight) == false)
     {
         return false;
     }
-    outSelection.HasSelection = true;
+    selection.HasSelection = true;
     return true;
 }

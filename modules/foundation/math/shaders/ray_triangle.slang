@@ -26,23 +26,23 @@ bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, 
         return false;
     }
 #line 32 "ray_triangle.lusl"
-    float distance = dot(normal, position0 - origin) / denominator;
-    if ((IsFiniteBits(distance) == false) || ((distance > 0.0f) == false))
+    float planeDistance = dot(normal, position0 - origin) / denominator;
+    if ((IsFiniteBits(planeDistance) == false) || ((planeDistance > 0.0f) == false))
     {
 #line 34 "ray_triangle.lusl"
         return false;
     }
 #line 35 "ray_triangle.lusl"
-    float3 offset = (origin + (direction * distance)) - position0;
-    float2 barycentric = float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
+    float3 offset = (origin + (direction * planeDistance)) - position0;
+    float2 hitBarycentric = float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
 #line 38 "ray_triangle.lusl"
-    if ((((IsFiniteBits(barycentric.x) == false) || (IsFiniteBits(barycentric.y) == false)) || (any(barycentric < float2(0.0f)) == true)) || ((barycentric.x + barycentric.y) > 1.0f))
+    if ((((IsFiniteBits(hitBarycentric.x) == false) || (IsFiniteBits(hitBarycentric.y) == false)) || (any(hitBarycentric < float2(0.0f)) == true)) || ((hitBarycentric.x + hitBarycentric.y) > 1.0f))
     {
         return false;
     }
 #line 41 "ray_triangle.lusl"
-    outDistance = distance;
-    outBarycentric = barycentric;
+    outDistance = planeDistance;
+    outBarycentric = hitBarycentric;
     return true;
 }
 #line 47 "ray_triangle.lusl"

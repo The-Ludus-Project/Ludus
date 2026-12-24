@@ -27,9 +27,9 @@ bool FindPointNeighbors(uint32 nodeCount,
                         uint32 root,
                         float32x3 positionWorld,
                         uint32 neighborCount,
-                        out PointNeighbor outNeighbors[POINT_SEARCH_NEIGHBOR_CAPACITY])
+                        out PointNeighbor neighbors[POINT_SEARCH_NEIGHBOR_CAPACITY])
 {
-    outNeighbors = 0;
+    neighbors = 0;
     uint32 nodeStack[STACK_CAPACITY] = void;
     float32 distanceStack[STACK_CAPACITY] = void;
     uint32 stackSize = 1;
@@ -42,7 +42,7 @@ bool FindPointNeighbors(uint32 nodeCount,
         --stackSize;
         uint32 index = nodeStack[stackSize];
         float32 minimumDistanceSquared = distanceStack[stackSize];
-        if (found == neighborCount && minimumDistanceSquared > outNeighbors[found - 1].DistanceSquared)
+        if (found == neighborCount && minimumDistanceSquared > neighbors[found - 1].DistanceSquared)
             continue;
         if (index >= nodeCount || visited >= nodeCount)
             return false;
@@ -60,18 +60,18 @@ bool FindPointNeighbors(uint32 nodeCount,
         uint32 insertion = found;
         if (insertion < neighborCount)
             ++ found;
-        else if (IsPointNearer(neighbor, outNeighbors[insertion - 1]) == true)
+        else if (IsPointNearer(neighbor, neighbors[insertion - 1]) == true)
             -- insertion;
         else
             insertion = neighborCount;
         if (insertion < neighborCount)
         {
-            while (insertion > 0 && IsPointNearer(neighbor, outNeighbors[insertion - 1]) == true)
+            while (insertion > 0 && IsPointNearer(neighbor, neighbors[insertion - 1]) == true)
             {
-                outNeighbors[insertion] = outNeighbors[insertion - 1];
+                neighbors[insertion] = neighbors[insertion - 1];
                 --insertion;
             }
-            outNeighbors[insertion] = neighbor;
+            neighbors[insertion] = neighbor;
         }
         float32 delta = positionWorld[children.z] - nodePositionWorld[children.z];
         uint32 nearNode = delta < 0 ? children.x : children.y;

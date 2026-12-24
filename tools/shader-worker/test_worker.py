@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import shutil
@@ -243,6 +244,23 @@ def check_lusl(endpoint):
     assert bad_debug['status'] == STATUS_INVALID_REQUEST
 
 
+def check_lusl_arguments(endpoint, luslc):
+    """The worker accepts and rejects the same directional calls as luslc, with the same positions."""
+    for name, is_accepted in (('migrated', True), ('legacy', False)):
+        source = ROOT / 'tests/sdk_consumer/rg2/legacy_arguments' / name / 'counters.lusl'
+        checked = subprocess.run([str(luslc), 'check', '--root', str(source.parent), source.name],
+                                 capture_output=True, text=True, timeout=60)
+        reply = NATIVE.exchange(endpoint, {
+            'version': 1, 'identity': 41, 'source': source.name, 'entry': 'Main', 'stage': 2, 'target': 0,
+            'style': 0, 'files': {source.name: source.read_text(encoding='utf-8')}})
+        expected = re.findall(r'^[^:\n]+:(\d+):(\d+): error (LUSL\d+)', checked.stderr, re.MULTILINE)
+        reported = re.findall(r'\((\d+),(\d+)\): error (LUSL\d+)', reply['diagnostics'])
+        if (checked.returncode == 0) != is_accepted or (reply['status'] == STATUS_READY) != is_accepted:
+            raise RuntimeError(f'{source}: luslc: {checked.stderr}; worker: {reply["diagnostics"]}')
+        if reported != expected or bool(expected) == is_accepted:
+            raise RuntimeError(f'{source}: the worker reports {reported}; luslc reports {expected}')
+
+
 def is_signed_dxil(artifact):
     # DXBC header: code, 16-byte hash, version and total size. Unsigned output has a constant hash.
     return (len(artifact) >= 32 and artifact[:4] == b'DXBC' and
@@ -460,6 +478,8 @@ def main():
             check_protocol_recovery(str(endpoint))
             check_source_file_limit(str(endpoint))
             check_lusl(str(endpoint))
+            if args.luslc is not None:
+                check_lusl_arguments(str(endpoint), args.luslc)
             # Exercise the canonical renderer recipe owner through real CMake,
             # including shared include roots and independently checked reflection.
             recipes = root / 'recipes'

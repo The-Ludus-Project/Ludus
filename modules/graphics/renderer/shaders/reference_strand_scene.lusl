@@ -90,7 +90,7 @@ ReferenceStrandSpan LoadReferenceStrand(uint32 word)
 bool IntersectReferenceStrandBounds(in ReferenceStrandSpan span,
                                     in BvhRay ray,
                                     float32 closest,
-                                    out float32 outEntryDistanceWorld)
+                                    out float32 entryDistanceWorld)
 {
     float32x3 lowerWorld = span.ControlWorld[0];
     float32x3 upperWorld = lowerWorld;
@@ -107,16 +107,16 @@ bool IntersectReferenceStrandBounds(in ReferenceStrandSpan span,
         lowerWorld[axis] = ComputeStrandFloatDown(lowerWorld[axis]);
         upperWorld[axis] = -ComputeStrandFloatDown(-upperWorld[axis]);
     }
-    return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, out outEntryDistanceWorld);
+    return TryIntersectBvhBox(ray = ray, minimumWorld = lowerWorld, maximumWorld = upperWorld, maximumDistanceWorld = closest, outEntryDistanceWorld => entryDistanceWorld);
 }
 
 ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
                                                       in ReferenceStrandRay ray,
-                                                      out ReferenceStrandHit outHit,
+                                                      out ReferenceStrandHit hit,
                                                       uint32 excludedPrimitive)
 {
     uint32x4 header = ReadReferenceStrandWord(firstWord);
-    outHit = 0;
+    hit = 0;
     if (header.y == 0)
         return ReferenceStrandIntersection::Miss;
     BvhRay boxRay = { .OriginWorld = ray.OriginWorld, .DirectionWorld = ray.DirectionWorld, .MinimumDistanceWorld = ray.MinimumDistanceWorld, .MaximumDistanceWorld = ray.MaximumDistanceWorld };
@@ -161,21 +161,21 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
             ReferenceStrandSpan span = LoadReferenceStrand(firstWord + LUDUS_REFERENCE_STRAND_HEADER_WORDS +
                                                            index * LUDUS_REFERENCE_STRAND_SPAN_WORDS);
             float32 primitiveNear;
-            if (IntersectReferenceStrandBounds(span, boxRay, closest.MaximumDistanceWorld, out primitiveNear) == false)
+            if (IntersectReferenceStrandBounds(span = span, ray = boxRay, closest = closest.MaximumDistanceWorld, entryDistanceWorld => primitiveNear) == false)
                 continue;
-            ReferenceStrandHit hit;
-            ReferenceStrandIntersection result = IntersectReferenceStrand(span, closest, out hit);
+            ReferenceStrandHit candidateHit;
+            ReferenceStrandIntersection result = IntersectReferenceStrand(span = span, ray = closest, outHit => candidateHit);
             if (result == ReferenceStrandIntersection::Unresolved)
             {
                 hasUnresolved = true;
                 unresolvedNear = min(unresolvedNear, ComputeStrandFloatDown(primitiveNear));
             }
             else if (result == ReferenceStrandIntersection::Hit &&
-                     (hit.DistanceWorld < closest.MaximumDistanceWorld || index < chosen))
+                     (candidateHit.DistanceWorld < closest.MaximumDistanceWorld || index < chosen))
             {
-                accepted = hit;
+                accepted = candidateHit;
                 accepted.Primitive = index;
-                closest.MaximumDistanceWorld = hit.DistanceWorld;
+                closest.MaximumDistanceWorld = candidateHit.DistanceWorld;
                 chosen = index;
             }
         }
@@ -184,13 +184,13 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
         return ReferenceStrandIntersection::Unresolved;
     if (chosen == LUDUS_REFERENCE_STRAND_NO_PRIMITIVE)
         return ReferenceStrandIntersection::Miss;
-    outHit = accepted;
+    hit = accepted;
     return ReferenceStrandIntersection::Hit;
 }
 
 ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
                                                       in ReferenceStrandRay ray,
-                                                      out ReferenceStrandHit outHit)
+                                                      out ReferenceStrandHit hit)
 {
-    return TraceReferenceStrandScene(firstWord, ray, out outHit, LUDUS_REFERENCE_STRAND_NO_PRIMITIVE);
+    return TraceReferenceStrandScene(firstWord = firstWord, ray = ray, hit => hit, excludedPrimitive = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE);
 }

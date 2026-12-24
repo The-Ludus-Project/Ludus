@@ -25,15 +25,15 @@ float32 ComputeConditionalWeight(in float32 massSum, in float32 selectedTarget, 
 
 /// Accumulate a nonnegative finite mass, returning whether the reservoir should replace its sample.
 /// Invalid mass or overflow returns false and leaves the sum unchanged; zero masses never select.
-bool TryStreamConditionalMass(in float32 mass, in float32 coin, inout float32 inoutMassSum, out bool outShouldSelect)
+bool TryStreamConditionalMass(in float32 mass, in float32 coin, inout float32 massSum, out bool shouldSelect)
 {
-    outShouldSelect = false;
-    float32 sum = inoutMassSum + mass;
+    shouldSelect = false;
+    float32 sum = massSum + mass;
     if (IsFiniteBits(mass) == false || mass < 0 || IsFiniteBits(sum) == false)
     {
         return false;
     }
-    inoutMassSum = sum;
-    outShouldSelect = mass > 0 && coin < mass / sum;
+    massSum = sum;
+    shouldSelect = mass > 0 && coin < mass / sum;
     return true;
 }
