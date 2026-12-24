@@ -1084,7 +1084,8 @@ private:
     CodeFormatter* mSourceFormatter;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
-    RenderGraphPassBindings* mPassBindings;
+    /// On the interface page, which a code area adopts and may destroy before this workspace.
+    QPointer<RenderGraphPassBindings> mPassBindings;
     QSplitter* mSourceSplit;
     QPushButton* mSourceInterfaceToggle;
     QPushButton* mAddShaderBufferAccess;
