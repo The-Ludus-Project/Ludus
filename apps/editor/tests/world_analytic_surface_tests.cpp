@@ -451,7 +451,9 @@ TEST_CASE("A cooked grid in the reopened mixed World exposes the nearest cell in
     {
         REQUIRE(preview.Start() == true);
         if (preview.AdmitOffscreenDevice() == false)
+        {
             SKIP("[capability-unavailable:compute-storage] No offscreen viewport GPU adapter");
+        }
         tests::ViewportProjectGraph project;
         constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
         const bool hasPresented = project.Present(preview,

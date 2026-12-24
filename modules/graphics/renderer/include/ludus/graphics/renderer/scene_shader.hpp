@@ -139,6 +139,8 @@ struct SceneShaderInputs final
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
     /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider.
+    // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const VoxelInstance> Voxels{};
 };
 /// Ray preparation byte ceiling that rejected a candidate; independent of allocator failure.

@@ -180,10 +180,14 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
 {
     const BorrowedView<const VoxelInstance> grids = input.Inputs.Voxels;
     if (grids.IsEmpty() == true)
+    {
         return Status::Ready;
+    }
     Array<math::Vector4>& words = inoutJob.VoxelWords;
     if (words.TryResize(wordCount) == false)
+    {
         return Status::OutOfMemory;
+    }
     words[0] = {PackIndex(static_cast<uint32>(grids.GetSize())),
                 PackIndex(static_cast<uint32>(input.Items.GetSize() + input.Inputs.AnalyticSurfaces.GetSize())),
                 0,
@@ -194,7 +198,9 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
         const VoxelInstance& grid = grids[i];
         math::Matrix3 normal;
         if (TryGetVoxelNormalMatrix(grid, normal) == false)
+        {
             return Status::InvalidDescription;
+        }
         const VoxelAsset& asset = *grid.AssetOrNull;
         const VoxelCoordinates size = asset.GetSize();
         const usize base = 1 + i * LUDUS_VOXEL_GRID_WORDS;
@@ -202,7 +208,9 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
         {
             const math::Vector3 row = normal.Columns[axis] * static_cast<float32>(1 / asset.GetCellSize());
             if (math::IsFinite(row) == false)
+            {
                 return Status::InvalidDescription;
+            }
             words[base + axis] = {row.X, row.Y, row.Z, 0};
         }
         const math::Vector3 origin = grid.ObjectToWorld.Translation;
@@ -223,18 +231,20 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
         {
             StaticArray<float32, NODE_LANES> packed{};
             for (usize lane = 0; lane < NODE_LANES && node + lane < asset.GetNodes().GetSize(); ++lane)
+            {
                 packed[lane] = PackIndex(asset.GetNodes()[node + lane]);
+            }
             words[offset++] = std::bit_cast<math::Vector4>(packed);
         }
         for (const content::voxel::VoxelMaterial& material : asset.GetPalette())
         {
             constexpr float32 UNORM = content::voxel_format::UNORM_MAXIMUM;
             ReferenceSurfaceData& surface = inoutJob.FlatSurfaces[inoutSurfaceIndex];
-            surface.Bsdf.BaseColor = {math::DecodeSrgb(material.Red / UNORM),
-                                      math::DecodeSrgb(material.Green / UNORM),
-                                      math::DecodeSrgb(material.Blue / UNORM)};
-            surface.Bsdf.Roughness = math::Max(MIN_ROUGHNESS, material.Roughness / UNORM);
-            surface.Bsdf.Metallic = material.Metallic / UNORM;
+            surface.Bsdf.BaseColor = {math::DecodeSrgb(static_cast<float32>(material.Red) / UNORM),
+                                      math::DecodeSrgb(static_cast<float32>(material.Green) / UNORM),
+                                      math::DecodeSrgb(static_cast<float32>(material.Blue) / UNORM)};
+            surface.Bsdf.Roughness = math::Max(MIN_ROUGHNESS, static_cast<float32>(material.Roughness) / UNORM);
+            surface.Bsdf.Metallic = static_cast<float32>(material.Metallic) / UNORM;
             surface.Emission = surface.Bsdf.BaseColor * material.EmissionNits;
             ReferenceInstance& instance = inoutJob.Scene.Instances[inoutSurfaceIndex++];
             instance.Surface = &surface;
@@ -392,18 +402,26 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     usize triangleCapacity = 0;
     usize surfaceCapacity = input.Inputs.AnalyticSurfaces.GetSize();
     if (input.Inputs.Voxels.IsValid() == false)
+    {
         return Status::InvalidDescription;
+    }
     if (input.Inputs.Voxels.GetSize() > MAX_VOXEL_INSTANCES)
+    {
         return Status::CapacityExceeded;
+    }
     usize voxelWords =
         input.Inputs.Voxels.IsEmpty() == true ? 0 : 1 + input.Inputs.Voxels.GetSize() * LUDUS_VOXEL_GRID_WORDS;
     for (const VoxelInstance& grid : input.Inputs.Voxels)
     {
         if (grid.AssetOrNull == nullptr)
+        {
             return Status::InvalidDescription;
+        }
         if (TryAdd(voxelWords, CountNodeWords(*grid.AssetOrNull), voxelWords) == false || voxelWords > ~uint32{0} ||
             TryAdd(surfaceCapacity, grid.AssetOrNull->GetPalette().GetSize(), surfaceCapacity) == false)
+        {
             return Status::CapacityExceeded;
+        }
     }
     // Each distinct texture freezes once, already in the packed GPU texel layout, so PackGpuScene uploads the
     // frozen words in place instead of holding a second copy of every texel next to the scene.
@@ -923,7 +941,9 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     }
     status = AppendVoxelGrids(input, voxelWords, surfaceIndex, *candidate);
     if (status != Status::Ready)
+    {
         return status;
+    }
     candidate->Scene.InstanceCount = surfaceIndex;
     // World-feature tables are uploaded beside the scene words for the kernels that read them.
     if (input.AtmosphereSkyTable.IsValid() == false || input.AerialPerspectiveTable.IsValid() == false ||

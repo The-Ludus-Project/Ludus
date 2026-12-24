@@ -780,31 +780,40 @@ bool Transform(const QJsonObject& values, math::TransformTRS& output, QString& e
     output = candidate;
     return true;
 }
+
 bool LoadVoxel(const QString& root,
-               const QString& id,
                const QString& path,
                const math::TransformTRS& placement,
+               const QString& id,
                RenderScene& inoutScene,
                QByteArray& inoutAssetsIdentity,
                QString& outError)
 {
     if (static_cast<usize>(inoutScene.Voxels.size()) >= rr::MAX_VOXEL_INSTANCES)
+    {
         return Fail(
             outError,
             QStringLiteral("Disable or remove grids to fit the %1 voxel instance limit.").arg(rr::MAX_VOXEL_INSTANCES));
+    }
     QByteArray bytes;
     if (Read(root, path, bytes, outError, static_cast<int64>(content::voxel_format::MAX_ASSET_BYTES)) == false)
+    {
         return false;
+    }
     SharedPtr<rr::VoxelAsset> asset;
     if (TryMakeShared<rr::VoxelAsset>(GetSystemAllocationDomain(), asset) != OwnershipStatus::Ok)
+    {
         return Fail(outError, QStringLiteral("Free memory and reopen the voxel asset %1.").arg(path));
+    }
     const content::voxel::VoxelResult result =
         asset->Load({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())});
     if (result.IsSuccess() == false)
+    {
         return Fail(
             outError,
             QStringLiteral("Cannot decode %1 (%2). Select a valid cooked LUVOX file or cook the source again.")
                 .arg(path, QString::fromUtf8(result.Field.data(), static_cast<qsizetype>(result.Field.size()))));
+    }
     PreviewVoxel voxel;
     voxel.Id = id;
     voxel.Asset = asset;
@@ -814,7 +823,9 @@ bool LoadVoxel(const QString& root,
     if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, voxel.Instance.ObjectToWorld) !=
             math::MathStatus::Success ||
         rr::TryGetVoxelNormalMatrix(voxel.Instance, normal) == false)
+    {
         return Fail(outError, QStringLiteral("Use finite, nonzero scales for the Voxel Grid transform."));
+    }
     inoutScene.Voxels.append(voxel);
     inoutAssetsIdentity += QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     return true;
@@ -1720,8 +1731,10 @@ bool RenderScene::Load(const QString& root,
         }
         if (hasVoxel == true)
         {
-            if (LoadVoxel(canonical, id, voxelPath, trs, candidate, assetsIdentity, outError) == false)
+            if (LoadVoxel(canonical, voxelPath, trs, id, candidate, assetsIdentity, outError) == false)
+            {
                 return Fail(outError, name + QStringLiteral(": ") + outError);
+            }
             assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
         }
         if (Attached(entity, analyticBinding) == true)
@@ -2450,19 +2463,25 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
     for (const PreviewVoxel& voxel : Voxels)
     {
         if (id.isEmpty() == false && voxel.Id != id)
+        {
             continue;
+        }
         const rr::VoxelCoordinates size = voxel.Asset->GetSize();
         const float32 edge = static_cast<float32>(voxel.Asset->GetCellSize());
         const math::Vector3 extent = {static_cast<float32>(size[0]) * edge,
                                       static_cast<float32>(size[1]) * edge,
                                       static_cast<float32>(size[2]) * edge};
         for (const float32 x : {0.0F, extent.X})
+        {
             for (const float32 y : {0.0F, extent.Y})
+            {
                 for (const float32 z : {0.0F, extent.Z})
                 {
                     const math::Vector3 point = math::TransformPoint(voxel.Instance.ObjectToWorld, {x, y, z});
                     if (math::IsFinite(point) == false)
+                    {
                         return false;
+                    }
                     candidate.Min = {math::Min(candidate.Min.X, point.X),
                                      math::Min(candidate.Min.Y, point.Y),
                                      math::Min(candidate.Min.Z, point.Z)};
@@ -2471,6 +2490,8 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
                                      math::Max(candidate.Max.Z, point.Z)};
                     hasPoint = true;
                 }
+            }
+        }
     }
     for (const PreviewAnalyticSurface& surface : AnalyticSurfaces)
     {

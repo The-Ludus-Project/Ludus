@@ -543,7 +543,9 @@ void CheckPaths(const testing::MixedQueryScene& source,
     CHECK(coincident <= MAXIMUM_COINCIDENT_PATHS);
     // The samples exercise every representation, next-event estimation and continuation.
     if (source.Inputs.Voxels.IsEmpty() == false)
+    {
         CHECK(voxelContinuations > 0);
+    }
     CHECK(analyticVertices > MIXED_PATH_COUNT);
     CHECK(triangleVertices > 0);
     CHECK(lightSamples > MIXED_PATH_COUNT / 2);

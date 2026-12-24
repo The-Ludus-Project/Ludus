@@ -83,12 +83,16 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
                                                           hit);
     AnalyticSurfacePick pick;
     if (hasAnalytic == true)
+    {
         pick.Id = scene.AnalyticSurfaces[static_cast<qsizetype>(hit.Index)].Id;
+    }
     if (areVoxelsShown == true && scene.Voxels.isEmpty() == false)
     {
         QVector<rr::VoxelInstance> grids;
         for (const PreviewVoxel& voxel : scene.Voxels)
+        {
             grids.append(voxel.Instance);
+        }
         const rr::VoxelQueryRay ray{originWorld,
                                     direction * (1.0 / length),
                                     0,
@@ -109,7 +113,9 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
         }
     }
     if (pick.Id.isEmpty() == true)
+    {
         return false;
+    }
     pick.SourceId = hit.SourceId;
     pick.PositionWorld = hit.PositionWorld;
     pick.NormalWorld = hit.NormalWorld;

@@ -120,11 +120,11 @@ ShadingInputs GetShading(const internal::ReferenceSceneData& scene,
         const content::voxel::VoxelMaterial& entry =
             source.Inputs.Voxels[hit.GridIndex].AssetOrNull->GetPalette()[hit.PaletteIndex - 1];
         constexpr float32 UNORM = content::voxel_format::UNORM_MAXIMUM;
-        result.Bsdf.BaseColor = {math::DecodeSrgb(entry.Red / UNORM),
-                                 math::DecodeSrgb(entry.Green / UNORM),
-                                 math::DecodeSrgb(entry.Blue / UNORM)};
-        result.Bsdf.Roughness = entry.Roughness / UNORM;
-        result.Bsdf.Metallic = entry.Metallic / UNORM;
+        result.Bsdf.BaseColor = {math::DecodeSrgb(static_cast<float32>(entry.Red) / UNORM),
+                                 math::DecodeSrgb(static_cast<float32>(entry.Green) / UNORM),
+                                 math::DecodeSrgb(static_cast<float32>(entry.Blue) / UNORM)};
+        result.Bsdf.Roughness = static_cast<float32>(entry.Roughness) / UNORM;
+        result.Bsdf.Metallic = static_cast<float32>(entry.Metallic) / UNORM;
         result.Emission = result.Bsdf.BaseColor * entry.EmissionNits;
         return result;
     }
