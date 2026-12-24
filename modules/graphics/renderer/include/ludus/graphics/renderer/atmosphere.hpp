@@ -254,7 +254,9 @@ struct AtmosphereDescription final
 {
     /// False preserves the graph's authored background. Other fields are ignored when false.
     bool IsEnabled = false;
-    /// Surface anchor in world metres. The ground sphere is tangent to this point.
+    /// Surface anchor in world metres. The ground sphere is tangent to this point. With ShouldLightScene, the raster
+    /// lights surfaces down to 0.5 m below the ground as if they lay on it, which absorbs the rounding of heights
+    /// rebuilt from depth; lower surfaces receive no Sun or Moon.
     foundation::math::Vector3 SurfaceAnchorWorld{};
     /// Nonzero finite outward direction at the anchor, normalized during preparation.
     foundation::math::Vector3 SurfaceUpWorld{0, 1, 0};
