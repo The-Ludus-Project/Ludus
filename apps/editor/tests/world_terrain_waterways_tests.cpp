@@ -44,6 +44,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+#    include "terrain_trial_fixture.h"
+#endif
+
 namespace ludus::editor
 {
 namespace
@@ -280,10 +284,11 @@ TEST_CASE("A two-page watershed keeps its lake and river and leaves the hollow d
         CHECK(build.Mesh.Positions[landing] == dry.Mesh.Positions[landing]);
     }
     bool hasRiverBetween = false;
-    for (float32 row = 9; row < 16; ++row)
+    for (int32 row = 9; row < 16; ++row)
     {
-        hasRiverBetween = hasRiverBetween == true ||
-                          HasFlag(exclusions[GetSample({38, row})], terrain::TERRAIN_EXCLUSION_WATER) == true;
+        const qsizetype sample = GetSample({38, static_cast<float32>(row)});
+        hasRiverBetween =
+            hasRiverBetween == true || HasFlag(exclusions[sample], terrain::TERRAIN_EXCLUSION_WATER) == true;
     }
     CHECK(hasRiverBetween == true);
 
@@ -324,11 +329,23 @@ TEST_CASE("A two-page watershed keeps its lake and river and leaves the hollow d
         const bool isRerouted = BuildTerrain(recipe, rerouted, error);
         INFO(error.toStdString());
         REQUIRE(isRerouted == true);
-        CHECK(HasFlag(rerouted.Waterways.Exclusions[GetSample({COLUMNS - 1, VALLEY_ROW - 6})],
-                      terrain::TERRAIN_EXCLUSION_WATER) == true);
-        CHECK(HasFlag(rerouted.Waterways.Exclusions[GetSample({COLUMNS - 1, VALLEY_ROW})],
-                      terrain::TERRAIN_EXCLUSION_WATER) == false);
-        CHECK(HasFlag(exclusions[GetSample({COLUMNS - 1, VALLEY_ROW})], terrain::TERRAIN_EXCLUSION_WATER) == true);
+        const qsizetype outlet = GetSample({COLUMNS - 1, VALLEY_ROW - 6});
+        CHECK(HasFlag(exclusions[outlet], terrain::TERRAIN_EXCLUSION_WATER) == false);
+        CHECK(HasFlag(rerouted.Waterways.Exclusions[outlet], terrain::TERRAIN_EXCLUSION_WATER) == true);
+        // The river that leaves the lake now ends at the moved outlet instead of on the valley floor.
+        const auto endsAt = [](const TerrainBuild& solved, math::Vector2 positionMesh) -> bool {
+            bool isFound = false;
+            for (const QList<math::Vector3>& lineMesh : solved.Waterways.LinesMesh)
+            {
+                isFound =
+                    isFound == true || (lineMesh.last().X == positionMesh.X && lineMesh.last().Z == positionMesh.Y &&
+                                        lineMesh.first() != lineMesh.last() && lineMesh.last().Y <= lineMesh.first().Y);
+            }
+            return isFound;
+        };
+        CHECK(endsAt(rerouted, moved.OutletsMesh.first()) == true);
+        CHECK(endsAt(rerouted, MakeSettings().OutletsMesh.first()) == false);
+        CHECK(endsAt(build, MakeSettings().OutletsMesh.first()) == true);
     }
 
     SECTION("the cooked pages carry the solved ground")
@@ -683,4 +700,68 @@ TEST_CASE("Play receives the solved ground and its water", "[world][playable-wor
     CHECK(countMismatches(ground, build.Mesh.Positions) == 0);
     CHECK(countMismatches(1 - ground, build.Water.Positions) == 0);
 }
+
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+// Draws the reopened watershed in the Editor and prepares it for ludus_terrain_player_trial. The commands are in
+// docs/modules/content/terrain.md.
+TEST_CASE("The reopened watershed draws in the Editor and prepares for the player", "[.terrain-water-trial]")
+{
+    const QDir directory(qEnvironmentVariable("LUDUS_TERRAIN_TRIAL"));
+    REQUIRE(directory.isAbsolute() == true);
+    WorldDocument world = MakeWorld();
+    tests::SequentialEntropy sequence;
+    const foundation::identity::EntropySource entropy = tests::MakeSequentialEntropySource(sequence);
+    QJsonObject recipe = MakeRecipe(world);
+    // Keep the valley below the snow, so the ground shows its slopes.
+    recipe.insert(QStringLiteral("snowLine"), 60);
+    WriteTerrainWaterways(MakeSettings(), recipe);
+    QString key;
+    QString sun;
+    QString player;
+    QString error;
+    REQUIRE(EditWorldTerrain(world, entropy, {}, recipe, key, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), sun, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), player, error) == true);
+    QJsonObject lit = world.Entity(sun).value(QStringLiteral("components")).toObject();
+    QJsonObject light = lit.value(QStringLiteral("light")).toObject();
+    light.insert(QStringLiteral("intensity"), 4);
+    lit.insert(QStringLiteral("light"), light);
+    REQUIRE(world.Edit(sun, lit, QStringLiteral("Sun"), error) == true);
+    // Look down the valley from above the inflow, over the lake towards the outlet.
+    QJsonObject components = world.Entity(player).value(QStringLiteral("components")).toObject();
+    QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    transform.insert(QStringLiteral("x"), -16);
+    transform.insert(QStringLiteral("y"), 26);
+    transform.insert(QStringLiteral("z"), 8);
+    transform.insert(QStringLiteral("rx"), -24);
+    transform.insert(QStringLiteral("ry"), -65);
+    components.insert(QStringLiteral("transform"), transform);
+    REQUIRE(world.Edit(player, components, QStringLiteral("Player"), error) == true);
+    const QString relative = QStringLiteral("water.world.json");
+    tests::WriteFile(directory.filePath(relative), world.Encode());
+
+    WorldDocument saved;
+    REQUIRE(LoadSavedProjectWorld(directory.absolutePath(), relative, saved, error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(directory.absolutePath(), saved, scene, error) == true);
+    REQUIRE(scene.Lit == true);
+    graphics::rhi::Shutdown();
+    graphics::rhi::DeviceHandle device;
+    graphics::rhi::SurfaceHandle surface;
+    tests::CreateTrialDevice(device, surface);
+    tests::CaptureTerrain(scene,
+                          { .EyeWorld = {-22, 34, 24}, .TargetWorld = {2, 17, 0}, .VerticalFov = 1 },
+                          directory.filePath(QStringLiteral("editor.png")),
+                          device,
+                          surface);
+    graphics::rhi::Shutdown();
+    const bool isPrepared = PrepareSavedPlayableWorld(directory.absolutePath(),
+                                                      relative,
+                                                      QStringLiteral("raster"),
+                                                      directory.filePath(QStringLiteral("world.luplay")),
+                                                      error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+}
+#endif
 } // namespace ludus::editor

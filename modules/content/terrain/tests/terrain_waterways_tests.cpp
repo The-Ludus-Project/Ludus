@@ -309,6 +309,35 @@ TEST_CASE("Waterways fill a lake across two tiles and leave the hollow dry", "[t
     CHECK(water.Summary.DrainageSolves == water.Summary.Passes + 2);
 }
 
+TEST_CASE("A river crosses a lake along its bed and leaves the shore uncut", "[terrain][waterways]")
+{
+    const TerrainFieldGrid grid = MakeGrid();
+    const Array<float32> elevation = MakeWatershed();
+    const TerrainWaterwayParameters parameters = MakeParameters();
+    const StaticArray<uint32, 1> outlets = {EAST_OUTLET};
+    const StaticArray<TerrainLakeLevel, 1> lakes = {{{ .PositionMetres = LAKE_CENTRE, .LevelMetres = LAKE_LEVEL }}};
+    const Solve solve = RunSolve(grid, elevation, parameters, MakeConstraints(View(outlets), View(lakes), {}));
+    REQUIRE(solve.Status == TerrainWaterwayStatus::Success);
+    // Beside the lake, ground above its level and off the valley floor belongs to its shore.
+    constexpr uint32 VALLEY_FLOOR_ROWS = 3;
+    uint32 shoreSamples = 0;
+    uint32 cutSamples = 0;
+    for (uint32 sample = 0; sample < elevation.GetSize(); ++sample)
+    {
+        const uint32 row = sample / COLUMNS;
+        const uint32 side = row > VALLEY_ROW ? row - VALLEY_ROW : VALLEY_ROW - row;
+        const float32 along = math::Abs(static_cast<float32>(sample % COLUMNS) - LAKE_CENTRE.X);
+        if (along > LAKE_RADIUS || side <= VALLEY_FLOOR_ROWS || elevation[sample] <= LAKE_LEVEL)
+        {
+            continue;
+        }
+        ++shoreSamples;
+        cutSamples += solve.Water.CarvedElevationMetres[sample] < elevation[sample] ? 1 : 0;
+    }
+    CHECK(shoreSamples > 0);
+    CHECK(cutSamples == 0);
+}
+
 TEST_CASE("Bank exclusions match a direct distance search", "[terrain][waterways]")
 {
     const TerrainFieldGrid grid = { .Columns = COLUMNS, .Rows = ROWS, .SpacingXMetres = 0.5F, .SpacingZMetres = 1.25F };

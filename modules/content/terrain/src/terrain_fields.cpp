@@ -69,12 +69,15 @@ using NeighbourDistances = foundation::StaticArray<float64, TERRAIN_FLOW_NEIGHBO
     return TerrainFlowDirection::Outlet;
 }
 
-/// Binary min-heap of sample indices keyed by filled elevation, then by index, so equal heights pop in a fixed order.
+/// Binary min-heap of sample indices keyed by filled elevation, then by the bed if there is one, then by index, so
+/// equal heights pop in a fixed order.
 class FloodQueue final
 {
 public:
-    FloodQueue(Array<uint32>& inoutStorage, const Array<float32>& filledElevation) noexcept
-        : mStorage(inoutStorage), mFilledElevation(filledElevation)
+    FloodQueue(Array<uint32>& inoutStorage,
+               const Array<float32>& filledElevation,
+               BorrowedView<const float32> bedMetres) noexcept
+        : mStorage(inoutStorage), mFilledElevation(filledElevation), mBed(bedMetres)
     {
     }
 
@@ -140,6 +143,10 @@ private:
         {
             return elevationA < elevationB;
         }
+        if (mBed.GetSize() != 0 && mBed[a] != mBed[b])
+        {
+            return mBed[a] < mBed[b];
+        }
         return a < b;
     }
 
@@ -152,6 +159,7 @@ private:
 
     Array<uint32>& mStorage;
     const Array<float32>& mFilledElevation;
+    BorrowedView<const float32> mBed;
     usize mCount = 0;
 };
 
@@ -218,9 +226,10 @@ struct DrainageScratch final
 [[nodiscard]] bool FillDepressions(const TerrainFieldGrid& grid,
                                    BorrowedView<const float32> elevationMetres,
                                    BorrowedView<const uint32> outletSamples,
+                                   BorrowedView<const float32> bedMetres,
                                    DrainageScratch& inoutScratch) noexcept
 {
-    FloodQueue queue(inoutScratch.Queue, inoutScratch.FilledElevation);
+    FloodQueue queue(inoutScratch.Queue, inoutScratch.FilledElevation, bedMetres);
     for (usize outlet = 0; outlet < outletSamples.GetSize(); ++outlet)
     {
         const uint32 sample = outletSamples[outlet];
@@ -417,6 +426,7 @@ TerrainFieldStatus TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
     return TryComputeTerrainOutletDrainage(grid,
                                            elevationMetres,
                                            {},
+                                           {},
                                            outFilledElevationMetres,
                                            outFlowDirection,
                                            outAccumulation,
@@ -426,6 +436,7 @@ TerrainFieldStatus TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
 TerrainFieldStatus TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
                                                    BorrowedView<const float32> elevationMetres,
                                                    BorrowedView<const uint32> outletSamples,
+                                                   BorrowedView<const float32> bedMetres,
                                                    BorrowedView<float32> outFilledElevationMetres,
                                                    BorrowedView<TerrainFlowDirection> outFlowDirection,
                                                    BorrowedView<uint32> outAccumulation,
@@ -437,12 +448,13 @@ TerrainFieldStatus TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
     }
     const usize samples = GetTerrainSampleCount(grid);
     if (HoldsOnePerSample(elevationMetres, samples) == false || outletSamples.IsValid() == false ||
+        (bedMetres.GetSize() != 0 && HoldsOnePerSample(bedMetres, samples) == false) ||
         HoldsOnePerSample(outFilledElevationMetres, samples) == false ||
         HoldsOnePerSample(outFlowDirection, samples) == false || HoldsOnePerSample(outAccumulation, samples) == false)
     {
         return TerrainFieldStatus::InvalidStorage;
     }
-    if (AreAllFinite(elevationMetres) == false)
+    if (AreAllFinite(elevationMetres) == false || AreAllFinite(bedMetres) == false)
     {
         return TerrainFieldStatus::NonFiniteInput;
     }
@@ -451,7 +463,7 @@ TerrainFieldStatus TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
     {
         return TerrainFieldStatus::AllocationFailed;
     }
-    if (FillDepressions(grid, elevationMetres, outletSamples, scratch) == false)
+    if (FillDepressions(grid, elevationMetres, outletSamples, bedMetres, scratch) == false)
     {
         return TerrainFieldStatus::InvalidArgument;
     }

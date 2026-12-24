@@ -225,10 +225,13 @@ TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
 ///
 /// Every other border sample acts as a closed wall, so ground that would have drained across it fills to the lowest
 /// path toward an outlet. Filling, routing, tie order and accumulation otherwise follow TryComputeTerrainDrainage.
+/// A bed changes only the route across flat fill, which then follows the lowest ground below it instead of the
+/// sample order. Without one, a route through a lake can run along its shore.
 /// Moving an outlet can change any sample, so always solve the whole domain again.
 /// @param grid The complete drainage domain.
 /// @param elevationMetres One finite elevation per sample, in metres.
 /// @param outletSamples Border samples water may leave through, in any order. Empty opens the whole border.
+/// @param bedMetres Finite ground elevation of each sample below standing water, in metres; empty for none.
 /// @param outFilledElevationMetres The depression-filled surface; at least the input elevation.
 /// @param outFlowDirection Where each sample drains.
 /// @param outAccumulation Contributing samples including the sample itself, at least one.
@@ -239,6 +242,7 @@ TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
 TryComputeTerrainOutletDrainage(const TerrainFieldGrid& grid,
                                 foundation::BorrowedView<const float32> elevationMetres,
                                 foundation::BorrowedView<const uint32> outletSamples,
+                                foundation::BorrowedView<const float32> bedMetres,
                                 foundation::BorrowedView<float32> outFilledElevationMetres,
                                 foundation::BorrowedView<TerrainFlowDirection> outFlowDirection,
                                 foundation::BorrowedView<uint32> outAccumulation,

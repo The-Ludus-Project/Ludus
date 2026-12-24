@@ -3,17 +3,14 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/playable_world.h"
-#include "internal/render_graph_defaults.h"
 #include "internal/render_scene.h"
-#include "internal/viewport_raster_capture.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_sampled_heights.h"
+#include "terrain_trial_fixture.h"
 
 #include <ludus/foundation/base/core.h>
-#include <ludus/graphics/renderer/render_graph.hpp>
-#include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <QDir>
@@ -23,7 +20,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QThread>
 #include <catch2/catch_test_macros.hpp>
 
 namespace
@@ -31,44 +27,12 @@ namespace
 using namespace ludus::editor;
 using namespace ludus::foundation;
 using namespace Qt::StringLiterals;
+using tests::CaptureTerrain;
+using tests::CreateTrialDevice;
+using tests::WriteFile;
 namespace rhi = ludus::graphics::rhi;
 
-void WriteFile(const QString& path, const QByteArray& bytes)
-{
-    QFile file(path);
-    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::NewOnly) == true);
-    REQUIRE(file.write(bytes) == bytes.size());
-}
-
-void CaptureTerrain(RenderScene& inoutScene, const QString& path, rhi::DeviceHandle device, rhi::SurfaceHandle surface)
-{
-    ViewportRasterSource source;
-    source.PackagePath = GetDefaultRenderGraphRuntime();
-    ViewportRasterCapture capture;
-    QSize size;
-    QString error;
-    const bool isLoaded = capture.Load(device, surface, source, QSize(640, 480), size, error);
-    INFO(error.toStdString());
-    REQUIRE(isLoaded == true);
-    ludus::graphics::renderer::ViewDescription view;
-    inoutScene.StartView = { .EyeWorld = {230, 275, 282}, .TargetWorld = {0, 8, 0}, .VerticalFov = 1 };
-    inoutScene.HasStartView = true;
-    REQUIRE(inoutScene.DescribeSavedView(static_cast<uint32>(size.width()),
-                                         static_cast<uint32>(size.height()),
-                                         true,
-                                         view,
-                                         error) == true);
-    REQUIRE(capture.Begin(inoutScene, view, error) == true);
-    QElapsedTimer timer;
-    timer.start();
-    while (capture.Service() == ViewportRasterPhase::Rendering && timer.elapsed() < 60000)
-    {
-        QThread::usleep(250);
-    }
-    INFO(capture.GetError().toStdString());
-    REQUIRE(capture.GetPhase() == ViewportRasterPhase::Complete);
-    REQUIRE(capture.GetImage().save(path) == true);
-}
+constexpr PreviewStartView RIDGE_VIEW{ .EyeWorld = {230, 275, 282}, .TargetWorld = {0, 8, 0}, .VerticalFov = 1 };
 } // namespace
 
 TEST_CASE("Lagazuoi material rules and current baked colour in World and native Run", "[.terrain-material-trial]")
@@ -158,21 +122,10 @@ TEST_CASE("Lagazuoi material rules and current baked colour in World and native 
     rhi::Shutdown();
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
-    rhi::DeviceDescription description;
-    description.Required.PortableRaster = true;
-    description.Storage.ResourceBytes = ludus::graphics::renderer::RASTER_WORLD_RESOURCE_BYTES;
-    description.Storage.HostBytes = ludus::graphics::renderer::RASTER_WORLD_HOST_BYTES;
-    REQUIRE(rhi::CreateDevice({},
-                              {
-                                  .Width = 1,
-                                  .Height = 1,
-                              },
-                              description,
-                              device,
-                              surface) == rhi::DeviceStatus::Ready);
+    CreateTrialDevice(device, surface);
     RenderScene scene;
     REQUIRE(RenderScene::Merge(authored, {}, level, scene, error, {}) == true);
-    CaptureTerrain(scene, directory.filePath("editor-rules.png"_L1), device, surface);
+    CaptureTerrain(scene, RIDGE_VIEW, directory.filePath("editor-rules.png"_L1), device, surface);
     // Use the atlas's actual texel centres, including the two endpoints of each terrain axis.
     const QImage region(directory.filePath("atlas.png"_L1));
     REQUIRE(region.size() == QSize(1801, 1801));
@@ -185,7 +138,7 @@ TEST_CASE("Lagazuoi material rules and current baked colour in World and native 
     }
     QByteArray bundle;
     REQUIRE(RenderScene::Merge(authored, {}, level, scene, error, {}, &bundle) == true);
-    CaptureTerrain(scene, directory.filePath("editor-baked.png"_L1), device, surface);
+    CaptureTerrain(scene, RIDGE_VIEW, directory.filePath("editor-baked.png"_L1), device, surface);
     rhi::Shutdown();
     // The control replaces only the base texture and its UV mapping in the cooked scene.
     QFile header(snapshot);

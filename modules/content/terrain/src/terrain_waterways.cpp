@@ -211,6 +211,7 @@ private:
         return TerrainWaterwayStatus::Conflict;
     }
 
+    /// Drain the routing ground. Rivers cross standing water along its bed, so their cut stays off the shore.
     [[nodiscard]] TerrainWaterwayStatus drain(Routing& outRoute) noexcept
     {
         TerrainDrainageSummary summary;
@@ -218,6 +219,7 @@ private:
         switch (TryComputeTerrainOutletDrainage(mGrid,
                                                 View(mRoutingGround),
                                                 mConstraints.OutletSamples,
+                                                View(mResult.CarvedElevationMetres),
                                                 MutableView(outRoute.Filled),
                                                 MutableView(outRoute.Direction),
                                                 MutableView(outRoute.Accumulation),
@@ -283,6 +285,11 @@ private:
                 });
             }
         }
+        for (uint32 sample = 0; sample < mSamples; ++sample)
+        {
+            mResult.CarvedElevationMetres[sample] = mElevation[sample];
+            mResult.WaterSurfaceMetres[sample] = mElevation[sample];
+        }
         TerrainWaterwayStatus status = drain(mRoute);
         if (status != TerrainWaterwayStatus::Success)
         {
@@ -296,8 +303,6 @@ private:
         for (uint32 sample = 0; sample < mSamples; ++sample)
         {
             mOpenGround[sample] = mRoutingGround[sample];
-            mResult.CarvedElevationMetres[sample] = mElevation[sample];
-            mResult.WaterSurfaceMetres[sample] = mElevation[sample];
         }
         return status;
     }

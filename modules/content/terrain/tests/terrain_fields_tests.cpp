@@ -366,6 +366,7 @@ TEST_CASE("declared outlets drain the whole domain through themselves", "[conten
         return TryComputeTerrainOutletDrainage(grid,
                                                {elevation.GetData(), elevation.GetSize()},
                                                outlets,
+                                               {},
                                                {drainage.Filled.GetData(), samples},
                                                {drainage.Direction.GetData(), samples},
                                                {drainage.Accumulation.GetData(), samples},

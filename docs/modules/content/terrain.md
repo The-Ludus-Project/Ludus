@@ -770,6 +770,9 @@ Each pass routes the terrain, carves the channels with the
 again. The solve settles when every channel of the new routing stays in ground
 the last pass cut or flooded. It stops after `MaximumPasses`, at most 16, and
 reports `Unsettled`. Cuts never exceed `MaximumCutMetres` below the input ground.
+A river crosses standing water along the lowest ground below it, so its cut
+stays off the shore. With a moved outlet, the river keeps to the valley floor
+and follows the closed border to the new outlet.
 
 The outputs are:
 
@@ -808,6 +811,31 @@ A lake whose catchment is smaller than the minimum has no outflow river. Dense
 rivers on steep ground capture each other and can need cuts of 20 m or more;
 raise the minimum catchment first. The solve works in memory on the complete
 domain. It does not simulate flow, erosion or sediment.
+
+The views below show one saved and reopened World: a 48 × 24 m watershed over
+two pages, with an outlet, a lake at 17.5 m, a protected crossing and a dry
+hollow on the far slope.
+
+| Editor viewport | Player |
+| --- | --- |
+| ![Editor view of a river entering and leaving a round lake](../../assets/terrain/waterways-editor.png) | ![Player view down the same river and lake](../../assets/terrain/waterways-run.png) |
+
+To repeat them on a Linux Vulkan desktop with an Editor preview build, run from
+the repository root with a fresh output directory:
+
+```sh
+build=$PWD/out/build/linux-clang-development
+output=$PWD/out/water-trial
+mkdir -p "$output/run"
+cmake --build "$build" --target ludus_editor_tests ludus_terrain_player_trial
+QT_QPA_PLATFORM=offscreen LUDUS_TERRAIN_TRIAL="$output" "$build/apps/editor/ludus_editor_tests" "[.terrain-water-trial]"
+"$build/apps/first_person_player/ludus_terrain_player_trial" "$output" --raster-trial "$output/run"
+```
+
+The first program writes `editor.png`, the World and its Play snapshot. The
+second draws the snapshot through the native player's scene, camera and raster
+renderer into `run/frame.rgba`, 640 × 480 pixels of 8-bit RGBA. The interactive
+first-person player itself builds only on macOS and has not run this World.
 
 ## Limits and status
 
