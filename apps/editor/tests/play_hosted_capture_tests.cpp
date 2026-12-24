@@ -17,11 +17,13 @@
 #include "internal/play_progress.h"
 #include "internal/play_start.h"
 #include "internal/render_preview.h"
+#include "internal/render_scene.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/graphics/rhi/graphics_capture.h>
 
 #include <QAction>
@@ -132,10 +134,8 @@ QJsonObject DescribeManifest(const QJsonObject& manifest, const QString& path)
     return described;
 }
 #endif
-} // namespace
 
-TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the compositor and the standalone fallback",
-          "[editor][play][graphics-capture][.play-hosted-capture]")
+void RunPlayCapture([[maybe_unused]] bool shouldCompareMeshes)
 {
 #if !defined(LUDUS_FIRST_PERSON_PLAYER) || !defined(LUDUS_EDITOR_EXECUTABLE)
     SKIP("Needs the macOS Metal first-person player and the editor.");
@@ -300,8 +300,61 @@ TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the composi
                     PLAY_WAIT_MILLISECONDS) == true);
     };
 
-    // 1. The World viewport is captured while the author navigates, resizes the window and edits the World.
+    const auto capturePlayer = [&](const GraphicsCaptureTargetOption& player) {
+        ChooseTarget(*targetList, player);
+        const QJsonObject game = captureChosen();
+        REQUIRE(game.value(QStringLiteral("targetRole")).toString() == QStringLiteral("HostedProducer"));
+        REQUIRE(game.value(QStringLiteral("targetName")).toString().contains(QLatin1String(PLAYER_NAME)) == true);
+        REQUIRE(game.value(QStringLiteral("world")).toString() == relativeWorld);
+        REQUIRE(static_cast<foundation::uint64>(game.value(QStringLiteral("producerIdentity")).toInteger()) ==
+                player.ProducerIdentity);
+        REQUIRE(game.value(QStringLiteral("hostedGeneration")).toInteger() > 0);
+        REQUIRE(capture.GetLastResult().HostedSequence > 0);
+        REQUIRE(static_cast<foundation::uint64>(game.value(QStringLiteral("hostedSequence")).toInteger()) ==
+                capture.GetLastResult().HostedSequence);
+        return game;
+    };
+    const auto captureStandalone = [&]() {
+        REQUIRE(capture.GetStandaloneProblem().isEmpty() == true);
+        const Presented beforeStandalone = markPresented();
+        REQUIRE(capture.CaptureStandalone() == true);
+        const bool isStandaloneComplete = awaitCapture(STANDALONE_WAIT_MILLISECONDS);
+        {
+            INFO(describe());
+            REQUIRE(isStandaloneComplete == true);
+        }
+        const QJsonObject standaloneManifest = ReadManifest(capture.GetLastResult().Manifest);
+        CHECK(standaloneManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("Standalone"));
+        CHECK(standaloneManifest.value(QStringLiteral("targetName")).toString() == QLatin1String(PLAYER_NAME));
+        CHECK(standaloneManifest.value(QStringLiteral("world")).toString() == relativeWorld);
+        note(QStringLiteral("standalone fallback"),
+             DescribeManifest(standaloneManifest, capture.GetLastResult().Manifest));
+        // Play pauses the World viewport while the game runs in its own window; it presents again once Play ends.
+        REQUIRE(QTest::qWaitFor(
+                    [&] { return controller.State().OperationPhase == Phase::Idle && play->isEnabled() == true; },
+                    PLAY_WAIT_MILLISECONDS) == true);
+        if (shouldCompareMeshes == false)
+        {
+            requireViewportPresents(beforeStandalone);
+        }
+    };
+
     REQUIRE(world->Open(QDir(root).filePath(relativeWorld)) == true);
+    if (shouldCompareMeshes == true)
+    {
+        // Fix the widget size so the Play progress notice cannot resize the hosted surface.
+        constexpr int WIDTH_POINTS = 640;
+        constexpr int HEIGHT_POINTS = 480;
+        QWidget* viewportOrNull = world->findChild<QWidget*>(QStringLiteral("worldSceneViewport"));
+        REQUIRE(viewportOrNull != nullptr);
+        viewportOrNull->setFixedSize(WIDTH_POINTS, HEIGHT_POINTS);
+        REQUIRE(world->ImportScene(QDir(root).filePath(QStringLiteral("panel.gltf"))) == true);
+        REQUIRE(QTest::qWaitFor([&] { return world->CanSave() == true && world->Dirty() == true; },
+                                PROJECT_WAIT_MILLISECONDS) == true);
+        REQUIRE(world->Save() == true);
+        REQUIRE(QTest::qWaitFor([&] { return world->IsSavePending() == false && world->Dirty() == false; },
+                                PROJECT_WAIT_MILLISECONDS) == true);
+    }
     requireViewportPresents({});
     RenderPreview& preview = world->GetRenderPreview();
     // The viewport is listed once its device is admitted; until then it is listed with generation 0.
@@ -324,6 +377,62 @@ TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the composi
         REQUIRE(viewport.IsAvailable == true);
     }
     ChooseTarget(*targetList, viewport);
+    if (shouldCompareMeshes == true)
+    {
+        // Use the fixture's unrotated spawn on both sides. Wait for the imported scene.
+        RenderScene scene;
+        foundation::math::Vector3d eyeWorld;
+        const QJsonObject panelScene = ReadManifest(QDir(root).filePath(QStringLiteral("panel.gltf")));
+        const qsizetype expectedObjects = panelScene.value(QStringLiteral("nodes")).toArray().size() + 1; // Floor.
+        REQUIRE(QTest::qWaitFor(
+                    [&] {
+                        return world->GetPlaySpawnCheck(spawn, scene, eyeWorld) == true &&
+                               scene.Objects.size() == expectedObjects;
+                    },
+                    PROJECT_WAIT_MILLISECONDS) == true);
+        QJsonObject view = preview.Navigation();
+        view.insert(QStringLiteral("camera"), QString());
+        view.insert(QStringLiteral("eyeX"), eyeWorld.X);
+        view.insert(QStringLiteral("eyeY"), eyeWorld.Y);
+        view.insert(QStringLiteral("eyeZ"), eyeWorld.Z);
+        view.insert(QStringLiteral("rotationX"), 0);
+        view.insert(QStringLiteral("rotationY"), 0);
+        view.insert(QStringLiteral("rotationZ"), 0);
+        view.insert(QStringLiteral("rotationW"), 1);
+        // Imported bounds can change the default near plane. Match the finite Play projection in PlayerWorld.
+        constexpr foundation::float64 NEAR_METRES = 0.05;
+        constexpr foundation::float64 FAR_METRES = 10000;
+        view.insert(QStringLiteral("projection"),
+                    static_cast<int>(gameplay::camera::CameraProjection::PerspectiveFinite));
+        view.insert(QStringLiteral("near"), NEAR_METRES);
+        view.insert(QStringLiteral("far"), FAR_METRES);
+        view.insert(QStringLiteral("statistics"), false);
+        preview.SetExposureMode(ViewportExposureMode::Graph);
+        // The idle raster graph needs a camera submission after the controller arms.
+        REQUIRE(capture.Capture() == true);
+        preview.RestoreNavigation(view);
+        const bool isComplete = awaitCapture(CAPTURE_WAIT_MILLISECONDS);
+        INFO(describe());
+        REQUIRE(isComplete == true);
+        const QJsonObject editor = ReadManifest(capture.GetLastResult().Manifest);
+        REQUIRE(editor.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
+        REQUIRE(editor.value(QStringLiteral("world")).toString() == relativeWorld);
+        REQUIRE(static_cast<foundation::uint64>(editor.value(QStringLiteral("surfaceGeneration")).toInteger()) ==
+                viewport.SurfaceGeneration);
+        if (qEnvironmentVariableIntValue("LUDUS_MESH_CAPTURE_STANDALONE") == 1)
+        {
+            captureStandalone();
+        }
+        else
+        {
+            capturePlayer(playInViewport());
+            stopPlay();
+        }
+        world->StopPreview();
+        return;
+    }
+
+    // 1. The World viewport is captured while the author navigates, resizes the window and edits the World.
     {
         const bool isArmed = capture.Capture();
         INFO(describe() << "\nSelected: " << capture.GetSelectedTarget().Label.toStdString());
@@ -370,18 +479,7 @@ TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the composi
 
     // 2. Play in the viewport: the player captures its own frame. The compositor is the control.
     const GraphicsCaptureTargetOption first = playInViewport();
-    ChooseTarget(*targetList, first);
-    const QJsonObject firstManifest = captureChosen();
-    CHECK(firstManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("HostedProducer"));
-    CHECK(firstManifest.value(QStringLiteral("targetName")).toString().contains(QLatin1String(PLAYER_NAME)) == true);
-    CHECK(static_cast<foundation::uint64>(firstManifest.value(QStringLiteral("producerIdentity")).toInteger()) ==
-          first.ProducerIdentity);
-    // The player names the World it plays as the editor does, by its project-relative path.
-    CHECK(firstManifest.value(QStringLiteral("world")).toString() == relativeWorld);
-    CHECK(firstManifest.value(QStringLiteral("hostedGeneration")).toInteger() > 0);
-    CHECK(static_cast<foundation::uint64>(firstManifest.value(QStringLiteral("hostedSequence")).toInteger()) ==
-          capture.GetLastResult().HostedSequence);
-    CHECK(capture.GetLastResult().HostedSequence > 0);
+    const QJsonObject firstManifest = capturePlayer(first);
     const QString firstManifestPath = capture.GetLastResult().Manifest;
     note(QStringLiteral("hosted player"), DescribeManifest(firstManifest, firstManifestPath));
     const GraphicsCaptureTargetOption compositor =
@@ -458,24 +556,7 @@ TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the composi
     requireViewportPresents(beforePendingStop);
 
     // 6. The standalone fallback plays the World in its own window and captures it there.
-    REQUIRE(capture.GetStandaloneProblem().isEmpty() == true);
-    const Presented beforeStandalone = markPresented();
-    REQUIRE(capture.CaptureStandalone() == true);
-    const bool isStandaloneComplete = awaitCapture(STANDALONE_WAIT_MILLISECONDS);
-    {
-        INFO(describe());
-        REQUIRE(isStandaloneComplete == true);
-    }
-    const QJsonObject standaloneManifest = ReadManifest(capture.GetLastResult().Manifest);
-    CHECK(standaloneManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("Standalone"));
-    CHECK(standaloneManifest.value(QStringLiteral("targetName")).toString() == QLatin1String(PLAYER_NAME));
-    CHECK(standaloneManifest.value(QStringLiteral("world")).toString() == relativeWorld);
-    note(QStringLiteral("standalone fallback"), DescribeManifest(standaloneManifest, capture.GetLastResult().Manifest));
-    // Play pauses the World viewport while the game runs in its own window; it presents again once Play ends.
-    REQUIRE(
-        QTest::qWaitFor([&] { return controller.State().OperationPhase == Phase::Idle && play->isEnabled() == true; },
-                        PLAY_WAIT_MILLISECONDS) == true);
-    requireViewportPresents(beforeStandalone);
+    captureStandalone();
 
     const QString output = qEnvironmentVariable("LUDUS_PLAY_CAPTURE_OUTPUT");
     if (output.isEmpty() == false)
@@ -489,5 +570,17 @@ TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the composi
                                             << secondManifestPath.toStdString());
     world->StopPreview();
 #endif
+}
+} // namespace
+
+TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the compositor and the standalone fallback",
+          "[editor][play][graphics-capture][.play-hosted-capture]")
+{
+    RunPlayCapture(false);
+}
+
+TEST_CASE("Capture the selected World and Play from the same fixed spawn", "[editor][play][.missing-mesh-capture]")
+{
+    RunPlayCapture(true);
 }
 } // namespace ludus::editor::tests

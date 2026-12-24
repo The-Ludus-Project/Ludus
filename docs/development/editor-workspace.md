@@ -1604,6 +1604,11 @@ depth `0.75`. The cutout discards that fragment, leaving the middle triangle's
 depth of `0.5`. At `(56, 32)`, both frames show the foreground depth of `0.75`.
 The second pixel confirms that the same triangle still covers part of the image.
 
+For a [selected World and Play comparison on Metal](../architecture/graphics-debugging.md#compare-a-missing-draw-with-a-rejected-mask),
+the same green background appears when every foreground fragment fails the
+mask and when the foreground mesh is removed. The three-index draw in the
+material pass distinguishes those frames.
+
 In Sascha Willems's example, the cube's vertex input stays the same between
 captures. Moving the camera outside the cube changes the vertex shader output
 and makes the cube visible again. A clean Vulkan validation log is compatible
