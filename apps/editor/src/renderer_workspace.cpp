@@ -31,12 +31,14 @@
 #include "internal/render_graph_new_input.h"
 #include "internal/render_graph_node_ports.h"
 #include "internal/render_graph_options.h"
+#include "internal/render_graph_pass_bindings.h"
 #include "internal/render_graph_pipeline.h"
 #include "internal/render_graph_quick_add.h"
 #include "internal/render_graph_quick_add_graphs.h"
 #include "internal/render_graph_recovery.h"
 #include "internal/render_graph_reroutes.h"
 #include "internal/render_graph_resource_inspection.h"
+#include "internal/render_graph_resource_repair.h"
 #include "internal/render_graph_resources.h"
 #include "internal/render_graph_scripts.h"
 #include "internal/render_graph_shader_assistance.h"
@@ -71,6 +73,7 @@
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/texture_viewer.h"
+#    include "internal/viewport_debug_panel.h"
 #    include "internal/viewport_graph_binding.h"
 #    include "internal/viewport_render_recovery.h"
 #    include "renderer_composite.h"
@@ -1030,6 +1033,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(mSource, &CodeEditor::AnalysisDiagnosticsChanged, this, &RendererWorkspace::AnalysisDiagnosticsChanged);
     sourceLayout->addWidget(mSourceAssistance);
     QWidget* interfacePage = CreateShaderInterfaceView(mSourceInterface, sourcePage);
+    mPassBindings = new RenderGraphPassBindings(interfacePage);
+    static_cast<QVBoxLayout*>(interfacePage->layout())->insertWidget(1, mPassBindings);
     mAddShaderBufferAccess = new QPushButton(QStringLiteral("Add Resource Access…"), interfacePage);
     mAddShaderBufferAccess->setObjectName(QStringLiteral("renderGraphAddShaderBufferAccess"));
     mAddShaderBufferAccess->setToolTip(
@@ -1431,11 +1436,20 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
         // A node that writes or publishes textures shows them in the texture viewer.
         QJsonObject graph;
+        const QVector<RenderGraphHistoryLocation> path = mCanvas->GetHistory().GetPath();
         if (mTextureViewerOrNull != nullptr && mResourceInspectorOrNull->IsPinned() == false &&
-            mDocument.GetGraph(mSelectedFile, graph) == true)
+            path.isEmpty() == false && path.first().File == mDocument.GetRootGraph() &&
+            mDocument.GetGraph(path.first().File, graph) == true)
         {
-            static_cast<void>(
-                mTextureViewerOrNull->SelectCanvasNode(graph.value(QStringLiteral("id")).toString(), node));
+            QString prefix = graph.value(QStringLiteral("id")).toString();
+            for (const RenderGraphHistoryLocation& location : path)
+            {
+                if (location.Instance.isEmpty() == false)
+                {
+                    prefix += QLatin1Char('/') + location.Instance;
+                }
+            }
+            static_cast<void>(mTextureViewerOrNull->SelectCanvasNode(prefix, node));
         }
 #endif
     });
@@ -1668,6 +1682,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         Q_EMIT RenderProblemChanged();
         Q_EMIT CommandsChanged();
     });
+    mDebugPanelOrNull = new ViewportDebugPanel(*this, *mPreviewOrNull);
+    connect(mPreviewOrNull, &RenderGraphPreview::DebugChanged, this, [this]() { mPreviewPump.Wake(); });
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::renderPreview);
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::schedulePreviewSourcesRefresh);
     connect(mPreviewOrNull,
@@ -2116,6 +2132,12 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mResolvedSdk.clear();
     mSourceDocument.ResetBinding();
     mResourceInspectorOrNull->Reset();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mTextureViewerOrNull != nullptr)
+    {
+        mTextureViewerOrNull->Reset();
+    }
+#endif
     // The canvas reads mDocument for its cards and selection, so empty it before the document it shows.
     mCanvas->ShowConfiguration({}, {});
     mCanvas->GetHistory().Reset();
@@ -2314,6 +2336,12 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mSourceDocument.ResetBinding();
     mCanvas->ShowConfiguration({}, {});
     mResourceInspectorOrNull->Reset();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mTextureViewerOrNull != nullptr)
+    {
+        mTextureViewerOrNull->Reset();
+    }
+#endif
     mDocument = document;
     const bool hasReadScripts = mDocument.SetScriptProject(mProjectRoot) == RenderGraphDocumentStatus::Ok;
     // Another document may repeat the previous one's revision.
@@ -4430,12 +4458,26 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                               candidate.value(invocation).toObject().value(QStringLiteral("coverage")) ||
                           previous.value(invocation).toObject().value(QStringLiteral("mode")) !=
                               candidate.value(invocation).toObject().value(QStringLiteral("mode"))));
-                    const RenderGraphDocumentStatus status = mDocument.ReplaceNode(mSelectedFile,
-                                                                                   mSelectedConfiguration,
-                                                                                   candidate,
-                                                                                   &error,
-                                                                                   newShaderLanguage,
-                                                                                   newShaderFolder);
+                    ShaderResourceEdit repair;
+                    const QString file = mSelectedFile;
+                    const QString configuration = mSelectedConfiguration;
+                    const bool canApply = ReviewPipelineResourceEdit(*editor,
+                                                                     mDocument,
+                                                                     file,
+                                                                     configuration,
+                                                                     previous,
+                                                                     candidate,
+                                                                     repair,
+                                                                     error);
+                    const RenderGraphDocumentStatus status =
+                        canApply == true ? mDocument.ApplyPipeline(file,
+                                                                   configuration,
+                                                                   candidate,
+                                                                   &error,
+                                                                   newShaderLanguage,
+                                                                   newShaderFolder,
+                                                                   repair.File.isEmpty() == true ? nullptr : &repair)
+                                         : RenderGraphDocumentStatus::InvalidEdit;
                     if (status != RenderGraphDocumentStatus::Ok)
                     {
                         mStatus->setText(error);
@@ -5098,12 +5140,20 @@ void RendererWorkspace::updateSourceInterfaceContents()
     const QByteArray manifest = mDocument.GetDraft(manifestFile());
     RenderGraphShaderAssistance* assistanceOrNull = activeShaderAssistance();
     const QJsonArray resources = assistanceOrNull == nullptr ? QJsonArray{} : assistanceOrNull->GetResourceApi();
+    const RenderGraphShaderTarget target = getBindingTarget();
+    mPassBindings->Refresh(mDocument,
+                           target,
+                           resources,
+                           assistanceOrNull != nullptr && assistanceOrNull->HasCurrentResourceApi() == true);
     const QByteArray source = mDocument.GetDraft(file);
     bool canAddBufferAccess = false;
     for (const QJsonValueConstRef entry : resources)
     {
-        canAddBufferAccess =
-            canAddBufferAccess || entry.toObject().value(QStringLiteral("needs_upgrade")).toBool() == true;
+        if (target.Program.isEmpty() == true || entry.toObject().value(QStringLiteral("program")) == target.Program)
+        {
+            canAddBufferAccess =
+                canAddBufferAccess == true || entry.toObject().value(QStringLiteral("needs_upgrade")).toBool() == true;
+        }
     }
     for (const QJsonValueConstRef entry : FindShaderBufferCallbacks(manifest, file))
     {
@@ -5112,6 +5162,10 @@ void RendererWorkspace::updateSourceInterfaceContents()
             break;
         }
         const QJsonObject callback = entry.toObject();
+        if (target.Program.isEmpty() == false && callback.value(QStringLiteral("id")) != target.Program)
+        {
+            continue;
+        }
         QString ignored;
         const QByteArray updated = AddShaderBufferParameter(source,
                                                             callback.value(QStringLiteral("function")).toString(),
@@ -5129,7 +5183,9 @@ void RendererWorkspace::updateSourceInterfaceContents()
             sources.insert(QDir::cleanPath(draftFile), mDocument.GetDraft(draftFile));
         }
     }
-    UpdateShaderInterfaceView(*mSourceInterface, file, DescribeShaderInterface(manifest, file, sources, resources));
+    UpdateShaderInterfaceView(*mSourceInterface,
+                              file,
+                              DescribeShaderInterface(manifest, file, sources, resources, target.Program));
 }
 
 void RendererWorkspace::renderSourceStatus()
@@ -6055,6 +6111,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         }
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mDebugPanelOrNull->AddActions(menu);
     // Canvas parity: capture is reachable here as well as from the Ray Paths panel.
     const QString kind = node.value(QStringLiteral("kind")).toString();
     const bool isRayNode = kind == QStringLiteral("RayTracingPipeline") ||

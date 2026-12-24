@@ -2106,6 +2106,39 @@ Browser builds and native builds without `LUDUS_EDITOR_RENDER_PREVIEW` explain
 why rendering is unavailable. The game adapter chooses the trusted preview for
 the open World; it does not introduce another authoring workspace.
 
+### Pause the World graph and inspect a pixel
+
+In a native World viewport, open **Rendering → World Graph**. The same
+commands appear under **World Graph** when you right-click a Renderer canvas
+node or the canvas background. They operate on the configuration drawing the
+World, even with Properties hidden.
+
+1. Choose **Pause**. A frame already submitted finishes first. The viewport
+   keeps its image and opens the pixel inspector. **Inspect Pixel…** also
+   pauses and reopens the inspector if you closed it.
+2. Click inside the rendered image. The panel lists each output and named
+   intermediate texture at that position. Coordinates start at the top left
+   of each texture and account for different target sizes. **Copy all**
+   includes the frame index, generation, World revision and sample count
+   for a ray frame. You can also select individual lines.
+3. Choose **Step** to draw once with the current World, camera, configuration
+   and extent. A progressive graph advances one sample. After an edit that
+   restarts live accumulation, the next step starts a new sequence. The
+   previous image stays visible while the replacement prepares or if it
+   fails. Fix any reported build problem, rebuild and step again.
+4. Choose **Resume** to return to live rendering. Closing the panel alone
+   leaves the graph paused.
+
+Values come from the graph attachments before the viewer applies exposure,
+range mapping or overlays. RGBA8Unorm shows the stored bytes and normalized
+channels. Depth32Float shows depth and its exact bits. A display-encoded
+target already contains the graph's display transform. Inspect a linear
+intermediate to see the values before that transform. Discarded or overwritten
+attachments show a reason and a repair in their row. The native reader
+cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
+an RGBA8Unorm target in the graph and account for its eight-bit precision.
+Buffers have no pixel coordinates. Pixel reads run only while paused.
+
 ### Why pixels turn magenta
 
 When the World viewport draws a project render graph, magenta pixels are the

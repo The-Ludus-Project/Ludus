@@ -1,5 +1,3 @@
-// Generated from ray_shader.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the Ray/Color render-graph callback data. The render-graph ray wrapper
 // defines these types before it includes any callback (ray_shader.slang, or scene_shader.slang for
 // scene-interface graphs), so the block names no file and the generated module includes nothing.

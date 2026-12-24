@@ -310,8 +310,8 @@ enum class CallKind : foundation::uint8
     /// An operation of a resource, such as `image.Sample(imageSampler, uv)`; lowered to the Slang
     /// method of that name, or for `GetDimensions()` to a generated helper that returns the size.
     ResourceMethod,
-    /// An `Interlocked` operation, such as `InterlockedAdd(counters[i], 1, out original)`;
-    /// SemanticModel::NodeSymbols names the intrinsic and SemanticModel::NodeParameters gives each
+    /// An `Interlocked` operation, such as `InterlockedAdd(destination = counters[i], value = 1, original =>
+    /// previous)`; SemanticModel::NodeSymbols names the intrinsic and SemanticModel::NodeParameters gives each
     /// argument's position: the destination is at zero and an `out` last one receives the original value.
     Atomic,
 };
@@ -386,6 +386,9 @@ struct SemanticModel final
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.
     foundation::usize DroppedDiagnosticCount = 0;
+    /// True when the flow rules ran, such as definite assignment. They read only a model without
+    /// name, type or call errors; when false, their absence from Diagnostics proves nothing.
+    bool HasFlowResults = false;
 };
 
 /// How LUSL style rules (naming and bare `bool` operands) report.
@@ -402,18 +405,24 @@ enum class StyleSetting : foundation::uint8
 /// @brief How calls with `out` or `inout` parameters bind their arguments; see "Directional argument
 /// bindings" in docs/architecture/shading-language.md.
 ///
-/// `name = input`, `name => output` and `name <=> state` are accepted under both rules.
+/// `name = input`, `name => output` and `name <=> state` are accepted under both rules. A label may
+/// still carry the prefix its parameter's name dropped, `outRadiance` for `radiance`: it binds the
+/// same parameter, and Directional reports it as a `legacy-argument-name`.
 enum class ArgumentRule : foundation::uint8
 {
-    /// Also accept positional and marked arguments, `Trace(ray, out radiance)` and
+    /// The rule before named arguments were required, for reading sources that have not migrated:
+    /// also accept positional and marked arguments, `Trace(ray, out radiance)` and
     /// `Trace(ray = ray, outRadiance = out radiance)`, and require the `out`/`inout` prefixes of
-    /// parameter names. The default until shipped sources migrate.
+    /// parameter names. PlanArgumentMigration rewrites such sources.
     Compatible,
     /// When the selected function has an `out` or `inout` parameter, every argument the call supplies
     /// is named and its operator states the direction. Parameter names carry no direction prefix.
-    /// Calls with inputs only stay positional or named. An error at every style setting.
+    /// Calls with inputs only stay positional or named. An error at every style setting; the default.
     Directional,
 };
+
+/// CheckOptions::UnfinishedCall when every call is complete.
+inline constexpr foundation::uint32 NO_UNFINISHED_CALL = 0xffffffffU;
 
 /// Options of Check.
 struct CheckOptions final
@@ -421,11 +430,16 @@ struct CheckOptions final
     /// How style rules report; language rules are errors regardless.
     StyleSetting Style = StyleSetting::Strict;
     /// How calls with writable parameters bind their arguments.
-    ArgumentRule Arguments = ArgumentRule::Compatible;
+    ArgumentRule Arguments = ArgumentRule::Directional;
     /// Most template specializations the translation unit may create. Values above
     /// MAX_SPECIALIZATIONS mean MAX_SPECIALIZATIONS. A call that needs one more is a
     /// `specialization-budget` error, so a package keeps its compile cost within what it declared.
     foundation::usize SpecializationBudget = MAX_SPECIALIZATIONS;
+    /// For editors: the byte offset in request file 0 of the function name of one call the author is
+    /// still writing. That call may leave out required arguments; every other rule applies to the
+    /// arguments it has. When only its missing arguments could tell several overloads apart, the call
+    /// is ambiguous. NO_UNFINISHED_CALL, the default, checks every call completely.
+    foundation::uint32 UnfinishedCall = NO_UNFINISHED_CALL;
 };
 
 /// @brief Check the types, names and calls of a parsed translation unit.

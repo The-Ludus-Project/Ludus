@@ -17,6 +17,7 @@
 #include "internal/diagnostic_sink.hpp"
 #include "internal/fix_builder.hpp"
 #include "internal/intrinsics.hpp"
+#include "internal/parameter_name.hpp"
 #include "internal/scope_table.hpp"
 #include "internal/slang_names.hpp"
 #include "internal/token_text.hpp"
@@ -72,6 +73,8 @@ constexpr uint32 NO_INDEX = 0xffffffffU;
 constexpr usize MAX_PARAMETER_SUGGESTION_LENGTH = 64;
 /// Maximum edit distance accepted when suggesting a misspelled parameter name.
 constexpr uint32 MAX_PARAMETER_SPELLING_DISTANCE = 3;
+/// Overload rank of a label with a dropped prefix: above every sum of constant adaptations.
+constexpr uint32 PREFIXED_LABEL_RANK = (MAX_FUNCTION_PARAMETERS + 1) * 2;
 /// Minimum ratio divisor between parameter length and edit distance for spelling suggestions.
 constexpr usize PARAMETER_SPELLING_RATIO_DIVISOR = 3;
 
@@ -315,6 +318,7 @@ public:
         // Flow and style rules read a complete, consistent model, so they run only after it checks.
         if (mSink.HasErrors() == false && mSink.HasOutOfMemory() == false && mIsFatal == false)
         {
+            mModel.HasFlowResults = true;
             const internal::AnalysisInputs inputs{mRequest, mInput, mTree, mModel};
             if (internal::AnalyzeFlow(inputs, mSink) == false || internal::AnalyzeAtomics(inputs, mSink) == false ||
                 internal::AnalyzeSpaces(inputs, mSink) == false)
@@ -6342,7 +6346,7 @@ private:
                callee,
                ComposeMessage("Metal fast math can fold '",
                               name,
-                              "'; include FoundationMath's math.luslh and use ",
+                              "'; include FoundationMath's foundation_math.luslh and use ",
                               repair,
                               " on each float32 component"),
                isScalarFloat == true ? fix.GetFix() : DiagnosticFix{});
@@ -7055,11 +7059,14 @@ private:
         uint32 bestConversions = 0;
         uint32 ties = 0;
         uint32 candidateCount = 0;
+        uint32 unfinishedCount = 0;
         bool isConstraintFailure = false;
         Array<uint32> tied;
         Array<internal::BindingResult> tiedBindings;
         internal::BindingResult bestBinding;
         internal::BindingResult lastFailure;
+        uint32 unfinished = NO_SYMBOL;
+        internal::BindingResult unfinishedBinding;
         foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS> parameters{};
         for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
         {
@@ -7075,6 +7082,13 @@ private:
             if (isViable == false)
             {
                 lastFailure = binding;
+                // Binding stops at a missing argument only after every written one binds.
+                if (binding.Failure == internal::BindingFailure::Missing && isUnfinishedCall(node) == true)
+                {
+                    ++unfinishedCount;
+                    unfinished = candidate;
+                    unfinishedBinding = binding;
+                }
                 continue;
             }
             if (satisfiesConstraints(candidate, binding) == false)
@@ -7083,8 +7097,10 @@ private:
                 continue;
             }
             // Fewer constant adaptations win; at equal adaptations a function beats a template, and
-            // among templates the most constrained wins.
-            const uint32 rank = binding.ConversionCount * 2 + (function.TypeParameterCount > 0 ? 1 : 0);
+            // among templates the most constrained wins. A label's dropped prefix never competes with a
+            // parameter that has the written name.
+            const uint32 rank = binding.ConversionCount * 2 + (function.TypeParameterCount > 0 ? 1 : 0) +
+                                (binding.HasPrefixedLabel == true ? PREFIXED_LABEL_RANK : 0);
             if (best == NO_SYMBOL || rank < bestConversions)
             {
                 best = candidate;
@@ -7105,7 +7121,19 @@ private:
                 return TypeTable::ERROR_TYPE;
             }
         }
+        if (best == NO_SYMBOL && unfinishedCount == 1 && satisfiesConstraints(unfinished, unfinishedBinding) == true)
+        {
+            best = unfinished;
+            bestBinding = unfinishedBinding;
+        }
         const std::string_view name = getSymbolName(head);
+        if (best == NO_SYMBOL && unfinishedCount > 1)
+        {
+            report(DiagnosticCode::AmbiguousCall,
+                   node,
+                   ComposeMessage("several overloads of '", name, "' accept the arguments written so far"));
+            return TypeTable::ERROR_TYPE;
+        }
         if (best == NO_SYMBOL && isConstraintFailure == true)
         {
             report(DiagnosticCode::TemplateDeduction,
@@ -7256,6 +7284,19 @@ private:
         return declared.TypeParameterCount == 0 || satisfiesConcepts(function, binding.TypeArguments) == true;
     }
 
+    /// True for the call CheckOptions::UnfinishedCall names by the offset of its function name.
+    [[nodiscard]] bool isUnfinishedCall(uint32 node) const noexcept
+    {
+        if (mOptions.UnfinishedCall == NO_UNFINISHED_CALL)
+        {
+            return false;
+        }
+        const uint32 callee = mTree.Nodes[firstChild(node)].Token;
+        return callee != NO_TOKEN && mInput.Tokens[callee].Location.FileIndex == 0 &&
+               mInput.Tokens[callee].ExpansionIndex == NO_EXPANSION &&
+               mInput.Tokens[callee].Location.ByteOffset == mOptions.UnfinishedCall;
+    }
+
     void fillParameterFacts(
         uint32 candidate,
         foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS>& outParameters) const noexcept
@@ -7271,6 +7312,12 @@ private:
             outParameters[p].CanTakeInitializer =
                 getType(declared.Type).Kind == TypeKind::Struct && isOpaque(declared.Type) == false;
             outParameters[p].TypeParameter = findTypeParameterPosition(candidate, declared.Type);
+            // A Slang declaration keeps the names of its module, so a label must match them exactly.
+            outParameters[p].PrefixDirection =
+                function.IsExtern == true ? ParameterDirection::Unmarked : declared.Direction;
+            outParameters[p].CanOmitPrefix =
+                function.IsExtern == false && mOptions.Arguments == ArgumentRule::Compatible;
+            outParameters[p].IsBoolean = declared.Type == mTypes.GetScalar(ScalarKind::Bool);
         }
     }
 
@@ -7438,9 +7485,14 @@ private:
             for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
             {
                 const Symbol& declared = mModel.Symbols[candidate];
+                fillParameterFacts(candidate, parameters);
                 for (uint32 p = 0; p < declared.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
                 {
-                    if (getSymbolName(mModel.Members[declared.FirstMember + p]) == facts[i].Name)
+                    if (parameters[p].Name == facts[i].Name ||
+                        internal::IsPrefixedNameOf(facts[i].Name,
+                                                   parameters[p].Name,
+                                                   parameters[p].PrefixDirection,
+                                                   parameters[p].IsBoolean) == true)
                     {
                         isKnownInAnyOverload = true;
                         break;
@@ -7735,27 +7787,8 @@ private:
                 return;
             }
             case internal::BindingFailure::TypeMismatch: {
-                // Find the parameter the failing argument would bind, and report the conversion.
-                uint32 position = 0;
-                const std::string_view argumentName = spell(getNode(argument).Token);
-                if (argumentName.empty() == true)
-                {
-                    for (uint32 i = 0; i < failure.FailingArgument && i < arguments.GetSize(); ++i)
-                    {
-                        position += getNode(arguments[i]).Token == NO_TOKEN ? 1 : 0;
-                    }
-                }
-                else
-                {
-                    for (uint32 p = 0; p < declared.MemberCount; ++p)
-                    {
-                        if (getSymbolName(mModel.Members[declared.FirstMember + p]) == argumentName)
-                        {
-                            position = p;
-                        }
-                    }
-                }
-                const Symbol& parameter = mModel.Symbols[mModel.Members[declared.FirstMember + position]];
+                const Symbol& parameter =
+                    mModel.Symbols[mModel.Members[declared.FirstMember + failure.FailingParameter]];
                 const uint32 value = firstChild(argument);
                 if (getKind(value) == SyntaxKind::InitializerList)
                 {
@@ -7842,7 +7875,8 @@ private:
                    : NO_TOKEN;
     }
 
-    /// The fix that writes `argument` as `name = value`, `name => value` or `name <=> value`.
+    /// The fix that writes `argument` as `name = value`, `name => value` or `name <=> value`, with the
+    /// parameter's current name.
     [[nodiscard]] DiagnosticFix makeBindingFix(uint32 argument, const ParameterContract& contract) const noexcept
     {
         const SyntaxNode& syntax = getNode(argument);
@@ -7850,6 +7884,10 @@ private:
         internal::FixBuilder fix(mRequest, mInput);
         if (syntax.Binding != ArgumentBinding::Positional)
         {
+            if (spell(syntax.Token) != contract.Name)
+            {
+                fix.Replace(syntax.Token, contract.Name);
+            }
             // The operator follows the label.
             fix.Replace(syntax.Token + 1, spellBinding(contract.Direction));
             if (mark != NO_TOKEN)
@@ -7977,6 +8015,20 @@ private:
         {
             reportDirection(argument, contract);
             return false;
+        }
+        if (isDirectional == true && spell(syntax.Token) != contract.Name)
+        {
+            reportArgument(DiagnosticCode::LegacyArgumentName,
+                           argument,
+                           ComposeMessage("this parameter is now named '",
+                                          contract.Name,
+                                          "'; write '",
+                                          contract.Name,
+                                          " ",
+                                          spellBinding(contract.Direction),
+                                          " value'"),
+                           makeBindingFix(argument, contract));
+            return true;
         }
         if (isDirectional == true && findMark(argument) != NO_TOKEN)
         {

@@ -74,6 +74,14 @@ CheckOptions MakeDirectional(StyleSetting style = StyleSetting::Strict)
     return options;
 }
 
+CheckOptions MakeCompatible(StyleSetting style = StyleSetting::Off)
+{
+    CheckOptions options;
+    options.Style = style;
+    options.Arguments = ArgumentRule::Compatible;
+    return options;
+}
+
 std::string MakeCaller(std::string_view body)
 {
     std::string text(PRELUDE);
@@ -178,8 +186,7 @@ void RequireOrder(const std::string& text, std::initializer_list<std::string_vie
 
 TEST_CASE("LUSL directional bindings check under both argument rules", "[shader-language][directional]")
 {
-    CheckOptions compatible;
-    compatible.Style = StyleSetting::Off;
+    const CheckOptions compatible = MakeCompatible();
     for (const CheckOptions& options : {compatible, MakeDirectional(StyleSetting::Off)})
     {
         // Both sides are written even when they have the same name.
@@ -283,8 +290,7 @@ TEST_CASE("LUSL argument diagnostics carry spans and converging repairs", "[shad
     RequireRepairs("bool isHit = Trace(ray = ray, radiance => out radiance, queries <=> queries);", expected);
 
     // Under the compatible rule the repair keeps the form the author uses.
-    CheckOptions compatible;
-    compatible.Style = StyleSetting::Off;
+    const CheckOptions compatible = MakeCompatible();
     RequireRepairs("bool isHit = Trace(ray, radiance, queries);",
                    "Trace(ray, out radiance, inout queries)",
                    compatible);
@@ -324,8 +330,7 @@ void Caller()
 )";
     const CheckedSource directional(text, MakeDirectional());
     INFO(directional.DescribeDiagnostics());
-    CheckOptions compatible;
-    compatible.Style = StyleSetting::Off;
+    const CheckOptions compatible = MakeCompatible();
     const CheckedSource positional(text, compatible);
     // The same selection, or the same ambiguity, whichever operator is written.
     const std::string other = std::string(text).replace(text.find("result => b"), 11, "result <=> b");
@@ -359,7 +364,7 @@ TEST_CASE("LUSL directional rule drops the direction prefix from parameter names
     const CheckedSource clean(text, MakeDirectional());
     INFO(clean.DescribeDiagnostics());
     CHECK(clean.GetStatus() == Status::Ready);
-    const CheckedSource compatible(text);
+    const CheckedSource compatible(text, MakeCompatible(StyleSetting::Strict));
     CHECK(compatible.CountDiagnostics(DiagnosticCode::NamingStyle) == 3);
 
     const std::string bad =
@@ -396,10 +401,106 @@ extern slang
     CHECK(prefixed.CountDiagnostics(DiagnosticCode::NamingStyle) == 1);
 }
 
+TEST_CASE("LUSL labels with a dropped prefix select the renamed parameter", "[shader-language][directional]")
+{
+    const CheckOptions directional = MakeDirectional(StyleSetting::Off);
+    const CheckOptions compatible = MakeCompatible();
+    const std::string_view legacy =
+        "bool isHit = Trace(ray = ray, outRadiance = out radiance, inoutQueries = inout queries);";
+    const std::string_view expected = "Trace(ray = ray, radiance => radiance, queries <=> queries)";
+    // A copied project that still writes the old names keeps working while it is read with the old rule.
+    RequireValid(legacy, compatible);
+    RequireError(legacy, DiagnosticCode::LegacyArgumentName);
+    RequireRepairs(legacy, expected);
+    RequireRepairs("bool isHit = Trace(ray = ray, outRadiance => radiance, inoutQueries <=> queries);", expected);
+    RequireError("bool isHit = Trace(ray = ray, radiance => radiance, outRadiance => radiance, queries <=> queries);",
+                 DiagnosticCode::DuplicateArgument);
+    // Only the prefix of the parameter's own direction, and only on a writable parameter, was ever dropped.
+    for (const CheckOptions& options : {compatible, directional})
+    {
+        RequireError("bool isHit = Trace(ray = ray, inoutRadiance => radiance, queries <=> queries);",
+                     DiagnosticCode::UnknownNamedArgument,
+                     options);
+        RequireError("bool isHit = Trace(outRay = ray, radiance => radiance, queries <=> queries);",
+                     DiagnosticCode::UnknownNamedArgument,
+                     options);
+    }
+
+    const std::string text = MakeCaller(legacy);
+    const CheckedSource checked(text, directional);
+    const Diagnostic* diagnosticOrNull = checked.FindDiagnosticOrNull(DiagnosticCode::LegacyArgumentName);
+    REQUIRE(diagnosticOrNull != nullptr);
+    CHECK(text.substr(diagnosticOrNull->Location.ByteOffset, diagnosticOrNull->SpanBytes) ==
+          "outRadiance = out radiance");
+    CHECK(Contains(std::string(diagnosticOrNull->Message.GetView()), "write 'radiance => value'"));
+}
+
+TEST_CASE("LUSL labels prefer the overload that has the written name", "[shader-language][directional]")
+{
+    const std::string_view text = R"(void Load(out float32 outValue, in float32 scale = 1.0)
+{
+    outValue = scale;
+}
+void Load(out float32 value, in uint32 index = 1)
+{
+    value = float32(index);
+}
+void Caller()
+{
+    float32 result = 0.0;
+    Load(outValue => result);
+    Load(value => result);
+}
+)";
+    for (const CheckOptions& options : {MakeCompatible(), MakeDirectional(StyleSetting::Off)})
+    {
+        const CheckedSource checked(std::string(text), options);
+        INFO(checked.DescribeDiagnostics());
+        CHECK(checked.GetStatus() == Status::Ready);
+    }
+}
+
+TEST_CASE("LUSL extern Slang functions keep their own labels", "[shader-language][directional]")
+{
+    const std::string_view source = R"(extern slang
+{
+    void TraceRay(in float32 range, out float32 outDistance);
+    void MeasureRay(in float32 range, out float32 distance);
+};
+float32 Caller(in float32 range)
+{
+    float32 hit = 0.0;
+    TraceRay(range = range, outDistance => hit);
+    return hit;
+}
+)";
+    const CheckedSource exact(std::string(source), MakeDirectional());
+    INFO(exact.DescribeDiagnostics());
+    CHECK(exact.GetStatus() == Status::Ready);
+    std::string renamed(source);
+    renamed.replace(renamed.find("TraceRay(range ="), std::string_view("TraceRay").size(), "MeasureRay");
+    const CheckedSource checked(renamed, MakeDirectional());
+    CHECK(checked.FindDiagnosticOrNull(DiagnosticCode::UnknownNamedArgument) != nullptr);
+    CHECK(checked.FindDiagnosticOrNull(DiagnosticCode::LegacyArgumentName) == nullptr);
+}
+
+TEST_CASE("LUSL style reports a prefix that repeats the direction", "[shader-language][directional]")
+{
+    const std::string text = "void F(out float32 outAreaWorld, inout uint32 inoutSeed, in float32 outgoing)\n{\n"
+                             "    outAreaWorld = outgoing;\n    inoutSeed = inoutSeed + 1;\n}\n";
+    const CheckedSource checked(text, MakeDirectional());
+    const std::string described = checked.DescribeDiagnostics();
+    INFO(described);
+    CHECK(checked.CountDiagnostics(DiagnosticCode::NamingStyle) == 2);
+    CHECK(Contains(described, "'areaWorld'"));
+    CHECK(Contains(described, "'seed'"));
+    const CheckedSource compatible(text, MakeCompatible(StyleSetting::Strict));
+    CHECK(compatible.GetStatus() == Status::Ready);
+}
+
 TEST_CASE("LUSL atomic arguments have stable labels", "[shader-language][directional]")
 {
-    CheckOptions compatible;
-    compatible.Style = StyleSetting::Off;
+    const CheckOptions compatible = MakeCompatible();
     for (const CheckOptions& options : {compatible, MakeDirectional(StyleSetting::Off)})
     {
         // Without an original value the operation has no writable parameter.
@@ -510,4 +611,43 @@ void Set(in uint32 value, out uint32 result)
     CHECK(language::LowerToSlang(snapshot.GetRequest(), options, result) == Status::Failed);
     REQUIRE(result.Diagnostics.IsEmpty() == false);
     CHECK(result.Diagnostics[0].Code == DiagnosticCode::InvalidAtomic);
+}
+
+TEST_CASE("An unfinished call may leave out required arguments", "[shader-language][directional]")
+{
+    // `|` marks the function name of the call the author is still writing.
+    const auto check = [](const std::string& body) {
+        std::string text = std::string(PRELUDE) + "void Overload(in uint32 count, in uint32 size)\n{\n}\n" +
+                           "void Overload(in uint32 count, in float32 weight)\n{\n}\n" +
+                           "void Caller(in Ray ray, inout Queries queries)\n{\n    " + body + "\n}\n";
+        CheckOptions options = MakeDirectional(StyleSetting::Off);
+        const usize mark = text.find('|');
+        if (mark != std::string::npos)
+        {
+            text.erase(mark, 1);
+            options.UnfinishedCall = static_cast<ludus::foundation::uint32>(mark);
+        }
+        return CheckedSource(text, options);
+    };
+    const CheckedSource complete = check("Trace(queries <=> queries);");
+    CHECK(complete.HasDiagnostic(DiagnosticCode::MissingArgument) == true);
+    CHECK(complete.GetModel().HasFlowResults == false);
+
+    const CheckedSource unfinished = check("|Trace(queries <=> queries);");
+    INFO(unfinished.DescribeDiagnostics());
+    CHECK(unfinished.GetStatus() == Status::Ready);
+    CHECK(unfinished.GetModel().HasFlowResults == true);
+
+    // The written arguments keep every rule: direction, types, initialization and overlap.
+    CHECK(check("|Trace(queries => queries);").GetStatus() == Status::Failed);
+    CHECK(check("|Trace(queries <=> ray);").GetStatus() == Status::Failed);
+    const CheckedSource uninitialized = check("Queries local;\n    |Trace(queries <=> local);");
+    CHECK(uninitialized.GetStatus() == Status::Failed);
+    CHECK(uninitialized.GetModel().HasFlowResults == true);
+
+    // The option names one call, and only its missing arguments could choose between the overloads.
+    CHECK(check("|Trace(queries <=> queries);\n    Trace(ray = ray);").HasDiagnostic(DiagnosticCode::MissingArgument) ==
+          true);
+    CHECK(check("|Overload(count = 1);").HasDiagnostic(DiagnosticCode::AmbiguousCall) == true);
+    CHECK(check("|Overload(count = 1, size = 2);").GetStatus() == Status::Ready);
 }

@@ -12,11 +12,11 @@ static const float32 PARALLEL_COSINE_TOLERANCE = 0.000001;
 
 bool TryIntersectTriangle(in Ray ray,
                           in TriangleData triangle,
-                          out float32 outDistanceWorld,
-                          out float32x2 outBarycentric)
+                          out float32 distanceWorld,
+                          out float32x2 barycentric)
 {
-    outDistanceWorld = 0.0;
-    outBarycentric = float32x2(0.0);
+    distanceWorld = 0.0;
+    barycentric = float32x2(0.0);
     if (triangle.IsValid == false)
     {
         return false;
@@ -36,22 +36,22 @@ bool TryIntersectTriangle(in Ray ray,
     float32 u = dot(offsetWorld, crossDirectionWorld) * inverseDeterminant;
     float32x3 crossOffsetWorld = cross(offsetWorld, edge1World);
     float32 v = dot(ray.DirectionWorld, crossOffsetWorld) * inverseDeterminant;
-    float32 distanceWorld = dot(edge2World, crossOffsetWorld) * inverseDeterminant;
-    if (IsFiniteBits(u) == false || IsFiniteBits(v) == false || IsFiniteBits(distanceWorld) == false || u < 0.0 ||
-        v < 0.0 || u + v > 1.0 || distanceWorld < ray.MinDistanceWorld || distanceWorld >= ray.MaxDistanceWorld)
+    float32 hitDistanceWorld = dot(edge2World, crossOffsetWorld) * inverseDeterminant;
+    if (IsFiniteBits(u) == false || IsFiniteBits(v) == false || IsFiniteBits(hitDistanceWorld) == false || u < 0.0 ||
+        v < 0.0 || u + v > 1.0 || hitDistanceWorld < ray.MinDistanceWorld || hitDistanceWorld >= ray.MaxDistanceWorld)
     {
         return false;
     }
-    outDistanceWorld = distanceWorld;
-    outBarycentric = float32x2(u, v);
+    distanceWorld = hitDistanceWorld;
+    barycentric = float32x2(u, v);
     return true;
 }
 
-float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     if (scene.Version != SCENE_INTERFACE_VERSION)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INTERFACE_VERSION);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INTERFACE_VERSION);
         return float32x3(0.0);
     }
     // Pixel centers keep this minimal template deterministic, without accumulation or random draws.
@@ -64,7 +64,10 @@ float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryC
         TriangleData triangle = GetTriangle(scene, triangleIndex);
         float32 distanceWorld = void;
         float32x2 barycentric = void;
-        if (TryIntersectTriangle(ray, triangle, out distanceWorld, out barycentric) == true)
+        if (TryIntersectTriangle(ray           = ray,
+                                 triangle      = triangle,
+                                 distanceWorld => distanceWorld,
+                                 barycentric   => barycentric) == true)
         {
             // Shrink the ray interval: a later, farther triangle cannot overwrite this surface.
             ray.MaxDistanceWorld = distanceWorld;
@@ -83,7 +86,7 @@ float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryC
     MaterialSample material = EvaluateMaterial(scene, hit);
     if (hit.IsValid == false || material.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0.0);
     }
     // Minimal unlit shading, showing authored materials without inventing scene lights.

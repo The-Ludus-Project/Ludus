@@ -22,6 +22,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDialog>
@@ -31,9 +32,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QLineF>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QString>
 #include <QTableWidget>
@@ -630,4 +633,205 @@ TEST_CASE("RW2 shader visits are bounded and skip unchanged locations", "[editor
     CHECK(path.at(0).File == ROOT_GRAPH);
     CHECK(path.at(1).Instance == QStringLiteral("transport"));
     CHECK(MakeRenderGraphShaderCallers(path) == target.Callers);
+}
+
+TEST_CASE("RW3 reveals both directions of a paired binding and returns to the original caller",
+          "[editor][render-graph][rw3]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    workspace.resize(1200, 800);
+    workspace.show();
+    workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"))->hide();
+    EnterInstance(canvas, QStringLiteral("transport2"));
+    const uint64 revision = workspace.GetDocument().GetRevision();
+    const QString endpoint = QStringLiteral("trace.color");
+    for (const bool isOutput : {true, false})
+    {
+        const QPointF position = canvas.GetPortPosition(endpoint, isOutput);
+        REQUIRE(position.isNull() == false);
+        canvas.centerOn(position);
+        QTimer::singleShot(0, &canvas, []() {
+            QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            REQUIRE(menuOrNull != nullptr);
+            QAction* revealOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphRevealBinding"));
+            menuOrNull->close();
+            REQUIRE(revealOrNull != nullptr);
+            revealOrNull->trigger();
+        });
+        const QPoint point = canvas.mapFromScene(position);
+        QContextMenuEvent event(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &event);
+        REQUIRE(fixture.Code.GetActiveTabOrNull() != nullptr);
+        CHECK(fixture.Code.GetActiveTabOrNull()->GetPath() == GENERATE);
+        QComboBox* bindingsOrNull = fixture.Code.findChild<QComboBox*>(QStringLiteral("shaderApiBindings"));
+        REQUIRE(bindingsOrNull != nullptr);
+        REQUIRE(bindingsOrNull->currentData().toString() == endpoint);
+        CHECK(bindingsOrNull->currentText().contains(isOutput == true ? QStringLiteral("Output trace.color")
+                                                                      : QStringLiteral("Input trace.color")) == true);
+    }
+    REQUIRE(workspace.SetShaderPinned(true) == true);
+    EnterInstance(canvas, QStringLiteral("transport"));
+    QPushButton* showOrNull = fixture.Code.findChild<QPushButton*>(QStringLiteral("shaderApiShowPort"));
+    REQUIRE(showOrNull != nullptr);
+    showOrNull->click();
+    CHECK(canvas.GetHistory().GetPath().constLast().Instance == QStringLiteral("transport2"));
+    CHECK(canvas.GetSelectedNodes() == QStringList{QString(TRACE)});
+    CHECK(workspace.GetDocument().GetRevision() == revision);
+}
+
+TEST_CASE("RW3 Details previews the named access repair and commits the linked pass and shader together",
+          "[editor][render-graph][rw3]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    EnterInstance(canvas, QStringLiteral("transport"));
+    SelectOnCanvas(canvas, TRACE);
+    RenderGraphDocument& document = workspace.GetDocument();
+    const RenderGraphSnapshot before = document.CaptureRecoverySnapshot(RenderGraphSource::Draft);
+    const uint64 revision = document.GetRevision();
+    bool hasReviewed = false;
+    QTimer::singleShot(0, &workspace, [&]() {
+        QDialog* detailsOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(detailsOrNull != nullptr);
+        REQUIRE(propertiesOrNull->isHidden() == true);
+        QLabel* errorOrNull = detailsOrNull->findChild<QLabel*>(QStringLiteral("renderGraphNodeError"));
+        REQUIRE(errorOrNull != nullptr);
+        for (const bool shouldAccept : {false, true})
+        {
+            QComboBox* accessOrNull =
+                detailsOrNull->findChild<QComboBox*>(QStringLiteral("renderGraphWritableTextureAccess"));
+            REQUIRE(accessOrNull != nullptr);
+            QTimer::singleShot(0, detailsOrNull, [shouldAccept, &hasReviewed]() {
+                QMessageBox* reviewOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                REQUIRE(reviewOrNull != nullptr);
+                CHECK(reviewOrNull->defaultButton() == reviewOrNull->button(QMessageBox::Cancel));
+                CHECK(reviewOrNull->text().contains(GENERATE) == true);
+                CHECK(reviewOrNull->detailedText().contains(QStringLiteral("+ #include \"graph_resources.luslh\"")) ==
+                      true);
+                CHECK(reviewOrNull->detailedText().contains(QStringLiteral("- float32x3 GenerateRay")) == true);
+                CHECK(reviewOrNull->detailedText().contains(QStringLiteral("trace.color")) == true);
+                CHECK(reviewOrNull->detailedText().contains(LIBRARY_CONFIGURATION) == true);
+                hasReviewed = true;
+                if (shouldAccept == true)
+                {
+                    for (QAbstractButton* button : reviewOrNull->buttons())
+                    {
+                        if (reviewOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+                        {
+                            button->click();
+                            return;
+                        }
+                    }
+                }
+                reviewOrNull->reject();
+            });
+            accessOrNull->setCurrentIndex(1);
+            if (shouldAccept == false)
+            {
+                REQUIRE(hasReviewed == true);
+                CHECK(document.GetRevision() == revision);
+                CHECK(document.CaptureRecoverySnapshot(RenderGraphSource::Draft) == before);
+                CHECK(errorOrNull->text().contains(QStringLiteral("retry")) == true);
+                hasReviewed = false;
+            }
+        }
+        CHECK(errorOrNull->text().isEmpty() == true);
+        detailsOrNull->accept();
+    });
+    REQUIRE(canvas.ActivateNode(TRACE) == true);
+    REQUIRE(hasReviewed == true);
+    CHECK(document.GetRevision() == revision + 1);
+    const RenderGraphSnapshot after = document.CaptureRecoverySnapshot(RenderGraphSource::Draft);
+    CHECK(document.GetDraft(GENERATE).contains("GenerateRayResources resources") == true);
+    CHECK(document.GetDraft(LIBRARY).contains("ShaderReadWrite") == true);
+    CHECK(ReadFile(QDir(fixture.Package).filePath(GENERATE)) == before.Files.value(GENERATE));
+    workspace.Undo();
+    CHECK(document.CaptureRecoverySnapshot(RenderGraphSource::Draft) == before);
+    workspace.Redo();
+    CHECK(document.CaptureRecoverySnapshot(RenderGraphSource::Draft) == after);
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(fixture.Package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    CHECK(reopened.GetDraft(GENERATE) == after.Files.value(GENERATE));
+    CHECK(reopened.GetDraft(LIBRARY) == after.Files.value(LIBRARY));
+}
+
+TEST_CASE("RW3 adds and wires a compute pass through the canvas with Properties hidden", "[editor][render-graph][rw3]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    QComboBox* kindsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* addOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kindsOrNull != nullptr);
+    REQUIRE(addOrNull != nullptr);
+    kindsOrNull->setCurrentText(QStringLiteral("ComputePipeline"));
+    addOrNull->click();
+    const QString pass = QStringLiteral("computepipeline");
+    const QString occupied = QDir(fixture.Package).filePath(QStringLiteral("computepipeline_shader.lusl"));
+    WriteFile(occupied, QByteArrayLiteral("// external source"));
+    QTimer::singleShot(0, &workspace, []() {
+        QDialog* detailsOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(detailsOrNull != nullptr);
+        for (const QString& part : {QStringLiteral("inputs"), QStringLiteral("outputs"), QStringLiteral("shaders")})
+        {
+            QPushButton* addRowOrNull =
+                detailsOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphAdd_") + part);
+            REQUIRE(addRowOrNull != nullptr);
+            addRowOrNull->click();
+        }
+        detailsOrNull->accept();
+    });
+    REQUIRE(canvas.ActivateNode(pass) == true);
+    const QString input = pass + QStringLiteral(".input");
+    const QString resource = pass + QStringLiteral(".resource");
+    REQUIRE(canvas.RequestLink(QStringLiteral("transport.color"), input) == true);
+    REQUIRE(canvas.RequestLink(QStringLiteral("color.texture"), resource) == true);
+    REQUIRE(canvas.RequestShaderStage(pass, QStringLiteral("shader")) == true);
+    const RenderGraphShaderTarget created = workspace.GetShaderTarget();
+    REQUIRE(created.Node == pass);
+    REQUIRE(created.Program.isEmpty() == false);
+    CHECK(workspace.GetDocument().GetDraft(created.Source).contains("ShaderMain") == true);
+    CHECK(propertiesOrNull->isHidden() == true);
+    const QByteArray manifest = workspace.GetDocument().GetDraft(MANIFEST);
+    Q_EMIT canvas.ShaderBindingRequested(resource, true, created.Slot);
+    QComboBox* bindingsOrNull = fixture.Code.findChild<QComboBox*>(QStringLiteral("shaderApiBindings"));
+    REQUIRE(bindingsOrNull != nullptr);
+    CHECK(bindingsOrNull->currentData().toString() == resource);
+    CHECK(bindingsOrNull->count() == 3);
+    CHECK(workspace.GetDocument().GetDraft(MANIFEST) == manifest);
+    CHECK(created.Source != QStringLiteral("computepipeline_shader.lusl"));
+    CHECK(ReadFile(occupied) == QByteArrayLiteral("// external source"));
+
+    // A different pass can explicitly reuse the first assignment.
+    kindsOrNull->setCurrentText(QStringLiteral("ComputePipeline"));
+    addOrNull->click();
+    const QString second = QStringLiteral("computepipeline2");
+    QTimer::singleShot(0, &workspace, [&]() {
+        QDialog* detailsOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(detailsOrNull != nullptr);
+        QPushButton* addStageOrNull = detailsOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphAdd_shaders"));
+        REQUIRE(addStageOrNull != nullptr);
+        addStageOrNull->click();
+        QTableWidget* rowsOrNull = detailsOrNull->findChild<QTableWidget*>(QStringLiteral("shaders"));
+        REQUIRE(rowsOrNull != nullptr);
+        REQUIRE(rowsOrNull->rowCount() == 1);
+        rowsOrNull->item(0, 2)->setText(created.Program);
+        detailsOrNull->accept();
+    });
+    REQUIRE(canvas.ActivateNode(second) == true);
+    REQUIRE(canvas.RequestShaderStage(second, QStringLiteral("shader")) == true);
+    CHECK(workspace.GetShaderTarget().Node == second);
+    CHECK(workspace.GetShaderTarget().Program == created.Program);
+    CHECK(workspace.GetShaderTarget().Source == created.Source);
+    CHECK(propertiesOrNull->isHidden() == true);
 }

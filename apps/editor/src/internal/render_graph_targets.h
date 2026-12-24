@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/texture_comparison.h"
 #include "internal/world_coverage.h"
 
 #include <ludus/foundation/base/types.h>
@@ -50,7 +51,9 @@ struct RenderGraphTarget final
     bool IsBuffer = false; ///< Persistent storage has metadata but is not a texture-viewer image.
     bool IsExported = false;
     bool IsSurface = false; ///< Backed by the presentation surface; never inspectable.
-    QStringList Uses;       ///< Human-readable uses, in execution order.
+    TextureTransfer Transfer = TextureTransfer::Unknown;
+    QString UnavailableReason{};
+    QStringList Uses; ///< Human-readable uses, in execution order.
 };
 
 /// Every texture of one generation, with operation and camera names when known.

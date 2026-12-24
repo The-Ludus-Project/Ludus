@@ -38,12 +38,12 @@ void ProbeRoughPair(in uint32x3 invocation : DispatchThreadId)
         {
             float32x2 restoredFirstWorld;
             float32x2 restoredSecondWorld;
-            if (MapPair(shifted.FirstPositionWorld,
-                        shifted.SecondPositionWorld,
-                        receiverWorld,
-                        receiverWorld - float32x2(parameters.SourceReceiverOffset, 0),
-                        out restoredFirstWorld,
-                        out restoredSecondWorld) == false)
+            if (MapPair(firstWorld        = shifted.FirstPositionWorld,
+                        secondWorld       = shifted.SecondPositionWorld,
+                        sourceWorld       = receiverWorld,
+                        targetWorld       = receiverWorld - float32x2(parameters.SourceReceiverOffset, 0),
+                        mappedFirstWorld  => restoredFirstWorld,
+                        mappedSecondWorld => restoredSecondWorld) == false)
             {
                 shifted.HasFailed = 1;
             }

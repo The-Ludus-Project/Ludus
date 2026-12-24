@@ -81,29 +81,40 @@ Reservoir LoadProductionGiNeighbor(in RWStructuredBuffer<uint32x4> inputWords, i
     return AreReceiversSimilar(launch, receiver, sourceReceiver) == true ? source : empty;
 }
 
-float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeProductionGiResources resources)
+float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeProductionGiResources resources)
 {
     if (HasRecordCapacity(resources.History.Words, resources.History.Words, launch, RESERVOIR_RECORD_WORDS * PRODUCTION_HISTORY_BANK_COUNT, 0) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     Reservoir result = MakeEmptyReservoir(scene, launch);
     float32x3 radiance = float32x3(0);
     Receiver receiver = 0;
-    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true)
+    if (TryTraceReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver) == true)
     {
         ShadingPoint shading = 0;
         TargetContext target = 0;
-        if (TryMakeShadingPoint(scene, receiver.Hit, -receiver.Hit.IncomingRay.DirectionWorld, inout inoutQueries, out shading) ==
+        if (TryMakeShadingPoint(scene              = scene,
+                                hit                = receiver.Hit,
+                                viewDirectionWorld = -receiver.Hit.IncomingRay.DirectionWorld,
+                                queries           <=> queries,
+                                point              => shading) ==
             true &&
-            TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
+            TryMakeTargetContext(scene = scene, receiver = receiver, queries <=> queries, target => target) == true)
         {
-            SampleRecord initial = MakeInitialGiSample(scene, launch, receiver, inout inoutQueries);
+            SampleRecord initial = MakeInitialGiSample(scene    = scene,
+                                                       launch   = launch,
+                                                       receiver = receiver,
+                                                       queries <=> queries);
             result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
             result.ReceiverBarycentric = receiver.Hit.Barycentric;
             radiance = EvaluateEmission(scene, receiver.Hit, shading.ViewDirectionWorld) +
-                EstimateDirectLighting(scene, launch, shading, PRODUCTION_OFFSET_DIMENSION_FIRST + 2, inout inoutQueries);
+                EstimateDirectLighting(scene          = scene,
+                                       launch         = launch,
+                                       shadingPoint   = shading,
+                                       dimensionFirst = PRODUCTION_OFFSET_DIMENSION_FIRST + 2,
+                                       queries       <=> queries);
             Reservoir candidates[PRODUCTION_CANDIDATE_COUNT] = void;
             Receiver receivers[PRODUCTION_CANDIDATE_COUNT] = void;
             for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
@@ -118,7 +129,7 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             {
                 if (IsFiniteBits(initial.SourcePdf) == false || initial.SourcePdf <= 0)
                 {
-                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                    FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
                 }
                 else
                 {
@@ -147,21 +158,21 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             uint32 counts[PRODUCTION_CANDIDATE_COUNT] = void;
             for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
             {
-                weights[i] = ComputeShiftedWeight(scene,
-                                                  target,
-                                                  receivers[i],
-                                                  candidates[i],
-                                                  AreSameReceiver(candidates[i], receiver),
-                                                  inout inoutQueries);
-                StreamCandidate(candidates[i].Sample,
-                                weights[i],
-                                candidates[i].CandidateCount,
-                                i,
-                                SampleGiRandom(launch, PRODUCTION_RESAMPLING_DIMENSION_FIRST + i),
-                                inout result,
-                                inout weightSum,
-                                inout selected,
-                                inout inoutQueries);
+                weights[i] = ComputeShiftedWeight(scene          = scene,
+                                                  target         = target,
+                                                  sourceReceiver = receivers[i],
+                                                  source         = candidates[i],
+                                                  isSameReceiver = AreSameReceiver(candidates[i], receiver),
+                                                  queries       <=> queries);
+                StreamCandidate(sample             = candidates[i].Sample,
+                                weight             = weights[i],
+                                candidateCount     = candidates[i].CandidateCount,
+                                candidate          = i,
+                                randomValue        = SampleGiRandom(launch, PRODUCTION_RESAMPLING_DIMENSION_FIRST + i),
+                                reservoir         <=> result,
+                                weightSum         <=> weightSum,
+                                selectedCandidate <=> selected,
+                                queries           <=> queries);
                 counts[i] = 0;
             }
             // Rao-Blackwellize the selection coin: each candidate is shaded using its own visibility-dependent Z.
@@ -182,7 +193,11 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
                         continue;
                     }
                     if (IS_RESTIR_GI_UNBIASED == false || j == i || AreSameReceiver(candidates[j], receiver) == true ||
-                        CanGenerateSample(scene, receivers[j], samplePoint, true, inout inoutQueries) == true)
+                        CanGenerateSample(scene                = scene,
+                                          receiver             = receivers[j],
+                                          samplePoint          = samplePoint,
+                                          shouldTestVisibility = true,
+                                          queries             <=> queries) == true)
                     {
                         counts[i] += candidates[j].CandidateCount;
                     }
@@ -190,7 +205,10 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
                 float32 targetValue = EvaluateTarget(target, candidates[i].Sample, samplePoint);
                 if (counts[i] > 0 && targetValue > 0)
                 {
-                    radiance += EvaluateGiIndirectContribution(scene, shading, candidates[i].Sample, inout inoutQueries) *
+                    radiance += EvaluateGiIndirectContribution(scene        = scene,
+                                                               shadingPoint = shading,
+                                                               sample       = candidates[i].Sample,
+                                                               queries     <=> queries) *
                         (weights[i] / (float32(counts[i]) * targetValue));
                 }
             }
@@ -199,18 +217,24 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             {
                 normalizationCount = counts[selected];
             }
-            FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, inout result, inout inoutQueries);
+            FinalizeReservoir(scene              = scene,
+                              target             = target,
+                              weightSum          = weightSum,
+                              normalizationCount = normalizationCount,
+                              maxCandidates      = RESTIR_GI_SPATIAL_MAX_M,
+                              reservoir         <=> result,
+                              queries           <=> queries);
             radiance = receiver.Radiance + receiver.Throughput * radiance;
         }
     }
-    else if (inoutQueries.HasFailed == false)
+    else if (queries.HasFailed == false)
     {
         radiance = receiver.Radiance;
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
-    StoreProductionGiHistory(resources.History.Words, resources.History.Words, launch, result, inoutQueries);
+    StoreProductionGiHistory(resources.History.Words, resources.History.Words, launch, result, queries);
     return radiance;
 }

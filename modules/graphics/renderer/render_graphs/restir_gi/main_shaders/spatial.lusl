@@ -9,11 +9,11 @@
 // reservoir, then neighbours chosen uniformly in a disk whose radius adapts as in section 5. Each neighbour's sample is
 // shifted with the Jacobian of Equation 11 and, for the unbiased variant, tested for visibility (lines 12-13); the
 // count Z (lines 16-19) then keeps only candidates whose visible points could have proposed the selected sample.
-float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleSpatialResources resources)
+float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ResampleSpatialResources resources)
 {
     if (HasRecordCapacity(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, RESERVOIR_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetRayLaunchPixelIndex(launch);
@@ -21,20 +21,24 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(temporal, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == false)
     {
-        FailFromStoredRecord(launch, temporal.SampleIndex, temporal.HasFailed, temporal.FailureReason, inout inoutQueries);
-        FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+        FailFromStoredRecord(launch        = launch,
+                             sampleIndex   = temporal.SampleIndex,
+                             hasFailed     = temporal.HasFailed,
+                             failureReason = temporal.FailureReason,
+                             queries      <=> queries);
+        FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, queries);
         return float32x3(0);
     }
     Reservoir previous = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, pixel);
     Receiver receiver = 0;
     TargetContext target = 0;
-    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true &&
-        TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
+    if (TryTraceReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver) == true &&
+        TryMakeTargetContext(scene = scene, receiver = receiver, queries <=> queries, target => target) == true)
     {
         if (AreSameReceiver(temporal, receiver) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
-            FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
+            FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, queries);
             return float32x3(0);
         }
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
@@ -50,27 +54,37 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
         if (hasPrevious == true)
         {
             float32 weight =
-                ComputeShiftedWeight(scene, target, previousReceiver, previous, isPreviousSameReceiver, inout inoutQueries);
-            StreamCandidate(previous.Sample,
-                            weight,
-                            previous.CandidateCount,
-                            CANDIDATE_HISTORY,
-                            SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_HISTORY),
-                            inout result,
-                            inout weightSum,
-                            inout selected,
-                            inout inoutQueries);
+                ComputeShiftedWeight(scene          = scene,
+                                     target         = target,
+                                     sourceReceiver = previousReceiver,
+                                     source         = previous,
+                                     isSameReceiver = isPreviousSameReceiver,
+                                     queries       <=> queries);
+            StreamCandidate(sample             = previous.Sample,
+                            weight             = weight,
+                            candidateCount     = previous.CandidateCount,
+                            candidate          = CANDIDATE_HISTORY,
+                            randomValue        = SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_HISTORY),
+                            reservoir         <=> result,
+                            weightSum         <=> weightSum,
+                            selectedCandidate <=> selected,
+                            queries           <=> queries);
         }
         // The pixel's own temporal reservoir belongs to this very visible point: no shift and no visibility ray.
-        StreamCandidate(temporal.Sample,
-                        ComputeShiftedWeight(scene, target, receiver, temporal, true, inout inoutQueries),
-                        temporal.CandidateCount,
-                        CANDIDATE_OWN_TEMPORAL,
-                        SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_OWN_TEMPORAL),
-                        inout result,
-                        inout weightSum,
-                        inout selected,
-                        inout inoutQueries);
+        StreamCandidate(sample             = temporal.Sample,
+                        weight             = ComputeShiftedWeight(scene          = scene,
+                                                                  target         = target,
+                                                                  sourceReceiver = receiver,
+                                                                  source         = temporal,
+                                                                  isSameReceiver = true,
+                                                                  queries       <=> queries),
+                        candidateCount     = temporal.CandidateCount,
+                        candidate          = CANDIDATE_OWN_TEMPORAL,
+                        randomValue        = SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_OWN_TEMPORAL),
+                        reservoir         <=> result,
+                        weightSum         <=> weightSum,
+                        selectedCandidate <=> selected,
+                        queries           <=> queries);
         // Section 5: more neighbours while the spatial reservoir has seen fewer than half its maximum M.
         uint32 neighborLimit = 0;
         if (IS_RESTIR_GI_SPATIAL_ENABLED == true)
@@ -109,7 +123,12 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 AreReceiversSimilar(launch, receiver, neighborReceiver) == true;
             // Lines 9-13.
             float32 weight =
-                isSimilar == true ? ComputeShiftedWeight(scene, target, neighborReceiver, neighbor, false, inout inoutQueries) : 0;
+                isSimilar == true ? ComputeShiftedWeight(scene          = scene,
+                                                         target         = target,
+                                                         sourceReceiver = neighborReceiver,
+                                                         source         = neighbor,
+                                                         isSameReceiver = false,
+                                                         queries       <=> queries) : 0;
             // Section 5: halve the radius when the neighbour provides no sample.
             if (weight <= 0)
             {
@@ -120,15 +139,15 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 continue;
             }
             // Line 14 MERGE, line 15 Q <- Q + q_n.
-            StreamCandidate(neighbor.Sample,
-                            weight,
-                            neighbor.CandidateCount,
-                            CANDIDATE_FIRST_NEIGHBOR + neighborCount,
-                            SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_FIRST_NEIGHBOR + i),
-                            inout result,
-                            inout weightSum,
-                            inout selected,
-                            inout inoutQueries);
+            StreamCandidate(sample             = neighbor.Sample,
+                            weight             = weight,
+                            candidateCount     = neighbor.CandidateCount,
+                            candidate          = CANDIDATE_FIRST_NEIGHBOR + neighborCount,
+                            randomValue        = SampleGiRandom(launch, RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_FIRST_NEIGHBOR + i),
+                            reservoir         <=> result,
+                            weightSum         <=> weightSum,
+                            selectedCandidate <=> selected,
+                            queries           <=> queries);
             neighborPixels[neighborCount] = neighborPixel;
             ++neighborCount;
         }
@@ -139,7 +158,11 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
         {
             SurfaceHit samplePoint = GetSurfaceHit(scene, result.Sample.TriangleIndex, result.Sample.Barycentric);
             if (hasPrevious == true && isPreviousSameReceiver == false && selected != CANDIDATE_HISTORY &&
-                CanGenerateSample(scene, previousReceiver, samplePoint, true, inout inoutQueries) == false)
+                CanGenerateSample(scene                = scene,
+                                  receiver             = previousReceiver,
+                                  samplePoint          = samplePoint,
+                                  shouldTestVisibility = true,
+                                  queries             <=> queries) == false)
             {
                 normalizationCount -= previous.CandidateCount;
             }
@@ -152,15 +175,25 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixels[k]);
                 Receiver neighborReceiver =
                     LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
-                if (CanGenerateSample(scene, neighborReceiver, samplePoint, true, inout inoutQueries) == false)
+                if (CanGenerateSample(scene                = scene,
+                                      receiver             = neighborReceiver,
+                                      samplePoint          = samplePoint,
+                                      shouldTestVisibility = true,
+                                      queries             <=> queries) == false)
                 {
                     normalizationCount -= neighbor.CandidateCount;
                 }
             }
         }
         // Lines 20-21.
-        FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, inout result, inout inoutQueries);
+        FinalizeReservoir(scene              = scene,
+                          target             = target,
+                          weightSum          = weightSum,
+                          normalizationCount = normalizationCount,
+                          maxCandidates      = RESTIR_GI_SPATIAL_MAX_M,
+                          reservoir         <=> result,
+                          queries           <=> queries);
     }
-    FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, queries);
     return float32x3(0);
 }

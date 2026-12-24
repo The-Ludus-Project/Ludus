@@ -21,6 +21,7 @@
 #include "internal/lusl_formatting.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -2238,7 +2239,9 @@ TEST_CASE("A LUSL diagnostic fix from luslc applies as one undoable edit and cle
 TEST_CASE("The surface receiver fix previews with Cancel as default and never applies to a changed draft",
           "[editor][text][assistance][lusl][visibility-fix]")
 {
-    const QString server = qEnvironmentVariable("LUDUS_LUSLC");
+    // The browser Editor's in-process service, and the native Editor's `luslc lsp`.
+    const bool isInProcess = GENERATE(true, false);
+    const QString server = isInProcess == true ? QStringLiteral("luslc") : qEnvironmentVariable("LUDUS_LUSLC");
     if (server.isEmpty() == true)
     {
         SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
@@ -2254,9 +2257,9 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
     const QByteArray warned =
         "#include \"scene_shader.luslh\"\r\n"
         "SceneQuery Shade(in SceneContext scene, in IncidentLightSample light,\r\n"
-        "                 inout RayQueryContext inoutQueries)\r\n{\r\n"
+        "                 inout RayQueryContext queries)\r\n{\r\n"
         "    SurfaceHit hit = GetSurfaceHit(scene, 0, float32x2(0.0));\r\n"
-        "    return TestVisibility(scene = scene, queries = inout inoutQueries,\r\n"
+        "    return TestVisibility(scene = scene, queries <=> queries,\r\n"
         "        /* \xc3\xa9\xf0\x9f\x98\x80 */ originWorld = hit.PositionWorld, light = light);\r\n"
         "}\r\n";
     QByteArray repaired = warned;
@@ -2280,7 +2283,7 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
                               {},
                               {QStringLiteral("lsp"), QStringLiteral("--root"), root},
                               {},
-                              GetLuslServerProfile());
+                              isInProcess == true ? GetInProcessLuslServerProfile() : GetLuslServerProfile());
     });
     editor.resize(900, 480);
     editor.show();
@@ -2301,7 +2304,9 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
     const auto openPreview = [&]() -> CodeWorkspaceEditPreview& {
         placeCaret();
         QMenu& menu = OpenCodeActionMenu(editor);
-        REQUIRE(menu.actions().size() == 1);
+        // The repair leads; argument migrations follow it.
+        REQUIRE(menu.actions().isEmpty() == false);
+        CHECK(menu.actions().at(0)->text() == title);
         CHECK(menu.actions().at(0)->font().bold() == true);
         ChooseCodeAction(menu, title);
         CodeWorkspaceEditPreview* previewOrNull = nullptr;
@@ -2407,8 +2412,8 @@ TEST_CASE("LUSL signature help from luslc explains visibility receivers and drop
     const QByteArray head =
         "#include \"scene_shader.luslh\"\n"
         "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
-        "                inout RayQueryContext inoutQueries)\n{\n"
-        "    SceneQuery query = TestVisibility(scene, inout inoutQueries, ";
+        "                inout RayQueryContext queries)\n{\n"
+        "    SceneQuery query = TestVisibility(scene = scene, queries <=> queries, ";
     const QByteArray tail = "\n    return float32x3(0.0);\n}\n";
     const QByteArray source = head + tail;
     MemoryCodeDocument host(source);

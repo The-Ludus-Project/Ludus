@@ -53,21 +53,21 @@ PairResult LoadRoughPairCache(in RWStructuredBuffer<uint32x4> inputWords, in uin
     return result;
 }
 
-float32x3 ShadeRoughPairFresh(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeRoughPairFresh(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     PairResult fresh = SampleRoughPairReceiver(launch);
     if (fresh.HasFailed > 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
     }
     return float32x3(fresh.Radiance);
 }
 
-float32x3 StoreRoughPairSources(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in StoreRoughPairSourcesResources resources)
+float32x3 StoreRoughPairSources(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in StoreRoughPairSourcesResources resources)
 {
     if (HasRoughPairCacheCapacity(resources.Paths.Words, launch.ExtentPixel) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return float32x3(0);
     }
     PairResult fresh = SampleRoughPairReceiver(launch);
@@ -77,11 +77,11 @@ float32x3 StoreRoughPairSources(in SceneContext scene, in RayLaunch launch, inou
     return float32x3(0);
 }
 
-float32x3 ShadeRoughPairCached(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeRoughPairCachedResources resources)
+float32x3 ShadeRoughPairCached(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeRoughPairCachedResources resources)
 {
     if (HasRoughPairCacheCapacity(resources.Paths.Words, launch.ExtentPixel) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return float32x3(0);
     }
     PairResult fresh = LoadRoughPairCache(resources.Paths.Words, launch.PositionPixel, launch.ExtentPixel);
@@ -101,7 +101,7 @@ float32x3 ShadeRoughPairCached(in SceneContext scene, in RayLaunch launch, inout
     }
     if (hasFailed > 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
     }
     return float32x3(radiance);
 }

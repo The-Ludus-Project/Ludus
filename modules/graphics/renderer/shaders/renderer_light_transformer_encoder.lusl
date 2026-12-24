@@ -11,7 +11,7 @@
 // which stays as the differential oracle (L5d wave 2).
 #include "light_transformer_encoder_layout.luslh"
 #include "light_transformer_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 StructuredBuffer<uint32x4> dispatch;
 StructuredBuffer<float32> weights;

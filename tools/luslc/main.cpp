@@ -7,7 +7,6 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/filesystem/filesystem.hpp>
-#include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/tooling/shader_compiler/compiler.hpp>
 #include <ludus/tooling/shader_language/formatter.hpp>
@@ -15,10 +14,11 @@
 #include <ludus/tooling/shader_language/pipeline.hpp>
 
 #include "language_server.hpp"
+#include "migration.hpp"
+#include "output_file.hpp"
 #include "support.hpp"
 
 #include <cerrno>
-#include <span>
 #include <string_view>
 
 #if defined(LUDUS_PLATFORM_WINDOWS)
@@ -32,11 +32,6 @@ namespace
 {
 using namespace ludus::tools::luslc;
 
-/// Process exit codes.
-constexpr int EXIT_OK = 0;
-constexpr int EXIT_FAILED = 1;
-constexpr int EXIT_USAGE = 2;
-
 /// Most `--define` values; the preprocessor admits no more.
 constexpr usize MAX_DEFINES = language::MAX_CONFIGURATION_VALUES;
 
@@ -49,18 +44,27 @@ const std::string_view USAGE =
     "                    [--max-specializations N] [--bounds-checks] [--byte-address-record STRUCT]...\n"
     "                    [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write] FILE...\n"
+    "       luslc migrate [--root DIR] [--argument-bindings compatible|directional] [--all-callers]\n"
+    "                    [--check | --write] GROUP [--group GROUP]...\n"
+    "                    GROUP: [--define NAME=VALUE]... [--include-directory DIR]... SOURCE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
-    "current directory). --argument-bindings directional requires calls with an out or inout parameter to\n"
-    "name every argument: 'name = input', 'name => output', 'name <=> state'; compatible (default) also\n"
-    "accepts positional and marked arguments. --max-specializations is the specialization budget, 1 to 256\n"
+    "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
+    "'name => output', 'name <=> state'. --argument-bindings compatible also accepts the positional and\n"
+    "marked arguments of sources from before that rule. --max-specializations is the specialization budget, 1 to 256\n"
     "(default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
     "bounds-check sites. --byte-address-record names a struct whose StructuredBuffer and\n"
     "RWStructuredBuffer are lowered to byte-address storage, for records larger than Direct3D 12's\n"
-    "2,048-byte structured-buffer element; at most 64 names. lsp serves the Language Server Protocol on\n"
+    "2,048-byte structured-buffer element; at most 64 names. migrate names the arguments of every call with\n"
+    "an out or inout parameter and prints the changes as a diff; --write applies them and --check fails when\n"
+    "there are any. It also drops the out and inout prefixes of parameter names, unless --argument-bindings\n"
+    "compatible keeps them; --all-callers says that SOURCE lists every module that includes their headers, so\n"
+    "the names of header parameters change too. Each group\n"
+    "checks its modules with its own configuration and include directories. lsp serves the Language Server Protocol "
+    "on\n"
     "standard input and output. Without --root it uses the client's workspace root.\n";
 
 struct Options final
@@ -117,21 +121,6 @@ struct Options final
     if (text == "off")
     {
         outStyle = language::StyleSetting::Off;
-        return true;
-    }
-    return false;
-}
-
-[[nodiscard]] bool ParseArgumentRule(std::string_view text, language::ArgumentRule& outRule) noexcept
-{
-    if (text == "compatible")
-    {
-        outRule = language::ArgumentRule::Compatible;
-        return true;
-    }
-    if (text == "directional")
-    {
-        outRule = language::ArgumentRule::Directional;
         return true;
     }
     return false;
@@ -312,34 +301,6 @@ struct Options final
     return hasPaths == true && (outOptions.ShouldCheck == false || outOptions.ShouldWrite == false);
 }
 
-/// Publish `text` at native path `path`, replacing it atomically.
-[[nodiscard]] bool WriteFile(std::string_view path, const Array<char>& text) noexcept
-{
-    usize slash = path.rfind('/');
-#if defined(LUDUS_PLATFORM_WINDOWS)
-    const usize backslash = path.rfind('\\');
-    if (backslash != std::string_view::npos && (slash == std::string_view::npos || backslash > slash))
-    {
-        slash = backslash;
-    }
-#endif
-    const std::string_view directory = slash == std::string_view::npos ? std::string_view(".") : path.substr(0, slash);
-    const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
-    filesystem::WriteDirectory output;
-    if (output.Open(directory.empty() == true ? std::string_view("/") : directory).Succeeded() == false)
-    {
-        return false;
-    }
-    filesystem::WriteOptions options;
-    options.MaxBytes = compiler::MAX_SOURCE_BYTES;
-    options.Sync = filesystem::SyncPolicy::PublishOnly;
-    const filesystem::PublicationResult published =
-        output.Publish(name,
-                       std::span<const uint8>(reinterpret_cast<const uint8*>(text.GetData()), text.GetSize()),
-                       options);
-    return published.Published == true;
-}
-
 [[nodiscard]] bool AppendText(std::string_view text, Array<char>& inoutText) noexcept
 {
     return inoutText.TryAddRange(ludus::foundation::BorrowedView<const char>(text.data(), text.size())) == true;
@@ -483,6 +444,21 @@ ComposeReport(const Snapshot& snapshot, const language::LoweringResult& result, 
     return true;
 }
 
+/// True when a call is written as the compatible argument rule allowed.
+[[nodiscard]] bool NeedsArgumentMigration(const Array<language::Diagnostic>& diagnostics) noexcept
+{
+    for (const language::Diagnostic& diagnostic : diagnostics)
+    {
+        if (diagnostic.Code == language::DiagnosticCode::UnnamedArgument ||
+            diagnostic.Code == language::DiagnosticCode::LegacyArgumentMark ||
+            diagnostic.Code == language::DiagnosticCode::LegacyArgumentName)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 int RunLowering(const Options& options, const filesystem::Directory& root) noexcept
 {
     Snapshot snapshot;
@@ -519,6 +495,11 @@ int RunLowering(const Options& options, const filesystem::Directory& root) noexc
     }
     if (outcome != language::Status::Ready)
     {
+        if (NeedsArgumentMigration(result.Diagnostics) == true)
+        {
+            WriteError("luslc: this source has calls from before directional arguments; 'ludus render-graph "
+                       "migrate-arguments' rewrites a render graph's sources and 'luslc migrate' other modules\n");
+        }
         return EXIT_FAILED;
     }
     if (options.Command == "check")
@@ -612,6 +593,15 @@ int main(int argc, char** argv)
     // Generated Slang is a byte stream; text mode would translate line endings.
     (void)::_setmode(STANDARD_OUTPUT, _O_BINARY);
 #endif
+    if (argc > 1 && std::string_view(argv[1]) == "migrate")
+    {
+        const int exitCode = RunMigrate(argc, argv);
+        if (exitCode == EXIT_USAGE)
+        {
+            WriteError(USAGE);
+        }
+        return exitCode;
+    }
     Options options;
     const bool isValid = ParseArguments(argc, argv, options) == true &&
                          (options.Command == "format" || options.Command == "lsp" || options.PathCount == 1) &&
@@ -628,7 +618,7 @@ int main(int argc, char** argv)
         // Base-protocol headers end in CRLF and Content-Length counts bytes; text mode would translate both.
         (void)::_setmode(STANDARD_INPUT, _O_BINARY);
 #endif
-        LanguageServerOptions server;
+        LanguageServiceOptions server;
         server.Root = options.HasRoot == true ? options.Root : std::string_view{};
         server.TranslationUnit = options.TranslationUnit;
         server.IncludeDirectories = BorrowedView<const BorrowedView<const char>>(options.IncludeDirectories.GetData(),

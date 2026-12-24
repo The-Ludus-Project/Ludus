@@ -102,7 +102,7 @@ void StoreProductionHistory(in RWStructuredBuffer<uint32x4> outputWords, in RayL
 bool TestProductionVisibility(in SceneContext scene,
                               in SurfaceHit receiver,
                               in Reservoir reservoir,
-                              inout RayQueryContext inoutQueries)
+                              inout RayQueryContext queries)
 {
     if (reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
     {
@@ -111,7 +111,7 @@ bool TestProductionVisibility(in SceneContext scene,
     SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
     if (endpoint.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return false;
     }
     const float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
@@ -128,7 +128,7 @@ bool TestProductionVisibility(in SceneContext scene,
     sample.DistanceWorld = distanceWorld;
     sample.HasFiniteEndpoint = true;
     sample.HasSample = true;
-    return TestVisibility(scene, inout inoutQueries, receiver, sample) == SceneQuery::Miss;
+    return TestVisibility(scene = scene, queries <=> queries, receiver = receiver, light = sample) == SceneQuery::Miss;
 }
 
 float32x3 EvaluateProductionShading(in SceneContext scene, in SurfaceHit receiver, in ProductionReservoir reservoir)
@@ -142,12 +142,12 @@ float32x3 EvaluateProductionShading(in SceneContext scene, in SurfaceHit receive
         reservoir.Value.Weight;
 }
 
-uint32 SampleProductionIndex(in RayLaunch launch, in RandomAddress address, in uint32 bound, inout RayQueryContext inoutQueries)
+uint32 SampleProductionIndex(in RayLaunch launch, in RandomAddress address, in uint32 bound, inout RayQueryContext queries)
 {
     uint32 value = 0;
-    if (TrySampleRandomBounded(launch.Seed, address, bound, out value) == false)
+    if (TrySampleRandomBounded(key = launch.Seed, address = address, bound = bound, outValue => value) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_RANDOM_EXHAUSTED);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_RANDOM_EXHAUSTED);
     }
     return value;
 }

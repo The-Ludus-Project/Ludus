@@ -1,5 +1,7 @@
 #include "internal/language_client.h"
 
+#include <ludus/foundation/base/core.h>
+
 #include <ludus/foundation/base/parse_number.hpp>
 
 #include <QCoreApplication>
@@ -30,6 +32,9 @@ constexpr isize MAX_HEADER_BYTES = 8192;
 constexpr isize MAX_ERROR_BYTES = 8192;
 constexpr int32 SHUTDOWN_WAIT_MILLISECONDS = 1000;
 #endif
+// Messages waiting for an in-process server. Requests replace older ones of their kind, so only a stalled event
+// loop reaches this.
+constexpr qsizetype MAX_SERVER_INPUT_MESSAGES = 256;
 constexpr int32 FULL_SYNC_KIND = 1;
 constexpr int32 INCREMENTAL_SYNC_KIND = 2;
 constexpr qsizetype MAX_SERVER_ERROR_DETAIL_UNITS = 1024;
@@ -89,6 +94,9 @@ LanguageClient::LanguageClient(QObject* parentOrNull) : QObject(parentOrNull)
             flushQueued();
         }
     });
+    mServe.setSingleShot(true);
+    mServe.setInterval(0);
+    connect(&mServe, &QTimer::timeout, this, &LanguageClient::serveQueued);
     mRestart.setSingleShot(true);
     connect(&mRestart, &QTimer::timeout, this, &LanguageClient::startProcess);
 }
@@ -124,6 +132,16 @@ void LanguageClient::stopProcess()
     mSentUri.clear();
     mSentText.clear();
     mErrorBytes = 0;
+    mServe.stop();
+    mServerInput.clear();
+    mServerOutput.clear();
+    if (mServerOrNull != nullptr)
+    {
+        // This may run inside a reply; the server goes once the event loop turns.
+        mServerOrNull->disconnect(this);
+        mServerOrNull->deleteLater();
+        mServerOrNull = nullptr;
+    }
 #if !defined(Q_OS_WASM)
     if (mProcessOrNull != nullptr)
     {
@@ -157,9 +175,172 @@ void LanguageClient::Start(const LanguageServerProfile& profile,
     startProcess();
 }
 
+void LanguageClient::startInProcess()
+{
+    Q_EMIT Starting();
+    QString reason;
+    mServerOrNull = mProfile->CreateInProcessOrNull(mArguments, this, reason);
+    if (mServerOrNull == nullptr)
+    {
+        fail(QStringLiteral("Cannot start %1. %2 %3").arg(mProfile->AssistanceNoun, reason, mProfile->StartRepair));
+        return;
+    }
+    connect(mServerOrNull, &InProcessLanguageServer::MessageWritten, this, [this](const QByteArray& body) {
+        mServerOutput.append(body);
+    });
+    sendInitialize();
+}
+
+void LanguageClient::serveQueued()
+{
+    if (mServerOrNull == nullptr || mServerInput.isEmpty() == true)
+    {
+        return;
+    }
+    const uint64 generation = mGeneration;
+    const QJsonObject message = mServerInput.takeFirst();
+    mServerOutput.clear();
+    mServerOrNull->HandleMessage(QJsonDocument(message).toJson(QJsonDocument::Compact));
+    if (mServerInput.isEmpty() == false)
+    {
+        mServe.start();
+    }
+    // A handler may stop or restart the connection: the remaining output is then stale.
+    const QList<QByteArray> output = Move(mServerOutput);
+    mServerOutput = {};
+    for (const QByteArray& body : output)
+    {
+        if (mGeneration != generation)
+        {
+            return;
+        }
+        const QJsonDocument reply = QJsonDocument::fromJson(body);
+        if (reply.isObject() == false)
+        {
+            fail(QStringLiteral("Invalid %1 response; retry assistance.").arg(mProfile->ProductName));
+            return;
+        }
+        receive(reply.object());
+    }
+}
+
+void LanguageClient::sendInitialize()
+{
+    mInitializeRequest = ++mNextRequest;
+    const QJsonObject completionItem{
+        {QStringLiteral("snippetSupport"), true},
+        {QStringLiteral("insertReplaceSupport"), true},
+        {QStringLiteral("documentationFormat"), QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}},
+        {QStringLiteral("resolveSupport"),
+         QJsonObject{{QStringLiteral("properties"),
+                      QJsonArray{QStringLiteral("documentation"),
+                                 QStringLiteral("detail"),
+                                 QStringLiteral("additionalTextEdits")}}}}};
+    const QJsonObject parameterInformation{{QStringLiteral("labelOffsetSupport"), true}};
+    const QJsonObject signatureInformation{{QStringLiteral("parameterInformation"), parameterInformation}};
+    const QJsonObject signatureHelp{{QStringLiteral("signatureInformation"), signatureInformation}};
+    // Every standard token type and modifier, decoded through the server's legend.
+    QJsonArray tokenTypes;
+    for (const char* type :
+         {"namespace", "type",     "class",      "enum",   "interface", "struct",   "typeParameter", "parameter",
+          "variable",  "property", "enumMember", "event",  "function",  "method",   "macro",         "keyword",
+          "modifier",  "comment",  "string",     "number", "regexp",    "operator", "decorator"})
+    {
+        tokenTypes.append(QLatin1StringView(type));
+    }
+    const QJsonObject semanticTokens{{QStringLiteral("requests"), QJsonObject{{QStringLiteral("full"), true}}},
+                                     {QStringLiteral("tokenTypes"), tokenTypes},
+                                     {QStringLiteral("tokenModifiers"),
+                                      QJsonArray{QStringLiteral("declaration"),
+                                                 QStringLiteral("definition"),
+                                                 QStringLiteral("readonly"),
+                                                 QStringLiteral("static"),
+                                                 QStringLiteral("deprecated"),
+                                                 QStringLiteral("defaultLibrary"),
+                                                 // Parameter directions of the LUSL service.
+                                                 QStringLiteral("in"),
+                                                 QStringLiteral("out"),
+                                                 QStringLiteral("inout"),
+                                                 QStringLiteral("label")}},
+                                     {QStringLiteral("formats"), QJsonArray{QStringLiteral("relative")}},
+                                     {QStringLiteral("overlappingTokenSupport"), false},
+                                     {QStringLiteral("multilineTokenSupport"), false}};
+    // Code action literals with the fields the light bulb reads; edits may
+    // be resolved later. Server commands are not run (no executeCommand).
+    const QJsonObject codeAction{{QStringLiteral("codeActionLiteralSupport"),
+                                  QJsonObject{{QStringLiteral("codeActionKind"),
+                                               QJsonObject{{QStringLiteral("valueSet"),
+                                                            QJsonArray{QStringLiteral(""),
+                                                                       QStringLiteral("quickfix"),
+                                                                       QStringLiteral("refactor"),
+                                                                       QStringLiteral("refactor.extract"),
+                                                                       QStringLiteral("refactor.inline"),
+                                                                       QStringLiteral("refactor.rewrite"),
+                                                                       QStringLiteral("source"),
+                                                                       QStringLiteral("source.organizeImports")}}}}}},
+                                 {QStringLiteral("isPreferredSupport"), true},
+                                 {QStringLiteral("disabledSupport"), true},
+                                 {QStringLiteral("dataSupport"), true},
+                                 {QStringLiteral("resolveSupport"),
+                                  QJsonObject{{QStringLiteral("properties"), QJsonArray{QStringLiteral("edit")}}}}};
+    const QJsonObject foldingRange{
+        {QStringLiteral("lineFoldingOnly"), true},
+        {QStringLiteral("foldingRangeKind"),
+         QJsonObject{{QStringLiteral("valueSet"),
+                      QJsonArray{QStringLiteral("comment"), QStringLiteral("imports"), QStringLiteral("region")}}}},
+        {QStringLiteral("foldingRange"), QJsonObject{{QStringLiteral("collapsedText"), true}}}};
+    const QJsonObject textDocument{
+        {QStringLiteral("synchronization"), QJsonObject{{QStringLiteral("dynamicRegistration"), false}}},
+        {QStringLiteral("documentSymbol"), QJsonObject{{QStringLiteral("hierarchicalDocumentSymbolSupport"), true}}},
+        {QStringLiteral("definition"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
+        {QStringLiteral("declaration"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
+        {QStringLiteral("typeDefinition"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
+        {QStringLiteral("implementation"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
+        {QStringLiteral("completion"), QJsonObject{{QStringLiteral("completionItem"), completionItem}}},
+        {QStringLiteral("signatureHelp"), signatureHelp},
+        {QStringLiteral("hover"),
+         QJsonObject{
+             {QStringLiteral("contentFormat"), QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}}}},
+        {QStringLiteral("publishDiagnostics"), QJsonObject{{QStringLiteral("versionSupport"), true}}},
+        {QStringLiteral("semanticTokens"), semanticTokens},
+        {QStringLiteral("foldingRange"), foldingRange},
+        {QStringLiteral("inlayHint"), QJsonObject{{QStringLiteral("dynamicRegistration"), false}}},
+        {QStringLiteral("rename"), QJsonObject{{QStringLiteral("prepareSupport"), true}}},
+        {QStringLiteral("codeAction"), codeAction}};
+    const QJsonObject capabilities{
+        {QStringLiteral("general"),
+         QJsonObject{{QStringLiteral("positionEncodings"),
+                      QJsonArray{GetLanguagePositionEncodingName(LanguagePositionEncoding::Utf8),
+                                 GetLanguagePositionEncodingName(LanguagePositionEncoding::Utf16)}}}},
+        {QStringLiteral("workspace"),
+         QJsonObject{{QStringLiteral("configuration"), true},
+                     {QStringLiteral("inlayHint"), QJsonObject{{QStringLiteral("refreshSupport"), true}}},
+                     {QStringLiteral("semanticTokens"), QJsonObject{{QStringLiteral("refreshSupport"), true}}},
+                     {QStringLiteral("workspaceEdit"),
+                      QJsonObject{{QStringLiteral("documentChanges"), true},
+                                  // An annotation that needs confirmation is previewed first.
+                                  {QStringLiteral("changeAnnotationSupport"),
+                                   QJsonObject{{QStringLiteral("groupsOnLabel"), false}}},
+                                  {QStringLiteral("resourceOperations"), QJsonArray{}},
+                                  {QStringLiteral("failureHandling"), QStringLiteral("abort")}}}}},
+        {QStringLiteral("textDocument"), textDocument},
+        {QStringLiteral("window"), QJsonObject{{QStringLiteral("workDoneProgress"), true}}}};
+    send({{QStringLiteral("id"), mInitializeRequest},
+          {QStringLiteral("method"), QStringLiteral("initialize")},
+          {QStringLiteral("params"),
+           QJsonObject{{QStringLiteral("processId"), QJsonValue::Null},
+                       {QStringLiteral("rootUri"), QUrl::fromLocalFile(mWorkspace).toString()},
+                       {QStringLiteral("capabilities"), capabilities}}}});
+}
+
 void LanguageClient::startProcess()
 {
     stopProcess();
+    if (mProfile->CreateInProcessOrNull != nullptr)
+    {
+        startInProcess();
+        return;
+    }
 #if defined(Q_OS_WASM)
     Q_EMIT Failed(QStringLiteral("%1 needs native %2; unavailable in the browser editor.")
                       .arg(mProfile->AssistanceTitle, mProfile->ProductName));
@@ -193,111 +374,7 @@ void LanguageClient::startProcess()
         }
     });
     connect(process, &QProcess::finished, this, &LanguageClient::handleExit);
-    const QString workspace = mWorkspace;
-    connect(process, &QProcess::started, this, [this, workspace]() {
-        mInitializeRequest = ++mNextRequest;
-        const QJsonObject completionItem{{QStringLiteral("snippetSupport"), true},
-                                         {QStringLiteral("insertReplaceSupport"), true},
-                                         {QStringLiteral("documentationFormat"),
-                                          QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}},
-                                         {QStringLiteral("resolveSupport"),
-                                          QJsonObject{{QStringLiteral("properties"),
-                                                       QJsonArray{QStringLiteral("documentation"),
-                                                                  QStringLiteral("detail"),
-                                                                  QStringLiteral("additionalTextEdits")}}}}};
-        const QJsonObject parameterInformation{{QStringLiteral("labelOffsetSupport"), true}};
-        const QJsonObject signatureInformation{{QStringLiteral("parameterInformation"), parameterInformation}};
-        const QJsonObject signatureHelp{{QStringLiteral("signatureInformation"), signatureInformation}};
-        // Every standard token type and modifier, decoded through the server's legend.
-        QJsonArray tokenTypes;
-        for (const char* type :
-             {"namespace", "type",     "class",      "enum",   "interface", "struct",   "typeParameter", "parameter",
-              "variable",  "property", "enumMember", "event",  "function",  "method",   "macro",         "keyword",
-              "modifier",  "comment",  "string",     "number", "regexp",    "operator", "decorator"})
-        {
-            tokenTypes.append(QLatin1StringView(type));
-        }
-        const QJsonObject semanticTokens{{QStringLiteral("requests"), QJsonObject{{QStringLiteral("full"), true}}},
-                                         {QStringLiteral("tokenTypes"), tokenTypes},
-                                         {QStringLiteral("tokenModifiers"),
-                                          QJsonArray{QStringLiteral("declaration"),
-                                                     QStringLiteral("definition"),
-                                                     QStringLiteral("readonly"),
-                                                     QStringLiteral("static"),
-                                                     QStringLiteral("deprecated"),
-                                                     QStringLiteral("defaultLibrary")}},
-                                         {QStringLiteral("formats"), QJsonArray{QStringLiteral("relative")}},
-                                         {QStringLiteral("overlappingTokenSupport"), false},
-                                         {QStringLiteral("multilineTokenSupport"), false}};
-        // Code action literals with the fields the light bulb reads; edits may
-        // be resolved later. Server commands are not run (no executeCommand).
-        const QJsonObject codeAction{
-            {QStringLiteral("codeActionLiteralSupport"),
-             QJsonObject{{QStringLiteral("codeActionKind"),
-                          QJsonObject{{QStringLiteral("valueSet"),
-                                       QJsonArray{QStringLiteral(""),
-                                                  QStringLiteral("quickfix"),
-                                                  QStringLiteral("refactor"),
-                                                  QStringLiteral("refactor.extract"),
-                                                  QStringLiteral("refactor.inline"),
-                                                  QStringLiteral("refactor.rewrite"),
-                                                  QStringLiteral("source"),
-                                                  QStringLiteral("source.organizeImports")}}}}}},
-            {QStringLiteral("isPreferredSupport"), true},
-            {QStringLiteral("disabledSupport"), true},
-            {QStringLiteral("dataSupport"), true},
-            {QStringLiteral("resolveSupport"),
-             QJsonObject{{QStringLiteral("properties"), QJsonArray{QStringLiteral("edit")}}}}};
-        const QJsonObject foldingRange{
-            {QStringLiteral("lineFoldingOnly"), true},
-            {QStringLiteral("foldingRangeKind"),
-             QJsonObject{{QStringLiteral("valueSet"),
-                          QJsonArray{QStringLiteral("comment"), QStringLiteral("imports"), QStringLiteral("region")}}}},
-            {QStringLiteral("foldingRange"), QJsonObject{{QStringLiteral("collapsedText"), true}}}};
-        const QJsonObject textDocument{
-            {QStringLiteral("synchronization"), QJsonObject{{QStringLiteral("dynamicRegistration"), false}}},
-            {QStringLiteral("documentSymbol"),
-             QJsonObject{{QStringLiteral("hierarchicalDocumentSymbolSupport"), true}}},
-            {QStringLiteral("definition"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
-            {QStringLiteral("declaration"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
-            {QStringLiteral("typeDefinition"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
-            {QStringLiteral("implementation"), QJsonObject{{QStringLiteral("linkSupport"), true}}},
-            {QStringLiteral("completion"), QJsonObject{{QStringLiteral("completionItem"), completionItem}}},
-            {QStringLiteral("signatureHelp"), signatureHelp},
-            {QStringLiteral("hover"),
-             QJsonObject{{QStringLiteral("contentFormat"),
-                          QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}}}},
-            {QStringLiteral("publishDiagnostics"), QJsonObject{{QStringLiteral("versionSupport"), true}}},
-            {QStringLiteral("semanticTokens"), semanticTokens},
-            {QStringLiteral("foldingRange"), foldingRange},
-            {QStringLiteral("inlayHint"), QJsonObject{{QStringLiteral("dynamicRegistration"), false}}},
-            {QStringLiteral("rename"), QJsonObject{{QStringLiteral("prepareSupport"), true}}},
-            {QStringLiteral("codeAction"), codeAction}};
-        const QJsonObject capabilities{
-            {QStringLiteral("general"),
-             QJsonObject{{QStringLiteral("positionEncodings"),
-                          QJsonArray{GetLanguagePositionEncodingName(LanguagePositionEncoding::Utf8),
-                                     GetLanguagePositionEncodingName(LanguagePositionEncoding::Utf16)}}}},
-            {QStringLiteral("workspace"),
-             QJsonObject{{QStringLiteral("configuration"), true},
-                         {QStringLiteral("inlayHint"), QJsonObject{{QStringLiteral("refreshSupport"), true}}},
-                         {QStringLiteral("semanticTokens"), QJsonObject{{QStringLiteral("refreshSupport"), true}}},
-                         {QStringLiteral("workspaceEdit"),
-                          QJsonObject{{QStringLiteral("documentChanges"), true},
-                                      // An annotation that needs confirmation is previewed first.
-                                      {QStringLiteral("changeAnnotationSupport"),
-                                       QJsonObject{{QStringLiteral("groupsOnLabel"), false}}},
-                                      {QStringLiteral("resourceOperations"), QJsonArray{}},
-                                      {QStringLiteral("failureHandling"), QStringLiteral("abort")}}}}},
-            {QStringLiteral("textDocument"), textDocument},
-            {QStringLiteral("window"), QJsonObject{{QStringLiteral("workDoneProgress"), true}}}};
-        send({{QStringLiteral("id"), mInitializeRequest},
-              {QStringLiteral("method"), QStringLiteral("initialize")},
-              {QStringLiteral("params"),
-               QJsonObject{{QStringLiteral("processId"), QJsonValue::Null},
-                           {QStringLiteral("rootUri"), QUrl::fromLocalFile(workspace).toString()},
-                           {QStringLiteral("capabilities"), capabilities}}}});
-    });
+    connect(process, &QProcess::started, this, &LanguageClient::sendInitialize);
     mInitializeDeadline.setRemainingTime(mProfile->RequestTimeoutMilliseconds);
     // The initialize deadline covers the start itself, before an id is assigned.
     mDeadline.start(mProfile->RequestTimeoutMilliseconds);
@@ -339,13 +416,25 @@ void LanguageClient::fail(const QString& message)
 
 void LanguageClient::send(const QJsonObject& message)
 {
+    QJsonObject envelope = message;
+    envelope.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+    if (mServerOrNull != nullptr)
+    {
+        if (mServerInput.size() == MAX_SERVER_INPUT_MESSAGES)
+        {
+            fail(QStringLiteral("%1 fell too far behind. Reduce the %2 and retry.")
+                     .arg(mProfile->AssistanceTitle, mProfile->ContextNoun));
+            return;
+        }
+        mServerInput.append(envelope);
+        mServe.start();
+        return;
+    }
 #if !defined(Q_OS_WASM)
     if (mProcessOrNull == nullptr)
     {
         return;
     }
-    QJsonObject envelope = message;
-    envelope.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
     const QByteArray body = QJsonDocument(envelope).toJson(QJsonDocument::Compact);
     if (body.size() > MAX_PROTOCOL_BYTES || mProcessOrNull->bytesToWrite() > MAX_PROTOCOL_BYTES)
     {
@@ -356,8 +445,6 @@ void LanguageClient::send(const QJsonObject& message)
     const QByteArray frame =
         QByteArrayLiteral("Content-Length: ") + QByteArray::number(body.size()) + QByteArrayLiteral("\r\n\r\n") + body;
     static_cast<void>(mProcessOrNull->write(frame));
-#else
-    static_cast<void>(message);
 #endif
 }
 
@@ -374,7 +461,12 @@ LanguageClient::PendingRequest& LanguageClient::getRequest(LanguageRequestKind k
 void LanguageClient::Cancel(LanguageRequestKind kind)
 {
     PendingRequest& request = getRequest(kind);
-    if (request.IsSent == true)
+    // An in-process server has not seen a request that is still queued: withdraw it instead.
+    const qsizetype withdrawn = mServerInput.removeIf([&request](const QJsonObject& message) {
+        return request.Id != 0 && message.value(QStringLiteral("id")).toInt() == request.Id &&
+               message.contains(QStringLiteral("method")) == true;
+    });
+    if (request.IsSent == true && withdrawn == 0)
     {
         notify(QStringLiteral("$/cancelRequest"), {{QStringLiteral("id"), request.Id}});
     }

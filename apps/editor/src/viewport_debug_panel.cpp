@@ -1,0 +1,145 @@
+#include "internal/viewport_debug_panel.h"
+
+#include "internal/render_graph_preview.h"
+#include "internal/render_graph_result_reader.h"
+#include "internal/renderer_workspace.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QHBoxLayout>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace ludus::editor
+{
+ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, RenderGraphPreview& inoutPreview)
+    : QDialog(&inoutWorkspace, Qt::Tool), mWorkspace(inoutWorkspace), mPreview(inoutPreview)
+{
+    setObjectName(QStringLiteral("viewportDebugPanel"));
+    setWindowTitle(QStringLiteral("World graph · Pixel inspector"));
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    QHBoxLayout* commands = new QHBoxLayout;
+    layout->addLayout(commands);
+    const auto addCommand = [this, commands](const QString& title, const QString& name) {
+        QAction* action = new QAction(title, this);
+        action->setObjectName(name);
+        QToolButton* button = new QToolButton(this);
+        button->setDefaultAction(action);
+        commands->addWidget(button);
+        return action;
+    };
+    mPause = addCommand(QStringLiteral("Pause"), QStringLiteral("viewportPauseGraph"));
+    mStep = addCommand(QStringLiteral("Step"), QStringLiteral("viewportStepGraph"));
+    mResume = addCommand(QStringLiteral("Resume"), QStringLiteral("viewportResumeGraph"));
+    mInspect = new QAction(QStringLiteral("Inspect Pixel…"), this);
+    mInspect->setObjectName(QStringLiteral("viewportInspectPixel"));
+    commands->addStretch();
+    QPushButton* copy = new QPushButton(QStringLiteral("Copy all"), this);
+    commands->addWidget(copy);
+    mValues = new QPlainTextEdit(this);
+    mValues->setObjectName(QStringLiteral("viewportPixelValues"));
+    mValues->setReadOnly(true);
+    layout->addWidget(mValues);
+    const auto pause = [this]() {
+        mProblem.clear();
+        mPreview.SetPaused(true);
+        reveal();
+    };
+    connect(mPause, &QAction::triggered, this, pause);
+    connect(mInspect, &QAction::triggered, this, pause);
+    connect(mStep, &QAction::triggered, this, [this]() {
+        mProblem.clear();
+        if (mWorkspace.IsBuildPending() == true)
+        {
+            mProblem = QStringLiteral("Building the selected configuration. Step again when the build finishes.");
+        }
+        else if (mWorkspace.GetRenderProblem().isEmpty() == true)
+        {
+            static_cast<void>(mPreview.Step());
+        }
+        reveal();
+    });
+    connect(mResume, &QAction::triggered, this, [this]() {
+        mProblem.clear();
+        mPreview.SetPaused(false);
+        hide();
+    });
+    connect(copy, &QPushButton::clicked, this, [this]() {
+        QApplication::clipboard()->setText(mValues->toPlainText());
+    });
+    connect(&mPreview, &RenderGraphPreview::DebugChanged, this, &ViewportDebugPanel::refresh);
+    connect(&mPreview, &RenderGraphPreview::Changed, this, &ViewportDebugPanel::refresh);
+    connect(&mPreview, &RenderGraphPreview::FramePresented, this, &ViewportDebugPanel::refresh);
+    connect(&mWorkspace, &RendererWorkspace::RenderProblemChanged, this, &ViewportDebugPanel::refresh);
+    refresh();
+}
+void ViewportDebugPanel::AddActions(QMenu& inoutMenu)
+{
+    QMenu* debug = inoutMenu.addMenu(QStringLiteral("World Graph"));
+    debug->setObjectName(QStringLiteral("viewportDebugMenu"));
+    debug->menuAction()->setToolTip(QStringLiteral("Pause the World graph, step one frame or read raw pixels."));
+    debug->addActions({mPause, mStep, mResume, mInspect});
+}
+void ViewportDebugPanel::InspectPixel(QPointF position)
+{
+    mProblem.clear();
+    mPreview.InspectPixel(position);
+    reveal();
+}
+void ViewportDebugPanel::reveal()
+{
+    refresh();
+    show();
+    raise();
+}
+void ViewportDebugPanel::refresh()
+{
+    const bool isPaused = mPreview.IsPaused();
+    mPause->setEnabled(isPaused == false);
+    mStep->setEnabled(isPaused == true && mPreview.IsStepping() == false);
+    mResume->setEnabled(isPaused);
+    if (isPaused == false)
+    {
+        return;
+    }
+    const RenderGraphCompletedRender frame = mPreview.GetPresentedRender();
+    QString text = mPreview.IsStepping() == true ? QStringLiteral("Stepping…") : QStringLiteral("Paused");
+    if (frame.Serial != 0)
+    {
+        const GraphFrameOrigin& origin = mPreview.GetPublishedOrigin();
+        text += QStringLiteral(" · Frame %1 · Generation %2 · World revision %3")
+                    .arg(frame.Serial)
+                    .arg(frame.Generation)
+                    .arg(frame.Revision);
+        if (frame.Samples != 0)
+        {
+            text += QStringLiteral(" · Samples %1").arg(frame.Samples);
+        }
+        text += QStringLiteral("\n%1 %2 · %3").arg(origin.Graph, origin.Configuration, origin.Output);
+    }
+    const QString problem = mWorkspace.GetRenderProblem();
+    const QString status = mPreview.GetDisplayStatus();
+    if (problem.isEmpty() == false)
+    {
+        text += QLatin1Char('\n') + problem;
+    }
+    if (status.isEmpty() == false && status != problem)
+    {
+        text += QLatin1Char('\n') + status;
+    }
+    if (mProblem.isEmpty() == false)
+    {
+        text += QLatin1Char('\n') + mProblem;
+    }
+    text += QStringLiteral("\n\nClick the World image for raw texels or Step to render once.\n");
+    text += mPreview.IsReadingPixel() == true ? QStringLiteral("Reading pixel…") : mPreview.GetPixelReport();
+    if (text != mValues->toPlainText())
+    {
+        mValues->setPlainText(text);
+    }
+}
+} // namespace ludus::editor

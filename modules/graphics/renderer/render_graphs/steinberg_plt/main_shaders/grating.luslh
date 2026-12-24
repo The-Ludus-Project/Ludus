@@ -176,17 +176,17 @@ bool TryGetOrderIncidentDirection(in GratingFrame frame,
                                   in float32x3 outgoingWorld,
                                   in int32 order,
                                   in float32 wavelengthOverPeriod,
-                                  out float32x3 outIncidentWorld)
+                                  out float32x3 incidentWorld)
 {
     float32x3 parallelWorld = -ProjectOntoPlane(outgoingWorld, frame.NormalWorld) +
         float32(order) * wavelengthOverPeriod * frame.GratingVectorWorld;
     float32 parallelSquared = dot(parallelWorld, parallelWorld);
     if (parallelSquared >= 1)
     {
-        outIncidentWorld = float32x3(0);
+        incidentWorld = float32x3(0);
         return false;
     }
-    outIncidentWorld = parallelWorld + frame.NormalWorld * sqrt(1 - parallelSquared);
+    incidentWorld = parallelWorld + frame.NormalWorld * sqrt(1 - parallelSquared);
     return true;
 }
 
@@ -195,33 +195,41 @@ bool TryGetOrderIncidentDirection(in GratingFrame frame,
 bool TryGetPropagatingOrders(in GratingFrame frame,
                              in float32x3 outgoingWorld,
                              in float32 wavelengthOverPeriod,
-                             out int32 outFirstOrder,
-                             out int32 outLastOrder)
+                             out int32 firstOrder,
+                             out int32 lastOrder)
 {
     float32x3 mirrorParallelWorld = -ProjectOntoPlane(outgoingWorld, frame.NormalWorld);
     float32 alongVector = dot(mirrorParallelWorld, frame.GratingVectorWorld);
     float32 alongGrooves = dot(mirrorParallelWorld, frame.GrooveWorld);
     float32 halfWidthSquared = 1 - alongGrooves * alongGrooves;
-    outFirstOrder = 0;
-    outLastOrder = -1;
+    firstOrder = 0;
+    lastOrder = -1;
     if (halfWidthSquared <= 0)
     {
         return false;
     }
     float32 halfWidth = sqrt(halfWidthSquared);
-    outFirstOrder = int32(ceil((-alongVector - halfWidth) / wavelengthOverPeriod));
-    outLastOrder = int32(floor((-alongVector + halfWidth) / wavelengthOverPeriod));
+    firstOrder = int32(ceil((-alongVector - halfWidth) / wavelengthOverPeriod));
+    lastOrder = int32(floor((-alongVector + halfWidth) / wavelengthOverPeriod));
     // The bounds are open; drop an endpoint that lies exactly on them.
     float32x3 incidentWorld = float32x3(0.0);
-    if (TryGetOrderIncidentDirection(frame, outgoingWorld, outFirstOrder, wavelengthOverPeriod, out incidentWorld) == false)
+    if (TryGetOrderIncidentDirection(frame                = frame,
+                                     outgoingWorld        = outgoingWorld,
+                                     order                = firstOrder,
+                                     wavelengthOverPeriod = wavelengthOverPeriod,
+                                     incidentWorld        => incidentWorld) == false)
     {
-        outFirstOrder += 1;
+        firstOrder += 1;
     }
-    if (TryGetOrderIncidentDirection(frame, outgoingWorld, outLastOrder, wavelengthOverPeriod, out incidentWorld) == false)
+    if (TryGetOrderIncidentDirection(frame                = frame,
+                                     outgoingWorld        = outgoingWorld,
+                                     order                = lastOrder,
+                                     wavelengthOverPeriod = wavelengthOverPeriod,
+                                     incidentWorld        => incidentWorld) == false)
     {
-        outLastOrder -= 1;
+        lastOrder -= 1;
     }
-    return outFirstOrder <= outLastOrder;
+    return firstOrder <= lastOrder;
 }
 
 /// Efficiency J_m(A_m)^2 of one order, A_m = k a (cos theta_i + cos theta_o); wavenumberAmplitude is k a.

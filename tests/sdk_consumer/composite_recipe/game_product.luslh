@@ -1,0 +1,25 @@
+// This project owns the helper. Only the call syntax differs across the two languages.
+// Thanks to Steele, Growing a Language, on extending a language through its libraries.
+// https://homepages.inf.ed.ac.uk/wadler/gj/Documents/steele-oopsla98.pdf
+#pragma once
+#define GAME_HIGH_BIAS 0
+
+#if GAME_LUSL == 1
+#    include "foundation_math.luslh"
+uint32x2 GetGameProduct(uint32 factor)
+{
+    uint32 low;
+    uint32 high;
+    MultiplyWide(a = factor, b = UINT32_MAX, outLow => low, outHigh => high);
+    return uint32x2(low, high + GAME_HIGH_BIAS);
+}
+#else
+#    include "math.slang"
+uint2 GetGameProduct(uint factor)
+{
+    uint low;
+    uint high;
+    MultiplyWide(factor, UINT32_MAX, low, high);
+    return uint2(low, high + GAME_HIGH_BIAS);
+}
+#endif

@@ -952,6 +952,16 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
         buildSettings.Tools.Validator = validator;
         renderer->SetBuildSettings(buildSettings);
     }
+    // Route the tone-mapped output directly to Export. Both builds must see this unsaved link.
+    RenderGraphDocument& document = renderer->GetDocument();
+    const QString root = document.GetRootGraph();
+    const QByteArray savedGraph = document.GetSaved(root);
+    REQUIRE(renderer->GetCanvas().RequestLink(QStringLiteral("tonemap.color"),
+                                              QStringLiteral("output.texture"),
+                                              true) == true);
+    const QByteArray linked = document.GetDraft(root);
+    REQUIRE(linked != savedGraph);
+    const QString source = code->GetActiveTabOrNull()->GetPath();
     CodeEditor& editor = code->GetActiveTabOrNull()->GetEditor();
     editor.moveCursor(QTextCursor::End);
     editor.insertPlainText(QStringLiteral("\ninvalid shader syntax\n"));
@@ -978,7 +988,12 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     QAction* undo = Action(window, QStringLiteral("document.undo"));
     REQUIRE(undo->isEnabled() == true);
     undo->trigger();
-    REQUIRE(renderer->IsDirty() == false);
+    REQUIRE(document.GetDraft(source) == document.GetSaved(source));
+    REQUIRE(document.GetDraft(root) == linked);
+    editor.moveCursor(QTextCursor::End);
+    editor.insertPlainText(QStringLiteral("\n// Direct tone-mapped output\n"));
+    const QByteArray repaired = document.GetDraft(source);
+    REQUIRE(repaired != document.GetSaved(source));
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     explorer->show();
     explorer->raise();
@@ -1006,6 +1021,12 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     renderer->AcceptResult(failed);
     CHECK(renderer->GetLastResult().IsSuccessful == true);
     CHECK(caption->text().contains(QStringLiteral("Preview failed")) == false);
+    REQUIRE(document.GetSaved(root) == savedGraph);
+    REQUIRE(renderer->Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(document.GetPackageRoot(), root) == RenderGraphDocumentStatus::Ok);
+    CHECK(reopened.GetDraft(root) == linked);
+    CHECK(reopened.GetDraft(source) == repaired);
     world->StopPreview();
     CHECK(previewOrNull->IsAttached() == false);
     REQUIRE(controller.CloseProject() == true);

@@ -35,39 +35,39 @@ float32 ComputeMisWeight(in float32 lightPdfArea,
 /// Choose a triangle of the emitter in proportion to its area, consuming one stream dimension.
 bool TrySampleEmitterTriangle(in SceneContext scene,
                               in uint32 emitterIndex,
-                              inout RayQueryContext inoutQueries,
-                              out TriangleData outTriangle)
+                              inout RayQueryContext queries,
+                              out TriangleData triangle)
 {
-    outTriangle = 0;
+    triangle = 0;
     float32x4 emitter = GetEmitter(scene, emitterIndex);
     uint32 triangleCount = uint32(emitter.y);
     if (triangleCount == 0 || IsFiniteBits(emitter.z) == false || emitter.z <= 0.0)
     {
         return false;
     }
-    float32 targetAreaWorld = SampleUniformFloat01(inout inoutQueries) * emitter.z;
+    float32 targetAreaWorld = SampleUniformFloat01(queries <=> queries) * emitter.z;
     float32 cumulativeAreaWorld = 0.0;
     for (uint32 i = 0; i < triangleCount; ++i)
     {
-        TriangleData triangle = GetEmitterTriangle(scene, emitterIndex, i);
-        if (triangle.IsValid == false)
+        TriangleData candidateTriangle = GetEmitterTriangle(scene, emitterIndex, i);
+        if (candidateTriangle.IsValid == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
             return false;
         }
-        if (triangle.AreaWorld <= 0.0)
+        if (candidateTriangle.AreaWorld <= 0.0)
         {
             continue;
         }
-        // The last positive-area triangle is the cumulative-rounding fallback.
-        outTriangle = triangle;
-        cumulativeAreaWorld += triangle.AreaWorld;
+        // The last positive-area candidateTriangle is the cumulative-rounding fallback.
+        triangle = candidateTriangle;
+        cumulativeAreaWorld += candidateTriangle.AreaWorld;
         if (targetAreaWorld < cumulativeAreaWorld)
         {
             break;
         }
     }
-    return inoutQueries.HasFailed == false && outTriangle.IsValid == true && outTriangle.AreaWorld > 0.0;
+    return queries.HasFailed == false && triangle.IsValid == true && triangle.AreaWorld > 0.0;
 }
 
 float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
@@ -76,20 +76,26 @@ float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, 
                                     in float32x3 shadingNormalWorld,
                                     in float32x3 viewDirectionWorld,
                                     in uint32 tileIndex,
-                                    inout RayQueryContext inoutQueries)
+                                    inout RayQueryContext queries)
 {
-    TileEmitterSelection selection = SelectTileEmitter(inputWords, scene, tileIndex, inout inoutQueries);
+    TileEmitterSelection selection = SelectTileEmitter(inputWords = inputWords,
+                                                       scene      = scene,
+                                                       tileIndex  = tileIndex,
+                                                       queries   <=> queries);
     TriangleData triangle = 0;
     if (selection.HasSample == false ||
-        TrySampleEmitterTriangle(scene, selection.EmitterIndex, inout inoutQueries, out triangle) == false)
+        TrySampleEmitterTriangle(scene        = scene,
+                                 emitterIndex = selection.EmitterIndex,
+                                 queries     <=> queries,
+                                 triangle     => triangle) == false)
     {
         return float32x3(0.0);
     }
     // Area-proportional triangle choice and a uniform point give density 1 / emitter area.
     float32 lightPdfArea = selection.SelectionPmf / GetEmitter(scene, selection.EmitterIndex).z;
-    float32 u = SampleUniformFloat01(inout inoutQueries);
-    float32 v = SampleUniformFloat01(inout inoutQueries);
-    if (inoutQueries.HasFailed == true || IsFiniteBits(lightPdfArea) == false || lightPdfArea <= 0.0)
+    float32 u = SampleUniformFloat01(queries <=> queries);
+    float32 v = SampleUniformFloat01(queries <=> queries);
+    if (queries.HasFailed == true || IsFiniteBits(lightPdfArea) == false || lightPdfArea <= 0.0)
     {
         return float32x3(0.0);
     }
@@ -98,7 +104,7 @@ float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, 
     SurfaceHit endpoint = GetSurfaceHit(scene, triangle.TriangleIndex, barycentric);
     if (endpoint.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0.0);
     }
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
@@ -122,7 +128,11 @@ float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, 
     }
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfPdfSolidAngle = 0.0;
-    EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfPdfSolidAngle);
+    EvaluateStandardBsdf(material            = material,
+                         viewDirectionWorld  = viewDirectionWorld,
+                         lightDirectionWorld = directionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfPdfSolidAngle);
     if (any(bsdfValue > float32x3(0.0)) == false)
     {
         return float32x3(0.0);
@@ -140,7 +150,10 @@ float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, 
     lightSample.DistanceWorld = distanceWorld;
     lightSample.HasFiniteEndpoint = true;
     lightSample.HasSample = true;
-    if (TestVisibility(scene, inout inoutQueries, receiver, lightSample) != SceneQuery::Miss)
+    if (TestVisibility(scene    = scene,
+                       queries <=> queries,
+                       receiver = receiver,
+                       light    = lightSample) != SceneQuery::Miss)
     {
         return float32x3(0.0);
     }
@@ -154,12 +167,12 @@ float32x3 SampleBsdfDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, i
                                    in float32x3 shadingNormalWorld,
                                    in float32x3 viewDirectionWorld,
                                    in uint32 tileIndex,
-                                   inout RayQueryContext inoutQueries)
+                                   inout RayQueryContext queries)
 {
-    float32 sampleLobe = SampleUniformFloat01(inout inoutQueries);
-    float32 sampleRadius = SampleUniformFloat01(inout inoutQueries);
-    float32 sampleAngle = SampleUniformFloat01(inout inoutQueries);
-    if (inoutQueries.HasFailed == true)
+    float32 sampleLobe = SampleUniformFloat01(queries <=> queries);
+    float32 sampleRadius = SampleUniformFloat01(queries <=> queries);
+    float32 sampleAngle = SampleUniformFloat01(queries <=> queries);
+    if (queries.HasFailed == true)
     {
         return float32x3(0.0);
     }
@@ -179,14 +192,18 @@ float32x3 SampleBsdfDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, i
     }
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfPdfSolidAngle = 0.0;
-    EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfPdfSolidAngle);
+    EvaluateStandardBsdf(material            = material,
+                         viewDirectionWorld  = viewDirectionWorld,
+                         lightDirectionWorld = directionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfPdfSolidAngle);
     if (any(bsdfValue > float32x3(0.0)) == false || bsdfPdfSolidAngle <= 0.0)
     {
         return float32x3(0.0);
     }
     Ray ray = SpawnSurfaceRay(receiver, directionWorld, TILED_NEE_MAXIMUM_TRACE_DISTANCE_WORLD);
     SurfaceHit endpoint = 0;
-    if (TraceClosest(scene, inout inoutQueries, ray, out endpoint) != SceneQuery::Surface ||
+    if (TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => endpoint) != SceneQuery::Surface ||
         endpoint.EmitterIndex >= GetEmitterCount(scene))
     {
         return float32x3(0.0);
@@ -217,10 +234,10 @@ float32x3 SampleBsdfDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, i
     return emission * bsdfValue * (cosSurface * misWeight / bsdfPdfSolidAngle);
 }
 
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in GenerateRayResources resources)
 {
     SurfaceHit hit = 0;
-    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    SceneQuery status = LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit);
     if (status == SceneQuery::Miss)
     {
         return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
@@ -233,7 +250,11 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     // SCENE_SPECULAR_CHAIN_EVENTS surface queries). This shader draws from the automatic stream, so the
     // chain takes the default dimensions at the top of the address range.
     SpecularChain chain =
-        FollowSpecularChain(scene, launch, inout inoutQueries, hit, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+        FollowSpecularChain(scene          = scene,
+                            launch         = launch,
+                            queries       <=> queries,
+                            hit            = hit,
+                            firstDimension = SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
     if (chain.IsSurface == false)
     {
         return chain.Radiance;
@@ -249,25 +270,27 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     }
     float32x3 shadingNormalWorld = material.ShadingNormalWorld * rsqrt(normalLengthSquared);
     uint32 tileIndex = GetTileLocation(launch).Index;
-    float32x3 radiance = SampleLightDirectLighting(resources.Table.Words, scene,
-                                                   hit,
-                                                   material,
-                                                   shadingNormalWorld,
-                                                   viewDirectionWorld,
-                                                   tileIndex,
-                                                   inout inoutQueries);
+    float32x3 radiance = SampleLightDirectLighting(inputWords         = resources.Table.Words,
+                                                   scene              = scene,
+                                                   receiver           = hit,
+                                                   material           = material,
+                                                   shadingNormalWorld = shadingNormalWorld,
+                                                   viewDirectionWorld = viewDirectionWorld,
+                                                   tileIndex          = tileIndex,
+                                                   queries           <=> queries);
     // Runs regardless of the light sample's visibility or contribution.
-    radiance += SampleBsdfDirectLighting(resources.Table.Words, scene,
-                                         hit,
-                                         material,
-                                         shadingNormalWorld,
-                                         viewDirectionWorld,
-                                         tileIndex,
-                                         inout inoutQueries);
+    radiance += SampleBsdfDirectLighting(inputWords         = resources.Table.Words,
+                                         scene              = scene,
+                                         receiver           = hit,
+                                         material           = material,
+                                         shadingNormalWorld = shadingNormalWorld,
+                                         viewDirectionWorld = viewDirectionWorld,
+                                         tileIndex          = tileIndex,
+                                         queries           <=> queries);
     radiance = surfaceEmission + chain.Throughput * radiance;
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         return float32x3(0.0);
     }
     // Complementary MIS estimates are summed, not averaged.

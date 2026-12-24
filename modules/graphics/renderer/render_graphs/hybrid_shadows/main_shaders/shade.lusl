@@ -19,10 +19,10 @@ static const uint32 MAXIMUM_SHADOW_RAYS = 16;
 /// Analytic lights need no random dimensions; the index only satisfies the addressed API.
 static const uint32 SHADE_INCIDENT_DIMENSION_FIRST = 0;
 
-float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     SurfaceHit hit = 0;
-    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    SceneQuery status = LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit);
     if (status == SceneQuery::Miss)
     {
         return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
@@ -36,7 +36,7 @@ float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout 
     float32 normalLengthSquared = dot(material.ShadingNormalWorld, material.ShadingNormalWorld);
     if (material.IsValid == false || normalLengthSquared <= 0.0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0.0);
     }
     float32x3 viewDirectionWorld = -launch.CameraRay.DirectionWorld;
@@ -49,12 +49,12 @@ float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout 
         {
             break;
         }
-        IncidentLightSample light = SampleIncidentLight(scene,
-                                                        lightIndex,
-                                                        hit,
-                                                        launch,
-                                                        SHADE_INCIDENT_DIMENSION_FIRST,
-                                                        inout inoutQueries);
+        IncidentLightSample light = SampleIncidentLight(scene          = scene,
+                                                        lightIndex     = lightIndex,
+                                                        receiver       = hit,
+                                                        launch         = launch,
+                                                        firstDimension = SHADE_INCIDENT_DIMENSION_FIRST,
+                                                        inoutQueries  <=> queries);
         if (light.HasSample == false || any(light.IncidentCoefficient > float32x3(0.0)) == false)
         {
             continue;
@@ -64,11 +64,11 @@ float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout 
             ComputeStandardBsdfCosine(material, viewDirectionWorld, light.DirectionWorld) * rsqrt(normalLengthSquared);
         float32x3 bsdfValue = float32x3(0.0);
         float32 bsdfPdfSolidAngle = 0.0;
-        EvaluateStandardBsdf(material,
-                             viewDirectionWorld,
-                             light.DirectionWorld,
-                             out bsdfValue,
-                             out bsdfPdfSolidAngle);
+        EvaluateStandardBsdf(material            = material,
+                             viewDirectionWorld  = viewDirectionWorld,
+                             lightDirectionWorld = light.DirectionWorld,
+                             outValue            => bsdfValue,
+                             outPdf              => bsdfPdfSolidAngle);
         if (cosSurface <= 0.0 || any(bsdfValue > float32x3(0.0)) == false)
         {
             continue;
@@ -76,7 +76,7 @@ float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout 
         if (shadowRays < MAXIMUM_SHADOW_RAYS)
         {
             shadowRays += 1;
-            SceneQuery visibility = TestVisibility(scene, inout inoutQueries, hit, light);
+            SceneQuery visibility = TestVisibility(scene = scene, queries <=> queries, receiver = hit, light = light);
             if (visibility == SceneQuery::Failure)
             {
                 return float32x3(0.0);
@@ -90,7 +90,7 @@ float32x3 ShadeShadowedDirect(in SceneContext scene, in RayLaunch launch, inout 
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
         return float32x3(0.0);
     }
     return radiance;

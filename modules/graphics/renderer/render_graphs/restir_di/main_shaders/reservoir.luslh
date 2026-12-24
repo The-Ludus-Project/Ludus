@@ -47,9 +47,13 @@ bool HasReservoirCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStruc
 /// more surface queries). Every pass draws the same chain from the default dimensions, above the automatic stream these
 /// shaders use, so all of them find the same receiver. A chain that leaves the scene is a camera miss: like one, it
 /// shades no environment and keeps no reservoir.
-SpecularChain FollowReceiverGlass(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in SurfaceHit hit)
+SpecularChain FollowReceiverGlass(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in SurfaceHit hit)
 {
-    return FollowSpecularChain(scene, launch, inout inoutQueries, hit, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+    return FollowSpecularChain(scene          = scene,
+                               launch         = launch,
+                               queries       <=> queries,
+                               hit            = hit,
+                               firstDimension = SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
 }
 
 Reservoir MakeReceiverReservoir(in SceneContext scene, in RayLaunch launch, in SurfaceHit hit)
@@ -154,11 +158,11 @@ bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
     float32 cosEmitter = abs(dot(normalize(endpoint.GeometricNormalWorld), -directionWorld));
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfPdfSolidAngle = 0.0;
-    EvaluateStandardBsdf(material,
-                         -normalize(receiver.IncomingRay.DirectionWorld),
-                         directionWorld,
-                         out bsdfValue,
-                         out bsdfPdfSolidAngle);
+    EvaluateStandardBsdf(material            = material,
+                         viewDirectionWorld  = -normalize(receiver.IncomingRay.DirectionWorld),
+                         lightDirectionWorld = directionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfPdfSolidAngle);
     // EvaluateEmission applies the authored emitter-sidedness contract.
     return EvaluateEmission(scene, endpoint, -directionWorld) * bsdfValue *
         (cosSurface * cosEmitter / distanceSquaredWorld);
@@ -186,52 +190,52 @@ void StreamReservoir(in uint32 triangleIndex,
                      in float32 weight,
                      in uint32 candidateCount,
                      in float32 randomValue,
-                     inout Reservoir inoutReservoir,
-                     inout float32 inoutWeightSum,
-                     inout RayQueryContext inoutQueries)
+                     inout Reservoir reservoir,
+                     inout float32 weightSum,
+                     inout RayQueryContext queries)
 {
     // Zero-weight proposals still contribute to M.
-    inoutReservoir.CandidateCount += candidateCount;
+    reservoir.CandidateCount += candidateCount;
     if (IsFiniteBits(weight) == false || weight < 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         return;
     }
     if (weight == 0)
     {
         return;
     }
-    inoutWeightSum += weight;
-    if (IsFiniteBits(inoutWeightSum) == false)
+    weightSum += weight;
+    if (IsFiniteBits(weightSum) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
         return;
     }
-    if (randomValue < weight / inoutWeightSum)
+    if (randomValue < weight / weightSum)
     {
-        inoutReservoir.TriangleIndex = triangleIndex;
-        inoutReservoir.Barycentric = barycentric;
+        reservoir.TriangleIndex = triangleIndex;
+        reservoir.Barycentric = barycentric;
     }
 }
 
 void FinalizeReservoir(in SceneContext scene,
                        in SurfaceHit receiver,
                        in float32 weightSum,
-                       inout Reservoir inoutReservoir,
-                       inout RayQueryContext inoutQueries)
+                       inout Reservoir reservoir,
+                       inout RayQueryContext queries)
 {
-    if (inoutReservoir.CandidateCount == 0 || inoutReservoir.TriangleIndex == SCENE_INVALID_INDEX)
+    if (reservoir.CandidateCount == 0 || reservoir.TriangleIndex == SCENE_INVALID_INDEX)
     {
-        inoutReservoir.Weight = 0;
+        reservoir.Weight = 0;
         return;
     }
-    float32 target = EvaluateSampleTarget(scene, receiver, inoutReservoir.TriangleIndex, inoutReservoir.Barycentric);
-    inoutReservoir.Weight = weightSum / (float32(inoutReservoir.CandidateCount) * target);
+    float32 target = EvaluateSampleTarget(scene, receiver, reservoir.TriangleIndex, reservoir.Barycentric);
+    reservoir.Weight = weightSum / (float32(reservoir.CandidateCount) * target);
     // Cap represented history AFTER normalization; W must retain its finalized scale.
-    inoutReservoir.CandidateCount = min(inoutReservoir.CandidateCount, RESTIR_HISTORY_CANDIDATES);
-    if (IsFiniteBits(inoutReservoir.Weight) == false || inoutReservoir.Weight < 0)
+    reservoir.CandidateCount = min(reservoir.CandidateCount, RESTIR_HISTORY_CANDIDATES);
+    if (IsFiniteBits(reservoir.Weight) == false || reservoir.Weight < 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
     }
 }
 
@@ -239,9 +243,9 @@ void MergeReservoir(in SceneContext scene,
                     in SurfaceHit receiver,
                     in Reservoir source,
                     in float32 randomValue,
-                    inout Reservoir inoutReservoir,
-                    inout float32 inoutWeightSum,
-                    inout RayQueryContext inoutQueries)
+                    inout Reservoir reservoir,
+                    inout float32 weightSum,
+                    inout RayQueryContext queries)
 {
     float32 weight = 0;
     if (source.TriangleIndex != SCENE_INVALID_INDEX && source.CandidateCount > 0)
@@ -249,14 +253,14 @@ void MergeReservoir(in SceneContext scene,
         weight = EvaluateSampleTarget(scene, receiver, source.TriangleIndex, source.Barycentric) * source.Weight *
             float32(source.CandidateCount);
     }
-    StreamReservoir(source.TriangleIndex,
-                    source.Barycentric,
-                    weight,
-                    source.CandidateCount,
-                    randomValue,
-                    inout inoutReservoir,
-                    inout inoutWeightSum,
-                    inout inoutQueries);
+    StreamReservoir(triangleIndex  = source.TriangleIndex,
+                    barycentric    = source.Barycentric,
+                    weight         = weight,
+                    candidateCount = source.CandidateCount,
+                    randomValue    = randomValue,
+                    reservoir     <=> reservoir,
+                    weightSum     <=> weightSum,
+                    queries       <=> queries);
 }
 
 bool CanReuseSpatialReceiver(in SceneContext scene, in SurfaceHit receiver, in Reservoir source)
@@ -272,7 +276,7 @@ bool CanReuseSpatialReceiver(in SceneContext scene, in SurfaceHit receiver, in R
         dot(differenceWorld, differenceWorld) <= RESTIR_SPATIAL_DISTANCE_WORLD * RESTIR_SPATIAL_DISTANCE_WORLD;
 }
 
-float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reservoir reservoir, inout RayQueryContext inoutQueries)
+float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reservoir reservoir, inout RayQueryContext queries)
 {
     if (reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
     {
@@ -281,7 +285,7 @@ float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reser
     SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
     if (endpoint.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0);
     }
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
@@ -304,7 +308,10 @@ float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reser
     {
         return float32x3(0);
     }
-    if (TestVisibility(scene, inout inoutQueries, receiver, lightSample) != SceneQuery::Miss)
+    if (TestVisibility(scene    = scene,
+                       queries <=> queries,
+                       receiver = receiver,
+                       light    = lightSample) != SceneQuery::Miss)
     {
         return float32x3(0);
     }

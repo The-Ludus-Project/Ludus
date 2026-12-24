@@ -43,7 +43,7 @@ float32x3 EvaluateStructuredWavelet(in uint32 tile, in float32x2 positionPanel, 
 
 /// Draw the wavelet emitter's area marginal. The density used in the estimate is the difference
 /// between the same stored CDF endpoints used to select the cell, divided by its normalized area.
-float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 selectSample, out float32 outAreaDensity)
+float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 selectSample, out float32 areaDensity)
 {
     uint32 low = 0;
     uint32 high = STRUCTURED_GUIDE_CDF_COUNT - 1;
@@ -61,7 +61,7 @@ float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 sele
     }
     float32 previous = low == 0 ? 0 : LoadStructuredGuideCdf(low - 1);
     float32 cellWidth = LUMINAIRE_PANEL_WIDTH / float32(STRUCTURED_GUIDE_SIZE);
-    outAreaDensity = (LoadStructuredGuideCdf(low) - previous) / (cellWidth * cellWidth);
+    areaDensity = (LoadStructuredGuideCdf(low) - previous) / (cellWidth * cellWidth);
     uint32x2 cellPanel = uint32x2(low / STRUCTURED_GUIDE_SIZE, low % STRUCTURED_GUIDE_SIZE);
     return (float32x2(cellPanel) + inCellSample) / float32(STRUCTURED_GUIDE_SIZE);
 }
@@ -96,7 +96,9 @@ LuminaireLightSample SampleStructuredLuminaire(in Luminaire luminaire,
     float32x2 selectedSample = areaSample;
     if (isGuided == true)
     {
-        selectedSample = SampleStructuredWaveletArea(areaSample, guideSample, out areaDensity);
+        selectedSample = SampleStructuredWaveletArea(inCellSample = areaSample,
+                                                     selectSample = guideSample,
+                                                     areaDensity  => areaDensity);
     }
     LuminaireLightSample light = SampleLuminaireArea(luminaire, receiver, selectedSample);
     if (light.HasSample == false)

@@ -13,7 +13,7 @@ bool IsProvidedRenderGraphLuslHeader(const QString& name)
     return name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("graph_resources.luslh") ||
            name == QStringLiteral("graph_settings.luslh") || name == QStringLiteral("graph_payload.luslh") ||
            name == QStringLiteral("ray_shader.luslh") || name == QStringLiteral("scene_shader.luslh") ||
-           name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("math.luslh") ||
+           name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("foundation_math.luslh") ||
            name == QStringLiteral("scene_triangle_queries.luslh") ||
            name == QStringLiteral("spatial_antialiasing.luslh");
 }
@@ -159,5 +159,35 @@ bool GetRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files, const 
         isTracked = isTracked == true && include.Kind != RenderGraphShaderIncludeKind::Unavailable;
     }
     return isTracked;
+}
+
+void FindRenderGraphShaderClosure(const QMap<QString, QByteArray>& files,
+                                  const QString& file,
+                                  QSet<QString>& outFiles,
+                                  QSet<QString>& outProvided)
+{
+    outFiles.clear();
+    outProvided.clear();
+    QStringList pending{file};
+    while (pending.isEmpty() == false)
+    {
+        const QString path = pending.takeLast();
+        if (outFiles.contains(path) == true || files.contains(path) == false)
+        {
+            continue;
+        }
+        outFiles.insert(path);
+        for (const RenderGraphShaderInclude& include : ListRenderGraphShaderIncludes(files, path))
+        {
+            if (include.Kind == RenderGraphShaderIncludeKind::Package)
+            {
+                pending.append(include.File);
+            }
+            else if (include.Kind == RenderGraphShaderIncludeKind::Provided)
+            {
+                outProvided.insert(include.Name);
+            }
+        }
+    }
 }
 } // namespace ludus::editor

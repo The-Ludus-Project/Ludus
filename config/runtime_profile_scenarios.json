@@ -13,7 +13,7 @@
       "environment": {},
       "requires": ["shader-tools"],
       "trace": true,
-      "parser": {"kind": "perfetto-scopes"},
+      "parser": {"kind": "perfetto-scopes", "excluding": {"WorldTick": "WorldWater"}},
       "warmup": 1,
       "repetitions": 5,
       "timeout_seconds": 120
@@ -29,7 +29,7 @@
       "environment": {},
       "requires": ["shader-tools", "presentation"],
       "trace": true,
-      "parser": {"kind": "perfetto-scopes"},
+      "parser": {"kind": "perfetto-scopes", "excluding": {"WorldTick": "WorldWater"}},
       "warmup": 1,
       "repetitions": 3,
       "timeout_seconds": 180

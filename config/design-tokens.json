@@ -263,6 +263,21 @@
       "light": "#3b5f74",
       "use": "Code editor parameter text"
     },
+    "syntax.parameterInput": {
+      "dark": "#8ab4ff",
+      "light": "#1747b5",
+      "use": "Code editor text of an input parameter of the current function"
+    },
+    "syntax.parameterOutput": {
+      "dark": "#7fdca0",
+      "light": "#1d6b35",
+      "use": "Code editor text of an output parameter of the current function"
+    },
+    "syntax.parameterUpdate": {
+      "dark": "#ffa94d",
+      "light": "#96400a",
+      "use": "Code editor text of an in-out parameter of the current function"
+    },
     "syntax.property": {
       "dark": "#99d3ea",
       "light": "#285c70",
@@ -375,6 +390,9 @@
       "syntax.method": "#e8d39b",
       "syntax.variable": "#e9f2f1",
       "syntax.parameter": "#b3cedf",
+      "syntax.parameterInput": "#8ab4ff",
+      "syntax.parameterOutput": "#7fdca0",
+      "syntax.parameterUpdate": "#ffa94d",
       "syntax.property": "#99d3ea",
       "syntax.constant": "#f29cb8",
       "syntax.number": "#94bfef",
@@ -435,6 +453,9 @@
       "syntax.method": "#6f5416",
       "syntax.variable": "#18232c",
       "syntax.parameter": "#395c71",
+      "syntax.parameterInput": "#1747b5",
+      "syntax.parameterOutput": "#12522a",
+      "syntax.parameterUpdate": "#7a3200",
       "syntax.property": "#285c70",
       "syntax.constant": "#a3195b",
       "syntax.number": "#255996",
@@ -812,6 +833,9 @@
     {"foreground": "syntax.method", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor method"},
     {"foreground": "syntax.variable", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor variable"},
     {"foreground": "syntax.parameter", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor parameter"},
+    {"foreground": "syntax.parameterInput", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor input parameter"},
+    {"foreground": "syntax.parameterOutput", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor output parameter"},
+    {"foreground": "syntax.parameterUpdate", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor in-out parameter"},
     {"foreground": "syntax.property", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor property"},
     {"foreground": "syntax.constant", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor constant"},
     {"foreground": "syntax.number", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor number"},

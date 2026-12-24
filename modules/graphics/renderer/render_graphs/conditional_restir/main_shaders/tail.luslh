@@ -28,32 +28,35 @@ float32x2 SampleAreaBarycentric(in RayLaunch launch, in uint32 dimension)
 bool TrySampleMeshEndpoint(in SceneContext scene,
                            in RayLaunch launch,
                            in uint32 dimension,
-                           inout RayQueryContext inoutQueries,
-                           out SurfaceHit outEndpoint,
-                           out float32 outInverseDensityArea)
+                           inout RayQueryContext queries,
+                           out SurfaceHit endpoint,
+                           out float32 inverseDensityArea)
 {
-    outEndpoint = 0;
-    outInverseDensityArea = 0;
+    endpoint = 0;
+    inverseDensityArea = 0;
     uint32 emitterCount = GetEmitterCount(scene);
     if (emitterCount == 0)
     {
         return false;
     }
-    uint32 emitter = SamplePassIndex(launch, dimension, emitterCount, inout inoutQueries);
+    uint32 emitter = SamplePassIndex(launch = launch, dimension = dimension, count = emitterCount, queries <=> queries);
     uint32 triangleCount = uint32(GetEmitter(scene, emitter).y);
     if (triangleCount == 0)
     {
         return false;
     }
     TriangleData triangle =
-        GetEmitterTriangle(scene, emitter, SamplePassIndex(launch, dimension + 1, triangleCount, inout inoutQueries));
+        GetEmitterTriangle(scene, emitter, SamplePassIndex(launch    = launch,
+                                                           dimension = dimension + 1,
+                                                           count     = triangleCount,
+                                                           queries  <=> queries));
     if (triangle.IsValid == false || triangle.AreaWorld <= 0)
     {
         return false;
     }
-    outEndpoint = GetSurfaceHit(scene, triangle.TriangleIndex, SampleAreaBarycentric(launch, dimension + 2));
-    outInverseDensityArea = float32(emitterCount) * float32(triangleCount) * triangle.AreaWorld;
-    return outEndpoint.IsValid;
+    endpoint = GetSurfaceHit(scene, triangle.TriangleIndex, SampleAreaBarycentric(launch, dimension + 2));
+    inverseDensityArea = float32(emitterCount) * float32(triangleCount) * triangle.AreaWorld;
+    return endpoint.IsValid;
 }
 
 /// Terminal light edge without its receiver's BSDF. The direction, cosine, light density and
@@ -61,13 +64,18 @@ bool TrySampleMeshEndpoint(in SceneContext scene,
 float32x3 SampleTerminalCoefficient(in SceneContext scene,
                                     in RayLaunch launch,
                                     in SurfaceHit receiver,
-                                    inout RayQueryContext inoutQueries,
-                                    out float32x3 outDirectionWorld)
+                                    inout RayQueryContext queries,
+                                    out float32x3 directionWorld)
 {
-    outDirectionWorld = float32x3(0);
+    directionWorld = float32x3(0);
     SurfaceHit endpoint = 0;
     float32 inverseDensityArea = 0.0;
-    if (TrySampleMeshEndpoint(scene, launch, TAIL_TERMINAL_DIMENSION_FIRST, inout inoutQueries, out endpoint, out inverseDensityArea) ==
+    if (TrySampleMeshEndpoint(scene              = scene,
+                              launch             = launch,
+                              dimension          = TAIL_TERMINAL_DIMENSION_FIRST,
+                              queries           <=> queries,
+                              endpoint           => endpoint,
+                              inverseDensityArea => inverseDensityArea) ==
         false)
     {
         return float32x3(0);
@@ -78,16 +86,16 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
     {
         return float32x3(0);
     }
-    outDirectionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
+    directionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
     MaterialSample material = EvaluateMaterial(scene, receiver);
     if (material.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0);
     }
-    float32 cosineReceiver = max(dot(NormalizeOrZero(material.ShadingNormalWorld), outDirectionWorld), 0);
-    float32 cosineEmitter = abs(dot(NormalizeOrZero(endpoint.GeometricNormalWorld), -outDirectionWorld));
-    float32x3 coefficient = EvaluateEmission(scene, endpoint, -outDirectionWorld) *
+    float32 cosineReceiver = max(dot(NormalizeOrZero(material.ShadingNormalWorld), directionWorld), 0);
+    float32 cosineEmitter = abs(dot(NormalizeOrZero(endpoint.GeometricNormalWorld), -directionWorld));
+    float32x3 coefficient = EvaluateEmission(scene, endpoint, -directionWorld) *
         (cosineReceiver * cosineEmitter * inverseDensityArea / distanceSquaredWorld);
     if (any(coefficient > float32x3(0.0)) == false)
     {
@@ -98,10 +106,13 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
     light.Barycentric = endpoint.Barycentric;
     light.PositionWorld = endpoint.PositionWorld;
     light.DistanceWorld = sqrt(distanceSquaredWorld);
-    light.DirectionWorld = outDirectionWorld;
+    light.DirectionWorld = directionWorld;
     light.HasFiniteEndpoint = true;
     light.HasSample = true;
-    return TestVisibility(scene, inout inoutQueries, receiver, light) == SceneQuery::Miss ? coefficient : float32x3(0);
+    return TestVisibility(scene    = scene,
+                          queries <=> queries,
+                          receiver = receiver,
+                          light    = light) == SceneQuery::Miss ? coefficient : float32x3(0);
 }
 
 /// Generate a tail of exactly suffixBounces scattering vertices. The first vertex is sampled
@@ -110,29 +121,36 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
 Reservoir GenerateScatteringSuffix(in SceneContext scene,
                                    in RayLaunch launch,
                                    in uint32 suffixBounces,
-                                   inout RayQueryContext inoutQueries,
-                                   out float32 outInverseDensityArea)
+                                   inout RayQueryContext queries,
+                                   out float32 inverseDensityArea)
 {
     Reservoir result = MakeEmptyReservoir(scene, launch);
     result.SuffixBounces = suffixBounces;
-    outInverseDensityArea = 0;
+    inverseDensityArea = 0;
     uint32 triangleCount = GetSceneInfo(scene).TriangleCount;
     if (triangleCount == 0)
     {
         return result;
     }
-    TriangleData triangle = GetTriangle(scene, SamplePassIndex(launch, TAIL_DIMENSION_FIRST, triangleCount, inout inoutQueries));
+    TriangleData triangle = GetTriangle(scene, SamplePassIndex(launch    = launch,
+                                                               dimension = TAIL_DIMENSION_FIRST,
+                                                               count     = triangleCount,
+                                                               queries  <=> queries));
     if (triangle.IsValid == false || triangle.AreaWorld <= 0)
     {
         return result;
     }
     result.TriangleIndex = triangle.TriangleIndex;
     result.Barycentric = SampleAreaBarycentric(launch, TAIL_DIMENSION_FIRST + 1);
-    outInverseDensityArea = float32(triangleCount) * triangle.AreaWorld;
+    inverseDensityArea = float32(triangleCount) * triangle.AreaWorld;
     SurfaceHit first = GetSurfaceHit(scene, result.TriangleIndex, result.Barycentric);
     if (suffixBounces == 1)
     {
-        result.TailCoefficient = SampleTerminalCoefficient(scene, launch, first, inout inoutQueries, out result.DirectionWorld);
+        result.TailCoefficient = SampleTerminalCoefficient(scene          = scene,
+                                                           launch         = launch,
+                                                           receiver       = first,
+                                                           queries       <=> queries,
+                                                           directionWorld => result.DirectionWorld);
         return result;
     }
     // A sphere, rather than a view-conditioned BSDF, keeps the first outgoing direction independent
@@ -145,7 +163,7 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
     MaterialSample firstMaterial = EvaluateMaterial(scene, first);
     if (firstMaterial.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return result;
     }
     float32x3 throughput = float32x3(SPHERE_SOLID_ANGLE *
@@ -160,21 +178,25 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
             return result;
         }
         Ray ray = SpawnSurfaceRay(vertex, directionWorld, MAXIMUM_TRACE_DISTANCE_WORLD);
-        if (TraceClosest(scene, inout inoutQueries, ray, out vertex) != SceneQuery::Surface)
+        if (TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => vertex) != SceneQuery::Surface)
         {
             return result;
         }
         MaterialSample material = EvaluateMaterial(scene, vertex);
         if (material.IsValid == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
             return result;
         }
         float32x3 viewWorld = -directionWorld;
         if (depth + 1 == suffixBounces)
         {
             float32x3 terminalDirectionWorld = float32x3(0.0);
-            float32x3 terminal = SampleTerminalCoefficient(scene, launch, vertex, inout inoutQueries, out terminalDirectionWorld);
+            float32x3 terminal = SampleTerminalCoefficient(scene          = scene,
+                                                           launch         = launch,
+                                                           receiver       = vertex,
+                                                           queries       <=> queries,
+                                                           directionWorld => terminalDirectionWorld);
             if (any(terminal > float32x3(0.0)) == false)
             {
                 return result;
@@ -200,7 +222,7 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
         if (IsFiniteBits(step.Weight) == false || any(step.Weight < float32x3(0.0)) == true ||
             IsFiniteBits(step.DirectionWorld) == false || IsFiniteBits(step.Pdf) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return result;
         }
         if (step.HasSample == false || any(step.Weight > float32x3(0.0)) == false)
@@ -211,7 +233,7 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
         directionWorld = NormalizeOrZero(step.DirectionWorld);
         if (IsFiniteBits(throughput) == false || all(directionWorld == float32x3(0.0)) == true)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             return result;
         }
     }

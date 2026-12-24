@@ -53,6 +53,9 @@
   --ludus-syntax-method: #e8d39b;
   --ludus-syntax-variable: #e9f2f1;
   --ludus-syntax-parameter: #b3cedf;
+  --ludus-syntax-parameter-input: #8ab4ff;
+  --ludus-syntax-parameter-output: #7fdca0;
+  --ludus-syntax-parameter-update: #ffa94d;
   --ludus-syntax-property: #99d3ea;
   --ludus-syntax-constant: #f29cb8;
   --ludus-syntax-number: #94bfef;
@@ -142,6 +145,9 @@
     --ludus-syntax-method: #705516;
     --ludus-syntax-variable: #18232c;
     --ludus-syntax-parameter: #3b5f74;
+    --ludus-syntax-parameter-input: #1747b5;
+    --ludus-syntax-parameter-output: #1d6b35;
+    --ludus-syntax-parameter-update: #96400a;
     --ludus-syntax-property: #285c70;
     --ludus-syntax-constant: #a3195b;
     --ludus-syntax-number: #265c9b;
@@ -204,6 +210,9 @@
     --ludus-syntax-method: #e8d39b;
     --ludus-syntax-variable: #e9f2f1;
     --ludus-syntax-parameter: #b3cedf;
+    --ludus-syntax-parameter-input: #8ab4ff;
+    --ludus-syntax-parameter-output: #7fdca0;
+    --ludus-syntax-parameter-update: #ffa94d;
     --ludus-syntax-property: #99d3ea;
     --ludus-syntax-constant: #f29cb8;
     --ludus-syntax-number: #94bfef;
@@ -266,6 +275,9 @@
     --ludus-syntax-method: #6f5416;
     --ludus-syntax-variable: #18232c;
     --ludus-syntax-parameter: #395c71;
+    --ludus-syntax-parameter-input: #1747b5;
+    --ludus-syntax-parameter-output: #12522a;
+    --ludus-syntax-parameter-update: #7a3200;
     --ludus-syntax-property: #285c70;
     --ludus-syntax-constant: #a3195b;
     --ludus-syntax-number: #255996;

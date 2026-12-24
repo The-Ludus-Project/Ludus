@@ -1,0 +1,219 @@
+#pragma once
+#include "shared_material.luslh"
+#include "foundation_math.luslh"
+
+// Thanks to Romain Guy and Mathias Agopian, "Physically Based Rendering in Filament", section 4.4.2,
+// https://google.github.io/filament/Filament.html#toc4.4.2. The cross product preserves sine squared near the
+// highlight. The renderer uses binary32 for this term and preserves its full peak.
+float32 ComputeGgxNormalDistribution(float32x3 normalWorld, float32x3 halfWorld, float32 alphaSquared)
+{
+    float32 halfCosine = saturate(dot(normalWorld, halfWorld));
+    float32x3 crossWorld = cross(normalWorld, halfWorld);
+    float32 halfSineSquared = halfCosine > 0 ? dot(crossWorld, crossWorld) : 1;
+    float32 denominator = halfSineSquared + halfCosine * halfCosine * alphaSquared;
+    return alphaSquared / (PI * denominator * denominator);
+}
+
+// Tangent-frame Smith GGX (Heitz, JCGT 3(2), 2014, sections 3.4 and 5.4).
+// Thanks to Eric Heitz, https://jcgt.org/published/0003/02/03/paper.pdf.
+float32x3 ComputeDirectionalGgx(float32x2 widths, float32x3 viewTangent, float32x3 lightTangent, float32x3 halfTangent)
+{
+    float32x3 scaledHalfTangent = float32x3(halfTangent.xy / widths, halfTangent.z);
+    float32 denominator = dot(scaledHalfTangent, scaledHalfTangent);
+    float32 distribution = 1 / (PI * widths.x * widths.y * denominator * denominator);
+    float32 projectedView = length(float32x3(widths * viewTangent.xy, viewTangent.z));
+    float32 projectedLight = length(float32x3(widths * lightTangent.xy, lightTangent.z));
+    return float32x3(distribution,
+                     0.5 / (lightTangent.z * projectedView + viewTangent.z * projectedLight),
+                     distribution / (2 * (viewTangent.z + projectedView)));
+}
+
+// Project the authored tangent into the final shading plane and rotate towards
+// the signed bitangent. Handedness is applied before rotation.
+float32x3 ComputeDirectionalGgxTangent(float32x3 normalWorld, float32x4 authoredWorld, float32 rotation)
+{
+    static const float32 BASIS_POLE_COSINE_THRESHOLD = 0.999;
+    float32x3 tangentWorld = NormalizeOrZero(authoredWorld.xyz - normalWorld * dot(normalWorld, authoredWorld.xyz));
+    if (all(tangentWorld == float32x3(0)) == true)
+    {
+        float32x3 poleWorld = abs(normalWorld.z) < BASIS_POLE_COSINE_THRESHOLD ? float32x3(0, 0, 1) : float32x3(0, 1, 0);
+        tangentWorld = NormalizeOrZero(cross(poleWorld, normalWorld));
+    }
+    float32 sign = authoredWorld.w < 0 ? -1 : 1;
+    return tangentWorld * cos(rotation) + cross(normalWorld, tangentWorld) * (sign * sin(rotation));
+}
+
+float32x3
+    ProjectDirectionalGgxDirection(float32x3 directionWorld, float32x3 normalWorld, float32x3 tangentWorld, float32x3 bitangentWorld)
+{
+    return float32x3(dot(directionWorld, tangentWorld),
+                     dot(directionWorld, bitangentWorld),
+                     dot(directionWorld, normalWorld));
+}
+
+float32x3 ComputeDirectionalGgxWorld(float32x2 widths,
+                                     float32x3 normalWorld,
+                                     float32x4 tangentWorld,
+                                     float32 rotation,
+                                     float32x3 viewWorld,
+                                     float32x3 lightWorld,
+                                     float32x3 halfWorld)
+{
+    float32x3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float32x3 bitangentWorld = cross(normalWorld, axisWorld) * (tangentWorld.w < 0 ? -1 : 1);
+    return ComputeDirectionalGgx(widths,
+                                 ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld),
+                                 ProjectDirectionalGgxDirection(lightWorld, normalWorld, axisWorld, bitangentWorld),
+                                 ProjectDirectionalGgxDirection(halfWorld, normalWorld, axisWorld, bitangentWorld));
+}
+
+// Thanks to Eric Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4), 2018,
+// sections 3–4 and Appendix B, https://jcgt.org/published/0007/04/01/paper.pdf. Stretch and
+// unstretch along the two GGX widths on either side of the visible disk warp.
+float32x3 SampleDirectionalGgxReflection(float32x2 widths,
+                                         float32x3 normalWorld,
+                                         float32x4 tangentWorld,
+                                         float32 rotation,
+                                         float32x3 viewWorld,
+                                         float32x2 disk)
+{
+    float32x3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float32x3 bitangentWorld = cross(normalWorld, axisWorld) * (tangentWorld.w < 0 ? -1 : 1);
+    float32x3 viewTangent = ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld);
+    float32x3 stretchedTangent = NormalizeOrZero(float32x3(widths * viewTangent.xy, viewTangent.z));
+    float32 tangentLengthSquared = dot(stretchedTangent.xy, stretchedTangent.xy);
+    float32x3 firstTangent = tangentLengthSquared > 0
+        ? float32x3(-stretchedTangent.y, stretchedTangent.x, 0) / sqrt(tangentLengthSquared)
+        : float32x3(1, 0, 0);
+    float32x3 secondTangent = cross(stretchedTangent, firstTangent);
+    float32 blend = 0.5 * (1 + stretchedTangent.z);
+    float32 warpedY = (1 - blend) * sqrt(max(0, 1 - disk.x * disk.x)) + blend * disk.y;
+    float32x3 hemisphereTangent = firstTangent * disk.x + secondTangent * warpedY +
+        stretchedTangent * sqrt(max(0, 1 - disk.x * disk.x - warpedY * warpedY));
+    float32x3 halfTangent = NormalizeOrZero(float32x3(widths * hemisphereTangent.xy, max(0, hemisphereTangent.z)));
+    float32x3 halfWorld = axisWorld * halfTangent.x + bitangentWorld * halfTangent.y + normalWorld * halfTangent.z;
+    float32x3 reflectionWorld = NormalizeOrZero(halfWorld * (2 * dot(viewWorld, halfWorld)) - viewWorld);
+    return dot(normalWorld, reflectionWorld) > 0 ? reflectionWorld : float32x3(0);
+}
+
+// Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., section 9.3,
+// https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
+// complex-IOR unpolarized Fresnel, matching reference_bsdf.cpp's RGB proxy.
+float32 ComputeConductorFresnel(float32 cosine, float32 eta, float32 extinction)
+{
+    if (eta == 1 && extinction == 0)
+        return 0;
+    float32 cosineSquared = cosine * cosine;
+    float32 sineSquared = 1 - cosineSquared;
+    float32 etaSquared = eta * eta;
+    float32 extinctionSquared = extinction * extinction;
+    float32 difference = etaSquared - extinctionSquared - sineSquared;
+    float32 magnitude = sqrt(difference * difference + 4 * etaSquared * extinctionSquared);
+    float32 realPart = sqrt(max(0, (magnitude + difference) * 0.5));
+    float32 first = magnitude + cosineSquared;
+    float32 second = 2 * cosine * realPart;
+    float32 perpendicular = (first - second) / (first + second);
+    float32 third = cosineSquared * magnitude + sineSquared * sineSquared;
+    float32 fourth = second * sineSquared;
+    float32 parallel = perpendicular * (third - fourth) / (third + fourth);
+    return (perpendicular + parallel) * 0.5;
+}
+float32x3 ComputeConductorFresnelRgb(float32 cosine, float32x3 eta, float32x3 extinction)
+{
+    return float32x3(ComputeConductorFresnel(cosine, eta.x, extinction.x),
+                     ComputeConductorFresnel(cosine, eta.y, extinction.y),
+                     ComputeConductorFresnel(cosine, eta.z, extinction.z));
+}
+// Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., sections 9.4 and 9.6,
+// https://pbr-book.org/4ed/Reflection_Models/Conductor_BRDF: pbrt-v4's ConductorBxDF reflects specularly when
+// TrowbridgeReitzDistribution::EffectivelySmooth holds. GPU twins of IsReferenceSmoothConductor and
+// SampleReferenceSmoothConductor (reference_bsdf.cpp), with the same operation order.
+/// True for a smooth conductor: a Conductor whose GGX widths both lie below LUDUS_SMOOTH_INTERFACE_ALPHA. Transport
+/// that opts into delta conductors (optical captures and the wave-tracing template) reflects it as a mirror; every
+/// other evaluation keeps its GGX lobe at the authored alpha.
+bool IsSmoothConductorModel(MaterialModel model, float32 alphaU, float32 alphaV)
+{
+    return model == MaterialModel::Conductor && max(alphaU, alphaV) < LUDUS_SMOOTH_INTERFACE_ALPHA;
+}
+/// One mirror reflection of a smooth conductor: Weight is the complete throughput multiplier.
+struct SmoothConductorSample
+{
+    float32x3 DirectionWorld;
+    float32x3 Weight;
+    bool HasSample;
+};
+/// Reflect viewWorld about the unit normalWorld, which must face it; Weight is each channel's unpolarized Fresnel
+/// reflectance at the incident cosine. A view on or below the normal's side has no sample.
+SmoothConductorSample SampleSmoothConductor(float32x3 eta, float32x3 extinction, float32x3 normalWorld, float32x3 viewWorld)
+{
+    SmoothConductorSample result = 0;
+    float32 cosine = dot(normalWorld, viewWorld);
+    if (cosine <= 0)
+        return result;
+    result.DirectionWorld = normalize(normalWorld * (2 * cosine) - viewWorld);
+    result.Weight = ComputeConductorFresnelRgb(cosine, eta, extinction);
+    result.HasSample = true;
+    return result;
+}
+float32 ComputeMaterialSpecularProbability(MaterialModel model, float32 metallic)
+{
+    if (model == MaterialModel::Diffuse)
+        return 0;
+    if (model == MaterialModel::DiffuseConductorMix)
+        return metallic;
+    return model == MaterialModel::Conductor || model == MaterialModel::AnisotropicMetal || metallic == 1 ? 1 : 0.5;
+}
+bool HasRoughConductorLobe(MaterialModel model)
+{
+    return model == MaterialModel::Conductor || model == MaterialModel::DiffuseConductorMix;
+}
+/// An ordered dielectric coat over an opaque substrate, evaluated by the layered walk (scene_format::IsCoatedModel).
+bool IsCoatedModel(MaterialModel model)
+{
+    return model == MaterialModel::CoatedDiffuse || model == MaterialModel::CoatedConductor;
+}
+
+float32 ComputeMaterialAlpha(MaterialModel model, float32 roughness, float32 conductorAlpha)
+{
+    return HasRoughConductorLobe(model) == true ? conductorAlpha : roughness * roughness;
+}
+
+// Paired with reference_bsdf.cpp. The PDF sums every lobe, including after sampling.
+float32x4
+    EvaluateProjectBrdf(float32x3 color, float32 roughness, float32x3 weights, float32x3 powers, float32 viewCosine, float32 lightCosine)
+{
+    float32 viewLightCosine = min(1, viewCosine * lightCosine);
+    float32 clampedLightCosine = min(1, lightCosine);
+    float32x3 exponents = (1 - roughness) * powers;
+    float32x3 scales = weights * (exponents + 2) / (2 * PI);
+    float32x3 viewLightPowers = pow(viewLightCosine, exponents);
+    viewLightPowers = select(exponents == float32x3(0), float32x3(1), viewLightPowers);
+    float32 total = weights.x + weights.y + weights.z;
+    return float32x4(color * (dot(scales, viewLightPowers) / total),
+                     dot(scales, pow(clampedLightCosine, exponents + 1)) / total);
+}
+
+float32x3 SampleProjectBrdfDirection(float32 roughness,
+                                     float32x3 weights,
+                                     float32x3 powers,
+                                     float32x3 normalWorld,
+                                     float32x3 viewWorld,
+                                     float32x3 samples)
+{
+    if (dot(normalWorld, viewWorld) <= 0)
+        return float32x3(0);
+    float32 firstTwoWeights = weights.x + weights.y;
+    float32 selector = samples.x * (firstTwoWeights + weights.z);
+    bool shouldSelectFirst = selector < weights.x || (weights.y == 0 && weights.z == 0);
+    uint32 lobe = shouldSelectFirst == true ? 0 : (selector < firstTwoWeights || weights.z == 0 ? 1 : 2);
+    float32 exponent = (1 - roughness) * powers[lobe];
+    float32 cosine = pow(1 - samples.y, 1 / (exponent + 2));
+    float32 radius = sqrt(max(0, 1 - cosine * cosine));
+    float32 angle = 2 * PI * samples.z;
+    // Match the CPU oracle's basis selection near the poles.
+    static const float32 PROJECT_BRDF_BASIS_POLE_COSINE = 0.999;
+    float32x3 poleWorld = abs(normalWorld.z) < PROJECT_BRDF_BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0);
+    float32x3 axisXWorld = NormalizeOrZero(cross(poleWorld, normalWorld));
+    float32x3 axisYWorld = cross(normalWorld, axisXWorld);
+    return NormalizeOrZero(radius * (cos(angle) * axisXWorld + sin(angle) * axisYWorld) + cosine * normalWorld);
+}

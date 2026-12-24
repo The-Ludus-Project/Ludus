@@ -7,7 +7,7 @@
 // UI blends into a linear display intermediate before the final encode-only pass.
 // Port of renderer_output.slang (LUSL L5d wave 2); the forward profile's output wrapper calls VertexMain and
 // FragmentMain with its Input and Varying.
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "spatial_antialiasing.luslh"
 
 extern slang "display_tone_mapping.slang"

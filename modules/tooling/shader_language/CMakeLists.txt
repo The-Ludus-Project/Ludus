@@ -1,14 +1,15 @@
 # Ludus::ShaderLanguage: the LUSL front end (docs/architecture/shading-language.md). L1a provides
 # the preprocessor, L1b the parser, L1c the semantic checker and L1d the lowering to Slang for Ludus::ShaderCompiler.
 add_library(ludus_shader_language STATIC
-    src/access_path.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
+    src/access_path.cpp src/argument_migration.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
     src/hide_set.cpp src/include_path.cpp src/intrinsics.cpp src/lexer.cpp
-    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parameter_bindings.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
+    src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parameter_bindings.cpp src/parameter_name.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
     src/type_table.cpp src/visibility_origin.cpp src/visibility_receiver_fix.cpp)
 add_library(Ludus::ShaderLanguage ALIAS ludus_shader_language)
 set_target_properties(ludus_shader_language PROPERTIES EXPORT_NAME ShaderLanguage)
 target_compile_features(ludus_shader_language PUBLIC cxx_std_23)
 target_sources(ludus_shader_language PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/tooling/shader_language/argument_migration.hpp
     include/ludus/tooling/shader_language/diagnostic.hpp
     include/ludus/tooling/shader_language/emitter.hpp
     include/ludus/tooling/shader_language/formatter.hpp
@@ -22,7 +23,7 @@ target_sources(ludus_shader_language PUBLIC FILE_SET public_headers TYPE HEADERS
     include/ludus/tooling/shader_language/token.hpp)
 target_include_directories(ludus_shader_language PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # The SDK headers the front end recognizes by exact content (src/sdk_headers.cpp), digested from the
-# checked-in generated header without linking the renderer. A regenerated header reconfigures.
+# checked-in public header without linking the renderer. A regenerated header reconfigures.
 set(ludus_scene_shader_header "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh")
 file(SHA256 "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_SHA256)
 file(SIZE "${ludus_scene_shader_header}" LUDUS_SCENE_SHADER_HEADER_BYTES)
@@ -43,7 +44,7 @@ install(TARGETS ludus_shader_language EXPORT LudusTargets ARCHIVE DESTINATION "$
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_shader_language_tests
-        tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/directional_argument_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/output_initializer_tests.cpp tests/parameter_binding_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
+        tests/argument_migration_tests.cpp tests/binding_tests.cpp tests/checker_tests.cpp tests/concept_tests.cpp tests/directional_argument_tests.cpp tests/emitter_tests.cpp tests/flow_style_tests.cpp tests/formatter_tests.cpp tests/interface_tests.cpp tests/lexer_tests.cpp tests/output_initializer_tests.cpp tests/parameter_binding_tests.cpp tests/parser_tests.cpp tests/preprocessor_tests.cpp
         tests/preprocessor_randomized_tests.cpp tests/shared_memory_tests.cpp tests/space_tests.cpp tests/uniformity_tests.cpp
         tests/visibility_origin_tests.cpp)
     # Lexer tests reach the internal lexer directly.

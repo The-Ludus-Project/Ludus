@@ -7,6 +7,8 @@
 #include <ludus/foundation/strings/static_string.hpp>
 
 #include "internal/fix_builder.hpp"
+#include "internal/name_style.hpp"
+#include "internal/parameter_name.hpp"
 
 namespace ludus::tooling::shader_language::internal
 {
@@ -18,26 +20,6 @@ using foundation::usize;
 /// Longest suggested name in a naming message.
 constexpr usize MAX_SUGGESTION_BYTES = 128;
 using SuggestionText = foundation::StaticString<MAX_SUGGESTION_BYTES>;
-
-[[nodiscard]] bool IsUpper(char value) noexcept
-{
-    return value >= 'A' && value <= 'Z';
-}
-
-[[nodiscard]] bool IsLower(char value) noexcept
-{
-    return value >= 'a' && value <= 'z';
-}
-
-[[nodiscard]] char ToUpper(char value) noexcept
-{
-    return IsLower(value) == true ? static_cast<char>(value - 'a' + 'A') : value;
-}
-
-[[nodiscard]] char ToLower(char value) noexcept
-{
-    return IsUpper(value) == true ? static_cast<char>(value - 'A' + 'a') : value;
-}
 
 [[nodiscard]] bool IsPascal(std::string_view name) noexcept
 {
@@ -63,24 +45,6 @@ using SuggestionText = foundation::StaticString<MAX_SUGGESTION_BYTES>;
         }
     }
     return true;
-}
-
-/// True when `name` starts with `prefix` followed by an uppercase letter.
-[[nodiscard]] bool HasWordPrefix(std::string_view name, std::string_view prefix) noexcept
-{
-    return name.size() > prefix.size() && name.starts_with(prefix) == true && IsUpper(name[prefix.size()]) == true;
-}
-
-/// True when a boolean name reads as a question: is, has, should or can, then an uppercase letter.
-[[nodiscard]] bool IsQuestion(std::string_view name, bool isPascal) noexcept
-{
-    if (isPascal == true)
-    {
-        return HasWordPrefix(name, "Is") == true || HasWordPrefix(name, "Has") == true ||
-               HasWordPrefix(name, "Should") == true || HasWordPrefix(name, "Can") == true;
-    }
-    return HasWordPrefix(name, "is") == true || HasWordPrefix(name, "has") == true ||
-           HasWordPrefix(name, "should") == true || HasWordPrefix(name, "can") == true;
 }
 
 /// The words of `name`, split at underscores and lowercase-to-uppercase steps, in PascalCase.
@@ -309,9 +273,16 @@ private:
             }
             return;
         }
+        const FixText unprefixed = internal::MakeUnprefixedName(name, symbol.Direction, isBool);
         if (IsCamel(name) == false)
         {
             reportName(symbol, "lowerCamelCase", MakeCamel(name));
+        }
+        else if (unprefixed.IsEmpty() == false)
+        {
+            SuggestionText suggestion;
+            (void)suggestion.TryAssign(unprefixed.GetView());
+            reportName(symbol, "named without its direction, which the declaration and each call state", suggestion);
         }
         else if (isBool == true && IsQuestion(name, false) == false)
         {
@@ -404,7 +375,7 @@ private:
 
     const AnalysisInputs& mInputs;
     Severity mLevel = Severity::Error;
-    ArgumentRule mArguments = ArgumentRule::Compatible;
+    ArgumentRule mArguments = ArgumentRule::Directional;
     DiagnosticSink& mSink;
 };
 } // namespace

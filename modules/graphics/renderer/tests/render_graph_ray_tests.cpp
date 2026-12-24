@@ -4227,7 +4227,7 @@ TEST_CASE("LUSL scene-interface callbacks report the same query outcomes as thei
           "[render-graph][gpu][ray-traversal]")
 {
     // rg2_traversal_parity_lusl ports the traversal parity callbacks to LUSL against the scene
-    // declarations generated from Slang reflection (scene_shader.luslh, scene_payload.luslh). Both
+    // public imports checked against Slang reflection (scene_shader.luslh, scene_payload.luslh). Both
     // packages use the triangle loop, so every encoded hit and visibility outcome must agree.
     GraphGpuFixture fixture(false, false);
     const core::UniquePtr<renderer::RenderGraphPackage> slangPackage =
@@ -5144,6 +5144,21 @@ struct LuslTemplateParity final
     bool IsDeterministicHash = true;
 };
 
+// A later pass can hide a traversal failure. In particular, the RIS comparison exports
+// the MIS image while the light-only pass can independently exhaust its traversal stack.
+void CheckTemplateRayPasses(renderer::RenderGraph& inoutGraph, const renderer::RenderGraphPlan& plan)
+{
+    for (uint32 pass = 0; pass < plan.Passes.GetSize(); ++pass)
+    {
+        if (plan.Passes[pass].Program == format::Technique::RayTracing)
+        {
+            const renderer::RenderGraphRayFailures failures = ReadRayFailures(inoutGraph, pass);
+            CAPTURE(pass, failures.MainReason);
+            REQUIRE(failures.TotalPixels == 0);
+        }
+    }
+}
+
 /// Draw the LUSL template and its Slang original from one room, and require the same exported image: byte for byte,
 /// or per-channel means for a template whose photon lists depend on dispatch order.
 void CheckLuslTemplateParity(const LuslTemplateParity& entry)
@@ -5207,6 +5222,8 @@ void CheckLuslTemplateParity(const LuslTemplateParity& entry)
         REQUIRE(CountFailurePixels(luslPixels) == 0);
         REQUIRE(CountFailurePixels(slangPixels) == 0);
     }
+    CheckTemplateRayPasses(fixture.Graph, luslPlan);
+    CheckTemplateRayPasses(slangGraph, slangPlan);
     const uint64 luslHash = HashRenderedPixels(luslPixels);
     const uint64 slangHash = HashRenderedPixels(slangPixels);
     INFO(entry.NameOrNull << " lusl_hash=0x" << std::hex << luslHash << " slang_hash=0x" << slangHash << std::dec);
