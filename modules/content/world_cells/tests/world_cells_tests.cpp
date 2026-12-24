@@ -29,7 +29,7 @@ using ManifestBytes = foundation::Array<uint8>;
 constexpr ludus::foundation::float64 CELL_SIZE = 10.0;
 
 /// String indices of the fixture, in byte order.
-enum TextIndex : uint32
+enum TextIndex : uint8
 {
     TEXT_BRIDGE,
     TEXT_LAMP,
@@ -44,7 +44,7 @@ enum TextIndex : uint32
 };
 
 /// Object indices of the fixture, in ID order.
-enum ObjectIndex : uint32
+enum ObjectIndex : uint8
 {
     OBJECT_BRIDGE,
     OBJECT_LAMP,
@@ -390,6 +390,17 @@ TEST_CASE("Cell rules guarantee a complete activation set", "[world-cells][manif
     fixture = {};
     fixture.CellUses[2].Level = static_cast<WorldCellDependencyLevel>(format::LEVEL_COUNT);
     CHECK(fixture.GetIssue() == WorldCellIssue::CellUseLevel);
+}
+
+TEST_CASE("A level whose low byte is valid is still rejected", "[world-cells][manifest]")
+{
+    // A narrower enum would drop the high bytes and read this as Required.
+    constexpr uint32 WRAPPING_LEVEL = 0x100;
+    Fixture fixture;
+    fixture.ObjectUses[0].Level = static_cast<WorldCellDependencyLevel>(WRAPPING_LEVEL);
+    ManifestBytes bytes;
+    WorldCellDiagnostic diagnostic;
+    CHECK(fixture.Write(bytes, diagnostic) != WorldCellStatus::Ok);
 }
 
 TEST_CASE("Byte totals that overflow are rejected", "[world-cells][manifest]")

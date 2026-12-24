@@ -202,15 +202,14 @@ WriteCellResults(const WorldCellManifestView& view, uint8* inoutBytes, WorldCell
     for (usize i = 0; i < view.GetCellCount(); ++i)
     {
         const WorldCell cell = GetCell(view, i);
-        uint64 requiredBytes = 0;
-        uint64 optionalBytes = 0;
-        if (TryComputeCellBytes(view, cell, requiredBytes, optionalBytes) == false)
+        WorldCellBytes cellBytes;
+        if (TryComputeCellBytes(view, cell, cellBytes) == false)
         {
             return Fail(outDiagnostic, WorldCellStatus::LimitExceeded, WorldCellIssue::CellBytes, i);
         }
         uint8* record = inoutBytes + table + i * format::CELL_RECORD_BYTES;
-        WriteField(record, format::CELL_REQUIRED_BYTES_FIELD, requiredBytes);
-        WriteField(record, format::CELL_OPTIONAL_BYTES_FIELD, optionalBytes);
+        WriteField(record, format::CELL_REQUIRED_BYTES_FIELD, cellBytes.Required);
+        WriteField(record, format::CELL_OPTIONAL_BYTES_FIELD, cellBytes.Optional);
         WriteDigest(record, format::CELL_IDENTITY_FIELD, ComputeCellIdentity(view, cell));
     }
     return WorldCellStatus::Ok;

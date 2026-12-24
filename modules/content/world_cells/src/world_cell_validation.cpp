@@ -525,24 +525,19 @@ WorldCellStatus ValidateManifestStructure(foundation::BorrowedView<const uint8> 
     return WorldCellStatus::Ok;
 }
 
-bool TryComputeCellBytes(const WorldCellManifestView& view,
-                         const WorldCell& cell,
-                         uint64& outRequiredBytes,
-                         uint64& outOptionalBytes) noexcept
+bool TryComputeCellBytes(const WorldCellManifestView& view, const WorldCell& cell, WorldCellBytes& outBytes) noexcept
 {
-    uint64 requiredBytes = 0;
-    uint64 optionalBytes = 0;
+    WorldCellBytes bytes;
     for (usize i = 0; i < cell.UseCount; ++i)
     {
         const WorldCellDependencyUse use = GetCellUse(view, cell.FirstUse + i);
-        uint64& total = use.Level == WorldCellDependencyLevel::Required ? requiredBytes : optionalBytes;
+        uint64& total = use.Level == WorldCellDependencyLevel::Required ? bytes.Required : bytes.Optional;
         if (foundation::TryAdd(total, GetDependency(view, use.Dependency).Bytes, total) == false)
         {
             return false;
         }
     }
-    outRequiredBytes = requiredBytes;
-    outOptionalBytes = optionalBytes;
+    outBytes = bytes;
     return true;
 }
 
@@ -573,10 +568,9 @@ WorldCellStatus ReadWorldCellManifest(foundation::BorrowedView<const uint8> byte
     for (usize i = 0; i < view.GetCellCount(); ++i)
     {
         const WorldCell cell = GetCell(view, i);
-        uint64 requiredBytes = 0;
-        uint64 optionalBytes = 0;
-        if (TryComputeCellBytes(view, cell, requiredBytes, optionalBytes) == false ||
-            requiredBytes != cell.RequiredBytes || optionalBytes != cell.OptionalBytes)
+        WorldCellBytes cellBytes;
+        if (TryComputeCellBytes(view, cell, cellBytes) == false || cellBytes.Required != cell.RequiredBytes ||
+            cellBytes.Optional != cell.OptionalBytes)
         {
             return Fail(outDiagnostic, WorldCellStatus::Malformed, WorldCellIssue::CellBytes, i);
         }

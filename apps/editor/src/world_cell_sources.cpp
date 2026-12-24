@@ -321,6 +321,7 @@ bool ComposeScene(const QString& root,
 }
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): project folder, then the World in it.
 bool WorldCellSources::TryCollect(const QString& root,
                                   const QString& relativeWorld,
                                   const WorldDocument& world,

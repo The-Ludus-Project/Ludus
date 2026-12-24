@@ -70,6 +70,7 @@ uint32 FindRank(foundation::BorrowedView<const InputType> inputs,
 class LinkResolver final
 {
 public:
+    // NOLINTBEGIN(bugprone-easily-swappable-parameters): objects, then assets, as in the input.
     LinkResolver(const WorldCellCookInput& input,
                  const foundation::Array<uint32>& objectOrder,
                  const foundation::Array<uint32>& assetOrder,
@@ -77,6 +78,7 @@ public:
         : mInput(input), mObjectOrder(objectOrder), mAssetOrder(assetOrder), mReport(inoutReport)
     {
     }
+    // NOLINTEND(bugprone-easily-swappable-parameters)
 
     /// Appends the object's canonical references. Exact repeats collapse into one.
     [[nodiscard]] bool TryResolveReferences(uint32 inputIndex,

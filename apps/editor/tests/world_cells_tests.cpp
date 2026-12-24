@@ -112,7 +112,7 @@ struct CellProject final
     }
 
     /// Save, then cook as the headless command does.
-    int32 CookSaved(const QString& destination, const QString& report = {}) const
+    [[nodiscard]] int32 CookSaved(const QString& destination, const QString& report = {}) const
     {
         Save();
         QStringList arguments{Root, RelativeWorld, GetPath(destination)};
@@ -357,6 +357,7 @@ TEST_CASE("World cells place an imported mesh with its asset dependencies", "[ed
                                error,
                                &placement) == true);
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the object, then the asset kind
     const auto findLevel = [](const QJsonObject& report, const QString& object, const QString& kind) {
         for (const QJsonValue value : FindObject(report, object).value("dependencies"_L1).toArray())
         {

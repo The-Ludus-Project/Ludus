@@ -96,6 +96,8 @@ struct WorldCellDiagnostic final
 };
 
 /// How long an object stays loaded, and why.
+// Holds the whole wire field, so validation sees every bit of an unknown value.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class WorldCellResidency : uint32
 {
     Cell = world_cell_format::RESIDENCY_CELL,            ///< Loaded with the cells that hold it.
@@ -106,6 +108,8 @@ enum class WorldCellResidency : uint32
 };
 
 /// How an object refers to another one.
+// Holds the whole wire field, so validation sees every bit of an unknown value.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class WorldCellReferenceKind : uint32
 {
     Required = world_cell_format::REFERENCE_REQUIRED, ///< The target must be active whenever the object is.
@@ -114,6 +118,8 @@ enum class WorldCellReferenceKind : uint32
 };
 
 /// Whether cell activation waits for a dependency.
+// Holds the whole wire field, so validation sees every bit of an unknown value.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class WorldCellDependencyLevel : uint32
 {
     Required = world_cell_format::LEVEL_REQUIRED, ///< Activation waits for it.

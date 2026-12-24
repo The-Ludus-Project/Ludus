@@ -39,6 +39,7 @@ public:
         identity.Parameters[0] = CELL_SIZE;
         return identity;
     }
+    // NOLINTBEGIN(bugprone-easily-swappable-parameters): X, then Z, as in the interface.
     [[nodiscard]] cook::WorldCellPartitionStatus
     TryLocate(float64 x, float64 z, cells::WorldCellAddress& outAddress) const noexcept override
     {
@@ -56,6 +57,7 @@ public:
         }
         return columnStatus;
     }
+    // NOLINTEND(bugprone-easily-swappable-parameters)
     [[nodiscard]] cook::WorldCellPartitionStatus TryGetBounds(const cells::WorldCellAddress& address,
                                                               cells::WorldCellBounds& outBounds) const noexcept override
     {

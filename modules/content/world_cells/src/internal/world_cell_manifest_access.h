@@ -119,11 +119,16 @@ public:
                                                         WorldCellManifestView& outView,
                                                         WorldCellDiagnostic& outDiagnostic) noexcept;
 
+/// Distinct dependency bytes of one cell by level.
+struct WorldCellBytes final
+{
+    uint64 Required = 0;
+    uint64 Optional = 0;
+};
+
 /// Adds up a cell's dependency uses. @return False when a total exceeds 64 bits.
-[[nodiscard]] bool TryComputeCellBytes(const WorldCellManifestView& view,
-                                       const WorldCell& cell,
-                                       uint64& outRequiredBytes,
-                                       uint64& outOptionalBytes) noexcept;
+[[nodiscard]] bool
+TryComputeCellBytes(const WorldCellManifestView& view, const WorldCell& cell, WorldCellBytes& outBytes) noexcept;
 
 /// Digest over every byte except the content digest field itself. @pre `bytes` holds at least HEADER_BYTES.
 [[nodiscard]] Digest ComputeContentDigest(foundation::BorrowedView<const uint8> bytes) noexcept;
