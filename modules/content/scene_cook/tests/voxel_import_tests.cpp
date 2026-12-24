@@ -190,8 +190,9 @@ VoxelFace GetFaceOfNormal(Vector3 normal)
 }
 
 /// Closest front-facing triangle: outward winding must make the first hit front-facing.
+/// @param rayWorld Its MaxDistance is not used.
 const WorldTriangle*
-FindClosestOrNull(const Array<WorldTriangle>& triangles, Vector3d origin, Vector3d direction, float64& outDistance)
+FindClosestOrNull(const Array<WorldTriangle>& triangles, const VoxelRay& rayWorld, float64& outDistance)
 {
     const WorldTriangle* closestOrNull = nullptr;
     outDistance = std::numeric_limits<float64>::infinity();
@@ -199,16 +200,16 @@ FindClosestOrNull(const Array<WorldTriangle>& triangles, Vector3d origin, Vector
     {
         const Vector3d firstEdge = triangle.B - triangle.A;
         const Vector3d secondEdge = triangle.C - triangle.A;
-        const Vector3d p = math::Cross(direction, secondEdge);
+        const Vector3d p = math::Cross(rayWorld.Direction, secondEdge);
         const float64 determinant = math::Dot(firstEdge, p);
         if (determinant <= 0.0)
         {
             continue;
         }
-        const Vector3d s = origin - triangle.A;
+        const Vector3d s = rayWorld.Origin - triangle.A;
         const float64 u = math::Dot(s, p) / determinant;
         const Vector3d q = math::Cross(s, firstEdge);
-        const float64 v = math::Dot(direction, q) / determinant;
+        const float64 v = math::Dot(rayWorld.Direction, q) / determinant;
         const float64 distance = math::Dot(secondEdge, q) / determinant;
         if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance >= 0.0 && distance < outDistance)
         {
@@ -244,8 +245,10 @@ void RequireOracleAgreement(const VoxelGrid& grid, const resources::SceneDefinit
         VoxelRayHit oracle;
         REQUIRE(RaycastVoxelCells(grid, ray, oracle) == VoxelStatus::Success);
         float64 distance = 0.0;
-        const WorldTriangle* hitOrNull =
-            FindClosestOrNull(triangles, ray.Origin * cellMetres, ray.Direction * cellMetres, distance);
+        VoxelRay rayWorld;
+        rayWorld.Origin = ray.Origin * cellMetres;
+        rayWorld.Direction = ray.Direction * cellMetres;
+        const WorldTriangle* hitOrNull = FindClosestOrNull(triangles, rayWorld, distance);
         REQUIRE((hitOrNull != nullptr) == oracle.IsHit);
         if (hitOrNull != nullptr)
         {

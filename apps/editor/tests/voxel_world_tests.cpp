@@ -176,7 +176,7 @@ void WriteStageWorld(const QDir& project, const VoxelGrid& grid, QString& outFlo
     REQUIRE(world.LoadSchema(schema, error) == true);
     REQUIRE(world.New(error) == true);
     const identity::EntropySource entropy = platform::GetSystemEntropySource();
-    const auto edit = [&](const QString& key, const QString& component, const QJsonObject& values) {
+    const auto edit = [&](const QString& key, QLatin1StringView component, const QJsonObject& values) {
         const QJsonObject entity = world.Entity(key);
         QJsonObject components = entity.value("components"_L1).toObject();
         QJsonObject target = components.value(component).toObject();

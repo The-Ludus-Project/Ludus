@@ -195,13 +195,19 @@ VoxelGrid MakeRandomGrid(Random& inoutRandom, float64 density)
     return grid;
 }
 
+struct RayCounts
+{
+    int Cast = 0;
+    int MinimumHits = 0;
+};
+
 /// Cast rays that start outside the grid at both surfaces and require the same face, material and distance.
-void RequireOracleAgreement(const VoxelGrid& grid, Random& inoutRandom, int rayCount, int minimumHits)
+void RequireOracleAgreement(const VoxelGrid& grid, Random& inoutRandom, const RayCounts& counts)
 {
     const Array<Triangle> triangles = CollectTriangles(grid);
     const Vector3d center{0.5 * grid.SizeX, 0.5 * grid.SizeY, 0.5 * grid.SizeZ};
     int hits = 0;
-    for (int trial = 0; trial < rayCount; ++trial)
+    for (int trial = 0; trial < counts.Cast; ++trial)
     {
         CAPTURE(trial);
         const Vector3d toOrigin{inoutRandom.GetNext() * 2.0 - 1.0,
@@ -226,7 +232,7 @@ void RequireOracleAgreement(const VoxelGrid& grid, Random& inoutRandom, int rayC
             REQUIRE(hit.Distance == Catch::Approx(oracle.Distance).margin(1e-12));
         }
     }
-    REQUIRE(hits >= minimumHits);
+    REQUIRE(hits >= counts.MinimumHits);
 }
 } // namespace
 
@@ -280,12 +286,12 @@ TEST_CASE("Chunk seams hide faces between filled cells and keep faces beside emp
         const VoxelChunkCoordinate second{axis == 0 ? 1U : 0U, axis == 1 ? 1U : 0U, axis == 2 ? 1U : 0U};
         VoxelGrid grid = MakeGrid(axis == 0 ? 20 : 3, axis == 1 ? 20 : 3, axis == 2 ? 20 : 3);
         set(grid, 15, 1);
-        CHECK(Build(grid).Indices.GetSize() == 6 * VOXEL_FACE_INDEX_COUNT);
+        CHECK(Build(grid).Indices.GetSize() == usize{6} * VOXEL_FACE_INDEX_COUNT);
         CHECK(Build(grid, second).Indices.IsEmpty() == true);
         // A filled neighbour hides the shared face in both chunks, even when the materials differ.
         set(grid, 16, 2);
-        CHECK(Build(grid).Indices.GetSize() == 5 * VOXEL_FACE_INDEX_COUNT);
-        CHECK(Build(grid, second).Indices.GetSize() == 5 * VOXEL_FACE_INDEX_COUNT);
+        CHECK(Build(grid).Indices.GetSize() == usize{5} * VOXEL_FACE_INDEX_COUNT);
+        CHECK(Build(grid, second).Indices.GetSize() == usize{5} * VOXEL_FACE_INDEX_COUNT);
         CHECK(Build(grid, second).Sections[0].Material == 2);
     }
 }
@@ -323,17 +329,17 @@ TEST_CASE("Chunk mesh triangles agree with the cell oracle on face, material and
     Random random;
     SECTION("Random cells across chunk seams")
     {
-        RequireOracleAgreement(MakeRandomGrid(random, 0.03), random, 3000, 1000);
+        RequireOracleAgreement(MakeRandomGrid(random, 0.03), random, { .Cast = 3000, .MinimumHits = 1000 });
     }
     SECTION("Dense cells")
     {
-        RequireOracleAgreement(MakeRandomGrid(random, 0.5), random, 1000, 900);
+        RequireOracleAgreement(MakeRandomGrid(random, 0.5), random, { .Cast = 1000, .MinimumHits = 900 });
     }
     SECTION("The golden corpus")
     {
         VoxelGrid grid;
         REQUIRE(TryParseVoxelSource(GetVoxelGoldenSource(), grid).IsSuccess() == true);
-        RequireOracleAgreement(grid, random, 3000, 1500);
+        RequireOracleAgreement(grid, random, { .Cast = 3000, .MinimumHits = 1500 });
     }
 }
 
