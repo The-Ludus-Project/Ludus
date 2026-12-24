@@ -1,6 +1,9 @@
 #pragma once
 
+#include "internal/world_wind_preview.h"
+
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/vector.hpp>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -25,7 +28,9 @@ QT_END_NAMESPACE
 // The draft is validated on every edit by the engine cooker, and failures stay in this panel with their repair.
 namespace ludus::editor
 {
-/// Environment tab of the World sidebar: domain, presets, schedules and regions of the World climate, a
+class WorldWindFields;
+
+/// Environment tab of the World sidebar: domain, presets, schedules, regions and wind of the World climate, a
 /// preview tick and a position inspector. The panel never edits the document; ApplyRequested carries the
 /// draft to WorldDocument::SetClimate.
 class WorldEnvironmentPanel final : public QWidget
@@ -48,6 +53,10 @@ public:
     /// The draft climate member; undefined when the draft has no climate.
     [[nodiscard]] QJsonValue GetDraft() const;
 
+    /// Wind sources, wind at the inspected position and cloud movement for the viewport to draw, in World metres.
+    /// Empty while the draft has no valid climate.
+    [[nodiscard]] const QList<QList<foundation::math::Vector3>>& GetWindLines() const noexcept;
+
     /// Show a message, such as a refused Apply with its repair, in this panel.
     void ShowStatus(const QString& message);
 
@@ -61,6 +70,8 @@ Q_SIGNALS:
     void ApplyRequested(const QJsonValue& climate);
     /// The draft changed, so the region overlay should redraw.
     void DraftChanged();
+    /// The preview time or the inspected position changed, so the wind lines should redraw.
+    void PreviewChanged();
 
 private:
     QPushButton* mAmbienceOrNull = nullptr;
@@ -69,6 +80,8 @@ private:
     void rebuildPresetFields();
     void rebuildScheduleFields();
     void rebuildRegionFields();
+    void rebuildWindFields();
+    void editPreview();
     void editDraft(const QJsonObject& draft);
     void editRecord(QLatin1StringView list, qsizetype index, QLatin1StringView key, const QJsonValue& value);
     void addRecord(QLatin1StringView list);
@@ -85,6 +98,7 @@ private:
     bool mCanAuthor = false;
     bool mIsRebuilding = false;
     QString mValidationError;
+    WorldWindPreview mWindPreview;
 
     QLabel* mStatus;
     QWidget* mEmpty;
@@ -105,8 +119,10 @@ private:
     QComboBox* mRegions;
     QWidget* mRegionFields;
     QFormLayout* mRegionForm;
+    WorldWindFields* mWind;
     QSpinBox* mPreviewTick;
     QDoubleSpinBox* mInspectX;
+    QDoubleSpinBox* mInspectY;
     QDoubleSpinBox* mInspectZ;
     QLabel* mInspection;
     QPushButton* mApply;

@@ -96,7 +96,8 @@ public:
     /// Draw a World climate's domain, each region's edge and each region's inner feather depth as dashed outlines
     /// on the World ground plane (Y = 0). An undefined or malformed climate removes the overlay.
     /// @param climate The Environment tool's draft climate member.
-    void SetClimateOverlay(const QJsonValue& climate);
+    /// @param windLinesWorld Solid polylines of the climate's wind, in World metres (WorldWindPreview::LinesWorld).
+    void SetClimateOverlay(const QJsonValue& climate, const QList<QList<foundation::math::Vector3>>& windLinesWorld);
     /// Draw the World's named map areas as dashed outlines on the World ground plane (Y = 0), beside any climate
     /// outlines. An empty list removes them.
     /// @param boundsPlan Area bounds in plan metres: x is World X and y is World Z (internal/world_map.h).
@@ -110,6 +111,11 @@ public:
     [[nodiscard]] LUDUS_INLINE foundation::usize GetClimateOutlineCount() const noexcept
     {
         return static_cast<foundation::usize>(mClimateOutlines.size());
+    }
+    /// Number of climate wind polylines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetClimateWindLineCount() const noexcept
+    {
+        return static_cast<foundation::usize>(mClimateWindLinesWorld.size());
     }
     /// Draw the page borders of a terrain's cooked revision over the preview object with this key.
     /// @param key Preview object of the terrain; empty removes the overlay.
@@ -325,6 +331,10 @@ private:
     void buildHandles();
     void appendTerrainFootprint(ViewportObjectOverlay& inoutOverlay) const;
     void appendClimateOutlines(ViewportObjectOverlay& inoutOverlay) const;
+    /// Project each polyline's segments into the overlay, up to its line capacity.
+    void appendLines(const QList<QList<foundation::math::Vector3>>& lines,
+                     const foundation::math::Affine3& linesToWorld,
+                     ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainBrush(ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainCookedPages(ViewportObjectOverlay& inoutOverlay) const;
     struct ReceiverPlaneHit final
@@ -366,6 +376,7 @@ private:
         bool operator==(const ClimateOutline&) const = default;
     };
     QList<ClimateOutline> mClimateOutlines;
+    QList<QList<foundation::math::Vector3>> mClimateWindLinesWorld;
     /// The World Map's named areas, drawn like climate outlines.
     QList<ClimateOutline> mMapAreaOutlines;
     QString mTerrainCookedPagesKey;

@@ -63,12 +63,14 @@ bool MountWeather(const PlayableSnapshot& snapshot,
         return true;
     }
     weather::WeatherSample sample;
+    weather::WindSample wind;
     if (weather::WeatherSimulation::TryMount(snapshot.Climate,
                                              content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND,
                                              0,
                                              outWeather) != weather::WeatherSimulationStatus::Success ||
         outWeather.TrySample(spawn.Pose.Position.X, spawn.Pose.Position.Z, sample) !=
-            weather::WeatherSimulationStatus::Success)
+            weather::WeatherSimulationStatus::Success ||
+        outWeather.TrySampleWind(spawn.Pose.Position, wind) != weather::WeatherSimulationStatus::Success)
     {
         LUDUS_LOG_ERROR(LOG_WORLD,
                         "Cannot mount the World climate at spawn {}. Move the spawn inside the climate domain and "
@@ -77,11 +79,15 @@ bool MountWeather(const PlayableSnapshot& snapshot,
         return false;
     }
     [[maybe_unused]] const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    [[maybe_unused]] const math::Vector3d windWorld = weather::ConvertWindVelocity(wind.Velocity);
     LUDUS_LOG_INFO(LOG_WORLD,
-                   "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage.",
+                   "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage, wind ({}, {}, {}) m/s.",
                    conditions.TemperatureCelsius,
                    conditions.PrecipitationMillimetresPerHour,
-                   conditions.CloudCoverage);
+                   conditions.CloudCoverage,
+                   windWorld.X,
+                   windWorld.Y,
+                   windWorld.Z);
     return true;
 }
 

@@ -74,6 +74,7 @@ struct TestClimateSpec
 {
     uint32 ClimateRevision = 1;
     float64 ValleyTemperatureCelsius = 5.0;
+    bool HasWind = false;
 };
 
 [[nodiscard]] Array<uint8> CookTestClimateBlob(const TestClimateSpec& spec)
@@ -148,6 +149,20 @@ struct TestClimateSpec
             .FeatherMetres = 20.0,
         },
     };
+    const StaticArray<weather_cook::WindSourceDescription, 1> windSources = {
+        weather_cook::WindSourceDescription
+        {
+            .Id = 1,
+            .RadiusMetres = 30,
+            .FalloffMetres = 10,
+            .VelocityWorld = {9, 0, 0},
+        },
+    };
+    const weather_cook::ClimateWindDescription wind
+    {
+        .Gust = { .Strength = 0.5, .DirectionX = 1, .TravelSpeedMetresPerSecond = 10, .WavelengthMetres = 100 },
+        .Sources = windSources,
+    };
     const weather_cook::ClimateSource source
     {
         .Id = 7,
@@ -158,6 +173,7 @@ struct TestClimateSpec
         .Presets = presets,
         .Schedules = schedules,
         .Regions = regions,
+        .WindOrNull = spec.HasWind == true ? &wind : nullptr,
     };
     Array<uint8> blob;
     const weather_cook::ClimateCookResult result = weather_cook::TryCookClimate(source, blob);
@@ -659,6 +675,23 @@ TEST_CASE("EG0 excludes live weather ticks and runtime overrides from static cli
     CHECK(warmerFields.GetStaticCacheKey() != fieldsBeforeTicks.GetStaticCacheKey());
     CHECK(warmerFields.GetChannelDigest(EnvironmentFieldChannel::ClimateTemperatureNormal) !=
           fieldsBeforeTicks.GetChannelDigest(EnvironmentFieldChannel::ClimateTemperatureNormal));
+}
+
+TEST_CASE("A climate with gusts and wind sources has the climate normals of the same climate without them",
+          "[procedural][environment][wind]")
+{
+    EnvironmentClimateNormals calm;
+    EnvironmentClimateNormals windy;
+    REQUIRE(TryBuildEnvironmentClimateNormalsFromBlob(CookTestClimateBlob({}).AsView(), 1, "climate.region", calm) ==
+            EnvironmentFieldStatus::Success);
+    const Array<uint8> windyBlob = CookTestClimateBlob({ .HasWind = true });
+    REQUIRE(TryBuildEnvironmentClimateNormalsFromBlob(windyBlob.AsView(), 1, "climate.region", windy) ==
+            EnvironmentFieldStatus::Success);
+    CHECK(calm.SourceDigest == windy.SourceDigest);
+    CHECK(TryBuildEnvironmentClimateNormalsFromBlob({windyBlob.GetData(), windyBlob.GetSize() - 1},
+                                                    1,
+                                                    "climate.region",
+                                                    windy) == EnvironmentFieldStatus::InvalidClimate);
 }
 
 TEST_CASE("EG0 verifies plane, ridge, flat and drainage divide across two tiles at two sample spacings",

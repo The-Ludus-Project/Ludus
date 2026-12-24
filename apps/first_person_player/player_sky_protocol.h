@@ -19,7 +19,12 @@ inline constexpr foundation::int64 J2000_UNIX_MILLISECONDS = 946728000000;
 inline constexpr foundation::int64 MILLISECONDS_PER_DAY = 86400000;
 inline constexpr usize COMMAND_WORDS = 3;
 inline constexpr usize PRESENTED_WORDS = 9;
+/// Written before PRESENTED_FILE for the same frame, only in a World with weather. It is a file of its own so that an
+/// Editor and a player from SDK versions with and without it still understand each other.
+inline constexpr char WEATHER_FILE[] = "weather-presented";
+inline constexpr usize WEATHER_WORDS = 6;
 inline constexpr foundation::int64 MICROMETRES_PER_METRE = 1'000'000;
+inline constexpr foundation::int64 MILLIMETRES_PER_METRE = 1'000;
 
 /// Single-writer command. Argument is J2000 milliseconds for Scrub or a percent of authored speed.
 enum class Command : uint8
@@ -34,7 +39,9 @@ enum class Command : uint8
 
 // A private, launch-scoped protocol. Command words are serial, command and argument. Presented words
 // are acknowledged serial, UTC milliseconds since J2000, speed percent, pause flag, gameplay tick,
-// elapsed simulation nanoseconds and the eye coordinates in signed micrometres.
+// elapsed simulation nanoseconds and the eye coordinates in signed micrometres. Weather words are the gameplay tick,
+// the World wind at the eye in signed millimetres per second (X, Y, Z) and the distance the cloud wind has carried the
+// clouds in signed millimetres (X, Z).
 template <usize WordCount>
 using Record = foundation::StaticArray<uint64, WordCount>;
 

@@ -2,14 +2,16 @@
 
 Three Foundation-only modules implement the climate and weather slice of the
 [World environment architecture](../../architecture/world-environment.md#authored-climate-and-resolved-weather)
-([#1704](https://github.com/The-Ludus-Project/Ludus/issues/1704)). They build
+([#1704](https://github.com/The-Ludus-Project/Ludus/issues/1704)) and its shared
+[World wind](#world-wind)
+([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705)). They build
 for native and browser targets and are installed in the SDK.
 
 | Target | Headers | Role |
 | --- | --- | --- |
 | `Ludus::WeatherFormat` | `ludus/content/weather_format/weather_format.h` | LUWTH cooked climate contract: units, limits, record layouts, codecs and the shared validation rules. Header-only; owned by neither producer nor consumer. |
 | `Ludus::ContentWeather` | `ludus/content/weather/climate_cook.h` | Headless cooker. Validates an authored climate in natural units and writes one canonical blob. |
-| `Ludus::GameplayWeather` | `ludus/gameplay/weather/climate.h`, `weather_simulation.h` | Loads a blob, resolves weather at World positions on fixed ticks, applies gameplay overrides, emits addressed events and saves its state. |
+| `Ludus::GameplayWeather` | `ludus/gameplay/weather/climate.h`, `weather_simulation.h`, `wind.h` | Loads a blob, resolves weather and wind at World positions on fixed ticks, applies gameplay overrides, emits addressed events and saves its state. |
 
 ## Author and cook a climate
 
@@ -26,6 +28,9 @@ Describe the climate with `ClimateSource`:
   climate domain. Each has a schedule, a priority and an inward feather in
   metres. The **default schedule** drives the default region: everywhere
   outside or between regions.
+- **Wind** (`ClimateWindDescription`, optional) shapes the presets' ground and
+  cloud winds with heights, a gust, a speed cap and local sources. See
+  [World wind](#world-wind).
 - The **domain** is the climate's explicit outer boundary. **TicksPerSecond**
   is the session tick rate that the durations assume.
 
@@ -51,7 +56,10 @@ outside the range below.
 
 A climate holds at most 32 presets, 16 schedules, 64 schedule entries and
 8 regions besides the default region. Tick rates range from 1 to 1000 per
-second. `Ludus::WeatherFormat` owns these limits. The World frame is +X east,
+second. `Ludus::WeatherFormat` owns these limits. A climate without wind of its
+own cooks to format version 1, byte for byte as before; a climate with wind
+cooks to version 2, which appends the wind records. Runtimes from this release
+load both. The World frame is +X east,
 +Y up and −Z north. Coordinates are millimetre codes within ±10,000 km.
 
 ## Run the simulation
@@ -96,6 +104,114 @@ this order:
 `ConvertWeatherChannels` converts codes to natural units for presentation.
 Gameplay thresholds should compare codes, which are identical on every target.
 
+## World wind
+
+One provider answers every question about wind in the World, in metres per
+second toward the direction the air moves. At a position and a tick it adds, in
+this order:
+
+1. **Mean.** The weather's ground wind at and below `GroundHeightMetres`, its
+   cloud wind at and above `CloudHeightMetres`, and a linear blend of the two
+   vectors between them. Regions, schedules and overrides have already shaped
+   both winds. Without authored wind the heights are 0 m and 2,000 m.
+2. **Gust.** The mean times `Strength` times a pulse from −1 to +1. The pulse
+   travels across the World along the gust direction at
+   `TravelSpeedMetresPerSecond`, and its peaks are `WavelengthMetres` apart. At
+   strength 0.5 the wind swings between half and one and a half times the
+   mean, and it averages the mean. The first lull stands at the World origin at
+   tick zero.
+3. **Sources.** Each source whose sphere contains the position adds its wind, in
+   ascending ID order. A **directional** source adds one velocity. A **radial**
+   source blows away from its centre, or toward it with a negative speed, and
+   adds nothing at the centre itself. The wind has full strength up to `Radius`
+   minus `Falloff` and fades smoothly to zero at the radius. Sources do not
+   gust. A climate holds at most 16.
+4. **Speed cap.** A sum faster than `MaximumSpeedMetresPerSecond` is scaled
+   down to it and keeps its direction.
+
+Zero ground and cloud wind outside every source is exactly zero wind, whatever
+the gust strength.
+
+| Field | Admitted range |
+| --- | --- |
+| Cloud height above ground height | more than 0, at most 100 km |
+| Speed cap | above 0, at most 260 m/s |
+| Gust strength | 0 (steady) to 1 |
+| Gust travel speed | above 0, at most 150 m/s |
+| Gust wavelength | 1 m to 100 km, and at least eight ticks of travel |
+| Source radius | above 0, at most 10 km |
+| Source falloff | above 0, at most the radius |
+| Source velocity component or radial speed | ±150 m/s |
+
+**Gameplay** calls `TrySampleWind(positionWorld, sample)` on the live tick, or
+`TryPreviewWind` for another tick. `WindSample` holds the resolved velocity and
+its mean, gust and source parts as integer codes, identical on every target.
+`ConvertWindVelocity` turns codes into m/s.
+
+**Presentation** calls `TryCaptureWind(originWorld, snapshot)` once per tick and
+then `SampleWind(snapshot, offsetFromOrigin)` as often as it likes. A snapshot is
+an immutable copy of plain float32 values relative to its origin, with no link to
+the simulation, so a renderer can pack it for a shader. It evaluates the same
+formulas and agrees with the gameplay query to 0.02 m/s per component within
+4 km of its origin, for feathers and falloffs of at least 10 m. When the
+floating origin moves, capture again at the new origin: the gust phase belongs
+to the World, so the wind does not change. No shader evaluates the snapshot yet.
+Foliage ([#1697](https://github.com/The-Ludus-Project/Ludus/issues/1697)) is the
+first planned GPU consumer and owns how plants bend.
+
+**Clouds** move with the cloud wind only. Every tick adds the cloud wind of the
+tick it leaves, sampled at the climate's
+[cloud anchor](../../architecture/world-environment.md#weather-driven-cloud-layer),
+to `GetCloudDisplacementWorld`. Gusts and sources stay near the ground and never
+drag the cloud map. The sum is exact integer arithmetic, so the clouds do not
+jump when the wind changes speed, a schedule loops or a save loads.
+
+### Shape one named gust
+
+A schedule already describes a wind that rises and falls once: its ground wind
+follows straight lines between presets. Three entries with short holds, a calm
+preset, a peak preset and the calm preset again, give a lull, a peak and a
+return to calm at exact ticks, at every position of the region at once. Use the
+travelling gust for repeated gusts that cross the World, and a schedule or a
+gameplay [override](#override-the-weather-from-gameplay) for a gust that a scene
+must hit on cue. A test evaluates such a schedule at its lull, half rise, peak
+and return. Sources therefore have no timing curve of their own. Thanks to
+**Witawat Rungjiratananon**, *Physics Simulation R&D at Square Enix*, SIGGRAPH
+Asia 2015, whose artist-drawn wind curves prompted this comparison.
+[Slides](https://www.jp.square-enix.com/tech/library/pdf/SA2015_slides.pdf)
+
+### Measure the delay of a travelling gust
+
+The shared corpus `tests/sdk_consumer/weather_wind_corpus.cpp` checks that a
+gust arrives when its authored speed says. A constant 6 m/s wind blows along
+(0.8, 0, 0.6). One gust of strength 0.5 and 240 m wavelength travels the same
+way at 12 m/s. Three probes record the wind each tick: one upwind, one 90 m
+downwind and one 90 m across the wind. The gust should reach the downwind probe
+after 90 / 12 = 7.5 s and both upwind probes together. The corpus measures the
+time between peaks, the lag with the highest correlation and that correlation
+separately.
+
+| Read by | Peak delay | Lag at best correlation | Correlation | Across-wind lag | Peak speeds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gameplay query | 7.5 s | 7.5 s | 1.0 | 0 s | 9.000 and 9.000 m/s |
+| Snapshot, origin moved by 1 km in X and Z halfway | 7.5 s | 7.5 s | 1.0 | 0 s | 9.000 and 9.000 m/s |
+| Gameplay query, far clock | 7.5 s | 7.5 s | 1.0 | 0 s | 9.000 and 9.000 m/s |
+
+The far-clock run starts about 2,700 years into the session at the same gust
+phase. The Environment preview, the in-tree player and the installed SDK player
+all evaluate this provider. The measurement shows that the engine keeps its own
+authored timing. It does not claim that real gusts travel this way.
+
+Thanks to **Mikio Shinya and Alain Fournier**, *Stochastic Motion – Motion Under
+the Influence of Wind*, Eurographics '92, §§3.1–3.3, pp. 121–122, for the delay
+between separated points in a wind that advects with its mean flow. Ludus uses
+one deterministic pulse with an authored travel speed instead of their
+stochastic spectrum. [Paper](https://diglib.eg.org/items/53db8ff0-dd78-4763-b4dd-c16930ee8b20)
+Thanks to **Rupert Renard**, *Wind Simulation in God of War*, GDC 2019, for
+separating wind sources from the objects that receive the wind. Ludus evaluates
+the sources directly instead of on a simulated grid.
+[Slides](https://media.gdcvault.com/gdc2019/presentations/Renard_Rupert_Wind_Simulation.pdf)
+
 ## Override the weather from gameplay
 
 Submit a `WeatherOverrideCommand` for a future tick with `TrySubmit`:
@@ -130,14 +246,16 @@ saved, so replays and deduplication see the same addresses. The tick at mount
 (zero) emits no events. If `outEvents` is too small, nothing changes;
 `MAX_WEATHER_EVENTS_PER_TICK` entries per advanced tick always suffice.
 
-`TrySaveState` writes the tick, seed, event ordinal, active overrides and
-pending commands with the climate identity. That identity is its ID, revision,
+`TrySaveState` writes the tick, seed, event ordinal, cloud displacement, active
+overrides and pending commands with the climate identity. That identity is its ID, revision,
 tick rate and the 128-bit fingerprint of the exact cooked blob, which covers
 every preset revision. `TryLoadState` restores the same next tick and ordinal.
 It returns `IncompatibleClimate` for a save from another climate or preset
 revision, and leaves the state unchanged. Repair it by calling
 `ResetToAuthoredBaseline` or by loading a save that matches the mounted
-climate. Malformed saves fail with `InvalidState`.
+climate. Malformed saves fail with `InvalidState`. The save layout is version 2.
+Version 1 saves have no cloud displacement; they still load, and their clouds
+continue from the authored position.
 
 ## Author a World climate
 
@@ -145,12 +263,12 @@ A built-in World stores its climate in the optional root member `climate`. A
 World without it has no weather, and older Worlds keep their bytes. The Editor
 validates the member with `TryCookClimate` on load and on every edit, so a
 saved World always cooks for Play. It reports the first failing preset, schedule
-entry or region by name, with its repair. Durations are in Play's fixed ticks
+entry, region or wind source by name, with its repair. Durations are in Play's fixed ticks
 (`PLAYABLE_WORLD_TICKS_PER_SECOND`, 60 per second).
 
 ```json
 "climate": {
-  "version": 1, "id": 1, "revision": 3,
+  "version": 2, "id": 1, "revision": 3,
   "domain": { "minimumX": -2000, "minimumZ": -2000, "maximumX": 2000, "maximumZ": 2000 },
   "defaultSchedule": 10,
   "presets": [{ "id": 1, "revision": 2, "name": "Clear", "temperature": 22.5, "humidity": 0.35,
@@ -161,9 +279,18 @@ entry or region by name, with its repair. Durations are in Play's fixed ticks
                   "entries": [{ "preset": 1, "hold": 2400, "blend": 600 }] }],
   "regions": [{ "id": 7, "name": "Valley", "priority": 1, "schedule": 10,
                 "bounds": { "minimumX": -800, "minimumZ": -500, "maximumX": 600, "maximumZ": 700 },
-                "feather": 200 }]
+                "feather": 200 }],
+  "wind": { "groundHeight": 0, "cloudHeight": 1500, "maximumSpeed": 60,
+            "gust": { "strength": 0.5, "direction": [2, -1], "travelSpeed": 24, "wavelength": 120 },
+            "sources": [{ "id": 1, "name": "Vent", "kind": "radial", "center": [-100, 10, 100],
+                          "radius": 250, "falloff": 100, "speed": 8 },
+                        { "id": 2, "name": "Draft", "kind": "directional", "center": [-250, 20, 100],
+                          "radius": 200, "falloff": 150, "velocity": [3, 0.5, 14] }] }
 }
 ```
+
+`version` 2 requires `wind`. A climate without it keeps `version` 1 and its
+bytes; an Editor older than version 2 asks for the newer one.
 
 The members and their units follow the cooker's source fields. Names are Editor
 labels and are not cooked. `WorldDocument::SetClimate` replaces or removes the
@@ -175,17 +302,18 @@ and each preset's revision rises when its values change.
 manifest (version 2): `climate` is `null`, or the LUWTH `bytes` as lowercase hex
 with their `sha256`. `DecodePlayableSnapshot` checks the digest and admits the
 bytes with `TryLoadClimate`. The first-person player then mounts them at Play's
-tick rate and reports the weather at the spawn. In the first-person `Play` loop, `PlayerSimulation`
+tick rate and reports the weather and wind at the spawn. In the first-person `Play` loop, `PlayerSimulation`
 uses the World `TickDriver` to consume the monotonic presentation timestamp.
 The fixed update runs the fluid surfaces and mounted climate together at 60 Hz
 before gameplay reads the weather. It collects the frame's events in tick order,
-carries the cloud map with the preceding wind when a deck exists, then publishes
+carries the cloud map by the simulation's cloud displacement when a deck exists, then publishes
 the completed tick for the celestial clock. The driver's frame clamp and
 four-tick catch-up limit apply to both simulations. Hidden and paused frames
 drop elapsed time. A fixed sky or absent Atmosphere still permits weather.
 
-The Play bar shows **Weather tick** for a World with a climate. **Pause** freezes
-that tick and **Step** advances it once. With the day–night cycle enabled,
+The Play bar shows **Weather tick** and the wind speed at the player's eye for a
+World with a climate. Point at it to read the wind vector and how far the clouds
+have moved. **Pause** freezes that tick and **Step** advances it once. With the day–night cycle enabled,
 scrubbing, changing sky speed and **Reset to World** affect the celestial clock
 only. Stop and start Play to remount the saved climate at tick zero.
 
@@ -229,16 +357,27 @@ The tool works with Properties hidden.
    of the tool and names the record and its repair, for example *Region “Ridge”
    must be a nonempty rectangle inside the climate domain. Shrink the region or
    enlarge the domain.* **Apply** is refused until the draft is valid.
-4. While the tool is shown, the viewport draws the domain, each region's edge
-   and its feather depth as dashed outlines on the ground plane (Y = 0).
-5. **Preview** evaluates the authored climate at **Preview time**, a tick of
-   Play, at **Inspect X** and **Inspect Z**. The readout identifies the climate,
+4. Use **Wind** to set the ground and cloud wind heights, the speed cap and the
+   travelling gust. **Add Source** places a directional source at the centre of
+   the domain; **Kind** makes it radial. The fields first show the wind the
+   climate already has, so raising **Gust strength** is enough to start a gust.
+   **Reset Wind** removes the whole group from the draft.
+5. While the tool is shown, the viewport draws the domain, each region's edge
+   and its feather depth as dashed outlines on the ground plane (Y = 0). Solid
+   lines show the wind: a circle at each source's radius and one where its
+   falloff starts, an arrow at the inspected position as long as the air moves
+   in one second, and an arrow at the cloud wind height for the distance the
+   clouds have moved.
+6. **Preview** evaluates the authored climate at **Preview time**, a tick of
+   Play, at **Inspect X**, **Inspect height Y** and **Inspect Z**. The readout identifies the climate,
    revision, tick and World position. It shows the contributing regions
    with their weights, the temperature, humidity, cloud coverage,
-   precipitation, ground wind and fog. The preview never changes the World.
+   precipitation, ground wind and fog. It then splits the wind at that height
+   into its climate, gust and source parts, and gives the cloud movement for
+   preview times up to 18,000 ticks (five minutes). The preview never changes the World.
    A note under each preset's fields says how its cloud values reach the
    viewport and Play.
-6. **Apply** commits the whole draft as one undoable **Edit Climate** step.
+7. **Apply** commits the whole draft as one undoable **Edit Climate** step.
    **Revert** discards the draft. **Remove Climate…** names what it removes and
    asks first; Cancel is the default, and Undo restores the climate.
 
@@ -257,7 +396,7 @@ drive it without a separate weather state:
 | **Pause** | Stop calling `TryAdvance` | Frames keep rendering. Any number of views can sample the paused tick in any order, and nothing changes. |
 | **Step** | `TryAdvance(1, ...)` | Advances exactly one tick, with that tick's events and the next ordinals. |
 | **Preview** (scrub) | `TryPreview` | Evaluates another tick without changing the simulation, its saved state or its event ordinals, and emits no events. |
-| **Reset** | `ResetToAuthoredBaseline` | Returns to tick zero, with no overrides or pending commands and ordinal zero. Replaying the same commands reproduces the same event addresses. |
+| **Reset** | `ResetToAuthoredBaseline` | Returns to tick zero, with no overrides or pending commands, ordinal zero and no cloud displacement. Replaying the same commands reproduces the same event addresses. |
 
 `TryPreview` has two modes:
 
@@ -284,7 +423,7 @@ steps are quantizing authored values and sample positions, done as separate
 binary64 operations that no target can fuse. The golden corpus
 (`tests/sdk_consumer/weather_golden_corpus.cpp`) runs a
 200-tick route. Its climate has a feathered valley region overlapping a
-higher-priority ridge region, plus an interrupted local storm, a pending release,
+higher-priority ridge region, a travelling gust and two overlapping wind sources, plus an interrupted local storm, a pending release,
 a rejected release, a temperature-only override and a rejected interruption.
 The corpus checks that cooking the climate in reverse authoring order
 gives identical bytes. It then compares these runs:
@@ -295,7 +434,8 @@ gives identical bytes. It then compares these runs:
 
 Samples are taken at six positions, including the region feather, the overlap
 and a domain corner. Each sample comes with a projected preview 37 ticks ahead
-and an authored preview at half the current tick. All runs must produce identical events, samples and final
+and an authored preview at half the current tick, with the wind at 2 m and 750 m,
+and is compared with wind snapshots captured there and a kilometre away. All runs must produce identical events, samples and final
 state, and the digest must equal the one recorded from the native reference
 build. `ludus_gameplay_weather_tests` checks it natively. The browser presets
 build `tools/web-weather-probe`, and `./scripts/test web-emscripten-development`
@@ -341,6 +481,20 @@ before and after previewing and emits no preview events. The player advances
 to tick 39, pauses and steps once. It compares integer codes and reports the
 accepted override and rates in µm/h as JSON. No further command intervenes.
 
+The same report carries the wind, which the case compares with the tool's
+readout to 0.01 m/s and 0.01 m at tick 40:
+
+| Marker | World position (m) | Value |
+| --- | --- | ---: |
+| Ground receiver in the climate wind | (−700, 2, 0) | (−3.542, 0, 1.761) m/s |
+| Ground receiver where both sources overlap | (−200, 2, 100) | (−8.735, −0.139, 15.850) m/s |
+| Cloud tracer | whole layer | moved (−7.025, 0.167, −3.513) m |
+
+The rain override changes precipitation only, so the wind is the same in both
+runs. The player also checks the
+[gust delay](#measure-the-delay-of-a-travelling-gust) and exits with an error if
+it misses the authored 7.5 s.
+
 With a native Editor test build, run the case against the installed SDK on Linux
 from the source root. Omit the environment variable for the in-tree player.
 
@@ -354,7 +508,9 @@ LUDUS_SDK_WEATHER_PLAYER="$PWD/out/build/sdk-consumer/linux-clang-development/lu
 
 Dragging region edges in the viewport is not yet supported; edit them in the
 tool. Seasonal schedule selection, altitude profiles, accumulated surface
-wetness ([#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707)) and
-the shared wind provider
-([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705)) are separate
-slices.
+wetness ([#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707)) are
+separate slices. The wind has no obstacles, wakes or turbulence
+([#1710](https://github.com/The-Ludus-Project/Ludus/issues/1710)), and nothing
+in the World bends in it yet
+([#1697](https://github.com/The-Ludus-Project/Ludus/issues/1697)). Wind sources
+are edited in the tool, not dragged in the viewport.

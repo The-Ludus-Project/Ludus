@@ -447,7 +447,8 @@ void ViewportObjectInteraction::SetTerrainCookedPages(const QString& key, const 
     mTerrainCookedPageLinesMesh = lines;
     Q_EMIT Changed();
 }
-void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate)
+void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
+                                                  const QList<QList<math::Vector3>>& windLinesWorld)
 {
     QList<ClimateOutline> outlines;
     const auto addBounds = [&outlines](const QJsonObject& bounds, float64 inset) {
@@ -479,11 +480,12 @@ void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate)
             }
         }
     }
-    if (outlines == mClimateOutlines)
+    if (outlines == mClimateOutlines && windLinesWorld == mClimateWindLinesWorld)
     {
         return;
     }
     mClimateOutlines = foundation::Move(outlines);
+    mClimateWindLinesWorld = windLinesWorld;
     Q_EMIT Changed();
 }
 void ViewportObjectInteraction::SetMapAreaOutlines(const QList<QRectF>& boundsPlan)
@@ -1290,6 +1292,7 @@ void ViewportObjectInteraction::appendClimateOutlines(ViewportObjectOverlay& ino
 {
     constexpr usize CORNER_COUNT = 4;
     constexpr int32 DASH_COUNT = 24;
+    appendLines(mClimateWindLinesWorld, math::Affine3::Identity(), inoutOverlay);
     QList<ClimateOutline> outlines = mClimateOutlines;
     outlines.append(mMapAreaOutlines);
     for (const ClimateOutline& outline : outlines)
@@ -2425,26 +2428,32 @@ void ViewportObjectInteraction::appendTerrainCookedPages(ViewportObjectOverlay& 
         {
             continue;
         }
-        for (const QList<math::Vector3>& lineMesh : mTerrainCookedPageLinesMesh)
+        appendLines(mTerrainCookedPageLinesMesh, object.Transform, inoutOverlay);
+        return;
+    }
+}
+void ViewportObjectInteraction::appendLines(const QList<QList<math::Vector3>>& lines,
+                                            const math::Affine3& linesToWorld,
+                                            ViewportObjectOverlay& inoutOverlay) const
+{
+    for (const QList<math::Vector3>& line : lines)
+    {
+        for (qsizetype point = 1; point < line.size(); ++point)
         {
-            for (qsizetype point = 1; point < lineMesh.size(); ++point)
+            if (inoutOverlay.OutlineLinesPixel.GetSize() >= ViewportObjectOverlay::MAX_OUTLINE_LINES)
             {
-                if (inoutOverlay.OutlineLinesPixel.GetSize() >= ViewportObjectOverlay::MAX_OUTLINE_LINES)
-                {
-                    return;
-                }
-                const math::Vector3 firstWorld = math::TransformPoint(object.Transform, lineMesh[point - 1]);
-                const math::Vector3 secondWorld = math::TransformPoint(object.Transform, lineMesh[point]);
-                QLineF linePixel;
-                if (projectSegment({mWorldToClip * math::Vector4{firstWorld.X, firstWorld.Y, firstWorld.Z, 1},
-                                    mWorldToClip * math::Vector4{secondWorld.X, secondWorld.Y, secondWorld.Z, 1}},
-                                   linePixel) == true)
-                {
-                    inoutOverlay.OutlineLinesPixel.Add(linePixel);
-                }
+                return;
+            }
+            const math::Vector3 firstWorld = math::TransformPoint(linesToWorld, line[point - 1]);
+            const math::Vector3 secondWorld = math::TransformPoint(linesToWorld, line[point]);
+            QLineF linePixel;
+            if (projectSegment({mWorldToClip * math::Vector4{firstWorld.X, firstWorld.Y, firstWorld.Z, 1},
+                                mWorldToClip * math::Vector4{secondWorld.X, secondWorld.Y, secondWorld.Z, 1}},
+                               linePixel) == true)
+            {
+                inoutOverlay.OutlineLinesPixel.Add(linePixel);
             }
         }
-        return;
     }
 }
 QRgb ViewportObjectInteraction::getHandleColour(HandleTarget target, int32 colourAxis, bool isBack) const

@@ -30,6 +30,9 @@ constexpr float64 MAX_UINT32_VALUE = 4294967295.0;
 constexpr float64 MIN_INT32_VALUE = -2147483648.0;
 constexpr float64 MAX_INT32_VALUE = 2147483647.0;
 constexpr foundation::usize VECTOR_COMPONENTS = 3;
+/// JSON spellings of format::WindSourceKind.
+constexpr QLatin1StringView DIRECTIONAL_SOURCE{"directional"};
+constexpr QLatin1StringView RADIAL_SOURCE{"radial"};
 
 /// The display name of one authored record; a distinct type so it cannot be confused with an error message.
 struct RecordName final
@@ -46,6 +49,10 @@ struct ParsedClimate final
     QStringList ScheduleNames;
     QList<cook::WeatherRegionSource> Regions;
     QStringList RegionNames;
+    bool HasWind = false;
+    cook::ClimateWindDescription Wind;
+    QList<cook::WindSourceDescription> WindSources;
+    QStringList WindSourceNames;
     cook::ClimateSource Source;
 };
 
@@ -284,34 +291,126 @@ bool TryReadRegion(const QJsonValue& value,
     return true;
 }
 
+bool TryReadWindSource(const QJsonValue& value,
+                       cook::WindSourceDescription& outSource,
+                       RecordName& outName,
+                       QString& outError)
+{
+    const QJsonObject source = value.toObject();
+    const QString kind = source.value("kind"_L1).toString();
+    const bool isRadial = kind == RADIAL_SOURCE;
+    cook::WindSourceDescription result;
+    result.Kind = isRadial == true ? format::WindSourceKind::Radial : format::WindSourceKind::Directional;
+    const bool hasFields = HasExactly(source,
+                                      {u"id"_s,
+                                       u"name"_s,
+                                       u"kind"_s,
+                                       u"center"_s,
+                                       u"radius"_s,
+                                       u"falloff"_s,
+                                       isRadial == true ? u"speed"_s : u"velocity"_s});
+    if (value.isObject() == false || hasFields == false || (isRadial == false && kind != DIRECTIONAL_SOURCE) ||
+        TryReadName(source, outName) == false || TryReadUnsigned(source, "id"_L1, result.Id) == false ||
+        TryReadVector(source, "center"_L1, result.CenterWorld) == false ||
+        TryReadNumber(source, "radius"_L1, result.RadiusMetres) == false ||
+        TryReadNumber(source, "falloff"_L1, result.FalloffMetres) == false ||
+        (isRadial == true ? TryReadNumber(source, "speed"_L1, result.RadialSpeedMetresPerSecond)
+                          : TryReadVector(source, "velocity"_L1, result.VelocityWorld)) == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("Each wind source needs an id, %1, the kind “directional” with a three-component "
+                                   "velocity or “radial” with a speed, and a center, radius and falloff in metres.")
+                        .arg(DescribeNameRule()));
+    }
+    outSource = result;
+    return true;
+}
+
+bool TryReadWind(const QJsonValue& value, ParsedClimate& inoutClimate, QString& outError)
+{
+    const QJsonObject wind = value.toObject();
+    const QJsonObject gust = wind.value("gust"_L1).toObject();
+    const QJsonArray direction = gust.value("direction"_L1).toArray();
+    cook::ClimateWindDescription result;
+    if (value.isObject() == false ||
+        HasExactly(wind, {u"groundHeight"_s, u"cloudHeight"_s, u"maximumSpeed"_s, u"gust"_s, u"sources"_s}) == false ||
+        TryReadNumber(wind, "groundHeight"_L1, result.GroundHeightMetres) == false ||
+        TryReadNumber(wind, "cloudHeight"_L1, result.CloudHeightMetres) == false ||
+        TryReadNumber(wind, "maximumSpeed"_L1, result.MaximumSpeedMetresPerSecond) == false ||
+        HasExactly(gust, {u"strength"_s, u"direction"_s, u"travelSpeed"_s, u"wavelength"_s}) == false ||
+        TryReadNumber(gust, "strength"_L1, result.Gust.Strength) == false || direction.size() != 2 ||
+        direction[0].isDouble() == false || direction[1].isDouble() == false ||
+        TryReadNumber(gust, "travelSpeed"_L1, result.Gust.TravelSpeedMetresPerSecond) == false ||
+        TryReadNumber(gust, "wavelength"_L1, result.Gust.WavelengthMetres) == false ||
+        wind.value("sources"_L1).isArray() == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("The climate wind needs groundHeight, cloudHeight and maximumSpeed numbers, a gust "
+                                   "with a strength, a two-component direction, a travelSpeed and a wavelength, and a "
+                                   "sources list."));
+    }
+    result.Gust.DirectionX = direction[0].toDouble();
+    result.Gust.DirectionZ = direction[1].toDouble();
+    const QJsonArray sources = wind.value("sources"_L1).toArray();
+    if (sources.size() > static_cast<qsizetype>(format::MAX_WIND_SOURCES))
+    {
+        return Fail(outError,
+                    QStringLiteral("The climate has %1 wind sources; it holds at most %2. Remove the extra sources.")
+                        .arg(sources.size())
+                        .arg(format::MAX_WIND_SOURCES));
+    }
+    for (const QJsonValue sourceValue : sources)
+    {
+        cook::WindSourceDescription source;
+        RecordName name;
+        if (TryReadWindSource(sourceValue, source, name, outError) == false)
+        {
+            return false;
+        }
+        inoutClimate.WindSources.append(source);
+        inoutClimate.WindSourceNames.append(name.Text);
+    }
+    inoutClimate.Wind = result;
+    inoutClimate.HasWind = true;
+    return true;
+}
+
 bool TryParseClimate(const QJsonValue& value, ParsedClimate& outClimate, QString& outError)
 {
     const QJsonObject climate = value.toObject();
     ParsedClimate parsed;
     float64 version = 0;
-    if (value.isObject() == false ||
-        HasExactly(climate,
-                   {u"version"_s,
-                    u"id"_s,
-                    u"revision"_s,
-                    u"domain"_s,
-                    u"defaultSchedule"_s,
-                    u"presets"_s,
-                    u"schedules"_s,
-                    u"regions"_s}) == false ||
-        TryReadInteger(climate, "version"_L1, 0, MAX_UINT32_VALUE, version) == false)
+    if (value.isObject() == false || TryReadInteger(climate, "version"_L1, 0, MAX_UINT32_VALUE, version) == false)
     {
-        return Fail(outError,
-                    QStringLiteral("The World climate needs version, id, revision, domain, defaultSchedule, presets, "
-                                   "schedules and regions."));
+        return Fail(outError, QStringLiteral("The World climate needs a whole version number."));
     }
-    if (version != WORLD_CLIMATE_VERSION)
+    if (version < WORLD_CLIMATE_VERSION_WITHOUT_WIND || version > WORLD_CLIMATE_VERSION)
     {
         return Fail(outError,
-                    QStringLiteral("This Editor reads World climate version %1, not %2. Open the World in the Editor "
-                                   "version that saved it.")
+                    QStringLiteral("This Editor reads World climate versions %1 to %2, not %3. Open the World in the "
+                                   "Editor version that saved it.")
+                        .arg(WORLD_CLIMATE_VERSION_WITHOUT_WIND)
                         .arg(WORLD_CLIMATE_VERSION)
                         .arg(version));
+    }
+    const bool hasWind = version >= WORLD_CLIMATE_VERSION;
+    QStringList fields{u"version"_s,
+                       u"id"_s,
+                       u"revision"_s,
+                       u"domain"_s,
+                       u"defaultSchedule"_s,
+                       u"presets"_s,
+                       u"schedules"_s,
+                       u"regions"_s};
+    if (hasWind == true)
+    {
+        fields.append(QString(WORLD_CLIMATE_WIND));
+    }
+    if (HasExactly(climate, fields) == false)
+    {
+        return Fail(
+            outError,
+            QStringLiteral("A version %1 World climate needs exactly %2.").arg(version).arg(fields.join(", "_L1)));
     }
     if (TryReadUnsigned(climate, "id"_L1, parsed.Source.Id) == false ||
         TryReadUnsigned(climate, "revision"_L1, parsed.Source.Revision) == false ||
@@ -376,6 +475,10 @@ bool TryParseClimate(const QJsonValue& value, ParsedClimate& outClimate, QString
         parsed.Regions.append(source);
         parsed.RegionNames.append(name.Text);
     }
+    if (hasWind == true && TryReadWind(climate.value(WORLD_CLIMATE_WIND), parsed, outError) == false)
+    {
+        return false;
+    }
     outClimate = foundation::Move(parsed);
     return true;
 }
@@ -410,6 +513,47 @@ QString DescribeChannel(uint32 channel)
             return QStringLiteral("precipitation must be 0 to 500 mm/h");
     }
     return QStringLiteral("a channel is out of range");
+}
+
+QString DescribeWindField(uint32 field)
+{
+    switch (static_cast<cook::ClimateWindField>(field))
+    {
+        case cook::ClimateWindField::Heights:
+            return QStringLiteral("The cloud wind height must be above the ground wind height by at most 100 km. Raise "
+                                  "the cloud height or lower the ground height.");
+        case cook::ClimateWindField::MaximumSpeed:
+            return QStringLiteral("The wind speed cap must be above 0 and at most 260 m/s. Enter a value in that "
+                                  "range.");
+        case cook::ClimateWindField::GustStrength:
+            return QStringLiteral("The gust strength must be 0 to 1. Enter a value in that range, or 0 for steady "
+                                  "wind.");
+        case cook::ClimateWindField::GustDirection:
+            return QStringLiteral("The gust needs a direction. Enter a nonzero X or Z direction, or set the strength "
+                                  "to 0.");
+        case cook::ClimateWindField::GustTravelSpeed:
+            return QStringLiteral("The gust travel speed must be above 0 and at most 150 m/s. Enter a value in that "
+                                  "range, or set the strength to 0.");
+        case cook::ClimateWindField::GustWavelength:
+            return QStringLiteral("The gust wavelength must be 1 to 100000 m. Enter a value in that range, or set the "
+                                  "strength to 0.");
+        case cook::ClimateWindField::GustPeriod:
+            return QStringLiteral("One gust passes a point in fewer than eight simulation ticks. Lengthen the gust "
+                                  "wavelength or lower its travel speed.");
+        case cook::ClimateWindField::Center:
+            return QStringLiteral("its centre must lie inside the climate domain. Move the source or enlarge the "
+                                  "domain.");
+        case cook::ClimateWindField::Radius:
+            return QStringLiteral("its radius must be above 0 and at most 10000 m. Enter a value in that range.");
+        case cook::ClimateWindField::Falloff:
+            return QStringLiteral("its falloff must be above 0 and no longer than its radius. Shorten the falloff or "
+                                  "enlarge the radius.");
+        case cook::ClimateWindField::Velocity:
+            return QStringLiteral("its speed must be −150 to 150 m/s in each component. Enter a value in that range.");
+        case cook::ClimateWindField::Record:
+            break;
+    }
+    return QStringLiteral("it needs a nonzero ID.");
 }
 
 template <typename RecordList>
@@ -497,6 +641,16 @@ QString DescribeCookFailure(const ParsedClimate& climate, const cook::ClimateCoo
                     return QStringLiteral("Region “%1” needs a nonzero ID.").arg(name);
             }
         }
+        case cook::ClimateCookSubject::Wind:
+            return DescribeWindField(result.Detail);
+        case cook::ClimateCookSubject::WindSource:
+            if (result.Status == cook::ClimateCookStatus::DuplicateId)
+            {
+                return QStringLiteral("Two wind sources use ID %1. Give each source its own ID.").arg(result.SubjectId);
+            }
+            return QStringLiteral("Wind source “%1”: %2")
+                .arg(FindName(climate.WindSourceNames, climate.WindSources, result.SubjectId),
+                     DescribeWindField(result.Detail));
         case cook::ClimateCookSubject::Climate:
             break;
     }
@@ -556,6 +710,12 @@ bool TryCookWorldClimate(const QJsonValue& climate, foundation::Array<uint8>& ou
     parsed.Source.Presets = {parsed.Presets.constData(), static_cast<foundation::usize>(parsed.Presets.size())};
     parsed.Source.Schedules = {parsed.Schedules.constData(), static_cast<foundation::usize>(parsed.Schedules.size())};
     parsed.Source.Regions = {parsed.Regions.constData(), static_cast<foundation::usize>(parsed.Regions.size())};
+    if (parsed.HasWind == true)
+    {
+        parsed.Wind.Sources = {parsed.WindSources.constData(),
+                               static_cast<foundation::usize>(parsed.WindSources.size())};
+        parsed.Source.WindOrNull = &parsed.Wind;
+    }
     foundation::Array<uint8> bytes;
     const cook::ClimateCookResult result = cook::TryCookClimate(parsed.Source, bytes);
     if (result.Status != cook::ClimateCookStatus::Success)
@@ -565,6 +725,41 @@ bool TryCookWorldClimate(const QJsonValue& climate, foundation::Array<uint8>& ou
     outBytes = foundation::Move(bytes);
     outError.clear();
     return true;
+}
+
+QJsonObject MakeDefaultWorldClimateWind()
+{
+    constexpr float64 CODES_PER_METRE = format::LENGTH_CODES_PER_METRE;
+    constexpr float64 GUST_TRAVEL_SPEED = 10;
+    constexpr float64 GUST_WAVELENGTH = 100;
+    const QJsonObject gust{
+        {u"strength"_s, 0},
+        {u"direction"_s, QJsonArray{1, 0}},
+        {u"travelSpeed"_s, GUST_TRAVEL_SPEED},
+        {u"wavelength"_s, GUST_WAVELENGTH},
+    };
+    return {
+        {u"groundHeight"_s, static_cast<float64>(format::DEFAULT_WIND_GROUND_HEIGHT_CODE) / CODES_PER_METRE},
+        {u"cloudHeight"_s, static_cast<float64>(format::DEFAULT_WIND_CLOUD_HEIGHT_CODE) / CODES_PER_METRE},
+        {u"maximumSpeed"_s, static_cast<float64>(format::MAX_WIND_SPEED_CODE) / CODES_PER_METRE},
+        {u"gust"_s, gust},
+        {u"sources"_s, QJsonArray()},
+    };
+}
+
+QJsonObject WithWorldClimateWind(QJsonObject climate, const QJsonObject& wind)
+{
+    if (wind.isEmpty() == true)
+    {
+        climate.remove(WORLD_CLIMATE_WIND);
+        climate.insert("version"_L1, WORLD_CLIMATE_VERSION_WITHOUT_WIND);
+    }
+    else
+    {
+        climate.insert(WORLD_CLIMATE_WIND, wind);
+        climate.insert("version"_L1, WORLD_CLIMATE_VERSION);
+    }
+    return climate;
 }
 
 QJsonObject ReviseWorldClimate(const QJsonValue& previous, const QJsonObject& edited)

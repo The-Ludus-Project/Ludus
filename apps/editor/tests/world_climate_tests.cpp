@@ -140,6 +140,82 @@ TEST_CASE("World climate failures name the record and its repair", "[world][clim
     }
 }
 
+TEST_CASE("A World climate without wind keeps its version 1 layout and cooked bytes", "[world][climate]")
+{
+    const QJsonObject calm = WithWorldClimateWind(MakeGoldenWorldClimate(), {});
+    CHECK(calm.contains(WORLD_CLIMATE_WIND) == false);
+    CHECK(calm.value("version"_L1).toInt() == WORLD_CLIMATE_VERSION_WITHOUT_WIND);
+    Array<uint8> bytes;
+    QString error;
+    REQUIRE(TryCookWorldClimate(calm, bytes, error) == true);
+    gameplay::weather::Climate climate;
+    REQUIRE(gameplay::weather::TryLoadClimate(bytes.AsView(), climate) ==
+            content::weather_format::WeatherFormatStatus::Success);
+    CHECK(climate.GetHeader().FormatVersion == content::weather_format::FORMAT_VERSION_1);
+    const content::weather_format::WindProfileRecord implied = climate.GetWindProfile();
+
+    // The wind that the Environment tool shows for such a climate is the wind it already has.
+    REQUIRE(TryCookWorldClimate(WithWorldClimateWind(calm, MakeDefaultWorldClimateWind()), bytes, error) == true);
+    REQUIRE(gameplay::weather::TryLoadClimate(bytes.AsView(), climate) ==
+            content::weather_format::WeatherFormatStatus::Success);
+    CHECK(climate.GetWindProfile() == implied);
+    CHECK(climate.GetWindSources().IsEmpty() == true);
+}
+
+TEST_CASE("World climate wind failures name the field or source and its repair", "[world][climate]")
+{
+    const QJsonObject golden = MakeGoldenWorldClimate();
+    const QJsonObject wind = MakeGoldenClimateWind();
+    const auto cookWind = [&golden](const QJsonObject& edited) {
+        return CookError(WithWorldClimateWind(golden, edited));
+    };
+    const auto cookGust = [&wind, &cookWind](QLatin1StringView key, const QJsonValue& value) {
+        QJsonObject edited = wind;
+        QJsonObject gust = edited.value("gust"_L1).toObject();
+        gust.insert(key, value);
+        edited.insert("gust"_L1, gust);
+        return cookWind(edited);
+    };
+    SECTION("Profile and gust")
+    {
+        QJsonObject edited = wind;
+        edited.insert("cloudHeight"_L1, 0);
+        CHECK(cookWind(edited).contains(u"Raise the cloud height"_s) == true);
+        edited = wind;
+        edited.insert("maximumSpeed"_L1, 0);
+        CHECK(cookWind(edited).contains(u"above 0 and at most 260 m/s"_s) == true);
+        CHECK(cookGust("strength"_L1, 1.5).contains(u"0 to 1"_s) == true);
+        CHECK(cookGust("direction"_L1, QJsonArray{0, 0}).contains(u"nonzero X or Z"_s) == true);
+        CHECK(cookGust("travelSpeed"_L1, 0).contains(u"travel speed must be above 0"_s) == true);
+        CHECK(cookGust("wavelength"_L1, 0.5).contains(u"1 to 100000 m"_s) == true);
+        CHECK(cookGust("wavelength"_L1, 2).contains(u"Lengthen the gust wavelength"_s) == true);
+        CHECK(cookGust("direction"_L1, QJsonArray{1}).contains(u"two-component direction"_s) == true);
+    }
+    SECTION("Sources")
+    {
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 0, "center"_L1, QJsonArray{-2500, 0, 0}))
+                  .contains(u"Wind source “Vent”: its centre must lie inside"_s) == true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 1, "radius"_L1, 0))
+                  .contains(u"Wind source “Draft”: its radius"_s) == true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 1, "falloff"_L1, 300))
+                  .contains(u"no longer than its radius"_s) == true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 0, "speed"_L1, 151)).contains(u"−150 to 150 m/s"_s) == true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 0, "id"_L1, 2)).contains(u"Two wind sources use ID 2"_s) ==
+              true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 0, "id"_L1, 0)).contains(u"nonzero ID"_s) == true);
+        CHECK(cookWind(EditArrayMember(wind, "sources"_L1, 0, "kind"_L1, u"directional"_s))
+                  .contains(u"three-component velocity"_s) == true);
+        QJsonObject edited = wind;
+        QJsonArray sources;
+        for (foundation::uint32 i = 0; i <= content::weather_format::MAX_WIND_SOURCES; ++i)
+        {
+            sources.append(wind.value("sources"_L1).toArray().first());
+        }
+        edited.insert("sources"_L1, sources);
+        CHECK(cookWind(edited).contains(u"Remove the extra sources"_s) == true);
+    }
+}
+
 TEST_CASE("Climate edits are one undoable World transaction that saves and reloads", "[world][climate]")
 {
     WorldDocument world = MakeBuiltInWorld();

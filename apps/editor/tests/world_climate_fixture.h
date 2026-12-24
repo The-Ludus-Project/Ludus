@@ -55,7 +55,45 @@ inline QJsonObject MakeGoldenClimateEntry(int preset, int hold, int blend)
     return {{QStringLiteral("preset"), preset}, {QStringLiteral("hold"), hold}, {QStringLiteral("blend"), blend}};
 }
 
-/// The corpus climate: four presets, a default schedule, a feathered valley and an overlapping ridge.
+/// The corpus wind: one travelling gust, a radial source and a directional source that overlap in the valley.
+inline QJsonObject MakeGoldenClimateWind()
+{
+    const QJsonArray sources{
+        QJsonObject{
+            {QStringLiteral("id"), 1},
+            {QStringLiteral("name"), QStringLiteral("Vent")},
+            {QStringLiteral("kind"), QStringLiteral("radial")},
+            {QStringLiteral("center"), QJsonArray{-100.0, 10.0, 100.0}},
+            {QStringLiteral("radius"), 250.0},
+            {QStringLiteral("falloff"), 100.0},
+            {QStringLiteral("speed"), 8.0},
+        },
+        QJsonObject{
+            {QStringLiteral("id"), 2},
+            {QStringLiteral("name"), QStringLiteral("Draft")},
+            {QStringLiteral("kind"), QStringLiteral("directional")},
+            {QStringLiteral("center"), QJsonArray{-250.0, 20.0, 100.0}},
+            {QStringLiteral("radius"), 200.0},
+            {QStringLiteral("falloff"), 150.0},
+            {QStringLiteral("velocity"), QJsonArray{3.0, 0.5, 14.0}},
+        },
+    };
+    const QJsonObject gust{
+        {QStringLiteral("strength"), 0.5},
+        {QStringLiteral("direction"), QJsonArray{2.0, -1.0}},
+        {QStringLiteral("travelSpeed"), 24.0},
+        {QStringLiteral("wavelength"), 120.0},
+    };
+    return {
+        {QStringLiteral("groundHeight"), 0.0},
+        {QStringLiteral("cloudHeight"), 1500.0},
+        {QStringLiteral("maximumSpeed"), 20.0},
+        {QStringLiteral("gust"), gust},
+        {QStringLiteral("sources"), sources},
+    };
+}
+
+/// The corpus climate: four presets, a default schedule, a feathered valley, an overlapping ridge and the corpus wind.
 inline QJsonObject MakeGoldenWorldClimate()
 {
     const QJsonArray presets{
@@ -116,6 +154,7 @@ inline QJsonObject MakeGoldenWorldClimate()
         {QStringLiteral("presets"), presets},
         {QStringLiteral("schedules"), schedules},
         {QStringLiteral("regions"), regions},
+        {QString(WORLD_CLIMATE_WIND), MakeGoldenClimateWind()},
     };
 }
 } // namespace ludus::editor::tests

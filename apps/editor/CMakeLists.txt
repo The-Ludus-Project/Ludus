@@ -1038,6 +1038,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_light_flicker.h src/world_light_flicker.cpp
     src/internal/world_climate.h src/world_climate.cpp
     src/internal/world_environment_panel.h src/world_environment_panel.cpp
+    src/internal/world_wind_fields.h src/world_wind_fields.cpp
+    src/internal/world_wind_preview.h src/world_wind_preview.cpp
     src/internal/world_earth_location.h src/world_earth_location.cpp
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
