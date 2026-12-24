@@ -65,7 +65,7 @@ implicitly.
 
 ### Portable packs and presets
 
-A **pack** [LA4](https://github.com/The-Ludus-Project/Ludus/issues/3468) supplies versioned dependencies. A **preset** [LA6](https://github.com/The-Ludus-Project/Ludus/issues/3470) selects
+A **pack** ([LA4, implemented](#environment-packs-la4-implemented)) supplies versioned dependencies. A **preset** [LA6](https://github.com/The-Ludus-Project/Ludus/issues/3470) selects
 those dependencies and parameter values. A **World** owns its recipe,
 overrides and accepted revision. Save stable resource IDs, required versions,
 digests, relative bindings, compatible profiles and source credits. Resolve
@@ -84,6 +84,134 @@ preset to its resolved versions. Preview an upgrade, show removed IDs and
 offer explicit remapping. Cancellation leaves the old project usable.
 Validate a pack by moving it to a second clean installation, overriding one
 binding and checking that the original project still resolves unchanged.
+
+### Environment packs (LA4, implemented)
+
+`Ludus::EnvironmentPack` (`ludus/content/environment_pack/`) resolves versioned
+packs without the network and installs the content a project binds. Installed
+files are ordinary project content: a clone, a game build and the player need
+neither the pack library nor this module.
+
+#### Use packs in a project
+
+1. Choose **Tools → Environment Packs…** with the project open. The dialog
+   opens the library that ships with the project's engine. **Add library
+   folder…** opens another folder that holds `environment.packs.json`.
+2. Pick the **Target profile** and check the packs to use. A checked pack
+   requires its newest available version or a later compatible one. Selecting a
+   pack in the list shows its profiles, dependencies, credits and licences.
+3. Choose **Check**. It resolves the selection, verifies every bound asset and
+   compares the result with the project without writing. Each finding names the
+   pack, the exact binding and the repair.
+4. Choose **Install**. The selection (`ludus.environment.json`), the reachable
+   assets (`assets/`, and `content/` for audio) and the generated
+   `environment-packs/` folder change together, or not at all.
+5. Commit `ludus.environment.json`, `environment-packs/`, `assets/` and
+   `content/`.
+
+Check and Install read every bound file before the dialog responds again.
+
+To replace one asset, import your own mesh or material, then bind it in a
+[project palette](environment-generation.md#biome-definitions-eg1-implemented)
+and name that palette in `ludus.environment.json`:
+
+```json
+{
+  "schema": 1,
+  "profile": "native-desktop-1080p60",
+  "packs": [{"id": "ludus.meadow", "version": "1.0.0"}],
+  "palette": "art/overrides.biomepalette.json"
+}
+```
+
+A project binding replaces the pack's binding of the same biome slot. The pack
+and other projects are not changed. In the same way `materials` entries
+(`{mesh, material}`) replace the material of a bound mesh, and `climates` and
+`audio` entries replace a pack climate or cue with the same ID.
+
+Do not edit files in `environment-packs/`. The next installation reports an
+edited file as a conflict and leaves it as it is.
+
+The same operations run without the Editor from a Ludus source build:
+
+```bash
+ludus-cook pack check --library DIR
+ludus-cook pack resolve PROJECT --library DIR
+ludus-cook pack install PROJECT --library DIR
+```
+
+`check` resolves every pack of a library in each profile it declares, which a
+pack author runs before sharing. `resolve` reports what an installation would
+change. All three exit with status 1 when a finding blocks them.
+
+#### Write a pack
+
+A library folder holds `environment.packs.json`, which lists the pack folders,
+so resolution never depends on directory order:
+
+```json
+{"schema": 1, "packs": ["ludus.ground", "ludus.meadow"]}
+```
+
+A pack folder is a content store plus a manifest, `environment.pack.json`. Its
+meshes and materials live in `assets/`, written by the normal scene import. Its
+sounds and music live in `content/`. Every path is relative to the pack folder.
+
+| Member | Meaning |
+| --- | --- |
+| `schema`, `id`, `version`, `name` | Schema 1, a stable identifier, `major.minor.patch` and a display name. |
+| `profiles` | [World budget profiles](world-budgets.md) the pack supports; at least one. |
+| `dependencies` | `{id, version}` of packs whose assets this pack may bind. |
+| `definitions`, `recipes`, `palette` | [Biome](environment-generation.md#biome-definitions-eg1-implemented) source files. |
+| `lods` | A mesh and its coarser meshes with increasing `distance_metres`. |
+| `materials` | `{mesh, material}`. A cooked mesh names no material, so list one for each mesh and LOD level that has a surface. |
+| `climates` | `{id, path}` of cooked `.luwth` [climates](../modules/gameplay/weather.md). Optional. |
+| `audio` | `{id, resource}` of sounds or music in the pack's content catalog. Optional. |
+| `credits` | Source, licence, redistribution terms and attribution. |
+
+Each credit states `id`, `title`, `attribution`, `source`, `license` and
+`redistribution`. The terms are `permitted`, `with_notice` (which needs a
+`notice` text file) or `restricted`. `covers` lists the resource IDs and
+`climate/<id>` names a credit applies to. Exactly one credit omits `covers`; it
+applies to the pack's own data and to every asset no other credit lists.
+
+The engine ships `ludus.ground` and `ludus.meadow` as minimal examples in
+`share/Ludus/environment_packs`. CMake projects find that folder in
+`Ludus_ENVIRONMENT_PACKS_DIR`. The complete starting environments are
+[LA5](https://github.com/The-Ludus-Project/Ludus/issues/3469).
+
+#### Resolution contract
+
+- **Versions.** A requirement accepts the same major version at or above the
+  stated one. While the major version is 0, the minor version must match too.
+  Resolution selects the oldest version that satisfies every requirement, so a
+  newer pack in the library does not change an existing project. A conflict
+  names both requirements.
+- **Closure.** Only resources that a palette binding, the LOD chain or material
+  of a bound mesh, or a cue reaches are installed. Each artifact's record, size, digest and
+  dependency keys are verified first. A pack may bind its own assets and those
+  of packs it declares.
+- **Identity.** Installed assets keep their resource IDs. Two packs, or a pack
+  and the project, may share an ID only with identical content.
+- **Lock.** `environment-packs/environment.lock.json` records the profile, the
+  exact pack versions and digests, every binding with its source, resource
+  digests, credits and file digests. LOD levels and mesh materials are bindings
+  too, named `lods[<mesh>]` and `materials[<mesh>]`. It holds no absolute path or time, so equal
+  inputs give equal bytes in every project and from a relocated SDK.
+- **Installation.** A project conflict, an edited generated file or a missing
+  reference is reported before anything is written. The project's own resources
+  are never replaced. An update replaces only what the previous lock recorded.
+  Removing a pack removes its generated files and audio, but keeps its meshes
+  and materials in `assets/`, because a World may still use them.
+- **Credits.** `environment-packs/credits/` holds `CREDITS.txt` and the notices
+  of the bound assets. [Packaging](game-packaging-publishing.md#environment-pack-credits)
+  copies them into the game and refuses a restricted asset.
+
+Packs are data. Terrain, foliage and World generation read the installed
+definitions, recipes and palette through their own cookers; installing a pack
+does not regenerate a World. The lock records LOD distances and mesh materials
+for those cookers; they do not change the renderer by themselves. Presets and an
+upgrade preview are [LA6](https://github.com/The-Ludus-Project/Ludus/issues/3470).
 
 ## Generation and overrides
 
