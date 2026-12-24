@@ -19,6 +19,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
+
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -130,6 +132,60 @@ void EnterInstance(RenderGraphCanvas& inoutCanvas, const QString& instance)
     REQUIRE(inoutCanvas.ActivateNode(instance) == true);
     REQUIRE(inoutCanvas.GetFile() == LIBRARY);
     REQUIRE(inoutCanvas.GetHistory().GetPath().constLast().Instance == instance);
+}
+
+/// Open Details on `node` as a double-click or Return does, and add a compute stage there. `duringEdit` runs
+/// while the dialog is open, before the edit. Returns whether Details opened.
+[[nodiscard]] bool
+AddStageInDetails(RendererWorkspace& inoutWorkspace, const QString& node, const std::function<void()>& duringEdit = {})
+{
+    bool hasOpened = false;
+    // Owns the queued step, so a request that opens no dialog leaves nothing behind for a later event loop.
+    QObject scope;
+    QTimer::singleShot(0, &scope, [&]() {
+        QDialog* detailsOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(detailsOrNull != nullptr);
+        hasOpened = true;
+        if (duringEdit != nullptr)
+        {
+            duringEdit();
+        }
+        QPushButton* addOrNull = detailsOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphAdd_shaders"));
+        REQUIRE(addOrNull != nullptr);
+        addOrNull->click();
+        detailsOrNull->accept();
+    });
+    REQUIRE(inoutWorkspace.GetCanvas().ActivateNode(node) == true);
+    return hasOpened;
+}
+
+/// Add a ComputePipeline to the shown configuration, which leaves the draft with unsaved edits.
+QString AddComputePass(RendererWorkspace& inoutWorkspace)
+{
+    QComboBox* kindsOrNull = inoutWorkspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* addOrNull = inoutWorkspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kindsOrNull != nullptr);
+    REQUIRE(addOrNull != nullptr);
+    kindsOrNull->setCurrentText(QStringLiteral("ComputePipeline"));
+    addOrNull->click();
+    REQUIRE(inoutWorkspace.GetDocument().IsDirty() == true);
+    return QStringLiteral("computepipeline");
+}
+
+/// Whether the canvas context menu of the selected node offers Details.
+[[nodiscard]] bool CanOpenDetailsFromMenu(RenderGraphCanvas& inoutCanvas, const QString& node)
+{
+    bool isEnabled = false;
+    QObject scope;
+    QTimer::singleShot(0, &scope, [&]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        const QAction* detailsOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        isEnabled = detailsOrNull != nullptr && detailsOrNull->isEnabled() == true;
+        menuOrNull->close();
+    });
+    Q_EMIT inoutCanvas.ContextMenuRequested(node, inoutCanvas.mapToGlobal(QPoint()));
+    return isEnabled;
 }
 
 [[nodiscard]] int32 GetEntryLine(RendererWorkspace& inoutWorkspace, const QString& file, const QString& function)
@@ -858,4 +914,92 @@ TEST_CASE("RW3 adds and wires a compute pass through the canvas with Properties 
     CHECK(workspace.GetShaderTarget().Program == created.Program);
     CHECK(workspace.GetShaderTarget().Source == created.Source);
     CHECK(propertiesOrNull->isHidden() == true);
+}
+
+TEST_CASE("RW3 Details opens and keeps its edits while an external source conflict waits",
+          "[editor][render-graph][rw3]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    const QString pass = AddComputePass(workspace);
+    // Another program changed the graph file itself, so the draft and the disk both hold edits of one file.
+    const QString external = QDir(fixture.Package).filePath(ROOT_GRAPH);
+    const QByteArray bytes = ReadFile(external) + '\n';
+    // The source watch makes this call 250 ms after a file event, from whichever event loop then runs: before the
+    // user opens Details, or while Details is open.
+    const auto notice = [&]() {
+        WriteFile(external, bytes);
+        CHECK(workspace.ReloadSourcesFromDisk() == false);
+        CHECK(workspace.GetRenderProblem().contains(QStringLiteral("External sources changed")) == true);
+    };
+    SECTION("found before Details opens")
+    {
+        notice();
+        CHECK(CanOpenDetailsFromMenu(canvas, pass) == true);
+        CHECK(AddStageInDetails(workspace, pass) == true);
+    }
+    SECTION("found while Details is open")
+    {
+        CHECK(AddStageInDetails(workspace, pass, notice) == true);
+    }
+    CHECK(canvas.RequestShaderStage(pass, QStringLiteral("shader")) == true);
+    CHECK(workspace.GetShaderTarget().Node == pass);
+    // The conflict still protects both sides: Save refuses, and replaces neither the draft nor the file.
+    const QByteArray draft = workspace.GetDocument().GetDraft(ROOT_GRAPH);
+    CHECK(workspace.Save() == false);
+    CHECK(workspace.GetDocument().GetDraft(ROOT_GRAPH) == draft);
+    CHECK(ReadFile(external) == bytes);
+}
+
+TEST_CASE("RW3 Details opens and keeps its edits while a graph job runs", "[editor][render-graph][rw3]")
+{
+    QTemporaryDir tooling;
+    const QDir python(QDir(tooling.path()).filePath(QStringLiteral("scripts/python/ludus_tools")));
+    WriteFile(python.filePath(QStringLiteral("render_graph.py")), {});
+    // A job that runs until the test cancels it.
+    WriteFile(python.filePath(QStringLiteral("__main__.py")),
+              QByteArrayLiteral("import time\nwhile True:\n    time.sleep(0.01)\n"));
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    CodeEditorArea code;
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, tooling.path()});
+    workspace.SetCodeEditorArea(code);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    const QString pass = AddComputePass(workspace);
+    REQUIRE(workspace.Validate() == true);
+    REQUIRE(workspace.IsJobActive() == true);
+    CHECK(CanOpenDetailsFromMenu(workspace.GetCanvas(), pass) == true);
+    CHECK(AddStageInDetails(workspace, pass) == true);
+    CHECK(workspace.IsJobActive() == true);
+    CHECK(workspace.GetCanvas().RequestShaderStage(pass, QStringLiteral("shader")) == true);
+    workspace.CancelJob();
+}
+
+TEST_CASE("RW3 Details closes when an external change removes its node", "[editor][render-graph][rw3]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    const QString pass = AddComputePass(workspace);
+    const QByteArray withoutPass = ReadFile(QDir(fixture.Package).filePath(ROOT_GRAPH));
+    REQUIRE(workspace.Save() == true);
+    bool isClosed = false;
+    QObject scope;
+    QTimer::singleShot(0, &scope, [&]() {
+        QDialog* detailsOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(detailsOrNull != nullptr);
+        WriteFile(QDir(fixture.Package).filePath(ROOT_GRAPH), withoutPass);
+        CHECK(workspace.ReloadSourcesFromDisk() == true);
+        isClosed = detailsOrNull->isHidden();
+        detailsOrNull->reject();
+    });
+    REQUIRE(canvas.ActivateNode(pass) == true);
+    CHECK(isClosed == true);
+    CHECK(canvas.RequestShaderStage(pass, QStringLiteral("shader")) == false);
 }

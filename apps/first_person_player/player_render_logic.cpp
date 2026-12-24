@@ -406,7 +406,7 @@ void PlayerRenderLogic::Write(const callbacks::TraceRecord& record) noexcept
 }
 
 /// One line for each Required operation, equal in a development and a shipping player.
-void PlayerRenderLogic::writeTrace(std::string_view event) const noexcept
+void PlayerRenderLogic::writeTrace([[maybe_unused]] std::string_view event) const noexcept
 {
     if (mTrace == RenderLogicTrace::Off)
     {
@@ -437,9 +437,9 @@ void PlayerRenderLogic::writeTrace(std::string_view event) const noexcept
         }
         HexText text;
         const Sha256Digest digest = hasher.Finish();
-        const std::string_view values = size <= bytes.GetSize()
-                                            ? WriteHex({bytes.GetData(), size}, text)
-                                            : WriteHex(BorrowedView<const uint8>(digest.Bytes), text);
+        [[maybe_unused]] const std::string_view values = size <= bytes.GetSize()
+                                                             ? WriteHex({bytes.GetData(), size}, text)
+                                                             : WriteHex(BorrowedView<const uint8>(digest.Bytes), text);
         LUDUS_LOG_INFO(LOG_RENDER_LOGIC,
                        "[render-trace] {} generation={} capture={} render={} operation={} state={} values={}",
                        event,
