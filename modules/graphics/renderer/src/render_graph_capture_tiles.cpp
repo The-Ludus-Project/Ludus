@@ -53,6 +53,7 @@ CaptureTileTime CaptureTilePlan::predictCell(uint32 cell) const noexcept
     return { .AtLeast = nanoseconds, .AtMost = nanoseconds };
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first cell, then how many follow.
 CaptureTileTime CaptureTilePlan::predictCells(uint32 firstCell, uint32 cells) const noexcept
 {
     CaptureTileTime sum;
@@ -126,16 +127,14 @@ uint32 CaptureTilePlan::ChooseCells(uint32 firstCell) const noexcept
     return cells;
 }
 
-void CaptureTilePlan::RecordBand(uint32 firstCell,
-                                 uint32 cells,
-                                 uint64 leastNanoseconds,
-                                 uint64 mostNanoseconds) noexcept
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first cell, then how many follow.
+void CaptureTilePlan::RecordBand(uint32 firstCell, uint32 cells, const CaptureTileTime& time) noexcept
 {
     mLastCells = cells;
-    mLastCellNanoseconds = static_cast<float64>(mostNanoseconds) / static_cast<float64>(cells);
+    mLastCellNanoseconds = time.AtMost / static_cast<float64>(cells);
     const Cell measured
     {
-        .AtLeast = static_cast<float32>(static_cast<float64>(leastNanoseconds) / static_cast<float64>(cells)),
+        .AtLeast = static_cast<float32>(time.AtLeast / static_cast<float64>(cells)),
         .AtMost = static_cast<float32>(mLastCellNanoseconds),
         .BandCells = cells,
     };

@@ -103,10 +103,12 @@ struct GpuPreviewTileRegion final
 /// The band that starts at cell `firstCell`, in row-major order, of a columns x rows grid and holds at most
 /// `cells` cells: whole grid rows when it starts a row and they fit, otherwise part of one row.
 /// @pre firstCell is inside the grid and cells is at least one.
-[[nodiscard]] LUDUS_INLINE GpuPreviewTileRegion MakeGpuPreviewTileRegion(uint32 columns,
-                                                                         uint32 rows,
-                                                                         uint32 firstCell,
-                                                                         uint32 cells) noexcept
+[[nodiscard]] LUDUS_INLINE GpuPreviewTileRegion
+MakeGpuPreviewTileRegion(uint32 columns,
+                         // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the grid, then its cells.
+                         uint32 rows,
+                         uint32 firstCell,
+                         uint32 cells) noexcept
 {
     const uint32 column = firstCell % columns;
     const uint32 row = firstCell / columns;

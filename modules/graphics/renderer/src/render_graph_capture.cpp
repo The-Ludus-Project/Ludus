@@ -23,6 +23,7 @@ namespace
 namespace format = content::render_graph_format;
 namespace math = foundation::math;
 using foundation::float32;
+using foundation::float64;
 using foundation::uint32;
 using foundation::uint64;
 using foundation::uint8;
@@ -240,7 +241,12 @@ struct RenderGraphCapture::State final
         LongestTileNanoseconds = math::Max(LongestTileNanoseconds, nanoseconds);
         if (IsMeasuringTiles == true)
         {
-            TilePlan.RecordBand(TileFirstCell, TileCells, TilePendingTicks - TileStartTicks, nanoseconds);
+            TilePlan.RecordBand(TileFirstCell,
+                                TileCells,
+                                {
+                                    .AtLeast = static_cast<float64>(TilePendingTicks - TileStartTicks),
+                                    .AtMost = static_cast<float64>(nanoseconds),
+                                });
         }
         return true;
     }

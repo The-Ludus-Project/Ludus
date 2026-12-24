@@ -61,10 +61,10 @@ public:
     /// @pre TryInitialize succeeded and firstCell is inside the grid.
     [[nodiscard]] uint32 ChooseCells(uint32 firstCell) const noexcept;
     /// Charge a completed band's time evenly to its cells.
-    /// @param leastNanoseconds Time after which the band was last seen running; zero when it never was.
-    /// @param mostNanoseconds Time after which the band was first seen complete.
-    /// @pre The band is inside the grid and holds at least one cell, and leastNanoseconds <= mostNanoseconds.
-    void RecordBand(uint32 firstCell, uint32 cells, uint64 leastNanoseconds, uint64 mostNanoseconds) noexcept;
+    /// @param time AtLeast is the time after which the band was last seen running, zero when it never was; AtMost the
+    /// time after which it was first seen complete.
+    /// @pre The band is inside the grid and holds at least one cell, and time.AtLeast <= time.AtMost.
+    void RecordBand(uint32 firstCell, uint32 cells, const CaptureTileTime& time) noexcept;
 
 private:
     struct Cell final

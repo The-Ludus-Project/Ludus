@@ -37,6 +37,7 @@ struct Sample final
 Sample RunSample(internal::CaptureTilePlan& inoutPlan,
                  const renderer::RenderGraphRayTileGrid& grid,
                  const Array<uint64>& cellNanoseconds,
+                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the cost of a band, then how it is seen.
                  uint64 waitNanoseconds = 0,
                  uint64 lookNanoseconds = 0)
 {
@@ -62,7 +63,12 @@ Sample RunSample(internal::CaptureTilePlan& inoutPlan,
             leastNanoseconds = (nanoseconds - 1) / lookNanoseconds * lookNanoseconds;
             mostNanoseconds = leastNanoseconds + lookNanoseconds;
         }
-        inoutPlan.RecordBand(cell, cells, leastNanoseconds, mostNanoseconds);
+        inoutPlan.RecordBand(cell,
+                             cells,
+                             {
+                                 .AtLeast = static_cast<float64>(leastNanoseconds),
+                                 .AtMost = static_cast<float64>(mostNanoseconds),
+                             });
         ++sample.Bands;
         sample.LongestNanoseconds = math::Max(sample.LongestNanoseconds, nanoseconds);
         sample.MostCells = math::Max(sample.MostCells, cells);
@@ -299,7 +305,8 @@ TEST_CASE("Capture bands collapse to one for a cheap sample and stop at 512 pixe
     CHECK(RunSample(plan, GRID, costs).Bands == (GRID.Rows - 1) / LEAST_ROWS + 1);
     // A zero target is read as one nanosecond, and an unbounded time neither overflows nor stalls.
     REQUIRE(plan.TryInitialize(GRID, 0) == true);
-    plan.RecordBand(0, 1, ~uint64{0}, ~uint64{0});
+    constexpr float64 LONGEST_NANOSECONDS = static_cast<float64>(~uint64{0});
+    plan.RecordBand(0, 1, { .AtLeast = LONGEST_NANOSECONDS, .AtMost = LONGEST_NANOSECONDS });
     CHECK(plan.ChooseCells(0) == LEAST_ROWS * GRID.Columns);
     CHECK(plan.ChooseCells(1) == GRID.Columns - 1);
 }
