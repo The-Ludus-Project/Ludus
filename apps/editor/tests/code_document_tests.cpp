@@ -2453,12 +2453,12 @@ TEST_CASE("LUSL signature help from luslc explains visibility receivers and drop
     CHECK(text.contains(QStringLiteral("<b><u>in float32x3 originWorld</u></b>")) == true);
     CHECK(text.contains(QStringLiteral("cannot shadow itself")) == true);
     CHECK(text.contains(QStringLiteral("no offset is applied")) == true);
-    CHECK(text.contains(QStringLiteral("1 / 4")) == true);
+    CHECK(text.contains(QStringLiteral("1 / 6")) == true);
     QTest::keyClick(&editor, Qt::Key_PageDown, Qt::AltModifier);
     text = signatureOrNull->text();
     CHECK(text.contains(QStringLiteral("<b><u>in SurfaceHit receiver</u></b>")) == true);
     CHECK(text.contains(QStringLiteral("offset from its triangle by SpawnSurfaceRay")) == true);
-    CHECK(text.contains(QStringLiteral("2 / 4")) == true);
+    CHECK(text.contains(QStringLiteral("2 / 6")) == true);
     QTest::keyClick(&editor, Qt::Key_Escape);
     REQUIRE(signatureOrNull->isVisible() == false);
 

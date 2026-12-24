@@ -161,6 +161,8 @@ jobs:
           /tmp/ludus-venv/bin/ludus --json render-graph validate /tmp/ludus-rg0-depth/main.lurender.json
           /tmp/ludus-venv/bin/ludus render-graph validate /tmp/ludus-rg0-depth/rasterize.lurender.json --library
           /tmp/ludus-venv/bin/ludus render-graph new-build /tmp/ludus-rg0-depth/main.lurender.json --profiles spirv wgsl glsl
+          /tmp/ludus-venv/bin/ludus render-graph new /tmp/ludus-rg1-template --template compute-ray-tracing --output offscreen --renderer-static --profiles spirv
+          /tmp/ludus-venv/bin/python -c "from ludus_tools import render_graph as graph; from ludus_tools.render_graph_templates import TEMPLATES, template_files; print('packaged templates:', len([template_files(name, ('spirv',), graph) for name in TEMPLATES]))"
           /tmp/ludus-venv/bin/python -c "import ludus_tools, sys; mods=[m for m in sys.modules if 'PyQt' in m or 'PySide' in m or m=='engine']; assert mods==[], mods; print('no Qt/engine imports')"
       - name: Run host-tooling unit/integration tests
         if: steps.scope.outputs.native_required == 'true'
