@@ -15711,7 +15711,8 @@ Admitting the edge as a silhouette of the source's exterior sector stays with th
 UTD solver. The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
 records agree on every classification, face, instance, generation and hierarchy
 cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
-that parity has run.
+that parity has run. The fixture's `Records` configuration passes the records
+through an ordered structured Buffer, the form WebGPU and Direct3D 12 can cook.
 
 #### Test visibility at a diffraction point
 
@@ -15760,7 +15761,10 @@ not supported.
 The `edge_visibility` fixture runs 61 cases at four scales and positions through the
 compute BVH, triangle loop and native traversals. Its records match an independent
 CPU scan of every triangle; the [GPU coverage ledger](gpu-coverage-ledger.md) lists
-the backends. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
+the backends. The `Records` and `RecordsLoop` configurations use an ordered
+structured Buffer for WebGPU and Direct3D 12, and a
+[browser probe](tools/web-browser-tests.md#edge-record-parity-on-webgpu) runs them on
+WebGPU. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
 has the full rules.
 
 #### Toggle RGB and Wave with a Graph setting
