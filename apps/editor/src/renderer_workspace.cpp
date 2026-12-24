@@ -73,6 +73,7 @@
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/texture_viewer.h"
+#    include "internal/viewport_debug_panel.h"
 #    include "internal/viewport_graph_binding.h"
 #    include "internal/viewport_render_recovery.h"
 #    include "renderer_composite.h"
@@ -1681,6 +1682,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         Q_EMIT RenderProblemChanged();
         Q_EMIT CommandsChanged();
     });
+    mDebugPanelOrNull = new ViewportDebugPanel(*this, *mPreviewOrNull);
+    connect(mPreviewOrNull, &RenderGraphPreview::DebugChanged, this, [this]() { mPreviewPump.Wake(); });
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::renderPreview);
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::schedulePreviewSourcesRefresh);
     connect(mPreviewOrNull,
@@ -6108,6 +6111,7 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         }
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mDebugPanelOrNull->AddActions(menu);
     // Canvas parity: capture is reachable here as well as from the Ray Paths panel.
     const QString kind = node.value(QStringLiteral("kind")).toString();
     const bool isRayNode = kind == QStringLiteral("RayTracingPipeline") ||

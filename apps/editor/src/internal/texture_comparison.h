@@ -21,6 +21,9 @@ enum class TextureTransfer : foundation::uint8
     Depth,
 };
 
+/// Transfer applied by the final writer, independent of storage encoding.
+[[nodiscard]] QString DescribeTextureTransfer(TextureTransfer transfer);
+
 /// Captured when the GPU copy starts. No borrowed graph or device state.
 struct TextureFrame final
 {
