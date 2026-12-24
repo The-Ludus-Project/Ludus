@@ -1163,7 +1163,6 @@
   "function ludus::physics::fluid::Field::Field(const Field &)=delete",
   "function ludus::physics::fluid::Field::GetConfig() const noexcept",
   "function ludus::physics::fluid::Field::GetDiagnostics() const noexcept",
-  "function ludus::physics::fluid::Field::IsActive() const noexcept",
   "function ludus::physics::fluid::Field::IsFluid(usize x, usize y) const noexcept",
   "function ludus::physics::fluid::Field::IsReady() const noexcept",
   "function ludus::physics::fluid::Field::operator=(Field &&other) noexcept",

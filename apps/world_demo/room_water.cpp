@@ -64,6 +64,8 @@ Status RoomWater::Prepare(const Level& level, const WaterPolicy& policy) noexcep
     config.Depth = policy.Depth;
     config.MaxSpeed = policy.MaxSpeed;
     config.MomentumDamping = policy.MomentumDamping;
+    config.SettleSpeed = policy.SettleSpeed;
+    config.SettleHeight = policy.SettleHeight;
     config.MaxSubsteps = policy.SubstepsPerAdvance;
     const fluid::Point center{(static_cast<float64>(level.Minimum.X) + static_cast<float64>(level.Maximum.X)) * 0.5,
                               (static_cast<float64>(level.Minimum.Y) + static_cast<float64>(level.Maximum.Y)) * 0.5};
