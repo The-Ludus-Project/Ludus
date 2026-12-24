@@ -240,6 +240,8 @@ set(editor_viewport_sources
     src/mesh_silhouette.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
+    src/internal/viewport_analytic_surface.h
+    src/viewport_analytic_surface.cpp
     src/internal/viewport_gizmo_readout.h
     src/viewport_gizmo_readout.cpp
     src/internal/viewport_overlay_layer.h
@@ -410,6 +412,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/stochastic_reuse.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_query.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_analytic.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_visibility.slang"
@@ -461,6 +464,7 @@ function(ludus_editor_add_builtin_world target)
         FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/world.schema.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/render.preview.json"
@@ -1847,6 +1851,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
+        tests/world_analytic_surface_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp

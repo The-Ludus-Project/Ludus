@@ -583,6 +583,10 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
     return true;
 }
 
+QString GetAnalyticSurfaceComponentId()
+{
+    return QStringLiteral("analyticSurface");
+}
 QString GetWorldAtmosphereComponentId()
 {
     return QStringLiteral("atmosphere");
@@ -706,6 +710,41 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
                                        QJsonObject{{QStringLiteral("transform"), MakeFirstPersonTransform(inoutWorld)},
                                                    {component, MakeDefaultValues(inoutWorld, component)}},
                                        "Add First Person Player");
+    }
+    if (preset == QStringLiteral("Analytic Sphere") || preset == QStringLiteral("Analytic Plane"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Analytic surface presets require the default World schema.");
+            return false;
+        }
+        const bool isPlane = preset == QStringLiteral("Analytic Plane");
+        const QString component = GetAnalyticSurfaceComponentId();
+        QJsonObject transform = MakeDefaultValues(inoutWorld, QStringLiteral("transform"));
+        QJsonObject surface = MakeDefaultValues(inoutWorld, component);
+        surface.insert(QStringLiteral("shape"), isPlane == true ? QStringLiteral("plane") : QStringLiteral("sphere"));
+        if (isPlane == true)
+        {
+            // A plane's front is its local +Z: turn it up, so that the preset is a floor.
+            constexpr foundation::float64 UPWARD_DEGREES = -90;
+            transform.insert(QStringLiteral("rx"), UPWARD_DEGREES);
+        }
+        else
+        {
+            // The scale is the radius: a 1 m ball resting on the origin.
+            constexpr foundation::float64 RADIUS_METRES = 0.5;
+            transform.insert(QStringLiteral("y"), RADIUS_METRES);
+            for (const QString& scaleKey : {QStringLiteral("sx"), QStringLiteral("sy"), QStringLiteral("sz")})
+            {
+                transform.insert(scaleKey, RADIUS_METRES);
+            }
+        }
+        return inoutWorld.CreateEntity(entropy,
+                                       outError,
+                                       preset,
+                                       outId,
+                                       QJsonObject{{QStringLiteral("transform"), transform}, {component, surface}},
+                                       isPlane == true ? "Add Analytic Plane" : "Add Analytic Sphere");
     }
     const bool isGeometry =
         preset == QStringLiteral("Cube") || preset == QStringLiteral("Plane") || preset == QStringLiteral("Sphere");

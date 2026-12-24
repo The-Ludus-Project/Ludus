@@ -3428,6 +3428,13 @@ void PreviewViewport::applyPresentedView()
     {
         mObjectInteraction->ClearPresentedView();
     }
+    // Clicks select what the shown image draws: the built-in views and raster graphs omit analytic surfaces.
+    graphics::renderer::WorldFeatureSupport analyticSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
+    mObjectInteraction->SetAnalyticSurfacesShown(
+        isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&
+        mState->ProjectGraph->GetWorldFeatureSupport(graphics::renderer::WorldFeature::AnalyticSurfaces,
+                                                     analyticSupport) == true &&
+        analyticSupport != graphics::renderer::WorldFeatureSupport::NotRendered);
     updateGpuSelectionOutline();
 #endif
 }
@@ -3753,7 +3760,7 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     float32 zWorld = 0;
     if (mState->PickTarget == PowerPickTarget::Mask)
     {
-        objectId = mObjectInteraction->Pick(position, frame);
+        objectId = mObjectInteraction->PickMesh(position, frame);
         mState->PowerPickText = QStringLiteral("No mesh here. Click the mesh to omit, or press Esc.");
     }
     else

@@ -2,6 +2,7 @@
 #include "internal/world_renderable.h"
 
 #include "design_tokens.h"
+#include "internal/builtin_world.h"
 #include "internal/editor_icons.h"
 #include "internal/theme_preferences.h"
 #include "internal/world_absorbing_medium.h"
@@ -337,7 +338,8 @@ WorldEntityKind GetWorldEntityKind(const QJsonObject& entity)
     {
         return WorldEntityKind::SceneMesh;
     }
-    if (components.contains(QStringLiteral("renderable")) == true)
+    if (components.contains(QStringLiteral("renderable")) == true ||
+        components.contains(GetAnalyticSurfaceComponentId()) == true)
     {
         return WorldEntityKind::Mesh;
     }

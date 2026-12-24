@@ -1,0 +1,427 @@
+#include "entropy_fixture.h"
+#include "internal/builtin_world.h"
+#include "internal/playable_world.h"
+#include "internal/render_graph_extraction.h"
+#include "internal/render_graph_preview.h"
+#include "internal/render_preview.h"
+#include "internal/render_scene.h"
+#include "internal/viewport_analytic_surface.h"
+#include "internal/viewport_object_interaction.h"
+#include "internal/world_document.h"
+#include "viewport_project_graph.h"
+
+#include <ludus/content/scene_format/luscn.h>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/runtime/resources/scene.h>
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSize>
+#include <QTemporaryDir>
+#include <QTest>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+namespace ludus::editor
+{
+namespace
+{
+namespace math = foundation::math;
+namespace renderer = graphics::renderer;
+using foundation::float32;
+using foundation::float64;
+using foundation::uint64;
+using foundation::usize;
+
+/// Hits come from float32 transforms and a float32 pixel ray.
+constexpr float64 PICK_TOLERANCE = 1e-4;
+constexpr foundation::uint32 VIEW_PIXELS = 256;
+const QRectF FRAME_PIXEL{0, 0, 800, 600};
+
+QByteArray ReadSchema()
+{
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    return schema;
+}
+
+WorldDocument MakeDefaultWorld()
+{
+    WorldDocument world;
+    QString error;
+    REQUIRE(world.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(world.New(error) == true);
+    return world;
+}
+
+QString AddPreset(WorldDocument& inoutWorld, const QString& preset)
+{
+    QString key;
+    QString error;
+    // Each entity needs its own identity: start from the byte that the World's entity count selects.
+    tests::SequentialEntropy entropy;
+    const QJsonArray entities = inoutWorld.Draft().value(QStringLiteral("entities")).toArray();
+    entropy.NextByte = static_cast<foundation::uint8>(entities.size() + 1);
+    const bool isCreated =
+        CreateWorldObject(inoutWorld, tests::MakeSequentialEntropySource(entropy), preset, key, error);
+    INFO(error.toStdString());
+    REQUIRE(isCreated == true);
+    return key;
+}
+
+bool EditComponent(WorldDocument& inoutWorld,
+                   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): entity key, then component id
+                   const QString& key,
+                   const QString& component,
+                   const QJsonObject& changes,
+                   QString& outError)
+{
+    const QJsonObject entity = inoutWorld.Entity(key);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject values = components.value(component).toObject();
+    for (QJsonObject::const_iterator change = changes.constBegin(); change != changes.constEnd(); ++change)
+    {
+        values.insert(change.key(), change.value());
+    }
+    components.insert(component, values);
+    return inoutWorld.Edit(key, components, entity.value(QStringLiteral("name")).toString(), outError);
+}
+
+RenderScene LoadScene(const WorldDocument& world)
+{
+    const QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    QString error;
+    const bool isLoaded = RenderScene::Load(root.path(), world, scene, error, false);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    return scene;
+}
+
+/// A mixed World: a cube, a ball of radius 0.75 m in front of it and a floor one metre below the origin.
+struct MixedWorld final
+{
+    WorldDocument World = MakeDefaultWorld();
+    QString CubeId;
+    QString SphereId;
+    QString PlaneId;
+};
+constexpr float32 SPHERE_RADIUS = 0.75F;
+constexpr float32 SPHERE_FRONT_Z = 3;
+constexpr float32 PLANE_HEIGHT = -1;
+
+MixedWorld MakeMixedWorld()
+{
+    MixedWorld mixed;
+    QString error;
+    mixed.CubeId = AddPreset(mixed.World, QStringLiteral("Cube"));
+    mixed.SphereId = AddPreset(mixed.World, QStringLiteral("Analytic Sphere"));
+    mixed.PlaneId = AddPreset(mixed.World, QStringLiteral("Analytic Plane"));
+    REQUIRE(EditComponent(mixed.World, mixed.CubeId, QStringLiteral("transform"), {{QStringLiteral("y"), 0}}, error) ==
+            true);
+    REQUIRE(EditComponent(mixed.World,
+                          mixed.SphereId,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("y"), 0},
+                           {QStringLiteral("z"), SPHERE_FRONT_Z},
+                           {QStringLiteral("sx"), SPHERE_RADIUS},
+                           {QStringLiteral("sy"), SPHERE_RADIUS},
+                           {QStringLiteral("sz"), SPHERE_RADIUS}},
+                          error) == true);
+    REQUIRE(EditComponent(mixed.World,
+                          mixed.PlaneId,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("y"), PLANE_HEIGHT}},
+                          error) == true);
+    return mixed;
+}
+
+/// Show the scene through a camera on +Z that looks at the origin.
+constexpr float32 CAMERA_Z = 10;
+void ShowScene(RenderPreview& inoutPreview, RenderScene scene)
+{
+    scene.Cameras.clear();
+    PreviewCamera camera;
+    camera.Id = QStringLiteral("analytic-camera");
+    camera.Sample.Pose.Position = {0, 0, static_cast<float64>(CAMERA_Z)};
+    camera.Sample.Lens.Projection = gameplay::camera::CameraProjection::PerspectiveInfinite;
+    camera.Sample.Lens.NearPlane = 0.01F;
+    scene.Cameras.append(camera);
+    REQUIRE(inoutPreview.SetScene(scene) == true);
+    inoutPreview.Navigate(0, {0, 0}, 1, false);
+}
+} // namespace
+
+TEST_CASE("Analytic presets create an exact sphere and an upward unbounded plane that extraction carries",
+          "[editor][world][analytic-surface]")
+{
+    WorldDocument world = MakeDefaultWorld();
+    const QString sphereId = AddPreset(world, QStringLiteral("Analytic Sphere"));
+    const QString planeId = AddPreset(world, QStringLiteral("Analytic Plane"));
+    const RenderScene scene = LoadScene(world);
+    CHECK(scene.Objects.isEmpty() == true);
+    CHECK(scene.ShouldUseEmptyWorldView() == false);
+    REQUIRE(scene.AnalyticSurfaces.size() == 2);
+    const PreviewAnalyticSurface& sphere = scene.AnalyticSurfaces[0];
+    CHECK(sphere.Id == sphereId);
+    CHECK(sphere.Name == QStringLiteral("Analytic Sphere"));
+    CHECK(sphere.SourceId == ComputeRenderSceneSourceId(sphereId));
+    CHECK(sphere.Kind == renderer::AnalyticSurfaceKind::Sphere);
+    CHECK(sphere.ShapeToWorld.Translation.Y == 0.5F);
+    CHECK(sphere.ShapeToWorld.Columns[0].X == 0.5F);
+    const PreviewAnalyticSurface& plane = scene.AnalyticSurfaces[1];
+    CHECK(plane.Kind == renderer::AnalyticSurfaceKind::Plane);
+    CHECK(plane.ShapeToWorld.Columns[2].Y == Catch::Approx(1));
+
+    // The sphere bounds the World; the plane has no extent and never does.
+    math::Aabb3 bounds;
+    REQUIRE(scene.TryGetBounds({}, bounds) == true);
+    CHECK(bounds.Min.Y == Catch::Approx(0).margin(PICK_TOLERANCE));
+    CHECK(bounds.Max.Y == Catch::Approx(1));
+    CHECK(scene.TryGetBounds(planeId, bounds) == false);
+
+    renderer::ViewDescription view;
+    QString error;
+    RenderGraphExtraction extraction;
+    const bool isExtracted = MakeRenderGraphExtraction(scene, view, 1, extraction, error);
+    INFO(error.toStdString());
+    REQUIRE(isExtracted == true);
+    REQUIRE(extraction.ShaderInputs.AnalyticSurfaces.GetSize() == 2);
+    for (usize i = 0; i < 2; ++i)
+    {
+        const renderer::AnalyticSurface& surface = extraction.ShaderInputs.AnalyticSurfaces[i];
+        CHECK(surface.SourceId == scene.AnalyticSurfaces[static_cast<qsizetype>(i)].SourceId);
+        CHECK(renderer::IsAnalyticSurfaceValid(surface) == true);
+        REQUIRE(surface.MaterialIndex < extraction.ShaderInputs.Materials.GetSize());
+        CHECK(extraction.ShaderInputs.Materials[surface.MaterialIndex].BaseColor.X == Catch::Approx(0.8F));
+    }
+
+    // A World of only unbounded planes still has a finite projection for the render graph.
+    RenderScene planeOnly = scene;
+    planeOnly.AnalyticSurfaces.removeFirst();
+    CHECK(planeOnly.TryGetBounds({}, bounds) == false);
+    PreviewViewOptions options;
+    options.Width = VIEW_PIXELS;
+    options.Height = VIEW_PIXELS;
+    options.ShouldUseFiniteFar = true;
+    CHECK(planeOnly.View(options, view, error) == true);
+
+    // The packaged Raster player has no ray query, so Play and export list each surface as left out.
+    const QList<RasterPlayOmission> omissions = CollectRasterPlayOmissions(world);
+    CHECK(omissions.size() == 2);
+    for (const RasterPlayOmission& omission : omissions)
+    {
+        CHECK(omission.Component == GetAnalyticSurfaceComponentId());
+        CHECK(omission.ComponentLabel == QStringLiteral("Analytic Surface"));
+    }
+
+    // A disabled surface leaves the scene and its identity changes.
+    REQUIRE(
+        EditComponent(world, sphereId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("enabled"), false}}, error) ==
+        true);
+    const RenderScene disabled = LoadScene(world);
+    REQUIRE(disabled.AnalyticSurfaces.size() == 1);
+    CHECK(disabled.AnalyticSurfaces[0].Id == planeId);
+    CHECK(disabled.Identity != scene.Identity);
+}
+
+TEST_CASE("An Analytic Surface needs an entity of its own and an authored range", "[editor][world][analytic-surface]")
+{
+    WorldDocument world = MakeDefaultWorld();
+    const QString cubeId = AddPreset(world, QStringLiteral("Cube"));
+    const QString sphereId = AddPreset(world, QStringLiteral("Analytic Sphere"));
+    const QJsonObject surface = world.Entity(sphereId)
+                                    .value(QStringLiteral("components"))
+                                    .toObject()
+                                    .value(GetAnalyticSurfaceComponentId())
+                                    .toObject();
+    const QByteArray applied = world.Encode();
+    QString error;
+    CHECK(EditComponent(world, cubeId, GetAnalyticSurfaceComponentId(), surface, error) == false);
+    CHECK(error.contains(QStringLiteral("Analytic Sphere or Analytic Plane")) == true);
+    CHECK(
+        EditComponent(world, sphereId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("roughness"), 0.01}}, error) ==
+        false);
+    CHECK(EditComponent(world,
+                        sphereId,
+                        GetAnalyticSurfaceComponentId(),
+                        {{QStringLiteral("shape"), QStringLiteral("cone")}},
+                        error) == false);
+    CHECK(world.Encode() == applied);
+}
+
+TEST_CASE("Picking a mixed World selects the nearer surface with the control's identity, normal and distance",
+          "[editor][object-interaction][analytic-surface]")
+{
+    const MixedWorld mixed = MakeMixedWorld();
+    WorldDocument reopened;
+    QString error;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(mixed.World.Encode(), error) == true);
+    // The control is worked out by hand: the ray through the frame centre runs along -Z through the ball, then the
+    // cube.
+    const float64 expectedDistance = static_cast<float64>(CAMERA_Z - SPHERE_FRONT_Z - SPHERE_RADIUS);
+    uint64 firstSourceId = 0;
+    for (const WorldDocument* world : {&mixed.World, static_cast<const WorldDocument*>(&reopened)})
+    {
+        const RenderScene scene = LoadScene(*world);
+        RenderPreview preview;
+        ShowScene(preview, scene);
+        ViewportObjectInteraction interaction(preview, nullptr);
+        // Raster and built-in views do not draw the ball, so a click reaches the cube behind it.
+        CHECK(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.CubeId);
+        CHECK(interaction.GetAnalyticSurfacePick().Id.isEmpty() == true);
+
+        interaction.SetAnalyticSurfacesShown(true);
+        REQUIRE(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.SphereId);
+        CHECK(interaction.PickMesh(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.CubeId);
+        const AnalyticSurfacePick& pick = interaction.GetAnalyticSurfacePick();
+        CHECK(pick.SourceId == ComputeRenderSceneSourceId(mixed.SphereId));
+        CHECK(pick.DistanceWorld == Catch::Approx(expectedDistance).margin(PICK_TOLERANCE));
+        CHECK(pick.NormalWorld.Z == Catch::Approx(1).margin(PICK_TOLERANCE));
+        CHECK(pick.PositionWorld.Z == Catch::Approx(SPHERE_FRONT_Z + SPHERE_RADIUS).margin(PICK_TOLERANCE));
+        if (firstSourceId == 0)
+        {
+            firstSourceId = pick.SourceId;
+        }
+        CHECK(pick.SourceId == firstSourceId);
+
+        // The selected ball has its outline and readout; the readout goes once something else is selected.
+        interaction.SetWorld(*world, mixed.SphereId, true);
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(FRAME_PIXEL, overlay);
+        CHECK(overlay.OutlineLinesPixel.IsEmpty() == false);
+        CHECK(overlay.HandleStrokes.IsEmpty() == false);
+        CHECK(overlay.ReadoutText == FormatAnalyticSurfaceReadout(pick));
+        CHECK(overlay.ReadoutText.startsWith(QStringLiteral("6.250 m · normal (0.000, 0.000, 1.000) · source ")) ==
+              true);
+        interaction.SetWorld(*world, mixed.CubeId, true);
+        ViewportObjectOverlay other;
+        interaction.BuildOverlay(FRAME_PIXEL, other);
+        CHECK(other.ReadoutText.isEmpty() == true);
+
+        // Below the horizon the floor is hit where the ray through that pixel reaches its height.
+        const QPointF lowPixel(FRAME_PIXEL.center().x(), FRAME_PIXEL.bottom() - 1);
+        REQUIRE(interaction.Pick(lowPixel, FRAME_PIXEL) == mixed.PlaneId);
+        const AnalyticSurfacePick& floor = interaction.GetAnalyticSurfacePick();
+        CHECK(floor.PositionWorld.Y == Catch::Approx(PLANE_HEIGHT).margin(PICK_TOLERANCE));
+        CHECK(floor.NormalWorld.Y == Catch::Approx(1).margin(PICK_TOLERANCE));
+        const math::Vector3d cameraWorld{0, 0, static_cast<float64>(CAMERA_Z)};
+        CHECK(floor.DistanceWorld ==
+              Catch::Approx(math::Distance(floor.PositionWorld, cameraWorld)).margin(PICK_TOLERANCE));
+
+        // Above the horizon there is only sky, although the plane is unbounded.
+        const QPointF highPixel(FRAME_PIXEL.center().x(), FRAME_PIXEL.top() + 1);
+        CHECK(interaction.Pick(highPixel, FRAME_PIXEL).isEmpty() == true);
+        CHECK(interaction.GetAnalyticSurfacePick().Id.isEmpty() == true);
+    }
+}
+
+TEST_CASE("Composing an imported scene keeps authored analytic surfaces in the cooked packet",
+          "[editor][world][analytic-surface]")
+{
+    const MixedWorld mixed = MakeMixedWorld();
+    const RenderScene authored = LoadScene(mixed.World);
+    QJsonObject level{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("id"), QStringLiteral("a8517f65-8127-4bf4-99c2-e53b1a6d9700")},
+        {QStringLiteral("name"), QStringLiteral("Room")},
+        {QStringLiteral("profile"), QStringLiteral("resident-reference-v1")},
+        {QStringLiteral("imports"), QJsonArray{}},
+        {QStringLiteral("camera"),
+         QJsonObject{{QStringLiteral("eye"), QJsonArray{0, 0, 3}},
+                     {QStringLiteral("target"), QJsonArray{0, 0, 0}},
+                     {QStringLiteral("up"), QJsonArray{0, 1, 0}},
+                     {QStringLiteral("fov"), 1.0}}},
+        {QStringLiteral("objects"), QJsonArray{}},
+    };
+    RenderScene composed;
+    QString error;
+    QByteArray encoded;
+    const bool isMerged = RenderScene::Merge(authored, {}, level, composed, error, {}, &encoded);
+    INFO(error.toStdString());
+    REQUIRE(isMerged == true);
+    REQUIRE(composed.AnalyticSurfaces.size() == 2);
+    CHECK(composed.AnalyticSurfaces[0].Name == QStringLiteral("Analytic Sphere"));
+
+    resources::SceneDefinition definition;
+    REQUIRE(resources::SceneDefinition::Decode(reinterpret_cast<const foundation::uint8*>(encoded.constData()),
+                                               static_cast<usize>(encoded.size()),
+                                               definition) == resources::Status::Ok);
+    REQUIRE(definition.AnalyticSurfaces.GetSize() == 2);
+    for (usize i = 0; i < 2; ++i)
+    {
+        const PreviewAnalyticSurface& expected = authored.AnalyticSurfaces[static_cast<qsizetype>(i)];
+        const resources::SceneAnalyticSurface& surface = definition.AnalyticSurfaces[i];
+        CHECK(surface.SourceId == expected.SourceId);
+        CHECK(static_cast<foundation::uint32>(surface.Kind) == static_cast<foundation::uint32>(expected.Kind));
+        CHECK(surface.Transform.Translation.Y == expected.ShapeToWorld.Translation.Y);
+        REQUIRE(surface.Material < definition.Materials.GetSize());
+        CHECK(definition.Materials[surface.Material].Reflectance.X == Catch::Approx(expected.BaseColor.X));
+        CHECK(definition.Materials[surface.Material].Texture == content::scene_format::NO_TEXTURE);
+    }
+}
+
+TEST_CASE("A graph without the Analytic provider is refused with the missing roles and the instance's name",
+          "[editor][render-graph][analytic-surface]")
+{
+    renderer::SceneShaderDiagnostics diagnostics;
+    diagnostics.AnalyticError = renderer::AnalyticSurfaceError::MissingProvider;
+    diagnostics.ErrorSourceId = 0xabcU;
+    const QString named = DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported,
+                                                               diagnostics,
+                                                               {},
+                                                               QStringLiteral("Marble ball"));
+    CHECK(named.contains(QStringLiteral("closest-hit and visibility queries")) == true);
+    CHECK(named.contains(QStringLiteral("'Marble ball'")) == true);
+    CHECK(named.contains(QStringLiteral("scene_interface.scene_query_providers")) == true);
+    CHECK(named.endsWith(QStringLiteral("The shown frame is kept.")) == true);
+    const QString unnamed =
+        DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported, diagnostics, {});
+    CHECK(unnamed.contains(QStringLiteral("source 0000000000000abc")) == true);
+}
+
+#ifdef LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE
+TEST_CASE("A viewport ray graph without the Analytic provider names the surface of the saved World it refuses",
+          "[editor][render-graph][world][analytic-surface][gpu]")
+{
+    constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
+    const MixedWorld mixed = MakeMixedWorld();
+    WorldDocument reopened;
+    QString error;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(mixed.World.Encode(), error) == true);
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(reopened));
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("No offscreen viewport GPU adapter");
+    }
+    tests::ViewportProjectGraph project;
+    const bool isStaged = project.TryStage(preview,
+                                           QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE),
+                                           false,
+                                           QSize(VIEW_PIXELS, VIEW_PIXELS),
+                                           error);
+    INFO(error.toStdString());
+    REQUIRE(isStaged == true);
+    RenderGraphPreview& graph = *project.GetWorkspace().GetPreviewOrNull();
+    const bool isRefused = QTest::qWaitFor(
+        [&graph]() {
+            graph.Tick();
+            return graph.GetDisplayStatus().contains(QStringLiteral("'Analytic Sphere'"));
+        },
+        TIMEOUT_MILLISECONDS);
+    const QString status = graph.GetDisplayStatus();
+    INFO(status.toStdString());
+    REQUIRE(isRefused == true);
+    CHECK(status.contains(QStringLiteral("closest-hit and visibility queries")) == true);
+    CHECK(status.contains(QStringLiteral("scene_interface.scene_query_providers")) == true);
+    CHECK(graph.GetPresentedRevision() == 0);
+}
+#endif
+} // namespace ludus::editor

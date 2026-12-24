@@ -4194,6 +4194,11 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             admittedCamera.Depth = DepthConvention::Conventional;
         }
     }
+    const bool hasRayPasses = state.IsUsed[static_cast<usize>(format::Technique::RayTracing)];
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && hasRayPasses == false)
+    {
+        unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::AnalyticSurfaces);
+    }
     bool hasUnrenderedRasterWater = false;
     for (usize cameraIndex = 0; cameraIndex < cameras.GetSize(); ++cameraIndex)
     {
@@ -4502,6 +4507,22 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     {
         state.LastRejection = RenderGraphSceneRejection::Coverage;
         return Status::Unsupported;
+    }
+    // A ray through an unserved surface would show the scene behind it, so reject before any dispatch.
+    if (sceneInputsOrNull != nullptr && hasRayPasses == true)
+    {
+        if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false)
+        {
+            return Status::InvalidDescription;
+        }
+        if (sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && state.Programs.HasAnalyticQueries == false)
+        {
+            state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
+            state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::MissingProvider;
+            state.Report.SceneDiagnostics.ErrorSourceId = sceneInputsOrNull->AnalyticSurfaces[0].SourceId;
+            outReport = state.Report;
+            return Status::Unsupported;
+        }
     }
     State::Scene* allocationOrNull = new (std::nothrow) State::Scene;
     core::UniquePtr<State::Scene> candidate{allocationOrNull};

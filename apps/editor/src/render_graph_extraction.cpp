@@ -282,6 +282,22 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     {
         extraction.Items[i].MaterialOverrides = {extraction.MaterialOverrides.constData() + i, 1};
     }
+    for (const PreviewAnalyticSurface& source : extraction.Scene.AnalyticSurfaces)
+    {
+        renderer::SceneShaderMaterial material;
+        material.BaseColor = source.BaseColor;
+        material.Metallic = source.Metallic;
+        material.Roughness = source.Roughness;
+        renderer::AnalyticSurface surface;
+        surface.SourceId = source.SourceId;
+        surface.Kind = source.Kind;
+        surface.ShapeToWorld = source.ShapeToWorld;
+        surface.MaterialIndex = static_cast<uint32>(extraction.Materials.size());
+        extraction.Materials.append(material);
+        extraction.AnalyticSurfaces.append(surface);
+    }
+    extraction.ShaderInputs.AnalyticSurfaces = {extraction.AnalyticSurfaces.constData(),
+                                                static_cast<usize>(extraction.AnalyticSurfaces.size())};
     extraction.ShaderInputs.Materials = {extraction.Materials.constData(),
                                          static_cast<usize>(extraction.Materials.size())};
     for (uint32 i = 0; i < extraction.Scene.AuthoredLights.Count; ++i)

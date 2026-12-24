@@ -400,7 +400,15 @@ bool RayPathCapture::prepare() noexcept
                            &inputs);
     if (IsAccepted(updated) == false)
     {
-        fail(DescribeRenderGraphExtractionFailure(updated, report.SceneDiagnostics, inputs.Materials));
+        QString surfaceName;
+        for (const PreviewAnalyticSurface& surface : extraction.Scene.AnalyticSurfaces)
+        {
+            if (surface.SourceId == report.SceneDiagnostics.ErrorSourceId)
+            {
+                surfaceName = surface.Name;
+            }
+        }
+        fail(DescribeRenderGraphExtractionFailure(updated, report.SceneDiagnostics, inputs.Materials, surfaceName));
         return true;
     }
     state.CurrentStep = State::Step::Updating;

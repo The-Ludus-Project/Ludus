@@ -151,6 +151,11 @@ bool ExtractEdges(const Sheet& sheet, Screen& inoutScreen)
 
 QString ExtractScreen(const RenderScene& scene, Screen& outScreen)
 {
+    if (scene.AnalyticSurfaces.isEmpty() == false)
+    {
+        return QStringLiteral("Disable the analytic surface '%1'. This budget propagates light between meshes only.")
+            .arg(scene.AnalyticSurfaces.constFirst().Name);
+    }
     const graphics::renderer::DirectLight& light = scene.AuthoredLights.Lights[0];
     if (scene.AuthoredLights.Count != 1 || scene.AuthoredLights.Dropped != 0 ||
         light.Kind != graphics::renderer::LightKind::Point || light.Intensity <= 0 ||
