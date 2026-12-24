@@ -173,7 +173,11 @@ the draft and identifies the affected endpoint and repair. Duplicate or invalid
 port names are explained beside the controls; graph validation names missing
 connections and incompatible output/input pairs with concrete repair actions.
 Undo restores the complete record and document version. Double-click any ordinary
-node to open **Details**. A pipeline's clickable parts are **Read Inputs**,
+node to open **Details**. Like Properties, Details also edits the draft while a
+build runs or while an external source conflict is unresolved. **Save** still
+refuses to replace a file that changed on disk. Details closes if an external
+change removes its node.
+A pipeline's clickable parts are **Read Inputs**,
 **Writable Resources**, **Shaders**, **Pipeline State**, **Invocation** and
 **Public Options**. Each part opens the same controls used by Properties;
 Properties may remain hidden. Click an individual shader card to select its assignment;

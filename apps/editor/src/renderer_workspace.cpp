@@ -6169,7 +6169,6 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
     {
         QAction* edit = menu.addAction(QStringLiteral("Show Details / Edit Node..."));
         edit->setObjectName(QStringLiteral("renderGraphEditNodeAction"));
-        edit->setEnabled(CanCreateSubgraph());
         connect(edit, &QAction::triggered, this, [this]() { editNodeOnCanvas(); });
         QAction* rename = menu.addAction(QStringLiteral("Rename Node..."));
         rename->setObjectName(QStringLiteral("renderGraphRenameNodeAction"));
