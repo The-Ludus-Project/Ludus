@@ -1059,6 +1059,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
     src/internal/device_world_capture.h src/device_world_capture.cpp
+    src/internal/world_cells.h src/world_cells.cpp
+    src/internal/world_cell_sources.h src/world_cell_sources.cpp
     src/world_ambience.cpp
     src/internal/world_ambience_dialog.h
     src/world_ambience_dialog.cpp
@@ -1234,6 +1236,8 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentTerrain
         # The Terrain panel states the cooked revision's cost against the landscape budget table.
         Ludus::WorldBudget
+        # World cells: the partition cook and its manifest reader.
+        Ludus::WorldCellCook
         # A World's authored climate is validated and cooked by the engine cooker, and the Environment tool
         # previews it with the weather runtime.
         Ludus::ContentWeather
@@ -1245,6 +1249,9 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    # The cook dialog runs on a worker, which the browser editor lacks.
+    target_sources(ludus_editor_application PRIVATE
+        src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
     target_compile_definitions(ludus_editor_application PRIVATE
         "LUDUS_CONFIGURATION_VALIDATOR=\"$<TARGET_FILE:ludus_config>\""
         "LUDUS_CONFIGURATION_VALIDATOR_NAME=\"$<TARGET_FILE_NAME:ludus_config>\"")
@@ -1886,6 +1893,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_lighting_switch_tests.cpp
         tests/world_light_switch_tests.cpp
         tests/world_visibility_tests.cpp
+        tests/world_cells_tests.cpp
         tests/world_climate_tests.cpp
         tests/world_climate_generation_tests.cpp
         tests/world_environment_tests.cpp
@@ -2430,9 +2438,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_cells COMMAND ludus_editor_tests "[world-cells]")
+    set_tests_properties(ludus_editor_world_cells PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"

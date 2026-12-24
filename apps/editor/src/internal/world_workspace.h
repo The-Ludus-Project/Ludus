@@ -453,7 +453,8 @@ private:
     void completePlayAfterSave(bool isSaved);
     void Render();
     void RenderInspector();
-    [[nodiscard]] QStringList getStaticColliderTargets() const;
+    /// Selected entities that can receive component as one edit; empty unless a multiple selection can add it.
+    [[nodiscard]] QStringList getComponentTargets(const QString& component) const;
     void initializeTerrainAuthoring();
     void showTerrainAuthoring(const QString& key = {});
     void updateTerrainActions();
@@ -505,6 +506,8 @@ private:
     /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
     void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
+    /// Cook the open World's applied edits into cells and offer the repair for groups that are too large.
+    void cookWorldCells();
     /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
     /// which then resynchronises from the unchanged World.
     void applyScatterRecord(const QString& message);
