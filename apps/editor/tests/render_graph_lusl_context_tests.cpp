@@ -1,3 +1,4 @@
+#include "focus_fixture.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
 #include "internal/code_syntax_service.h"
@@ -587,6 +588,7 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
         QTextCursor cursor(editor.document());
         cursor.setPosition(static_cast<int32>(editor.toPlainText().indexOf(QStringLiteral("Load(")) + 5));
         editor.setTextCursor(cursor);
+        ludus::editor::tests::SettleFocus(editor);
         Q_EMIT editor.AssistanceRequested(false);
         INFO(expected.toStdString() << ": " << assistance.GetStatusLabel()->text().toStdString());
         REQUIRE(QTest::qWaitFor(

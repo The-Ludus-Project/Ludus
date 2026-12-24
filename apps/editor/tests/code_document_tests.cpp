@@ -1,3 +1,4 @@
+#include "focus_fixture.h"
 #include "internal/code_assistance.h"
 #include "internal/code_completion_sources.h"
 #include "internal/code_document_controller.h"
@@ -2069,6 +2070,7 @@ QMenu& OpenCodeActionMenu(CodeEditor& inoutEditor)
         actionsOrNull = action->objectName() == QStringLiteral("codeEditorCodeActions") ? action : actionsOrNull;
     }
     REQUIRE(actionsOrNull != nullptr);
+    ludus::editor::tests::SettleFocus(inoutEditor);
     actionsOrNull->trigger();
     QMenu* menuOrNull = nullptr;
     REQUIRE(QTest::qWaitFor([&]() {

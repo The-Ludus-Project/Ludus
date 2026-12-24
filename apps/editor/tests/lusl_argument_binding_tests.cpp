@@ -1,4 +1,5 @@
 #include "design_tokens.h"
+#include "focus_fixture.h"
 #include "internal/code_assistance.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
@@ -149,6 +150,7 @@ struct BindingSession final
     [[nodiscard]] QListWidget& Complete(int32 position)
     {
         PlaceCaret(position);
+        ludus::editor::tests::SettleFocus(Editor);
         Assistance.Request(false);
         QListWidget& popup = GetPopup();
         REQUIRE(QTest::qWaitFor([&popup]() { return popup.isVisible(); }, REPLY_WAIT_MILLISECONDS));
@@ -159,6 +161,7 @@ struct BindingSession final
     [[nodiscard]] QAction& FindAction(int32 position, const QString& title)
     {
         PlaceCaret(position);
+        ludus::editor::tests::SettleFocus(Editor);
         for (QAction* action : Editor.actions())
         {
             if (action->objectName() == QStringLiteral("codeEditorCodeActions"))
