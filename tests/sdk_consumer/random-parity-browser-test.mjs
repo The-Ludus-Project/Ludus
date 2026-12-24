@@ -18,7 +18,7 @@ const root = resolve(process.argv[2]);
 const output = resolve(process.argv[3] || 'out/random-parity-browser');
 // Cases in random_parity_corpus.h after padding to whole 64-invocation groups;
 // update together with the corpus so a truncated run cannot pass.
-const EXPECTED_CASES = 173504;
+const EXPECTED_CASES = 173632;
 // Complex32 result components: nine operand pairs, five cases each, four lanes per case.
 const EXPECTED_COMPLEX_COMPONENTS = 180;
 const isDefaultAdapter = process.env.LUDUS_BROWSER_DEFAULT_ADAPTER === '1';
