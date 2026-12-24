@@ -152,12 +152,12 @@ float64 ComputeComplexScalarRoot64(float64 value)
         return 0;
     uint32 low;
     uint32 high;
-    asuint(value, out low, out high);
+    asuint(value = value, outLow => low, outHigh => high);
     bool isSubnormal = (high >> COMPLEX_EXPONENT_SHIFT) == 0;
     if (isSubnormal == true)
     {
         value *= COMPLEX_SUBNORMAL_ROOT_SCALE * COMPLEX_SUBNORMAL_ROOT_SCALE;
-        asuint(value, out low, out high);
+        asuint(value = value, outLow => low, outHigh => high);
     }
     uint32 unit = uint32(COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT;
     float64 root = asdouble(0, (high + unit) >> 1);

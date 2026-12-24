@@ -18,8 +18,8 @@ Complex64 ReadComplexProbe(uint32 index)
 void WriteComplexProbe(uint32 index, Complex64 value)
 {
     uint32x4 words = 0;
-    asuint(value.Real, out words.x, out words.y);
-    asuint(value.Imaginary, out words.z, out words.w);
+    asuint(value = value.Real, outLow => words.x, outHigh => words.y);
+    asuint(value = value.Imaginary, outLow => words.z, outHigh => words.w);
     probes[index] = words;
 }
 
