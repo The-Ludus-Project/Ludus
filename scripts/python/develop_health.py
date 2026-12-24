@@ -31,14 +31,19 @@ BATCH_WORKFLOWS = {
     "native": "ci.yml",
     "sdk": "project-sdk.yml",
     "wiki": "wiki.yml",
-    "wiki-macos": "wiki.yml",
     "wiki-macos-intel": "wiki.yml",
     "browser": "webgpu-probe.yml",
-    "threading": "threading-platforms.yml",
     "threading-windows": "threading-platforms.yml",
     "windows": "windows-direct3d12.yml",
     "recovery": "filesystem-recovery.yml",
 }
+# The macOS native job now runs these suites' checks. A batch that ran an earlier main's
+# definitions can still fail them, and their workflows still prove a fix on a branch.
+RETIRED_BATCH_WORKFLOWS = {
+    "wiki-macos": "wiki.yml",
+    "threading": "threading-platforms.yml",
+}
+SUITE_WORKFLOWS = BATCH_WORKFLOWS | RETIRED_BATCH_WORKFLOWS
 # A documentation-only change can still break these suites.
 DOCUMENTATION_SUITES = frozenset({"wiki", "wiki-macos", "wiki-macos-intel"})
 # Windows lanes that windows-direct3d12.yml's editor_only dispatch runs by themselves.
@@ -136,7 +141,7 @@ def split_batch_job(name: object) -> tuple[str, str] | None:
     if not isinstance(name, str) or " / " not in name:
         return None
     suite, job = name.split(" / ", 1)
-    if suite not in BATCH_WORKFLOWS or not job:
+    if suite not in SUITE_WORKFLOWS or not job:
         return None
     return suite, job
 
@@ -187,7 +192,9 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
     A batch that the coordinator's stop job cancelled after a suite failed is
     red: its failed suites rejected the candidate, and the jobs cancelled to free
     the queue are not failures. GitHub can also label a job that exhausted its
-    execution timeout as cancelled, which still rejects the candidate.
+    execution timeout as cancelled, which still rejects the candidate. So does a
+    failed suite in a batch that ran to its end: one job that found no runner makes
+    GitHub conclude that whole run as cancelled.
     """
     if not isinstance(run.get("id"), int):
         return None
@@ -195,7 +202,8 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
     if run.get("conclusion") == "cancelled":
         stopped = any(job.get("name") == batch_ci.STOP_JOB and job.get("conclusion") not in {None, "skipped"}
                       for job in jobs)
-        if not stopped and not execution_timeouts:
+        rejected = batch_ci.has_run_to_end(jobs) and len(batch_ci.stopping_suite_jobs(suites)) > 0
+        if not stopped and not execution_timeouts and not rejected:
             return None
         failed = sorted(execution_timeouts | {job["name"] for job in batch_ci.failed_suite_jobs(suites)})
         return Health(run["id"], str(run.get("html_url", "")), tuple(failed)) if failed else None
@@ -246,8 +254,24 @@ def validated_batches(client):
         page += 1
 
 
+def read_running_failure(client) -> Health | None:
+    """Return the red health of a batch that still runs after a suite rejected its candidate.
+
+    Such a batch keeps reporting its longest jobs, for hours when no other batch waits.
+    """
+    listing = client.get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&status=in_progress&per_page=5")
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise HealthError("The running batch listing is unavailable.")
+    for run in runs:
+        failed = sorted({job["name"] for job in batch_ci.stopping_suite_jobs(list_jobs(client, run["id"]))})
+        if failed:
+            return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
+    return None
+
+
 def read_health(client) -> Health:
-    return next(iter(validated_batches(client)), UNKNOWN_HEALTH)
+    return read_running_failure(client) or next(iter(validated_batches(client)), UNKNOWN_HEALTH)
 
 
 def parse_declarations(body: object) -> list[str]:
@@ -286,7 +310,7 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
     Native CI uses evidence_job. Browser compile-and-package and supported Windows lanes
     have dedicated flags. Other jobs use the whole workflow.
     """
-    workflow = BATCH_WORKFLOWS[suite]
+    workflow = SUITE_WORKFLOWS[suite]
     options = ""
     if workflow == PULL_REQUEST_WORKFLOW:
         options = " -f validation_tier=full"
@@ -312,7 +336,7 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
 
 def has_evidence(client, suite: str, job_name: str, head_sha: str) -> bool:
     """Whether the owning workflow's job, or its develop successor, succeeded on exactly this head commit."""
-    workflow = BATCH_WORKFLOWS[suite]
+    workflow = SUITE_WORKFLOWS[suite]
     names = {job_name, PENDING_PROMOTION_SUCCESSORS.get((suite, job_name), job_name)}
     listing = client.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page={MAX_EVIDENCE_RUNS}")
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None

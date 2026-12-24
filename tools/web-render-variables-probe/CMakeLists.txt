@@ -1,10 +1,9 @@
-# Run the native RV1/RV2 render variable tests in Wasm under Node. Browser presets have no Catch2, so catch2/ in this
-# directory supplies the few macros these tests use; the test sources and generated fixture header are shared.
+# Run the native RV1/RV2 render variable tests in Wasm under Node. Browser presets have no Catch2, so
+# tools/web-catch2 supplies the few macros these tests use; the test sources and generated fixture header are shared.
 set(test_directory "${PROJECT_SOURCE_DIR}/modules/runtime/render_variables/tests")
-add_executable(ludus_web_render_variables_probe main.cpp
+add_executable(ludus_web_render_variables_probe
     "${test_directory}/storage_tests.cpp" "${test_directory}/schedule_tests.cpp")
-target_include_directories(ludus_web_render_variables_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_web_render_variables_probe PRIVATE Ludus::RenderVariables ludus_render_variables_fixture
+target_link_libraries(ludus_web_render_variables_probe PRIVATE ludus_web_catch2 Ludus::RenderVariables ludus_render_variables_fixture
     Ludus::FoundationThreading Ludus::FoundationTime)
 ludus_apply_project_defaults(ludus_web_render_variables_probe)
 # The tests keep a schedule and a 4,096-record trace on the stack; the default 64 KiB is too small.

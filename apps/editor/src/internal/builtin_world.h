@@ -100,6 +100,8 @@ struct WorldSunPlacement final
 [[nodiscard]] bool CanAttachWorldStaticCollider(const QJsonObject& entity);
 /// Collect the stable keys of default World entities with an applied Static Collider.
 [[nodiscard]] QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world);
+/// Built-in component key of an analytic sphere or unbounded plane.
+[[nodiscard]] QString GetAnalyticSurfaceComponentId();
 /// Built-in Atmosphere component key.
 [[nodiscard]] QString GetWorldAtmosphereComponentId();
 /// Detect a built-in Atmosphere Sun or Moon reference field.

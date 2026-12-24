@@ -22,6 +22,7 @@
 #include "internal/setup_guidance.h"
 #include "internal/tool_process.h"
 #include "internal/world_celestial_light.h"
+#include "internal/world_climate.h"
 #include "internal/world_document.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_workspace.h"
@@ -388,6 +389,19 @@ bool MainWindow::openProjectWorld(const QString& relativeWorld)
     return World_->ConfirmDiscard() == true && World_->Open(path) == true;
 }
 
+void MainWindow::openStartingWorld()
+{
+    const QString root = GetProjectRoot(*Controller_);
+    PlayStartSettings settings;
+    QString error;
+    if (ReadPlayStartSettings(root, settings, error) == PlayStartReadStatus::Ok &&
+        QFileInfo::exists(QDir(root).filePath(settings.World)) == true)
+    {
+        // A World that cannot be read reports its cause in the World document.
+        static_cast<void>(openProjectWorld(settings.World));
+    }
+}
+
 void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, foundation::uint64 generation)
 {
 #if !defined(Q_OS_WASM)
@@ -451,11 +465,13 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
     mIsPlayProgressInViewport = window == PlayWindow::InViewport;
     const bool hasSky = launch.CaptureNextFrameDirectory.isEmpty() == true &&
                         GetWorldEarthObserver(World_->Document().Draft()).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true;
+    const bool hasClimate = launch.CaptureNextFrameDirectory.isEmpty() == true &&
+                            World_->Document().Draft().contains(WORLD_CLIMATE) == true;
     const bool hasHostedAmbience =
         mIsPlayProgressInViewport == true && World_->Document().Draft().contains(QStringLiteral("ambience")) == true;
-    if (hasSky == true || hasHostedAmbience == true)
+    if (hasSky == true || hasClimate == true || hasHostedAmbience == true)
     {
-        launch.SkyControlDirectory = mPlayProgressOrNull->BeginSessionControls(hasSky);
+        launch.SkyControlDirectory = mPlayProgressOrNull->BeginSessionControls(hasSky, hasClimate);
     }
     // The job's first stage writes the World snapshot; the notice follows the job from here (renderPlayProgress).
     showPlayStage(PlayProgressStage::PreparingWorld);
@@ -735,7 +751,7 @@ void MainWindow::showPlayStage(PlayProgressStage stage)
     RenderCapabilities();
 }
 
-void MainWindow::onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message)
+void MainWindow::onWorldGraphUnavailable(const QString& world, QStringView graph, const QString& message)
 {
     GraphBindingScope scope;
     scope.Kind = GraphBindingTarget::World;

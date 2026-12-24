@@ -210,6 +210,25 @@ if(NOT EMSCRIPTEN)
     configure_file("${scene_query_v2_source}/main.lushader.json.in" "${scene_query_v2_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_scene_query_v2
         MANIFEST "${scene_query_v2_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    # One path tracer over triangles, analytic spheres and unbounded planes (issue 3684), cooked with the triangle BVH
+    # and with the full scan. Only scene_query_providers differs between the two packages.
+    set(mixed_query_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/mixed_query")
+    set(mixed_query_providers_bvh "[\"TriangleBvh\", \"Analytic\"]")
+    set(mixed_query_providers_scan "[\"TriangleScan\", \"Analytic\"]")
+    foreach(mixed_query_variant IN ITEMS bvh scan)
+        set(mixed_query_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/mixed_query_${mixed_query_variant}")
+        file(COPY "${mixed_query_source}/" DESTINATION "${mixed_query_staged}" PATTERN "*.in" EXCLUDE)
+        file(READ "${mixed_query_source}/main.lushader.json.in" mixed_query_manifest)
+        string(CONFIGURE "${mixed_query_manifest}" mixed_query_manifest @ONLY)
+        string(JSON mixed_query_techniques LENGTH "${mixed_query_manifest}" techniques)
+        math(EXPR mixed_query_technique "${mixed_query_techniques} - 1")
+        string(JSON mixed_query_manifest SET "${mixed_query_manifest}" techniques ${mixed_query_technique}
+            scene_interface scene_query_providers "${mixed_query_providers_${mixed_query_variant}}")
+        file(CONFIGURE OUTPUT "${mixed_query_staged}/main.lushader.json" CONTENT "${mixed_query_manifest}\n" @ONLY)
+        ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer
+            NAME rg2_mixed_query_${mixed_query_variant} MANIFEST "${mixed_query_staged}/main.lushader.json"
+            RUNTIME_PACKAGE)
+    endforeach()
     # Checked diffraction edges (scene_edge_hit.slang) cook against the installed scene helper.
     set(edge_hit_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/edge_hit")
     set(edge_hit_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/edge_hit")
@@ -217,6 +236,15 @@ if(NOT EMSCRIPTEN)
     configure_file("${edge_hit_source}/main.lushader.json.in" "${edge_hit_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_edge_hit
         MANIFEST "${edge_hit_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    # Edge visibility (scene_edge_visibility.slang) cooks against the installed scene helper, by position in Slang and by
+    # name in LUSL.
+    set(edge_visibility_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/edge_visibility")
+    set(edge_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/edge_visibility")
+    file(COPY "${edge_visibility_source}/" DESTINATION "${edge_visibility_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${edge_visibility_source}/main.lushader.json.in" "${edge_visibility_staged}/main.lushader.json"
+        @ONLY)
+    ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_edge_visibility
+        MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
     # Typed LUSL query providers (issue 3683) resolved through the installed helper: the slot default
     # and an explicit public-option choice each lower into a generated entry with a Custom traversal.
     set(query_providers_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/query_providers")

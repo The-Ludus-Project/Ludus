@@ -1,6 +1,5 @@
 #include "internal/backend.h"
 #include "internal/device.h"
-#include "internal/dxil_container.h"
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/compiler.h>
 
@@ -20,6 +19,7 @@
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
+#include "internal/shader_features.h"
 #include "internal/spatial_upscale_backend.h"
 #include "internal/surface.h"
 
@@ -1828,7 +1828,8 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
         info.Inputs[i] = input;
     }
     const auto& artifact = description.Artifact;
-    const Backend backendKind = internal::GetStartup().SelectedBackend;
+    const StartupInfo startup = internal::GetStartup();
+    const Backend backendKind = startup.SelectedBackend;
     if (backendKind == Backend::WebGL2)
     {
         for (usize i = 0; i < info.Layout.Count; ++i)
@@ -1858,14 +1859,16 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
                                                                         : artifact.SpirvEntry;
     char name[64]{};
     if (entry.empty() || CopyName(entry, name) == false ||
-        (backendKind == Backend::Metal    ? artifact.Msl.empty() == true && artifact.MetalLibrary.IsEmpty() == true
-         : backendKind == Backend::WebGPU ? artifact.Wgsl.empty()
-         : backendKind == Backend::WebGL2 ? artifact.GlslEs.empty()
-         : backendKind == Backend::Direct3D12
-             ? internal::IsDxilContainer({artifact.Dxil.GetDataOrNull(), artifact.Dxil.GetSize()}) == false
-             : artifact.Spirv.GetSize() < SPIRV_HEADER_WORDS || artifact.Spirv[0] != SPIRV_MAGIC))
+        (backendKind == Backend::Metal && artifact.Msl.empty() == true && artifact.MetalLibrary.IsEmpty() == true) ||
+        (backendKind == Backend::WebGPU && artifact.Wgsl.empty() == true) ||
+        (backendKind == Backend::WebGL2 && artifact.GlslEs.empty() == true))
     {
         return RasterStatus::InvalidDescription;
+    }
+    const RasterStatus features = internal::CheckShaderFeatures(artifact, startup);
+    if (features != RasterStatus::Ready)
+    {
+        return features;
     }
     return Publish(RasterKind::Shader, output, [&](usize slot, Record& record) noexcept {
         record.Shader = info;

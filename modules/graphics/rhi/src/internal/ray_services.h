@@ -236,6 +236,11 @@ CreateRayQueryProgram(DeviceHandle device, const ShaderDescription& description,
     {
         return RasterStatus::InvalidDescription;
     }
+    const RasterStatus features = internal::CheckShaderFeatures(description, internal::GetStartup());
+    if (features != RasterStatus::Ready)
+    {
+        return features;
+    }
     return Publish(RasterKind::RayProgram, output, [&description, &debugName](usize slot, Record&) noexcept {
         return backend::RayCreateProgram(slot, description, debugName);
     });

@@ -7,6 +7,7 @@ import unittest
 TEST_MODULES = (
     "test_ci",
     "test_batch_ci",
+    "test_batch_start",
     "test_batch_outcome",
     "test_develop_health",
     "test_kanban_dependencies",

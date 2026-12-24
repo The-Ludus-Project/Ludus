@@ -126,6 +126,10 @@ struct DeviceFeatures final
     /// session then creates the queue and reports it in DeviceProfile::Queues. Metal only in
     /// this profile; Vulkan, Direct3D 12, WebGPU and WebGL 2 report it unavailable.
     bool HasAsyncComputeQueue = false;
+    /// Native binary64 shader arithmetic, enabled whenever available. Requires Vulkan shaderFloat64
+    /// or Direct3D 12 shader model 6.0 and DoublePrecisionFloatShaderOps. Never emulated.
+    /// Require it to refuse other devices, or inspect Enabled before selecting a Complex64 program.
+    bool HasShaderFloat64 = false;
 };
 
 /// Backend code compiled into this artifact; does not promise adapter/runtime availability.
@@ -282,6 +286,16 @@ struct DeviceInfo final
 /// Poll an owned startup/loss record without waiting. InvalidHandle preserves info.
 /// Ready/Pending/Failed/DeviceLost writes the snapshot; Failed/Lost still require destruction.
 [[nodiscard]] DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept;
+
+/// @brief Read only the state that admits an operation, without building a DeviceInfo.
+///
+/// Call this on paths that run per operation or per step. GetDeviceInfo also copies the profile, startup text and
+/// adapter description, and asks the native device for the latter.
+/// @param device Device to query.
+/// @param outIsFrameOpen Same value as DeviceInfo::FrameOpen; false unless the result is Ready. InvalidHandle
+/// preserves it.
+/// @return The status GetDeviceInfo would return for the same device.
+[[nodiscard]] DeviceStatus GetDeviceStatus(DeviceHandle device, bool& outIsFrameOpen) noexcept;
 
 /// Cancel pending startup or destroy a ready/failed/lost session; invalidates callback tokens
 /// before backend teardown. Clears device on success; borrowed surface copies become stale.

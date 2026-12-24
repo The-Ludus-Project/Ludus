@@ -72,8 +72,8 @@ and [`Ludus::WeatherFormat`](../modules/gameplay/weather.md):
 
 `Ludus::ProceduralBiome` (`ludus/content/procedural/biome/biome_definition.h` and
 `biome_source.h`) implements the data-only biome asset of [Biome rules](#biome-rules).
-It holds no placement: the foliage cooker keeps placement, and EG2 consumes these
-definitions for classification.
+It holds no placement: the foliage cooker keeps placement, and
+[EG2](#biome-classification-eg2-implemented) classifies terrain with these definitions.
 
 - **Definition (`*.biome.json`, schema 2).** A stable ID (`biome.dry_upland`:
   lower-case letters, digits, `_`, `.` and `-`), a revision, an optional display
@@ -143,9 +143,118 @@ ludus-cook biome digest ROOT dry_upland.biome.json temperate_lowland.biome.json
 any is found. The fixtures in `modules/content/procedural/biome/tests/data` bind
 two contrasting definitions to two projects with different catalogs.
 
-Automatic classification (EG2), coordinated dressing (EG3),
-river/shore editing (EG4), seasonal schedule generation (EG5), override-preserving
-regeneration (EG6–EG9) and geographic evidence (EG10) remain proposed below.
+### Biome classification (EG2, implemented)
+
+`ludus/content/procedural/biome/biome_classification.h` evaluates EG1 definitions
+over the EG0 fields. It produces weights for later stages and paints nothing:
+[EG3](https://github.com/The-Ludus-Project/Ludus/issues/3461) turns them into
+material and foliage masks, and the interactive viewport preview belongs to
+[EG8](https://github.com/The-Ludus-Project/Ludus/issues/3466).
+
+- **Recipe (`*.biomerecipe.json`, schema 1).** Lists the enabled definitions
+  (`biomes`; omit it to enable the whole library), an optional `fallback` biome,
+  the suitability of aspect curves on flat ground (`flat_aspect_suitability`,
+  required when an enabled biome reads `terrain.aspect`) and manual
+  `constraints`. Findings name the property and the next step.
+- **Score.** At each terrain sample a biome scores its authored weight times
+  the suitability of every curve. Climate channels are read at the sample's
+  World position from the long-term normals.
+- **Constraints.** A rectangle in World metres locks one biome or excludes one.
+  Locks override the scores and exclusions. Among overlapping locks the highest
+  `priority` applies, then the lowest ID.
+- **Weights.** Scores are normalized to 32768 units. Each biome takes its whole
+  units and the remaining units go to the largest fractions, then the lowest ID,
+  so weights always sum exactly. A sample keeps its eight largest shares and
+  flags any it drops.
+- **Region, ties and gaps.** The region of a sample is its largest share before
+  blending. Equal shares go to the lowest ID and are flagged. Where nothing
+  scores, the fallback covers the sample. Without one the sample is uncovered,
+  has no weights and is counted, with the first location reported.
+- **Blended boundaries.** A sample within half the transition width of another
+  region mixes in the shares of that region's nearest sample, with a smoothstep
+  falloff. A listed `transitions` width overrides both defaults; when both or
+  neither side lists one, the larger applies. A lock or exclusion keeps its
+  boundary: the blend lies entirely outside it and spans the full width.
+- **Tiles.** A tile needs its fields over `TryGetSupportRegion`, the tile grown
+  by the transition reach. Distances use global sample addresses, so tiles match
+  a whole-domain cook in any order. A transition may reach 256 samples. A wider
+  one fails and names the largest width for that spacing.
+- **Updates.** `TryUpdate` compares the sampled inputs of two field sets,
+  classifies the changed samples plus the transition reach again and reports the
+  changed channels, inputs and results. The outcome equals a clean cook.
+  `ComputeInputKey` covers the rules, the lattice and the channels that enabled
+  curves read. Runtime weather is not an input, so ticks and overrides leave the
+  key and the weights unchanged.
+- **Inspection.** `TryInspect` returns the inputs, curve factors, scores,
+  constraints, shares before and after blending and the winning region at the
+  sample nearest to a position.
+
+```bash
+ludus-cook biome classify ROOT highlands.biomerecipe.json dry_upland.biome.json temperate_lowland.biome.json --terrain terrain --climate mild.luwth
+ludus-cook biome classify ROOT highlands.biomerecipe.json dry_upland.biome.json temperate_lowland.biome.json --terrain terrain --climate cold.luwth --baseline-climate mild.luwth
+ludus-cook biome inspect ROOT highlands.biomerecipe.json dry_upland.biome.json temperate_lowland.biome.json --terrain terrain --climate mild.luwth --at 200 0
+```
+
+`--terrain` names a directory below ROOT with a cooked revision (`manifest.lutrn`
+and `pages.bin`) and `--climate` a cooked `LUWTH` climate. `classify` prints the
+rule, input and weight digests, the coverage of each biome and any uncovered
+ground, which is not an error. `--baseline-terrain` or `--baseline-climate`
+classifies that input first, updates it and adds the affected region. `biome
+format` also accepts recipes. The command classifies the whole terrain in memory
+at about 40 bytes per sample, besides its fields.
+
+### Seasonal climates (EG5, implemented)
+
+`Ludus::ProceduralClimate` turns a climate profile and EG0 terrain fields into
+ordinary [weather](../modules/gameplay/weather.md) records: presets, one-year
+schedules and feathered regions. The weather cooker and runtime need no change.
+Authors use it from the
+[Environment tool](../modules/gameplay/weather.md#generate-a-seasonal-climate).
+
+- **Profile (`*.climateprofile.json`, schema 1).** Up to eight seasons, each with
+  up to eight weather states. A state has a `share` of its season, a temperature
+  in °C, wind speeds in m/s, precipitation in mm/h, and humidity, cloud and fog
+  values. `windFrom` is the compass bearing in degrees that the wind blows from;
+  presets store the direction the air moves toward, with −Z north. `normalsSource`
+  and `terrainResponseSource` name where local data came from. Leave them empty
+  when there is none, and the result lists the values as assumptions.
+- **Terrain response.** A zone's temperature is the seasonal value plus
+  `temperaturePerKilometre` times its mean height above `referenceHeight`, plus
+  `temperaturePerExposure` times its mean exposure relative to flat ground.
+  Height also scales wind speed and precipitation. The −6.5 °C per kilometre of the shipped
+  profiles is the ISO 2533:1975 standard-atmosphere rate, not a local measurement.
+- **Regions.** `TryDeriveClimateZones` compares the temperature response of
+  terrain cells on a grid of at most 16 × 16. It takes the rectangle with the
+  largest summed departure from the terrain mean, then repeats up to the region
+  limit. Every cell of a region departs by at least the contrast. The inward
+  feather is a quarter of the shorter side. Ground outside the regions uses the
+  default schedule. Rectangles only approximate a valley or ridge.
+- **Seasons.** Every season lasts the same authored number of ticks, and its
+  states divide it by share. A transition ends each state, so a season boundary
+  has exactly the first state of the new season. The start season changes only
+  the order of the year; presets, regions and long-term normals stay equal.
+- **Provenance.** Each generated preset keeps its seasonal, height and exposure
+  terms, and each zone its mean height and exposure. `GeneratedClimate` lists the
+  assumptions in effect, including equal seasons, uniform moisture and one
+  fixed sun direction.
+- **Limits.** Generation checks the weather format before it writes anything. A
+  failure names the preset, channel, required and allowed values, and a repair,
+  such as the largest region limit that fits.
+- **Identities.** Generated IDs start at 1000000 and depend on the zone,
+  season and state. EG0 fields, EG2 weights and scatter identities do not read
+  the start season or the Play tick, so seasons never move static placements.
+
+The module links neither the weather runtime nor the Editor, and it is an SDK
+component. `ludus_climate_play` generates a winter and a summer start on one
+ridge and walks across a region boundary while the season changes. It compares
+an uninterrupted run with paused, single-stepped, restored and restarted
+sessions tick by tick. `ludus_sdk_climate_player` repeats this against the
+installed SDK. There is no `ludus-cook` command for climates, and moisture does
+not respond to terrain.
+
+Coordinated dressing (EG3), river/shore editing (EG4), override-preserving
+regeneration of the other stages (EG6–EG9) and geographic evidence (EG10) remain
+proposed below.
 
 ## Geographic evidence
 
@@ -187,7 +296,8 @@ with the incremental result, including the surrounding unchanged pages.
 A biome asset names a stable ID and schema version, parameter ranges and
 units, suitability curves, blend widths, compatible neighbouring regions,
 palette references, density limits and optional seasonal variants
-([implemented as EG1](#biome-definitions-eg1-implemented)). Keep
+([implemented as EG1](#biome-definitions-eg1-implemented)). Classification
+follows the profile below ([implemented as EG2](#biome-classification-eg2-implemented)). Keep
 palette bindings separate so the same rules can drive different art. Validate
 all references and reject dependency cycles before generation.
 

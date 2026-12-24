@@ -624,9 +624,7 @@ cosines, reduced transmittances, Fresnel coefficients and conductor Mueller
 matrices against float64 references in the corpus. The wave operators and the
 Steinberg physical-optics template share those Fresnel coefficients. Multiple importance weights
 pass within `1e-5 * abs(cpu)`, because WGSL bounds f32 division only by 2.5 ULP;
-zero weights stay exact. The complex polar and exponential lanes also allow the
-API sine/cosine bound described in
-[FoundationMath](../modules/foundation/math.md#ownership-and-precision). CI uses Chromium's
+zero weights stay exact. CI uses Chromium's
 SwiftShader adapter, so this establishes the WGSL translation and WebGPU
 compute path.
 
@@ -639,8 +637,7 @@ LUDUS_BROWSER_DEFAULT_ADAPTER=1 node tests/sdk_consumer/random-parity-browser-te
 
 This launches the pinned Chromium without SwiftShader flags. The headless shell
 has no hardware adapter, so it uses the full browser in headless mode. The test
-then requires a non-fallback, non-SwiftShader adapter. Every Complex32 component
-must also lie within `1e-5 * max(1, abs(cpu))`, without the sine/cosine allowance.
+then requires a non-fallback, non-SwiftShader adapter.
 `report.json` records the adapter, browser and host. Add the result to the
 [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). The Apple M5
 run there passed; other hardware adapters are not yet qualified.

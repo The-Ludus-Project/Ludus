@@ -101,6 +101,61 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as
     Check('setup-contracts', 'Test macOS setup contracts', needs=('build',),
           run=r"""PYTHONPATH=scripts/python python3 -m unittest test_macos_setup test_init_launcher test_init_ui test_rhi_measurements test_metal_shaders test_raster_shaders test_texture_cooker test_macos_editor test_editor_tool test_process_ownership test_play_probe test_play_session test_play_build test_play_documents test_play_assets -v
 """),
+    # The next four checks use no build product, so a failed build does not hide their results. The threading, butler
+    # and documentation checks were separate batch jobs that repeated this job's setup and each waited for a scarce
+    # ARM runner (docs/development/continuous-integration.md#macos-runner-images).
+    # threading-platforms.yml also runs this check alone, for pull requests that change the threading module.
+    # Saved setup choices would add the Editor and its Qt dependencies to this build.
+    Check('threading-races', 'Detect threading races with TSan', timeout_minutes=20,
+          run=r"""sw_vers
+out/host-tools/venv/bin/cmake --preset macos-clang-development -B out/build/threading-tsan \
+  -DLUDUS_USE_INIT_OPTIONS=OFF -DLUDUS_ENABLE_TSAN=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+out/host-tools/venv/bin/cmake --build out/build/threading-tsan --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" \
+  --target ludus_tsan_control_child ludus_foundation_threading_tests ludus_threading_startup_tests \
+  ludus_threading_profiling_tests
+# Prove TSan detection before race acceptance.
+out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --label-regex sanitizer-control --output-on-failure --no-tests=error --repeat until-fail:16
+out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --output-on-failure --no-tests=error \
+  --tests-regex '^ludus_(foundation_threading|threading_startup|threading_profiling)_tests$'
+out/host-tools/venv/bin/ctest --test-dir out/build/threading-tsan --output-on-failure --no-tests=error \
+  --tests-regex '^ludus_(foundation_threading|threading_startup)_tests$' --repeat until-fail:10
+for suite in ludus_foundation_threading_tests ludus_threading_startup_tests ludus_threading_profiling_tests; do
+  out/build/threading-tsan/modules/foundation/threading/"$suite" | tail -n 2
+done
+"""),
+    # The butler, game-project, RG1 and release checks run this CLI; installing it on its own keeps a failure in one of
+    # them from reporting a missing CLI in the others.
+    Check('project-tooling-cli', 'Install the ludus project-tooling CLI',
+          run=r"""out/host-tools/venv/bin/python -m venv out/project-tooling-venv
+out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
+"""),
+    Check('butler-install', 'Install the pinned butler from the installed CLI', needs=('project-tooling-cli',), timeout_minutes=10,
+          run=r"""out/project-tooling-venv/bin/python -c 'import sys, unittest; sys.path.append("scripts/python"); unittest.main(module="test_ludus_butler", verbosity=2)'
+out/project-tooling-venv/bin/python tests/sdk_consumer/verify_butler_install.py --cli "$PWD/out/project-tooling-venv/bin/ludus"
+"""),
+    # wiki.yml also runs this check alone, on Intel in batches. The pinned packages need Python 3.12, which hosted
+    # images keep in the tool cache; elsewhere it comes from PATH. Intel builds the pinned Doxygen from source.
+    Check('documentation-tools', 'Build and check the documentation with the macOS tools', timeout_minutes=25,
+          run=r"""python312="$(find "${RUNNER_TOOL_CACHE:-/nonexistent}/Python" -path '*/3.12.*/bin/python3.12' 2>/dev/null | sort | tail -n 1 || true)"
+"${python312:-python3.12}" -m venv out/documentation-tools
+export PATH="$PWD/out/documentation-tools/bin:$PATH"
+python -m pip install -r docs/wiki-requirements.txt
+python -m unittest discover -s scripts/python -p 'test_api*.py' -v
+python scripts/check-docs
+python -m mkdocs build --strict
+python scripts/build-api --bootstrap
+# Verify the cached bootstrap without network.
+PYTHONPATH=scripts/python python - <<'PY'
+import json
+from pathlib import Path
+from unittest.mock import patch
+from api_reference import bootstrap
+with patch("api_reference.urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
+    bootstrap(Path.cwd(), json.loads(Path("config/doxygen_toolchain.json").read_text()))
+PY
+python scripts/check-wiki --documentation-only
+python scripts/package-docs
+"""),
     # The CPU/GPU reference oracle and wave-graph template cases run in the macos-reference job
     # (scripts/ci/macos_reference.py).
     # As there, a case that failed only by losing a pipeline to the Metal compiler service ("CompilerError 2")
@@ -269,12 +324,6 @@ graph="$build/modules/graphics/renderer/ludus-graphs/ludus_renderer_render_tests
 out/shadow-analysis/bin/python tests/sdk_consumer/mesh_shadow/qualify.py out/shadow-worlds "$graph" \
   --editor "$build/apps/editor/ludus_editor_tests" --sdk out/renderer-sdk/mesh-shadow/ludus_sdk_mesh_shadow
 """),
-    # The game-project, RG1 and release checks run this CLI; installing it on its own keeps a failure in one of
-    # them from reporting a missing CLI in the others.
-    Check('project-tooling-cli', 'Install the ludus project-tooling CLI', needs=('build',),
-          run=r"""out/host-tools/venv/bin/python -m venv out/project-tooling-venv
-out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
-"""),
     Check('game-project-tooling', 'Verify installed macOS game-project tooling', needs=('sdk-install', 'project-tooling-cli'),
           run=r"""./scripts/install-sdk macos-clang-development
 PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers test_render_graph_device_package test_render_graph_binding_cook -v
@@ -284,6 +333,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_project_tooling.p
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_build.py \
   --cli "$PWD/out/project-tooling-venv/bin/ludus" --sdk "$PWD/out/install/macos-clang-development" \
   --slang "$PWD/out/shader-tools/slang/bin/slangc" --cxx "$PWD/out/host-tools/bin/clang++" \
+  --spirv-cross "$PWD/out/shader-tools/spirv-cross/bin/spirv-cross" \
   --profiles metal wgsl --sanitize --output out/rg1-macos
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.py \
   --cli "$PWD/out/project-tooling-venv/bin/ludus" --sdk "$PWD/out/install/macos-clang-development" \
@@ -298,7 +348,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
                'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
                'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
-          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_shader_target test_render_graph_binding_cook -v
+          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_render_graph_provider_library test_shader_target test_render_graph_binding_cook -v
 """),
     # Play on Device (issue 3612): prepares the First-Play fixture World and reads and draws the packages with
     # the iPad player's own code. The iPadOS shader compiler is a separate Xcode component.
@@ -400,7 +450,10 @@ out/host-tools/venv/bin/python tests/sdk_consumer/depth_separation/verify.py \
   --consumer out/depth-separation-sdk/ludus_sdk_depth_separation --output out/depth-separation-evidence
 cat out/depth-separation-evidence/report.json
 """),
-    Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
+    # The journeys build LUSL graphs; CTest passes the build tree's luslc, a direct run must do so itself.
+    Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',),
+          env={'QT_QPA_PLATFORM': 'cocoa',
+               'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/build/macos-clang-development/tools/luslc/luslc'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-native],[.level-native]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.authored-pooling-viewport]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-script-journey]'

@@ -11,6 +11,7 @@ enum class DoorPrompt : foundation::uint8
     Interact,
     Pickup,
     ToggleLight,
+    UseBehavior,
     Repair
 };
 

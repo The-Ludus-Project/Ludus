@@ -1,0 +1,245 @@
+#include "mixed_query_cases.h"
+#include "mixed_query_record.slang"
+
+// Mixed query fixture: one buffer work item per case of mixed_query_cases.h. The program names no representation to
+// find its hits, so it is the same source for every provider list the package can declare.
+
+static const float3 ALONG_WORLD = float3(0, 1, 0);
+static const float CASE_FAR_DISTANCE = 1000;
+
+Ray MakeCaseRay(float3 originWorld, float3 directionWorld, float minimumWorld, float maximumWorld)
+{
+    Ray ray;
+    ray.OriginWorld = originWorld;
+    ray.DirectionWorld = directionWorld;
+    ray.MinDistanceWorld = minimumWorld;
+    ray.MaxDistanceWorld = maximumWorld;
+    return ray;
+}
+// A sample of a directional light in the unit direction directionWorld.
+IncidentLightSample MakeInfiniteLight(float3 directionWorld)
+{
+    IncidentLightSample light = (IncidentLightSample)0;
+    light.TriangleIndex = SCENE_INVALID_INDEX;
+    light.DirectionWorld = directionWorld;
+    light.HasSample = true;
+    return light;
+}
+enum MixedQueryOperation : uint
+{
+    Closest,
+    Visibility,
+    InteractionVisibility,
+    DecodeRecord,
+    V1Closest,
+};
+
+float3 RunMixedQueryCases(SceneContext scene,
+                          RayLaunch launch,
+                          inout RayQueryContext invocationQueries,
+                          RunMixedQueryCasesResources resources)
+{
+    uint index = launch.WorkItemIndex;
+    if (index >= MIXED_QUERY_CASE_COUNT || index >= resources.Records.GetCount())
+        return float3(0);
+    RayQueryContext queries = invocationQueries;
+    Ray ray = MakeCaseRay(float3(0, -4, 1), ALONG_WORLD, 0, CASE_FAR_DISTANCE);
+    Ray firstRay = ray;
+    float3 lightDirectionWorld = normalize(float3(0, -20, 6));
+    bool hasFirstQuery = false;
+    MixedQueryOperation operation = MixedQueryOperation::Closest;
+    switch (index)
+    {
+        case MIXED_QUERY_CASE_SPHERE_INSIDE:
+            ray.OriginWorld = float3(0, 2, 1);
+            break;
+        case MIXED_QUERY_CASE_SPHERE_FAR_SIDE:
+            ray.MinDistanceWorld = 5.5;
+            break;
+        case MIXED_QUERY_CASE_SPHERE_INCLUSIVE:
+            ray.MaxDistanceWorld = 5;
+            break;
+        case MIXED_QUERY_CASE_SPHERE_BELOW:
+            ray.MaxDistanceWorld = asfloat(asuint(5.0) - 1);
+            break;
+        case MIXED_QUERY_CASE_PLANE:
+            ray.OriginWorld.z = 2.5;
+            break;
+        case MIXED_QUERY_CASE_PLANE_PARALLEL:
+            ray = MakeCaseRay(float3(0, -10, 3), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_PLANE_COPLANAR:
+            ray = MakeCaseRay(float3(0, -10, 0), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_PLANE_BEHIND:
+            ray = MakeCaseRay(float3(0, -10, -1), float3(0, 0, 1), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_MIRRORED:
+            ray.OriginWorld = float3(3, -4, 0.5);
+            break;
+        case MIXED_QUERY_CASE_MASK_COVERED:
+            ray.OriginWorld = float3(-2, -4, 0.5);
+            break;
+        case MIXED_QUERY_CASE_MASK_HOLE:
+            ray.OriginWorld = float3(1.5, -4, 0.5);
+            break;
+        case MIXED_QUERY_CASE_TIE_PLANE:
+            ray.OriginWorld = float3(-6, -4, 2);
+            break;
+        case MIXED_QUERY_CASE_TIE_MESH:
+            ray.OriginWorld = float3(6, -4, 2);
+            break;
+        case MIXED_QUERY_CASE_TIE_ANALYTIC:
+            ray = MakeCaseRay(float3(0, -10, 1), float3(0, 0, -1), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_TIE_EXCLUDED:
+            ray.OriginWorld = float3(-6, -4, 2);
+            firstRay = ray;
+            hasFirstQuery = true;
+            break;
+        case MIXED_QUERY_CASE_SPAWN_INSIDE:
+        case MIXED_QUERY_CASE_SPAWN_OUTSIDE:
+            hasFirstQuery = true;
+            break;
+        case MIXED_QUERY_CASE_CLEAR:
+            ray.MaxDistanceWorld = 4.5;
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_BLOCKED_ANALYTIC:
+            ray.MaxDistanceWorld = 10;
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_BLOCKED_MESH:
+            ray = MakeCaseRay(float3(-2, -4, 0.5), ALONG_WORLD, 0, 10);
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_OPEN_HOLE:
+            ray = MakeCaseRay(float3(1.5, -4, 0.5), ALONG_WORLD, 0, 10);
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_SHADOW_OFFSCREEN:
+        case MIXED_QUERY_CASE_LIT_BESIDE:
+        case MIXED_QUERY_CASE_SHADOW_FAR:
+            firstRay = MakeCaseRay(float3(0, 0, 0.5), float3(0, 0, -1), 0, CASE_FAR_DISTANCE);
+            if (index == MIXED_QUERY_CASE_LIT_BESIDE)
+                firstRay.OriginWorld.x = 6;
+            if (index == MIXED_QUERY_CASE_SHADOW_FAR)
+                lightDirectionWorld = normalize(float3(6, 0.0625, 8));
+            hasFirstQuery = true;
+            operation = MixedQueryOperation::InteractionVisibility;
+            break;
+        case MIXED_QUERY_CASE_RECORD_PLANE:
+            firstRay.OriginWorld.z = 2.5;
+            hasFirstQuery = true;
+            operation = MixedQueryOperation::DecodeRecord;
+            break;
+        case MIXED_QUERY_CASE_RECORD_SPHERE:
+        case MIXED_QUERY_CASE_RECORD_PAYLOAD:
+        case MIXED_QUERY_CASE_RECORD_KIND:
+            hasFirstQuery = true;
+            operation = MixedQueryOperation::DecodeRecord;
+            break;
+        case MIXED_QUERY_CASE_V1_CLOSEST:
+            operation = MixedQueryOperation::V1Closest;
+            break;
+        default:
+            break;
+    }
+
+    SceneInteraction first = (SceneInteraction)0;
+    SceneQuery firstStatus = SceneQuery::Miss;
+    if (hasFirstQuery == true)
+        firstStatus = TraceClosestInteraction(scene, queries, firstRay, first);
+    ScenePrimitiveExclusions exclusions = MakeScenePrimitiveExclusions();
+    if (index == MIXED_QUERY_CASE_TIE_EXCLUDED)
+        exclusions = MakeScenePrimitiveExclusions(first.Primitive);
+    if (index == MIXED_QUERY_CASE_SPAWN_INSIDE || index == MIXED_QUERY_CASE_SPAWN_OUTSIDE)
+    {
+        const float3 leavingWorld = index == MIXED_QUERY_CASE_SPAWN_INSIDE ? ALONG_WORLD : -ALONG_WORLD;
+        ray = SpawnInteractionRay(scene, queries, first, leavingWorld, CASE_FAR_DISTANCE);
+    }
+
+    SceneInteraction interaction = (SceneInteraction)0;
+    SceneQuery status = SceneQuery::Miss;
+    bool isRoundTripEqual = false;
+    if (operation == MixedQueryOperation::Closest)
+    {
+        status = TraceClosestInteraction(scene, queries, ray, exclusions, interaction);
+    }
+    else if (operation == MixedQueryOperation::Visibility)
+    {
+        status = TestRayVisibility(scene, queries, ray, exclusions);
+    }
+    else if (operation == MixedQueryOperation::InteractionVisibility)
+    {
+        ray = MakeCaseRay(first.PositionWorld, lightDirectionWorld, 0, CASE_FAR_DISTANCE);
+        status = TestInteractionVisibility(scene, queries, first, MakeInfiniteLight(lightDirectionWorld), exclusions);
+    }
+    else if (operation == MixedQueryOperation::V1Closest)
+    {
+        SurfaceHit hit;
+        status = TraceClosest(scene, queries, ray, hit);
+    }
+    else
+    {
+        ray = firstRay;
+        SceneHitRecord record = EncodeSceneHitRecord(scene, launch.SampleIndex, index, firstStatus, first);
+        if (index == MIXED_QUERY_CASE_RECORD_PAYLOAD)
+            record.Payload.x = asuint(0.5);
+        else if (index == MIXED_QUERY_CASE_RECORD_KIND)
+            record.Identity.z = 0;
+        status = DecodeSceneHitRecord(scene, queries, record, launch.SampleIndex, index, firstRay, interaction);
+        isRoundTripEqual =
+            status == SceneQuery::Surface && AreScenePrimitivesEqual(interaction.Primitive, first.Primitive) == true &&
+            all(asuint(interaction.PositionWorld) == asuint(first.PositionWorld)) == true &&
+            all(asuint(interaction.GeometricNormalWorld) == asuint(first.GeometricNormalWorld)) == true &&
+            all(asuint(interaction.TexcoordUv) == asuint(first.TexcoordUv)) == true &&
+            all(interaction.SourceId == first.SourceId) == true && interaction.MaterialIndex == first.MaterialIndex &&
+            interaction.IsFrontFace == first.IsFrontFace &&
+            asuint(interaction.DistanceWorld) == asuint(first.DistanceWorld);
+    }
+    if (index == MIXED_QUERY_CASE_ADAPTER)
+    {
+        SurfaceHit hit;
+        if (TryGetSurfaceHit(scene, queries, interaction, hit) == false)
+            status = SceneQuery::Failure;
+    }
+
+    MixedQueryCaseRecord result = (MixedQueryCaseRecord)0;
+    result.Diagnostics = uint4(uint(status),
+                               queries.HasFailed == true ? queries.FailureReason : MIXED_QUERY_NO_FAILURE,
+                               queries.SurfaceQueries,
+                               queries.VisibilityQueries);
+    result.OriginAndMinimumWorld = float4(ray.OriginWorld, ray.MinDistanceWorld);
+    result.DirectionAndMaximumWorld = float4(ray.DirectionWorld, ray.MaxDistanceWorld);
+    if (interaction.IsValid == true && queries.HasFailed == false)
+    {
+        SceneHitRecord stored = EncodeSceneHitRecord(scene, launch.SampleIndex, index, status, interaction);
+        MaterialSample material = EvaluateInteractionMaterial(scene, queries, interaction);
+        result.Header = stored.Header;
+        result.Identity = stored.Identity;
+        result.Payload = stored.Payload;
+        result.Source = uint4(interaction.SourceId, uint(interaction.Primitive.Kind), interaction.IsFrontFace ? 1 : 0);
+        result.PositionAndDistanceWorld = float4(interaction.PositionWorld, interaction.DistanceWorld);
+        result.NormalAndCosineWorld = float4(interaction.GeometricNormalWorld,
+                                             dot(interaction.GeometricNormalWorld, interaction.ShadingNormalWorld));
+        result.MaterialColor = float4(material.BaseColor, material.Roughness);
+        result.Material =
+            uint4(interaction.SourceMaterialIndex, material.IsValid ? 1 : 0, isRoundTripEqual == true ? 1 : 0, 0);
+    }
+    resources.Records.Store(index, result);
+    return float3(0);
+}
+
+// The C++ test reads the records; the export only shows that both producers ran.
+float3 ResolveMixedQuery(SceneContext scene,
+                         RayLaunch launch,
+                         inout RayQueryContext queries,
+                         ResolveMixedQueryResources resources)
+{
+    const uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    const uint count = resources.Paths.GetCount();
+    if (count == 0 || resources.Records.GetCount() < MIXED_QUERY_CASE_COUNT)
+        return float3(1, 0, 0);
+    return resources.Paths.Load(pixel % count).RadianceAndCount.xyz;
+}

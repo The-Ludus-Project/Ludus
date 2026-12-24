@@ -517,8 +517,17 @@ Water advances inside `GameWorld::RunTick`, in the
 4. Gameplay samples the advanced water under the player. `GetPlayerWater`
    publishes that read only when the tick commits.
 
-`WaterPolicy` records the resolution, depth, damping, wake brush and per-tick
-work bound. Treat it as replay metadata. Each `Field::TryAdvance` call
+Calm water settles. Once every face speed is at most 1 mm/s and every elevation
+at most 0.5 mm for half a second with no new wake, the field zeroes its
+velocity and foam and stops running solver substeps. A wake takes about 15
+seconds to die down that far. A settled tick still advances its full duration,
+with zero substeps in the trace, and the next moving body wakes the water. Any
+moving body, including an enemy chasing the player, keeps it awake. Set
+`SettleSpeed` or `SettleHeight` to zero to keep it always awake. See
+[settling](../architecture/fluid-field.md#settling).
+
+`WaterPolicy` records the resolution, depth, damping, settling thresholds, wake
+brush and per-tick work bound. Treat it as replay metadata. Each `Field::TryAdvance` call
 completes at most 8 solver substeps, and a tick may make 4 calls. When a call
 returns `WorkLimit`, the next call requests only the duration still
 unadvanced. Completed substeps are never replayed. With one substep per call,
@@ -544,7 +553,8 @@ The `[water]` cases in `ludus_world_demo_tests` cover the following:
   uneven frame cadences;
 - no change on short, paused or hidden frames;
 - a resumed `WorkLimit` that reproduces the uninterrupted field;
-- an exhausted work bound that faults in Motion without publishing.
+- an exhausted work bound that faults in Motion without publishing;
+- undisturbed water that settles, runs no substeps and wakes with the next step.
 
 ### Addressed commands and session flow
 

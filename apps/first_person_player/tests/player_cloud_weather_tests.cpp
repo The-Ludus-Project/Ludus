@@ -1,5 +1,9 @@
 // Play's climate-driven cloud layer: fixed-tick weather, deck resolution and wind displacement.
 #include "player_cloud_weather.h"
+#include "player_simulation.h"
+
+#include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/time/time.hpp>
 
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -16,8 +20,8 @@ namespace cook = content::weather;
 namespace weather = gameplay::weather;
 namespace rr = graphics::renderer;
 
-constexpr uint32 TICKS_PER_SECOND = 10;
-constexpr uint32 HOLD_TICKS = 10;
+constexpr uint32 TICKS_PER_SECOND = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+constexpr uint32 HOLD_TICKS = TICKS_PER_SECOND;
 constexpr float64 WIND_METRES_PER_SECOND = 10;
 constexpr float64 ANCHOR_DEPTH_METRES = 1000;
 
@@ -99,9 +103,19 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
           "[player][weather][clouds]")
 {
     const weather::Climate climate = MakeReversingClimate(-1000);
-    weather::WeatherSimulation simulation = Mount(climate);
-    first_person::PlayerCloudWeather clouds;
-    REQUIRE(clouds.Start(MakeWeatherAtmosphere(), simulation) == true);
+    first_person::PlayerSimulation session;
+    session.Weather = Mount(climate);
+    REQUIRE(session.Start(MakeWeatherAtmosphere()) == true);
+    const first_person::PlayerCloudWeather& clouds = session.Clouds;
+    REQUIRE(clouds.IsActive() == true);
+    REQUIRE(session.Advance({}, true) == true);
+    const auto advanceTo = [&](uint64 start, uint64 end) {
+        constexpr uint64 FRAME_MILLISECONDS = 50;
+        for (uint64 frame = start + FRAME_MILLISECONDS; frame <= end; frame += FRAME_MILLISECONDS)
+        {
+            REQUIRE(session.Advance({time::Milliseconds(frame).Nanoseconds}, true) == true);
+        }
+    };
 
     rr::AtmosphereDescription atmosphere = MakeWeatherAtmosphere();
     clouds.Apply(atmosphere);
@@ -117,8 +131,8 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == 0);
 
     // One second of the first preset's wind, then the schedule reaches the second preset.
-    REQUIRE(clouds.Advance(1) == true);
-    CHECK(simulation.GetTick() == TICKS_PER_SECOND);
+    advanceTo(0, 1000);
+    CHECK(session.Weather.GetTick() == TICKS_PER_SECOND);
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(WIND_METRES_PER_SECOND));
     CHECK(atmosphere.Clouds.Weather.DisplacementZMetres == 0);
@@ -133,21 +147,54 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
     CHECK(atmosphere.Clouds.ExtinctionPerMetre == Catch::Approx(cumuliformExtinction).epsilon(1e-6));
 
     // The reversed wind carries the map back without a jump.
-    REQUIRE(clouds.Advance(0.5) == true);
+    advanceTo(1000, 1500);
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(WIND_METRES_PER_SECOND / 2));
-    REQUIRE(clouds.Advance(0.5) == true);
+    advanceTo(1500, 2000);
     clouds.Apply(atmosphere);
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == Catch::Approx(0).margin(1e-9));
 
     // Partial ticks accumulate until a whole tick has elapsed.
-    const uint64 tick = simulation.GetTick();
-    constexpr float64 HALF_TICK_SECONDS = 0.5 / TICKS_PER_SECOND;
-    REQUIRE(clouds.Advance(HALF_TICK_SECONDS) == true);
-    CHECK(simulation.GetTick() == tick);
-    REQUIRE(clouds.Advance(HALF_TICK_SECONDS * 1.01) == true);
-    CHECK(simulation.GetTick() == tick + 1);
-    CHECK(clouds.Advance(-1) == false);
+    const uint64 tick = session.GetTick();
+    REQUIRE(session.Advance({time::Milliseconds(2010).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == tick);
+    REQUIRE(session.Advance({time::Milliseconds(2020).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == tick + 1);
+    session.SetPaused(true);
+    REQUIRE(session.Advance({time::Seconds(30).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == tick + 1);
+    REQUIRE(session.Step() == true);
+    CHECK(session.Weather.GetTick() == tick + 2);
+    clouds.Apply(atmosphere);
+    CHECK(atmosphere.Clouds.Weather.DisplacementXMetres ==
+          Catch::Approx(2 * WIND_METRES_PER_SECOND / TICKS_PER_SECOND));
+}
+
+TEST_CASE("Play runs a climate without clouds and excludes paused and hidden time", "[player][weather]")
+{
+    first_person::PlayerSimulation session;
+    session.Weather = Mount(MakeReversingClimate(-1000));
+    REQUIRE(session.Start({}) == true);
+    CHECK(session.Clouds.IsActive() == false);
+    REQUIRE(session.Advance({}, true) == true);
+    REQUIRE(session.Advance({time::Milliseconds(50).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == 3);
+    session.SetPaused(true);
+    REQUIRE(session.Advance({time::Seconds(1).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == 3);
+    CHECK(session.AdvanceScriptedTick() == false);
+    REQUIRE(session.Step() == true);
+    session.SetPaused(false);
+    REQUIRE(session.Advance({time::Seconds(2).Nanoseconds}, true) == true);
+    REQUIRE(session.Advance({time::Seconds(3).Nanoseconds}, false) == true);
+    REQUIRE(session.Advance({time::Seconds(4).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == 4);
+    REQUIRE(session.Advance({time::Milliseconds(4050).Nanoseconds}, true) == true);
+    CHECK(session.Weather.GetTick() == 7);
+    CHECK(session.GetTick() == session.Weather.GetTick());
+    CHECK(session.Fluids.GetRevision() == 1);
+    REQUIRE(session.AdvanceScriptedTick() == true);
+    CHECK(session.Weather.GetTick() == 8);
 }
 
 TEST_CASE("Play's cloud weather drives only a weather layer with a mounted climate", "[player][weather][clouds]")
@@ -166,7 +213,7 @@ TEST_CASE("Play's cloud weather drives only a weather layer with a mounted clima
 
     weather::WeatherSimulation unmounted;
     CHECK(clouds.Start(MakeWeatherAtmosphere(), unmounted) == false);
-    CHECK(clouds.Advance(1) == false);
+    CHECK(clouds.AdvanceTick(unmounted) == false);
 
     // A domain away from the World origin is sampled at its centre instead of failing.
     const weather::Climate distant = MakeReversingClimate(5000);

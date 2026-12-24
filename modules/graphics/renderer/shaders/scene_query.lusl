@@ -1,5 +1,8 @@
 #include "scene_query_layout.luslh"
 #undef LUDUS_SCENE_QUERY_BVH_PROVIDER
+#undef LUDUS_SCENE_QUERY_TRIANGLE_SCAN
+#undef LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER
+#undef LUDUS_SCENE_QUERY_ANALYTIC_FIRST
 #include "scene_shader_layout.luslh"
 #include "renderer_gpu_preview_layout.luslh"
 #include "foundation_math.luslh"
@@ -154,10 +157,11 @@ extern slang
     };
     bool IsSceneRayValid(Ray ray);
     Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light);
-    float32x3 OffsetPositionWorld(float32x3 positionWorld, uint32 t, float32x3 directionWorld);
+    float32x3 OffsetPositionByErrorWorld(float32x3 positionWorld, float32x3 normalWorld, float32x3 positionErrorWorld, float32x3 directionWorld);
     static const uint32 SCENE_INTERFACE_VERSION;
     static const uint32 SCENE_INVALID_INDEX;
     static const uint32 SCENE_REPRESENTATION_TRIANGLES;
+    static const uint32 SCENE_REPRESENTATION_ANALYTIC;
     float32x4 Surface(uint32 t, uint32 field);
     enum class SceneQuery : uint32
     {
@@ -166,19 +170,36 @@ extern slang
         Failure = 2,
     };
     float32x4 SceneValue(uint32 index);
+    MaterialSample GetMaterial(SceneContext scene, uint32 materialIndex);
+    enum class LightSelectionPolicy : uint32
+    {
+        Uniform = 0,
+        MeshPower = 1,
+        NonMesh = 2,
+    };
+    struct RayLightEvaluation
+    {
+        float32x3 Radiance;
+        float32 SelectionPmf;
+        float32 ConditionalPdfSolidAngle;
+    };
+    RayLightEvaluation EvaluateLightAlongRay(SceneContext scene, float32x3 receiverPositionWorld, float32x3 directionWorld, SceneQuery status, SurfaceHit endpoint, LightSelectionPolicy policy);
 };
 
 #pragma once
-// Scene query interface v2 with its triangle provider: generation-scoped primitive references, primitive exclusions,
-// reconstructed interactions, a versioned 48-byte hit record codec and an explicit adapter to the interface v1
-// SurfaceHit. scene_shader.slang includes this file, so every scene compute and ray program can opt in by calling
-// these functions; the v1 operations, records and packages are unchanged. The contract is
-// docs/architecture/shared-scene-shader-contract.md#mixed-geometry-inoutQueries-proposed-v2 and the authoring guide is
+// Scene query interface v2 with its triangle and analytic providers: generation-scoped primitive references,
+// primitive exclusions, reconstructed interactions, a versioned 48-byte hit record codec and an explicit adapter to
+// the interface v1 SurfaceHit. scene_shader.slang includes this file, so every scene compute and ray program can opt in
+// by calling these functions; the v1 operations, records and packages are unchanged. The contract is
+// docs/architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2 and the authoring guide is
 // docs/development/render-graph-authoring.md#query-scenes-through-interface-v2.
 //
-// The triangle provider always walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) over the closed
-// interval [MinDistanceWorld, MaxDistanceWorld], whatever traversal strategy the package selects, so CPU and GPU
-// resolve exact distance ties in the same stable order: source identity, then instance, then mesh-local primitive.
+// The package's scene_interface.scene_query_providers chooses the providers at build time; the authored shader does not
+// change with them. TriangleBvh, the default, walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) and
+// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres and unbounded planes
+// (scene_analytic.slang). Every provider answers over the closed interval [MinDistanceWorld, MaxDistanceWorld],
+// whatever traversal strategy the package selects, and the nearest answer wins. Exact distance ties resolve in one
+// stable order: source identity, then instance, then local feature. The order of the providers changes no result.
 // Thanks to Christopher A. Burns and Warren A. Hunt, "The Visibility Buffer: A Cache-Friendly Approach to Deferred
 // Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ : like their buffer, a hit record stores identity
 // and barycentrics and later passes reconstruct attributes; this record also binds generation, sample, slot, view
@@ -193,8 +214,12 @@ static const uint32 SCENE_HIT_RECORD_WORDS = LUDUS_SCENE_HIT_RECORD_WORDS;
 static const uint32 SCENE_HIT_RECORD_BYTES = LUDUS_SCENE_HIT_RECORD_BYTES;
 /// Revision of the hit record layout that EncodeSceneHitRecord writes and DecodeSceneHitRecord accepts.
 static const uint32 SCENE_HIT_RECORD_REVISION = LUDUS_SCENE_HIT_RECORD_REVISION;
-/// Representation bits the triangle provider serves; a v2 query fails for any other bit.
+/// Representation bits this kernel's providers serve; a v2 query fails for any other bit.
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
+static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_REPRESENTATION_TRIANGLES | SCENE_REPRESENTATION_ANALYTIC;
+#else
 static const uint32 SCENE_QUERY_KNOWN_REPRESENTATIONS = SCENE_REPRESENTATION_TRIANGLES;
+#endif
 /// Words of the stable tie key GetSceneTriangleTieKey returns.
 static const uint32 SCENE_TIE_KEY_WORDS = 4;
 
@@ -203,12 +228,16 @@ enum class ScenePrimitiveKind : uint32
 {
     None = LUDUS_SCENE_PRIMITIVE_KIND_NONE, ///< No primitive: a miss, a failure or an unused exclusion.
     Triangle = LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE, ///< A packed scene triangle (GetTriangle).
+    Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< An analytic sphere (GetAnalyticSurface).
+    Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< An unbounded analytic plane (GetAnalyticSurface).
 };
 /// How a hit record's payload words reconstruct its interaction.
 enum class SceneHitCodec : uint32
 {
     None = LUDUS_SCENE_HIT_CODEC_NONE, ///< No payload: a miss or a failure.
     Triangle = LUDUS_SCENE_HIT_CODEC_TRIANGLE, ///< Two words: asuint of the hit's two barycentrics.
+    Sphere = LUDUS_SCENE_HIT_CODEC_SPHERE, ///< Three words: asuint of the hit's unit local position.
+    Plane = LUDUS_SCENE_HIT_CODEC_PLANE, ///< Two words: asuint of the hit's local x and y.
 };
 
 /// A primitive of one scene generation. Kind with PrimitiveIndex is unique within Generation; InstanceIndex names
@@ -218,7 +247,7 @@ struct ScenePrimitive
 {
     ScenePrimitiveKind Kind;
     uint32 InstanceIndex; ///< The owning scene item's graph instance, or SCENE_INVALID_INDEX for no primitive.
-    uint32 PrimitiveIndex; ///< Representation-local index; for a triangle the packed GetTriangle index.
+    uint32 PrimitiveIndex; ///< Representation-local index: the packed GetTriangle or GetAnalyticSurface index.
     uint32x2 Generation; ///< SceneContext.Generation of the scene the reference belongs to.
 };
 /// No primitive, for an unused exclusion.
@@ -238,7 +267,8 @@ bool AreScenePrimitivesEqual(ScenePrimitive first, ScenePrimitive second)
         first.PrimitiveIndex == second.PrimitiveIndex && all(first.Generation == second.Generation) == true;
 }
 /// Primitives a query ignores, such as the surface a ray leaves and the light it aims at. Exclusions name actual
-/// primitives, never every primitive of an instance or material. Unused entries hold MakeEmptyScenePrimitive.
+/// primitives, never every primitive of an instance or material. Unused entries hold MakeEmptyScenePrimitive. A sphere
+/// is one primitive: excluding it also removes its far side, so leave it in the query for rays inside it.
 struct ScenePrimitiveExclusions
 {
     ScenePrimitive First;
@@ -275,8 +305,8 @@ struct SceneInteraction
 {
     Ray IncomingRay;
     ScenePrimitive Primitive;
-    uint32x2 SourceId; ///< Stable identity of the source mesh instance (SurfaceHit.SourceId).
-    uint32 FeatureKey; ///< Stable local feature: the triangle's mesh-local primitive (SurfaceHit.Primitive).
+    uint32x2 SourceId; ///< Stable identity of the source instance (SurfaceHit.SourceId).
+    uint32 FeatureKey; ///< Stable local feature: a triangle's mesh-local primitive, or zero for an analytic surface.
     float32 DistanceWorld; ///< Distance along IncomingRay's unit direction, in metres.
     float32x3 PositionWorld;
     float32x3 PositionErrorWorld; ///< Conservative absolute position error per axis, in metres.
@@ -304,6 +334,43 @@ struct SceneHitRecord
     uint32x4 Payload;
 };
 
+// Analytic spheres and unbounded planes, and their provider.
+extern slang "scene_analytic.slang"
+{
+    static const float32 SCENE_ANALYTIC_POSITION_ROUNDING;
+    static const float32 SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD;
+    static const float32 SCENE_ANALYTIC_UNIT_TOLERANCE;
+    static const float32 SCENE_ANALYTIC_UNBOUNDED_DISTANCE;
+    enum class SceneAnalyticKind : uint32
+    {
+        Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE,
+        Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,
+    };
+    struct SceneAnalyticSurface
+    {
+        SceneAnalyticKind Kind;
+        uint32 InstanceIndex;
+        uint32x2 SourceId;
+        float32x3 OriginWorld;
+        float32x3x3 WorldToLocal;
+        float32x3x3 LocalToWorld;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        SceneMaterialKind MaterialKind;
+        bool IsValid;
+    };
+    struct SceneAnalyticHit
+    {
+        uint32 Index;
+        float32 DistanceWorld;
+        float32x3 PointLocal;
+    };
+    SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index);
+    uint32x4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface);
+    bool IsSceneTieKeyBefore(uint32x4 candidate, uint32x4 chosen);
+    SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
+};
+
 /// Stable tie key of a packed triangle: source identity high and low words, owning instance, mesh-local primitive.
 uint32x4 GetSceneTriangleTieKey(uint32 triangleIndex)
 {
@@ -322,21 +389,74 @@ struct SceneTriangleHit
     float32x2 Barycentric;
     bool HasExceededStack; ///< The traversal stack overflowed; Triangle is meaningless.
 };
+// The nearest hit over every provider, before reconstruction.
+struct SceneProviderHit
+{
+    ScenePrimitiveKind Kind; ///< None for a miss.
+    uint32 Index; ///< Packed triangle or analytic surface.
+    float32 DistanceWorld;
+    float32x3 Parameters; ///< Barycentrics in xy for a triangle; SceneAnalyticHit.PointLocal otherwise.
+    bool HasExceededStack; ///< The triangle provider overflowed its stack, so a closer or blocking hit may be missing.
+};
+// Excluded primitives resolved to each provider's own indices.
+struct SceneProviderExclusions
+{
+    uint32x2 Triangles;
+    uint32x2 Analytics;
+};
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 extern slang "scene_stable_order.slang"
 {
     struct SceneStableTieOrder;
     BvhHit TraceBvhInTieOrder(BvhRay bvhRay, bool isVisibility, uint32x2 excludedTriangles, SceneStableTieOrder order);
+    bool IntersectBvhTriangle(uint32 triangle, BvhRay ray, float32 limitWorld, out float32 distanceWorld, out float32x2 barycentric);
+    bool IsBvhCandidateAccepted(uint32 triangle, float32x2 barycentric);
 };
-SceneTriangleHit TraceSceneTriangles(Ray ray, bool isVisibility, uint32x2 excludedTriangles)
+#    if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
+// The full-scan control: every packed triangle through the BVH provider's own intersection, coverage and tie rules.
+// Triangles come in ascending order, so the lower packed index already wins between equal keys.
+BvhHit ScanSceneTriangles(BvhRay ray, bool isVisibility, uint32x2 excludedTriangles)
+{
+    BvhHit result = 0;
+    result.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    float32 closestWorld = ray.MaximumDistanceWorld;
+    for (uint32 triangle = 0; triangle < Counts.x; ++triangle)
+    {
+        if (any(uint32x2(triangle) == excludedTriangles) == true)
+            continue;
+        float32 distanceWorld;
+        float32x2 barycentric;
+        if (IntersectBvhTriangle(triangle = triangle, ray = ray, limitWorld = closestWorld, distanceWorld => distanceWorld, barycentric => barycentric) == false)
+            continue;
+        if (result.Triangle != LUDUS_GPU_PREVIEW_INVALID_TRIANGLE && distanceWorld == closestWorld &&
+            IsSceneTieKeyBefore(GetSceneTriangleTieKey(triangle), GetSceneTriangleTieKey(result.Triangle)) == false)
+            continue;
+        if (IsBvhCandidateAccepted(triangle, barycentric) == false)
+            continue;
+        closestWorld = distanceWorld;
+        result.Triangle = triangle;
+        result.DistanceWorld = distanceWorld;
+        result.Barycentric = barycentric;
+        if (isVisibility == true)
+            return result;
+    }
+    return result;
+}
+#    endif
+SceneTriangleHit
+    TraceSceneTriangles(Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excludedTriangles)
 {
     BvhRay bvhRay = void;
     bvhRay.OriginWorld = ray.OriginWorld;
     bvhRay.DirectionWorld = ray.DirectionWorld;
     bvhRay.MinimumDistanceWorld = ray.MinDistanceWorld;
-    bvhRay.MaximumDistanceWorld = ray.MaxDistanceWorld;
+    bvhRay.MaximumDistanceWorld = maximumDistanceWorld;
+#    if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
+    BvhHit traced = ScanSceneTriangles(bvhRay, isVisibility, excludedTriangles);
+#    else
     SceneStableTieOrder order = void;
     BvhHit traced = TraceBvhInTieOrder(bvhRay, isVisibility, excludedTriangles, order);
+#    endif
     SceneTriangleHit hit = void;
     hit.Triangle = traced.Triangle;
     hit.DistanceWorld = traced.DistanceWorld;
@@ -347,13 +467,86 @@ SceneTriangleHit TraceSceneTriangles(Ray ray, bool isVisibility, uint32x2 exclud
 #else
 // A kernel without the packed BVH (a renderer unit kernel that includes scene_shader.slang directly) serves no v2
 // query: IsSceneQueryViewServed fails first, so this is never reached.
-SceneTriangleHit TraceSceneTriangles(Ray ray, bool isVisibility, uint32x2 excludedTriangles)
+SceneTriangleHit
+    TraceSceneTriangles(Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excludedTriangles)
 {
     SceneTriangleHit hit = 0;
     hit.Triangle = SCENE_INVALID_INDEX;
     return hit;
 }
 #endif
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
+/// Stable tie key of any hit primitive, comparable across representations.
+uint32x4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
+{
+    if (hit.Kind == ScenePrimitiveKind::Triangle)
+        return GetSceneTriangleTieKey(hit.Index);
+    return GetSceneAnalyticTieKey(GetAnalyticSurface(scene, hit.Index));
+}
+// True when candidate replaces chosen: closer, or first in the stable order at exactly the same distance.
+bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProviderHit chosen)
+{
+    if (chosen.Kind == ScenePrimitiveKind::None || candidate.DistanceWorld < chosen.DistanceWorld)
+        return true;
+    return candidate.DistanceWorld == chosen.DistanceWorld &&
+        IsSceneTieKeyBefore(GetSceneHitTieKey(scene, candidate), GetSceneHitTieKey(scene, chosen)) == true;
+}
+// Fold the analytic provider's answer into hit.
+void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint32x2 excluded, inout SceneProviderHit hit)
+{
+    if ((scene.Representations & SCENE_REPRESENTATION_ANALYTIC) == 0 ||
+        (isVisibility == true && hit.Kind != ScenePrimitiveKind::None))
+        return;
+    float32 maximumWorld = hit.Kind == ScenePrimitiveKind::None ? ray.MaxDistanceWorld : hit.DistanceWorld;
+    SceneAnalyticHit traced = TraceSceneAnalytics(scene, ray, maximumWorld, isVisibility, excluded);
+    if (traced.Index == SCENE_INVALID_INDEX)
+        return;
+    SceneProviderHit candidate = hit;
+    candidate.Kind = ScenePrimitiveKind(uint32(GetAnalyticSurface(scene, traced.Index).Kind));
+    candidate.Index = traced.Index;
+    candidate.DistanceWorld = traced.DistanceWorld;
+    candidate.Parameters = traced.PointLocal;
+    if (IsSceneHitCloser(scene, candidate, hit) == true)
+        hit = candidate;
+}
+#endif
+// Visit the kernel's providers in the package's order and keep the nearest answer, or stop at the first blocker of a
+// visibility query. Each later provider only searches up to the hit kept so far.
+SceneProviderHit
+    TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibility, SceneProviderExclusions exclusions)
+{
+    SceneProviderHit result = 0;
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER) && defined(LUDUS_SCENE_QUERY_ANALYTIC_FIRST)
+    ReduceSceneAnalytics(scene = scene, ray = ray, isVisibility = isVisibility, excluded = exclusions.Analytics, hit <=> result);
+#endif
+    if ((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) != 0 &&
+        (isVisibility == false || result.Kind == ScenePrimitiveKind::None))
+    {
+        float32 maximumWorld = result.Kind == ScenePrimitiveKind::None ? ray.MaxDistanceWorld : result.DistanceWorld;
+        SceneTriangleHit traced = TraceSceneTriangles(ray, maximumWorld, isVisibility, exclusions.Triangles);
+        result.HasExceededStack = traced.HasExceededStack;
+        if (traced.HasExceededStack == false && traced.Triangle != SCENE_INVALID_INDEX)
+        {
+            SceneProviderHit candidate = result;
+            candidate.Kind = ScenePrimitiveKind::Triangle;
+            candidate.Index = traced.Triangle;
+            candidate.DistanceWorld = traced.DistanceWorld;
+            candidate.Parameters = float32x3(traced.Barycentric, 0);
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
+            if (IsSceneHitCloser(scene, candidate, result) == true)
+                result = candidate;
+#else
+            result = candidate;
+#endif
+        }
+    }
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
+#    ifndef LUDUS_SCENE_QUERY_ANALYTIC_FIRST
+    ReduceSceneAnalytics(scene = scene, ray = ray, isVisibility = isVisibility, excluded = exclusions.Analytics, hit <=> result);
+#    endif
+#endif
+    return result;
+}
 // The interface version and a view this build can serve; latches the failure otherwise.
 bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext queries)
 {
@@ -383,35 +576,57 @@ bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
             SceneValue(primitive.PrimitiveIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GRAPH_INSTANCE_WORD).w) ==
         primitive.InstanceIndex;
 }
-// Resolve one exclusion to a packed triangle, SCENE_INVALID_INDEX when unused; latch HitRecord otherwise.
+// A current analytic reference: this generation, an in-range index of the same shape and its owning instance.
+bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
+{
+    if ((primitive.Kind != ScenePrimitiveKind::Sphere && primitive.Kind != ScenePrimitiveKind::Plane) ||
+        all(primitive.Generation == scene.Generation) == false)
+        return false;
+    SceneAnalyticSurface surface = GetAnalyticSurface(scene, primitive.PrimitiveIndex);
+    return surface.IsValid == true && uint32(surface.Kind) == uint32(primitive.Kind) &&
+        surface.InstanceIndex == primitive.InstanceIndex;
+}
+// Resolve one exclusion to a provider index, SCENE_INVALID_INDEX for the other provider; latch HitRecord otherwise.
 bool TryResolveSceneExclusion(SceneContext scene,
                               inout RayQueryContext queries,
                               ScenePrimitive primitive,
-                              out uint32 triangle)
+                              out uint32 triangle,
+                              out uint32 analytic)
 {
     triangle = SCENE_INVALID_INDEX;
+    analytic = SCENE_INVALID_INDEX;
     if (primitive.Kind == ScenePrimitiveKind::None)
         return true;
-    if (IsSceneTrianglePrimitiveCurrent(scene, primitive) == false)
+    if (IsSceneTrianglePrimitiveCurrent(scene, primitive) == true)
     {
-        FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
-        return false;
+        triangle = primitive.PrimitiveIndex;
+        return true;
     }
-    triangle = primitive.PrimitiveIndex;
-    return true;
+    if (IsSceneAnalyticPrimitiveCurrent(scene, primitive) == true)
+    {
+        analytic = primitive.PrimitiveIndex;
+        return true;
+    }
+    FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
+    return false;
 }
 bool TryResolveSceneExclusions(SceneContext scene,
                                inout RayQueryContext queries,
                                ScenePrimitiveExclusions exclusions,
-                               out uint32x2 triangles)
+                               out SceneProviderExclusions resolved)
 {
-    triangles = uint32x2(SCENE_INVALID_INDEX);
-    uint32 first;
-    uint32 second;
-    if (TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.First, triangle => first) == false ||
-        TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.Second, triangle => second) == false)
+    resolved = 0;
+    resolved.Triangles = uint32x2(SCENE_INVALID_INDEX);
+    resolved.Analytics = uint32x2(SCENE_INVALID_INDEX);
+    uint32 firstTriangle;
+    uint32 firstAnalytic;
+    uint32 secondTriangle;
+    uint32 secondAnalytic;
+    if (TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.First, triangle => firstTriangle, analytic => firstAnalytic) == false ||
+        TryResolveSceneExclusion(scene = scene, queries <=> queries, primitive = exclusions.Second, triangle => secondTriangle, analytic => secondAnalytic) == false)
         return false;
-    triangles = uint32x2(first, second);
+    resolved.Triangles = uint32x2(firstTriangle, secondTriangle);
+    resolved.Analytics = uint32x2(firstAnalytic, secondAnalytic);
     return true;
 }
 // The interaction of a triangle hit, reconstructed exactly as GetSurfaceHit does for v1 consumers.
@@ -451,11 +666,96 @@ SceneInteraction MakeSceneTriangleInteraction(SceneContext scene,
     result.IsValid = true;
     return result;
 }
+// The tangent of a sphere's longitude at a unit local position: +X at the poles, where longitude is undefined.
+float32x3 GetSceneSphereTangentLocal(float32x3 positionLocal)
+{
+    float32x3 tangentLocal = float32x3(-positionLocal.y, positionLocal.x, 0);
+    return dot(tangentLocal, tangentLocal) > SCENE_ANALYTIC_UNIT_TOLERANCE ? tangentLocal : float32x3(1, 0, 0);
+}
+// Longitude over [0, 1) from local +X towards +Y, then colatitude over [0, 1] from local +Z.
+float32x2 GetSceneSphereTexcoordUv(float32x3 positionLocal)
+{
+    bool isPole = dot(positionLocal.xy, positionLocal.xy) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
+    float32 longitude = isPole == true ? 0 : atan2(positionLocal.y, positionLocal.x) / (2 * PI);
+    return float32x2(longitude < 0 ? longitude + 1 : longitude, acos(clamp(positionLocal.z, -1.0, 1.0)) / PI);
+}
+// The interaction of an analytic hit. The normal is the inverse transpose of the surface's transform applied to the
+// local outward normal, so an uneven or mirroring transform keeps the front side. Nothing refers to a triangle.
+SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene,
+                                              uint32 analyticIndex,
+                                              float32x3 positionLocal,
+                                              Ray incomingRay,
+                                              float32 distanceWorld,
+                                              bool isFrontFace)
+{
+    SceneInteraction result = 0;
+    SceneAnalyticSurface surface = GetAnalyticSurface(scene, analyticIndex);
+    if (surface.IsValid == false)
+        return result;
+    bool isSphere = surface.Kind == SceneAnalyticKind::Sphere;
+    float32x3 normalLocal = isSphere == true ? positionLocal : float32x3(0, 0, 1);
+    float32x3 normalWorld = NormalizeOrZero(transpose(surface.WorldToLocal) * normalLocal);
+    float32x3 tangentLocal = isSphere == true ? GetSceneSphereTangentLocal(positionLocal) : float32x3(1, 0, 0);
+    float32x3 tangentWorld = surface.LocalToWorld * tangentLocal;
+    tangentWorld = NormalizeOrZero(tangentWorld - normalWorld * dot(normalWorld, tangentWorld));
+    float32x3x3 magnitudeToWorld = float32x3x3(
+        abs(surface.LocalToWorld[0]), abs(surface.LocalToWorld[1]), abs(surface.LocalToWorld[2]));
+    result.IncomingRay = incomingRay;
+    result.Primitive.Kind = ScenePrimitiveKind(uint32(surface.Kind));
+    result.Primitive.InstanceIndex = surface.InstanceIndex;
+    result.Primitive.PrimitiveIndex = analyticIndex;
+    result.Primitive.Generation = scene.Generation;
+    result.SourceId = surface.SourceId;
+    result.DistanceWorld = distanceWorld;
+    result.PositionWorld = surface.OriginWorld + surface.LocalToWorld * positionLocal;
+    result.PositionErrorWorld = max(
+        (magnitudeToWorld * abs(positionLocal) + abs(surface.OriginWorld)) * SCENE_ANALYTIC_POSITION_ROUNDING,
+        float32x3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
+    result.GeometricNormalWorld = normalWorld;
+    result.ShadingNormalWorld = normalWorld;
+    result.TangentWorld = float32x4(tangentWorld, 1);
+    result.TexcoordUv = isSphere == true ? GetSceneSphereTexcoordUv(positionLocal) : positionLocal.xy;
+    result.MaterialIndex = surface.MaterialIndex;
+    result.SourceMaterialIndex = surface.SourceMaterialIndex;
+    result.MaterialKind = surface.MaterialKind;
+    result.EmitterIndex = SCENE_INVALID_INDEX;
+    result.Codec = isSphere == true ? SceneHitCodec::Sphere : SceneHitCodec::Plane;
+    result.Payload =
+        isSphere == true ? uint32x4(asuint(positionLocal), 0) : uint32x4(asuint(positionLocal.xy), 0, 0);
+    result.IsFrontFace = isFrontFace;
+    result.IsValid = true;
+    return result;
+}
+// True for a view that this kernel serves and that admits the representation.
+bool IsSceneRepresentationAdmitted(SceneContext scene, uint32 representation)
+{
+    return (scene.Representations & ~SCENE_QUERY_KNOWN_REPRESENTATIONS) == 0 &&
+        (scene.Representations & representation) != 0;
+}
+// Apply the same analytic contract before packing, after unpacking and at direct interaction consumers.
+bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float32 distanceWorld, uint32x4 payload)
+{
+    if (IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_ANALYTIC) == false ||
+        IsFiniteBits(distanceWorld) == false || distanceWorld < 0 ||
+        IsSceneAnalyticPrimitiveCurrent(scene, primitive) == false)
+        return false;
+    float32x3 positionLocal = asfloat(payload.xyz);
+    if (primitive.Kind == ScenePrimitiveKind::Plane)
+        return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true;
+    return payload.w == 0 && IsFiniteBits(positionLocal) == true &&
+        abs(dot(positionLocal, positionLocal) - 1) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
+}
+// The payload's local position: a plane's stored x and y, or a sphere's three words.
+float32x3 GetSceneAnalyticPayloadPosition(ScenePrimitiveKind kind, uint32x4 payload)
+{
+    return kind == ScenePrimitiveKind::Plane ? float32x3(asfloat(payload.xy), 0) : asfloat(payload.xyz);
+}
 // Apply the same triangle contract before packing, after unpacking and at direct interaction consumers.
 bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float32 distanceWorld, uint32x4 payload)
 {
     float32x2 barycentric = asfloat(payload.xy);
-    return scene.Representations == SCENE_REPRESENTATION_TRIANGLES && IsFiniteBits(distanceWorld) == true &&
+    return IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_TRIANGLES) == true &&
+        IsFiniteBits(distanceWorld) == true &&
         distanceWorld >= 0 && all(payload.zw == uint32x2(0)) == true && IsFiniteBits(barycentric) == true &&
         all(barycentric >= float32x2(0)) == true && barycentric.x + barycentric.y <= 1 &&
         IsSceneTrianglePrimitiveCurrent(scene, primitive) == true;
@@ -475,16 +775,23 @@ bool IsSceneTriangleInteractionCurrent(SceneContext scene,
     barycentric = asfloat(interaction.Payload.xy);
     return true;
 }
-// Resolve an interaction for a consumer, latching InvalidArgument for an invalid or empty interaction, HitRecord for
-// another generation, an unknown representation or codec or malformed data.
-bool TryResolveSceneTriangleInteraction(SceneContext scene,
-                                        inout RayQueryContext queries,
-                                        SceneInteraction interaction,
-                                        out uint32 triangle,
-                                        out float32x2 barycentric)
+// A current, well-formed interaction of any admitted representation, whose codec matches its primitive.
+bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction interaction)
 {
-    triangle = SCENE_INVALID_INDEX;
-    barycentric = float32x2(0);
+    uint32 triangleIndex;
+    float32x2 barycentric;
+    if (IsSceneTriangleInteractionCurrent(scene = scene, interaction = interaction, triangle => triangleIndex, barycentric => barycentric) == true)
+        return true;
+    bool hasAnalyticCodec =
+        (interaction.Codec == SceneHitCodec::Sphere && interaction.Primitive.Kind == ScenePrimitiveKind::Sphere) ||
+        (interaction.Codec == SceneHitCodec::Plane && interaction.Primitive.Kind == ScenePrimitiveKind::Plane);
+    return interaction.IsValid == true && hasAnalyticCodec == true &&
+        IsSceneAnalyticHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
+}
+// Admit an interaction for a consumer, latching InvalidArgument for an invalid or empty interaction, HitRecord for
+// another generation, an unknown representation or codec or malformed data.
+bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
+{
     if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
         return false;
     if (interaction.IsValid == false || interaction.Primitive.Kind == ScenePrimitiveKind::None)
@@ -492,12 +799,17 @@ bool TryResolveSceneTriangleInteraction(SceneContext scene,
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
         return false;
     }
-    if (IsSceneTriangleInteractionCurrent(scene = scene, interaction = interaction, triangle => triangle, barycentric => barycentric) == false)
+    if (IsSceneInteractionCurrent(scene, interaction) == false)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
         return false;
     }
     return true;
+}
+bool IsSceneAnalyticInteraction(SceneInteraction interaction)
+{
+    return interaction.Primitive.Kind == ScenePrimitiveKind::Sphere ||
+        interaction.Primitive.Kind == ScenePrimitiveKind::Plane;
 }
 
 /// Trace the closest accepted surface over the closed interval [ray.MinDistanceWorld, ray.MaxDistanceWorld], skipping
@@ -525,21 +837,22 @@ SceneQuery TraceClosestInteraction(SceneContext scene,
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return SceneQuery::Failure;
     }
-    uint32x2 excludedTriangles;
-    if (TryResolveSceneExclusions(scene = scene, queries <=> queries, exclusions = exclusions, triangles => excludedTriangles) == false)
+    SceneProviderExclusions excluded;
+    if (TryResolveSceneExclusions(scene = scene, queries <=> queries, exclusions = exclusions, resolved => excluded) == false)
         return SceneQuery::Failure;
     queries.SurfaceQueries += 1;
-    if ((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) == 0)
-        return SceneQuery::Miss;
-    SceneTriangleHit hit = TraceSceneTriangles(ray, false, excludedTriangles);
+    SceneProviderHit hit = TraceSceneProviders(scene, ray, false, excluded);
     if (hit.HasExceededStack == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return SceneQuery::Failure;
     }
-    if (hit.Triangle == SCENE_INVALID_INDEX)
+    if (hit.Kind == ScenePrimitiveKind::None)
         return SceneQuery::Miss;
-    interaction = MakeSceneTriangleInteraction(scene, hit.Triangle, hit.Barycentric, ray, hit.DistanceWorld, false);
+    if (hit.Kind == ScenePrimitiveKind::Triangle)
+        interaction = MakeSceneTriangleInteraction(scene, hit.Index, hit.Parameters.xy, ray, hit.DistanceWorld, false);
+    else
+        interaction = MakeSceneAnalyticInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
     if (interaction.IsValid == false)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_SCENE_DATA);
@@ -572,19 +885,20 @@ SceneQuery
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
         return SceneQuery::Failure;
     }
-    uint32x2 excludedTriangles;
-    if (TryResolveSceneExclusions(scene = scene, queries <=> queries, exclusions = exclusions, triangles => excludedTriangles) == false)
+    SceneProviderExclusions excluded;
+    if (TryResolveSceneExclusions(scene = scene, queries <=> queries, exclusions = exclusions, resolved => excluded) == false)
         return SceneQuery::Failure;
     queries.VisibilityQueries += 1;
-    if ((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) == 0)
-        return SceneQuery::Miss;
-    SceneTriangleHit hit = TraceSceneTriangles(segment, true, excludedTriangles);
+    SceneProviderHit hit = TraceSceneProviders(scene, segment, true, excluded);
+    // One certified blocker decides the segment, whichever provider found it; a clear answer needs every provider.
+    if (hit.Kind != ScenePrimitiveKind::None)
+        return SceneQuery::Surface;
     if (hit.HasExceededStack == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
         return SceneQuery::Failure;
     }
-    return hit.Triangle == SCENE_INVALID_INDEX ? SceneQuery::Miss : SceneQuery::Surface;
+    return SceneQuery::Miss;
 }
 /// The ray that leaves an interaction toward directionWorld (unit), offset from the surface by its conservative
 /// position error so it cannot hit the surface it leaves; the interval is [0, maximumDistanceWorld]. An invalid,
@@ -596,18 +910,21 @@ Ray SpawnInteractionRay(SceneContext scene,
                         float32 maximumDistanceWorld)
 {
     Ray ray = 0;
-    uint32 triangleIndex;
-    float32x2 barycentric;
-    if (TryResolveSceneTriangleInteraction(scene = scene, queries <=> queries, interaction = interaction, triangle => triangleIndex, barycentric => barycentric) == false)
+    if (RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction) == false)
         return ray;
-    ray.OriginWorld = OffsetPositionWorld(interaction.PositionWorld, triangleIndex, directionWorld);
+    ray.OriginWorld = OffsetPositionByErrorWorld(interaction.PositionWorld,
+                                                 interaction.GeometricNormalWorld,
+                                                 interaction.PositionErrorWorld,
+                                                 directionWorld);
     ray.DirectionWorld = directionWorld;
     ray.MaxDistanceWorld = maximumDistanceWorld;
     return ray;
 }
 /// Test visibility from an interaction to an incident light sample with TestRayVisibility, building the segment as
 /// TestVisibility does from a SurfaceHit: the origin leaves the receiver toward the light and a mesh endpoint is offset
-/// back toward the receiver. Charges one visibility query. A sample without HasSample latches LightSample.
+/// back toward the receiver. In a view with analytic surfaces the segment to an infinite light continues past the
+/// scene bounds, where an unbounded plane can still block it. Charges one visibility query. A sample without HasSample
+/// latches LightSample.
 SceneQuery TestInteractionVisibility(SceneContext scene,
                                      inout RayQueryContext queries,
                                      SceneInteraction receiver,
@@ -622,7 +939,10 @@ SceneQuery TestInteractionVisibility(SceneContext scene,
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
         return SceneQuery::Failure;
     }
-    return TestRayVisibility(scene = scene, queries <=> queries, segment = MakeSceneShadowRay(leaving.OriginWorld, light), exclusions = exclusions);
+    Ray shadow = MakeSceneShadowRay(leaving.OriginWorld, light);
+    if (light.HasFiniteEndpoint == false && (scene.Representations & SCENE_REPRESENTATION_ANALYTIC) != 0)
+        shadow.MaxDistanceWorld = SCENE_ANALYTIC_UNBOUNDED_DISTANCE;
+    return TestRayVisibility(scene = scene, queries <=> queries, segment = shadow, exclusions = exclusions);
 }
 /// Explicit triangle access: the packed triangle and barycentrics of a current triangle interaction. Returns false
 /// without failing for any other interaction; a procedural primitive has no triangle to report.
@@ -652,7 +972,8 @@ bool TryGetSurfaceHit(SceneContext scene,
     }
     uint32 triangleIndex;
     float32x2 barycentric;
-    if (TryResolveSceneTriangleInteraction(scene = scene, queries <=> queries, interaction = interaction, triangle => triangleIndex, barycentric => barycentric) == false)
+    if (RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction) == false ||
+        IsSceneTriangleInteractionCurrent(scene = scene, interaction = interaction, triangle => triangleIndex, barycentric => barycentric) == false)
         return false;
     hit = GetSurfaceHit(scene, triangleIndex, barycentric);
     hit.IncomingRay = interaction.IncomingRay;
@@ -660,30 +981,70 @@ bool TryGetSurfaceHit(SceneContext scene,
     hit.IsFrontFace = interaction.IsFrontFace;
     return hit.IsValid;
 }
-/// The material at an interaction, as EvaluateMaterial gives for the equivalent SurfaceHit. An invalid, stale or
-/// malformed interaction latches InvalidArgument or HitRecord and returns a material with IsValid false.
+/// The material at an interaction, as EvaluateMaterial gives for the equivalent SurfaceHit. An analytic surface uses
+/// its material's constant parameters with the interaction's normal and tangent; preparation admits only untextured,
+/// opaque, non-emissive materials for it. An invalid, stale or malformed interaction latches InvalidArgument or
+/// HitRecord and returns a material with IsValid false.
 MaterialSample
     EvaluateInteractionMaterial(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
 {
+    MaterialSample material = 0;
+    if (IsSceneAnalyticInteraction(interaction) == true)
+    {
+        if (RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction) == false)
+            return material;
+        material = GetMaterial(scene, interaction.MaterialIndex);
+        material.ShadingNormalWorld = interaction.ShadingNormalWorld;
+        material.TangentWorld = interaction.TangentWorld;
+        return material;
+    }
     SurfaceHit hit;
     if (TryGetSurfaceHit(scene = scene, queries <=> queries, interaction = interaction, hit => hit) == false)
-    {
-        MaterialSample empty = 0;
-        return empty;
-    }
+        return material;
     return EvaluateMaterial(scene, hit);
 }
 /// Emitted radiance leaving an interaction toward directionAwayWorld, as EvaluateEmission gives for the equivalent
-/// SurfaceHit. An invalid, stale or malformed interaction latches InvalidArgument or HitRecord and returns zero.
+/// SurfaceHit. An analytic surface emits nothing. An invalid, stale or malformed interaction latches InvalidArgument
+/// or HitRecord and returns zero.
 float32x3 EvaluateInteractionEmission(SceneContext scene,
                                       inout RayQueryContext queries,
                                       SceneInteraction interaction,
                                       float32x3 directionAwayWorld)
 {
+    if (IsSceneAnalyticInteraction(interaction) == true)
+    {
+        RequireSceneInteraction(scene = scene, queries <=> queries, interaction = interaction);
+        return float32x3(0);
+    }
     SurfaceHit hit;
     if (TryGetSurfaceHit(scene = scene, queries <=> queries, interaction = interaction, hit => hit) == false)
         return float32x3(0);
     return EvaluateEmission(scene, hit, directionAwayWorld);
+}
+/// EvaluateLightAlongRay for the result of a v2 closest query: the emission or background a continuation ray reaches
+/// and the density with which SampleLight would have proposed it, for MIS. An analytic surface is no light, so its
+/// result is zero. A failed query, or an invalid, stale or malformed interaction, gives zero.
+RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene,
+                                                    inout RayQueryContext queries,
+                                                    float32x3 receiverPositionWorld,
+                                                    float32x3 directionWorld,
+                                                    SceneQuery status,
+                                                    SceneInteraction endpoint,
+                                                    LightSelectionPolicy policy)
+{
+    RayLightEvaluation none = 0;
+    SurfaceHit hit = 0;
+    if (status == SceneQuery::Surface)
+    {
+        if (IsSceneAnalyticInteraction(endpoint) == true)
+        {
+            RequireSceneInteraction(scene = scene, queries <=> queries, interaction = endpoint);
+            return none;
+        }
+        if (TryGetSurfaceHit(scene = scene, queries <=> queries, interaction = endpoint, hit => hit) == false)
+            return none;
+    }
+    return EvaluateLightAlongRay(scene, receiverPositionWorld, directionWorld, status, hit, policy);
 }
 /// Primitive reference of a SurfaceHit from a v1 query or GetSurfaceHit, for v2 exclusions; empty for an invalid hit.
 ScenePrimitive GetSurfaceHitPrimitive(SceneContext scene, SurfaceHit hit)
@@ -698,6 +1059,24 @@ ScenePrimitive GetSurfaceHitPrimitive(SceneContext scene, SurfaceHit hit)
     return result;
 }
 
+// Payload words a codec stores; zero for a miss, a failure and an unknown codec.
+uint32 GetSceneCodecPayloadWords(uint32 codec)
+{
+    if (codec == LUDUS_SCENE_HIT_CODEC_SPHERE)
+        return LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS;
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
+        return LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS;
+    return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS : 0;
+}
+// The primitive kind a stored codec implies; None for an unknown codec.
+ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint32 codec)
+{
+    if (codec == LUDUS_SCENE_HIT_CODEC_SPHERE)
+        return ScenePrimitiveKind::Sphere;
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
+        return ScenePrimitiveKind::Plane;
+    return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? ScenePrimitiveKind::Triangle : ScenePrimitiveKind::None;
+}
 /// Encode the result of a query for a later pass of the same frame. sampleIndex and slot (for example the launch
 /// pixel or a path vertex) bind the record to where it is stored; the view, generation and codec revision bind it to
 /// the scene. An unsupported view or a Surface result with a stale or malformed interaction is stored as a
@@ -708,15 +1087,13 @@ SceneHitRecord
     // Kind is implicit in the codec. Validate the full tags and payload before narrowing any fields.
     bool isSupportedView =
         scene.Version == SCENE_INTERFACE_VERSION && (scene.Representations & ~SCENE_QUERY_KNOWN_REPRESENTATIONS) == 0;
-    uint32 triangleIndex;
-    float32x2 barycentric;
     bool isSurface = isSupportedView == true && result == SceneQuery::Surface &&
-        IsSceneTriangleInteractionCurrent(scene = scene, interaction = interaction, triangle => triangleIndex, barycentric => barycentric) == true;
+        IsSceneInteractionCurrent(scene, interaction) == true;
     SceneQuery stored = isSurface == true ? SceneQuery::Surface
         : isSupportedView == true && result == SceneQuery::Miss ? SceneQuery::Miss
         : SceneQuery::Failure;
-    uint32 codec = isSurface == true ? LUDUS_SCENE_HIT_CODEC_TRIANGLE : LUDUS_SCENE_HIT_CODEC_NONE;
-    uint32 payloadWords = isSurface == true ? LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS : 0;
+    uint32 codec = isSurface == true ? uint32(interaction.Codec) : LUDUS_SCENE_HIT_CODEC_NONE;
+    uint32 payloadWords = GetSceneCodecPayloadWords(codec);
     SceneHitRecord record = void;
     record.Header = uint32x4(
         SCENE_HIT_RECORD_REVISION | (uint32(stored) << LUDUS_SCENE_HIT_HEADER_RESULT_SHIFT) |
@@ -730,8 +1107,10 @@ SceneHitRecord
     if (isSurface == true)
     {
         record.Identity.yzw =
-            uint32x3(interaction.Primitive.InstanceIndex, triangleIndex, asuint(interaction.DistanceWorld));
-        record.Payload = uint32x4(asuint(barycentric), 0, 0);
+            uint32x3(interaction.Primitive.InstanceIndex,
+                     interaction.Primitive.PrimitiveIndex,
+                     asuint(interaction.DistanceWorld));
+        record.Payload = interaction.Payload;
     }
     return record;
 }
@@ -739,7 +1118,7 @@ SceneHitRecord
 /// interaction with incomingRay, the reader's ray (its direction is not validated). Returns Surface, Miss, or Failure
 /// with inoutQueries latched: StoredRecord for an unwritten (zero) record, another sample or slot, or a stored failure;
 /// HitRecord for another generation or view, an unknown revision, result, codec or primitive, a wrong payload count,
-/// nonzero reserved or unused bits, or out-of-range identity, distance or barycentrics. Charges no query; a stale or
+/// nonzero reserved or unused bits, or an out-of-range identity, distance or payload. Charges no query; a stale or
 /// failed record never decodes as a miss.
 SceneQuery DecodeSceneHitRecord(SceneContext scene,
                                 inout RayQueryContext queries,
@@ -788,25 +1167,35 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene,
         return SceneQuery::Miss;
     }
     ScenePrimitive primitive = void;
-    primitive.Kind = ScenePrimitiveKind::Triangle;
+    primitive.Kind = GetSceneCodecPrimitiveKind(codec);
     primitive.InstanceIndex = record.Identity.y;
     primitive.PrimitiveIndex = record.Identity.z;
     primitive.Generation = scene.Generation;
     float32 distanceWorld = asfloat(record.Identity.w);
-    float32x2 barycentric = asfloat(record.Payload.xy);
-    if (result != uint32(SceneQuery::Surface) || codec != LUDUS_SCENE_HIT_CODEC_TRIANGLE ||
-        payloadWords != LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS ||
-        IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload) == false)
+    bool isTriangle = primitive.Kind == ScenePrimitiveKind::Triangle;
+    bool isHitValid = isTriangle == true
+        ? IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload)
+        : IsSceneAnalyticHitValid(scene, primitive, distanceWorld, record.Payload);
+    if (result != uint32(SceneQuery::Surface) || primitive.Kind == ScenePrimitiveKind::None ||
+        payloadWords != GetSceneCodecPayloadWords(codec) || isHitValid == false)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);
         return SceneQuery::Failure;
     }
-    interaction = MakeSceneTriangleInteraction(scene,
-                                               primitive.PrimitiveIndex,
-                                               barycentric,
-                                               incomingRay,
-                                               distanceWorld,
-                                               isFrontFace);
+    if (isTriangle == true)
+        interaction = MakeSceneTriangleInteraction(scene,
+                                                   primitive.PrimitiveIndex,
+                                                   asfloat(record.Payload.xy),
+                                                   incomingRay,
+                                                   distanceWorld,
+                                                   isFrontFace);
+    else
+        interaction = MakeSceneAnalyticInteraction(scene,
+                                                   primitive.PrimitiveIndex,
+                                                   GetSceneAnalyticPayloadPosition(primitive.Kind, record.Payload),
+                                                   incomingRay,
+                                                   distanceWorld,
+                                                   isFrontFace);
     if (interaction.IsValid == false)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_HIT_RECORD);

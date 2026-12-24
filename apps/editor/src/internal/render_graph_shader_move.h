@@ -27,7 +27,8 @@ CheckRenderGraphShaderFolder(const QString& packageRoot, const QString& folder, 
                                                                    QString& outError);
 
 /// Rename or move package shader file `source` to `destination` in a caller-owned candidate: its bytes, every
-/// manifest program `source` and Buffer `shader_struct.source` that names it, every literal include or LUSL
+/// manifest program, query slot interface and provider source and Buffer `shader_struct.source` that names it,
+/// every literal include or LUSL
 /// `extern slang` import that resolves to it, and the moved file's own package includes. Rewritten includes are
 /// relative to their file's folder, as render_graph_build.py resolves them, and never climb with `..`.
 /// Afterwards every include still resolves to the same file (or now to `destination`). The caller validates the

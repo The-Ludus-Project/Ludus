@@ -22,9 +22,11 @@ enum class WorldFeature : foundation::uint8
     Aurora,
     /// The bounded cloud layer and its lighting contribution in the native clustered deferred atmosphere.
     CloudLayer,
+    /// Analytic spheres and unbounded planes of the World.
+    AnalyticSurfaces,
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 4;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 5;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -104,6 +106,16 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
             "Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell.",
         .Omission = "The cloud layer and its shadows are absent.",
     };
+    constexpr WorldFeatureDescription ANALYTIC_SURFACES
+    {
+        .Name = "Analytic surfaces",
+        .Function = "TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)",
+        .Callback = "Add \"Analytic\" to scene_interface.scene_query_providers in the shader manifest and trace with "
+                    "interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too.",
+        .Omission = "The World's analytic spheres and planes are not drawn.",
+        .Approximation = "Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes "
+                         "of the same graph omit them.",
+    };
     switch (feature)
     {
         case WorldFeature::AtmosphereSky:
@@ -114,6 +126,8 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
             return AURORA;
         case WorldFeature::CloudLayer:
             return CLOUD_LAYER;
+        case WorldFeature::AnalyticSurfaces:
+            return ANALYTIC_SURFACES;
     }
     return {};
 }

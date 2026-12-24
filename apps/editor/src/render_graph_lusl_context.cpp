@@ -328,6 +328,8 @@ void AddSdkHeaders(QMap<QString, QByteArray>& inoutFiles)
                                 QStringLiteral("scene_payload.luslh"),
                                 QStringLiteral("scene_shader.luslh"),
                                 QStringLiteral("scene_triangle_queries.luslh"),
+                                QStringLiteral("triangle_loop_queries.luslh"),
+                                QStringLiteral("compute_bvh_queries.luslh"),
                                 QStringLiteral("spatial_antialiasing.luslh")})
     {
         QFile header(QStringLiteral(":/lusl-sdk/") + name);

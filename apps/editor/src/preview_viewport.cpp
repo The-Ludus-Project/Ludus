@@ -3428,6 +3428,13 @@ void PreviewViewport::applyPresentedView()
     {
         mObjectInteraction->ClearPresentedView();
     }
+    // Clicks select what the shown image draws: the built-in views and raster graphs omit analytic surfaces.
+    graphics::renderer::WorldFeatureSupport analyticSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
+    mObjectInteraction->SetAnalyticSurfacesShown(
+        isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&
+        mState->ProjectGraph->GetWorldFeatureSupport(graphics::renderer::WorldFeature::AnalyticSurfaces,
+                                                     analyticSupport) == true &&
+        analyticSupport != graphics::renderer::WorldFeatureSupport::NotRendered);
     updateGpuSelectionOutline();
 #endif
 }
@@ -3753,7 +3760,7 @@ bool PreviewViewport::tryPickPowerInput(QPointF globalPosition)
     float32 zWorld = 0;
     if (mState->PickTarget == PowerPickTarget::Mask)
     {
-        objectId = mObjectInteraction->Pick(position, frame);
+        objectId = mObjectInteraction->PickMesh(position, frame);
         mState->PowerPickText = QStringLiteral("No mesh here. Click the mesh to omit, or press Esc.");
     }
     else
@@ -4396,15 +4403,31 @@ foundation::float32 PreviewViewport::getDrawableHeight() const noexcept
 #endif
     return static_cast<foundation::float32>(height());
 }
-void PreviewViewport::resizeSurface()
+QSize PreviewViewport::GetDrawableSize() const noexcept
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const ViewportSize size = GetViewportSizePreset(Preview_->GetViewportSize());
     if (mState->CanvasOrNull != nullptr)
     {
+        return ComputeViewportDrawableSize(size,
+                                           mState->CanvasOrNull->size(),
+                                           mState->CanvasOrNull->devicePixelRatioF());
+    }
+    if (mState->Window != nullptr)
+    {
+        return ComputeViewportDrawableSize(size, mState->Window->size(), mState->Window->devicePixelRatio());
+    }
+#endif
+    return {};
+}
+void PreviewViewport::resizeSurface()
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mState->CanvasOrNull != nullptr)
+    {
         // RenderPreview recreates the offscreen targets when the requested size changes.
         const float64 pixelRatio = mState->CanvasOrNull->devicePixelRatioF();
-        const QSize drawable = ComputeViewportDrawableSize(size, mState->CanvasOrNull->size(), pixelRatio);
+        const QSize drawable = GetDrawableSize();
         mFrameSource->Resize(drawable.width(), drawable.height(), static_cast<float32>(pixelRatio));
         mState->applyOverlays();
         return;
@@ -4412,7 +4435,7 @@ void PreviewViewport::resizeSurface()
     if (mState->Window != nullptr && mState->Item != nullptr)
     {
         const float64 pixelRatio = mState->Window->devicePixelRatio();
-        const QSize drawable = ComputeViewportDrawableSize(size, mState->Window->size(), pixelRatio);
+        const QSize drawable = GetDrawableSize();
         if (mState->ProjectGraph.isNull() == false && mFrameSource == &mState->ProjectGraph->GetDisplayFrames())
         {
             Preview_->Resize(drawable.width(), drawable.height());
@@ -4429,6 +4452,7 @@ void PreviewViewport::resizeSurface()
     }
     else if (mState->GraphViewOrNull != nullptr)
     {
+        const ViewportSize size = GetViewportSizePreset(Preview_->GetViewportSize());
         const QSize drawable = ComputeViewportDrawableSize(size,
                                                            mState->GraphViewOrNull->size(),
                                                            mState->GraphViewOrNull->devicePixelRatioF());

@@ -25,6 +25,9 @@
     "compute-storage": {
       "gate": "Compute storage pipelines are admitted (reference compute traversal returns Ready)"
     },
+    "shader-float64": {
+      "gate": "DeviceFeatures::HasShaderFloat64 and native Complex64 compute readback against CPU vectors"
+    },
     "timestamp-queries": {
       "gate": "rhi::ArmGpuPassTimings returns Ready"
     },
@@ -60,6 +63,12 @@
     }
   },
   "tests": [
+    {
+      "pattern": "^ludus_native_float64$",
+      "capabilities": [
+        "shader-float64"
+      ]
+    },
     {
       "pattern": "^ludus_rhi_vulkan_dual_driver_selection$",
       "capabilities": [
@@ -98,6 +107,18 @@
     },
     {
       "pattern": "^ludus_rhi_ray_queries$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_ray: (Checked edge construction|Edge visibility) (records match the CPU (twin|answers) with the (compute BVH|triangle loop) strategy|structured records match the CPU (twin|answers).*)$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_ray: (Checked edge construction|Edge visibility) records match the CPU (twin|answers) with the native query strategy$",
       "capabilities": [
         "inline-ray-queries"
       ]

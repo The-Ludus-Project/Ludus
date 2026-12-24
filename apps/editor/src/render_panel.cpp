@@ -316,10 +316,10 @@ PlayViewportStartResult RenderPanel::BeginPlayOn(PreviewViewport& inoutViewport,
                 });
     }
     const foundation::float64 ratio = inoutViewport.devicePixelRatioF();
-    const foundation::uint32 width = static_cast<foundation::uint32>(
-        qMax(1, qRound(static_cast<foundation::float64>(inoutViewport.width()) * ratio)));
-    const foundation::uint32 height = static_cast<foundation::uint32>(
-        qMax(1, qRound(static_cast<foundation::float64>(inoutViewport.height()) * ratio)));
+    // The game starts at the size it is shown at, so its first frames are not resized below the toolbar.
+    const QSize drawable = inoutViewport.GetDrawableSize();
+    const foundation::uint32 width = static_cast<foundation::uint32>(qMax(1, drawable.width()));
+    const foundation::uint32 height = static_cast<foundation::uint32>(qMax(1, drawable.height()));
     // sockaddr_un paths are at most 103 bytes; keep the session's private directory parent short.
     const QString socketParent = QStringLiteral("/tmp");
     if (mPlayOrNull->Start(socketParent, device.Identity, width, height, static_cast<foundation::float32>(ratio)) ==
@@ -543,7 +543,7 @@ bool RenderPanel::Refresh(bool launch)
         return true;
     }
     setStatus(QStringLiteral("Validating World preview and assets… Editing remains available."), StatusKind::Progress);
-    Job_ = new RenderLoadJob(Root_, PreviewWorld_, Generation_, launch, this);
+    Job_ = new RenderLoadJob(Root_, PreviewWorld_, Generation_, launch, this, Preview_.Scene().TerrainMaterials);
     UpdateTintAction();
     Stop_->setEnabled(true);
     connect(Job_, &RenderLoadJob::Finished, this, [this]() {

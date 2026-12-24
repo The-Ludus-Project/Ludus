@@ -1012,6 +1012,60 @@ class RayPipelineTests(unittest.TestCase):
             self.assertLess(wrappers['scan'].index(definition), wrappers['scan'].index('_ludus_ray/scene_shader.slang'))
             self.assertEqual(wrappers['scan'].replace(definition, '', 1), wrappers['absent'])
 
+    def test_scene_query_providers_need_exactly_one_triangle_provider(self):
+        fixture = ROOT / 'tests/sdk_consumer/rg2/scene_ray/main.lushader.json.in'
+        value = json.loads(fixture.read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        interface = next(item for item in value['techniques'] if item['id'] == ray.TECHNIQUE)['scene_interface']
+        self.assertNotIn('scene_query_providers', interface)
+        build.validate_manifest(value)
+        self.assertFalse(ray.has_analytic_queries(interface))
+        for accepted in (['TriangleBvh'], ['TriangleScan'], ['TriangleBvh', 'Analytic'], ['Analytic', 'TriangleBvh'],
+                         ['TriangleScan', 'Analytic']):
+            with self.subTest(accepted=accepted):
+                interface['scene_query_providers'] = accepted
+                build.validate_manifest(value)
+                self.assertEqual(ray.has_analytic_queries(interface), 'Analytic' in accepted)
+        for rejected in ([], ['Analytic'], ['TriangleBvh', 'TriangleScan'], ['Analytic', 'TriangleBvh', 'Analytic'],
+                         ['TriangleBvh', 'Sphere'], ['trianglebvh'], 'TriangleBvh', [1], None):
+            with self.subTest(rejected=rejected):
+                interface['scene_query_providers'] = rejected
+                with self.assertRaises(ToolingError) as caught:
+                    build.validate_manifest(value)
+                # bounded_list reports a value that is not a list as a capacity error, like every other list field.
+                self.assertEqual(caught.exception.code, 'RenderGraphBuildSchema' if isinstance(rejected, list)
+                                 else 'RenderGraphBuildCapacity')
+                self.assertIn('scene_query_providers', caught.exception.message)
+
+    def test_scene_query_providers_change_only_the_kernel_macros_and_representations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'kernel.slang').write_text('// QueryKernel\n')
+            (root / 'payload.slang').write_text('struct ScenePayload { float3 Radiance; };\n')
+            programs = {'Kernel': {'id': 'Kernel', 'stage': 'compute', 'source': 'kernel.slang',
+                                   'function': 'QueryKernel', 'output': 'Radiance'}}
+            interface = {'version': 1, 'payload': 'payload.slang', 'surface_queries': 1, 'visibility_queries': 1}
+
+            def wrap(providers=None):
+                value = dict(interface) if providers is None else dict(interface, scene_query_providers=providers)
+                return ray.persistent_wrapper(programs, {'scene_interface': value}, [('Kernel',)],
+                                              build.Snapshot(root), build, {'source': 'renderer_gpu_preview.slang'})
+            absent = wrap()
+            # The default adds nothing, so existing packages keep their wrapper bytes and cache keys.
+            self.assertEqual(absent, wrap(['TriangleBvh']))
+            self.assertNotIn('LUDUS_SCENE_QUERY_', absent)
+            self.assertNotIn('LUDUS_GRAPH_REPRESENTATIONS', absent)
+            scan = '#define LUDUS_SCENE_QUERY_TRIANGLE_SCAN 1\n'
+            analytic = '#define LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER 1\n'
+            first = '#define LUDUS_SCENE_QUERY_ANALYTIC_FIRST 1\n'
+            both = 'SCENE_REPRESENTATION_TRIANGLES | SCENE_REPRESENTATION_ANALYTIC'
+            self.assertEqual(wrap(['TriangleScan']), scan + absent)
+            mixed = wrap(['TriangleBvh', 'Analytic'])
+            self.assertEqual(mixed.count(both), 1)
+            self.assertEqual(mixed.replace(both, 'SCENE_REPRESENTATION_TRIANGLES'), analytic + absent)
+            # Order is a macro only: the graph's own functions are the same text in every variant.
+            self.assertEqual(wrap(['Analytic', 'TriangleBvh']), mixed.replace(analytic, analytic + first))
+            self.assertEqual(wrap(['TriangleScan', 'Analytic']), scan + mixed)
+
     def test_scene_pipeline_adapts_legacy_stages_without_project_helpers(self):
         value = json.loads((FIXTURE / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
         technique = next(item for item in value['techniques'] if item['id'] == ray.TECHNIQUE)
@@ -1358,6 +1412,31 @@ class RayCompilerAcceptance(unittest.TestCase):
                 header = (root / 'graph.h').read_text()
                 self.assertIn('result.HasAtmosphereSky = true;', header)
                 self.assertEqual(applies_haze, 'result.HasAerialPerspective = true;' in header)
+
+    def test_analytic_provider_marks_the_runtime_package(self):
+        from test_render_graph_authoring import parse_runtime
+        for providers in (['TriangleBvh'], ['Analytic', 'TriangleScan']):
+            with self.subTest(providers=providers), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / 'source'
+                shutil.copytree(ROOT / 'tests/sdk_consumer/rg2/scene_ray', source)
+                value = json.loads((source / 'main.lushader.json.in').read_text()
+                                   .replace('@RG2_TEST_PROFILES@', '["metal"]'))
+                next(item for item in value['techniques'] if item['id'] == ray.TECHNIQUE)['scene_interface'][
+                    'scene_query_providers'] = providers
+                manifest = source / 'main.lushader.json'
+                manifest.write_text(json.dumps(value))
+                result = build.build_package(manifest, root / 'build', helper=os.environ['LUDUS_RG1_HELPER'],
+                                             compiler=os.environ['LUDUS_RG1_SLANG'], spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+                package = Path(result['package'])
+                has_analytic = 'Analytic' in providers
+                self.assertEqual(has_analytic, execution._runtime_contents(str(package), 'Default')['analytic_queries'])
+                execution.cook_runtime(str(package), root / 'graph.lurgrt', configuration='Default')
+                parsed = parse_runtime((root / 'graph.lurgrt').read_bytes())
+                self.assertEqual(has_analytic,
+                                 parsed['scene_resources'] & execution.SCENE_RESOURCE_ANALYTIC_QUERIES != 0)
+                execution.emit_runtime(str(package), root / 'graph.h', name='Graph', configuration='Default')
+                self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in (root / 'graph.h').read_text())
 
     def test_custom_traversal_compiles_without_native_queries_and_invalidates_with_its_source(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2461,7 +2540,8 @@ class LanguageServerSignatureHelpTests(unittest.TestCase):
             self.assertEqual(read_expected_type(help), 'SurfaceHit')
             self.assertIn('cannot shadow itself', signature['documentation'])
             self.assertFalse(any('originWorld' in item['label'] for item in help['signatures']), help)
-            self.assertNotIn('EdgeHit', json.dumps(help))
+            # A checked diffraction point is a receiver too, with its own overload.
+            self.assertTrue(any('EdgeHit receiver' in item['label'] for item in help['signatures']), help)
 
             # A cancelled request is still answered for the text the server read; the reply after the change
             # describes the new text, so a client that drops the cancelled id shows no stale signature.

@@ -153,6 +153,54 @@ class CreateProject(unittest.TestCase):
             self.assertFalse(lock.resolved)
             lockfile.validate_descriptor_lock_agreement(d.engine.version, lock)
 
+    def test_create_first_person_room(self) -> None:
+        from ludus_tools import first_person_template as starter
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "Walk"
+            create.create_project(dest, name="Walk", template_id="first-person", engine_version="0.1.0")
+            self.assertEqual(descriptor.parse_descriptor_file(dest / "ludus.project.json").template.id,
+                             "first-person")
+            self.assertTrue((dest / "src" / "main.cpp").is_file())
+            # Native-only: nothing asks for the optional Behavior provider.
+            self.assertFalse((dest / "ludus.scripts.json").exists())
+            start = json.loads((dest / "ludus.start.json").read_text())
+            world = json.loads((dest / start["world"]).read_text())
+            entities = {entity["id"]: entity["components"] for entity in world["entities"]}
+            self.assertEqual(len(entities), len(world["entities"]))
+            self.assertEqual([key for key, parts in entities.items() if "firstPersonPlayer" in parts],
+                             [start["spawn"]])
+            for parts in entities.values():
+                self.assertNotIn("interactBehavior", parts)
+            # The Sky names the Sun and keeps its ground under the floor, so the floor keeps its sunlight.
+            sky = next(parts for parts in entities.values() if "atmosphere" in parts)
+            self.assertEqual(entities[sky["atmosphere"]["sun"]]["light"]["kind"], "directional")
+            self.assertLess(sky["transform"]["y"], entities["room.floor"]["transform"]["y"])
+            rule = entities[starter.SWITCH]["onInteract"]
+            self.assertTrue(entities[rule["light"]]["light"]["enabled"])
+            # The practice block leaves the direct route open; the barrier spans the room.
+            block = entities[starter.PRACTICE_OBSTACLE]["transform"]
+            self.assertGreater(abs(block["x"]) - block["sx"] / 2, 1)
+            self.assertGreaterEqual(entities[starter.JUMP_BARRIER]["transform"]["sx"], starter.ROOM_WIDTH)
+            self.assertIn(starter.DESTINATION, entities)
+
+    def test_locked_door_example_uses_the_player_door_contract(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        example = root / "examples" / "locked-door-room"
+        shipped = root / "apps" / "first_person_player" / "behaviors" / "door"
+        # The player admits a package only when its contract matches byte for byte.
+        self.assertEqual((example / "scripts" / "contract.json").read_bytes(), (shipped / "contract.json").read_bytes())
+        package = json.loads((example / "scripts" / "package.json").read_text())
+        start = json.loads((example / "ludus.start.json").read_text())
+        world = json.loads((example / start["world"]).read_text())
+        entities = {entity["id"]: entity["components"] for entity in world["entities"]}
+        bindings = [parts["interactBehavior"] for parts in entities.values() if "interactBehavior" in parts]
+        self.assertEqual(len(bindings), 1)
+        self.assertIn("staticCollider", entities[bindings[0]["door"]])
+        self.assertTrue(entities[bindings[0]["light"]]["light"]["enabled"])
+        assets = {(asset["asset"], str(asset["revision"])) for asset in package["programs"]}
+        self.assertIn((bindings[0]["asset"], bindings[0]["revision"]), assets)
+
     def test_create_rejects_existing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td) / "MyGame"

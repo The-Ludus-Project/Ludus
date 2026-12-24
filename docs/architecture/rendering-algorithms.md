@@ -120,7 +120,9 @@ its `Component` dependencies. The build generates and lowers one concrete LUSL
 entry per binding and checks conformance, role, stage, profiles, declared
 resources against reflected engine calls, and the specialization budget. The
 pass cooks as a `Custom` traversal, so the runtime format is unchanged. Collections with
-reducers, non-triangle hits and other stages remain proposed.
+reducers and other stages remain proposed. Engine-owned providers for analytic
+spheres and planes use a separate manifest list, `scene_query_providers`
+([Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)).
 
 Here is a proposed slot binding for the worked example. The names are local
 to the package. This is design notation, **not accepted JSON**.

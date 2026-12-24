@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "recipe.highlands",
+  "revision": 1,
+  "constraints": [
+    {
+      "id": "dry_mesa",
+      "kind": "lock",
+      "biome": "biome.dry_upland",
+      "priority": 0,
+      "minimum_metres": [-1200.0, 300.0],
+      "maximum_metres": [-1000.0, 500.0]
+    }
+  ]
+}

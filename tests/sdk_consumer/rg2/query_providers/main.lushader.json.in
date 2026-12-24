@@ -191,15 +191,11 @@
       "providers": [
         {
           "id": "Loop",
-          "type": "LoopTriangleQueries",
-          "source": "main_shaders/loop_queries.luslh",
-          "resources": ["Triangles"]
+          "implementation": "Ludus.TriangleLoop"
         },
         {
           "id": "Bvh",
-          "type": "BvhTriangleQueries",
-          "source": "main_shaders/bvh_queries.luslh",
-          "resources": ["Triangles", "BvhNodes"]
+          "implementation": "Ludus.ComputeBvh"
         }
       ]
     }

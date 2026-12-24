@@ -1189,8 +1189,7 @@ Declare slots in the build manifest's optional `query_slots` list:
   "providers": [
     {"id": "Loop", "type": "LoopTriangleQueries",
      "source": "main_shaders/loop_queries.luslh", "resources": ["Triangles"]},
-    {"id": "Bvh", "type": "BvhTriangleQueries",
-     "source": "main_shaders/bvh_queries.luslh", "resources": ["Triangles", "BvhNodes"]}
+    {"id": "Bvh", "implementation": "Ludus.ComputeBvh"}
   ]
 }]
 ```
@@ -1204,7 +1203,14 @@ Declare slots in the build manifest's optional `query_slots` list:
 | `resources` | The prepared resources the slot admits: `Triangles` and `BvhNodes`. Each provider lists the subset it reads. |
 | `profiles` | Optional subset of the manifest profiles. A provider may narrow it further. |
 | `default` | Optional provider used when a pass names none. |
-| `providers` | At most 8 per slot, each with an `id`, a unique LUSL `type`, a package-relative `.luslh` `source`, its `resources` and optional `requires` (up to 4 `Component` slot IDs) and `profiles`. |
+| `providers` | At most 8 per slot, each with an `id`, a unique LUSL `type`, a package-relative `.luslh` `source`, its `resources` and optional `requires` (up to 4 `Component` slot IDs) and `profiles`. An SDK provider is only an `id` and the `implementation` it references. |
+
+`Loop` is project-owned; `Bvh` references an implementation that the SDK
+installs. The SDK provides `Ludus.TriangleLoop` and `Ludus.ComputeBvh`, listed
+in `query_providers.json` beside its shader helpers. A reference takes its type,
+source and resources from the SDK that cooks the package, and the build stops
+with the missing ID when that SDK does not install it. The easiest way to add
+either kind is the [Algorithm Library](#use-the-algorithm-library).
 
 A provider header includes `scene_triangle_queries.luslh` and implements both
 queries. This one wraps the engine triangle loop:
@@ -1244,8 +1250,9 @@ call its own code instead of an engine traversal, under the same packed-triangle
 contract as a [custom traversal](#reuse-ray-callbacks-in-compute-pipelines).
 
 Bind a provider on a compute ray pass with **Invocation → Ray traversal → Query
-provider**, then set **Query slot** and, optionally, **Query provider**. Both the
-Properties panel and the canvas pipeline editor show these fields. In JSON:
+provider**, then set **Query slot** and, optionally, **Query provider**, or press
+**Choose from Library…** to compare the available ones. Both the Properties panel
+and the canvas pipeline editor show these fields. In JSON:
 
 ```json
 "invocation": {"type": "Compute", "dimensions": "ColorTarget",
@@ -1298,7 +1305,88 @@ Each diagnostic names the graph file, configuration, node path and field
 | Undeclared resource | Names the resource that the provider's engine calls read. Add it to the provider and slot, or call another query. |
 | Specialization overflow | The `luslc` budget error. Increase `budgets.specializations` or reduce the provider's template uses. |
 
-Limits of this profile:
+#### Use the Algorithm Library
+
+The **Algorithm Library** lists the query providers a ray pass can bind, from
+the open package and the selected SDK. Open it in one of these ways:
+
+- Right-click a scene ray pass on the canvas (or press the Menu key) and choose
+  **Choose Query Provider...**. Properties can stay hidden.
+- In Properties or modal Details, press **Choose from Library…** in the
+  Invocation part.
+- Choose **View → Algorithm Library** for a tool window that stays open, or run
+  **Show in Algorithm Library** in the Code tab of a provider source.
+
+Bind a provider from a clean project:
+
+1. Create a graph from the **Compute ray tracing** template, enter its
+   `transport` Subgraph and select the `primary` pass.
+2. Choose **Choose Query Provider...**. **Pass** names the graph file,
+   configuration and node, and what it binds now.
+3. Select `Ludus.ComputeBvh` or `Ludus.TriangleLoop` and press Return or
+   **Bind**. The first binding also declares a `SceneTriangles` slot.
+4. The template's pass offers its traversal as a public option, which a provider
+   replaces. The confirmation lists each option and override it removes and the
+   passes that share the node. **Cancel** is the default and changes nothing.
+5. Build, or let Live Preview build. Save publishes the binding.
+
+Each choice is one Undo step across the manifest and the graphs.
+
+**Read a choice.** Compatible providers come first; the one the pass binds is
+marked *Bound*. The details show the full implementation ID, owner, source and
+source revision, interface, role, stage, resources, targets, result, fixture and
+every pass that uses it. Three separate lines state the evidence:
+
+| Line | Meaning |
+| --- | --- |
+| Source check | `luslc` accepted the provider in this draft against its interface and declared resources. |
+| Compiled | The package's last published build contains it, for the listed targets. |
+| Measured | A recorded run compared its results on a device. The line names the backend, device, date and record. Without one, neither other line shows that the results are correct. |
+
+A build or measurement of an older source revision is marked as such. Providers
+under **Not compatible** stay selectable: they name the missing requirement
+(interface, role, stage, resource, target, source, dependency or installation),
+the shortest path of `slot.provider` steps to it and the repair.
+
+**Make it your own.** **Create Project Draft…** copies the selected provider into
+a new `.luslh` file of the package, under a new provider ID and struct type, and
+can bind the pass to it. SDK sources are never edited; **Open Source** shows them
+read-only. For a project provider that several passes use, **Open Source** lists
+those passes first, because an edit changes all of them. Renaming or moving the
+file updates its provider declaration.
+
+**Share it.** Every pass can name the provider explicitly, including a pass in
+another configuration: select it under **Pass** and bind again. **Set Slot
+Default…** changes the passes that name no provider, after listing them.
+Adding a second provider never changes those passes: the slot keeps the previous
+one as its `default`.
+
+**Repair a broken binding.** If a provider or slot was removed, the library shows
+the pass's failure and dependency path above the list. Bind another provider, or
+correct **Query provider** in Details. While a replacement fails to build, the
+viewport keeps drawing the last accepted generation; the library names that
+generation and the candidate's diagnostic separately.
+
+The list describes the draft it was read from. After another edit, editing
+buttons wait for the new list, which starts by itself while the window is open.
+
+The same inventory is available without the Editor:
+
+```bash
+ludus render-graph providers graphs/Main/main.lushader.json --project .
+```
+
+Add `--json` before `render-graph` for the Editor's structured form, and
+`--build-directory` to include compiled generations. The Editor builds with the
+same command as the CLI, so both bind the same implementations;
+`build-report.json` records each binding's implementation ID, owning package and
+source revision under `query_bindings`.
+
+Limits: the library covers `SceneTraversal` query slots of scene ray passes. It
+lists the open package and the selected SDK, not other projects. Pasting a pass
+into another package does not copy its query slot; bind it again there.
+
+#### Query provider limits
 
 - `TriangleQueries` takes no excluded triangles. Callback queries that exclude
   triangles, such as a visibility test that skips its own surface, use the
@@ -6033,7 +6121,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
 | EvaluateEnvironment | Background radiance along a world direction: the Atmosphere's sky when the World has one that lights the scene, otherwise the World environment. See [World features](#world-features) |
 | ApplyAerialPerspective | Haze between a ray origin and a visible surface point: the surface radiance attenuated by the air plus the sky light it scatters. See [World features](#world-features) |
-| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
+| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or `EdgeHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
@@ -6053,11 +6141,12 @@ wrappers include it automatically. Authors do not read private packed buffers.
 
 #### Choose a visibility receiver
 
-`TestVisibility` starts its shadow ray from one of two kinds of origin:
+`TestVisibility` starts its shadow ray from one of three kinds of origin:
 
 | Origin | Argument | Ray start |
 | --- | --- | --- |
 | A point on a scene surface, such as a hit from `TraceClosest`, `GetSurfaceHit` or `LoadVisibilitySurface` | `receiver = hit` | `SpawnSurfaceRay`'s offset from the hit's triangle, so the surface cannot shadow itself |
+| A diffraction point on a mesh edge, checked by `MakeEdgeHit` | `receiver = edgeHit` | The edge point itself; the edge's own faces cannot shadow it (see [Test visibility at a diffraction point](#test-visibility-at-a-diffraction-point)) |
 | A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
 
 Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
@@ -6067,7 +6156,7 @@ Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
 visibility receiver** to pass the hit instead. The Editor shows the change first;
 **Cancel** keeps the explicit origin, and one undo restores the original call.
 When the menu offers no fix, for example in a header or a macro, change the
-argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
+argument to `receiver = hit` yourself. Every form takes an `IncidentLightSample`
 (`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
 editor, signature help for a LUSL program shows these choices while you type the
 call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
@@ -6247,7 +6336,8 @@ versioned record that later passes validate before they read it. It is opt-in pe
 shader: the scene interface includes it, a v1 package keeps compiling and running
 unchanged, and one shader can mix v1 and v2 calls. The
 [contract](../architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
-explains the design; this release ships its triangle provider.
+explains the design. This release ships a triangle provider and an
+[analytic provider for spheres and unbounded planes](#trace-analytic-spheres-and-planes).
 
 ```slang
 SceneInteraction interaction;
@@ -6276,6 +6366,11 @@ SceneQuery shadow = TestInteractionVisibility(scene, queries, interaction, light
 | `EvaluateInteractionMaterial`, `EvaluateInteractionEmission` | v1 material and emission at a v2 interaction. |
 | `EncodeSceneHitRecord`, `DecodeSceneHitRecord` | The 48-byte `SceneHitRecord` codec. Decoding charges no query. |
 
+`EvaluateInteractionLightAlongRay` is the v2 form of `EvaluateLightAlongRay`: the
+light a continuation ray found, with the probability that light sampling would
+have chosen it. An analytic hit returns no light, because analytic surfaces do
+not emit.
+
 `MakeScenePrimitiveExclusions` takes zero, one or two `ScenePrimitive` values, for
 example the receiver and the emitter of a shadow ray. An exclusion skips that one
 primitive of that instance; a coincident instance of the same mesh still blocks.
@@ -6283,22 +6378,23 @@ primitive of that instance; a coincident instance of the same mesh still blocks.
 A hit record has three `uint4` words (`scene_query_layout.h`): a header with the
 codec revision, result, codec tag, payload word count, front-face bit, the
 producing view and the scene generation and sample index; the slot, instance,
-primitive and distance; and the codec payload (barycentrics for triangles). Store
+primitive and distance; and the codec payload (barycentrics for a triangle, the
+unit local position on a sphere, or the local x and y on a plane). Store
 records in a render-graph `Buffer`, one per slot, and decode them in a later pass
 with the slot and sample they were written for.
 
-The triangle codec implies the primitive kind. Before packing the header,
+The codec implies the primitive kind. Before packing the header,
 `EncodeSceneHitRecord` checks the full view and codec tags, the primitive kind,
 generation and owner, the distance and all four payload words. An unsupported
 view or an invalid surface produces a failure record with no primitive or
 payload. A reader in a matching, supported view reports `StoredRecord` for a
 stored failure. It also validates incoming bytes independently, including
-whether the view admits triangles.
+whether the view admits that kind.
 
 | Record or input | Failure reason |
 | --- | --- |
 | Never written, another sample or slot, or a stored failure | `StoredRecord` |
-| Another scene generation or view, an unknown revision, codec or reserved bit, an unused payload word, a barycentric outside the triangle, or a primitive the scene does not own | `HitRecord` |
+| Another scene generation or view, an unknown revision, codec or reserved bit, an unused payload word, a barycentric outside the triangle, a sphere position off the unit sphere, or a primitive the scene does not own | `HitRecord` |
 | An exclusion or interaction from another generation, or with an unknown representation tag | `HitRecord` |
 | A v1 query or `TryGetSurfaceHit` on a non-triangle primitive or a view with another representation | `InterfaceVersion` |
 | A v2 query in a kernel compiled without the scene ray interface (no packed BVH) | `InterfaceVersion` |
@@ -6310,11 +6406,12 @@ query is still charged. `scene_interface.surface_queries` and
 
 Limits of this release:
 
-- The only provider is the triangle one. Analytic and SDF providers, boundary
-  enumeration and time-bound records remain proposed.
-- v2 queries always traverse the scene's compute BVH, whatever traversal the
-  pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so every strategy
-  returns the same records. Native hardware traversal for v2 is not implemented
+- The providers are triangles and [analytic surfaces](#trace-analytic-spheres-and-planes).
+  SDF providers, boundary enumeration and time-bound records remain proposed.
+- v2 queries take their triangle traversal from `scene_query_providers`, whatever
+  traversal the pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so
+  every strategy returns the same records. The default is the scene's compute
+  BVH. Native hardware traversal for v2 is not implemented
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
 - [Ray path capture](#capture-ray-paths-for-inspection) does not record v2 queries
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
@@ -6332,6 +6429,92 @@ record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
 cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
+
+### Trace analytic spheres and planes
+
+An analytic surface is an exact sphere or an unbounded plane. It has no mesh,
+so a silhouette has no facets and a plane has no edge. Scene query interface v2
+finds analytic surfaces and triangles through the same calls
+([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
+written for v2 needs no change to see them.
+
+**In the editor.** Choose **Add World Preset → Analytic Sphere** or **Analytic
+Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+
+**In the package.** List the providers that the kernel's v2 queries use:
+
+```json
+"scene_interface": {
+  "version": 1,
+  "payload": "main_shaders/payload.slang",
+  "surface_queries": 8,
+  "visibility_queries": 8,
+  "scene_query_providers": ["TriangleBvh", "Analytic"]
+}
+```
+
+| Provider | What it does |
+| --- | --- |
+| `TriangleBvh` | Walks the packed triangle BVH. This is the default when the field is absent. |
+| `TriangleScan` | Tests every packed triangle with the same intersection, coverage and tie rules. Use it as the control for the BVH. |
+| `Analytic` | Tests every analytic surface of the scene. |
+
+Name exactly one triangle provider, and `Analytic` at most once. A closest query
+keeps the nearest answer over one shared interval. Exact ties resolve by source
+identity, then instance, then local feature, across representations. A
+visibility query stops at the first blocker. The list's order changes which
+provider runs first, never a result. A package without the field keeps its
+wrapper bytes and cooked output.
+
+The tie rule needs equal distances. When a mesh lies exactly on an analytic
+plane, the two intersection formulas can round a slanted ray differently, so
+either surface may win from pixel to pixel. Move one of them slightly.
+
+| Convention | Value |
+| --- | --- |
+| Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
+| Plane | Local z = 0, unbounded. The local +Z side is the front. |
+| Mirrored transform | Keeps the same front side. |
+| Ray parallel to a plane | Misses, also when the ray lies in the plane. |
+| Ray inside a sphere | Hits the far side, as a back face. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane. |
+| Bounds | A plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has a plane. |
+| Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
+
+Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
+`EvaluateInteractionMaterial` resolves its material without a triangle.
+
+**Supported materials.** Each surface has one opaque material with constant base
+colour, metallic and roughness. Textures, alpha masks and emission are refused
+when the scene is prepared, and the error names the surface. A scene holds at
+most 256 analytic surfaces. Every query tests all of them, so use few.
+
+**When the provider is missing.** A graph that traces rays without `Analytic`
+would let its rays pass through the surface, so it refuses the World. The
+message names the closest-hit and visibility queries, the instance and both
+repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn off
+**Enabled** on that instance. The viewport keeps its last image. A graph without
+ray passes draws the rest of the World and lists the surfaces under
+[features it does not render](#find-what-a-graph-does-not-render).
+
+Limits of this release:
+
+- Only v2 queries see analytic surfaces. A v1 query, such as `TraceClosest` or a
+  visibility test at an `EdgeHit`, fails with `InterfaceVersion` in a package that
+  declares `Analytic`. The built-in templates use v1.
+- Raster passes, the CPU reference capture, wave power and World power budgets do
+  not draw or measure analytic surfaces. The captures refuse such a World and
+  name the surface.
+- Analytic surfaces are not lights and do not collide in Play. The built-in Raster
+  player does not draw them; Play setup and packaging list each one as left out.
+- v2's own limits on native traversal and
+  [ray path capture](#capture-ray-paths-for-inspection) apply.
+- A packaged World needs at least one mesh besides its analytic surfaces.
+
+The `mixed_query` fixture (`tests/sdk_consumer/rg2/mixed_query`) builds one path
+tracer with next-event estimation and BSDF continuation against the BVH, the scan
+and both provider orders. An independent binary64 CPU oracle replays every query
+and every path vertex, and compares raw linear radiance.
 
 ### Reuse engine shader functions
 
@@ -7175,6 +7358,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
+| Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres and planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
 
 <!-- END GENERATED WORLD FEATURES -->
 
@@ -7281,13 +7465,14 @@ sentence.
 | --- | --- |
 | Visibility budget | A shadow ray exceeds `visibility_queries`, including the polygonal-light template's reservation of two per emissive triangle and one per other light. |
 | Surface or line budget | A ray or line query exceeds `surface_queries` or `line_queries`. |
-| Invalid ray | A ray has a non-unit direction or an invalid distance range. |
+| Invalid ray | A ray has a non-unit direction or an invalid distance range, or a visibility query at a mesh edge [grazes a face or starts where another surface touches](#test-visibility-at-a-diffraction-point). |
 | Traversal | The traversal could not finish, such as a full BVH stack. |
 | Random stream exhausted, invalid argument, light sample | A scene function rejected its input or ran out of random dimensions. |
 | Invalid radiance | A sample returned non-finite or negative radiance. |
 | Interface version | The graph's ray shader package was compiled for another scene interface or scene kernel version than the renderer packs, so its copy of the material evaluator is stale. Rebuild the graph. |
 | Storage capacity | A graph storage buffer, such as hit records or reservoirs, has fewer entries than the pixels that use it. |
 | Stored record | A pass read a hit record, reservoir or visibility-buffer texel that an earlier pass did not write for this pixel, frame or scene. |
+| Hit record | A scene query v2 record or an [`EdgeHit`](#test-visibility-at-a-diffraction-point) is stale, edited or malformed. |
 | Scene data | A scene lookup returned an invalid triangle, surface or material. |
 | Invalid weight | A sampling weight, probability or PDF was non-finite or negative, or zero where it must be positive. |
 | Unspecified | A shader set `queries.HasFailed` directly. |
@@ -8333,6 +8518,8 @@ ludus render-graph verify-bindings out/bound-graphs --world assets/gallery.world
    choice must be allowed and becomes the package's default for the target.
    With `--presented-generation`, the build the viewport shows must match the
    saved sources. Otherwise save, Build & Preview and cook again.
+   A graph with render scripts cooks them too. Add `--shipping` for the build
+   you give to players. See [what ships](#run-render-scripts-in-a-player).
 3. **Read the result.** The JSON result names the package `identity`,
    its `scope` (`project`, `targets` or `choice`) and the binding revision.
    `invalidated` lists each target whose choices, default or runtime
@@ -8365,7 +8552,9 @@ row records its policy source (`legacy`, `shared` or `target`).
 
 **Packaging boundary.** `bindings.json` records format `LudusBoundGraphs`
 version 1, the binding SHA-256, the targets and each graph's root, build
-manifest, generation and source digests. Runtimes are stored once under
+manifest, generation and source digests. A package with render scripts or
+callbacks uses version 2, which adds their payload and build flavor. Runtimes are
+stored once under
 `graphs/` by their SHA-256, each with its resource names. The table
 holds no editor state, absolute path or tool location. Play on Device checks
 its requested root and configuration through the same bindings and records
@@ -8498,7 +8687,10 @@ three. Everything here works with **Properties** hidden.
    endpoint in your own host. The Editor does not run that stub. For C++ that
    the Editor builds and runs, [compute render variables in **View > Logic**](#write-a-render-callback-in-c).
    Those callbacks have no graph endpoint, so Scripts leaves them to Logic.
-5. Pick the trigger and the Worlds or scenes it runs for, then **Add Script**.
+5. Pick the trigger, the Worlds or scenes it runs for and the builds that
+   include it, then **Add Script**. Choose **Development builds only** for a
+   script that measures or reports. A
+   [shipping player](#run-render-scripts-in-a-player) leaves it out.
 
 The node gets a badge below its card. Right-click the node to run, cancel,
 bypass, edit, rebind or remove the script.
@@ -8568,9 +8760,9 @@ samples (1–4096). It reads RGBA8 exports as one mean per channel and Buffers a
 up to 32 values, or as one sum per field beyond that. Buffer writes, other
 formats and render-variable operations are listed with a reason but do not run
 in the preview. Ray-path, capture-profile and library captures use the authored
-values. The [player](../architecture/render-graph-authoring.md#delivery-and-performance-checks)
-does not run render scripts yet. The browser Editor can edit attachments but
-cannot run them.
+values. **Play** and packaged Worlds
+[run the scripts in the player](#run-render-scripts-in-a-player). The browser
+Editor can edit attachments but cannot run them.
 
 **Stable identities.** `GetRenderScriptIdentity` returns the attachment ID, its
 endpoint IDs and its trigger as `<attachment>/<cadence>`. Rebinding, renaming a
@@ -8888,7 +9080,9 @@ of the same type and unit. The host explicitly selects the producer at
 the boundary and calls `Carry` with an increasing serial per destination.
 `Keep` retains the previous value on an unavailable result. `Reset` restores
 the default. No automatic reduction occurs. The schedule below decides when
-operations run; carrying a result stays an explicit host call.
+operations run; carrying a result stays an explicit host call. The
+[first-person player](#run-render-scripts-in-a-player) makes that call after
+each presented render.
 
 The native `ludus_render_variables_tests` fixture compiles a generated header.
 `InstalledToolsTests.test_relocated_render_variables` exercises the installed
@@ -9026,7 +9220,7 @@ native and Luau providers and requires identical results. Linux batch jobs run
 both suites, and `tests/build_contract/windows_qualification.py` requires both
 from the MSVC runtime and AddressSanitizer builds. Browser presets have no
 Catch2, so `tools/web-render-variables-probe` compiles the same test sources
-for Wasm and runs them under Node as `ludus_web_render_variables_tests`. The
+for Wasm against the stand-in in `tools/web-catch2` and runs them under Node as `ludus_web_render_variables_tests`. The
 `WorkerQueue` case is skipped there because the browser build has no worker
 thread; the deferred-job cases still cover `Complete`, `Cancel` and `Retry`.
 The Luau replay is native-only. To run the browser suite:
@@ -9152,7 +9346,13 @@ ludus_add_render_callbacks(game_render_callbacks WORLD assets/title.world.json)
 target_link_libraries(game PRIVATE game_render_callbacks)
 ```
 
-Include `<ludus_render/callbacks.hpp>` and activate
+Add `SHIPPING` to leave out callbacks that the Logic window includes in
+**Development builds only**. A required callback that needs a value from a
+removed one stops the build and names both.
+
+The first-person player links this registry for you when it is
+[built with your project's callbacks](#run-render-scripts-in-a-player). In
+your own player, include `<ludus_render/callbacks.hpp>` and activate
 `ludus::runtime::render_callbacks::Session` with `ludus_render::GetPlan()` and
 a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
 `Advance` and `GetValue` on one thread.
@@ -9161,10 +9361,10 @@ a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
 
 - Callbacks compute on the CPU from variables. Graph ports in the live viewport
   belong to [Luau render scripts](#author-render-scripts-in-the-rendering-workspace),
-  and player scheduling to
-  [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
-  uses one private target and view, and a presentation, render or completion
-  cadence runs only when you choose **Run**.
+  and scheduling with rendered frames to
+  [the player](#run-render-scripts-in-a-player). The preview uses one private
+  target and view, and a presentation, render or completion cadence runs only
+  when you choose **Run**.
 - Luau attachments do not run in this preview.
 - Preview sources can include Ludus SDK and project headers. Other libraries of
   the game are not linked.
@@ -9187,9 +9387,10 @@ involved.
 RS4 supplies the native pieces that turn committed script values into graph
 work. The Editor's live preview changes
 [pass inputs](#author-render-scripts-in-the-rendering-workspace) directly and
-does not call them, and neither does the player. RS6 connects them to packaged
-games. Until then, declare branches and feedback edges in C++ as shown here. The sidecar schema
-for them is not final.
+does not call them, and neither does the
+[first-person player](#run-render-scripts-in-a-player), which drives pass
+inputs the same way. Use these pieces in your own C++ player and declare
+branches and feedback edges as shown here. The sidecar has no schema for them.
 
 **Stage a render on the owner thread**
 
@@ -9266,6 +9467,169 @@ stale renders, feedback eligibility, resets and 1,000 clean renders. The
 Metal test renders per-view exposure, a table update and a 5,003-element
 sum in one submission. It checks the dependencies and culled passes, and
 compares with a static control both bitwise and by CPU and GPU timings.
+
+### Run render scripts in a player
+
+**Play** and packaged Worlds run the scripts of the bound graph. Each World
+that you enter starts its scripts from their declared defaults. Nothing needs
+to be connected by hand.
+
+**Choose what ships**
+
+1. In **Scripts**, choose **Edit Trigger, Targets, Source and Builds…** from
+   the script's menu on the canvas, or **Edit…** in the Scripts view.
+2. Set **Included in**:
+   - **Every build** for a script that the picture or the game needs.
+   - **Development builds only** for a script that measures, watches or reports.
+3. For a C++ callback, select it in **View > Logic**, choose **Edit…** and set
+   the same field.
+
+The sidecar stores the choice as `"purpose": "Development"`. A script without
+the field is required.
+
+| | Play in the Editor, `cook-bindings` | World Release, `cook-bindings --shipping` |
+| --- | --- | --- |
+| Required scripts | Run | Run, with the same values |
+| Development scripts | Run | Removed, with their variables and source digests |
+| Exports that only a removed script reads | Drawn and copied | Removed, with the passes, targets and copies that only they needed |
+| `api.Report` and C++ `Trace` text | Shown over the viewport | Not formatted or shown |
+| Script IDs and paths in the package | IDs of all scripts | IDs of required scripts, for error messages. No development names |
+| Captures, watches and Luau or shader tools | Never packaged | Never packaged |
+
+Shipping never removes the presented image. That is the first color export that
+follows the view size, or the first color export if none does. A shipping cook
+stops when a required script needs a value that only a development script
+produces. The message names both scripts and the variable. Set the producer to
+**Every build**, or give the consumer a default from another source.
+
+A merged ray kernel holds all of its programs. If shipping removes one of
+them, its pass, bindings and dispatches are gone, but its instructions can
+remain in the kernel.
+
+**Measure the picture**
+
+A script can read a small copy of the finished image, for example to adapt the
+exposure of the next frame:
+
+1. On the canvas, add **Upscale — Bilinear** and connect the finished color to
+   its `color`.
+2. Give its `destination` a color Target with a fixed extent, such as 4 × 2.
+3. Connect the Upscale output to a new **Export**.
+4. Read that export with an **EveryRender** script. Write the result to a
+   variable that a **BeforeRender** script reads.
+
+The pass takes one filtered sample per target texel. It does not average the
+whole image. Clustered deferred graphs, such as the default one, accept Upscale
+passes but still draw exactly one scene color pass.
+
+**Cook and play from the command line**
+
+```bash
+ludus render-graph cook-bindings out/play --project . --script-tools "$SDK/share/Ludus/behavior"
+ludus render-graph cook-bindings out/ship --project . --script-tools "$SDK/share/Ludus/behavior" --shipping
+```
+
+`--script-tools` is needed only when a cooked graph has Luau scripts. An
+installed SDK with the Behavior component finds its own tools. The cook compiles
+each script once and writes one logic payload per distinct selection. Worlds
+that share a graph and its scripts share the payload. The table records the
+SHA-256 of every source, the graph artifact and the script compiler.
+
+Pass `--trace-render-logic` to the player to log one `[render-trace]` line for
+each required script when a World starts, before each render and after its
+results arrive. The line holds the activation, the capture identity, the render
+number, the state and the exact output bytes. A development player also logs
+`[render-text]` lines. Traced runs wait for every result, so two runs of the same
+route produce the same lines.
+
+**When scripts run**
+
+| Trigger | In the player |
+| --- | --- |
+| `Activated`, `InputsChanged` | Before the first render of a World, then when a value they read changes |
+| `HostFrame`, `BeforeRender` | Once before each presented render |
+| `EveryRender`, every N renders | After the present, once the copied values arrive |
+| `AfterAccumulation` | Once when the graph has all its samples |
+| `OnDemand`, `RunOnce` | Only from the Editor's **Run**. A development cook keeps them idle. A shipping cook rejects a required one |
+
+The player waits at most 50 ms for the results of the last render. After that
+it drops the read, reports it once and keeps the last values. An output that a
+script does not write also keeps its value. A failed script keeps its accepted
+values and logs its message once. If a required script fails while a World is
+being entered, the current World stays on screen.
+
+Render- and Target-scoped values belong to one activation. A second visit to a
+World starts from the defaults and never sees a result of the first visit.
+Project-scoped values continue when the next World declares the same variable.
+A `--capture-next-frame` launch has its own identity, so its results never mix
+with an ordinary run.
+
+**Use C++ callbacks in the first-person player**
+
+The prebuilt player contains no project code. Build it from source with the
+callbacks of the World that uses them:
+
+```bash
+./scripts/configure macos-clang-development \
+  -DLUDUS_PLAYER_CALLBACKS_PROJECT=/path/to/project \
+  -DLUDUS_PLAYER_CALLBACKS_WORLD=assets/title.world.json
+./scripts/build macos-clang-development
+```
+
+`LUDUS_PLAYER_CALLBACKS_GRAPH`, `LUDUS_PLAYER_CALLBACKS_CONFIGURATION` and
+`LUDUS_PLAYER_CALLBACKS_SHIPPING` select another choice or the shipping flavor.
+The payload names the exact registry that it needs, and one player holds one
+registry. World Release uses the prebuilt player, so it asks you to write the
+required callbacks in Luau.
+
+**Repair a rejected World**
+
+The player checks all logic before it enters a World. A message starts with
+`[render-logic:Status]`.
+
+| Status | Cause | Repair |
+| --- | --- | --- |
+| `Damaged`, `UnsupportedVersion` | The payload is incomplete or from another player version | Cook the bound graphs again |
+| `Stale` | The logic was cooked for another graph artifact or build flavor | Cook the bound graphs again |
+| `MissingProvider` | The player has no Luau provider, or no C++ callbacks | Use a player built with Behavior, or build the callbacks in |
+| `StaleProvider` | The compiler or registry differs from the player's | Cook with the SDK that built the player, or rebuild it |
+| `Capacity` | Not enough memory | Close other apps and play again |
+| `Failed` | A required script failed on its first run | Fix the script named in the log and cook again |
+
+A development script that the player cannot run is skipped with a warning. The
+other scripts still run.
+
+**Platforms**
+
+| Player | Luau scripts | C++ callbacks | Rendered results |
+| --- | --- | --- | --- |
+| macOS first-person player, hosted in the Editor or standalone (Metal) | Yes, with Behavior | Built from source | Yes |
+| macOS World Release (Metal) | Yes, from an SDK that lists `PlayableWorldRenderLogic` | No. Rejected before packaging | Yes |
+| Windows and Linux (D3D12, Vulkan) | No first-person player | In your own player | In your own player, with `ResultReadback` |
+| Browser (WebGPU) | No first-person player | In your own player | In your own player, with `ResultReadback` |
+
+**Limits.** A script drives ToneMap exposure and Accumulate samples. Buffer
+writes and [staged GPU branches](#stage-script-writes-and-optional-gpu-work)
+need your own C++ player. Exports must be `RGBA8Unorm` and arrive as one mean
+per channel. A script receives at most 16 inputs. One World's selection holds
+at most 64 values, counting each written graph input.
+
+**Check the evidence**
+
+```bash
+cmake --build --preset macos-clang-development --target ludus_first_person_player ludus_player_render_logic_tests ludus_editor_tests
+ctest --preset macos-clang-development -R '^ludus_(first_person_world_render_logic|player_render_logic_tests)$' --output-on-failure
+```
+
+The first test shares one graph between two Worlds. It plays the same route in
+an Editor viewport and a relocated player, and requires equal values. The
+relocated player repeats the route with a shipping cook, which must give equal
+values and pixels with no text and a smaller graph. The test also starts one
+World in a moved World Release app and requires a rejection for damaged, stale
+and unsupported logic. The second runs the same schedule with native callbacks and
+Luau without a GPU. `scripts/python/test_render_graph_logic_cook.py` checks that
+a shipping cook removes only the passes that development exports needed and
+leaves every other pass unchanged.
 
 ### World viewport output selector
 
@@ -15556,7 +15920,8 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`, `wave_sampling.slang`,
+`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`,
+`scene_edge_visibility.slang`, `wave_sampling.slang`,
 `wave_polarization.slang` and `spectral_sensor.slang`, which the Editor's Shader API
 panel lists.
 [Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
@@ -15571,6 +15936,7 @@ helpers.
 | `BeginWaveConnectionField(source, receiver, wavelengthWorld, isVisible)` / `BeginDistantWaveConnectionField(propagation, receiver, wavelengthWorld, isVisible)` | A connection holding its direct field: `(1, 0)` when the straight connection is visible, otherwise zero. The distant form takes a directional light's unit propagation direction |
 | `AddUtdEdgeToWaveConnectionField(inout connection, edge)` | Add one edge's diffracted field. Returns whether the edge diffracts this connection |
 | `MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, point, out edgeHit)`, `IsEdgeHitCurrent(scene, edgeHit)` | [Check a diffraction point](#check-a-diffraction-point-on-a-mesh-edge) against the mesh edge it lies on and name the triangles that meet there, without a ray query |
+| `TestVisibility(scene, inout queries, edgeHit, light)`, `TestVisibilityToEdge(scene, inout queries, receiver, edgeHit)` | [Test the two legs](#test-visibility-at-a-diffraction-point) of a diffraction path, from the edge to a light sample and from a surface hit to the edge |
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
 | `EvaluateWaveFreeSpaceFieldDoubleFloat(source, receiver, wavelengthWorld)` | `DoubleFloat` counterpart of `EvaluateWaveFreeSpaceField` for compute and ray passes: computes distance and fractional cycles in ~48-bit precision from `float32` positions so propagation phase stays accurate over thousands of wavelengths on Metal and WebGPU |
@@ -15661,8 +16027,8 @@ when their corner positions are bit-for-bit equal.
 
 `AddUtdEdgeToWaveConnectionField` evaluates an unoccluded edge. It does not trace
 the diffracted path from the source through the diffraction point to the receiver.
-Test that path's visibility yourself when other geometry may block it, and add the
-field only when it is clear.
+When other geometry may block it, [test both legs](#test-visibility-at-a-diffraction-point)
+and add the field only when they are clear.
 
 #### Check a diffraction point on a mesh edge
 
@@ -15704,12 +16070,64 @@ no longer have the stored instance and corners. It reads only the named triangle
 so it cannot notice a new face joining the edge.
 
 Admitting the edge as a silhouette of the source's exterior sector stays with the
-UTD solver. Visibility from a checked edge to the light and to the sensor is
-[proposed](../architecture/shared-scene-shader-contract.md#construct-a-checked-edge)
-(issue 3942). The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
+UTD solver. The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
 records agree on every classification, face, instance, generation and hierarchy
 cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
-that parity has run.
+that parity has run. The fixture's `Records` configuration passes the records
+through an ordered structured Buffer, the form WebGPU and Direct3D 12 can cook.
+
+#### Test visibility at a diffraction point
+
+A diffraction path has two legs: from the light to the edge point and from the edge
+point to the receiver. Trace each one with the checked `EdgeHit`:
+
+```slang
+bool isPathClear =
+    TestVisibility(scene, queries, edgeHit, light) == SceneQuery::Miss &&
+    TestVisibilityToEdge(scene, queries, hit, edgeHit) == SceneQuery::Miss;
+if (queries.HasFailed == false && isPathClear == true)
+    AddUtdEdgeToWaveConnectionField(connection, edge);
+```
+
+In LUSL, name the arguments: `TestVisibility(scene = scene, queries <=> queries,
+receiver = edgeHit, light = light)` and `TestVisibilityToEdge(scene = scene, queries
+<=> queries, receiver = hit, edge = edgeHit)`.
+
+- `light` is the same `IncidentLightSample` or `LightSample` you use for the direct
+  path. For a point light or a mesh sample only its endpoint is read, so a sample
+  drawn at the receiver can be reused here. An infinite light uses its direction.
+- `receiver` in `TestVisibilityToEdge` is a `SurfaceHit`; the ray starts at
+  `SpawnSurfaceRay`'s offset. It needs no light sample or PDF.
+- `Miss` means clear, `Surface` means blocked. Each traced leg spends one visibility
+  query, so allow two per edge in `scene_interface.visibility_queries`.
+- The edge point never moves. Keep using the geometric source, edge point and receiver
+  for the field's phase and distances.
+
+The edge's own faces cannot block a leg that only touches them at the edge. The query
+proves that from error bounds before it skips them, and every other triangle still
+blocks, including alpha-masked surfaces, other instances and a sheet close to a face.
+When it cannot decide, it returns `Failure` and the pixel names the reason:
+
+| Reason | Cause | Repair |
+| --- | --- | --- |
+| Invalid ray | The leg runs along the edge, into the plane of one of its faces, or so close to that plane that contact extends to a vertex or to the other endpoint; the endpoints coincide; or another surface touches the edge point, such as a coincident instance or a T-junction | Skip this edge for that light or receiver. Weld meshes that share the edge, or separate surfaces that only touch it |
+| Hit record | The `EdgeHit` is from another scene generation, was edited or no longer names every face of the edge | Call `MakeEdgeHit` again in the current scene and pass its `Ready` result unchanged |
+| Invalid argument | The `EdgeHit` or `SurfaceHit` is not valid, or a light's triangle is out of range | Check for `WaveQuery::Ready` and `SceneQuery::Surface` first |
+| Traversal | The hierarchy walk filled its stack | Reduce the scene's hierarchy depth, for example by splitting very large meshes |
+
+A failed leg is not a shadow: discard the sample instead of treating it as blocked.
+The bounds grow with distance from the world origin, because `float32` positions are
+coarser there. Corner diffraction, analytic shapes and paths over several edges are
+not supported.
+
+The `edge_visibility` fixture runs 61 cases at four scales and positions through the
+compute BVH, triangle loop and native traversals. Its records match an independent
+CPU scan of every triangle; the [GPU coverage ledger](gpu-coverage-ledger.md) lists
+the backends. The `Records` and `RecordsLoop` configurations use an ordered
+structured Buffer for WebGPU and Direct3D 12, and a
+[browser probe](tools/web-browser-tests.md#edge-record-parity-on-webgpu) runs them on
+WebGPU. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
+has the full rules.
 
 #### Toggle RGB and Wave with a Graph setting
 

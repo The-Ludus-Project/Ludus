@@ -21,6 +21,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 namespace
 {
 using namespace ludus::content::procedural;
@@ -491,6 +493,50 @@ TEST_CASE("EG0 declares complete per-channel contract metadata for terrain and c
     CHECK(climateDescriptor.MissingPolicy.Kind == EnvironmentFieldMissingPolicyKind::OptionalNeutral);
     CHECK(climateDescriptor.SourceRevision == 4);
     CHECK(climateDescriptor.SourceName.GetView() == "climate.alpine");
+}
+
+TEST_CASE("EG0 maps lattice addresses to World positions and back", "[procedural][environment][eg0]")
+{
+    const terrain::TerrainFieldGrid grid{ .Columns = 9, .Rows = 5, .SpacingXMetres = 2.0F, .SpacingZMetres = 4.0F };
+    const Array<float32> elevations(terrain::GetTerrainSampleCount(grid), 12.0F);
+    const EnvironmentTerrainSource source
+    {
+        .SourceRevision = 1,
+        .Grid = grid,
+        .DomainOriginSample = {-4, -2},
+        .WorldOriginXMetres = 100.0,
+        .WorldOriginZMetres = -50.0,
+        .ElevationMetres = elevations.AsView(),
+        .ShouldComputeDrainage = false,
+    };
+    EnvironmentFieldSet tile;
+    REQUIRE(TryBuildEnvironmentTileFieldSet({ .TerrainOrNull = &source },
+                                            { .TileOriginSample = {-2, -1}, .TileCellsX = 4, .TileCellsZ = 2 },
+                                            tile) == EnvironmentFieldStatus::Success);
+    CHECK(tile.GetGridRegion().Minimum.X == -2);
+    CHECK(tile.GetGridRegion().Maximum.Z == 1);
+    CHECK(tile.GetDomainRegion().Minimum.Z == -2);
+    CHECK(tile.GetDomainRegion().Maximum.X == 4);
+
+    float64 worldX = 0;
+    float64 worldZ = 0;
+    // Positions cover the whole domain, also outside the tile.
+    REQUIRE(tile.TryGetSampleWorldPosition({-4, 2}, worldX, worldZ) == EnvironmentFieldStatus::Success);
+    CHECK(worldX == 92.0);
+    CHECK(worldZ == -42.0);
+    CHECK(tile.TryGetSampleWorldPosition({5, 0}, worldX, worldZ) == EnvironmentFieldStatus::OutsideDomain);
+    CHECK(worldX == 92.0);
+
+    terrain::TerrainSampleAddress sample{};
+    REQUIRE(tile.TryFindNearestGridSample(97.2, -51.9, sample) == EnvironmentFieldStatus::Success);
+    CHECK(sample.X == -1);
+    CHECK(sample.Z == 0);
+    CHECK(tile.TryFindNearestGridSample(92.0, -50.0, sample) == EnvironmentFieldStatus::OutsideDomain);
+    CHECK(tile.TryFindNearestGridSample(std::numeric_limits<float64>::infinity(), 0.0, sample) ==
+          EnvironmentFieldStatus::NonFiniteInput);
+    CHECK(sample.X == -1);
+    const EnvironmentFieldSet empty;
+    CHECK(empty.TryFindNearestGridSample(0.0, 0.0, sample) == EnvironmentFieldStatus::MissingRequiredSource);
 }
 
 TEST_CASE("EG0 excludes live weather ticks and runtime overrides from static climate normals and cache keys",

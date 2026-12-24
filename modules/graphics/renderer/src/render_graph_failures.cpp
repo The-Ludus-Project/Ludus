@@ -153,7 +153,10 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
         case RenderGraphFailureReason::LineBudget:
             return "A shader made more line visibility queries than scene_interface.line_queries allows.";
         case RenderGraphFailureReason::InvalidRay:
-            return "A shader traced a ray with a non-unit direction or an invalid distance range.";
+            return "A shader traced a ray with a non-unit direction or an invalid distance range, or a visibility "
+                   "query at a mesh edge (EdgeHit) grazed or ran along a face of that edge, had coincident endpoints, "
+                   "or found another surface touching the edge point. Skip a diffraction edge when the light or the "
+                   "receiver lies in the plane of one of its faces, and weld or separate meshes that touch at it.";
         case RenderGraphFailureReason::Traversal:
             return "Ray traversal could not finish, for example because the scene's BVH is deeper than its stack.";
         case RenderGraphFailureReason::RandomExhausted:
@@ -174,7 +177,9 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
         case RenderGraphFailureReason::HitRecord:
             return "A scene query v2 hit record or interaction came from another scene generation, named an unknown "
                    "representation or codec, or held a malformed payload. Store records with EncodeSceneHitRecord "
-                   "in the same frame that decodes them, and keep the producer and reader passes in one graph.";
+                   "in the same frame that decodes them, and keep the producer and reader passes in one graph. A "
+                   "visibility query also reports it for an EdgeHit that is stale or edited: call MakeEdgeHit again "
+                   "in the current scene and pass its Ready result unchanged.";
         case RenderGraphFailureReason::InvalidWeight:
             return "A sampling weight, probability or PDF was non-finite or negative, or zero where it must be "
                    "positive.";

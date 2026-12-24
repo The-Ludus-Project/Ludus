@@ -19,6 +19,7 @@ from . import render_graph_forward as forward
 from . import render_graph_buffers as buffers
 from . import render_graph_quality as quality
 from . import render_graph_settings as settings
+from .render_graph_strip import strip_exports
 
 MAX_PASSES = 16
 MAX_RESOURCES = 32
@@ -533,6 +534,8 @@ SCENE_RESOURCE_LIGHT_TRANSFORMER = 4
 # table (ApplyAerialPerspective) of the linked ray kernel. docs/development/render-graph-authoring.md#world-features.
 SCENE_RESOURCE_ATMOSPHERE_SKY = 8
 SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16
+# The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers).
+SCENE_RESOURCE_ANALYTIC_QUERIES = 32
 RESOURCE_FIELD_COUNT = 9
 RESOURCE_RECORD_BYTES = RESOURCE_FIELD_COUNT * 4
 PASS_RECORD_BYTES = 26 * 4
@@ -669,7 +672,36 @@ def _stage_program(package, key, profile, technique, label):
     return matches[0]
 
 
-def _runtime_contents(path, configuration):
+def script_interface(plan):
+    """Runtime indices of the graph values that render scripts name by authored ID (RS6).
+
+    `inputs` maps a ToneMap or Accumulate node to the cooked pass that applies it and its authored value.
+    `resources` maps a resource name to its runtime record.
+    """
+    inputs = {}
+    for index, operation in enumerate(runtime_operations(plan)):
+        for key, value in (('tone_mapping', 'exposure'), ('accumulation', 'samples')):
+            if key in operation:
+                inputs[operation[key]['id']] = {'pass': index, 'port': value, 'authored': operation[key][value],
+                                                'denoised': 'denoising' in operation}
+    return {'semantic_digest': plan['semantic_digest'], 'inputs': inputs,
+            'resources': {name: index for index, name in enumerate(lowered_resources(plan))}}
+
+
+def validate_forward_passes(passes, is_clustered, configuration):
+    """Require opaque scene passes with the whole Scene, and at least one that draws color.
+
+    An Upscale pass reads a finished image, not the Scene. RenderGraph::Initialize and Update skip it too.
+    """
+    allowed = {'ColorAndDepth', 'DepthOnly'} if is_clustered else {'ColorAndDepth'}
+    scene = [item for item in passes if item['SourceColor'] == ABSENT]
+    build.require(any(item['Program'] == 'ColorAndDepth' for item in scene) and
+                  all(item['Program'] in allowed and item['SceneData'] == graph.scene_bundle.ALL_DATA
+                      for item in scene),
+                  'Capability', configuration, 'forward-lit requires opaque color passes with the complete Scene bundle')
+
+
+def _runtime_contents(path, configuration, dropped_exports=()):
     """Lower one verified static generation into numeric plan records and stage artifacts.
 
     Shared by the compiled-header and runtime-package emitters, so both carry the
@@ -679,6 +711,9 @@ def _runtime_contents(path, configuration):
     package = build.verify_package(path)
     build.require(package['id'] == 'RendererStaticBuild', 'Configuration', package['id'],
                   'use an explicitly authored --renderer-static build manifest')
+    if dropped_exports:
+        package = {**package, 'plans': [strip_exports(plan, dropped_exports) if plan['configuration'] == configuration
+                                        else plan for plan in package['plans']]}
     plan, resources, passes, cameras = lower_plan(package, configuration)
     has_visibility = any(p.get('Visibility', ABSENT) != ABSENT for p in passes)
     sampled_texture_count = max((1 + len(p.get('AdditionalSampledTextures', ())) for p in passes
@@ -734,10 +769,7 @@ def _runtime_contents(path, configuration):
                   for operation in runtime_operations(plan))),
                   'Capability', configuration, 'RGBA16Float attachments require a flat raster-only configuration.')
     if has_forward:
-        allowed = {'ColorAndDepth', 'DepthOnly'} if is_clustered_forward else {'ColorAndDepth'}
-        build.require(any(p['Program'] == 'ColorAndDepth' for p in passes) and
-                      all(p['Program'] in allowed and p['SceneData'] == graph.scene_bundle.ALL_DATA for p in passes),
-                      'Capability', configuration, 'forward-lit requires opaque color passes with the complete Scene bundle')
+        validate_forward_passes(passes, is_clustered_forward, configuration)
         # A depth-only prepass has no lighting and never connects Baked Lighting.
         bake_modes = {operation.get('baked_lighting', False) for operation in plan['passes']
                       if operation['kind'] == 'Raster' and operation.get('configuration') != 'DepthOnly'}
@@ -861,6 +893,8 @@ def _runtime_contents(path, configuration):
     has_ltc_table = uses_scene_slot(ray.LTC_TABLE_SLOT, 'ltc_table')
     has_atmosphere_sky = uses_scene_slot(ray.ATMOSPHERE_SKY_SLOT, 'atmosphere_sky')
     has_aerial_perspective = uses_scene_slot(ray.AERIAL_PERSPECTIVE_SLOT, 'aerial_perspective')
+    has_analytic_queries = ray.TECHNIQUE in selected_techniques and any(
+        recipe.get('analytic_queries', False) for recipe in ray_recipes)
     failure_profiles = {any(entry['binding'] == ray.FAILURE_SLOT for entry in item['descriptor']['interface']['entries'])
                         for key, item in artifacts.items() if key[0] == 'RayTracing' and key[1] == 'compute'}
     build.require(len(failure_profiles) <= 1, 'ShaderInterface', 'failure_summary',
@@ -895,7 +929,7 @@ def _runtime_contents(path, configuration):
                 and recipe.get('clustered_deferred', False)]
     can_refine = bool(deferred) and all(recipe.get('point_shadow_face_refinement', False) for recipe in deferred)
     return {'clustered_deferred': bool(deferred), 'point_shadow_face_refinement': can_refine,
-            'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
+            'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'analytic_queries': has_analytic_queries, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
             'cameras': cameras, 'camera_targets': camera_targets, 'artifacts': artifacts,
             'uniform_values': value_count, 'bindings': bindings, 'blocks': blocks, 'fields': fields,
             'storage_buffers': storage_buffers, 'uniform_interface': uniform_interface,
@@ -1131,6 +1165,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.HasAtmosphereSky = true;')
     if contents.get('aerial_perspective', False):
         lines.append('    result.HasAerialPerspective = true;')
+    if contents.get('analytic_queries', False):
+        lines.append('    result.HasAnalyticQueries = true;')
     # Generated headers always link the current ray kernel, which dispatches the uniform's tile region.
     if any(operation['kind'] == 'RayTracing' for operation in contents['plan']['passes']):
         lines.append('    result.HasRayTiles = true;')
@@ -1347,7 +1383,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                 (SCENE_RESOURCE_FAILURE_SUMMARY if contents.get('failure_summary', False) else 0) |
                 (SCENE_RESOURCE_LIGHT_TRANSFORMER if contents.get('light_transformer', False) else 0) |
                 (SCENE_RESOURCE_ATMOSPHERE_SKY if contents.get('atmosphere_sky', False) else 0) |
-                (SCENE_RESOURCE_AERIAL_PERSPECTIVE if contents.get('aerial_perspective', False) else 0))
+                (SCENE_RESOURCE_AERIAL_PERSPECTIVE if contents.get('aerial_perspective', False) else 0) |
+                (SCENE_RESOURCE_ANALYTIC_QUERIES if contents.get('analytic_queries', False) else 0))
     data += u32(*contents.get('capture_warmup_samples', [0] * ray.MAX_RAY_PROGRAMS))
     keys = sorted(contents.get('recipe_keys', []),
                   key=lambda row: (PROGRAM_CODES[row['program']], TARGET_CODES[row['profile']]))
@@ -1455,8 +1492,8 @@ def encode_resource_names(contents, *, runtime_identity=""):
     return (json.dumps(document, indent=2, sort_keys=True) + '\n').encode()
 
 
-def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False):
-    contents = _runtime_contents(path, configuration)
+def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=()):
+    contents = _runtime_contents(path, configuration, dropped_exports)
     build.require(not contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'diagnostic ray path capture builds are never cooked into runtime packages')
     build.require(not contents['capture_profile'], 'Capability', 'capture profile',
@@ -1475,19 +1512,22 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
             'generation': contents['generation'], 'interface_identity': contents['interface_identity'],
             'sha256': build.digest(data), 'bytes': len(data), 'resources': len(contents['resources']), 'passes': len(contents['passes']),
             'uniform_values': contents['uniform_values'], 'uniform_bindings': len(contents['bindings']),
-            'stages': len(contents['artifacts']), 'profiles': sorted({key[2] for key in contents['artifacts']})}
+            'stages': len(contents['artifacts']), 'profiles': sorted({key[2] for key in contents['artifacts']}),
+            'script_interface': script_interface(contents['plan'])}
 
 
-def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False):
+def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=()):
     """Write a runtime-loadable generation for atomic activation (RG3).
 
     Contains the same plan records, uniform tables, stage artifacts and interface
     identity as emit_runtime's header, without a source parser or shader compiler
     at runtime. The destination is replaced atomically only after full package
-    verification.
+    verification. dropped_exports names diagnostic exports a shipping cook removes with
+    every pass that only they need (render_graph_strip).
     """
     try:
-        return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback)
+        return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback,
+                             dropped_exports=dropped_exports)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

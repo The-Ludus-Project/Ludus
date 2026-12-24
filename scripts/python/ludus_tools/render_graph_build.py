@@ -470,7 +470,8 @@ def validate_manifest(value, *, check_ray_targets=True):
             if scene_interface is not None:
                 keys(scene_interface, ('version', 'surface_queries', 'visibility_queries'), 'scene interface',
                      ('payload', 'local_payload_bytes', 'visibility_buffer', 'line_queries', 'line_traversal',
-                      'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking'))
+                      'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking',
+                      'scene_query_providers'))
                 if 'visibility_buffer' in scene_interface:
                     require(type(scene_interface['visibility_buffer']) is bool, 'Schema', 'visibility_buffer', 'Boolean required')
                 # Optional and additive: stages the projected-solid-angle, LTC, reservoir and LTC-table helpers.
@@ -500,6 +501,9 @@ def validate_manifest(value, *, check_ray_targets=True):
                 # Optional: an absent kernel linking means one merged kernel per ray profile.
                 if 'kernel_linking' in scene_interface:
                     enum(scene_interface['kernel_linking'], ray.KERNEL_LINKINGS, 'kernel_linking')
+                # Optional: absent providers mean the packed triangle BVH alone.
+                if 'scene_query_providers' in scene_interface:
+                    ray.validate_query_providers(scene_interface['scene_query_providers'], sys.modules[__name__])
                 if 'payload' in scene_interface:
                     require(type(scene_interface['payload']) is str and
                             scene_interface['payload'].endswith(('.slang', '.lusl')),
@@ -939,6 +943,25 @@ def checked_cache(path, expected):
         return None
 
 
+# Windows refuses to replace a file while another program briefly has it open. The Editor's own file
+# watcher does this; measured refusals cleared within 0.4 seconds.
+REPLACE_RETRY_SECONDS = 2.0 if os.name == 'nt' else 0.0
+REPLACE_RETRY_INTERVAL_SECONDS = 0.01
+
+
+def _replace(source, destination):
+    """Replace a file, waiting out a short sharing refusal on Windows; a lasting refusal is raised."""
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(REPLACE_RETRY_INTERVAL_SECONDS)
+
+
 def atomic(path, data):
     """Same-directory replacement; publication pointer is written last."""
     descriptor, temp = tempfile.mkstemp(prefix='.rg1-', dir=path.parent)
@@ -947,7 +970,7 @@ def atomic(path, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        _replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -1298,7 +1321,7 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
              for c in library.assets[graph_path]['configurations']]
     # Provider passes become Custom traversals of generated, lowered entries before any variant is formed.
     snapshot.query_bindings = query_slots.resolve(plans, value, snapshot, Path(helper).resolve(), sys.modules[__name__],
-                                                  luslc=luslc, style=lusl_style)
+                                                  package=library.assets[graph_path]['id'], luslc=luslc, style=lusl_style)
     # Lowering checks every LUSL program, including one whose pass no selected route schedules.
     language_programs = {identity for identity, program in programs.items()
                          if language.is_language_source(program['source'])}
@@ -1847,6 +1870,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                                               in sorted(profile['program_computes'].items())]
                             if profile['light_transformer_programs']:
                                 record['light_transformer_programs'] = profile['light_transformer_programs']
+                            if ray.has_analytic_queries(technique.get('scene_interface', {})):
+                                record['analytic_queries'] = True
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)
                             from . import render_graph_settings
                             record['capture_warmup_samples'] = [

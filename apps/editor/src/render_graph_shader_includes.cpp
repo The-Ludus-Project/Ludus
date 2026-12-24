@@ -15,7 +15,8 @@ bool IsProvidedRenderGraphLuslHeader(const QString& name)
            name == QStringLiteral("ray_shader.luslh") || name == QStringLiteral("scene_shader.luslh") ||
            name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("foundation_math.luslh") ||
            name == QStringLiteral("scene_triangle_queries.luslh") ||
-           name == QStringLiteral("spatial_antialiasing.luslh");
+           name == QStringLiteral("triangle_loop_queries.luslh") ||
+           name == QStringLiteral("compute_bvh_queries.luslh") || name == QStringLiteral("spatial_antialiasing.luslh");
 }
 
 QString ResolveRenderGraphSourcePath(const QString& owner, const QString& path)

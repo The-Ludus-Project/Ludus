@@ -1,0 +1,29 @@
+// Ludus.ComputeBvh, an engine query provider of the Algorithm Library (query_providers.json): the
+// closest and opaque triangle queries of scene_triangle_queries.luslh answered by the renderer's packed
+// binned-SAH BVH in ordinary compute. It reads the Triangles and BvhNodes resources. A traversal stack
+// overflow returns QUERY_FAILED_TRIANGLE; no other query is substituted. A package binds it by
+// implementation ID; copy it into a project to change it.
+// See docs/development/render-graph-authoring.md#use-the-algorithm-library.
+#pragma once
+#include "scene_triangle_queries.luslh"
+
+/// Closest and opaque queries by BVH traversal, for scenes too large to scan.
+struct ComputeBvhQueries : TriangleQueries
+{
+    Hit Closest(in float32x3 originWorld,
+                in float32x3 directionWorld,
+                in float32 nearDistanceWorld,
+                in float32 farDistanceWorld)
+    {
+        return TraceComputeBvh(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, false,
+                               uint32x2(QUERY_MISS_TRIANGLE, QUERY_MISS_TRIANGLE));
+    }
+    Hit Opaque(in float32x3 originWorld,
+               in float32x3 directionWorld,
+               in float32 nearDistanceWorld,
+               in float32 farDistanceWorld)
+    {
+        return TraceComputeBvh(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, true,
+                               uint32x2(QUERY_MISS_TRIANGLE, QUERY_MISS_TRIANGLE));
+    }
+};

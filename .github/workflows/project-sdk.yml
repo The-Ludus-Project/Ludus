@@ -161,6 +161,8 @@ jobs:
           /tmp/ludus-venv/bin/ludus --json render-graph validate /tmp/ludus-rg0-depth/main.lurender.json
           /tmp/ludus-venv/bin/ludus render-graph validate /tmp/ludus-rg0-depth/rasterize.lurender.json --library
           /tmp/ludus-venv/bin/ludus render-graph new-build /tmp/ludus-rg0-depth/main.lurender.json --profiles spirv wgsl glsl
+          /tmp/ludus-venv/bin/ludus render-graph new /tmp/ludus-rg1-template --template compute-ray-tracing --output offscreen --renderer-static --profiles spirv
+          /tmp/ludus-venv/bin/python -c "from ludus_tools import render_graph as graph; from ludus_tools.render_graph_templates import TEMPLATES, template_files; print('packaged templates:', len([template_files(name, ('spirv',), graph) for name in TEMPLATES]))"
           /tmp/ludus-venv/bin/python -c "import ludus_tools, sys; mods=[m for m in sys.modules if 'PyQt' in m or 'PySide' in m or m=='engine']; assert mods==[], mods; print('no Qt/engine imports')"
       - name: Run host-tooling unit/integration tests
         if: steps.scope.outputs.native_required == 'true'
@@ -182,10 +184,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests install on Ubuntu only; macOS installs run in the queue
-        # and on main. Use supported runners with explicit Intel coverage.
+        # Pull requests install on Ubuntu only. A batch's macOS native job installs on
+        # ARM (scripts/ci/macos_native.py, butler-install), so a batch asks for no ARM
+        # runner here. Use supported runners with explicit Intel coverage.
         # https://github.com/actions/runner-images/issues/13518
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15", "macos-15-intel"]') }}
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || inputs.batch_sha && '["ubuntu-24.04", "macos-15-intel"]' || '["ubuntu-24.04", "macos-15", "macos-15-intel"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

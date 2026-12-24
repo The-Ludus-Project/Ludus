@@ -46,14 +46,14 @@ public:
     ViewportProjectGraph(const ViewportProjectGraph&) = delete;
     ViewportProjectGraph& operator=(const ViewportProjectGraph&) = delete;
 
-    /// Load packagePath and wait until it presented the preview's scene from its camera.
+    /// Stage packagePath with the preview's scene and camera as revision 1. Tick the graph to draw it, or to have it
+    /// refuse the scene.
     /// @param shouldForceRaster Draw the raster fallback, which a window comparison captures as one frame.
-    [[nodiscard]] bool Present(const RenderPreview& preview,
-                               const QString& packagePath,
-                               bool shouldForceRaster,
-                               const QSize& extent,
-                               foundation::int32 timeoutMilliseconds,
-                               QString& outError)
+    [[nodiscard]] bool TryStage(const RenderPreview& preview,
+                                const QString& packagePath,
+                                bool shouldForceRaster,
+                                const QSize& extent,
+                                QString& outError)
     {
         RenderGraphPreview& graph = *mWorkspace.GetPreviewOrNull();
         graph.SetForceRaster(shouldForceRaster);
@@ -75,6 +75,23 @@ public:
             return false;
         }
         graph.SetExtraction(extraction);
+        return true;
+    }
+
+    /// Stage packagePath and wait until it presented the preview's scene from its camera.
+    /// @param shouldForceRaster Draw the raster fallback, which a window comparison captures as one frame.
+    [[nodiscard]] bool Present(const RenderPreview& preview,
+                               const QString& packagePath,
+                               bool shouldForceRaster,
+                               const QSize& extent,
+                               foundation::int32 timeoutMilliseconds,
+                               QString& outError)
+    {
+        if (TryStage(preview, packagePath, shouldForceRaster, extent, outError) == false)
+        {
+            return false;
+        }
+        RenderGraphPreview& graph = *mWorkspace.GetPreviewOrNull();
         const bool hasPresented = QTest::qWaitFor(
             [&graph]() {
                 graph.Tick();

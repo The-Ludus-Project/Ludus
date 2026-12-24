@@ -244,6 +244,29 @@ void PackGpuProgram(const content::scene_format::MaterialProgram& program, math:
         word += LUDUS_GPU_PREVIEW_PROGRAM_LOBE_WORDS;
     }
 }
+/// Write one analytic surface's LUDUS_GPU_PREVIEW_ANALYTIC_WORDS words (renderer_gpu_preview_layout.h).
+void PackGpuAnalyticSurface(const internal::ReferenceAnalyticSurface& analytic, math::Vector4* outWords) noexcept
+{
+    const AnalyticSurface& surface = analytic.Surface;
+    const math::Affine3& map = surface.ShapeToWorld;
+    // The inverse transpose's columns are the inverse's rows.
+    outWords[0] = GpuVector(analytic.NormalWorldMatrix.Columns[0]);
+    outWords[1] = GpuVector(analytic.NormalWorldMatrix.Columns[1]);
+    outWords[2] = GpuVector(analytic.NormalWorldMatrix.Columns[2]);
+    outWords[LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD] = {
+        GpuBits(static_cast<uint32>(surface.Kind)),
+        GpuBits(analytic.Instance),
+        GpuBits(static_cast<uint32>(surface.SourceId)),
+        GpuBits(static_cast<uint32>(surface.SourceId >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT))};
+    math::Vector4* shapeToWorld = outWords + LUDUS_GPU_PREVIEW_ANALYTIC_SHAPE_TO_WORLD_WORD;
+    shapeToWorld[0] = {map.Columns[0].X, map.Columns[1].X, map.Columns[2].X, map.Translation.X};
+    shapeToWorld[1] = {map.Columns[0].Y, map.Columns[1].Y, map.Columns[2].Y, map.Translation.Y};
+    shapeToWorld[2] = {map.Columns[0].Z, map.Columns[1].Z, map.Columns[2].Z, map.Translation.Z};
+    outWords[LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD] = {GpuBits(analytic.SurfaceIndex),
+                                                          GpuBits(surface.MaterialIndex),
+                                                          GpuBits(analytic.MaterialKind),
+                                                          0};
+}
 Status PackGpuScene(const ReferenceJob& job,
                     bool shouldPackVisibility,
                     bool shouldPartitionNativeOpacity,
@@ -284,7 +307,8 @@ Status PackGpuScene(const ReferenceJob& job,
             programWords += CountGpuProgramWords(surface.Program);
         }
     }
-    const uint64 sizeWide = programsWide + programWords;
+    const uint64 analyticsWide = programsWide + programWords;
+    const uint64 sizeWide = analyticsWide + uint64(job.AnalyticSurfaces.GetSize()) * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
     if (sizeWide > ~uint32{0})
     {
         return Status::CapacityExceeded;
@@ -596,8 +620,14 @@ Status PackGpuScene(const ReferenceJob& job,
     }
     data[static_cast<usize>(luminairesWide)] = {GpuBits(job.LuminaireCount),
                                                 job.Description.EnvironmentCoherenceWidthMeters,
-                                                0,
-                                                0};
+                                                GpuBits(static_cast<uint32>(job.AnalyticSurfaces.GetSize())),
+                                                GpuBits(static_cast<uint32>(analyticsWide))};
+    for (usize i = 0; i < job.AnalyticSurfaces.GetSize(); ++i)
+    {
+        PackGpuAnalyticSurface(job.AnalyticSurfaces[i],
+                               data.GetData() + static_cast<usize>(analyticsWide) +
+                                   i * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS);
+    }
     for (usize i = 0; i < job.LuminaireCount; ++i)
     {
         const PanelLuminaire& luminaire = job.Luminaires[i];

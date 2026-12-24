@@ -500,8 +500,8 @@ class RequiredGateTests(unittest.TestCase):
                 workflow = path.read_text()
                 triggers = workflow.split("\npermissions:", 1)[0]
                 self.assertNotIn("merge_group", workflow)
-                if path.name == "develop-cache.yml":
-                    # Only the cache warmer reacts to develop pushes.
+                if path.name in {"develop-cache.yml", "batch-start.yml"}:
+                    # Only the cache warmer and the batch starter react to develop pushes.
                     self.assertIn("\n  push:\n    branches: [develop]\n", triggers)
                     self.assertNotRegex(triggers, r"(?m)^  (pull_request|pull_request_target|merge_group|workflow_call):")
                     continue
@@ -520,27 +520,19 @@ class RequiredGateTests(unittest.TestCase):
                                        workflow, re.MULTILINE))
         conditions = dict(re.findall(r"^  ([a-z][a-z0-9-]*):\n(?:    .*\n)*?    if: (.*)$",
                                      workflow, re.MULTILINE))
-        # These are all reusable workflows with ARM jobs. Native (at most two ARM runners)
-        # starts at capture beside the short chain, which runs one workflow at a time, so
-        # the batch asks for at most three ARM runners and no short job waits for native.
-        self.assertEqual(dependencies["native"], "snapshot")
-        self.assertEqual(dependencies["threading"], "[snapshot]")
-        for previous, current in (("threading", "sdk"), ("sdk", "wiki-macos")):
-            with self.subTest(workflow=current):
-                self.assertEqual(dependencies[current], f"[snapshot, {previous}]")
-        for name in ("threading", "sdk", "wiki-macos"):
+        # Only native asks for ARM runners, at most three, so every suite starts at capture
+        # and none waits for or hides another. Promotion requires every result.
+        for name in ("native", "sdk", "browser", "windows", "recovery", "wiki", "wiki-macos-intel",
+                     "threading-windows"):
             with self.subTest(workflow=name):
-                self.assertEqual(conditions[name],
-                                 "${{ !cancelled() && needs.snapshot.outputs.should_run == 'true' }}")
-        # Other platforms retain parallel qualification, and promotion still
-        # requires every result, including a failed earlier ARM workflow.
-        for name in ("browser", "windows", "recovery", "wiki", "wiki-macos-intel", "threading-windows"):
-            self.assertEqual(dependencies[name], "snapshot")
+                self.assertEqual(dependencies[name], "snapshot")
+                if name != "recovery":
+                    self.assertEqual(conditions[name], "needs.snapshot.outputs.should_run == 'true'")
         self.assertEqual(dependencies["promote"],
-                         "[snapshot, native, sdk, wiki, wiki-macos, wiki-macos-intel, browser, "
-                         "threading, threading-windows, windows, recovery]")
+                         "[snapshot, native, sdk, wiki, wiki-macos-intel, browser, "
+                         "threading-windows, windows, recovery]")
         self.assertIn("needs.threading-windows.result == 'success'", workflow)
-        self.assertRegex(workflow, r"(?m)^      batch_platform: macos\n\n  threading-windows:\n")
+        self.assertRegex(workflow, r"(?m)^      batch_platform: windows$")
         threading = (Path(__file__).resolve().parents[2] / ".github/workflows/threading-platforms.yml").read_text()
         self.assertIn("  windows:\n    if: inputs.batch_platform != 'macos'\n", threading)
         self.assertIn("  macos-races:\n    if: inputs.batch_platform != 'windows'\n", threading)
@@ -633,11 +625,14 @@ class RequiredGateTests(unittest.TestCase):
         self.assertIn("    if: github.event_name != 'pull_request' && (inputs.batch_sha == '' || inputs.batch_macos_tools_runner != '')\n",
                       wiki.split("\n    steps:", 1)[0])
         butler = root.joinpath("project-sdk.yml").read_text().split("\n  butler-install:\n", 1)[1]
-        runners = re.search(r"runner: \$\{\{ fromJSON\(github.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}",
+        runners = re.search(r"runner: \$\{\{ fromJSON\(github.event_name == 'pull_request' && '(\[.*?\])' "
+                            r"\|\| inputs.batch_sha && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}",
                             butler)
         self.assertIsNotNone(runners)
         self.assertEqual(json.loads(runners.group(1)), ["ubuntu-24.04"])
-        self.assertEqual(json.loads(runners.group(2)),
+        # The batch's macOS native job installs butler on ARM.
+        self.assertEqual(json.loads(runners.group(2)), ["ubuntu-24.04", "macos-15-intel"])
+        self.assertEqual(json.loads(runners.group(3)),
                          ["ubuntu-24.04", "macos-15", "macos-15-intel"])
 
     def results(self, native_required=True, tier=ci_scope.FULL_TIER, objcxx="false"):

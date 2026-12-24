@@ -252,7 +252,13 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
 {
     PlayerBehaviorBinding candidate;
     candidate.Entity = entity;
-    if (value.Fields({"asset", "revision", "light", "position", "reach"}) == false ||
+    const JsonValue door = value.Get(format::PLAYABLE_BEHAVIOR_DOOR);
+    const bool hasKnownFields =
+        door.Valid() == true
+            ? value.Fields({"asset", "revision", "light", "position", "reach", format::PLAYABLE_BEHAVIOR_DOOR.data()})
+            : value.Fields({"asset", "revision", "light", "position", "reach"});
+    if (hasKnownFields == false ||
+        (door.Valid() == true && (door.String(candidate.Door) == false || candidate.Door.empty() == true)) ||
         ReadSourceId(value.Get("asset"), candidate.Asset) == false || candidate.Asset == 0 ||
         ReadSourceId(value.Get("revision"), candidate.Revision) == false || candidate.Revision == 0 ||
         ReadSourceId(value.Get("light"), candidate.LightSourceId) == false || candidate.LightSourceId == 0 ||
@@ -263,7 +269,44 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
     {
         return false;
     }
-    outBinding = candidate;
+    outBinding = Move(candidate);
+    return true;
+}
+
+/// Resolve each behavior's door to its placed parts. A door blocks the player, so every part needs a collider, and
+/// a sequence cannot also move it.
+bool ResolveBehaviorDoors(JsonValue sceneObjects,
+                          const SortedMap<usize, bool>& animatedObjects,
+                          Array<PlayerBehaviorBinding>& inoutBehaviors) noexcept
+{
+    for (PlayerBehaviorBinding& binding : inoutBehaviors)
+    {
+        if (binding.Door.empty() == true)
+        {
+            continue;
+        }
+        parsing::JsonArrayReader reader(sceneObjects);
+        const usize objectCount = sceneObjects.Count();
+        for (usize i = 0; i < objectCount; ++i)
+        {
+            const JsonValue object = reader.ReadNext();
+            std::string_view key;
+            bool isCollider = false;
+            if (object.Get("entity").String(key) == false || key != binding.Door)
+            {
+                continue;
+            }
+            if (object.Get("staticCollider").Boolean(isCollider) == false || isCollider == false ||
+                animatedObjects.Contains(i) == true || binding.DoorObjects.TryAdd(i) == false)
+            {
+                return false;
+            }
+        }
+        if (binding.DoorObjects.IsEmpty() == true)
+        {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -692,7 +735,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         {
             PlayerBehaviorBinding binding;
             if (ReadBehaviorBinding(behavior, key, binding) == false ||
-                inoutSnapshot.Behaviors.TryAdd(binding) == false)
+                inoutSnapshot.Behaviors.TryAdd(Move(binding)) == false)
             {
                 return false;
             }
@@ -766,7 +809,21 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
     }
-    return inoutSnapshot.Spawns.IsEmpty() == false;
+    return ResolveBehaviorDoors(objects, animatedObjects, inoutSnapshot.Behaviors) == true &&
+           inoutSnapshot.Spawns.IsEmpty() == false;
+}
+
+bool HasBehaviorBinding(JsonValue entities) noexcept
+{
+    parsing::JsonArrayReader reader(entities);
+    for (JsonValue entity = reader.ReadNext(); entity.Valid() == true; entity = reader.ReadNext())
+    {
+        if (entity.Get(format::PLAYABLE_INTERACT_BEHAVIOR).Valid() == true)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace
 void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
@@ -829,6 +886,13 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
          sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
+    if ((behaviorPackage.Valid() == false || behaviorPackage.Null() == true) &&
+        HasBehaviorBinding(root.Get("entities")) == true)
+    {
+        // Name the absent script package. A door or light that silently ignores E would hide the cause.
+        outDiagnostic.Status = PlayableSnapshotStatus::MissingBehaviorPackage;
+        return;
+    }
     const bool hasBehaviorPackage =
         version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
         (hasFlickerFormat == true && behaviorPackage.Valid() == true &&

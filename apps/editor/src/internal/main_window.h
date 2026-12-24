@@ -30,6 +30,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 #include <QTimer>
 
 QT_BEGIN_NAMESPACE
@@ -61,6 +62,7 @@ class SearchToolWindow;
 class CodeReferencesWindow;
 class RenderGraphShaderTargetWindow;
 class RenderGraphShaderUsagesWindow;
+class RenderGraphProviderLibraryWindow;
 class RenderGraphShaderExplorerWindow;
 class ContentWorldUsagesWindow;
 class ConfigurationWorkspace;
@@ -135,7 +137,7 @@ private Q_SLOTS:
     void OnDebuggerSetupRequested();
     /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
     /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).
-    void onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message);
+    void onWorldGraphUnavailable(const QString& world, QStringView graph, const QString& message);
     /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
     void OnCiPinOffered(const CiPinOffer& offer);
     void OnCiPinFinished(bool isSuccessful, const QString& text);
@@ -180,6 +182,8 @@ private:
     /// Open the Starting World if needed and play it from the saved spawn.
     /// @return False with outProblem when the saved start no longer matches the project (Set Up Play then
     /// explains it); true when the game was requested or the author cancelled a confirmation.
+    /// Open the World named by the saved Play start, if the project has a readable one.
+    void openStartingWorld();
     [[nodiscard]] bool playFromStart(const PlayStartSettings& settings, QString& outProblem);
     /// Play the open World, asking for a spawn when the selection and World do not determine one.
     void playOpenWorld(PlayMode mode);
@@ -512,6 +516,9 @@ private:
     /// entries and includes.
     QDockWidget* mShaderExplorerDockOrNull = nullptr;
     RenderGraphShaderExplorerWindow* mShaderExplorerOrNull = nullptr;
+    /// The Algorithm Library tool window (#3695): the open render graph's compatible and rejected query providers.
+    QDockWidget* mProviderLibraryDockOrNull = nullptr;
+    RenderGraphProviderLibraryWindow* mProviderLibraryOrNull = nullptr;
     QDockWidget* mShaderTargetDockOrNull = nullptr;
     RenderGraphShaderTargetWindow* mShaderTargetOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;

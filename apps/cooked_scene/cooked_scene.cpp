@@ -160,6 +160,19 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
             return false;
         }
     }
+    for (const resources::SceneAnalyticSurface& source : scene.AnalyticSurfaces)
+    {
+        rr::AnalyticSurface surface;
+        surface.SourceId = source.SourceId;
+        surface.Kind = source.Kind == resources::SceneAnalyticSurfaceKind::Plane ? rr::AnalyticSurfaceKind::Plane
+                                                                                 : rr::AnalyticSurfaceKind::Sphere;
+        surface.ShapeToWorld = source.Transform;
+        surface.MaterialIndex = source.Material;
+        if (AnalyticSurfaces.TryAdd(surface) == false)
+        {
+            return false;
+        }
+    }
     PublishTables();
     Inputs.Environment = scene.Environment.Rgb;
     Inputs.EnvironmentWidth = scene.Environment.Width;
@@ -171,5 +184,6 @@ void CookedSceneInputs::PublishTables() noexcept
 {
     Inputs.Materials = Materials.AsView();
     Inputs.Lights = Lights.AsView();
+    Inputs.AnalyticSurfaces = AnalyticSurfaces.AsView();
 }
 } // namespace ludus::cooked_scene

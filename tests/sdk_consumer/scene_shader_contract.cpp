@@ -1,5 +1,8 @@
 #include "rg2_edge_hit.h"
+#include "rg2_edge_visibility.h"
 #include "rg2_line_visibility_loop.h"
+#include "rg2_mixed_query_bvh.h"
+#include "rg2_mixed_query_scan.h"
 #include "rg2_salesin_jarosz_lines.h"
 #include "rg2_scene_compute.h"
 #include "rg2_scene_query_v2.h"
@@ -8,9 +11,11 @@
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
 #include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/render.h>
 
 namespace renderer = ludus::graphics::renderer;
@@ -56,6 +61,44 @@ bool CanRoundTripSceneRay(const renderer::RenderGraphPrograms& compiled) noexcep
            AreValuesEqual(actual.Spirv, expected.Spirv) == true && actual.SpirvEntry == expected.SpirvEntry &&
            actual.Msl == expected.Msl && actual.MslEntry == expected.MslEntry;
 }
+
+/// The same tracer cooked with an analytic provider beside either triangle provider, and one without it.
+bool HaveAnalyticProviders(const renderer::RenderGraphPrograms& withoutProvider) noexcept
+{
+    const renderer::RenderGraphPrograms bvh = ludus::render_graph_packages::rg2_mixed_query_bvh::MakePrograms({}, {});
+    const renderer::RenderGraphPrograms scan = ludus::render_graph_packages::rg2_mixed_query_scan::MakePrograms({}, {});
+    const auto getSupport = [](const renderer::RenderGraphPrograms& programs) noexcept {
+        return renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces);
+    };
+    return bvh.HasAnalyticQueries == true && scan.HasAnalyticQueries == true &&
+           bvh.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute &&
+           scan.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute && withoutProvider.HasAnalyticQueries == false &&
+           getSupport(bvh) == renderer::WorldFeatureSupport::Approximated &&
+           getSupport(withoutProvider) == renderer::WorldFeatureSupport::NotRendered;
+}
+
+/// Select the nearer of a ball and an unbounded floor through the installed CPU intersection.
+bool CanPickAnalyticSurfaces() noexcept
+{
+    constexpr uint64 BALL_SOURCE_ID = 7;
+    constexpr uint64 FLOOR_SOURCE_ID = 8;
+    constexpr float64 EYE_HEIGHT = 5;
+    constexpr float64 BALL_DISTANCE = EYE_HEIGHT - 1;
+    renderer::AnalyticSurface surfaces[2];
+    surfaces[0].SourceId = FLOOR_SOURCE_ID;
+    surfaces[0].Kind = renderer::AnalyticSurfaceKind::Plane;
+    surfaces[1].SourceId = BALL_SOURCE_ID;
+    surfaces[1].Kind = renderer::AnalyticSurfaceKind::Sphere;
+    renderer::AnalyticSurfaceHit ball;
+    renderer::AnalyticSurfaceHit floor;
+    const math::Vector3d downWorld{0, 0, -1};
+    return renderer::TryTraceAnalyticSurfaces(surfaces, {0, 0, EYE_HEIGHT}, downWorld, 0, 2 * EYE_HEIGHT, ball) ==
+               true &&
+           ball.SourceId == BALL_SOURCE_ID && ball.DistanceWorld == BALL_DISTANCE && ball.NormalWorld.Z == 1 &&
+           renderer::TryTraceAnalyticSurfaces(surfaces, {2, 0, EYE_HEIGHT}, downWorld, 0, 2 * EYE_HEIGHT, floor) ==
+               true &&
+           floor.SourceId == FLOOR_SOURCE_ID && floor.DistanceWorld == EYE_HEIGHT && floor.IsFrontFace == true;
+}
 } // namespace
 
 int main()
@@ -85,6 +128,12 @@ int main()
     const renderer::RenderGraphPrograms edgeHit = ludus::render_graph_packages::rg2_edge_hit::MakePrograms({}, {});
     const bool isEdgeHitValid = edgeHit.HasSceneShaderInterface == true && edgeHit.HasPersistentRayBuffers == true &&
                                 edgeHit.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
+    // Edge visibility (scene_edge_visibility.slang) through the installed helper: a Slang and a LUSL compute pass.
+    const renderer::RenderGraphPrograms edgeVisibility =
+        ludus::render_graph_packages::rg2_edge_visibility::MakePrograms({}, {});
+    const bool isEdgeVisibilityValid =
+        edgeVisibility.HasSceneShaderInterface == true && edgeVisibility.HasPersistentRayBuffers == true &&
+        edgeVisibility.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
     const renderer::RenderGraphPlan pointLinePlan = ludus::render_graph_packages::rg2_salesin_jarosz_lines::MakePlan();
     constexpr ludus::foundation::usize POINT_LINE_PASS_COUNT = 4;
     const bool isPointLineValid =
@@ -104,7 +153,9 @@ int main()
                    programs.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    compute.HasSceneShaderInterface == true && compute.HasPersistentRayBuffers == true &&
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
-                   isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true
+                   isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
+                   HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
+                   isEdgeVisibilityValid == true
                ? 0
                : 1;
 }

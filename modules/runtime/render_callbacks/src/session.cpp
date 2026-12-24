@@ -9,7 +9,7 @@ using variables::Reason;
 using variables::State;
 using variables::Trigger;
 
-/// The preview's only view. Its renders are numbered from one.
+/// The session's only view. Its renders are numbered from one.
 constexpr uint64 PREVIEW_VIEW = 1;
 
 bool IsPhase(Trigger trigger) noexcept
@@ -67,13 +67,26 @@ bool IsInsideSlotBounds(const SessionPlan& plan, const SlotPlan& slot, BorrowedV
 } // namespace
 
 StaticExecutor::StaticExecutor(const Registry& registry, TraceSink& inoutSink) noexcept
-    : mRegistry(registry), mSink(inoutSink)
+    : mRegistry(registry), mSinkOrNull(&inoutSink)
 {
 }
 
+StaticExecutor::StaticExecutor(const Registry& registry) noexcept : mRegistry(registry) {}
+
 bool StaticExecutor::Start(const Request& request, BorrowedView<uint8> outOutputs, Status& outStatus) noexcept
 {
-    Trace trace(mSink);
+    if (mSinkOrNull == nullptr)
+    {
+        Trace disabled;
+        outStatus = render_callbacks::Evaluate(mRegistry,
+                                               request.Operation,
+                                               request.Context,
+                                               request.Inputs,
+                                               outOutputs,
+                                               disabled);
+        return true;
+    }
+    Trace trace(*mSinkOrNull);
     outStatus =
         render_callbacks::Evaluate(mRegistry, request.Operation, request.Context, request.Inputs, outOutputs, trace);
     return true;
@@ -112,6 +125,11 @@ bool Session::isPlanValid(const SessionPlan& plan) noexcept
         if (slot.HasDefault == true &&
             (IsValidValue(GetRange(plan.Nodes, slot.FirstNode, slot.NodeCount), value) == false ||
              IsInsideSlotBounds(plan, slot, value) == false))
+        {
+            return false;
+        }
+        if (slot.CarryFrom != NO_SLOT && (slot.CarryFrom >= plan.Slots.GetSize() || slot.HasDefault == false ||
+                                          plan.Slots[slot.CarryFrom].Bytes != slot.Bytes))
         {
             return false;
         }
@@ -180,7 +198,7 @@ SessionStatus Session::Activate(const SessionPlan& plan, Executor& inoutExecutor
     return SessionStatus::Idle;
 }
 
-uint64 Session::Retain(const Session& previous) noexcept
+uint64 Session::Retain(const Session& previous, uint64 slots) noexcept
 {
     uint64 kept = 0;
     if (mExecutorOrNull == nullptr || previous.mExecutorOrNull == nullptr || mEvaluations != 0)
@@ -193,6 +211,10 @@ uint64 Session::Retain(const Session& previous) noexcept
         const usize first = usize{operation.FirstSlot} + operation.InputCount + operation.PreviousCount;
         for (const uint32 index : GetRange(mPlan.SlotReferences, first, operation.OutputCount))
         {
+            if ((slots & (uint64{1} << index)) == 0)
+            {
+                continue;
+            }
             const SlotPlan& slot = mPlan.Slots[index];
             for (usize candidate = 0; candidate < previous.mPlan.Slots.GetSize(); ++candidate)
             {
@@ -233,6 +255,7 @@ void Session::Retire() noexcept
     mFrame = 0;
     mRender = 0;
     mEvaluations = 0;
+    mFinishSelection = variables::ALL_OPERATIONS;
 }
 
 void Session::addStep(StepKind kind, uint32 operation) noexcept
@@ -313,7 +336,8 @@ bool Session::isInputReady(uint32 operation) const noexcept
         {
             const variables::Operation& candidate = mPlan.Schedule.Operations[writer];
             for (uint32 output = candidate.FirstOutput;
-                 candidate.When == plan.When && output < candidate.FirstOutput + candidate.OutputCount;
+                 candidate.When == plan.When && isCompletionSelected(writer) == true &&
+                 output < candidate.FirstOutput + candidate.OutputCount;
                  ++output)
             {
                 if (mPlan.Schedule.References[output] == channel)
@@ -351,8 +375,8 @@ bool Session::runPhase(Trigger trigger) noexcept
     while (mPhasePosition < mPlan.Operations.GetSize())
     {
         const uint32 operation = mPhasePosition++;
-        if (mPlan.Schedule.Operations[operation].When == trigger && isInputReady(operation) == true &&
-            start(operation, GetPhaseReason(trigger), 0, true) == false)
+        if (mPlan.Schedule.Operations[operation].When == trigger && isCompletionSelected(operation) == true &&
+            isInputReady(operation) == true && start(operation, GetPhaseReason(trigger), 0, true) == false)
         {
             return true;
         }
@@ -370,10 +394,67 @@ bool Session::runPhase(Trigger trigger) noexcept
     else
     {
         // Stale when the render was not admitted; its completion operations then publish nothing.
-        (void)mSchedule.Finish(PREVIEW_VIEW, mRender);
+        const Progress finished = mSchedule.Finish(PREVIEW_VIEW, mRender, mFinishSelection);
+        carryResults(finished != Progress::Stale);
+        mFinishSelection = variables::ALL_OPERATIONS;
     }
     mIsAdmitting = false;
     return false;
+}
+
+/// Only a completion can be left out. Every other phase runs whole.
+bool Session::isCompletionSelected(uint32 operation) const noexcept
+{
+    return mPlan.Schedule.Operations[operation].When != Trigger::Completion ||
+           (mFinishSelection & (uint64{1} << operation)) != 0;
+}
+
+/// Copy each finished result into its carry slot, which the next render reads. A result that was due
+/// and is missing keeps or resets the slot. A result that was not due leaves it unchanged.
+void Session::carryResults(bool isRenderAdmitted) noexcept
+{
+    for (uint32 channel = 0; channel < mPlan.ChannelSlots.GetSize(); ++channel)
+    {
+        const uint32 index = mPlan.ChannelSlots[channel];
+        if (index == NO_SLOT || mPlan.Slots[index].CarryFrom == NO_SLOT)
+        {
+            continue;
+        }
+        const SlotPlan& slot = mPlan.Slots[index];
+        const SlotPlan& source = mPlan.Slots[slot.CarryFrom];
+        bool isDue = false;
+        bool isPublished = false;
+        for (uint32 operation = 0; operation < mPlan.Operations.GetSize(); ++operation)
+        {
+            const variables::Operation& plan = mPlan.Schedule.Operations[operation];
+            for (uint32 output = plan.FirstOutput; output < plan.FirstOutput + plan.OutputCount; ++output)
+            {
+                const uint32 candidate = mPlan.Schedule.References[output];
+                if (mPlan.ChannelSlots[candidate] != slot.CarryFrom)
+                {
+                    continue;
+                }
+                uint64 version = 0;
+                isDue = isCompletionSelected(operation);
+                isPublished = mSchedule.GetState(candidate, version) == State::Ready &&
+                              (plan.When != Trigger::Completion ||
+                               (isRenderAdmitted == true && mPrepared.IsSet(operation) == true));
+            }
+        }
+        const uint8* published = mValues.GetData() + source.Offset;
+        const bool canCarry = isPublished == true && IsInsideSlotBounds(mPlan, slot, {published, slot.Bytes}) == true;
+        if (isDue == false || (canCarry == false && slot.ShouldResetOnMissingCarry == false))
+        {
+            continue;
+        }
+        const uint8* next = canCarry == true ? published : mPlan.Defaults.GetDataOrNull() + slot.Offset;
+        uint8* value = mValues.GetData() + slot.Offset;
+        if (AreBytesEqual(next, value, slot.Bytes) == false)
+        {
+            CopyBytes(next, value, slot.Bytes);
+            (void)mSchedule.Change({&channel, 1});
+        }
+    }
 }
 
 usize Session::getOutputBytes(uint32 operation) const noexcept
@@ -566,6 +647,7 @@ bool Session::Cancel() noexcept
         mStatuses[cancelled.Operation] = Fail(Outcome::Failed, "Cancelled. Run it again when ready.", nullptr, 0);
     }
     mIsPhaseOpen = false;
+    mFinishSelection = variables::ALL_OPERATIONS;
     mSteps.Clear();
     mNextStep = 0;
     return isRunning;
@@ -594,6 +676,48 @@ bool Session::RequestRun(uint32 operation) noexcept
     {
         addPhase(StepKind::Finish);
     }
+    return true;
+}
+
+bool Session::Change(BorrowedView<const uint32> channels) noexcept
+{
+    return mSchedule.Change(channels) == Progress::Ready;
+}
+
+bool Session::canRequest() const noexcept
+{
+    return mExecutorOrNull != nullptr && IsBusy() == false;
+}
+
+bool Session::RequestFrame() noexcept
+{
+    if (canRequest() == false)
+    {
+        return false;
+    }
+    addStep(StepKind::Settle);
+    addPhase(StepKind::Frame);
+    return true;
+}
+
+bool Session::RequestRender() noexcept
+{
+    if (canRequest() == false)
+    {
+        return false;
+    }
+    addPhase(StepKind::Render);
+    return true;
+}
+
+bool Session::RequestFinish(uint64 operations) noexcept
+{
+    if (canRequest() == false)
+    {
+        return false;
+    }
+    mFinishSelection = operations;
+    addPhase(StepKind::Finish);
     return true;
 }
 

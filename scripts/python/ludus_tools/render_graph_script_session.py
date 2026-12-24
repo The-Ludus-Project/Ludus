@@ -110,8 +110,12 @@ def _attachment(item, index, claimed, version):
     field = f"attachments[{index}]"
     expected = {"id", "source", "targets", "graph", "root", "configuration", "ports"}
     extra = {"bindings", "cadence", "watch"} & item.keys() if version == variables.VERSION and type(item) is dict else set()
+    if type(item) is dict and "purpose" in item:
+        extra = extra | {"purpose"}
     endpoints.fields(item, expected | extra, scripts.FILE_NAME, field)
     endpoints.identifier(item["id"], scripts.FILE_NAME, field + ".id", render_graph, claimed=claimed)
+    if item.get("purpose", scripts.PURPOSES[0]) not in scripts.PURPOSES:
+        scripts._reject(field + ".purpose", "unknown purpose", "Choose Required or Development.")
     if item["ports"] or "bindings" not in item:
         endpoints.validate_ports(item["ports"], scripts.FILE_NAME, field + ".ports", render_graph)
     return field

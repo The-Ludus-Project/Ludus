@@ -10,10 +10,13 @@ RenderLoadJob::RenderLoadJob(const QString& root,
                              const WorldDocument& world,
                              foundation::uint64 generation,
                              bool launch,
-                             QObject* parent)
+                             QObject* parent,
+                             const TerrainMaterialCache& previousMaterials)
     : QObject(parent), Root_(root), World_(world), Generation_(generation), Launch_(launch)
 {
-    const auto load = [this]() { Success_ = RenderScene::Load(Root_, World_, Scene_, Error_); };
+    const auto load = [this, previousMaterials]() {
+        Success_ = RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials);
+    };
 #if defined(Q_OS_WASM)
     QTimer::singleShot(0, this, [this, load]() {
         load();

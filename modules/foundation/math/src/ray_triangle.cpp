@@ -41,4 +41,43 @@ bool TryIntersectRayTriangle(Vector3 origin,
     outBarycentric = barycentric;
     return true;
 }
+
+Vector3 ComputeSegmentOffset(Vector3 begin, Vector3 end) noexcept
+{
+    const Vector3 edge = end - begin;
+    const float32 lengthSquared = Dot(edge, edge);
+    const float32 along = lengthSquared > 0 ? Clamp(-Dot(begin, edge) / lengthSquared, 0.0F, 1.0F) : 0.0F;
+    return begin + edge * along;
+}
+
+Vector3 ComputeTriangleOffset(Vector3 point, Vector3 position0, Vector3 position1, Vector3 position2) noexcept
+{
+    const Vector3 offset0 = position0 - point;
+    const Vector3 offset1 = position1 - point;
+    const Vector3 offset2 = position2 - point;
+    Vector3 nearest = ComputeSegmentOffset(offset0, offset1);
+    Vector3 candidate = ComputeSegmentOffset(offset1, offset2);
+    if (Dot(candidate, candidate) < Dot(nearest, nearest))
+    {
+        nearest = candidate;
+    }
+    candidate = ComputeSegmentOffset(offset2, offset0);
+    if (Dot(candidate, candidate) < Dot(nearest, nearest))
+    {
+        nearest = candidate;
+    }
+    // The projection of point onto the plane is nearer still when it lies inside every edge.
+    const Vector3 normal = Cross(offset1 - offset0, offset2 - offset0);
+    const float32 normalLengthSquared = Dot(normal, normal);
+    if (normalLengthSquared > 0 && Dot(normal, Cross(offset0, offset1)) >= 0 &&
+        Dot(normal, Cross(offset1, offset2)) >= 0 && Dot(normal, Cross(offset2, offset0)) >= 0)
+    {
+        candidate = normal * (Dot(normal, offset0) / normalLengthSquared);
+        if (Dot(candidate, candidate) < Dot(nearest, nearest))
+        {
+            nearest = candidate;
+        }
+    }
+    return nearest;
+}
 } // namespace ludus::foundation::math

@@ -3152,3 +3152,118 @@ TEST_CASE("default deferred samples minified material textures at their mean", "
     CAPTURE(differingPixels);
     CHECK(maximumDifference <= MAX_CHANNEL_DIFFERENCE);
 }
+
+TEST_CASE("default clustered deferred output feeds a bilinear pass",
+          "[render-graph][clustered-deferred][gpu][bilinear]")
+{
+    constexpr usize POLL_ATTEMPTS = 10000;
+    constexpr usize CORNER_COUNT = 3;
+    constexpr uint8 MINIMUM_LIT_CODE = 16;
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    const auto poll = [&](rhi::RasterStatus status) {
+        for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        {
+            threading::SleepFor(timing::Milliseconds(1));
+            status = fixture.Graph.Poll();
+        }
+        return status;
+    };
+
+    // The cooked graph, then one pass that copies its image into a second export of the same extent.
+    renderer::RenderGraphPlan plan = package->GetPlan();
+    Array<format::Resource> resources;
+    Array<format::Pass> passes;
+    REQUIRE(resources.TryAddRange(plan.Resources) == true);
+    REQUIRE(passes.TryAddRange(plan.Passes) == true);
+    const uint32 source = passes[passes.GetSize() - 1].Color;
+    const uint32 copy = static_cast<uint32>(resources.GetSize());
+    REQUIRE(source < copy);
+    format::Resource destination = resources[source];
+    destination.Backing = copy;
+    destination.IsExported = 1;
+    format::Pass upscale{format::Technique::BilinearUpscale,
+                         passes[passes.GetSize() - 1].Camera,
+                         copy,
+                         format::ABSENT,
+                         format::Load::Clear,
+                         format::Store::Store,
+                         format::Load::Discard,
+                         format::Store::Discard,
+                         0};
+    upscale.SceneData = 0;
+    upscale.SourceColor = source;
+    REQUIRE(resources.TryAdd(destination) == true);
+    REQUIRE(passes.TryAdd(upscale) == true);
+    plan.Description.ResourceCount = static_cast<uint32>(resources.GetSize());
+    plan.Description.PassCount = static_cast<uint32>(passes.GetSize());
+    plan.Resources = {resources.GetData(), resources.GetSize()};
+    plan.Passes = {passes.GetData(), passes.GetSize()};
+    plan.PassNames = {};
+    REQUIRE(poll(fixture.Graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+
+    const StaticArray<math::Vector3, CORNER_COUNT> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    const StaticArray<math::Vector3, CORNER_COUNT> positions{{{-.75F, -.5F, .5F}, {.75F, -.5F, .5F}, {0, .75F, .5F}}};
+    const StaticArray<uint32, CORNER_COUNT> indices{{0, 1, 2}};
+    const uint32 material = 0;
+    StaticArray<renderer::RenderGraphMesh, 1> meshes{{fixture.Meshes[0]}};
+    meshes[0].Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+    meshes[0].Geometry.Normals = normals.GetData();
+    meshes[0].MaterialBindings = {&material, 1};
+    StaticArray<renderer::SceneShaderMaterial, 1> materials{};
+    materials[0].BaseColor = {.25F, .5F, .75F};
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = renderer::LightKind::Directional;
+    light.Direction = {0, 0, -1};
+    light.Intensity = 2;
+    light.ShouldCastRasterShadows = false;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {materials.GetData(), materials.GetSize()};
+    inputs.Lights = {&light, 1};
+    renderer::RenderGraphReport report;
+    REQUIRE(poll(fixture.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                      {fixture.Items.GetData(), 1},
+                                      {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                      1,
+                                      renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                      report,
+                                      &inputs,
+                                      1)) == rhi::RasterStatus::Ready);
+
+    renderer::Renderer compositor;
+    REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                       shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+    renderer::ViewMapping mapping;
+    REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                         {0, 0, WIDTH, HEIGHT},
+                                         WIDTH,
+                                         HEIGHT,
+                                         mapping) == rhi::RasterStatus::Ready);
+    const auto render = [&](uint32 resource) {
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect;
+        REQUIRE(fixture.Graph.GetExportAllocation(resource, texture, aspect) == rhi::RasterStatus::Ready);
+        renderer::Presentation presentation;
+        REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+        REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+        const rhi::RasterStatus status = fixture.Graph.ConfirmSubmission(completion);
+        REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending));
+        REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+    };
+    render(source);
+    const StaticArray<uint8, PIXEL_BYTES> shaded = fixture.Pixels;
+    REQUIRE(shaded[GetPixel(WIDTH / 2, HEIGHT / 2)] > MINIMUM_LIT_CODE);
+    render(copy);
+    CHECK(fixture.Pixels == shaded);
+}

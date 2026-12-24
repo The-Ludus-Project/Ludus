@@ -123,6 +123,8 @@ struct PipelineDescription final
 /// of 16, further bounded by StartupInfo.Capabilities.MaxUniformBufferSize.
 ///
 /// Upload bytes follow the application's independently verified layouts.
+/// A native artifact requiring unavailable float64 returns Failed without allocating a handle.
+/// Inspect DeviceCapabilities::HasShaderFloat64 before choosing a shader.
 [[nodiscard]] ResourceStatus CreateShader(const ShaderDescription&, ShaderHandle&) noexcept;
 [[nodiscard]] ResourceStatus CreateUniform(ludus::foundation::usize size, UniformHandle&) noexcept;
 /// @brief Pending means the output owns a resource.

@@ -226,6 +226,10 @@ struct RenderGraphPrograms final
     /// (LUDUS_GRAPH_AERIAL_PERSPECTIVE_BINDING). The renderer resolves and binds it for each prepared scene;
     /// RayCompute.Bindings must name the slot exactly when this is true. Requires HasSceneShaderInterface.
     bool HasAerialPerspective = false;
+    /// The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers), so interface
+    /// v2 queries of RayCompute intersect SceneShaderInputs::AnalyticSurfaces. Update rejects a scene with analytic
+    /// surfaces when a graph that traces rays leaves this false. Requires HasSceneShaderInterface.
+    bool HasAnalyticQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
     /// and every generated header), so RenderGraph::SetRayTileGrid may split a sample into bands. Older
     /// kernels cover the whole image on every dispatch and therefore cannot be tiled.
@@ -257,27 +261,27 @@ struct RenderGraphPrograms final
 /// RENDER_GRAPH_FAILURE_AUTHORED_FIRST. See docs/development/render-graph-authoring.md, "Explain failed pixels".
 enum class RenderGraphFailureReason : foundation::uint8
 {
-    Unspecified,                ///< A shader set queries.HasFailed without a reason.
-    InvalidRadiance,            ///< A sample returned non-finite or negative radiance.
-    InterfaceVersion,           ///< The package was compiled for another scene interface or kernel version.
-    SurfaceBudget,              ///< More surface queries than scene_interface.surface_queries.
-    VisibilityBudget,           ///< More visibility queries than scene_interface.visibility_queries.
-    LineBudget,                 ///< More line queries than scene_interface.line_queries.
-    InvalidRay,                 ///< A ray with a non-unit direction or an invalid distance range.
-    Traversal,                  ///< The traversal could not finish, such as a full BVH stack.
-    RandomExhausted,            ///< The invocation's random stream ran out of dimensions.
-    InvalidArgument,            ///< A scene function received an out-of-range or degenerate input.
-    LightSample,                ///< No light could be selected or sampled.
-    StorageCapacity,            ///< A graph storage buffer has fewer entries than the pixels using it.
-    StoredRecord,               ///< Per-pixel data an earlier pass did not write for this pixel or frame.
-    SceneData,                  ///< An invalid triangle, surface or material from a scene lookup.
-    InvalidWeight,              ///< A non-finite or negative sampling weight, probability or PDF.
-    BsdfOnlyLights,             ///< Analytic lights require a light-sampling transport profile.
-    PrimaryMaterial,            ///< A material requires random dimensions outside the primary-sample profile.
-    PhotonCamera,               ///< Guided photon backprojection requires a perspective camera.
-    PhotonCapacity,             ///< Guided photon storage or light admission exceeds its declared template limits.
-    PhotonDispatch,             ///< Photon maps and spatial reuse require a whole-image dispatch.
-    GeometrySamplingLights,     ///< A geometry-sampling template received analytic or environment lighting.
+    Unspecified,            ///< A shader set queries.HasFailed without a reason.
+    InvalidRadiance,        ///< A sample returned non-finite or negative radiance.
+    InterfaceVersion,       ///< The package was compiled for another scene interface or kernel version.
+    SurfaceBudget,          ///< More surface queries than scene_interface.surface_queries.
+    VisibilityBudget,       ///< More visibility queries than scene_interface.visibility_queries.
+    LineBudget,             ///< More line queries than scene_interface.line_queries.
+    InvalidRay,             ///< A ray with a non-unit direction, an invalid range or an unresolved mesh-edge contact.
+    Traversal,              ///< The traversal could not finish, such as a full BVH stack.
+    RandomExhausted,        ///< The invocation's random stream ran out of dimensions.
+    InvalidArgument,        ///< A scene function received an out-of-range or degenerate input.
+    LightSample,            ///< No light could be selected or sampled.
+    StorageCapacity,        ///< A graph storage buffer has fewer entries than the pixels using it.
+    StoredRecord,           ///< Per-pixel data an earlier pass did not write for this pixel or frame.
+    SceneData,              ///< An invalid triangle, surface or material from a scene lookup.
+    InvalidWeight,          ///< A non-finite or negative sampling weight, probability or PDF.
+    BsdfOnlyLights,         ///< Analytic lights require a light-sampling transport profile.
+    PrimaryMaterial,        ///< A material requires random dimensions outside the primary-sample profile.
+    PhotonCamera,           ///< Guided photon backprojection requires a perspective camera.
+    PhotonCapacity,         ///< Guided photon storage or light admission exceeds its declared template limits.
+    PhotonDispatch,         ///< Photon maps and spatial reuse require a whole-image dispatch.
+    GeometrySamplingLights, ///< A geometry-sampling template received analytic or environment lighting.
     GeometryStatisticsCapacity, ///< A geometry-sampling statistics buffer cannot hold the scene hierarchy.
     WaveDirection,              ///< The wave aperture plane has no propagation direction.
     WaveResolution,             ///< The aperture quadrature cannot resolve the Fresnel phase gradient.
@@ -288,7 +292,7 @@ enum class RenderGraphFailureReason : foundation::uint8
     LuslBounds,                 ///< A development LUSL callback indexed outside its declared bounds.
     WaveInterface,              ///< A relayed optical connection's dielectric media disagree or exceed its legs.
     WaveOperatorSettings,       ///< The wave settings select an optical operator the kernel does not compile.
-    HitRecord, ///< A scene query v2 hit record or interaction from another generation, codec or malformed.
+    HitRecord, ///< A scene query v2 hit record, interaction or EdgeHit from another generation, codec or malformed.
 };
 /// First failure reason an authored shader may report with FailSceneQuery.
 inline constexpr foundation::uint32 RENDER_GRAPH_FAILURE_AUTHORED_FIRST = 32;
@@ -664,6 +668,10 @@ enum class RenderGraphSceneRejection : foundation::uint8
     UniformSets,
     /// The extraction exceeds the RGBA8 identity range. Update reports the requested count in VisibilityItemCount.
     VisibilityCapacity,
+    /// The scene has analytic surfaces, and this graph traces rays without the "Analytic" scene query provider.
+    /// RenderGraphReport::SceneDiagnostics names the first surface in ErrorSourceId with
+    /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
+    AnalyticSurfaceProvider,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -700,7 +708,7 @@ enum class RenderGraphCoveragePolicy : foundation::uint8
 struct RenderGraphSceneRevisions final
 {
     foundation::uint64 Geometry = 0;    ///< Mesh attributes, topology and slot mapping.
-    foundation::uint64 Instances = 0;   ///< Transforms, exclusions, coverage and per-draw values.
+    foundation::uint64 Instances = 0;   ///< Transforms, exclusions, coverage, per-draw values and analytic surfaces.
     foundation::uint64 Materials = 0;   ///< Material values, assignments, samplers and texture content.
     foundation::uint64 Lights = 0;      ///< Complete analytic light set and its authored values.
     foundation::uint64 Environment = 0; ///< Constant/HDR environment values and image content.
@@ -830,7 +838,8 @@ struct RenderGraphReport final
     bool IsReady = false;               ///< Accepted scene is drawable; producer completion is separate.
     /// World features the accepted extraction uses and this graph does not render (GetWorldFeatureSupport returns
     /// NotRendered). A camera that enables an Atmosphere uses AtmosphereSky; one whose Atmosphere also lights the scene
-    /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. The graph still
+    /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. Analytic surfaces in
+    /// a graph without ray passes use AnalyticSurfaces (a graph with ray passes rejects them instead). The graph still
     /// draws the rest of the World, so callers can tell the user what is missing (DescribeWorldFeature). Zero when
     /// nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;

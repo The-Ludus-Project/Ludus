@@ -1536,7 +1536,11 @@ was compiling, and the render-graph Error List shows it there. Ray programs
 that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
 run on these devices. Converting `float32` inputs to `float64` adds no
-precision. Keep `float64` arithmetic in CPU oracles.
+precision. For native binary64 on Vulkan or Direct3D 12, see
+[device admission and shader build options](../graphics/rhi.md#native-float64-shaders).
+Use [Complex64](../foundation/math.md#ownership-and-precision) for binary64 complex
+operations. Direct Slang transcendental calls can emit invalid SPIR-V or narrow in DXIL.
+
 When a compute or ray shader on Metal or WebGPU needs extended precision (for
 example propagation phase over thousands of wavelengths from `float32`
 positions), use FoundationMath's explicit
@@ -1867,16 +1871,15 @@ built-in function.
 
 The SDK scene header documents `TestVisibility` this way: pass a `SurfaceHit` as
 `receiver` for a point on a scene surface, which starts the ray at
-`SpawnSurfaceRay`'s offset, or `originWorld` for an exact free point; both take
+`SpawnSurfaceRay`'s offset, an `EdgeHit` for a checked diffraction point on a
+mesh edge, or `originWorld` for an exact free point; all take
 an `IncidentLightSample` or a legacy `LightSample`. See
 [Choose a visibility receiver](../../development/render-graph-authoring.md#choose-a-visibility-receiver).
 
 `luslc_tests` checks the scene header's overloads for positional, named,
 reordered and mixed calls, unfinished calls, a nested call, a line with
 non-ASCII text before the caret, both label forms and the places with no
-answer. An extended copy of the header with an `EdgeHit` receiver lists and
-explains that overload, while the current header mentions no edge receiver. A
-project header that declares its own `TestVisibility` keeps its own comment.
+answer, and that the `EdgeHit` receiver is listed and explained. A project header that declares its own `TestVisibility` keeps its own comment.
 `ludus_code_editor_tests` drives the same server from the code editor: it shows
 the overloads, cycles them with Alt+PageUp/PageDown and discards a reply that
 was dismissed with Esc or whose call changed before it arrived.
@@ -2077,7 +2080,11 @@ implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
 query entry. Neither query declares a default for `excludedTriangles`, so a
-provider passes that argument explicitly.
+provider passes that argument explicitly. `triangle_loop_queries.luslh` and
+`compute_bvh_queries.luslh` implement the interface with those queries. The SDK
+catalog `query_providers.json` names them `Ludus.TriangleLoop` and
+`Ludus.ComputeBvh` for the
+[Algorithm Library](../../development/render-graph-authoring.md#use-the-algorithm-library).
 
 **Maintaining an import.** Edit the LUSL owner and regenerate the Slang
 module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).

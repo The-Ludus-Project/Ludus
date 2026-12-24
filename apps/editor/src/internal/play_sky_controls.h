@@ -26,7 +26,7 @@ class PlaySkyControls final : public QWidget
 {
 public:
     explicit PlaySkyControls(QWidget* parent);
-    [[nodiscard]] QString Begin(bool hasSky = true);
+    [[nodiscard]] QString Begin(bool hasSky = true, bool hasClimate = false);
     void End();
     void SetControllable(bool isControllable);
 
@@ -40,6 +40,8 @@ private:
     QScopedPointer<QTemporaryDir> mDirectory;
     QTimer* mPoll;
     QLabel* mMessage;
+    QWidget* mSkyFields;
+    QLabel* mWeatherTick;
     QDateTimeEdit* mTime;
     QSlider* mScrub;
     QComboBox* mSpeed;
@@ -57,7 +59,7 @@ private:
     bool mIsPaused = false;
     bool mHasTimeEdit = false;
     bool mIsControllable = false;
-    bool mHasSky = false;
+    bool mHasSessionControls = false;
     bool mHasReportedVisible = false;
 };
 } // namespace ludus::editor

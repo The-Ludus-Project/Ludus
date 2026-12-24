@@ -335,6 +335,7 @@
         "TestVisibility",
         "TraceClosestExcludingTriangles",
         "TestVisibilityExcludingTriangles",
+        "TestVisibilityToEdge",
         "TryMakeCameraRayFromWorldPosition",
         "EvaluateMaterial",
         "EvaluateEmission",
