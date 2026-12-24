@@ -356,7 +356,7 @@ namespace
 /// Fixed step the settling cases advance by, in seconds.
 constexpr float64 SETTLE_STEP = 1.0 / 60.0;
 /// Upper bound on steps before a damped wake must settle.
-constexpr usize MAX_SETTLE_STEPS = 60 * 30;
+constexpr usize MAX_SETTLE_STEPS = usize{60} * 30;
 
 Config MakeSettlingConfig()
 {
