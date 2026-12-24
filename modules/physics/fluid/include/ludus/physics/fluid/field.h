@@ -46,7 +46,14 @@ struct Config final
     float64 FoamDecay = 0.65;
     float64 MaterialDecay = 0.035;
     usize MaxSubsteps = 256;
+    /// Largest face speed, in m/s, at which calm water may settle. Zero, the default, never settles.
+    float64 SettleSpeed = 0.0;
+    /// Largest elevation magnitude, in metres, at which calm water may settle. Zero never settles.
+    float64 SettleHeight = 0.0;
 };
+
+/// Simulated seconds water must stay calm, without new forcing, before it settles.
+inline constexpr float64 SETTLE_SECONDS = 0.5;
 
 struct CellState final
 {
@@ -133,6 +140,13 @@ public:
     /// Invalid configuration or failed allocation preserves the old field.
     [[nodiscard]] Status TryInitialize(const Config& config) noexcept;
     [[nodiscard]] bool IsReady() const noexcept;
+    /// @brief Whether advancing changes the field. False at rest and after the field settled.
+    ///
+    /// With positive SettleSpeed and SettleHeight, water settles once every face speed and elevation has stayed
+    /// within them, with no visible foam, for SETTLE_SECONDS. Settling zeroes velocity and foam and keeps
+    /// elevation, so volume is unchanged, and displacement, which stops decaying. Later advances only pass time.
+    /// A stroke, velocity, held pressure or boundary flow activates it again. Nonzero held pressure or boundary
+    /// flow prevents settling.
     [[nodiscard]] bool IsActive() const noexcept;
     [[nodiscard]] Config GetConfig() const noexcept;
 
@@ -167,6 +181,7 @@ public:
     /// @brief Accepts 0..0.25 seconds, with adaptive substeps.
     ///
     /// Invalid input preserves state and output. WorkLimit reports explicit partial progress in info.
+    /// A field that settles during the call reports the rest of the duration as advanced without more substeps.
     [[nodiscard]] Status TryAdvance(float64 seconds, StepInfo& info) noexcept;
     /// Success writes output; invalid/outside/solid queries preserve it.
     [[nodiscard]] Status TrySample(Point world, Sample& output) const noexcept;

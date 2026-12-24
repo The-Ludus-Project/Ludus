@@ -28,6 +28,10 @@ constexpr float64 MIN_STROKE_EXTENT = 1e-6;
 constexpr float64 MAX_STROKE_EXTENT = 2000.0;
 /// Largest stroke strength magnitude, as a velocity change per metre of stroke.
 constexpr float64 MAX_STROKE_STRENGTH = 1000.0;
+/// Largest foam coverage that settling may discard: below one step of an 8-bit display.
+constexpr float64 MAX_SETTLED_FOAM = 1.0 / 512.0;
+/// Largest configurable substep bound for one advance.
+constexpr usize MAX_CONFIGURED_SUBSTEPS = 4096;
 /// Longest single advance, in seconds.
 constexpr float64 MAX_ADVANCE_SECONDS = 0.25;
 using Cell = CellState;
@@ -80,6 +84,10 @@ struct Field::Storage final
     float64 Dx = 1.0;
     float64 Dy = 1.0;
     bool Active = false;
+    bool HasPressure = false;
+    bool HasBoundaryFlow = false;
+    /// Simulated seconds of calm since the last forcing or disturbance.
+    float64 CalmSeconds = 0.0;
 
     [[nodiscard]] usize CellIndex(usize x, usize y) const noexcept
     {
@@ -331,6 +339,67 @@ struct Field::Storage final
         }
     }
 
+    [[nodiscard]] bool IsCalm() const noexcept
+    {
+        // Moving water usually fails within the first few faces, so this costs little until it is nearly calm.
+        for (usize i = 0; i < UFaceCount; ++i)
+        {
+            if (math::Abs(U[i]) > Settings.SettleSpeed)
+            {
+                return false;
+            }
+        }
+        for (usize i = 0; i < VFaceCount; ++i)
+        {
+            if (math::Abs(V[i]) > Settings.SettleSpeed)
+            {
+                return false;
+            }
+        }
+        for (usize i = 0; i < CellCount; ++i)
+        {
+            if (math::Abs(Cells[i].Height) > Settings.SettleHeight || Cells[i].Foam > MAX_SETTLED_FOAM)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Stop the field after enough calm. Runs after every substep, so splitting an advance cannot change it.
+    void TrySettle(float64 dt) noexcept
+    {
+        if (Settings.SettleSpeed <= 0.0 || Settings.SettleHeight <= 0.0 || HasPressure == true ||
+            HasBoundaryFlow == true)
+        {
+            return;
+        }
+        if (IsCalm() == false)
+        {
+            CalmSeconds = 0.0;
+            return;
+        }
+        CalmSeconds += dt;
+        if (CalmSeconds < SETTLE_SECONDS)
+        {
+            return;
+        }
+        for (usize i = 0; i < UFaceCount; ++i)
+        {
+            U[i] = 0.0;
+        }
+        for (usize i = 0; i < VFaceCount; ++i)
+        {
+            V[i] = 0.0;
+        }
+        for (usize i = 0; i < CellCount; ++i)
+        {
+            Cells[i].Foam = 0.0;
+        }
+        CalmSeconds = 0.0;
+        Active = false;
+    }
+
     void Step(float64 dt, StepInfo& inoutInfo) noexcept
     {
         const float64 damping = math::Exp(-Settings.MomentumDamping * dt);
@@ -505,7 +574,9 @@ namespace
            c.MinimumDepth <= c.Depth && math::IsFinite(c.MomentumDamping) && c.MomentumDamping >= 0.0 &&
            c.MomentumDamping <= 1000.0 && math::IsFinite(c.FoamDecay) && c.FoamDecay >= 0.0 && c.FoamDecay <= 1000.0 &&
            math::IsFinite(c.MaterialDecay) && c.MaterialDecay >= 0.0 && c.MaterialDecay <= 1000.0 &&
-           c.MaxSubsteps > 0 && c.MaxSubsteps <= 4096;
+           c.MaxSubsteps > 0 && c.MaxSubsteps <= MAX_CONFIGURED_SUBSTEPS && math::IsFinite(c.SettleSpeed) &&
+           c.SettleSpeed >= 0.0 && c.SettleSpeed <= c.MaxSpeed && math::IsFinite(c.SettleHeight) &&
+           c.SettleHeight >= 0.0 && c.SettleHeight <= c.Depth;
 }
 } // namespace
 
@@ -608,6 +679,9 @@ Status Field::TryReset(std::span<const uint8> solids, std::span<const CellState>
     }
     s.BoundaryCount = 0;
     s.Active = false;
+    s.HasPressure = false;
+    s.HasBoundaryFlow = false;
+    s.CalmSeconds = 0.0;
     for (usize i = 0; i < s.UFaceCount; ++i)
     {
         s.U[i] = 0.0;
@@ -666,6 +740,7 @@ Status Field::TrySetVelocity(std::span<const float64> u, std::span<const float64
             s.Active |= s.V[i] != 0.0;
         }
     }
+    s.CalmSeconds = 0.0;
     s.SetBoundaryVelocity();
     return Status::Success;
 }
@@ -712,11 +787,14 @@ Status Field::TrySetBoundaryFaces(foundation::BorrowedView<const BoundaryFace> f
         (location.IsU == true ? storage.U : storage.V)[location.FaceIndex] = 0.0;
     }
     storage.BoundaryCount = faces.GetSize();
+    storage.HasBoundaryFlow = false;
+    storage.CalmSeconds = 0.0;
     for (usize i = 0; i < faces.GetSize(); ++i)
     {
         storage.Boundaries[i] = faces[i];
-        storage.Active |= faces[i].NormalVelocity != 0.0;
+        storage.HasBoundaryFlow |= faces[i].NormalVelocity != 0.0;
     }
+    storage.Active |= storage.HasBoundaryFlow;
     storage.SetBoundaryVelocity();
     return Status::Success;
 }
@@ -739,11 +817,14 @@ Status Field::TrySetPressure(std::span<const float64> pressure) noexcept
             return Status::InvalidArgument;
         }
     }
+    s.HasPressure = false;
     for (usize i = 0; i < s.CellCount; ++i)
     {
         s.Pressure[i] = pressure.empty() || s.Solid[i] != 0 ? 0.0 : pressure[i];
-        s.Active |= s.Pressure[i] != 0.0;
+        s.HasPressure |= s.Pressure[i] != 0.0;
     }
+    s.Active |= s.HasPressure;
+    s.CalmSeconds = 0.0;
     return Status::Success;
 }
 
@@ -840,6 +921,7 @@ Status Field::TryAddStroke(const Stroke& stroke) noexcept
         }
     }
     s.Active |= stroke.Strength != 0.0;
+    s.CalmSeconds = 0.0;
     return Status::Success;
 }
 
@@ -885,8 +967,9 @@ Status Field::TryAdvance(float64 seconds, StepInfo& info) noexcept
         const float64 remaining = seconds - info.AdvancedSeconds;
         const float64 dt = math::Min(remaining, limit);
         mStorage->Step(dt, info);
+        mStorage->TrySettle(dt);
         ++info.Substeps;
-        info.AdvancedSeconds = dt == remaining ? seconds : info.AdvancedSeconds + dt;
+        info.AdvancedSeconds = dt == remaining || IsActive() == false ? seconds : info.AdvancedSeconds + dt;
     }
     return Status::Success;
 }
