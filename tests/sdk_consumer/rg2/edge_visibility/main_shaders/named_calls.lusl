@@ -1,0 +1,135 @@
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+#include "edge_visibility_cases.luslh"
+
+// The fixture's cases again through the reflected LUSL interface, with every visibility argument passed by name.
+// edge_visibility_cases.slang owns the case layout and passes the arguments by position. Cases that edit the EdgeHit
+// run only there, except a cleared one, which needs no field of the original.
+
+static const uint32 CASE_FLOAT_COUNT = EDGE_VISIBILITY_CASE_FLOATS;
+
+/// The case data's floats, read from its triangles.
+struct CaseData
+{
+    float32 Values[CASE_FLOAT_COUNT];
+};
+
+uint32 FindCaseData(in SceneContext scene)
+{
+    uint32 count = GetSceneInfo(scene).TriangleCount;
+    uint32 result = count;
+    for (uint32 index = 0; index < count && result == count; ++index)
+    {
+        SurfaceHit hit = GetSurfaceHit(scene, index, float32x2(0.0));
+        if (hit.SourceId.x == EDGE_VISIBILITY_DATA_SOURCE && hit.SourceId.y == 0)
+        {
+            result = index;
+        }
+    }
+    return result;
+}
+
+CaseData LoadCase(in SceneContext scene, in uint32 index)
+{
+    CaseData result = 0;
+    uint32 first = FindCaseData(scene) + index * EDGE_VISIBILITY_CASE_TRIANGLES;
+    for (uint32 slot = 0; slot < EDGE_VISIBILITY_CASE_TRIANGLES; ++slot)
+    {
+        TriangleData triangle = GetTriangle(scene, first + slot);
+        uint32 base = slot * EDGE_VISIBILITY_TRIANGLE_FLOATS;
+        result.Values[base] = triangle.Texcoord0Uv.x;
+        result.Values[base + 1] = triangle.Texcoord0Uv.y;
+        result.Values[base + 2] = triangle.Texcoord1Uv.x;
+        result.Values[base + 3] = triangle.Texcoord1Uv.y;
+        result.Values[base + 4] = triangle.Texcoord2Uv.x;
+        result.Values[base + 5] = triangle.Texcoord2Uv.y;
+    }
+    return result;
+}
+
+uint32 GetInteger(in CaseData data, in uint32 word)
+{
+    return data.Values[word] < 0.0 ? SCENE_INVALID_INDEX : uint32(data.Values[word]);
+}
+
+float32x3 GetVector(in CaseData data, in uint32 word)
+{
+    return float32x3(data.Values[word], data.Values[word + 1], data.Values[word + 2]);
+}
+
+float32x3 RunNamedCalls(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                        in RunNamedCallsResources resources)
+{
+    uint32 index = launch.WorkItemIndex;
+    if (index >= EDGE_VISIBILITY_CASE_CAPACITY)
+    {
+        return float32x3(0.0);
+    }
+    CaseData data = LoadCase(scene, index);
+    uint32 edit = GetInteger(data, EDGE_VISIBILITY_WORD_EDIT);
+    bool isRepeated = GetInteger(data, EDGE_VISIBILITY_WORD_USED) == 1 &&
+        (edit == EDGE_VISIBILITY_EDIT_NONE || edit == EDGE_VISIBILITY_EDIT_CLEARED);
+    EdgeVisibilityNamedRecord record = 0;
+    if (isRepeated == false)
+    {
+        resources.NamedRecords.Store(index, record);
+        return float32x3(0.0);
+    }
+    EdgeHit edgeHit = 0;
+    if (edit == EDGE_VISIBILITY_EDIT_NONE)
+    {
+        WaveQuery status = MakeEdgeHit(scene         = scene,
+                                       triangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_SEED),
+                                       beginCorner   = GetInteger(data, EDGE_VISIBILITY_WORD_BEGIN_CORNER),
+                                       endCorner     = GetInteger(data, EDGE_VISIBILITY_WORD_END_CORNER),
+                                       pointWorld    = GetVector(data, EDGE_VISIBILITY_WORD_POINT),
+                                       outEdgeHit    => edgeHit);
+    }
+    RayQueryContext caseQueries = queries;
+    uint32 state = GetInteger(data, EDGE_VISIBILITY_WORD_STATE);
+    if (state == EDGE_VISIBILITY_STATE_SPENT)
+    {
+        caseQueries.VisibilityQueries = caseQueries.MaximumVisibilityQueries;
+    }
+    else if (state == EDGE_VISIBILITY_STATE_FAILED)
+    {
+        FailSceneQuery(queries <=> caseQueries, reason = EDGE_VISIBILITY_AUTHORED_REASON);
+    }
+    uint32 visibilityBefore = caseQueries.VisibilityQueries;
+    uint32 leg = GetInteger(data, EDGE_VISIBILITY_WORD_LEG);
+    SceneQuery query = SceneQuery::Failure;
+    if (leg == EDGE_VISIBILITY_LEG_INCIDENT)
+    {
+        IncidentLightSample light = 0;
+        light.PositionWorld = GetVector(data, EDGE_VISIBILITY_WORD_LIGHT_POSITION);
+        light.DirectionWorld = GetVector(data, EDGE_VISIBILITY_WORD_LIGHT_DIRECTION);
+        light.TriangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_LIGHT_TRIANGLE);
+        light.HasFiniteEndpoint = GetInteger(data, EDGE_VISIBILITY_WORD_IS_FINITE) == 1;
+        light.HasSample = GetInteger(data, EDGE_VISIBILITY_WORD_HAS_SAMPLE) == 1;
+        query = TestVisibility(light = light, receiver = edgeHit, queries <=> caseQueries, scene = scene);
+    }
+    else if (leg == EDGE_VISIBILITY_LEG_LEGACY)
+    {
+        LightSample light = 0;
+        light.PositionWorld = GetVector(data, EDGE_VISIBILITY_WORD_LIGHT_POSITION);
+        light.DirectionWorld = GetVector(data, EDGE_VISIBILITY_WORD_LIGHT_DIRECTION);
+        light.TriangleIndex = GetInteger(data, EDGE_VISIBILITY_WORD_LIGHT_TRIANGLE);
+        light.HasFiniteEndpoint = GetInteger(data, EDGE_VISIBILITY_WORD_IS_FINITE) == 1;
+        light.HasSample = GetInteger(data, EDGE_VISIBILITY_WORD_HAS_SAMPLE) == 1;
+        query = TestVisibility(scene = scene, queries <=> caseQueries, receiver = edgeHit, light = light);
+    }
+    else
+    {
+        float32x2 barycentric = float32x2(data.Values[EDGE_VISIBILITY_WORD_RECEIVER_BARYCENTRIC],
+                                          data.Values[EDGE_VISIBILITY_WORD_RECEIVER_BARYCENTRIC + 1]);
+        SurfaceHit hit =
+            GetSurfaceHit(scene, GetInteger(data, EDGE_VISIBILITY_WORD_RECEIVER_TRIANGLE), barycentric);
+        query = TestVisibilityToEdge(scene = scene, queries <=> caseQueries, receiver = hit, edge = edgeHit);
+    }
+    record.Result = uint32x4(uint32(query),
+                             caseQueries.FailureReason,
+                             caseQueries.VisibilityQueries - visibilityBefore,
+                             index + 1);
+    resources.NamedRecords.Store(index, record);
+    return float32x3(0.0);
+}

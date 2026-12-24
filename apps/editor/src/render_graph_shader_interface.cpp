@@ -53,6 +53,7 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/wave_field.slang"),
                                             QStringLiteral(":/shader-api/wave_utd_edge.slang"),
                                             QStringLiteral(":/shader-api/scene_edge_hit.slang"),
+                                            QStringLiteral(":/shader-api/scene_edge_visibility.slang"),
                                             QStringLiteral(":/shader-api/wave_sampling.slang"),
                                             QStringLiteral(":/shader-api/wave_polarization.slang"),
                                             QStringLiteral(":/shader-api/ray_triangle.slang"),

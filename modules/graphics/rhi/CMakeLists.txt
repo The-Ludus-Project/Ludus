@@ -18,6 +18,7 @@ target_sources(ludus_graphics_rhi
         src/device.cpp
         src/presentation.cpp
         src/dxil_container.cpp
+        src/shader_features.cpp
         src/frame_producer.cpp
         src/gpu_scope.cpp
         src/gpu_pass_timing_buffer.cpp

@@ -170,6 +170,7 @@ struct VulkanState final
     bool IsRayEnabled = false;
     bool IsRayApiAvailable = false;
     bool HasUniformTextureIndexing = false;
+    bool HasShaderFloat64 = false;
     bool HasPipelineStatisticsQuery = false;
     bool HasPreciseOcclusion = false;
     bool HasBindlessTextureIndexing = false;
@@ -1689,7 +1690,9 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
             // R12b fragment storage writes; reported only when enabled here.
             .fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics,
             .shaderSampledImageArrayDynamicIndexing = supported.shaderSampledImageArrayDynamicIndexing,
+            .shaderFloat64 = supported.shaderFloat64,
         };
+        GetVulkan().HasShaderFloat64 = enabled.shaderFloat64 == VK_TRUE;
         GetVulkan().HasPipelineStatisticsQuery = enabled.pipelineStatisticsQuery == VK_TRUE;
         GetVulkan().HasPreciseOcclusion = enabled.occlusionQueryPrecise == VK_TRUE;
         GetVulkan().HasUniformTextureIndexing = enabled.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
@@ -1986,10 +1989,13 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
         return StartupError::RenderingUnavailable;
     }
     RegisterRenderDocCaptureAdapter(Backend::Vulkan, GetVulkan().Instance);
-    internal::Complete(
-        token,
-        StartupError::None,
-        { .MaxFrameDimension2D = GetVulkan().MaxDimension, .MaxUniformBufferSize = GetVulkan().MaxUniformSize });
+    internal::Complete(token,
+                       StartupError::None,
+                       {
+                           .MaxFrameDimension2D = GetVulkan().MaxDimension,
+                           .MaxUniformBufferSize = GetVulkan().MaxUniformSize,
+                           .HasShaderFloat64 = GetVulkan().HasShaderFloat64,
+                       });
     return StartupError::None;
 }
 static void ReleaseFrameResources() noexcept

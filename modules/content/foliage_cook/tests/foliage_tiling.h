@@ -14,8 +14,11 @@
 //
 // The idea of forming a large maximal Poisson-disk pattern from randomized clippings of one small pattern and
 // repairing conflicts and gaps at tile borders is from T. Wang and R. Suda, "Fast Maximal Poisson-Disk Sampling by
-// Randomized Tiling", High-Performance Graphics 2017, https://doi.org/10.1145/3105762.3105778. Their KD-tree tiling
-// and repair procedure were not consulted in detail; the clipping and repair rules here are this comparator's own.
+// Randomized Tiling", High-Performance Graphics 2017, https://doi.org/10.1145/3105762.3105778. The clipping and repair
+// rules here are this comparator's own. The paper splits the domain with a randomized KD-tree, enlarges each clipping
+// so that only eliminated points leave gaps, and inserts points at circumcentres (sections 3.1 and 3.2). This version
+// clips fixed square tiles exactly and visits every uncovered root, so its fill is maximal beside keep-outs, but its
+// run time does not represent their method. docs/architecture/foliage.md lists the departures.
 // Each tile copies a window of the seed, optionally under one of the eight symmetries of the square, chosen by
 // Philox from the tile address. Repair is deterministic and independent of traversal order: a clipped point loses
 // to a conflicting clipped point of higher priority, and the remaining uncovered roots are filled greedily in

@@ -392,7 +392,7 @@ range is not the camera far plane. Surface secondary rays have their own explici
 maximum range. Finite transport cutoffs are reported as such, not exact infinity.
 No hard-coded world epsilon is part of the public API.
 
-### Edge visibility for diffraction (proposed)
+### Edge visibility for diffraction
 
 Choose the receiver from the geometry that owns the ray origin.
 
@@ -400,7 +400,7 @@ Choose the receiver from the geometry that owns the ray origin.
 | --- | --- | --- |
 | Reconstructed sensor or other triangle surface | `receiver = hit` | Existing `SurfaceHit` overload uses `SpawnSurfaceRay` |
 | Free point, volume sample, deliberately offset point or caller-managed edge | `originWorld = pointWorld` | Existing explicit start in world metres, no inferred offset or exclusions |
-| Interior diffraction point on a known mesh edge | `receiver = edgeHit` | Proposed checked incident-face handling below |
+| Interior diffraction point on a known mesh edge | `receiver = edgeHit` | Checked incident-face handling below |
 
 Passing `hit.PositionWorld` alone discards the surface information needed
 to avoid self-intersection. The [LUSL warning](shading-language.md#visibility-origin-warning) reports that mistake,
@@ -414,8 +414,10 @@ Logical operations for the triangle scene interface, owned by Renderer.
 `MakeEdgeHit` and `IsEdgeHitCurrent` are implemented in
 `scene_edge_hit.slang` with a binary64 CPU twin (issue 3941); see
 [Check a diffraction point on a mesh edge](../development/render-graph-authoring.md#check-a-diffraction-point-on-a-mesh-edge)
-for use, limits and evidence. The three visibility overloads remain
-proposed (issue 3942).
+for use, limits and evidence. The two `EdgeHit` overloads of
+`TestVisibility` and `TestVisibilityToEdge` are implemented in
+`scene_edge_visibility.slang`, also with a CPU twin (issue 3942); see
+[Test visibility at a diffraction point](../development/render-graph-authoring.md#test-visibility-at-a-diffraction-point).
 
 ```text
 MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, pointWorld, out EdgeHit outEdgeHit) -> WaveQuery
@@ -491,11 +493,36 @@ Every unrelated candidate remains eligible, even at a tie or inside
 the contact interval. Apply ordinary mask coverage. If precision cannot
 separate a real blocker from a numerical endpoint, refine or fail.
 
+The implementation fixes these choices:
+
+- **Order of checks.** An earlier failure, the light sample, the budget and the
+  interface version come first, as for every visibility query. Then an
+  `EdgeHit` that was never published is `InvalidArgument`, and one of another
+  generation is `HitRecord`.
+- **Membership.** Each query resolves the edge again through the hierarchy
+  walk and compares every stored identity, so it also finds a face that the
+  record omits. A mismatch is `HitRecord`, a full stack is `Traversal`.
+- **Contact radius.** The distance bound of the traced line from the edge is
+  the length of the recomputed position error. The sensor leg adds
+  `gamma(16) T` for a rounded direction over its length `T`.
+- **Contact bound.** A face is one half of its plane, so a line leaves it by
+  its angle with the plane or by receding from the edge within the plane. The
+  radius divided by the larger of `|n . D|` and `-m . D`, less its rounding
+  bound, limits the contact, where `D` leaves the edge, `n` is the unit normal
+  and `m` the unit in-plane direction into the face. Legs that travel within
+  the plane away from the face are therefore admitted. Travel into it or along
+  the edge is not.
+- **Other surfaces at the edge.** Any other triangle within the error bounds of
+  Q fails with `InvalidRay`: a coincident instance, a crossing surface or a
+  T-junction may lie on either side of Q. Beyond those bounds every triangle is
+  an ordinary occluder.
+
 Each traced leg consumes one visibility query, including a miss, and no
 surface query. Preserve existing validation, budget checks and first
 latched failure. `Miss` means clear, `Surface` means blocked and
 `Failure` invalidates the sample. Report unsupported cases at construction
-or latch a specific query failure with a repair at use. A blocked direct
+or latch a specific query failure with a repair at use. A leg rejected
+before its trace consumes no query. A blocked direct
 path removes only the ballistic term. Add a diffracted field only for an
 admitted edge with **both** legs clear. A blocked leg removes only that
 edge. An ordinary non-diffracting candidate contributes zero. Never use

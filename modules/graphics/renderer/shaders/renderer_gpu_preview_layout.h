@@ -81,6 +81,7 @@
 
 // Shared triangle traversal and linked graph-kernel representation constants.
 #define LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD 8
+#define LUDUS_GPU_PREVIEW_POSITION_ERROR_WORD 9
 #define LUDUS_GPU_PREVIEW_INVALID_TRIANGLE 0xffffffff
 #define LUDUS_GPU_PREVIEW_FAILED_TRIANGLE 0xfffffffe
 // Graph callback entries retain their existing linear grouping.

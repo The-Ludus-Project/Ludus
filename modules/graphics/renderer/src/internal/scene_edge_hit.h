@@ -3,6 +3,7 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/scene_shader_layout.h>
 
 #include "../../shaders/renderer_gpu_preview_layout.h"
 #include "../../shaders/renderer_reference_layout.h"
@@ -38,6 +39,10 @@ inline constexpr usize EDGE_HIT_MAX_FACES = LUDUS_WAVE_UTD_MAX_EDGE_FACES;
 inline constexpr uint32 EDGE_HIT_NO_TRIANGLE = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
 /// Traversal stack entries MakeEdgeHit may hold, as the shader's LUDUS_REFERENCE_STACK_SIZE.
 inline constexpr uint32 EDGE_HIT_STACK_CAPACITY = LUDUS_REFERENCE_STACK_SIZE;
+/// The shader's SCENE_EDGE_HIT_ERROR_FACTOR: gamma(n) = n u / (1 - n u) for n binary32 roundings of unit roundoff u.
+inline constexpr float64 EDGE_HIT_ERROR_FACTOR =
+    LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF /
+    (1 - LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS * LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF);
 using EdgeHitGeneration = StaticArray<uint32, EDGE_HIT_GENERATION_WORDS>;
 using EdgeHitFaces = StaticArray<uint32, EDGE_HIT_MAX_FACES>;
 
@@ -87,6 +92,15 @@ struct EdgeHitRequest final
                                                   math::Vector3 endWorld,
                                                   math::Vector3 pointWorld,
                                                   math::Vector3d& outErrorWorld) noexcept;
+/// The shader's ResolveEdgeHit: MakeEdgeHit, which also reports in outHasNeighbor whether a triangle other than the
+/// edge's faces, of any instance and alpha mode, comes within the point's error bound plus lineErrorWorld metres of it.
+/// A negative lineErrorWorld skips that search, reads the same hierarchy nodes as MakeEdgeHit and reports false.
+[[nodiscard]] EdgeHitStatus ResolveEdgeHit(const ReferenceSceneData& scene,
+                                           const EdgeHitRequest& request,
+                                           float64 lineErrorWorld,
+                                           EdgeHit& outEdgeHit,
+                                           EdgeHitSearchCost& outCost,
+                                           bool& outHasNeighbor) noexcept;
 /// The shader's MakeEdgeHitWithCost on the CPU scene. Ready writes outEdgeHit; any other outcome resets it to an empty
 /// EdgeHit. outCost receives the hierarchy cost on every outcome.
 [[nodiscard]] EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,

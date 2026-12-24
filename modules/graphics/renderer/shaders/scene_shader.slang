@@ -23,6 +23,9 @@
 // Internal stream advancement shared by uniform draws and bounded source selection.
 // The scene's power CDF over emissive triangles, which RT1 also reads. Every triangle
 // with positive area and emitted luminance keeps a nonzero probability.
+// Whether a visibility query may run: no earlier failure, a triangle-only view, a sample to aim at and budget for one
+// more query, in that order. Latches the first reason that it may not.
+// The fields of a legacy light sample that a visibility query reads, as an incident sample.
 // Raw geometry access for authors implementing a different light proposal.
 // Construct a surface endpoint without issuing a ray. IncomingRay/Distance are zero.
 // Per-pixel primary hit records that later scene compute passes reload.
@@ -149,6 +152,7 @@ uint SampleSceneWeightedIndex(inout RayQueryContext queries, in float4 weights)
 #include "spectral_sensor.slang"
 #include "wave_connection.slang"
 #include "scene_edge_hit.slang"
+#include "scene_edge_visibility.slang"
 /// Atomically update a component of a writable graph word and return its prior value.
 /// The caller checks the word index and supplies a component in [0, 4).
 void CompareExchangeGraphWord(RWStructuredBuffer<uint4> words,
@@ -1780,31 +1784,42 @@ Ray MakeSceneShadowRay(float3 originWorld, IncidentLightSample light)
     }
     return shadow;
 }
-#line 1482 "scene_shader.lusl"
-SceneQuery TestVisibilityExcludingTriangles(SceneContext scene, inout RayQueryContext inoutQueries, float3 originWorld, IncidentLightSample light, uint2 excludedTriangles)
+#line 1478 "scene_shader.lusl"
+bool TryAdmitVisibilityQuery(SceneContext scene, inout RayQueryContext inoutQueries, bool hasSample)
 {
-#line 1488 "scene_shader.lusl"
     if (inoutQueries.HasFailed == true)
     {
-#line 1489 "scene_shader.lusl"
-        return SceneQuery::Failure;
+#line 1481 "scene_shader.lusl"
+        return false;
     }
-#line 1490 "scene_shader.lusl"
+#line 1482 "scene_shader.lusl"
     if (IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(inoutQueries, 2u);
-        return SceneQuery::Failure;
+        return false;
     }
-    if (light.HasSample == false)
+    if (hasSample == false)
     {
         FailSceneQuery(inoutQueries, 10u);
-        return SceneQuery::Failure;
+        return false;
     }
     if (inoutQueries.VisibilityQueries >= inoutQueries.MaximumVisibilityQueries)
     {
         FailSceneQuery(inoutQueries, 4u);
+        return false;
+    }
+    return true;
+}
+#line 1505 "scene_shader.lusl"
+SceneQuery TestVisibilityExcludingTriangles(SceneContext scene, inout RayQueryContext inoutQueries, float3 originWorld, IncidentLightSample light, uint2 excludedTriangles)
+{
+#line 1511 "scene_shader.lusl"
+    if (TryAdmitVisibilityQuery(scene, inoutQueries, light.HasSample) == false)
+    {
+#line 1512 "scene_shader.lusl"
         return SceneQuery::Failure;
     }
+#line 1513 "scene_shader.lusl"
     if (AreSceneTriangleExclusionsValid(excludedTriangles) == false)
     {
         FailSceneQuery(inoutQueries, 9u);
@@ -1825,20 +1840,20 @@ SceneQuery TestVisibilityExcludingTriangles(SceneContext scene, inout RayQueryCo
     }
     return (hit.Triangle == SCENE_INVALID_INDEX) ? SceneQuery::Miss : SceneQuery::Surface;
 }
-#line 1526 "scene_shader.lusl"
+#line 1534 "scene_shader.lusl"
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, float3 originWorld, IncidentLightSample light)
 {
-#line 1529 "scene_shader.lusl"
+#line 1537 "scene_shader.lusl"
     return TestVisibilityExcludingTriangles(scene, inoutQueries, originWorld, light, uint2(SCENE_INVALID_INDEX));
 }
-#line 1532 "scene_shader.lusl"
+#line 1540 "scene_shader.lusl"
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, SurfaceHit receiver, IncidentLightSample light)
 {
-#line 1535 "scene_shader.lusl"
+#line 1543 "scene_shader.lusl"
     return TestVisibility(scene, inoutQueries, SpawnSurfaceRay(receiver, light.DirectionWorld, 0.0f).OriginWorld, light);
 }
-#line 1539 "scene_shader.lusl"
-SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, float3 originWorld, LightSample light)
+#line 1546 "scene_shader.lusl"
+IncidentLightSample MakeVisibilityLightSample(LightSample light)
 {
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     IncidentLightSample incident = LudusSceneShaderZero9();
@@ -1850,21 +1865,26 @@ SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries
     incident.PositionWorld = light.PositionWorld;
     incident.HasFiniteEndpoint = light.HasFiniteEndpoint;
     incident.HasSample = light.HasSample;
-    return TestVisibility(scene, inoutQueries, originWorld, incident);
+    return incident;
 }
-#line 1550 "scene_shader.lusl"
+#line 1558 "scene_shader.lusl"
+SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, float3 originWorld, LightSample light)
+{
+    return TestVisibility(scene, inoutQueries, originWorld, MakeVisibilityLightSample(light));
+}
+#line 1563 "scene_shader.lusl"
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, SurfaceHit receiver, LightSample light)
 {
     return TestVisibility(scene, inoutQueries, SpawnSurfaceRay(receiver, light.DirectionWorld, 0.0f).OriginWorld, light);
 }
-#line 1557 "scene_shader.lusl"
+#line 1570 "scene_shader.lusl"
 struct LineSegment
 {
     float3 StartWorld;
     float3 EndWorld;
     uint TriangleIndex;
 };
-#line 1568 "scene_shader.lusl"
+#line 1581 "scene_shader.lusl"
 struct LineVisibility
 {
     float2 Intervals[32];
@@ -1872,32 +1892,32 @@ struct LineVisibility
     float VisibleLengthWorld;
     bool HasMaskedOccluders;
 };
-#line 1578 "scene_shader.lusl"
+#line 1591 "scene_shader.lusl"
 void ClearLineVisibility(out LineVisibility outVisibility)
 {
     LineVisibility cleared;
     for (uint i = 0u; i < SCENE_LINE_INTERVAL_CAPACITY; i++)
     {
-#line 1582 "scene_shader.lusl"
+#line 1595 "scene_shader.lusl"
         cleared.Intervals[i] = float2(0.0f, 0.0f);
     }
-#line 1583 "scene_shader.lusl"
+#line 1596 "scene_shader.lusl"
     cleared.IntervalCount = 0u;
     cleared.VisibleLengthWorld = 0.0f;
     cleared.HasMaskedOccluders = false;
     outVisibility = cleared;
 }
-#line 1607 "scene_shader.lusl"
+#line 1620 "scene_shader.lusl"
 SceneQuery FindVisibleLineIntervals(SceneContext scene, inout RayQueryContext inoutQueries, SurfaceHit receiver, LineSegment segment, out LineVisibility outVisibility)
 {
-#line 1613 "scene_shader.lusl"
+#line 1626 "scene_shader.lusl"
     ClearLineVisibility(outVisibility);
     if (inoutQueries.HasFailed == true)
     {
-#line 1615 "scene_shader.lusl"
+#line 1628 "scene_shader.lusl"
         return SceneQuery::Failure;
     }
-#line 1616 "scene_shader.lusl"
+#line 1629 "scene_shader.lusl"
     if ((scene.Version != SCENE_INTERFACE_VERSION) || (IsSceneViewTriangleOnly(scene) == false))
     {
         FailSceneQuery(inoutQueries, 2u);
@@ -1910,7 +1930,7 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene, inout RayQueryContext in
     }
     if ((receiver.IsValid == false) || ((segment.TriangleIndex != SCENE_INVALID_INDEX) && (segment.TriangleIndex >= Counts.x)))
     {
-#line 1629 "scene_shader.lusl"
+#line 1642 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 9u);
         return SceneQuery::Failure;
     }
@@ -1919,7 +1939,7 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene, inout RayQueryContext in
     float segmentLengthWorld = length(segmentWorld);
     if (((((IsFiniteBits(receiver.PositionWorld) == false) || (IsFiniteBits(segment.StartWorld) == false)) || (IsFiniteBits(segment.EndWorld) == false)) || (IsFiniteBits(segmentLengthWorld) == false)) || (segmentLengthWorld < SCENE_UNIT_TOLERANCE))
     {
-#line 1639 "scene_shader.lusl"
+#line 1652 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 9u);
         return SceneQuery::Failure;
     }
@@ -1930,16 +1950,16 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene, inout RayQueryContext in
     if (segment.TriangleIndex != SCENE_INVALID_INDEX)
     {
         startWorld = OffsetPositionWorld(startWorld, segment.TriangleIndex, NormalizeOrZero(receiver.PositionWorld - segment.StartWorld));
-#line 1651 "scene_shader.lusl"
+#line 1664 "scene_shader.lusl"
         endWorld = OffsetPositionWorld(endWorld, segment.TriangleIndex, NormalizeOrZero(receiver.PositionWorld - segment.EndWorld));
     }
-#line 1657 "scene_shader.lusl"
+#line 1670 "scene_shader.lusl"
     float3 edgeAWorld = startWorld - apexWorld;
     float3 edgeBWorld = endWorld - apexWorld;
     float normalLength = length(cross(edgeAWorld, edgeBWorld));
     if ((IsFiniteBits(normalLength) == false) || (normalLength <= ((TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(edgeAWorld)) * length(edgeBWorld))))
     {
-#line 1663 "scene_shader.lusl"
+#line 1676 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 9u);
         return SceneQuery::Failure;
     }
@@ -1947,22 +1967,22 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene, inout RayQueryContext in
     bool isOccluded;
     if (TraceLineVisibility(apexWorld, startWorld, endWorld, receiverTriangle, segment.TriangleIndex, outVisibility, isOccluded) == false)
     {
-#line 1676 "scene_shader.lusl"
+#line 1689 "scene_shader.lusl"
         ClearLineVisibility(outVisibility);
-#line 1678 "scene_shader.lusl"
+#line 1691 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 7u);
         return SceneQuery::Failure;
     }
     float visibleParameter = 0.0f;
     for (uint i = 0u; i < outVisibility.IntervalCount; i++)
     {
-#line 1683 "scene_shader.lusl"
+#line 1696 "scene_shader.lusl"
         visibleParameter += outVisibility.Intervals[i].y - outVisibility.Intervals[i].x;
     }
     outVisibility.VisibleLengthWorld = visibleParameter * segmentLengthWorld;
     return (isOccluded == true) ? SceneQuery::Surface : SceneQuery::Miss;
 }
-#line 1689 "scene_shader.lusl"
+#line 1702 "scene_shader.lusl"
 struct TriangleData
 {
     uint TriangleIndex;
@@ -1988,10 +2008,10 @@ TriangleData GetTriangle(SceneContext scene, uint triangleIndex)
     result.IsValid = (scene.Version == SCENE_INTERFACE_VERSION) && (triangleIndex < Counts.x);
     if (result.IsValid == false)
     {
-#line 1709 "scene_shader.lusl"
+#line 1722 "scene_shader.lusl"
         return result;
     }
-#line 1710 "scene_shader.lusl"
+#line 1723 "scene_shader.lusl"
     result.TriangleIndex = triangleIndex;
     uint base = triangleIndex * 16u;
     result.Position0World = SceneValue(base).xyz;
@@ -2006,7 +2026,7 @@ TriangleData GetTriangle(SceneContext scene, uint triangleIndex)
     result.Primitive = asuint(SceneValue(base + 2u).w);
     return result;
 }
-#line 1727 "scene_shader.lusl"
+#line 1740 "scene_shader.lusl"
 struct GeometryHierarchyNode
 {
     float3 MinimumWorld;
@@ -2017,12 +2037,12 @@ struct GeometryHierarchyNode
     uint TriangleCount;
     bool IsValid;
 };
-#line 1738 "scene_shader.lusl"
+#line 1751 "scene_shader.lusl"
 uint GetGeometryHierarchyNodeCount(SceneContext scene)
 {
     return (HasSceneData(scene, SCENE_DATA_GEOMETRY) == true) ? Counts.y : 0u;
 }
-#line 1743 "scene_shader.lusl"
+#line 1756 "scene_shader.lusl"
 GeometryHierarchyNode GetGeometryHierarchyNode(SceneContext scene, uint nodeIndex)
 {
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
@@ -2032,10 +2052,10 @@ GeometryHierarchyNode GetGeometryHierarchyNode(SceneContext scene, uint nodeInde
 #endif
     if (nodeIndex >= GetGeometryHierarchyNodeCount(scene))
     {
-#line 1747 "scene_shader.lusl"
+#line 1760 "scene_shader.lusl"
         return result;
     }
-#line 1748 "scene_shader.lusl"
+#line 1761 "scene_shader.lusl"
     BvhNode node = LoadBvhNode(nodeIndex);
     result.MinimumWorld = node.MinimumWorld;
     result.MaximumWorld = node.MaximumWorld;
@@ -2046,12 +2066,12 @@ GeometryHierarchyNode GetGeometryHierarchyNode(SceneContext scene, uint nodeInde
     result.IsValid = true;
     return result;
 }
-#line 1759 "scene_shader.lusl"
+#line 1772 "scene_shader.lusl"
 uint GetGeometryHierarchyTriangle(SceneContext scene, uint slot)
 {
     return ((HasSceneData(scene, SCENE_DATA_GEOMETRY) == true) && (slot < Counts.x)) ? GetBvhLeafTriangle(slot) : SCENE_INVALID_INDEX;
 }
-#line 1764 "scene_shader.lusl"
+#line 1777 "scene_shader.lusl"
 TriangleData GetEmitterTriangle(SceneContext scene, uint emitterIndex, uint primitiveInEmitter)
 {
     float4 emitter = GetEmitter(scene, emitterIndex);
@@ -2067,43 +2087,43 @@ TriangleData GetEmitterTriangle(SceneContext scene, uint emitterIndex, uint prim
     uint triangle = asuint(SceneValue((Offsets.z + uint(emitter.x)) + primitiveInEmitter).x);
     return GetTriangle(scene, triangle);
 }
-#line 1776 "scene_shader.lusl"
+#line 1789 "scene_shader.lusl"
 float EvaluateIncidentEnvironmentPdfSolidAngle(SceneContext scene)
 {
     return (GetEnvironmentLightIndex(scene) != SCENE_INVALID_INDEX) ? UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE : 0.0f;
 }
-#line 1781 "scene_shader.lusl"
+#line 1794 "scene_shader.lusl"
 float EvaluateEnvironmentPdfSolidAngle(SceneContext scene, float3 directionWorld)
 {
     return EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) * UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE;
 }
-#line 1786 "scene_shader.lusl"
+#line 1799 "scene_shader.lusl"
 float EvaluateLightSelectionPmf(SceneContext scene, uint lightIndex, LightSelectionPolicy policy)
 {
     if (policy == LightSelectionPolicy::MeshPower)
     {
-#line 1789 "scene_shader.lusl"
+#line 1802 "scene_shader.lusl"
         return EvaluateMeshPowerLightSelectionPmf(scene, lightIndex);
     }
-#line 1790 "scene_shader.lusl"
+#line 1803 "scene_shader.lusl"
     if (policy == LightSelectionPolicy::NonMesh)
     {
         uint count = GetLightCount(scene);
         uint meshCount = GetEmitterCount(scene);
         if ((lightIndex >= count) || ((lightIndex >= Counts.w) && (lightIndex < (Counts.w + meshCount))))
         {
-#line 1795 "scene_shader.lusl"
+#line 1808 "scene_shader.lusl"
             return 0.0f;
         }
-#line 1796 "scene_shader.lusl"
+#line 1809 "scene_shader.lusl"
         return 1.0f / float(count - meshCount);
     }
     return EvaluateLightSelectionPmf(scene, lightIndex);
 }
-#line 1802 "scene_shader.lusl"
+#line 1815 "scene_shader.lusl"
 RayLightEvaluation EvaluateLightAlongRay(SceneContext scene, float3 receiverPositionWorld, float3 directionWorld, SceneQuery status, SurfaceHit endpoint, LightSelectionPolicy policy)
 {
-#line 1809 "scene_shader.lusl"
+#line 1822 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     RayLightEvaluation result = LudusSceneShaderZero13();
 #else
@@ -2117,7 +2137,7 @@ RayLightEvaluation EvaluateLightAlongRay(SceneContext scene, float3 receiverPosi
     }
     else
     {
-#line 1816 "scene_shader.lusl"
+#line 1829 "scene_shader.lusl"
         if (status == SceneQuery::Miss)
         {
             result.Radiance = EvaluateEnvironment(scene, directionWorld);
@@ -2125,10 +2145,10 @@ RayLightEvaluation EvaluateLightAlongRay(SceneContext scene, float3 receiverPosi
             result.ConditionalPdfSolidAngle = EvaluateIncidentEnvironmentPdfSolidAngle(scene);
         }
     }
-#line 1822 "scene_shader.lusl"
+#line 1835 "scene_shader.lusl"
     return result;
 }
-#line 1828 "scene_shader.lusl"
+#line 1841 "scene_shader.lusl"
 float SampleUniformFloat01(RayLaunch launch, uint dimension)
 {
     uint pixel = (launch.PositionPixel.y * launch.ExtentPixel.x) + launch.PositionPixel.x;
@@ -2136,7 +2156,7 @@ float SampleUniformFloat01(RayLaunch launch, uint dimension)
 }
 IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene, uint lightIndex, float3 positionWorld, uint2 seed, RandomAddress firstAddress, inout RayQueryContext inoutQueries)
 {
-#line 1840 "scene_shader.lusl"
+#line 1853 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     IncidentLightSample empty = LudusSceneShaderZero9();
 #else
@@ -2145,17 +2165,17 @@ IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene, uint lightI
     empty.TriangleIndex = SCENE_INVALID_INDEX;
     if (inoutQueries.HasFailed == true)
     {
-#line 1843 "scene_shader.lusl"
+#line 1856 "scene_shader.lusl"
         return empty;
     }
-#line 1844 "scene_shader.lusl"
+#line 1857 "scene_shader.lusl"
     LightInfo light = GetLightInfo(scene, lightIndex);
     if (light.IsValid == false)
     {
-#line 1846 "scene_shader.lusl"
+#line 1859 "scene_shader.lusl"
         return empty;
     }
-#line 1847 "scene_shader.lusl"
+#line 1860 "scene_shader.lusl"
     float3 shapeSample = float3(0.0f);
     if ((light.Kind == SceneLightKind::Mesh) || (light.Kind == SceneLightKind::Environment))
     {
@@ -2167,10 +2187,10 @@ IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene, uint lightI
         RandomAddress address = firstAddress;
         if (light.Kind == SceneLightKind::Mesh)
         {
-#line 1857 "scene_shader.lusl"
+#line 1870 "scene_shader.lusl"
             shapeSample.x = SampleRandomFloat01(seed, address);
         }
-#line 1858 "scene_shader.lusl"
+#line 1871 "scene_shader.lusl"
         address.Dimension = firstAddress.Dimension + INCIDENT_LIGHT_SECOND_DIMENSION_OFFSET;
         shapeSample.y = SampleRandomFloat01(seed, address);
         address.Dimension = firstAddress.Dimension + INCIDENT_LIGHT_LAST_DIMENSION_OFFSET;
@@ -2178,23 +2198,23 @@ IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene, uint lightI
     }
     return SampleIncidentLightAtCoordinates(scene, light, positionWorld, shapeSample);
 }
-#line 1868 "scene_shader.lusl"
+#line 1881 "scene_shader.lusl"
 IncidentLightSample SampleIncidentLight(SceneContext scene, uint lightIndex, SurfaceHit receiver, uint2 seed, RandomAddress firstAddress, inout RayQueryContext inoutQueries)
 {
-#line 1875 "scene_shader.lusl"
+#line 1888 "scene_shader.lusl"
     return SampleIncidentLightAtAddress(scene, lightIndex, receiver.PositionWorld, seed, firstAddress, inoutQueries);
 }
-#line 1878 "scene_shader.lusl"
+#line 1891 "scene_shader.lusl"
 IncidentLightSample SampleIncidentLight(SceneContext scene, uint lightIndex, SurfaceHit receiver, RayLaunch launch, uint firstDimension, inout RayQueryContext inoutQueries)
 {
-#line 1885 "scene_shader.lusl"
+#line 1898 "scene_shader.lusl"
     uint pixel = (launch.PositionPixel.y * launch.ExtentPixel.x) + launch.PositionPixel.x;
     return SampleIncidentLight(scene, lightIndex, receiver, launch.Seed, PixelRandomAddress(pixel, launch.SampleIndex, firstDimension), inoutQueries);
 }
-#line 1900 "scene_shader.lusl"
+#line 1913 "scene_shader.lusl"
 IncidentLightSample EvaluateMeshIncidentLight(SceneContext scene, uint lightIndex, uint triangleIndex, float2 barycentric, float3 positionWorld)
 {
-#line 1906 "scene_shader.lusl"
+#line 1919 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     IncidentLightSample empty = LudusSceneShaderZero9();
 #else
@@ -2204,16 +2224,16 @@ IncidentLightSample EvaluateMeshIncidentLight(SceneContext scene, uint lightInde
     LightInfo light = GetLightInfo(scene, lightIndex);
     if (((light.IsValid == false) || (light.Kind != SceneLightKind::Mesh)) || (triangleIndex == SCENE_INVALID_INDEX))
     {
-#line 1910 "scene_shader.lusl"
+#line 1923 "scene_shader.lusl"
         return empty;
     }
-#line 1911 "scene_shader.lusl"
+#line 1924 "scene_shader.lusl"
     return EvaluateEmitterTriangleIncidentLight(GetEmitter(scene, light.EmitterIndex), triangleIndex, barycentric, positionWorld);
 }
-#line 1916 "scene_shader.lusl"
+#line 1929 "scene_shader.lusl"
 SceneLightSample SampleLightAtAddresses(SceneContext scene, float3 positionWorld, uint2 seed, RandomAddress selectionAddress, RandomAddress incidentAddress, LightSelectionPolicy policy, inout RayQueryContext inoutQueries)
 {
-#line 1924 "scene_shader.lusl"
+#line 1937 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     SceneLightSample result = LudusSceneShaderZero14();
 #else
@@ -2221,71 +2241,71 @@ SceneLightSample SampleLightAtAddresses(SceneContext scene, float3 positionWorld
 #endif
     if (inoutQueries.HasFailed == true)
     {
-#line 1926 "scene_shader.lusl"
+#line 1939 "scene_shader.lusl"
         return result;
     }
-#line 1927 "scene_shader.lusl"
+#line 1940 "scene_shader.lusl"
     if (policy == LightSelectionPolicy::MeshPower)
     {
-#line 1928 "scene_shader.lusl"
+#line 1941 "scene_shader.lusl"
         result.Selection = SelectLightByMeshPowerAtAddress(scene, seed, selectionAddress);
     }
     else
     {
-#line 1929 "scene_shader.lusl"
+#line 1942 "scene_shader.lusl"
         if (policy == LightSelectionPolicy::NonMesh)
         {
             uint meshCount = GetEmitterCount(scene);
             uint count = GetLightCount(scene) - meshCount;
             if (count == 0u)
             {
-#line 1934 "scene_shader.lusl"
+#line 1947 "scene_shader.lusl"
                 return result;
             }
-#line 1935 "scene_shader.lusl"
+#line 1948 "scene_shader.lusl"
             uint ordinal;
             if (TrySampleRandomBounded(seed, selectionAddress, count, ordinal) == false)
             {
-#line 1937 "scene_shader.lusl"
+#line 1950 "scene_shader.lusl"
                 return result;
             }
-#line 1938 "scene_shader.lusl"
+#line 1951 "scene_shader.lusl"
             result.Selection.LightIndex = (ordinal < Counts.w) ? ordinal : (ordinal + meshCount);
             result.Selection.SelectionPmf = 1.0f / float(count);
             result.Selection.HasSample = true;
         }
         else
         {
-#line 1943 "scene_shader.lusl"
+#line 1956 "scene_shader.lusl"
             result.Selection = SelectLightAtAddress(scene, seed, selectionAddress);
         }
     }
-#line 1944 "scene_shader.lusl"
+#line 1957 "scene_shader.lusl"
     if (result.Selection.HasSample == true)
     {
-#line 1945 "scene_shader.lusl"
+#line 1958 "scene_shader.lusl"
         result.Incident = SampleIncidentLightAtAddress(scene, result.Selection.LightIndex, positionWorld, seed, incidentAddress, inoutQueries);
     }
-#line 1951 "scene_shader.lusl"
+#line 1964 "scene_shader.lusl"
     return result;
 }
-#line 1959 "scene_shader.lusl"
+#line 1972 "scene_shader.lusl"
 SceneLightSample SampleLight(SceneContext scene, float3 positionWorld, RayLaunch launch, uint selectionDimension, uint incidentDimension, LightSelectionPolicy policy, inout RayQueryContext inoutQueries)
 {
-#line 1967 "scene_shader.lusl"
+#line 1980 "scene_shader.lusl"
     uint pixel = (launch.PositionPixel.y * launch.ExtentPixel.x) + launch.PositionPixel.x;
     return SampleLightAtAddresses(scene, positionWorld, launch.Seed, PixelRandomAddress(pixel, launch.SampleIndex, selectionDimension), PixelRandomAddress(pixel, launch.SampleIndex, incidentDimension), policy, inoutQueries);
 }
-#line 1978 "scene_shader.lusl"
+#line 1991 "scene_shader.lusl"
 SceneLightSample SampleLight(SceneContext scene, SurfaceHit shadingHit, RayLaunch launch, uint selectionDimension, uint incidentDimension, LightSelectionPolicy policy, inout RayQueryContext inoutQueries)
 {
-#line 1986 "scene_shader.lusl"
+#line 1999 "scene_shader.lusl"
     return SampleLight(scene, shadingHit.PositionWorld, launch, selectionDimension, incidentDimension, policy, inoutQueries);
 }
-#line 1998 "scene_shader.lusl"
+#line 2011 "scene_shader.lusl"
 SceneLightSample SampleLight(SceneContext scene, float3 positionWorld, LightSelectionPolicy policy, inout RayQueryContext inoutQueries)
 {
-#line 2001 "scene_shader.lusl"
+#line 2014 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     SceneLightSample empty = LudusSceneShaderZero14();
 #else
@@ -2293,14 +2313,14 @@ SceneLightSample SampleLight(SceneContext scene, float3 positionWorld, LightSele
 #endif
     if (inoutQueries.HasFailed == true)
     {
-#line 2003 "scene_shader.lusl"
+#line 2016 "scene_shader.lusl"
         return empty;
     }
-#line 2004 "scene_shader.lusl"
+#line 2017 "scene_shader.lusl"
     uint lightCount = GetLightCount(scene);
     if ((lightCount == 0u) || ((policy == LightSelectionPolicy::NonMesh) && (lightCount == GetEmitterCount(scene))))
     {
-#line 2006 "scene_shader.lusl"
+#line 2019 "scene_shader.lusl"
         return empty;
     }
     uint selectionDimension = inoutQueries.NextRandomDimension;
@@ -2311,38 +2331,38 @@ SceneLightSample SampleLight(SceneContext scene, float3 positionWorld, LightSele
     }
     inoutQueries.NextRandomDimension += 4u;
     RandomAddress selectionAddress = PixelRandomAddress(inoutQueries.RandomPixel, inoutQueries.RandomSampleIndex, selectionDimension);
-#line 2017 "scene_shader.lusl"
+#line 2030 "scene_shader.lusl"
     RandomAddress incidentAddress = selectionAddress;
     incidentAddress.Dimension += 1u;
     SceneLightSample result = SampleLightAtAddresses(scene, positionWorld, inoutQueries.RandomSeed, selectionAddress, incidentAddress, policy, inoutQueries);
-#line 2026 "scene_shader.lusl"
+#line 2039 "scene_shader.lusl"
     if (result.Selection.HasSample == false)
     {
-#line 2027 "scene_shader.lusl"
+#line 2040 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 10u);
     }
-#line 2028 "scene_shader.lusl"
+#line 2041 "scene_shader.lusl"
     return result;
 }
-#line 2032 "scene_shader.lusl"
+#line 2045 "scene_shader.lusl"
 SceneLightSample SampleLight(SceneContext scene, SurfaceHit shadingHit, LightSelectionPolicy policy, inout RayQueryContext inoutQueries)
 {
-#line 2035 "scene_shader.lusl"
+#line 2048 "scene_shader.lusl"
     return SampleLight(scene, shadingHit.PositionWorld, policy, inoutQueries);
 }
-#line 2042 "scene_shader.lusl"
+#line 2055 "scene_shader.lusl"
 float SampleUniformFloat01(inout RayQueryContext inoutQueries)
 {
     uint dimension;
     if (TryAdvanceSceneRandomDimension(inoutQueries, dimension) == false)
     {
-#line 2046 "scene_shader.lusl"
+#line 2059 "scene_shader.lusl"
         return 0.0f;
     }
-#line 2047 "scene_shader.lusl"
+#line 2060 "scene_shader.lusl"
     return SampleRandomFloat01(inoutQueries.RandomSeed, PixelRandomAddress(inoutQueries.RandomPixel, inoutQueries.RandomSampleIndex, dimension));
 }
-#line 2055 "scene_shader.lusl"
+#line 2068 "scene_shader.lusl"
 uint SampleUniformUInt(inout RayQueryContext inoutQueries, uint minimumInclusive, uint maximumExclusive)
 {
     if (minimumInclusive >= maximumExclusive)
@@ -2353,95 +2373,95 @@ uint SampleUniformUInt(inout RayQueryContext inoutQueries, uint minimumInclusive
     uint dimension;
     if (TryAdvanceSceneRandomDimension(inoutQueries, dimension) == false)
     {
-#line 2064 "scene_shader.lusl"
+#line 2077 "scene_shader.lusl"
         return 0u;
     }
-#line 2065 "scene_shader.lusl"
+#line 2078 "scene_shader.lusl"
     uint offset;
     if (TrySampleRandomBounded(inoutQueries.RandomSeed, PixelRandomAddress(inoutQueries.RandomPixel, inoutQueries.RandomSampleIndex, dimension), maximumExclusive - minimumInclusive, offset) == false)
     {
-#line 2071 "scene_shader.lusl"
+#line 2084 "scene_shader.lusl"
         FailSceneQuery(inoutQueries, 8u);
         return 0u;
     }
     return minimumInclusive + offset;
 }
-#line 2088 "scene_shader.lusl"
+#line 2101 "scene_shader.lusl"
 bool IsDielectricMaterial(MaterialSample material)
 {
     return IsDielectricModel(material.Model);
 }
-#line 2093 "scene_shader.lusl"
+#line 2106 "scene_shader.lusl"
 bool IsSpecularMaterial(MaterialSample material)
 {
     return (IsDielectricMaterial(material) == true) && (material.AlphaU < LUDUS_SMOOTH_INTERFACE_ALPHA);
 }
-#line 2099 "scene_shader.lusl"
+#line 2112 "scene_shader.lusl"
 float3 OrientDielectricNormal(MaterialSample material, float3 viewDirectionWorld)
 {
     return (dot(material.ShadingNormalWorld, viewDirectionWorld) < 0.0f) ? (-material.ShadingNormalWorld) : material.ShadingNormalWorld;
 }
-#line 2106 "scene_shader.lusl"
+#line 2119 "scene_shader.lusl"
 float ComputeStandardBsdfCosine(MaterialSample material, float3 viewDirectionWorld, float3 directionWorld)
 {
     if (IsDielectricMaterial(material) == true)
     {
-#line 2109 "scene_shader.lusl"
+#line 2122 "scene_shader.lusl"
         return 0.0f;
     }
-#line 2110 "scene_shader.lusl"
+#line 2123 "scene_shader.lusl"
     return max(0.0f, dot(material.ShadingNormalWorld, directionWorld));
 }
 bool HasStandardDirectionalGgx(MaterialSample material)
 {
     return (material.Model == MaterialModel::AnisotropicMetal) || ((material.Model == MaterialModel::Conductor) && (material.AlphaU != material.AlphaV));
 }
-#line 2118 "scene_shader.lusl"
+#line 2131 "scene_shader.lusl"
 float GetStandardGgxRotation(MaterialSample material)
 {
     return (material.Model == MaterialModel::AnisotropicMetal) ? (material.CoatingThickness * (2.0f * PI)) : 0.0f;
 }
-#line 2123 "scene_shader.lusl"
+#line 2136 "scene_shader.lusl"
 void EvaluateStandardDirectionalGgx(MaterialSample material, float3 viewWorld, float3 lightWorld, out float3 outValue, out float outPdf)
 {
-#line 2129 "scene_shader.lusl"
+#line 2142 "scene_shader.lusl"
     outValue = float3(0.0f);
     outPdf = 0.0f;
     float3 normalWorld = material.ShadingNormalWorld;
     if ((dot(normalWorld, viewWorld) <= 0.0f) || (dot(normalWorld, lightWorld) <= 0.0f))
     {
-#line 2133 "scene_shader.lusl"
+#line 2146 "scene_shader.lusl"
         return;
     }
-#line 2134 "scene_shader.lusl"
+#line 2147 "scene_shader.lusl"
     float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float viewHalfCosine = saturate(dot(viewWorld, halfWorld));
     float3 terms = ComputeDirectionalGgxWorld(float2(material.AlphaU, material.AlphaV), normalWorld, material.TangentWorld, GetStandardGgxRotation(material), viewWorld, lightWorld, halfWorld);
-#line 2143 "scene_shader.lusl"
+#line 2156 "scene_shader.lusl"
     float oneMinusCosine = 1.0f - viewHalfCosine;
     float cosineSquared = oneMinusCosine * oneMinusCosine;
     float3 fresnel = (material.Model == MaterialModel::Conductor) ? ComputeConductorFresnelRgb(viewHalfCosine, material.Eta, material.K) : (material.BaseColor + ((1.0f - material.BaseColor) * ((cosineSquared * cosineSquared) * oneMinusCosine)));
-#line 2149 "scene_shader.lusl"
+#line 2162 "scene_shader.lusl"
     outValue = fresnel * (terms.x * terms.y);
     outPdf = terms.z;
 }
-#line 2153 "scene_shader.lusl"
+#line 2166 "scene_shader.lusl"
 float3 SampleStandardDirectionalGgx(MaterialSample material, float3 viewWorld, float2 samples)
 {
     if (dot(material.ShadingNormalWorld, viewWorld) <= 0.0f)
     {
-#line 2156 "scene_shader.lusl"
+#line 2169 "scene_shader.lusl"
         return float3(0.0f);
     }
-#line 2157 "scene_shader.lusl"
+#line 2170 "scene_shader.lusl"
     float radius = sqrt(samples.x);
     float angle = (2.0f * PI) * samples.y;
     return SampleDirectionalGgxReflection(float2(material.AlphaU, material.AlphaV), material.ShadingNormalWorld, material.TangentWorld, GetStandardGgxRotation(material), viewWorld, radius * float2(cos(angle), sin(angle)));
 }
-#line 2166 "scene_shader.lusl"
+#line 2179 "scene_shader.lusl"
 void EvaluateStandardBsdf(MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, out float3 outValue, out float outPdf)
 {
-#line 2172 "scene_shader.lusl"
+#line 2185 "scene_shader.lusl"
     if (HasStandardDirectionalGgx(material) == true)
     {
         EvaluateStandardDirectionalGgx(material, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
@@ -2449,15 +2469,15 @@ void EvaluateStandardBsdf(MaterialSample material, float3 viewDirectionWorld, fl
     }
     EvaluateScattering(material.BaseColor, material.Metallic, material.Roughness, material.Model, material.Eta, material.K, material.AlphaU, material.ProgramOffset, material.ShadingNormalWorld, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
 }
-#line 2191 "scene_shader.lusl"
+#line 2204 "scene_shader.lusl"
 float3 SampleStandardBsdf(MaterialSample material, float3 viewDirectionWorld, float3 samples)
 {
     if (HasStandardDirectionalGgx(material) == true)
     {
-#line 2194 "scene_shader.lusl"
+#line 2207 "scene_shader.lusl"
         return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples.yz);
     }
-#line 2195 "scene_shader.lusl"
+#line 2208 "scene_shader.lusl"
     if (material.Model == MaterialModel::Program)
     {
         MaterialProgramInputs inputs;
@@ -2466,37 +2486,37 @@ float3 SampleStandardBsdf(MaterialSample material, float3 viewDirectionWorld, fl
         inputs.Metallic = material.Metallic;
         return SampleMaterialProgramDirection(material.ProgramOffset, inputs, material.ShadingNormalWorld, viewDirectionWorld, samples);
     }
-#line 2207 "scene_shader.lusl"
+#line 2220 "scene_shader.lusl"
     if (material.Model == MaterialModel::ProjectBrdf)
     {
-#line 2208 "scene_shader.lusl"
+#line 2221 "scene_shader.lusl"
         return SampleProjectBrdfDirection(material.Roughness, material.Eta, material.K, material.ShadingNormalWorld, viewDirectionWorld, samples);
     }
-#line 2214 "scene_shader.lusl"
+#line 2227 "scene_shader.lusl"
     return SampleScatteringBsdf(material.ShadingNormalWorld, viewDirectionWorld, ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU), ComputeMaterialSpecularProbability(material.Model, material.Metallic), samples);
 }
-#line 2225 "scene_shader.lusl"
+#line 2238 "scene_shader.lusl"
 bool HasStandardSpecularLobe(MaterialSample material)
 {
     if (((material.Model == MaterialModel::MetallicRoughness) || (material.Model == MaterialModel::Conductor)) || (material.Model == MaterialModel::AnisotropicMetal))
     {
         return true;
     }
-#line 2230 "scene_shader.lusl"
+#line 2243 "scene_shader.lusl"
     return (material.Model == MaterialModel::DiffuseConductorMix) && (material.Metallic > 0.0f);
 }
-#line 2236 "scene_shader.lusl"
+#line 2249 "scene_shader.lusl"
 void EvaluateStandardSpecularLobe(MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, out float3 outValue, out float outPdf)
 {
-#line 2242 "scene_shader.lusl"
+#line 2255 "scene_shader.lusl"
     outValue = float3(0.0f);
     outPdf = 0.0f;
     if (HasStandardSpecularLobe(material) == false)
     {
-#line 2245 "scene_shader.lusl"
+#line 2258 "scene_shader.lusl"
         return;
     }
-#line 2246 "scene_shader.lusl"
+#line 2259 "scene_shader.lusl"
     if (HasStandardDirectionalGgx(material) == true)
     {
         EvaluateStandardDirectionalGgx(material, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
@@ -2504,25 +2524,25 @@ void EvaluateStandardSpecularLobe(MaterialSample material, float3 viewDirectionW
     }
     EvaluateScatteringSpecularLobe(material.BaseColor, material.Metallic, material.Roughness, material.Model, material.Eta, material.K, material.AlphaU, material.ShadingNormalWorld, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
 }
-#line 2267 "scene_shader.lusl"
+#line 2280 "scene_shader.lusl"
 float3 SampleStandardSpecularLobe(MaterialSample material, float3 viewDirectionWorld, float2 samples)
 {
     if (HasStandardSpecularLobe(material) == false)
     {
-#line 2270 "scene_shader.lusl"
+#line 2283 "scene_shader.lusl"
         return float3(0.0f);
     }
-#line 2271 "scene_shader.lusl"
+#line 2284 "scene_shader.lusl"
     if (HasStandardDirectionalGgx(material) == true)
     {
-#line 2272 "scene_shader.lusl"
+#line 2285 "scene_shader.lusl"
         return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples);
     }
     float3 directionWorld = SampleScatteringBsdf(material.ShadingNormalWorld, viewDirectionWorld, ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU), 1.0f, float3(0.0f, samples.x, samples.y));
-#line 2280 "scene_shader.lusl"
+#line 2293 "scene_shader.lusl"
     return (dot(material.ShadingNormalWorld, directionWorld) > 0.0f) ? directionWorld : float3(0.0f);
 }
-#line 2287 "scene_shader.lusl"
+#line 2300 "scene_shader.lusl"
 struct StandardBsdfTransportSample
 {
     float3 DirectionWorld;
@@ -2532,15 +2552,15 @@ struct StandardBsdfTransportSample
     bool IsSpecular;
     bool IsTransmission;
 };
-#line 2299 "scene_shader.lusl"
+#line 2312 "scene_shader.lusl"
 float GetDielectricIndex(MaterialSample material, float wavelengthNanometers)
 {
     return ComputeDielectricIndex(material.Eta.x, material.K.x, wavelengthNanometers);
 }
-#line 2306 "scene_shader.lusl"
+#line 2319 "scene_shader.lusl"
 StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material, float3 viewDirectionWorld, float3 samples, bool isViewerInside, float wavelengthNanometers)
 {
-#line 2312 "scene_shader.lusl"
+#line 2325 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     StandardBsdfTransportSample result = LudusSceneShaderZero15();
 #else
@@ -2548,14 +2568,14 @@ StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material, f
 #endif
     float3 normalWorld = OrientDielectricNormal(material, viewDirectionWorld);
     DielectricSample sampled = SampleGlassInterface(material.Model, GetDielectricIndex(material, wavelengthNanometers), isViewerInside, normalWorld, viewDirectionWorld, material.AlphaU, samples);
-#line 2321 "scene_shader.lusl"
+#line 2334 "scene_shader.lusl"
     result.HasSample = sampled.HasSample;
     if (result.HasSample == false)
     {
-#line 2323 "scene_shader.lusl"
+#line 2336 "scene_shader.lusl"
         return result;
     }
-#line 2324 "scene_shader.lusl"
+#line 2337 "scene_shader.lusl"
     result.DirectionWorld = sampled.DirectionWorld;
     result.Weight = sampled.Weight;
     result.Pdf = 1.0f;
@@ -2563,24 +2583,24 @@ StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material, f
     result.IsTransmission = dot(normalWorld, sampled.DirectionWorld) < 0.0f;
     return result;
 }
-#line 2332 "scene_shader.lusl"
+#line 2345 "scene_shader.lusl"
 StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material, float3 viewDirectionWorld, float3 samples, bool isViewerInside)
 {
-#line 2335 "scene_shader.lusl"
+#line 2348 "scene_shader.lusl"
     return SampleDielectricTransport(material, viewDirectionWorld, samples, isViewerInside, 0.0f);
 }
-#line 2338 "scene_shader.lusl"
+#line 2351 "scene_shader.lusl"
 StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material, float3 viewDirectionWorld, float3 samples)
 {
-#line 2341 "scene_shader.lusl"
+#line 2354 "scene_shader.lusl"
     return SampleDielectricTransport(material, viewDirectionWorld, samples, dot(material.ShadingNormalWorld, viewDirectionWorld) < 0.0f, 0.0f);
 }
-#line 2352 "scene_shader.lusl"
+#line 2365 "scene_shader.lusl"
 bool IsSmoothConductorMaterial(MaterialSample material)
 {
     return IsSmoothConductorModel(material.Model, material.AlphaU, material.AlphaV);
 }
-#line 2359 "scene_shader.lusl"
+#line 2372 "scene_shader.lusl"
 StandardBsdfTransportSample SampleSmoothConductorTransport(MaterialSample material, float3 viewDirectionWorld)
 {
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
@@ -2589,14 +2609,14 @@ StandardBsdfTransportSample SampleSmoothConductorTransport(MaterialSample materi
     StandardBsdfTransportSample result = LudusSceneShaderZero14();
 #endif
     SmoothConductorSample sampled = SampleSmoothConductor(material.Eta, material.K, material.ShadingNormalWorld, viewDirectionWorld);
-#line 2364 "scene_shader.lusl"
+#line 2377 "scene_shader.lusl"
     result.HasSample = sampled.HasSample;
     if (result.HasSample == false)
     {
-#line 2366 "scene_shader.lusl"
+#line 2379 "scene_shader.lusl"
         return result;
     }
-#line 2367 "scene_shader.lusl"
+#line 2380 "scene_shader.lusl"
     result.DirectionWorld = sampled.DirectionWorld;
     result.Weight = sampled.Weight;
     result.Pdf = 1.0f;
@@ -2616,24 +2636,24 @@ CoatingMaterial MakeCoatingMaterial(MaterialSample material)
     coating.ConductorK = material.K;
     return coating;
 }
-#line 2389 "scene_shader.lusl"
+#line 2402 "scene_shader.lusl"
 void EvaluateStandardBsdf(MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, CoatingRandomContext random, out float3 outValue, out float outPdf)
 {
-#line 2396 "scene_shader.lusl"
+#line 2409 "scene_shader.lusl"
     if (IsCoatedModel(material.Model) == true)
     {
         CoatingEvaluation evaluated = EvaluateCoating(MakeCoatingMaterial(material), material.ShadingNormalWorld, viewDirectionWorld, lightDirectionWorld, random);
-#line 2403 "scene_shader.lusl"
+#line 2416 "scene_shader.lusl"
         outValue = evaluated.Value;
         outPdf = evaluated.Pdf;
         return;
     }
     EvaluateStandardBsdf(material, viewDirectionWorld, lightDirectionWorld, outValue, outPdf);
 }
-#line 2414 "scene_shader.lusl"
+#line 2427 "scene_shader.lusl"
 StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material, float3 viewDirectionWorld, float3 samples, CoatingRandomContext random, float wavelengthNanometers)
 {
-#line 2420 "scene_shader.lusl"
+#line 2433 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     StandardBsdfTransportSample result = LudusSceneShaderZero15();
 #else
@@ -2641,14 +2661,14 @@ StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material,
 #endif
     if (IsDielectricMaterial(material) == true)
     {
-#line 2422 "scene_shader.lusl"
+#line 2435 "scene_shader.lusl"
         return SampleDielectricTransport(material, viewDirectionWorld, samples, dot(material.ShadingNormalWorld, viewDirectionWorld) < 0.0f, wavelengthNanometers);
     }
-#line 2427 "scene_shader.lusl"
+#line 2440 "scene_shader.lusl"
     if (IsCoatedModel(material.Model) == true)
     {
         CoatingSample sampled = SampleCoating(MakeCoatingMaterial(material), material.ShadingNormalWorld, viewDirectionWorld, samples, random);
-#line 2434 "scene_shader.lusl"
+#line 2447 "scene_shader.lusl"
         result.DirectionWorld = sampled.DirectionWorld;
         result.Weight = sampled.Weight;
         result.Pdf = sampled.MisPdf;
@@ -2662,22 +2682,22 @@ StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material,
     result.HasSample = pdf > 0.0f;
     result.Pdf = pdf;
     result.Weight = (result.HasSample == true) ? (value * (dot(material.ShadingNormalWorld, result.DirectionWorld) / pdf)) : float3(0.0f);
-#line 2448 "scene_shader.lusl"
+#line 2461 "scene_shader.lusl"
     return result;
 }
-#line 2451 "scene_shader.lusl"
+#line 2464 "scene_shader.lusl"
 StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material, float3 viewDirectionWorld, float3 samples, CoatingRandomContext random)
 {
-#line 2456 "scene_shader.lusl"
+#line 2469 "scene_shader.lusl"
     return SampleStandardBsdfTransport(material, viewDirectionWorld, samples, random, 0.0f);
 }
-#line 2460 "scene_shader.lusl"
+#line 2473 "scene_shader.lusl"
 static const uint SCENE_SPECULAR_CHAIN_EVENTS = 8u;
-#line 2462 "scene_shader.lusl"
+#line 2475 "scene_shader.lusl"
 static const uint SCENE_SPECULAR_CHAIN_DIMENSIONS = SCENE_SPECULAR_CHAIN_EVENTS;
-#line 2465 "scene_shader.lusl"
+#line 2478 "scene_shader.lusl"
 static const uint SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST = (RANDOM_MAX_DIMENSION + 1u) - SCENE_SPECULAR_CHAIN_DIMENSIONS;
-#line 2468 "scene_shader.lusl"
+#line 2481 "scene_shader.lusl"
 struct SpecularChain
 {
     SurfaceHit Hit;
@@ -2687,10 +2707,10 @@ struct SpecularChain
     uint Events;
     bool IsSurface;
 };
-#line 2485 "scene_shader.lusl"
+#line 2498 "scene_shader.lusl"
 SpecularChain FollowSpecularChain(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, SurfaceHit hit, uint firstDimension)
 {
-#line 2491 "scene_shader.lusl"
+#line 2504 "scene_shader.lusl"
     SpecularChain chain;
     chain.Hit = hit;
     chain.ViewDirectionWorld = -hit.IncomingRay.DirectionWorld;
@@ -2703,42 +2723,42 @@ SpecularChain FollowSpecularChain(SceneContext scene, RayLaunch launch, inout Ra
         MaterialSample material = EvaluateMaterial(scene, chain.Hit);
         if ((material.IsValid == false) || (IsSpecularMaterial(material) == false))
         {
-#line 2502 "scene_shader.lusl"
+#line 2515 "scene_shader.lusl"
             return chain;
         }
-#line 2503 "scene_shader.lusl"
+#line 2516 "scene_shader.lusl"
         float3 emission = chain.Throughput * EvaluateEmission(scene, chain.Hit, chain.ViewDirectionWorld);
         chain.Radiance += emission;
         RecordPathDecision(chain.Events, RayPathTerm::Emission, RayPathDecision::Accepted, chain.Throughput, emission, RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 2517 "scene_shader.lusl"
+#line 2530 "scene_shader.lusl"
         chain.IsSurface = false;
         if (chain.Events >= SCENE_SPECULAR_CHAIN_EVENTS)
         {
             RecordPathDecision(chain.Events, RayPathTerm::Termination, RayPathDecision::DepthLimit, chain.Throughput, float3((-1.0f)), RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 2532 "scene_shader.lusl"
+#line 2545 "scene_shader.lusl"
             return chain;
         }
-#line 2536 "scene_shader.lusl"
+#line 2549 "scene_shader.lusl"
         float3 geometricNormalWorld = chain.Hit.GeometricNormalWorld;
         bool isViewerInside = dot(geometricNormalWorld, chain.ViewDirectionWorld) < 0.0f;
         uint dimension = firstDimension + chain.Events;
         float draw = SampleUniformFloat01(launch, dimension);
         StandardBsdfTransportSample sampled = SampleDielectricTransport(material, chain.ViewDirectionWorld, float3(draw, 0.0f, 0.0f), isViewerInside);
-#line 2542 "scene_shader.lusl"
+#line 2555 "scene_shader.lusl"
         bool isOnViewerSide = (dot(geometricNormalWorld, sampled.DirectionWorld) > 0.0f) == (isViewerInside == false);
         if ((sampled.HasSample == false) || (isOnViewerSide == sampled.IsTransmission))
         {
             RecordPathDecision(chain.Events, RayPathTerm::Termination, RayPathDecision::Rejected, chain.Throughput, float3((-1.0f)), RayPathLobe::Unavailable, RayPathMeasure::Discrete, (-1.0f), (-1.0f), (-1.0f), dimension, draw);
-#line 2557 "scene_shader.lusl"
+#line 2570 "scene_shader.lusl"
             return chain;
         }
-#line 2560 "scene_shader.lusl"
+#line 2573 "scene_shader.lusl"
         RecordPathDecision(chain.Events, RayPathTerm::Continuation, RayPathDecision::Accepted, chain.Throughput, float3((-1.0f)), (sampled.IsTransmission == true) ? RayPathLobe::Transmission : RayPathLobe::Reflection, RayPathMeasure::Discrete, (-1.0f), (-1.0f), (-1.0f), dimension, draw);
-#line 2572 "scene_shader.lusl"
+#line 2585 "scene_shader.lusl"
         chain.Throughput *= sampled.Weight;
         SurfaceHit next;
         SceneQuery status = TraceClosest(scene, inoutQueries, SpawnSurfaceRay(chain.Hit, sampled.DirectionWorld, launch.CameraRay.MaxDistanceWorld), next);
-#line 2579 "scene_shader.lusl"
+#line 2592 "scene_shader.lusl"
         chain.Events += 1u;
         if (status == SceneQuery::Miss)
         {
@@ -2746,11 +2766,11 @@ SpecularChain FollowSpecularChain(SceneContext scene, RayLaunch launch, inout Ra
             chain.Radiance += sky;
             RecordPathDecision(chain.Events, RayPathTerm::Environment, RayPathDecision::Accepted, chain.Throughput, sky, RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
         }
-#line 2597 "scene_shader.lusl"
+#line 2610 "scene_shader.lusl"
         if (status != SceneQuery::Surface)
         {
             RecordPathDecision(chain.Events, RayPathTerm::Termination, (status == SceneQuery::Miss) ? RayPathDecision::Miss : RayPathDecision::Failure, chain.Throughput, float3((-1.0f)), RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 2611 "scene_shader.lusl"
+#line 2624 "scene_shader.lusl"
             return chain;
         }
         chain.Hit = next;
@@ -2759,7 +2779,7 @@ SpecularChain FollowSpecularChain(SceneContext scene, RayLaunch launch, inout Ra
     }
     return chain;
 }
-#line 2621 "scene_shader.lusl"
+#line 2634 "scene_shader.lusl"
 SurfaceHit GetSurfaceHit(SceneContext scene, uint triangleIndex, float2 barycentric)
 {
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
@@ -2771,7 +2791,7 @@ SurfaceHit GetSurfaceHit(SceneContext scene, uint triangleIndex, float2 barycent
     {
         return result;
     }
-#line 2627 "scene_shader.lusl"
+#line 2640 "scene_shader.lusl"
     uint base = triangleIndex * 16u;
     result.TriangleIndex = triangleIndex;
     result.Primitive = asuint(SceneValue(base + 2u).w);
@@ -2786,14 +2806,14 @@ SurfaceHit GetSurfaceHit(SceneContext scene, uint triangleIndex, float2 barycent
     result.PositionErrorWorld = SceneValue(base + 9u).xyz;
     result.GeometricNormalWorld = SceneValue(base + 8u).xyz;
     result.ShadingNormalWorld = NormalizeOrZero(((SceneValue(base + 3u).xyz * ((1.0f - barycentric.x) - barycentric.y)) + (SceneValue(base + 4u).xyz * barycentric.x)) + (SceneValue(base + 5u).xyz * barycentric.y));
-#line 2643 "scene_shader.lusl"
+#line 2656 "scene_shader.lusl"
     result.TangentWorld = InterpolateTriangle(triangleIndex, 10u, barycentric);
     result.Barycentric = barycentric;
     result.TexcoordUv = TexcoordUv(triangleIndex, barycentric);
     result.IsValid = true;
     return result;
 }
-#line 2650 "scene_shader.lusl"
+#line 2663 "scene_shader.lusl"
 struct SceneInfo
 {
     uint2 Generation;
@@ -2817,7 +2837,7 @@ SceneInfo GetSceneInfo(SceneContext scene)
 Ray MakeCameraRayAtClipPosition(RayLaunch launch, float2 positionClip)
 {
     CameraRaySegment camera = MakeCameraRaySegment(launch.CameraClipToEye, launch.CameraPositionWorld, launch.IsOrthographic, positionClip, 0.0f);
-#line 2677 "scene_shader.lusl"
+#line 2690 "scene_shader.lusl"
     Ray ray;
     ray.OriginWorld = camera.OriginWorld;
     ray.DirectionWorld = camera.DirectionWorld;
@@ -2825,16 +2845,16 @@ Ray MakeCameraRayAtClipPosition(RayLaunch launch, float2 positionClip)
     ray.MaxDistanceWorld = camera.MaxDistanceWorld;
     return ray;
 }
-#line 2685 "scene_shader.lusl"
+#line 2698 "scene_shader.lusl"
 Ray MakeCameraRay(RayLaunch launch, float2 samplePixel)
 {
     float2 positionUv = (float2(launch.PositionPixel) + samplePixel) / float2(launch.ExtentPixel);
     return MakeCameraRayAtClipPosition(launch, float2((positionUv.x * 2.0f) - 1.0f, 1.0f - (positionUv.y * 2.0f)));
 }
-#line 2695 "scene_shader.lusl"
+#line 2708 "scene_shader.lusl"
 bool TryMakeCameraRayFromWorldPosition(RayLaunch launch, float3 positionWorld, out Ray outRay, out float2 outPositionClip)
 {
-#line 2700 "scene_shader.lusl"
+#line 2713 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     outRay = LudusSceneShaderZero5();
 #else
@@ -2843,7 +2863,7 @@ bool TryMakeCameraRayFromWorldPosition(RayLaunch launch, float3 positionWorld, o
     outPositionClip = float2(0.0f);
     float3 positionEye = positionWorld - launch.CameraPositionWorld;
     float4x4 columnsClipToEye = transpose(launch.CameraClipToEye);
-#line 2705 "scene_shader.lusl"
+#line 2718 "scene_shader.lusl"
     float3 horizontalEye = columnsClipToEye[0u].xyz - (positionEye * columnsClipToEye[0u].w);
     float3 verticalEye = columnsClipToEye[1u].xyz - (positionEye * columnsClipToEye[1u].w);
     float3 depthEye = columnsClipToEye[2u].xyz - (positionEye * columnsClipToEye[2u].w);
@@ -2852,44 +2872,44 @@ bool TryMakeCameraRayFromWorldPosition(RayLaunch launch, float3 positionWorld, o
     float determinant = dot(horizontalEye, horizontalNormalEye);
     if ((determinant == 0.0f) || (IsFiniteBits(determinant) == false))
     {
-#line 2712 "scene_shader.lusl"
+#line 2725 "scene_shader.lusl"
         return false;
     }
     float2 projectedClip = float2(dot(offsetEye, horizontalNormalEye), dot(horizontalEye, cross(offsetEye, depthEye))) / determinant;
-#line 2716 "scene_shader.lusl"
+#line 2729 "scene_shader.lusl"
     if (IsFiniteBits(projectedClip) == false)
     {
-#line 2717 "scene_shader.lusl"
+#line 2730 "scene_shader.lusl"
         return false;
     }
     Ray cameraRay = MakeCameraRayAtClipPosition(launch, projectedClip);
     if ((IsSceneRayValid(cameraRay) == false) || ((launch.IsOrthographic == false) && (dot(positionEye, cameraRay.DirectionWorld) <= 0.0f)))
     {
-#line 2721 "scene_shader.lusl"
+#line 2734 "scene_shader.lusl"
         return false;
     }
-#line 2722 "scene_shader.lusl"
+#line 2735 "scene_shader.lusl"
     outRay = cameraRay;
     outPositionClip = projectedClip;
     return true;
 }
-#line 2730 "scene_shader.lusl"
+#line 2743 "scene_shader.lusl"
 bool TryMakeCameraRayFromWorldPosition(RayLaunch launch, float3 positionWorld, out Ray outRay)
 {
     float2 positionClip;
     return TryMakeCameraRayFromWorldPosition(launch, positionWorld, outRay, positionClip);
 }
-#line 2736 "scene_shader.lusl"
+#line 2749 "scene_shader.lusl"
 float4 SampleMaterialTexture(SceneContext scene, SurfaceHit hit, float2 texcoordUv, uint mapIndex)
 {
     if ((((scene.Version != SCENE_INTERFACE_VERSION) || (hit.IsValid == false)) || (hit.TriangleIndex >= Counts.x)) || (mapIndex > 2u))
     {
         return float4((-1.0f));
     }
-#line 2741 "scene_shader.lusl"
+#line 2754 "scene_shader.lusl"
     return Texture(hit.TriangleIndex, texcoordUv, mapIndex);
 }
-#line 2765 "scene_shader.lusl"
+#line 2778 "scene_shader.lusl"
 bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 barycentric)
 {
     return IsSurfaceCovered(scene, GetSurfaceHit(scene, triangleIndex, barycentric));
@@ -2898,35 +2918,35 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 {
     if ((scene.Version != SCENE_INTERFACE_VERSION) || (triangleIndex >= Counts.x))
     {
-#line 2772 "scene_shader.lusl"
+#line 2785 "scene_shader.lusl"
         return false;
     }
-#line 2773 "scene_shader.lusl"
+#line 2786 "scene_shader.lusl"
     MaterialSample material = GetMaterial(scene, asuint(SceneValue(triangleIndex * 16u).w));
-#line 2775 "scene_shader.lusl"
+#line 2788 "scene_shader.lusl"
     return (material.IsValid == true) && ((material.Model == MaterialModel::Conductor) || (material.Model == MaterialModel::AnisotropicMetal));
 }
-#line 2788 "scene_shader.lusl"
+#line 2804 "scene_shader.lusl"
 static const float SCENE_DIELECTRIC_REFLECTANCE = 0.04f;
-#line 2790 "scene_shader.lusl"
+#line 2806 "scene_shader.lusl"
 static const float SCENE_CHANNEL_MEAN_WEIGHT = 1.0f / 3.0f;
-#line 2794 "scene_shader.lusl"
+#line 2810 "scene_shader.lusl"
 float2 GetStandardBsdfWaveIndex(MaterialSample material, float wavelengthNanometers)
 {
     if (HasRoughConductorLobe(material.Model) == true)
     {
-#line 2797 "scene_shader.lusl"
+#line 2813 "scene_shader.lusl"
         return SelectConductorSpectrumIndex(material.IndexSpectrum, wavelengthNanometers, material.Eta, material.K);
     }
-#line 2798 "scene_shader.lusl"
+#line 2814 "scene_shader.lusl"
     float3 reflectance = (material.Model == MaterialModel::AnisotropicMetal) ? material.BaseColor : ((SCENE_DIELECTRIC_REFLECTANCE * (1.0f - material.Metallic)) + (material.BaseColor * material.Metallic));
-#line 2802 "scene_shader.lusl"
+#line 2818 "scene_shader.lusl"
     return ConvertWaveReflectanceToIndex(dot(reflectance, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
 }
-#line 2808 "scene_shader.lusl"
+#line 2824 "scene_shader.lusl"
 void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, float3 value, float wavelengthNanometers)
 {
-#line 2815 "scene_shader.lusl"
+#line 2831 "scene_shader.lusl"
     float3 halfWorld = NormalizeOrZero(viewDirectionWorld + lightDirectionWorld);
     float4 mueller = float4(1.0f, 0.0f, 1.0f, 0.0f);
     float weight = 0.0f;
@@ -2939,36 +2959,36 @@ void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState, 
         weight = dot(lobe, float3(1.0f)) / total;
         mueller = MakeWaveConductorMueller(dot(viewDirectionWorld, halfWorld), GetStandardBsdfWaveIndex(material, wavelengthNanometers));
     }
-#line 2828 "scene_shader.lusl"
+#line 2844 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -lightDirectionWorld, halfWorld, mueller, weight);
 }
-#line 2831 "scene_shader.lusl"
+#line 2847 "scene_shader.lusl"
 void ScatterStandardBsdfPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, float3 value)
 {
-#line 2837 "scene_shader.lusl"
+#line 2853 "scene_shader.lusl"
     ScatterStandardBsdfSpectralPolarization(inoutState, material, viewDirectionWorld, lightDirectionWorld, value, 0.0f);
 }
-#line 2842 "scene_shader.lusl"
+#line 2858 "scene_shader.lusl"
 void ScatterDielectricPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 sampledDirectionWorld, float wavelengthNanometers)
 {
-#line 2848 "scene_shader.lusl"
+#line 2864 "scene_shader.lusl"
     float3 normalWorld = OrientDielectricNormal(material, viewDirectionWorld);
     float4 mueller = MakeWaveDielectricMueller(dot(normalWorld, viewDirectionWorld), GetDielectricIndex(material, wavelengthNanometers), material.Model == MaterialModel::ThinDielectric, dot(material.ShadingNormalWorld, viewDirectionWorld) < 0.0f, dot(normalWorld, sampledDirectionWorld) > 0.0f);
-#line 2854 "scene_shader.lusl"
+#line 2870 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, normalWorld, mueller, 1.0f);
 }
-#line 2859 "scene_shader.lusl"
+#line 2875 "scene_shader.lusl"
 void ScatterSmoothConductorPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 sampledDirectionWorld, float wavelengthNanometers)
 {
-#line 2865 "scene_shader.lusl"
+#line 2881 "scene_shader.lusl"
     float4 mueller = MakeWaveConductorMueller(dot(material.ShadingNormalWorld, viewDirectionWorld), GetStandardBsdfWaveIndex(material, wavelengthNanometers));
-#line 2867 "scene_shader.lusl"
+#line 2883 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, material.ShadingNormalWorld, mueller, 1.0f);
 }
-#line 2876 "scene_shader.lusl"
+#line 2892 "scene_shader.lusl"
 bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, IncidentLightSample light, out WaveConnectionChain outChain)
 {
-#line 2881 "scene_shader.lusl"
+#line 2897 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     outChain = LudusSceneShaderZero18();
 #else
@@ -2976,12 +2996,12 @@ bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, Inci
 #endif
     if (((light.HasSample == false) || (light.TriangleIndex == SCENE_INVALID_INDEX)) || (light.ConditionalProbability <= 0.0f))
     {
-#line 2883 "scene_shader.lusl"
+#line 2899 "scene_shader.lusl"
         return false;
     }
-#line 2884 "scene_shader.lusl"
+#line 2900 "scene_shader.lusl"
     float3 centroidWorld = ((PositionWorld(light.TriangleIndex, float2(0.0f, 0.0f)) + PositionWorld(light.TriangleIndex, float2(1.0f, 0.0f))) + PositionWorld(light.TriangleIndex, float2(0.0f, 1.0f))) * WAVE_SAMPLING_CENTROID_WEIGHT;
-#line 2888 "scene_shader.lusl"
+#line 2904 "scene_shader.lusl"
     float3 towardWorld = NormalizeOrZero(centroidWorld - receiver.PositionWorld);
     Ray shadow = SpawnSurfaceRay(receiver, towardWorld, 0.0f);
     float3 sourceWorld = OffsetPositionWorld(centroidWorld, light.TriangleIndex, -towardWorld);
@@ -2989,23 +3009,23 @@ bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, Inci
     float distanceWorld = length(deltaWorld);
     if ((distanceWorld <= 0.0f) || (IsFiniteBits(distanceWorld) == false))
     {
-#line 2894 "scene_shader.lusl"
+#line 2910 "scene_shader.lusl"
         return false;
     }
-#line 2895 "scene_shader.lusl"
+#line 2911 "scene_shader.lusl"
     outChain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
     return true;
 }
-#line 2901 "scene_shader.lusl"
+#line 2917 "scene_shader.lusl"
 WaveSamplingModel MakeWaveTriangleSamplingModel(SceneContext scene, uint triangleIndex, WaveSamplingTerms terms, float wavelengthWorld)
 {
-#line 2904 "scene_shader.lusl"
+#line 2920 "scene_shader.lusl"
     if (triangleIndex == SCENE_INVALID_INDEX)
     {
-#line 2905 "scene_shader.lusl"
+#line 2921 "scene_shader.lusl"
         return MakeClassicalWaveSamplingModel();
     }
-#line 2906 "scene_shader.lusl"
+#line 2922 "scene_shader.lusl"
     return MakeWaveSamplingModel(terms, PositionWorld(triangleIndex, float2(0.0f, 0.0f)), PositionWorld(triangleIndex, float2(1.0f, 0.0f)), PositionWorld(triangleIndex, float2(0.0f, 1.0f)), wavelengthWorld);
 }
 // clang-format on

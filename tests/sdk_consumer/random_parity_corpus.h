@@ -599,6 +599,30 @@ inline void AddMultipleImportanceCases(ParityCorpus& inoutCorpus) noexcept
         1);
 }
 
+/// The two vertex cases that follow a ray-triangle or triangle-offset case.
+inline void AddTriangleVertexCases(ParityCorpus& inoutCorpus,
+                                   math::Vector3 position0,
+                                   math::Vector3 position1,
+                                   math::Vector3 position2) noexcept
+{
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position0.X)} | (uint64{GetPairwiseBits(position0.Y)} << 32)},
+        .Bound = GetPairwiseBits(position0.Z),
+        .Operand = {{GetPairwiseBits(position1.X), GetPairwiseBits(position1.Y), GetPairwiseBits(position1.Z), 0}},
+        .Expected = {},
+    });
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(position2.X)} | (uint64{GetPairwiseBits(position2.Y)} << 32)},
+        .Bound = GetPairwiseBits(position2.Z),
+        .Operand = {},
+        .Expected = {},
+    });
+}
+
 inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
                                math::Vector3 origin,
                                math::Vector3 direction,
@@ -621,22 +645,7 @@ inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
                       GetPairwiseBits(barycentric.Y),
                       isHit == true ? 1U : 0U}},
     });
-    inoutCorpus.Add(
-    {
-        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
-        .Key = math::RandomKey{uint64{GetPairwiseBits(position0.X)} | (uint64{GetPairwiseBits(position0.Y)} << 32)},
-        .Bound = GetPairwiseBits(position0.Z),
-        .Operand = {{GetPairwiseBits(position1.X), GetPairwiseBits(position1.Y), GetPairwiseBits(position1.Z), 0}},
-        .Expected = {},
-    });
-    inoutCorpus.Add(
-    {
-        .Kind = LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES,
-        .Key = math::RandomKey{uint64{GetPairwiseBits(position2.X)} | (uint64{GetPairwiseBits(position2.Y)} << 32)},
-        .Bound = GetPairwiseBits(position2.Z),
-        .Operand = {},
-        .Expected = {},
-    });
+    AddTriangleVertexCases(inoutCorpus, position0, position1, position2);
 }
 inline void AddComplexCases(ParityCorpus& inoutCorpus, math::Complex32 first, math::Complex32 second) noexcept
 {
@@ -877,6 +886,46 @@ inline void AddWaveCases(ParityCorpus& inoutCorpus, float32 cosine, math::Comple
     StaticArray<float64, 4> mueller{};
     wave_reference::ComputeConductorMueller(cosine64, eta64, mueller);
     add(LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR, mueller);
+}
+
+inline void AddTriangleOffsetCase(ParityCorpus& inoutCorpus,
+                                  math::Vector3 point,
+                                  math::Vector3 position0,
+                                  math::Vector3 position1,
+                                  math::Vector3 position2) noexcept
+{
+    const math::Vector3 offset = math::ComputeTriangleOffset(point, position0, position1, position2);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET,
+        .Key = math::RandomKey{uint64{GetPairwiseBits(point.X)} | (uint64{GetPairwiseBits(point.Y)} << 32)},
+        .Bound = GetPairwiseBits(point.Z),
+        .Operand = {},
+        .Expected = {{GetPairwiseBits(offset.X), GetPairwiseBits(offset.Y), GetPairwiseBits(offset.Z), 0}},
+    });
+    AddTriangleVertexCases(inoutCorpus, position0, position1, position2);
+}
+
+// Points around, on and above a slanted triangle, so every segment, vertex and the interior is nearest at least once.
+// The nearest point is continuous in the inputs, so fused multiply-adds move it only within the tolerance.
+inline void AddTriangleOffsetCases(ParityCorpus& inoutCorpus) noexcept
+{
+    const math::Vector3 position0{-1, -0.5F, 3};
+    const math::Vector3 position1{2, -1, 4};
+    const math::Vector3 position2{0.5F, 2, 3.5F};
+    constexpr usize GRID_COUNT = 5;
+    const StaticArray<float32, GRID_COUNT> offsets{{-3, -0.5F, 0.375F, 1.5F, 4}};
+    for (const float32 x : offsets)
+    {
+        for (const float32 y : offsets)
+        {
+            AddTriangleOffsetCase(inoutCorpus, math::Vector3{x, y, 0}, position0, position1, position2);
+            AddTriangleOffsetCase(inoutCorpus, math::Vector3{x, y, 3.5F}, position0, position2, position1);
+        }
+    }
+    AddTriangleOffsetCase(inoutCorpus, position1, position0, position1, position2);              // On a vertex.
+    AddTriangleOffsetCase(inoutCorpus, math::Vector3{1, 1, 1}, position0, position1, position1); // A segment.
+    AddTriangleOffsetCase(inoutCorpus, math::Vector3{1, 1, 1}, position0, position0, position0); // A point.
 }
 
 // A slanted triangle seen from a grid of origins, every miss class, and hits on an edge and a vertex with exactly
@@ -1121,6 +1170,7 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
     AddPairwiseCases(outCorpus);
     AddMultipleImportanceCases(outCorpus);
     AddRayTriangleCases(outCorpus);
+    AddTriangleOffsetCases(outCorpus);
     AddComplexCases(outCorpus, {0, 0}, {1, 0});
     AddComplexCases(outCorpus, {-2, -0.0F}, {2, -1});
     AddComplexCases(outCorpus, {-1, -2}, {1, 1});
@@ -1218,7 +1268,9 @@ struct ParityComparison final
                                          kind <= LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT &&
                                          lane < (kind == LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT ? 2 : 3);
             // A GPU may fuse the cross and dot products; the hit flag in lane 3 still compares exactly.
-            const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
+            const bool isRayTriangleFloat =
+                (kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE || kind == LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET) &&
+                lane < 3;
             const bool isComplex =
                 kind >= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM && kind <= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE;
             // Wave results are float32 evaluations of float64 references: no exact word is expected.

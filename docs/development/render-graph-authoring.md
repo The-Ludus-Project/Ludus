@@ -6033,7 +6033,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
 | EvaluateEnvironment | Background radiance along a world direction: the Atmosphere's sky when the World has one that lights the scene, otherwise the World environment. See [World features](#world-features) |
 | ApplyAerialPerspective | Haze between a ray origin and a visible surface point: the surface radiance attenuated by the air plus the sky light it scatters. See [World features](#world-features) |
-| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
+| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or `EdgeHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
@@ -6053,11 +6053,12 @@ wrappers include it automatically. Authors do not read private packed buffers.
 
 #### Choose a visibility receiver
 
-`TestVisibility` starts its shadow ray from one of two kinds of origin:
+`TestVisibility` starts its shadow ray from one of three kinds of origin:
 
 | Origin | Argument | Ray start |
 | --- | --- | --- |
 | A point on a scene surface, such as a hit from `TraceClosest`, `GetSurfaceHit` or `LoadVisibilitySurface` | `receiver = hit` | `SpawnSurfaceRay`'s offset from the hit's triangle, so the surface cannot shadow itself |
+| A diffraction point on a mesh edge, checked by `MakeEdgeHit` | `receiver = edgeHit` | The edge point itself; the edge's own faces cannot shadow it (see [Test visibility at a diffraction point](#test-visibility-at-a-diffraction-point)) |
 | A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
 
 Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
@@ -6067,7 +6068,7 @@ Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
 visibility receiver** to pass the hit instead. The Editor shows the change first;
 **Cancel** keeps the explicit origin, and one undo restores the original call.
 When the menu offers no fix, for example in a header or a macro, change the
-argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
+argument to `receiver = hit` yourself. Every form takes an `IncidentLightSample`
 (`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
 editor, signature help for a LUSL program shows these choices while you type the
 call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
@@ -7376,13 +7377,14 @@ sentence.
 | --- | --- |
 | Visibility budget | A shadow ray exceeds `visibility_queries`, including the polygonal-light template's reservation of two per emissive triangle and one per other light. |
 | Surface or line budget | A ray or line query exceeds `surface_queries` or `line_queries`. |
-| Invalid ray | A ray has a non-unit direction or an invalid distance range. |
+| Invalid ray | A ray has a non-unit direction or an invalid distance range, or a visibility query at a mesh edge [grazes a face or starts where another surface touches](#test-visibility-at-a-diffraction-point). |
 | Traversal | The traversal could not finish, such as a full BVH stack. |
 | Random stream exhausted, invalid argument, light sample | A scene function rejected its input or ran out of random dimensions. |
 | Invalid radiance | A sample returned non-finite or negative radiance. |
 | Interface version | The graph's ray shader package was compiled for another scene interface or scene kernel version than the renderer packs, so its copy of the material evaluator is stale. Rebuild the graph. |
 | Storage capacity | A graph storage buffer, such as hit records or reservoirs, has fewer entries than the pixels that use it. |
 | Stored record | A pass read a hit record, reservoir or visibility-buffer texel that an earlier pass did not write for this pixel, frame or scene. |
+| Hit record | A scene query v2 record or an [`EdgeHit`](#test-visibility-at-a-diffraction-point) is stale, edited or malformed. |
 | Scene data | A scene lookup returned an invalid triangle, surface or material. |
 | Invalid weight | A sampling weight, probability or PDF was non-finite or negative, or zero where it must be positive. |
 | Unspecified | A shader set `queries.HasFailed` directly. |
@@ -15651,7 +15653,8 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`, `wave_sampling.slang`,
+`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`,
+`scene_edge_visibility.slang`, `wave_sampling.slang`,
 `wave_polarization.slang` and `spectral_sensor.slang`, which the Editor's Shader API
 panel lists.
 [Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
@@ -15666,6 +15669,7 @@ helpers.
 | `BeginWaveConnectionField(source, receiver, wavelengthWorld, isVisible)` / `BeginDistantWaveConnectionField(propagation, receiver, wavelengthWorld, isVisible)` | A connection holding its direct field: `(1, 0)` when the straight connection is visible, otherwise zero. The distant form takes a directional light's unit propagation direction |
 | `AddUtdEdgeToWaveConnectionField(inout connection, edge)` | Add one edge's diffracted field. Returns whether the edge diffracts this connection |
 | `MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, point, out edgeHit)`, `IsEdgeHitCurrent(scene, edgeHit)` | [Check a diffraction point](#check-a-diffraction-point-on-a-mesh-edge) against the mesh edge it lies on and name the triangles that meet there, without a ray query |
+| `TestVisibility(scene, inout queries, edgeHit, light)`, `TestVisibilityToEdge(scene, inout queries, receiver, edgeHit)` | [Test the two legs](#test-visibility-at-a-diffraction-point) of a diffraction path, from the edge to a light sample and from a surface hit to the edge |
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
 | `EvaluateWaveFreeSpaceFieldDoubleFloat(source, receiver, wavelengthWorld)` | `DoubleFloat` counterpart of `EvaluateWaveFreeSpaceField` for compute and ray passes: computes distance and fractional cycles in ~48-bit precision from `float32` positions so propagation phase stays accurate over thousands of wavelengths on Metal and WebGPU |
@@ -15756,8 +15760,8 @@ when their corner positions are bit-for-bit equal.
 
 `AddUtdEdgeToWaveConnectionField` evaluates an unoccluded edge. It does not trace
 the diffracted path from the source through the diffraction point to the receiver.
-Test that path's visibility yourself when other geometry may block it, and add the
-field only when it is clear.
+When other geometry may block it, [test both legs](#test-visibility-at-a-diffraction-point)
+and add the field only when they are clear.
 
 #### Check a diffraction point on a mesh edge
 
@@ -15799,12 +15803,60 @@ no longer have the stored instance and corners. It reads only the named triangle
 so it cannot notice a new face joining the edge.
 
 Admitting the edge as a silhouette of the source's exterior sector stays with the
-UTD solver. Visibility from a checked edge to the light and to the sensor is
-[proposed](../architecture/shared-scene-shader-contract.md#construct-a-checked-edge)
-(issue 3942). The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
+UTD solver. The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
 records agree on every classification, face, instance, generation and hierarchy
 cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
 that parity has run.
+
+#### Test visibility at a diffraction point
+
+A diffraction path has two legs: from the light to the edge point and from the edge
+point to the receiver. Trace each one with the checked `EdgeHit`:
+
+```slang
+bool isPathClear =
+    TestVisibility(scene, queries, edgeHit, light) == SceneQuery::Miss &&
+    TestVisibilityToEdge(scene, queries, hit, edgeHit) == SceneQuery::Miss;
+if (queries.HasFailed == false && isPathClear == true)
+    AddUtdEdgeToWaveConnectionField(connection, edge);
+```
+
+In LUSL, name the arguments: `TestVisibility(scene = scene, queries <=> queries,
+receiver = edgeHit, light = light)` and `TestVisibilityToEdge(scene = scene, queries
+<=> queries, receiver = hit, edge = edgeHit)`.
+
+- `light` is the same `IncidentLightSample` or `LightSample` you use for the direct
+  path. For a point light or a mesh sample only its endpoint is read, so a sample
+  drawn at the receiver can be reused here. An infinite light uses its direction.
+- `receiver` in `TestVisibilityToEdge` is a `SurfaceHit`; the ray starts at
+  `SpawnSurfaceRay`'s offset. It needs no light sample or PDF.
+- `Miss` means clear, `Surface` means blocked. Each traced leg spends one visibility
+  query, so allow two per edge in `scene_interface.visibility_queries`.
+- The edge point never moves. Keep using the geometric source, edge point and receiver
+  for the field's phase and distances.
+
+The edge's own faces cannot block a leg that only touches them at the edge. The query
+proves that from error bounds before it skips them, and every other triangle still
+blocks, including alpha-masked surfaces, other instances and a sheet close to a face.
+When it cannot decide, it returns `Failure` and the pixel names the reason:
+
+| Reason | Cause | Repair |
+| --- | --- | --- |
+| Invalid ray | The leg runs along the edge, into the plane of one of its faces, or so close to that plane that contact extends to a vertex or to the other endpoint; the endpoints coincide; or another surface touches the edge point, such as a coincident instance or a T-junction | Skip this edge for that light or receiver. Weld meshes that share the edge, or separate surfaces that only touch it |
+| Hit record | The `EdgeHit` is from another scene generation, was edited or no longer names every face of the edge | Call `MakeEdgeHit` again in the current scene and pass its `Ready` result unchanged |
+| Invalid argument | The `EdgeHit` or `SurfaceHit` is not valid, or a light's triangle is out of range | Check for `WaveQuery::Ready` and `SceneQuery::Surface` first |
+| Traversal | The hierarchy walk filled its stack | Reduce the scene's hierarchy depth, for example by splitting very large meshes |
+
+A failed leg is not a shadow: discard the sample instead of treating it as blocked.
+The bounds grow with distance from the world origin, because `float32` positions are
+coarser there. Corner diffraction, analytic shapes and paths over several edges are
+not supported.
+
+The `edge_visibility` fixture runs 61 cases at four scales and positions through the
+compute BVH, triangle loop and native traversals. Its records match an independent
+CPU scan of every triangle; the [GPU coverage ledger](gpu-coverage-ledger.md) lists
+the backends. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
+has the full rules.
 
 #### Toggle RGB and Wave with a Graph setting
 

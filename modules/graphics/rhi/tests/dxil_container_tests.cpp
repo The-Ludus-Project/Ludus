@@ -12,6 +12,7 @@
 
 #include "internal/dxil_container.h"
 #include "internal/raster.h"
+#include "internal/shader_features.h"
 
 #include <span>
 #include <string_view>
@@ -58,6 +59,8 @@ struct ContainerShape final
     WorkgroupSize Threads{};
     bool ShouldTerminateEntry = true;
     bool ShouldDuplicateValidation = false;
+    uint32 FeatureFlags = 0;
+    bool HasFeaturePart = false;
 };
 
 void AppendUint32(Array<uint8>& inoutBytes, uint32 value)
@@ -133,7 +136,7 @@ Array<uint8> MakeContainer(const ContainerShape& shape)
 {
     Array<uint8> program = MakeProgramPart(shape.ProgramKind);
     Array<uint8> validation = MakeValidationPart(shape);
-    const uint32 partCount = shape.ShouldDuplicateValidation == true ? 3 : 2;
+    const uint32 partCount = (shape.ShouldDuplicateValidation == true || shape.HasFeaturePart == true) ? 3 : 2;
     Array<uint8> bytes;
     AppendCode(bytes, "DXBC");
     for (usize i = 0; i < 16; ++i)
@@ -159,6 +162,13 @@ Array<uint8> MakeContainer(const ContainerShape& shape)
     if (shape.ShouldDuplicateValidation == true)
     {
         appendPart(2, "PSV0", validation);
+    }
+    if (shape.HasFeaturePart == true)
+    {
+        Array<uint8> features;
+        AppendUint32(features, shape.FeatureFlags);
+        AppendUint32(features, 0);
+        appendPart(2, "SFI0", features);
     }
     WriteUint32(bytes, CONTAINER_SIZE_OFFSET, static_cast<uint32>(bytes.GetSize()));
     return bytes;
@@ -486,4 +496,29 @@ TEST_CASE("DXIL vertex input semantics are bounded and preserve failed outputs",
     CHECK(ReadDxilVertexInput(View(bytes), location, input) == false);
     CHECK(input.NameOrNull == original);
     CHECK(input.Index == 7);
+}
+
+TEST_CASE("DXIL feature admission reads both doubles flags and rejects missing feature data",
+          "[rhi][dxil][shader-float64]")
+{
+    namespace rhi = ludus::graphics::rhi;
+    rhi::StartupInfo startup;
+    startup.SelectedBackend = rhi::Backend::Direct3D12;
+    rhi::ShaderDescription shader;
+    const Array<uint8> missing = MakeContainer({});
+    shader.Dxil = missing;
+    CHECK(rhi::internal::CheckShaderFeatures(shader, startup) == rhi::RasterStatus::InvalidDescription);
+    constexpr usize FLAG_COUNT = 5;
+    constexpr ludus::foundation::StaticArray<uint32, FLAG_COUNT> FLAGS{0, 1, 0x20, 0x21, 0x8000};
+    for (uint32 flags : FLAGS)
+    {
+        const Array<uint8> bytes = MakeContainer({ .FeatureFlags = flags, .HasFeaturePart = true });
+        shader.Dxil = bytes;
+        startup.Capabilities.HasShaderFloat64 = false;
+        const rhi::RasterStatus expected =
+            flags == 0 || flags == 0x8000 ? rhi::RasterStatus::Ready : rhi::RasterStatus::Unsupported;
+        CHECK(rhi::internal::CheckShaderFeatures(shader, startup) == expected);
+        startup.Capabilities.HasShaderFloat64 = true;
+        CHECK(rhi::internal::CheckShaderFeatures(shader, startup) == rhi::RasterStatus::Ready);
+    }
 }

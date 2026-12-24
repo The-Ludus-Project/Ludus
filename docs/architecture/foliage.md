@@ -268,8 +268,9 @@ bytes remain the product contract.
 
 #### Randomized tiling comparator
 
-Wang and Suda (HPG 2017) build a large maximal pattern from randomized
-clippings of one small pattern and repair conflicts and gaps at tile borders.
+Wang and Suda ([HPG 2017](https://doi.org/10.1145/3105762.3105778)) build a
+large maximal pattern from randomized clippings of one small pattern and
+repair conflicts and gaps at tile borders.
 `foliage_tiling.h` evaluates a deterministic version on the same fixture. Its
 clipping and repair rules are this comparator's own:
 
@@ -325,11 +326,47 @@ the minimum spacing.
 - **Cost.** On the lattice, the repair visits every uncovered root: 0.7–1.7
   million gap roots, each with its own priority draw. The comparator is
   therefore 30 to more than 100 times slower than the whole-region control.
+  This is the cost of the comparator's fill and does not represent the
+  published method.
 
-The comparator does not justify a production change. Complete seams would
-cost a fourfold halo, seed-pattern repetition and more cook time, while the
-cook already keeps page isolation and traversal order at a halo of d. The cook
-remains the qualified placement rule.
+The published method (§§3.1–3.2) differs in three ways:
+
+- A randomized KD-tree sets the tile rectangles. The paper requires edges of
+  at least 6d and recommends 20d to 40d; the tiles above are 4d and 8d.
+- Each clipping is enlarged, so the tiles cover the domain before repair and
+  only eliminated points leave gaps.
+- Gaps are filled at circumcentres of nearby points, without visiting every
+  uncovered root.
+
+An offline prototype added the last two rules to this fixture, with fixed
+square tiles of 8d and 20d and six keys each. It is not part of the test suite.
+Its probe tested every fourth root on each axis.
+
+| Property | Prototype of the published repair |
+| --- | --- |
+| CPU time | 8–16 ms, against 11 ms for the control in the same harness |
+| Admissible area left | 0.2–0.4 %, all within d of a terrain edge or hole |
+| Isolated pages | Differ in every run at a halo of d, and in 2 of 12 runs at 4d |
+
+The circumcentre test assumes a gap bounded only by disks, so it can miss a
+gap that a keep-out or terrain edge cuts off.
+
+Tiling does not justify a production change, and speed is not the reason:
+
+- **Isolation.** Repair decisions can chain, so neither version has a proven
+  halo. The cook's halo is a bound.
+- **Identity.** A point inserted by repair has no (cell, slot) candidate, so
+  the suppressions and density edits that rely on candidate keys cannot refer
+  to it.
+- **Rules.** One seed pattern has one spacing. The cook also resolves species
+  radii, scales, exclusion classes, strata and authored density.
+- **Repetition.** Clippings repeat the seed's configurations.
+
+The cook remains the qualified placement rule. Revisit maximal filling when a
+named recipe needs more placements at its minimum spacing than the cook can
+give. Start with the dart throwing control: it is about as fast here, has no seed
+repetition and is maximal beside keep-outs. Any candidate must first supply
+stable keys and a bounded halo.
 
 ## Cooked pages and publication
 

@@ -70,11 +70,19 @@ static const float32 DOUBLE_FLOAT_QUARTER_CYCLES_PER_TURN = 4.0;
 static const float32 DOUBLE_FLOAT_QUARTER_CYCLE = 0.25;
 static const uint32 DOUBLE_FLOAT_QUADRANT_MASK = 3;
 
+// Compilers may simplify ordinary operations. These two keep the rounding that error-free transformations recover.
+extern slang "double_float_target.slang"
+{
+    bool HasDoubleFloatFusedProduct();
+    float32 ComputeDoubleFloatRoundedSum(float32 first, float32 second);
+    float32 ComputeDoubleFloatRoundedProduct(float32 first, float32 second);
+};
+
 // Dekker (1971) QuickTwoSum / FastTwoSum. Requires |first| >= |second| (or first == 0).
 DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 {
-    float32 sum = first + second;
-    float32 error = second - (sum - first);
+    float32 sum = ComputeDoubleFloatRoundedSum(first, second);
+    float32 error = ComputeDoubleFloatRoundedSum(second, -ComputeDoubleFloatRoundedSum(sum, -first));
     DoubleFloat result = { .High = sum, .Low = error };
     return result;
 }
@@ -82,19 +90,14 @@ DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 // Knuth (1998) TwoSum. No ordering assumption; exact when sum does not overflow.
 DoubleFloat ComputeDoubleFloatTwoSum(float32 first, float32 second)
 {
-    float32 sum = first + second;
-    float32 virtualSecond = sum - first;
-    float32 virtualFirst = sum - virtualSecond;
-    float32 errorFirst = first - virtualFirst;
-    float32 errorSecond = second - virtualSecond;
-    DoubleFloat result = { .High = sum, .Low = errorFirst + errorSecond };
+    float32 sum = ComputeDoubleFloatRoundedSum(first, second);
+    float32 virtualSecond = ComputeDoubleFloatRoundedSum(sum, -first);
+    float32 virtualFirst = ComputeDoubleFloatRoundedSum(sum, -virtualSecond);
+    float32 errorFirst = ComputeDoubleFloatRoundedSum(first, -virtualFirst);
+    float32 errorSecond = ComputeDoubleFloatRoundedSum(second, -virtualSecond);
+    DoubleFloat result = { .High = sum, .Low = ComputeDoubleFloatRoundedSum(errorFirst, errorSecond) };
     return result;
 }
-
-extern slang "double_float_target.slang"
-{
-    bool HasDoubleFloatFusedProduct();
-};
 
 // Keep the leading 12 significant bits. The remainder also has at most 12.
 static const uint32 DOUBLE_FLOAT_LEADING_HALF_MASK = 0xfffff000;
@@ -106,20 +109,20 @@ float32 ComputeDoubleFloatProductError(float32 first, float32 second, float32 pr
     if (HasDoubleFloatFusedProduct() == true)
         return fma(first, second, -product);
     float32 firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 firstLow = first - firstHigh;
+    float32 firstLow = ComputeDoubleFloatRoundedSum(first, -firstHigh);
     float32 secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 secondLow = second - secondHigh;
-    float32 error = firstHigh * secondHigh - product;
-    error += firstHigh * secondLow;
-    error += firstLow * secondHigh;
-    error += firstLow * secondLow;
+    float32 secondLow = ComputeDoubleFloatRoundedSum(second, -secondHigh);
+    float32 error = ComputeDoubleFloatRoundedSum(ComputeDoubleFloatRoundedProduct(firstHigh, secondHigh), -product);
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstHigh, secondLow));
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstLow, secondHigh));
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstLow, secondLow));
     return error;
 }
 
 // TwoProduct (Dekker 1971, Hida-Li-Bailey 2001 for the FMA form).
 DoubleFloat ComputeDoubleFloatTwoProduct(float32 first, float32 second)
 {
-    float32 product = first * second;
+    float32 product = ComputeDoubleFloatRoundedProduct(first, second);
     float32 error = ComputeDoubleFloatProductError(first, second, product);
     DoubleFloat result = { .High = product, .Low = error };
     return result;
