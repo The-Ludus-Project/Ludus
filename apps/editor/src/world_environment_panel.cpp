@@ -87,6 +87,7 @@ constexpr float64 MAX_TEMPERATURE = 100.0;
 constexpr int FRACTION_DECIMALS = 3;
 constexpr int FOG_DECIMALS = 6;
 constexpr int WIND_DECIMALS = 2;
+constexpr int PRECIPITATION_CODE_DECIMALS = 3;
 const foundation::StaticArray<PresetNumberField, PRESET_NUMBER_FIELD_COUNT> PRESET_NUMBER_FIELDS{
     PresetNumberField{"temperature"_L1, "Temperature", -MAX_TEMPERATURE, MAX_TEMPERATURE, WIND_DECIMALS, " °C", SCALAR},
     PresetNumberField{"humidity"_L1, "Humidity", 0, 1, FRACTION_DECIMALS, "", SCALAR},
@@ -954,14 +955,24 @@ void WorldEnvironmentPanel::updateInspection()
         weights.append(QStringLiteral("%1 %2").arg(name, FormatPercent(weight.Weight)));
     }
     const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
-    mInspection->setText(QStringLiteral("At %1 s: %2\n%3 °C, humidity %4, cloud coverage %5, precipitation %6 mm/h\n"
+    const format::ClimateHeaderRecord& header = climate.GetHeader();
+    const QString source =
+        QStringLiteral("Authored preview · climate %1, revision %2 · tick %3 · World X %4 m, Z %5 m\n"
+                       "Schedule only, excluding Play overrides.\n")
+            .arg(header.ClimateId)
+            .arg(header.ClimateRevision)
+            .arg(sample.Tick)
+            .arg(mInspectX->value(), 0, 'f', COORDINATE_DECIMALS)
+            .arg(mInspectZ->value(), 0, 'f', COORDINATE_DECIMALS);
+    mInspection->setText(source +
+                         QStringLiteral("At %1 s: %2\n%3 °C, humidity %4, cloud coverage %5, precipitation %6 mm/h\n"
                                         "Ground wind (%7, %8, %9) m/s, fog %10 /m")
                              .arg(static_cast<float64>(mPreviewTick->value()) / ticksPerSecond, 0, 'f', 1)
                              .arg(weights.join(", "_L1))
                              .arg(conditions.TemperatureCelsius, 0, 'f', 1)
                              .arg(FormatPercent(sample.Channels.Get(format::WeatherChannel::RelativeHumidity)))
                              .arg(FormatPercent(sample.Channels.Get(format::WeatherChannel::CloudCoverage)))
-                             .arg(conditions.PrecipitationMillimetresPerHour, 0, 'f', 2)
+                             .arg(conditions.PrecipitationMillimetresPerHour, 0, 'f', PRECIPITATION_CODE_DECIMALS)
                              .arg(conditions.GroundWindWorld.X, 0, 'f', 1)
                              .arg(conditions.GroundWindWorld.Y, 0, 'f', 1)
                              .arg(conditions.GroundWindWorld.Z, 0, 'f', 1)

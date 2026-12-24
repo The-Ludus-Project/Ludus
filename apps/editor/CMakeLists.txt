@@ -1931,6 +1931,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
+    add_dependencies(ludus_editor_tests ludus_weather_player)
+    set_property(SOURCE tests/world_environment_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${PROJECT_SOURCE_DIR}/modules/audio/tests" "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")

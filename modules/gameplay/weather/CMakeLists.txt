@@ -36,7 +36,8 @@ install(TARGETS ludus_gameplay_weather EXPORT LudusTargets
 if(LUDUS_BUILD_TESTS OR LUDUS_BUILD_WEB_PROBES)
     add_library(ludus_weather_golden_corpus OBJECT "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/weather_golden_corpus.cpp")
     target_include_directories(ludus_weather_golden_corpus PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_weather_golden_corpus PUBLIC Ludus::ContentWeather Ludus::GameplayWeather)
+    target_link_libraries(ludus_weather_golden_corpus PUBLIC Ludus::ContentWeather Ludus::GameplayWeather
+        PRIVATE "$<COMPILE_ONLY:Ludus::GameplayCamera>")
     ludus_apply_project_defaults(ludus_weather_golden_corpus)
 endif()
 

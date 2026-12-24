@@ -10,7 +10,6 @@ namespace ludus::first_person
 using namespace foundation;
 namespace format = content::scene_format;
 namespace fluid = physics::fluid;
-namespace world = gameplay::world;
 namespace renderer = graphics::renderer;
 
 namespace
@@ -57,11 +56,6 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
                                Array<renderer::RenderGraphItem>& inoutItems) noexcept
 {
     if (mSurfaces.TryResize(snapshot.FluidSurfaces.GetSize()) == false)
-    {
-        return false;
-    }
-    const world::TickPolicy policy{ .TicksPerSecond = format::PLAYABLE_WORLD_TICKS_PER_SECOND };
-    if (mTickDriver.Configure(policy) != world::Status::Success)
     {
         return false;
     }
@@ -199,39 +193,25 @@ void PlayerFluidSurfaces::Surface::UpdateGeometry() noexcept
     }
 }
 
-world::Status PlayerFluidSurfaces::tick(void* contextOrNull, world::TickInput) noexcept
+bool PlayerFluidSurfaces::AdvanceTick() noexcept
 {
-    LUDUS_ASSERT(contextOrNull != nullptr);
-    PlayerFluidSurfaces& state = *static_cast<PlayerFluidSurfaces*>(contextOrNull);
-    for (Surface& surface : state.mSurfaces)
+    if (mSurfaces.IsEmpty() == true)
+    {
+        return true;
+    }
+    for (Surface& surface : mSurfaces)
     {
         if (surface.Advance() == false)
         {
-            return world::Status::InvalidConfiguration;
+            return false;
         }
     }
-    for (Surface& surface : state.mSurfaces)
+    for (Surface& surface : mSurfaces)
     {
         surface.UpdateGeometry();
     }
-    ++state.mRevision;
-    return world::Status::Success;
-}
-
-bool PlayerFluidSurfaces::Advance(time::Timestamp now, bool isVisible) noexcept
-{
-    return mSurfaces.IsEmpty() == true ||
-           mTickDriver.Advance({tick, this}, now, {}, isVisible) == world::Status::Success;
-}
-
-void PlayerFluidSurfaces::SetPaused(bool isPaused) noexcept
-{
-    mTickDriver.SetMode(isPaused == true ? world::TickMode::Paused : world::TickMode::Playing);
-}
-
-bool PlayerFluidSurfaces::Step() noexcept
-{
-    return mSurfaces.IsEmpty() == true || mTickDriver.Step({tick, this}) == world::Status::Success;
+    ++mRevision;
+    return true;
 }
 
 uint64 PlayerFluidSurfaces::GetRevision() const noexcept

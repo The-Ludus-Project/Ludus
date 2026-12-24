@@ -32,17 +32,22 @@ constexpr int SECONDS_PER_DAY = MILLISECONDS_PER_DAY / MILLISECONDS_PER_SECOND;
 } // namespace
 
 PlaySkyControls::PlaySkyControls(QWidget* parent)
-    : QWidget(parent), mPoll(new QTimer(this)), mMessage(new QLabel(this)), mTime(new QDateTimeEdit(this)),
-      mScrub(new QSlider(Qt::Horizontal, this)), mSpeed(new QComboBox(this)), mPause(new QPushButton(this)),
-      mStep(new QPushButton(QStringLiteral("Step"), this)),
+    : QWidget(parent), mPoll(new QTimer(this)), mMessage(new QLabel(this)), mSkyFields(new QWidget(this)),
+      mWeatherTick(new QLabel(this)), mTime(new QDateTimeEdit(this)), mScrub(new QSlider(Qt::Horizontal, this)),
+      mSpeed(new QComboBox(this)), mPause(new QPushButton(this)), mStep(new QPushButton(QStringLiteral("Step"), this)),
       mReset(new QPushButton(QStringLiteral("Reset to World"), this))
 {
     setObjectName(QStringLiteral("playSkyControls"));
     QHBoxLayout* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
+    QHBoxLayout* sky = new QHBoxLayout(mSkyFields);
+    sky->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(mSkyFields, 1);
+    mWeatherTick->setObjectName(QStringLiteral("playWeatherTick"));
+    row->addWidget(mWeatherTick);
     QLabel* timeLabel = new QLabel(QStringLiteral("Time of day"), this);
     timeLabel->setBuddy(mTime);
-    row->addWidget(timeLabel);
+    sky->addWidget(timeLabel);
     mTime->setObjectName(QStringLiteral("playSkyTime"));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     mTime->setTimeZone(GetUtcTimeZone());
@@ -53,15 +58,15 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     mTime->setKeyboardTracking(false);
     mTime->setToolTip(QStringLiteral("Presented Earth time in UTC. Edit the date and time or drag the slider. "
                                      "While paused, this changes the sky, lighting and shadows with gameplay frozen."));
-    row->addWidget(mTime);
+    sky->addWidget(mTime);
     mScrub->setObjectName(QStringLiteral("playSkyScrub"));
     mScrub->setAccessibleName(QStringLiteral("Scrub time of day"));
     mScrub->setToolTip(mTime->toolTip());
     mScrub->setRange(0, SECONDS_PER_DAY - 1);
-    row->addWidget(mScrub, 1);
+    sky->addWidget(mScrub, 1);
     QLabel* speedLabel = new QLabel(QStringLiteral("Sky speed"), this);
     speedLabel->setBuddy(mSpeed);
-    row->addWidget(speedLabel);
+    sky->addWidget(speedLabel);
     mSpeed->setObjectName(QStringLiteral("playSkySpeed"));
     mSpeed->setToolTip(QStringLiteral("Session multiplier of the World's Day length. 0× holds the sky while "
                                       "gameplay continues."));
@@ -69,9 +74,9 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     {
         mSpeed->addItem(QString::number(static_cast<float64>(percent) / SPEED_PERCENT) + QStringLiteral("×"), percent);
     }
-    row->addWidget(mSpeed);
+    sky->addWidget(mSpeed);
     mPause->setObjectName(QStringLiteral("playSkyPause"));
-    mPause->setToolTip(QStringLiteral("Pause or resume movement, rules and the sky clock."));
+    mPause->setToolTip(QStringLiteral("Pause or resume movement, rules, weather and the sky clock."));
     row->addWidget(mPause);
     mStep->setObjectName(QStringLiteral("playSkyStep"));
     mStep->setToolTip(QStringLiteral("While paused, run one gameplay tick with neutral input and stay paused."));
@@ -112,19 +117,23 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     hide();
 }
 
-QString PlaySkyControls::Begin(bool hasSky)
+QString PlaySkyControls::Begin(bool hasSky, bool hasClimate)
 {
     End();
     mDirectory.reset(new QTemporaryDir());
+    mHasSessionControls = hasSky == true || hasClimate == true;
+    mSkyFields->setVisible(hasSky);
+    mReset->setVisible(hasSky);
+    mWeatherTick->setVisible(hasClimate);
+    mWeatherTick->clear();
     mMessage->setText(mDirectory->isValid() == true
-                          ? QStringLiteral("Waiting for the sky")
-                          : QStringLiteral("Sky controls unavailable. Check the temporary folder and restart Play."));
+                          ? QStringLiteral("Waiting for Play")
+                          : QStringLiteral("Play controls unavailable. Check the temporary folder and restart Play."));
     if (mDirectory->isValid() == false)
     {
         return {};
     }
-    mHasSky = hasSky;
-    if (hasSky == true)
+    if (mHasSessionControls == true)
     {
         mPoll->start();
     }
@@ -135,7 +144,7 @@ void PlaySkyControls::End()
 {
     mPoll->stop();
     mDirectory.reset();
-    mHasSky = false;
+    mHasSessionControls = false;
     mHasReportedVisible = false;
     mSent = 0;
     mAcknowledged = 0;
@@ -164,7 +173,7 @@ void PlaySkyControls::SetControllable(bool isControllable)
         }
     }
     setVisible(isControllable == true && mDirectory.isNull() == false &&
-               (mHasSky == true || mHasReportedVisible == false));
+               (mHasSessionControls == true || mHasReportedVisible == false));
     updateControls();
 }
 
@@ -193,7 +202,7 @@ void PlaySkyControls::send(Command command, uint64 argument)
     if (file.open(QIODevice::WriteOnly) == false ||
         file.write(reinterpret_cast<const char*>(bytes.GetData()), size) != size || file.commit() == false)
     {
-        mMessage->setText(QStringLiteral("Sky change could not be sent. Check the temporary folder and retry."));
+        mMessage->setText(QStringLiteral("Play command could not be sent. Check the temporary folder and retry."));
         return;
     }
     ++mSent;
@@ -234,6 +243,8 @@ void PlaySkyControls::poll()
         return;
     }
     constexpr usize PAUSE_WORD = 3;
+    constexpr usize GAMEPLAY_TICK_WORD = 4;
+    mWeatherTick->setText(QStringLiteral("Weather tick %1").arg(record[GAMEPLAY_TICK_WORD]));
     const QDateTime instant =
         QDateTime::fromMSecsSinceEpoch(J2000_UNIX_MILLISECONDS + static_cast<int64>(record[1]), GetUtcTimeZone());
     mAcknowledged = record[0];

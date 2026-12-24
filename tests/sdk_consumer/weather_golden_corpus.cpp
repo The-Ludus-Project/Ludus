@@ -2,6 +2,7 @@
 
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/weather/climate.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
@@ -380,6 +381,137 @@ bool TryDigestRoute(bool isReordered,
     outDigest = digest.GetDigest();
     return true;
 }
+
+// Follow a World probe from the lowlands through the valley feather, turn at its inner edge and return.
+// The two viewport cameras query their own positions before the shared probe. Neither owns the override.
+constexpr uint32 ENTRY_TICK = 4;
+constexpr uint32 TURN_TICK = 12;
+constexpr uint32 EXIT_TICK = 20;
+constexpr uint32 ROUTE_END = 24;
+constexpr uint32 MID_BLEND_SAVE = 9;
+constexpr float64 TURN_X_WORLD = -600;
+constexpr float64 TRAVEL_METRES_PER_TICK = 25;
+constexpr usize PROBE_COUNT = 11;
+constexpr StaticArray<uint32, PROBE_COUNT> PROBES{
+    {0, ENTRY_TICK, 8, MID_BLEND_SAVE, 11, TURN_TICK, 13, 16, 19, EXIT_TICK, ROUTE_END}};
+
+bool TryRunHandoff(const Climate& climate,
+                   const camera::CameraPose& view,
+                   uint32 expectedRegion,
+                   bool isChunked,
+                   bool shouldRestore,
+                   foundation::Fingerprint128& outDigest) noexcept
+{
+    WeatherSimulation simulation;
+    if (WeatherSimulation::TryMount(climate, GOLDEN_TICKS_PER_SECOND, SEED, simulation) !=
+        WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+    WeatherOverrideCommand command
+    {
+        .OverrideId = STORM_OVERRIDE,
+        .ApplyTick = ENTRY_TICK,
+        .PresetId = STORM,
+        .ChannelGroups = static_cast<uint32>(format::WeatherChannelGroup::Clouds) |
+                         static_cast<uint32>(format::WeatherChannelGroup::CloudWind),
+        .BlendInTicks = 2 * (TURN_TICK - ENTRY_TICK),
+    };
+    if (simulation.TrySubmit(command) != WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+    // Compare the replacement's first sample to the uninterrupted storm at exactly the same tick and position.
+    WeatherSample uninterrupted;
+    if (simulation.TryPreview(WeatherPreviewMode::Projected, TURN_TICK, TURN_X_WORLD, 0, uninterrupted) !=
+        WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+    command.ApplyTick = TURN_TICK;
+    command.PresetId = CLEAR;
+    command.BlendInTicks = EXIT_TICK - TURN_TICK;
+    command.HoldTicks = ROUTE_END - EXIT_TICK;
+    if (simulation.TrySubmit(command) != WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+
+    DigestWriter digest;
+    constexpr usize LARGEST_PROBE_INTERVAL = 4;
+    StaticArray<WeatherEvent, LARGEST_PROBE_INTERVAL * MAX_WEATHER_EVENTS_PER_TICK> events;
+    bool hasInterrupted = false;
+    for (const uint32 tick : PROBES)
+    {
+        while (simulation.GetTick() < tick)
+        {
+            const uint32 count = isChunked == true ? static_cast<uint32>(tick - simulation.GetTick()) : 1;
+            usize eventCount = 0;
+            if (simulation.TryAdvance(count, events.AsView(), eventCount) != WeatherSimulationStatus::Success)
+            {
+                return false;
+            }
+            for (usize i = 0; i < eventCount; ++i)
+            {
+                const WeatherEvent& event = events[i];
+                if (event.Kind == WeatherEventKind::OverrideInterrupted)
+                {
+                    if (hasInterrupted == true || event.Tick != TURN_TICK || event.SourceId != STORM_OVERRIDE ||
+                        event.Detail != CLEAR)
+                    {
+                        return false;
+                    }
+                    hasInterrupted = true;
+                }
+                digest.WriteEvent(event);
+            }
+        }
+        if (shouldRestore == true && tick == MID_BLEND_SAVE)
+        {
+            Array<uint8> state;
+            if (simulation.TrySaveState(state) != WeatherSimulationStatus::Success ||
+                WeatherSimulation::TryMount(climate, GOLDEN_TICKS_PER_SECOND, SEED, simulation) !=
+                    WeatherSimulationStatus::Success ||
+                simulation.TryLoadState(state.AsView()) != WeatherSimulationStatus::Success)
+            {
+                return false;
+            }
+        }
+        const uint32 distanceTicks = tick < TURN_TICK ? TURN_TICK - tick : tick - TURN_TICK;
+        const float64 xWorld = TURN_X_WORLD - TRAVEL_METRES_PER_TICK * distanceTicks;
+        WeatherSample eye;
+        WeatherSample probe;
+        if (simulation.TrySample(view.Position.X, view.Position.Z, eye) != WeatherSimulationStatus::Success ||
+            eye.RegionWeights.GetSize() != 1 || eye.RegionWeights[0].RegionId != expectedRegion ||
+            simulation.TrySample(xWorld, 0, probe) != WeatherSimulationStatus::Success)
+        {
+            return false;
+        }
+        if (tick == TURN_TICK && (probe.Channels != uninterrupted.Channels || probe.Overrides.GetSize() != 1 ||
+                                  probe.Overrides[0].Weight != format::FRACTION_ONE / 2))
+        {
+            return false;
+        }
+        if (tick == EXIT_TICK || tick == ROUTE_END)
+        {
+            WeatherSample clear;
+            if (simulation.TryPreview(WeatherPreviewMode::Authored, tick, xWorld, 0, clear) !=
+                    WeatherSimulationStatus::Success ||
+                probe.Channels != clear.Channels || probe.RegionWeights.GetSize() != 1 ||
+                probe.RegionWeights[0].RegionId != DEFAULT_WEATHER_REGION_ID)
+            {
+                return false;
+            }
+        }
+        digest.WriteSample(probe);
+    }
+    if (hasInterrupted == false || TryAppendFinalState(simulation, digest) == false)
+    {
+        return false;
+    }
+    outDigest = digest.GetDigest();
+    return true;
+}
 } // namespace
 
 bool TryCookGoldenClimate(bool isReordered, uint32 presetRevision, Array<uint8>& outBytes) noexcept
@@ -520,9 +652,39 @@ bool TryComputeWeatherGoldenDigest(foundation::Fingerprint128& outDigest) noexce
     return true;
 }
 
+bool TryComputeHandoffDigest(foundation::Fingerprint128& outDigest) noexcept
+{
+    Array<uint8> bytes;
+    Climate climate;
+    return TryCookGoldenClimate(true, 1, bytes) == true &&
+           TryLoadClimate(bytes.AsView(), climate) == format::WeatherFormatStatus::Success &&
+           TryComputeHandoffDigest(climate, outDigest) == true;
+}
+
+bool TryComputeHandoffDigest(const Climate& climate, foundation::Fingerprint128& outDigest) noexcept
+{
+    const camera::CameraPose valley{ .Position = {-200, 2, 100} };
+    const camera::CameraPose ridge{ .Position = {400, 10, 0} };
+    foundation::Fingerprint128 reference;
+    foundation::Fingerprint128 chunked;
+    foundation::Fingerprint128 restored;
+    foundation::Fingerprint128 otherView;
+    if (TryRunHandoff(climate, valley, VALLEY_REGION, false, false, reference) == false ||
+        TryRunHandoff(climate, valley, VALLEY_REGION, true, false, chunked) == false ||
+        TryRunHandoff(climate, valley, VALLEY_REGION, true, true, restored) == false ||
+        TryRunHandoff(climate, ridge, RIDGE_REGION, false, false, otherView) == false || reference != chunked ||
+        reference != restored || reference != otherView)
+    {
+        return false;
+    }
+    outDigest = reference;
+    return true;
+}
+
 bool RunWeatherGoldenCorpus() noexcept
 {
     foundation::Fingerprint128 digest;
-    return TryComputeWeatherGoldenDigest(digest) == true && digest == EXPECTED_WEATHER_GOLDEN_DIGEST;
+    return TryComputeWeatherGoldenDigest(digest) == true && digest == EXPECTED_WEATHER_GOLDEN_DIGEST &&
+           TryComputeHandoffDigest(digest) == true && digest == EXPECTED_HANDOFF_DIGEST;
 }
 } // namespace ludus::gameplay::weather::testing
