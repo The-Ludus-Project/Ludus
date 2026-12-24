@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "surface": "ludus/neutral-adult/surface",
+  "revision": 1,
+  "family": "ludus/neutral-adult",
+  "familyRevision": 1,
+  "face": "ludus/neutral-adult/face",
+  "faceRevision": 1,
+  "trianglesSha256": "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813",
+  "meshSha256": "b095dcd29ecd4c1b3ce353ecc1238d6ce29c08616a08a53e220b1846430c7c75",
+  "uvRevision": "skin-atlas-v1",
+  "uvSha256": "1327c07916e88930a7263c644d7656c20fa928070f4ecc63f0a4a2be08d58d30",
+  "attribution": "Original Ludus mannequin surfaces and maps, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "maps": {
+    "iris-blue-marked": {"file": "maps/iris-blue-marked.ppm", "uvRevision": "eye-front-projection-v1", "encoding": "srgb", "size": 256, "channels": 3, "sha256": "d83c753f146d95aa16de3821a063fcbf74b05b384ff9f72249fc5de55428b1b6"},
+    "iris-brown": {"file": "maps/iris-brown.ppm", "uvRevision": "eye-front-projection-v1", "encoding": "srgb", "size": 256, "channels": 3, "sha256": "6d8e2741a313a803685adc7952aa8d93a163fc3b91540a8bc05d3d666bebd4ee"},
+    "iris-hazel": {"file": "maps/iris-hazel.ppm", "uvRevision": "eye-front-projection-v1", "encoding": "srgb", "size": 256, "channels": 3, "sha256": "367af87ecabf19e1b3383576fb1b94d9bf98a24534301d8f08c95ddf56ed3136"},
+    "skin-birthmarks": {"file": "maps/skin-birthmarks.pgm", "uvRevision": "skin-atlas-v1", "encoding": "linear", "size": 512, "channels": 1, "sha256": "62ca0b14f91c2de7168bc15fd46d8bb9fa932ab65b56cd1d8cbaf479bc46a5b5"},
+    "skin-flush": {"file": "maps/skin-flush.pgm", "uvRevision": "skin-atlas-v1", "encoding": "linear", "size": 512, "channels": 1, "sha256": "34491441a1634f294a595fe36c3a442c9734392672ee4eb18dcd434c7df80eac"},
+    "skin-freckles": {"file": "maps/skin-freckles.pgm", "uvRevision": "skin-atlas-v1", "encoding": "linear", "size": 512, "channels": 1, "sha256": "0889999ccb4cfcc09e5c7b53646c410d2a789112b77993998ad63889f7e852be"},
+    "skin-normal": {"file": "maps/skin-normal.ppm", "uvRevision": "skin-atlas-v1", "encoding": "linear", "size": 512, "channels": 3, "sha256": "3c2724ff1997f2ee97945530f0f0ed5ca5e17e8d7589fb05603025f5f12abd5a"},
+    "skin-roughness": {"file": "maps/skin-roughness.pgm", "uvRevision": "skin-atlas-v1", "encoding": "linear", "size": 512, "channels": 1, "sha256": "36f9fe4aa49781539e2839aafd7116f1d073412b7b416cf15fb953ee47cdabce"}
+  },
+  "skin": {"roughnessMap": "skin-roughness", "normalMap": "skin-normal"},
+  "toneOrder": ["tone-1", "tone-2", "tone-3", "tone-4", "tone-5", "tone-6"],
+  "tones": {
+    "tone-1": {"baseColor": [0.72, 0.51, 0.41], "scatteringDistanceMetres": [0.0015, 0.00094, 0.00057]},
+    "tone-2": {"baseColor": [0.6, 0.38, 0.27], "scatteringDistanceMetres": [0.001425, 0.000893, 0.000541]},
+    "tone-3": {"baseColor": [0.46, 0.27, 0.17], "scatteringDistanceMetres": [0.001275, 0.000799, 0.000484]},
+    "tone-4": {"baseColor": [0.31, 0.165, 0.095], "scatteringDistanceMetres": [0.001125, 0.000705, 0.000427]},
+    "tone-5": {"baseColor": [0.17, 0.085, 0.048], "scatteringDistanceMetres": [0.000975, 0.000611, 0.000371]},
+    "tone-6": {"baseColor": [0.085, 0.045, 0.029], "scatteringDistanceMetres": [0.000825, 0.000517, 0.000314]}
+  },
+  "detailOrder": ["flush", "freckles", "birthmarks"],
+  "details": {
+    "flush": {"map": "skin-flush", "tint": [0.92, 0.52, 0.5], "maximum": 1},
+    "freckles": {"map": "skin-freckles", "tint": [0.62, 0.42, 0.3], "maximum": 1},
+    "birthmarks": {"map": "skin-birthmarks", "tint": [0.46, 0.27, 0.21], "maximum": 1}
+  },
+  "eye": {"uvRevision": "eye-front-projection-v1", "roughness": 0.36, "corneaIndex": 1.376, "irisRadius": 0.43, "limbusRadius": 0.52, "irisDepth": 0.24, "wetness": 0.65},
+  "irisOrder": ["blue-marked", "hazel", "brown"],
+  "irises": {
+    "blue-marked": {"map": "iris-blue-marked"},
+    "hazel": {"map": "iris-hazel"},
+    "brown": {"map": "iris-brown"}
+  },
+  "teethOrder": ["natural", "bright"],
+  "teeth": {
+    "natural": {"baseColor": [0.78, 0.71, 0.58], "roughness": 0.28},
+    "bright": {"baseColor": [0.86, 0.83, 0.76], "roughness": 0.24}
+  },
+  "gumOrder": ["rose", "brown"],
+  "gums": {
+    "rose": {"baseColor": [0.52, 0.16, 0.14], "roughness": 0.38},
+    "brown": {"baseColor": [0.24, 0.1, 0.085], "roughness": 0.4}
+  },
+  "tolerances": {"minimumMetresPerUv": 0.15, "maximumMetresPerUv": 7, "maximumColorSeam": 0.01, "maximumRoughnessSeam": 0.03, "maximumNormalSeamDegrees": 2, "minimumNormalAlignment": 0}
+}

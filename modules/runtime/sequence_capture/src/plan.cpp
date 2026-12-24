@@ -3,7 +3,7 @@
 #include <ludus/content/limits.h>
 #include <ludus/foundation/base/checked_integer.hpp>
 
-#include "internal/png_encoder.h"
+#include "png_encoder.h"
 
 namespace ludus::runtime::sequence_capture
 {
@@ -132,7 +132,7 @@ SequenceCaptureStatus TryGetSequenceCaptureImageBytes(uint32 width, uint32 heigh
         return SequenceCaptureStatus::InvalidArgument;
     }
     usize bytes = 0;
-    if (detail::TryGetPngBytes(width, height, bytes) == false)
+    if (content::png::TryGetPngBytes(width, height, bytes) == false)
     {
         return SequenceCaptureStatus::LimitExceeded;
     }

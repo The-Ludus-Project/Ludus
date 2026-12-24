@@ -69,6 +69,12 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_biome_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
         ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_BIOME_CLI_FIXTURES=$<TARGET_FILE:ludus_biome_cli_fixtures>;LUDUS_BIOME_MODULE=${PROJECT_SOURCE_DIR}/modules/content/procedural/biome")
 
+    # H3 human export through ludus_export_human, then `ludus-cook scene import` of a pigment-only edit.
+    add_test(NAME ludus_human_export_tests
+        COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/human_export_tests.py")
+    set_tests_properties(ludus_human_export_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 180
+        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_EXPORT_HUMAN=$<TARGET_FILE:ludus_export_human>;LUDUS_CHARACTER_SCENES=${PROJECT_SOURCE_DIR}/tests/scenes/characters")
+
     add_executable(ludus_scene_cook_tests tests/scene_cook_tests.cpp)
     target_include_directories(ludus_scene_cook_tests PRIVATE src)
     target_compile_definitions(ludus_scene_cook_tests PRIVATE
