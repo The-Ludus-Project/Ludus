@@ -1,9 +1,10 @@
 # Ludus::ContentTerrain: canonical tiled surface (T0) and serial reference kernels of terrain slice T1
 # (docs/architecture/terrain-generation.md#ordered-pipeline): the addressed
 # gradient-noise elevation recipe, derived slope/drainage/wetness fields and
-# material rules with bounded patch palettes, and the T2 river channel network
-# and carving (terrain_rivers.h), and versioned page cooking into the Ludus::TerrainFormat
-# manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
+# material rules with bounded patch palettes, the T2 river channel network
+# and carving (terrain_rivers.h), rivers, lakes and shores solved from authored
+# water constraints (terrain_waterways.h), and versioned page cooking into the
+# Ludus::TerrainFormat manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
 # native and browser targets. Installed in the SDK, so a consumer cooks and reads the same revision
 # bytes as the Editor (tests/sdk_consumer/terrain_readback_corpus.h).
 add_library(ludus_content_terrain STATIC
@@ -14,6 +15,8 @@ add_library(ludus_content_terrain STATIC
     src/terrain_attributes.cpp
     src/terrain_materials.cpp
     src/terrain_rivers.cpp
+    src/terrain_shore.cpp
+    src/terrain_waterways.cpp
     src/terrain_cook.cpp
 )
 add_library(Ludus::ContentTerrain ALIAS ludus_content_terrain)
@@ -26,6 +29,7 @@ target_sources(ludus_content_terrain PUBLIC FILE_SET public_headers TYPE HEADERS
         include/ludus/content/terrain/terrain_fields.h
         include/ludus/content/terrain/terrain_materials.h
         include/ludus/content/terrain/terrain_rivers.h
+        include/ludus/content/terrain/terrain_waterways.h
         include/ludus/content/terrain/terrain_cook.h
 )
 target_link_libraries(ludus_content_terrain
@@ -58,6 +62,7 @@ if(LUDUS_BUILD_TESTS)
         tests/terrain_fields_tests.cpp
         tests/terrain_materials_tests.cpp
         tests/terrain_rivers_tests.cpp
+        tests/terrain_waterways_tests.cpp
         tests/terrain_cook_tests.cpp
         tests/terrain_drainage_cook_tests.cpp
         tests/terrain_readback_tests.cpp

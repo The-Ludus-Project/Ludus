@@ -3,6 +3,8 @@
 
 #include <ludus/content/terrain/terrain_rivers.h>
 
+#include "internal/terrain_river_profile.h"
+
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -14,62 +16,20 @@ namespace math = foundation::math;
 using foundation::Array;
 using foundation::BorrowedView;
 using foundation::core::float64;
-using foundation::core::int64;
-
-template <typename ElementType>
-[[nodiscard]] bool HoldsOnePerSample(BorrowedView<ElementType> view, usize samples) noexcept
-{
-    return view.IsValid() == true && view.GetSize() == samples;
-}
-
-[[nodiscard]] bool AreAllFinite(BorrowedView<const float32> values) noexcept
-{
-    for (usize index = 0; index < values.GetSize(); ++index)
-    {
-        if (math::IsFinite(values[index]) == false)
-        {
-            return false;
-        }
-    }
-    return true;
-}
+using internal::AreElevationsFinite;
+using internal::ComputeRiverSection;
+using internal::ComputeRiverSectionTarget;
+using internal::GetRiverWindow;
+using internal::GetSampleDistanceMetres;
+using internal::HoldsOnePerSample;
+using internal::IsRiverChannel;
+using internal::RiverSection;
+using internal::RiverWindow;
+using internal::TryGetDownstream;
 
 [[nodiscard]] bool IsUnitInterval(float32 value) noexcept
 {
     return math::IsFinite(value) == true && value >= 0 && value <= 1;
-}
-
-[[nodiscard]] float64 GetCatchmentSquareMetres(const TerrainFieldGrid& grid, uint32 accumulation) noexcept
-{
-    return static_cast<float64>(accumulation) * static_cast<float64>(GetTerrainSampleAreaSquareMetres(grid));
-}
-
-[[nodiscard]] bool
-IsChannel(const TerrainFieldGrid& grid, const TerrainRiverParameters& parameters, uint32 accumulation) noexcept
-{
-    return GetCatchmentSquareMetres(grid, accumulation) >=
-           static_cast<float64>(parameters.MinimumCatchmentSquareMetres);
-}
-
-/// Downstream sample of a routed sample; false for an outlet or a direction that leaves the grid.
-[[nodiscard]] bool TryGetDownstream(const TerrainFieldGrid& grid,
-                                    uint32 sample,
-                                    TerrainFlowDirection direction,
-                                    uint32& outTarget) noexcept
-{
-    if (direction == TerrainFlowDirection::Outlet)
-    {
-        return false;
-    }
-    const TerrainFlowOffset offset = GetTerrainFlowOffset(direction);
-    const int64 x = static_cast<int64>(sample % grid.Columns) + offset.X;
-    const int64 z = static_cast<int64>(sample / grid.Columns) + offset.Z;
-    if (x < 0 || z < 0 || x >= grid.Columns || z >= grid.Rows)
-    {
-        return false;
-    }
-    outTarget = static_cast<uint32>(z * grid.Columns + x);
-    return true;
 }
 
 /// Routing from TryComputeTerrainDrainage strictly increases accumulation downstream, which also rules out cycles.
@@ -189,71 +149,6 @@ void ComputeStrahlerOrders(NetworkScratch& inoutScratch) noexcept
     LUDUS_ASSERT(tail == segments);
 }
 
-/// Channel profile of one sample, clamped to the stencil limit.
-struct ChannelProfile final
-{
-    float32 BedMetres = 0;
-    float32 WaterLevelMetres = 0;
-    float32 HalfWidthMetres = 0;
-    float32 BankWidthMetres = 0;
-    uint32 RadiusXSamples = 0;
-    uint32 RadiusZSamples = 0;
-    bool IsClamped = false;
-};
-
-[[nodiscard]] ChannelProfile ComputeProfile(const TerrainFieldGrid& grid,
-                                            const TerrainRiverParameters& parameters,
-                                            // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): count, metres.
-                                            uint32 accumulation,
-                                            float32 filledMetres) noexcept
-{
-    const float64 area = GetCatchmentSquareMetres(grid, accumulation);
-    const float64 depth = static_cast<float64>(parameters.DepthCoefficientMetres) *
-                          math::Pow(area, static_cast<float64>(parameters.DepthExponent));
-    float64 halfWidth = static_cast<float64>(parameters.WidthCoefficientMetres) *
-                        math::Pow(area, static_cast<float64>(parameters.WidthExponent));
-    float64 bankWidth = depth / static_cast<float64>(parameters.BankSlope);
-    const float64 spacingX = static_cast<float64>(grid.SpacingXMetres);
-    const float64 spacingZ = static_cast<float64>(grid.SpacingZMetres);
-    // The reach fits the stencil on the finer axis, so neither axis exceeds it.
-    const float64 limit = static_cast<float64>(MAX_TERRAIN_RIVER_STENCIL_SAMPLES) * math::Min(spacingX, spacingZ);
-    ChannelProfile profile;
-    if (halfWidth + bankWidth > limit)
-    {
-        profile.IsClamped = true;
-        halfWidth = math::Min(halfWidth, limit);
-        bankWidth = limit - halfWidth;
-    }
-    profile.BedMetres = static_cast<float32>(static_cast<float64>(filledMetres) - depth);
-    profile.WaterLevelMetres = static_cast<float32>(static_cast<float64>(profile.BedMetres) +
-                                                    static_cast<float64>(parameters.WaterFraction) * depth);
-    profile.HalfWidthMetres = static_cast<float32>(halfWidth);
-    profile.BankWidthMetres = static_cast<float32>(bankWidth);
-    const float64 reach = halfWidth + bankWidth;
-    profile.RadiusXSamples =
-        math::Min(static_cast<uint32>(math::Ceil(reach / spacingX)), MAX_TERRAIN_RIVER_STENCIL_SAMPLES);
-    profile.RadiusZSamples =
-        math::Min(static_cast<uint32>(math::Ceil(reach / spacingZ)), MAX_TERRAIN_RIVER_STENCIL_SAMPLES);
-    return profile;
-}
-
-/// Elevation the profile allows at distance from the channel centre: the bed inside the half-width, a smooth
-/// bank blending to the original beyond it.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a horizontal distance and an elevation are distinct.
-[[nodiscard]] float32 ComputeProfileTarget(const ChannelProfile& profile, float32 distance, float32 original) noexcept
-{
-    if (distance <= profile.HalfWidthMetres)
-    {
-        return profile.BedMetres;
-    }
-    if (profile.BankWidthMetres <= 0)
-    {
-        return original;
-    }
-    const float32 blend = math::SmoothStep01((distance - profile.HalfWidthMetres) / profile.BankWidthMetres);
-    return math::Lerp(profile.BedMetres, original, blend);
-}
-
 /// Carve scratch: the lowest profile target per sample and the water level of the channel that set it.
 struct CarveScratch final
 {
@@ -308,7 +203,7 @@ TerrainRiverStatus TryExtractTerrainRivers(const TerrainFieldGrid& grid,
     usize channelSamples = 0;
     for (uint32 sample = 0; sample < samples; ++sample)
     {
-        if (IsChannel(grid, parameters, accumulation[sample]) == false)
+        if (IsRiverChannel(grid, parameters, accumulation[sample]) == false)
         {
             continue;
         }
@@ -333,7 +228,7 @@ TerrainRiverStatus TryExtractTerrainRivers(const TerrainFieldGrid& grid,
     }
     for (uint32 sample = 0; sample < samples; ++sample)
     {
-        if (IsChannel(grid, parameters, accumulation[sample]) == false || scratch.ChannelInflow[sample] == 1)
+        if (IsRiverChannel(grid, parameters, accumulation[sample]) == false || scratch.ChannelInflow[sample] == 1)
         {
             continue;
         }
@@ -413,7 +308,7 @@ TerrainRiverStatus TryCarveTerrainRivers(const TerrainFieldGrid& grid,
     {
         return TerrainRiverStatus::InvalidArgument;
     }
-    if (AreAllFinite(elevationMetres) == false || AreAllFinite(filledElevationMetres) == false)
+    if (AreElevationsFinite(elevationMetres) == false || AreElevationsFinite(filledElevationMetres) == false)
     {
         return TerrainRiverStatus::NonFiniteInput;
     }
@@ -426,44 +321,39 @@ TerrainRiverStatus TryCarveTerrainRivers(const TerrainFieldGrid& grid,
     TerrainRiverCarveSummary summary;
     for (uint32 channel = 0; channel < samples; ++channel)
     {
-        if (IsChannel(grid, parameters, accumulation[channel]) == false)
+        if (IsRiverChannel(grid, parameters, accumulation[channel]) == false)
         {
             continue;
         }
         ++summary.ChannelSamples;
-        const ChannelProfile profile =
-            ComputeProfile(grid, parameters, accumulation[channel], filledElevationMetres[channel]);
-        if (profile.IsClamped == true)
+        const RiverSection section = ComputeRiverSection(grid, parameters, accumulation[channel]);
+        if (section.IsClamped == true)
         {
             ++summary.ClampedChannels;
         }
-        const int64 centreX = channel % grid.Columns;
-        const int64 centreZ = channel / grid.Columns;
-        const int64 radiusX = profile.RadiusXSamples;
-        const int64 radiusZ = profile.RadiusZSamples;
-        const float32 reach = profile.HalfWidthMetres + profile.BankWidthMetres;
-        for (int64 z = math::Max<int64>(centreZ - radiusZ, 0); z <= math::Min<int64>(centreZ + radiusZ, grid.Rows - 1);
-             ++z)
+        const float32 bedMetres =
+            static_cast<float32>(static_cast<float64>(filledElevationMetres[channel]) - section.DepthMetres);
+        const float32 waterLevelMetres = static_cast<float32>(
+            static_cast<float64>(bedMetres) + static_cast<float64>(parameters.WaterFraction) * section.DepthMetres);
+        const float32 reach = section.HalfWidthMetres + section.BankWidthMetres;
+        const RiverWindow window = GetRiverWindow(grid, section, channel);
+        for (uint32 z = window.FirstZ; z <= window.LastZ; ++z)
         {
-            for (int64 x = math::Max<int64>(centreX - radiusX, 0);
-                 x <= math::Min<int64>(centreX + radiusX, grid.Columns - 1);
-                 ++x)
+            for (uint32 x = window.FirstX; x <= window.LastX; ++x)
             {
-                const float32 stepX = static_cast<float32>(x - centreX) * grid.SpacingXMetres;
-                const float32 stepZ = static_cast<float32>(z - centreZ) * grid.SpacingZMetres;
-                const float32 distance = math::Sqrt(stepX * stepX + stepZ * stepZ);
+                const uint32 sample = z * grid.Columns + x;
+                const float32 distance = GetSampleDistanceMetres(grid, sample, channel);
                 if (distance > reach && distance > 0)
                 {
                     continue;
                 }
-                const usize sample = static_cast<usize>(z * grid.Columns + x);
-                const float32 target = ComputeProfileTarget(profile, distance, elevationMetres[sample]);
+                const float32 target = ComputeRiverSectionTarget(section, bedMetres, distance, elevationMetres[sample]);
                 // Channels are visited in ascending index, so a strict comparison ties to the lower index.
                 if (scratch.IsReached[sample] == 0 || target < scratch.LowestTarget[sample])
                 {
                     scratch.IsReached[sample] = 1;
                     scratch.LowestTarget[sample] = target;
-                    scratch.WaterLevel[sample] = profile.WaterLevelMetres;
+                    scratch.WaterLevel[sample] = waterLevelMetres;
                 }
             }
         }

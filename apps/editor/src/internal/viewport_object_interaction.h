@@ -116,6 +116,15 @@ public:
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space, through the decoded heights on each page edge.
     void SetTerrainCookedPages(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Draw authored terrain water over the preview object with this key: river lines, shores and constraint markers.
+    /// @param key Preview object of the terrain; empty removes the overlay.
+    /// @param linesMesh Polylines in the terrain's local space.
+    void SetTerrainWaterLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Number of authored-water polylines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainWaterLineCount() const noexcept
+    {
+        return mTerrainWaterKey.isEmpty() == true ? 0 : static_cast<foundation::usize>(mTerrainWaterLinesMesh.size());
+    }
     /// Number of page-border polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainCookedPageLineCount() const noexcept
     {
@@ -339,7 +348,9 @@ private:
     void appendTerrainFootprint(ViewportObjectOverlay& inoutOverlay) const;
     void appendClimateOutlines(ViewportObjectOverlay& inoutOverlay) const;
     void appendTerrainBrush(ViewportObjectOverlay& inoutOverlay) const;
-    void appendTerrainCookedPages(ViewportObjectOverlay& inoutOverlay) const;
+    void appendTerrainLines(const QString& key,
+                            const QList<QList<foundation::math::Vector3>>& linesMesh,
+                            ViewportObjectOverlay& inoutOverlay) const;
     struct ReceiverPlaneHit final
     {
         foundation::float32 ZWorld = 0;
@@ -390,6 +401,8 @@ private:
     QList<ClimateOutline> mMapAreaOutlines;
     QString mTerrainCookedPagesKey;
     QList<QList<foundation::math::Vector3>> mTerrainCookedPageLinesMesh;
+    QString mTerrainWaterKey;
+    QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
     foundation::float32 mTerrainBaseElevation = 0;
     foundation::float32 mTerrainDragExtent = 0;

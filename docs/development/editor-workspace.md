@@ -971,6 +971,38 @@ collision. Carving depends on the sample grid, so changing **Samples per side**
 moves the channels. The fields, routing and carving are described in
 [terrain fields, drainage, rivers and material rules](../modules/content/terrain.md).
 
+#### Author rivers and lakes
+
+Turn on **Carve rivers**, then **Edit lakes and outlets** to decide
+where water goes. This solves the rivers after the sculpt strokes, so a stroke
+moves them. With the setting off, terrain keeps the original carve and its exact
+result. Placement works in the viewport and stops after one constraint:
+
+1. **Place outlet**: click near the border where water leaves. Water then leaves
+   only at outlets. Without one it leaves across the whole border.
+2. **Place lake**: click a hollow. Set **Water level** in terrain-local metres.
+3. **Place crossing**: click both landings, one on each side of a river. Their
+   ground stays uncut out to **Landing radius**.
+
+Select an entry in the list to edit its numbers or remove it. **Bank clearance**
+sets how far from water the generated exclusion mask reaches. **Cut limit** is
+the deepest channel allowed below the sculpted ground. The viewport outlines the
+river paths, shores, outlets and landings while the panel is open.
+
+If a constraint cannot hold, for example a lake above its basin's rim, the panel
+names it and the viewport keeps the last accepted water. Where one change
+resolves the conflict, a button under the message offers it, such as **Lower
+lake 1 to 4.25 m…**, and asks before editing the draft. A stroke that would
+break a constraint is refused in the same way; change the constraint first.
+**Apply Source Changes** keeps everything as one undoable edit in recipe version
+7. Reducing the terrain's size, or turning the setting off, asks before it
+removes constraints.
+
+Rivers, lakes and shores follow the sample grid, so changing **Samples per
+side** changes them. Steep terrain with many rivers can need deep cuts; raise
+**River sources** first. The solve is described in
+[rivers, lakes and shores](../modules/content/terrain.md#rivers-lakes-and-shores).
+
 **Show cooked pages** inspects the terrain as a game reads it. The Editor cooks
 the ready view's final heights, after rivers and sculpt strokes, into a
 versioned revision of height pages. It then reads every page back from its own

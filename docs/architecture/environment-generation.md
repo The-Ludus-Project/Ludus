@@ -123,6 +123,9 @@ It holds no placement: the foliage cooker keeps placement, and
   palette digests are SHA-256 over the canonical fields, so they do not depend on
   the order in which an author wrote sets, definitions or bindings.
 
+[Environment packs](open-world.md#environment-packs-la4-implemented) distribute
+definitions, recipes and palettes with the assets they bind.
+
 In the Editor choose **Tools → Biome Definitions…**. The dialog lists the
 project's definitions and palettes; **Add library folder…** adds shared
 definitions. **Check** validates the library and each palette against the
@@ -203,6 +206,25 @@ classifies that input first, updates it and adds the affected region. `biome
 format` also accepts recipes. The command classifies the whole terrain in memory
 at about 40 bytes per sample, besides its fields.
 
+### Rivers and shores (EG4, implemented)
+
+[`Ludus::ContentTerrain`](../modules/content/terrain.md#rivers-lakes-and-shores)
+solves authored outlets, lake levels and protected crossings over the complete
+drainage domain. It recomputes the drainage after each carve, for at most 16
+passes, and returns river paths, shorelines, water levels and bank exclusions.
+A constraint that cannot hold is named and nothing is published.
+
+The World editor stores the constraints in the terrain recipe and solves them
+after sculpt strokes; see
+[rivers and lakes](../development/editor-workspace.md#author-rivers-and-lakes).
+The solved ground and the water surface use the terrain's existing mesh, cooked
+pages and water material, so the installed player needs no new format.
+
+The exclusion mask is an output for later stages. Nothing in the editor places
+foliage from it yet; EG3 will consume it. Water has no waves, flow or buoyancy.
+A domain larger than one editor terrain needs the complete height field in
+memory, so rivers across separately loaded World cells remain future work.
+
 ### Seasonal climates (EG5, implemented)
 
 `Ludus::ProceduralClimate` turns a climate profile and EG0 terrain fields into
@@ -252,9 +274,8 @@ sessions tick by tick. `ludus_sdk_climate_player` repeats this against the
 installed SDK. There is no `ludus-cook` command for climates, and moisture does
 not respond to terrain.
 
-Coordinated dressing (EG3), river/shore editing (EG4), override-preserving
-regeneration of the other stages (EG6–EG9) and geographic evidence (EG10) remain
-proposed below.
+Coordinated dressing (EG3), override-preserving regeneration of the other stages
+(EG6–EG9) and geographic evidence (EG10) remain proposed below.
 
 ## Geographic evidence
 
