@@ -14210,6 +14210,12 @@ unselected nodes and the configuration’s input/output declarations are exclude
 those boundaries in the destination. Paste and group removal each have one undo
 step. Save writes the edited graph file.
 
+Nodes can also be deleted while an external source conflict is unresolved. The
+deletion edits only the draft, and **Save** still refuses to replace a file that
+changed on disk. Resolve the conflict, or let a running graph job finish, before
+renaming a node; a refused **Rename Node...** shows the reason and the repair in
+the status line.
+
 The Graph sources tree supports the same copy/paste operations for node rows in
 one configuration. Right-clicking a selected row keeps the selected group; a
 right-click on an unselected row selects that row. Mixed file/configuration
