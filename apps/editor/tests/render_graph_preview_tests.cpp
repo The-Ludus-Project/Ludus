@@ -32,6 +32,7 @@
 #include "internal/reference_capture_window.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_diagnostics.h"
+#include "internal/render_graph_history.h"
 #include "internal/render_graph_library_capture.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_navigation.h"
@@ -2077,6 +2078,103 @@ TEST_CASE("Rejected and superseded replacements keep the drawing plan and an obj
     CheckCenter(preview.GetImage(), 255, 0, 0);
     workspace.ShowObjectParticipation(object, QStringLiteral("World.Triangle"));
     CHECK(panelOrNull->GetSnapshot().Replacement.isEmpty() == true);
+    preview.Detach();
+}
+
+TEST_CASE("Primary, shadow and reflection roles open their own use of a nested graph and return",
+          "[editor][render-graph][preview][scene-domains]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    // The three passes share one library graph, so only the Subgraph instance tells them apart.
+    QTemporaryDir project;
+    const QString root = QStringLiteral("main.lurender.json");
+    const QString library = QStringLiteral("library.lurender.json");
+    const auto writeGraph = [&project](const QString& name, const QByteArray& source) {
+        const QByteArray canonical = EncodeCanonicalJson(QJsonDocument::fromJson(source).object());
+        QFile file(QDir(project.path()).filePath(name));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(canonical) == canonical.size());
+    };
+    writeGraph(root, R"({"version":1,"id":"Main","default":"Default","configurations":[
+        {"id":"Default","inputs":[],"outputs":[],"nodes":[{"id":"scene","kind":"Scene"},
+            {"id":"primary","kind":"Subgraph","asset":"library.lurender.json","configuration":"Default"},
+            {"id":"shadow","kind":"Subgraph","asset":"library.lurender.json","configuration":"Default"},
+            {"id":"reflection","kind":"Subgraph","asset":"library.lurender.json","configuration":"Default"}],
+         "edges":[]}]})");
+    writeGraph(library, R"({"version":1,"id":"Library","default":"Default","configurations":[
+        {"id":"Default","inputs":[],"outputs":[],"nodes":[{"id":"draw","kind":"Scene"}],"edges":[]}]})");
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(QDir(project.path()).filePath(root)) == true);
+    workspace.show();
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    properties->hide();
+
+    const QString package = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(MakeExtraction({0, 1, 0, 1}, 1));
+    REQUIRE(preview.Load(package, {}, MakeProjectSource(package, root)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QString object = MakeScene({0, 1, 0, 1}).Objects.first().Id;
+    workspace.ShowObjectParticipation(object, QStringLiteral("World.Triangle"));
+
+    struct RolePass final
+    {
+        format::SceneRole Role;
+        QString Instance;
+    };
+    const QVector<RolePass> roles{{format::SceneRole::Receiver, QStringLiteral("primary")},
+                                  {format::SceneRole::Blocker, QStringLiteral("shadow")},
+                                  {format::SceneRole::Surface, QStringLiteral("reflection")}};
+    // The drawn fixture has one raster pass, so the rows of a graph with all three are supplied here.
+    QVector<renderer::SceneParticipationRecord> records;
+    QVector<QString> passes;
+    for (const RolePass& role : roles)
+    {
+        renderer::SceneParticipationRecord record;
+        record.SourceId = 1;
+        record.Role = role.Role;
+        record.Status = renderer::SceneParticipation::Covered;
+        record.Pass = static_cast<uint32>(passes.size());
+        records.append(record);
+        passes.append(QStringLiteral("Main/%1/draw").arg(role.Instance));
+    }
+    RenderGraphSceneParticipationView* panelOrNull = workspace.findChild<RenderGraphSceneParticipationView*>();
+    REQUIRE(panelOrNull != nullptr);
+    RenderGraphParticipationSnapshot snapshot = panelOrNull->GetSnapshot();
+    snapshot.Drawing = MakeRenderGraphParticipationRows(records, passes);
+    QPushButton* openOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationOpenPass"));
+    REQUIRE(openOrNull != nullptr);
+    QSignalSpy shown(&workspace, &RendererWorkspace::WorldObjectRequested);
+    for (const RolePass& role : roles)
+    {
+        INFO(role.Instance.toStdString());
+        panelOrNull->SetSnapshot(snapshot);
+        SelectParticipationRole(*panelOrNull, role.Role);
+        openOrNull->click();
+        const QVector<RenderGraphHistoryLocation> path = workspace.GetCanvas().GetHistory().GetPath();
+        REQUIRE(path.size() == 2);
+        CHECK(path.last().File == library);
+        CHECK(path.last().Instance == role.Instance);
+        CHECK(workspace.GetCanvas().GetSelectedNodes() == QStringList{QStringLiteral("draw")});
+        CHECK(properties->isVisible() == false);
+        REQUIRE(workspace.GetCanvas().GetHistory().Back() == true);
+        CHECK(workspace.GetCanvas().GetHistory().GetPath().last().Instance != role.Instance);
+    }
+    CHECK(workspace.GetCanvas().GetFile() == root);
+    QPushButton* showOrNull =
+        panelOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphParticipationShowObject"));
+    REQUIRE(showOrNull != nullptr);
+    showOrNull->click();
+    REQUIRE(shown.count() == 1);
+    CHECK(shown.first().first().toString() == object);
     preview.Detach();
 }
 
