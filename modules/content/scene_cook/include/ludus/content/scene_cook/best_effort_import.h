@@ -44,6 +44,8 @@ inline constexpr std::string_view OBJ_BEST_EFFORT_PROFILE = "obj-best-effort-v1"
 inline constexpr std::string_view LUDUS_SCENE_PROFILE = "ludus-scene-v1";
 /// Profile identifier of the voxel importer (MagicaVoxel .vox and voxel source .luvox.json).
 inline constexpr std::string_view VOXEL_CHUNK_MESH_PROFILE = "voxel-chunk-mesh-v1";
+/// Cell edge length, in micrometres, that ImportVoxelAsset gives MagicaVoxel files, which carry no scale: 0.1 m.
+inline constexpr uint32 DEFAULT_MAGICA_VOXEL_CELL_SIZE_MICROMETRES = 100000;
 
 /// @brief Scene source container recognised by DetectSceneSourceFormat.
 enum class SceneSourceFormat : uint8
@@ -249,7 +251,7 @@ ImportObjBestEffort(std::string_view entryFile, // ludus-style: abbreviation OBJ
 /// palette material, including across chunk seams and at the grid's bounds; faces between filled
 /// cells are left out. Each palette entry in use becomes one mesh and material. The grid's minimum
 /// corner is the origin, +Y is up and cells are scaled to metres; .vox files carry no scale and use
-/// 0.1 m cells. An emissive entry emits its luminance tinted by its base color.
+/// DEFAULT_MAGICA_VOXEL_CELL_SIZE_MICROMETRES. An emissive entry emits its luminance tinted by its base color.
 /// @param entryFile Native path of the entry file. Its directory is the import root; a
 /// LICENSE.txt or LICENSE.md beside it is recorded like the other importers'.
 /// @param options Dry-run selection and companion environment.

@@ -8,6 +8,7 @@
 #include "../import_diagnostics.h"
 #include "../scene_ir.h"
 
+#include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/scene_cook/scene_cook.h>
 #include <ludus/content/voxel/magica_voxel.h>
 #include <ludus/content/voxel/voxel_source.h>
@@ -24,8 +25,6 @@ inline constexpr usize MAX_ENTRY_BYTES = math::Max(voxel::MAX_MAGICA_VOXEL_BYTES
 inline constexpr std::string_view MAGICA_VOXEL_EXTENSION = ".vox";
 /// File name extension of a hand-written voxel source.
 inline constexpr std::string_view VOXEL_SOURCE_EXTENSION = ".luvox.json";
-/// Cell edge given to MagicaVoxel files, which carry no scale: one decimetre.
-inline constexpr uint32 DEFAULT_MAGICA_VOXEL_CELL_SIZE_MICROMETRES = 100000;
 
 /// True when the leading bytes of a file carry the MagicaVoxel magic.
 [[nodiscard]] bool IsMagicaVoxelPrefix(std::string_view prefix) noexcept;
