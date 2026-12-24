@@ -27,6 +27,10 @@ See [render graph authoring](render-graph-authoring.md) for explicit configurati
 camera output routes, the JSON format and validation limits. This offline stage
 does not compile shaders or execute GPU rendering.
 
+The package also contains the built-in graph templates that
+`render-graph new --template` copies, taken from the checkout it was installed
+from. Reinstall the CLI after updating the checkout to get newer templates.
+
 ## Native release packaging
 
 The installed CLI supports optional `project create --release`, native
