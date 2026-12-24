@@ -24,6 +24,10 @@ namespace ludus::gameplay::weather::internal
 /// Product of two fraction codes as a fraction code, rounded half up. Both inputs lie in [0, FRACTION_ONE].
 [[nodiscard]] int32 MultiplyFractions(int32 left, int32 right) noexcept;
 
+/// Smoothstep of depth / distance as a fraction code: zero at a zero depth, FRACTION_ONE once the depth reaches the
+/// distance or the distance is zero. The depth must not be negative.
+[[nodiscard]] int32 ComputeSmoothFraction(int64 depth, int64 distance) noexcept;
+
 /// Feathered coverage of a position by bounds, as a fraction code. Zero on and outside the edge, rising
 /// with a smoothstep to FRACTION_ONE at the feather depth inside it; a zero feather gives a hard edge.
 [[nodiscard]] int32 ComputeFeatheredCoverage(const weather_format::WeatherBoundsWorld& bounds,

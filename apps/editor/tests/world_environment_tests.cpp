@@ -31,6 +31,7 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTimer>
 
 #include <catch2/catch_test_macros.hpp>
@@ -200,6 +201,98 @@ TEST_CASE("The Environment tool authors both regions in one World transaction wi
     CHECK(workspace.Document().Draft().value(WORLD_CLIMATE) == applied);
 }
 
+TEST_CASE("The Environment tool authors gusts and wind sources and previews them with Properties hidden",
+          "[editor][world][climate][environment][wind]")
+{
+    QTemporaryDir directory;
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    WorldWorkspace workspace;
+    workspace.SetEntropySource(tests::MakeFixedEntropySource());
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(QDir(root).filePath(u"wind.world.json"_s)) == true);
+    QWidget properties;
+    workspace.TakePropertiesPanel(&properties)->hide();
+    workspace.show();
+    WorldEnvironmentPanel& panel = Find<WorldEnvironmentPanel>(workspace, u"worldEnvironmentPanel"_s);
+    Find<QTabWidget>(workspace, u"worldSidebarLists"_s).setCurrentWidget(&panel);
+    const QLabel& status = Find<QLabel>(panel, u"worldEnvironmentStatus"_s);
+    ViewportObjectInteraction& overlay = Find<RenderPanel>(workspace, QString{}).GetViewport().GetObjectInteraction();
+
+    // A new climate blows 2 m/s along X at the ground and 6 m/s at 2000 m, and has no wind member of its own.
+    Find<QPushButton>(panel, u"worldEnvironmentAddClimate"_s).click();
+    CHECK(panel.GetDraft().toObject().contains(WORLD_CLIMATE_WIND) == false);
+    QDoubleSpinBox& height = Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectY"_s);
+    height.setValue(1000);
+    CHECK(panel.GetInspection().contains(u"Wind at height 1000.0 m: (4.00, 0.00, 0.00) m/s"_s) == true);
+    // The wind arrow is a shaft and a head; at the first tick the clouds have not moved.
+    CHECK(overlay.GetClimateWindLineCount() == 2);
+    height.setValue(0);
+    CHECK(panel.GetInspection().contains(u"Wind at height 0.0 m: (2.00, 0.00, 0.00) m/s"_s) == true);
+
+    // Raising the strength starts the shown gust, whose lull passes the origin at the first tick.
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentWind:strength"_s).setValue(0.5);
+    CHECK(panel.GetDraft().toObject().value("version"_L1).toInt() == WORLD_CLIMATE_EXTENDED_VERSION);
+    CHECK(status.text().isEmpty() == true);
+    CHECK(panel.GetInspection().contains(u"(1.00, 0.00, 0.00) m/s"_s) == true);
+
+    // A source adds its own wind around the domain centre and draws its two circles.
+    Find<QPushButton>(panel, u"worldEnvironmentAddWindSource"_s).click();
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentWindSource:velocity:2"_s).setValue(3);
+    CHECK(panel.GetInspection().contains(u"(6.00, 0.00, 3.00) m/s"_s) == true);
+    CHECK(panel.GetInspection().contains(u"1 source(s)"_s) == true);
+    CHECK(overlay.GetClimateWindLineCount() == 4);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentWind:maximumSpeed"_s).setValue(1);
+    CHECK(panel.GetInspection().contains(u"held at the speed cap"_s) == true);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentWind:maximumSpeed"_s).setValue(100);
+
+    // A radial source has no direction at its centre, so only the climate wind is left there.
+    Find<QComboBox>(panel, u"worldEnvironmentWindSourceKind"_s).setCurrentIndex(1);
+    REQUIRE(QTest::qWaitFor([&panel]() {
+                return panel.findChild<QDoubleSpinBox*>(u"worldEnvironmentWindSource:speed"_s) != nullptr;
+            }) == true);
+    CHECK(status.text().isEmpty() == true);
+    CHECK(panel.GetInspection().contains(u"(1.00, 0.00, 0.00) m/s"_s) == true);
+
+    // One second of 6 m/s cloud wind carries the clouds 6 m and adds their arrow; the gust does not change it.
+    Find<QSpinBox>(panel, u"worldEnvironmentPreviewTick"_s).setValue(60);
+    CHECK(panel.GetInspection().contains(u"Clouds moved (6.00, 0.00, 0.00) m"_s) == true);
+    CHECK(overlay.GetClimateWindLineCount() == 6);
+    Find<QSpinBox>(panel, u"worldEnvironmentPreviewTick"_s).setValue(20000);
+    CHECK(panel.GetInspection().contains(u"Choose an earlier preview time"_s) == true);
+
+    // A refused value names the source and its repair in the panel, and Apply commits nothing.
+    const foundation::usize history = workspace.Document().GetHistory().GetCount();
+    QDoubleSpinBox& radius = Find<QDoubleSpinBox>(panel, u"worldEnvironmentWindSource:radius"_s);
+    radius.setValue(5);
+    CHECK(status.text().contains(u"Wind source “Wind source 1”"_s) == true);
+    CHECK(status.text().contains(u"enlarge the radius"_s) == true);
+    CHECK(overlay.GetClimateWindLineCount() == 0);
+    Find<QPushButton>(panel, u"worldEnvironmentApply"_s).click();
+    CHECK(workspace.Document().GetHistory().GetCount() == history);
+    radius.setValue(20);
+    Find<QPushButton>(panel, u"worldEnvironmentApply"_s).click();
+    CHECK(workspace.Document().GetHistory().GetCount() == history + 1);
+    const QJsonObject applied = workspace.Document().Draft().value(WORLD_CLIMATE).toObject();
+    CHECK(applied.value(WORLD_CLIMATE_WIND).toObject().value("sources"_L1).toArray().size() == 1);
+
+    // Reset Wind returns to a climate without wind of its own, and Undo restores the applied wind.
+    Find<QPushButton>(panel, u"worldEnvironmentRemoveWindSource"_s).click();
+    CHECK(Find<QComboBox>(panel, u"worldEnvironmentWindSourceChooser"_s).count() == 0);
+    Find<QPushButton>(panel, u"worldEnvironmentRemoveWindSource"_s).click();
+    CHECK(status.text().contains(u"no wind source to remove"_s) == true);
+    Find<QPushButton>(panel, u"worldEnvironmentResetWind"_s).click();
+    CHECK(panel.GetDraft().toObject().contains(WORLD_CLIMATE_WIND) == false);
+    Find<QPushButton>(panel, u"worldEnvironmentApply"_s).click();
+    CHECK(workspace.Document().Draft().value(WORLD_CLIMATE).toObject().contains(WORLD_CLIMATE_WIND) == false);
+    workspace.Undo();
+    CHECK(workspace.Document().Draft().value(WORLD_CLIMATE).toObject() == applied);
+    CHECK(Find<QComboBox>(panel, u"worldEnvironmentWindSourceChooser"_s).count() == 1);
+
+    // Another tab hides the wind lines with the outlines.
+    Find<QTabWidget>(workspace, u"worldSidebarLists"_s).setCurrentIndex(0);
+    CHECK(overlay.GetClimateWindLineCount() == 0);
+}
+
 TEST_CASE("The saved Environment preview and standalone Play distinguish the rain override",
           "[world][climate][weather-play]")
 {
@@ -267,6 +360,38 @@ TEST_CASE("The saved Environment preview and standalone Play distinguish the rai
     CHECK(control.value("override"_L1).isNull() == true);
     CHECK(control.value("projectedUmPerHour"_L1).toInt() == 3000);
     CHECK(control.value("observedUmPerHour"_L1).toInt() == 3000);
+    // The World preview and Play resolve the same wind at the ground receivers and move the clouds equally far.
+    const auto formatVector = [](const QJsonArray& vector) {
+        return QStringLiteral("(%1, %2, %3)")
+            .arg(vector[0].toDouble(), 0, 'f', 2)
+            .arg(vector[1].toDouble(), 0, 'f', 2)
+            .arg(vector[2].toDouble(), 0, 'f', 2);
+    };
+    const QJsonArray receivers = control.value("receivers"_L1).toArray();
+    REQUIRE(receivers.size() == 2);
+    REQUIRE(control.value("cloudTracer"_L1).toArray().size() == 3);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectY"_s).setValue(2);
+    CHECK(panel.GetInspection().contains(u"Wind at height 2.0 m: %1 m/s"_s.arg(formatVector(receivers[0].toArray()))) ==
+          true);
+    CHECK(panel.GetInspection().contains(
+              u"Clouds moved %1 m"_s.arg(formatVector(control.value("cloudTracer"_L1).toArray()))) == true);
+    position.setValue(-200);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectZ"_s).setValue(100);
+    INFO(panel.GetInspection().toStdString());
+    CHECK(panel.GetInspection().contains(u"Wind at height 2.0 m: %1 m/s"_s.arg(formatVector(receivers[1].toArray()))) ==
+          true);
+    CHECK(panel.GetInspection().contains(u"2 source(s)"_s) == true);
+    // The player already checked these against the authored travel; keep the numbers visible in this evidence.
+    for (const QLatin1StringView mode : {"tick"_L1, "rebased"_L1, "farClock"_L1})
+    {
+        const QJsonObject gust = report.value("gust"_L1).toObject().value(mode).toObject();
+        CHECK(gust.value("authoredSeconds"_L1).toDouble() == 7.5);
+        CHECK(qAbs(gust.value("peakSeconds"_L1).toDouble() - 7.5) <= 1.0 / 60);
+        CHECK(qAbs(gust.value("lagSeconds"_L1).toDouble() - 7.5) <= 1.0 / 60);
+        CHECK(gust.value("acrossLagSeconds"_L1).toDouble(1) == 0);
+    }
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectZ"_s).setValue(0);
+    Find<QDoubleSpinBox>(panel, u"worldEnvironmentInspectY"_s).setValue(1.5);
     const QJsonObject rain = report.value("rain"_L1).toObject();
     CHECK(rain.value("projectedUmPerHour"_L1).toInt() == 6000);
     CHECK(rain.value("observedUmPerHour"_L1).toInt() == 6000);

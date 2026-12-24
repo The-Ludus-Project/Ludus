@@ -67,6 +67,19 @@ int32 MultiplyFractions(int32 left, int32 right) noexcept
     return static_cast<int32>((product + (FRACTION_ONE / 2)) >> FRACTION_BITS);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the numerator and denominator of one ratio.
+int32 ComputeSmoothFraction(int64 depth, int64 distance) noexcept
+{
+    if (distance == 0 || depth >= distance)
+    {
+        return format::FRACTION_ONE;
+    }
+    // t in [0, FRACTION_ONE); t^2 (3 - 2t) in fraction units, rounded once.
+    const int64 t = depth * FRACTION_ONE / distance;
+    const int64 numerator = t * t * (SMOOTHSTEP_QUADRATIC_FACTOR * FRACTION_ONE - 2 * t);
+    return static_cast<int32>(DivideRounded(numerator, FRACTION_ONE * FRACTION_ONE));
+}
+
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): a World X/Z coordinate pair in axis order.
 int32 ComputeFeatheredCoverage(const format::WeatherBoundsWorld& bounds,
                                uint32 featherMillimetres,
@@ -81,15 +94,7 @@ int32 ComputeFeatheredCoverage(const format::WeatherBoundsWorld& bounds,
     }
     const int64 depth = GetMinimum(GetMinimum(positionXWorld - bounds.MinimumX, bounds.MaximumX - positionXWorld),
                                    GetMinimum(positionZWorld - bounds.MinimumZ, bounds.MaximumZ - positionZWorld));
-    const int64 feather = featherMillimetres;
-    if (feather == 0 || depth >= feather)
-    {
-        return format::FRACTION_ONE;
-    }
-    // t in [0, FRACTION_ONE); t^2 (3 - 2t) in fraction units, rounded once.
-    const int64 t = depth * FRACTION_ONE / feather;
-    const int64 numerator = t * t * (SMOOTHSTEP_QUADRATIC_FACTOR * FRACTION_ONE - 2 * t);
-    return static_cast<int32>(DivideRounded(numerator, FRACTION_ONE * FRACTION_ONE));
+    return ComputeSmoothFraction(depth, featherMillimetres);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a table index and a session tick have distinct widths.

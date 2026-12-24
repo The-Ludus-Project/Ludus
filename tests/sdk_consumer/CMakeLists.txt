@@ -82,7 +82,7 @@ if(NOT EMSCRIPTEN)
         target_link_options(ludus_sdk_reflection_module PRIVATE "LINKER:--exclude-libs,ALL")
     endif()
     # Build the standalone first-person simulation against only installed engine targets.
-    add_library(ludus_sdk_weather_corpus OBJECT weather_golden_corpus.cpp)
+    add_library(ludus_sdk_weather_corpus OBJECT weather_golden_corpus.cpp weather_wind_corpus.cpp)
     target_link_libraries(ludus_sdk_weather_corpus PUBLIC Ludus::ContentWeather Ludus::GameplayWeather
         PRIVATE "$<COMPILE_ONLY:Ludus::GameplayCamera>")
     ludus_apply_app_policy(ludus_sdk_weather_corpus)

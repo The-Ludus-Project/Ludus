@@ -51,9 +51,6 @@ bool PlayerCloudWeather::AdvanceTick(const weather::WeatherSimulation& simulatio
     {
         return false;
     }
-    const float64 tickSeconds = 1.0 / simulation.GetClimate().GetHeader().TicksPerSecond;
-    mDisplacementXMetres += math::Dot(mCloudWindWorld, mAxisXWorld) * tickSeconds;
-    mDisplacementZMetres += math::Dot(mCloudWindWorld, mAxisZWorld) * tickSeconds;
     return sampleDeck(simulation);
 }
 
@@ -86,7 +83,9 @@ bool PlayerCloudWeather::sampleDeck(const weather::WeatherSimulation& simulation
     }
     const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
     mDeck = weather::ResolveCloudDeck(conditions);
-    mCloudWindWorld = conditions.CloudWindWorld;
+    const math::Vector3d displacementWorld = simulation.GetCloudDisplacementWorld();
+    mDisplacementXMetres = math::Dot(displacementWorld, mAxisXWorld);
+    mDisplacementZMetres = math::Dot(displacementWorld, mAxisZWorld);
     return true;
 }
 } // namespace ludus::first_person

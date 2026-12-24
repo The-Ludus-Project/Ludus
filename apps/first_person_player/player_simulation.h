@@ -6,6 +6,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/tick_driver.h>
@@ -30,6 +31,11 @@ public:
     {
         return mTick;
     }
+
+    /// Wind that presentation shows at a World position on the current tick, from a snapshot captured there.
+    /// @return World metres per second; zero without a climate.
+    [[nodiscard]] foundation::math::Vector3d
+    SamplePresentedWind(const foundation::math::Vector3d& positionWorld) const noexcept;
 
     /// Accepted events in tick order, borrowed until the next frame or single step.
     [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const gameplay::weather::WeatherEvent>

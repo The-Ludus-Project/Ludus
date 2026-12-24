@@ -9,6 +9,7 @@ add_library(ludus_gameplay_weather STATIC
     src/weather_resolve.cpp
     src/weather_simulation.cpp
     src/weather_state_codec.cpp
+    src/wind.cpp
 )
 add_library(Ludus::GameplayWeather ALIAS ludus_gameplay_weather)
 set_target_properties(ludus_gameplay_weather PROPERTIES EXPORT_NAME GameplayWeather)
@@ -17,6 +18,7 @@ target_sources(ludus_gameplay_weather PUBLIC FILE_SET public_headers TYPE HEADER
         include/ludus/gameplay/weather/climate.h
         include/ludus/gameplay/weather/cloud_deck.h
         include/ludus/gameplay/weather/weather_simulation.h
+        include/ludus/gameplay/weather/wind.h
 )
 target_link_libraries(ludus_gameplay_weather
     PUBLIC Ludus::WeatherFormat Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationHash
@@ -34,7 +36,9 @@ install(TARGETS ludus_gameplay_weather EXPORT LudusTargets
 # targets. The native test, tools/web-weather-probe and the Editor share this in-tree copy, so
 # every build checks the same digest.
 if(LUDUS_BUILD_TESTS OR LUDUS_BUILD_WEB_PROBES)
-    add_library(ludus_weather_golden_corpus OBJECT "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/weather_golden_corpus.cpp")
+    add_library(ludus_weather_golden_corpus OBJECT
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/weather_golden_corpus.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/weather_wind_corpus.cpp")
     target_include_directories(ludus_weather_golden_corpus PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_weather_golden_corpus PUBLIC Ludus::ContentWeather Ludus::GameplayWeather
         PRIVATE "$<COMPILE_ONLY:Ludus::GameplayCamera>")
@@ -49,6 +53,7 @@ if(LUDUS_BUILD_TESTS)
         tests/weather_state_tests.cpp
         tests/weather_session_tests.cpp
         tests/weather_golden_tests.cpp
+        tests/wind_tests.cpp
     )
     target_link_libraries(ludus_gameplay_weather_tests
         PRIVATE ludus_weather_golden_corpus Ludus::ContentWeather Ludus::GameplayWeather Catch2::Catch2WithMain)

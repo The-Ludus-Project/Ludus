@@ -2,6 +2,7 @@
 
 #include "internal/world_earth_time_zone.h"
 
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
 #include <QComboBox>
@@ -228,6 +229,43 @@ void PlaySkyControls::scrub(int64 unixMilliseconds)
     send(Command::Scrub, static_cast<uint64>(utcMilliseconds));
 }
 
+void PlaySkyControls::showWeather(uint64 gameplayTick)
+{
+    QString text = QStringLiteral("Weather tick %1").arg(gameplayTick);
+    QString details;
+    QFile file(mDirectory->filePath(QString::fromLatin1(WEATHER_FILE)));
+    constexpr usize WEATHER_BYTES = WEATHER_WORDS * sizeof(uint64);
+    if (file.open(QIODevice::ReadOnly) == true)
+    {
+        const QByteArray bytes = file.read(WEATHER_BYTES + 1);
+        Record<WEATHER_WORDS> record;
+        if (Decode({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())}, record) ==
+            true)
+        {
+            StaticArray<float64, WEATHER_WORDS> values{};
+            for (usize word = 1; word < WEATHER_WORDS; ++word)
+            {
+                values[word] = static_cast<float64>(static_cast<int64>(record[word])) / MILLIMETRES_PER_METRE;
+            }
+            constexpr usize CLOUD_X_WORD = 4;
+            constexpr usize CLOUD_Z_WORD = 5;
+            const foundation::math::Vector3d windWorld{values[1], values[2], values[3]};
+            // The two files can be one frame apart, so the wind keeps its own tick in the details.
+            text += QStringLiteral(" · wind %1 m/s").arg(foundation::math::Length(windWorld), 0, 'f', 1);
+            details = QStringLiteral("At tick %1, wind at the player's eye: (%2, %3, %4) m/s. Clouds moved (%5, %6) m "
+                                     "along World X and Z since Play started.")
+                          .arg(record[0])
+                          .arg(windWorld.X, 0, 'f', 2)
+                          .arg(windWorld.Y, 0, 'f', 2)
+                          .arg(windWorld.Z, 0, 'f', 2)
+                          .arg(values[CLOUD_X_WORD], 0, 'f', 2)
+                          .arg(values[CLOUD_Z_WORD], 0, 'f', 2);
+        }
+    }
+    mWeatherTick->setText(text);
+    mWeatherTick->setToolTip(details);
+}
+
 void PlaySkyControls::poll()
 {
     QFile file(mDirectory->filePath(QString::fromLatin1(PRESENTED_FILE)));
@@ -244,7 +282,7 @@ void PlaySkyControls::poll()
     }
     constexpr usize PAUSE_WORD = 3;
     constexpr usize GAMEPLAY_TICK_WORD = 4;
-    mWeatherTick->setText(QStringLiteral("Weather tick %1").arg(record[GAMEPLAY_TICK_WORD]));
+    showWeather(record[GAMEPLAY_TICK_WORD]);
     const QDateTime instant =
         QDateTime::fromMSecsSinceEpoch(J2000_UNIX_MILLISECONDS + static_cast<int64>(record[1]), GetUtcTimeZone());
     mAcknowledged = record[0];

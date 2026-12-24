@@ -13,7 +13,7 @@ authored regional schedules and bounded fields within a ground-based World.
 | Sky and celestial lighting | The [clear-sky Atmosphere](renderer-systems.md#clear-sky-atmosphere-design) implements Earth scattering, sky lighting and aerial perspective on admitted profiles. [Celestial drivers](game-world.md#earth-celestial-transforms) sample the Sun and Moon from an explicit epoch and observer. [#1606](https://github.com/The-Ludus-Project/Ludus/issues/1606) owns the playable day–night clock and scrub controls. The [orbital limb tests](renderer-systems.md#celestial-background-and-orbital-views) cover grazing sunlight and planet shadow from space. |
 | Render graph integration | The renderer reports [World feature support](../development/render-graph-authoring.md#world-features) from the selected graph. Raster clear-sky support and RT1 sky support have different transport contracts. |
 | Clouds | [#1319](https://github.com/The-Ludus-Project/Ludus/issues/1319) tracks a bounded cloud transport prototype and its integration with aerial perspective. |
-| Wind | [PhysicsFluid](fluid-field.md) owns numerical grid operations. [Sandbox](drift-game-integration.md) owns its wind policy. [Foliage #1697](https://github.com/The-Ludus-Project/Ludus/issues/1697) needs a reusable World provider and owns plant response. |
+| Wind | [PhysicsFluid](fluid-field.md) owns numerical grid operations. [Sandbox](drift-game-integration.md) owns its wind policy. [GameplayWeather](../modules/gameplay/weather.md#world-wind) owns the shared analytic World wind. [Foliage #1697](https://github.com/The-Ludus-Project/Ludus/issues/1697) consumes it and owns plant response. |
 | Climate and precipitation | [Terrain fields](../modules/content/terrain.md) supply elevation-derived wetness and drainage for generation. [GameplayWeather](../modules/gameplay/weather.md) cooks regional climates and resolves deterministic weather, including precipitation rate, at World positions. Exposure-dependent surface wetness is proposed here. |
 
 ## Ownership and data flow
@@ -136,7 +136,8 @@ field addresses from stable World coordinates and use camera-relative
 positions for rendering. Preserve phase across origin rebases, motion and
 long sessions.
 
-**Shared wind.** Start with a bounded analytic provider. Interpolate authored
+**Shared wind.** [GameplayWeather](../modules/gameplay/weather.md#world-wind)
+implements this contract. Start with a bounded analytic provider. Interpolate authored
 mean velocity between ground and cloud heights, add coherent gusts with
 world-anchored phase, and add directional or radial sources within authored
 smooth falloff volumes. Bound overlaps and evaluate additive sources in stable
@@ -609,9 +610,12 @@ slice). Climate authoring is in
   for the height fraction `h`. Stratiform cloud fills the slab wherever it
   has coverage. Cumuliform cloud keeps thin columns low and lets dense ones
   reach the top. Full coverage is exactly the homogeneous layer for any type.
-- **Wind.** Play integrates the cloud wind in binary64, projected onto the
-  layer's X and Z axes. Each fixed tick uses the wind of the tick it leaves,
-  so changing or reversing wind moves the map without a jump. The renderer
+- **Wind.** The weather simulation sums the cloud wind over its fixed ticks
+  in integer codes ([World wind](../modules/gameplay/weather.md#world-wind)),
+  and Play projects that displacement onto the layer's X and Z axes. Each
+  fixed tick uses the wind of the tick it leaves, so changing or reversing
+  wind, a schedule loop or a loaded save moves the map without a jump. Gusts
+  and wind sources do not move it. The renderer
   reduces the displacement modulo the map's 64-cell period in binary64
   before converting it to float32 cells, so long sessions keep full
   precision. The Editor shows displacement zero.
@@ -655,11 +659,9 @@ slice). Climate authoring is in
 - **Limits.** One sample of the weather drives the whole layer, so regional
   weather does not yet vary across the sky. There are no Perlin–Worley shapes
   or erosion detail. The Editor
-  viewport does not follow the Environment tab's preview time, and the
-  weather and displacement are not saved with Play's state. The shared wind
-  provider ([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705))
-  will replace the climate's cloud wind as the advection input. The
-  remaining #1706 acceptance owns the WebGPU profile, fallbacks and cost
+  viewport's clouds do not follow the Environment tab's preview time. The
+  weather's save includes the displacement, but Play does not save its
+  weather yet. The remaining #1706 acceptance owns the WebGPU profile, fallbacks and cost
   qualification.
 
 The weather tests are `[cloud-layer]` renderer tests and the `[clouds]`
@@ -1310,6 +1312,12 @@ weather, cloud density authoring, coupled lighting and procedural winds.
   from field resolution and receivers. Start with the direct analytic
   provider. Evaluate a grid when a named obstruction or wake justifies it.
   [Talk slides](https://media.gdcvault.com/gdc2019/presentations/Renard_Rupert_Wind_Simulation.pdf)
+- Thanks to **Mikio Shinya and Alain Fournier**, *Stochastic Motion – Motion
+  Under the Influence of Wind*, Eurographics '92, §§3.1–3.3, pp. 121–122. The
+  delay between separated points of an advected wind is the acceptance
+  measurement for a [travelling gust](../modules/gameplay/weather.md#measure-the-delay-of-a-travelling-gust).
+  Ludus uses one authored pulse instead of their stochastic spectrum.
+  [Paper](https://diglib.eg.org/items/53db8ff0-dd78-4763-b4dd-c16930ee8b20)
 - Thanks to **Waylon Brinck** (Naughty Dog), *The Technical Art of Uncharted
   4*, SIGGRAPH 2016 Talks, slides 59–66. One wetness value drives staggered
   ramps: porous albedo darkens toward its square first, roughness and specular
