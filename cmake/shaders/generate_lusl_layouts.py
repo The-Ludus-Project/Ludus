@@ -22,6 +22,7 @@ OWNERS = (
     (RENDERER_SHADERS / 'wave_scene_layout.h', ()),
     (RENDERER_SHADERS / 'wave_polarization_layout.h', ()),
     (Path("tests/sdk_consumer/random_parity_layout.h"), ()),
+    (Path("modules/graphics/renderer/tests/native_float64_layout.h"), ()),
     (Path('modules/foundation/math/include/ludus/foundation/math/detail/prepared_categorical_layout.h'), ()),
     (RENDERER_SHADERS / 'renderer_gpu_preview_layout.h', ('scene_shader_layout.luslh',)),
     (RENDERER_SHADERS / 'renderer_reference_layout.h', ('renderer_gpu_preview_layout.luslh',)),

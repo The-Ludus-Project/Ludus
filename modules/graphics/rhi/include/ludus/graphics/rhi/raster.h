@@ -900,6 +900,8 @@ CreateTextureView(DeviceHandle, TextureHandle, const TextureViewDescription&, Te
 /// Create immutable filter/address state; no engine allocations on a warmed resource path.
 [[nodiscard]] RasterStatus CreateSampler(DeviceHandle, const SamplerDescription&, SamplerHandle&) noexcept;
 /// Create a reflected stage. Pending owns its output; copied metadata survives caller storage.
+/// Unsupported preserves output when SPIR-V or DXIL requires unavailable native float64.
+/// Check DeviceFeatures::HasShaderFloat64 before choosing the program.
 [[nodiscard]] RasterStatus
 CreateRasterShader(DeviceHandle, const RasterShaderDescription&, RasterShaderHandle&) noexcept;
 /// Create an immutable group-zero layout from at most Interface.MaxBindings unique entries; per-stage counts are

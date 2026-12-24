@@ -379,7 +379,7 @@
     },
     {
       "path": "modules/foundation/math/shaders/double_float_target.slang",
-      "reason": "Slang target switch identifies native Metal for fused product errors. The arithmetic stays in double_float.lusl."
+      "reason": "Slang target switches identify native Metal for fused product errors and keep the rounded sums and products exact: SPIR-V NoContraction and HLSL precise have no LUSL spelling. The algorithms stay in double_float.lusl."
     },
     {
       "path": "modules/foundation/math/shaders/metropolis_precision.slang",
@@ -671,6 +671,7 @@
     "modules/graphics/renderer/shaders/renderer_surface_functions.slang",
     "modules/graphics/renderer/shaders/renderer_voxel_cloud.slang",
     "modules/graphics/renderer/shaders/scene_edge_hit.slang",
+    "modules/graphics/renderer/shaders/scene_edge_visibility.slang",
     "modules/graphics/renderer/shaders/scene_payload.slang",
     "modules/graphics/renderer/shaders/scene_query.slang",
     "modules/graphics/renderer/shaders/scene_shader.slang",

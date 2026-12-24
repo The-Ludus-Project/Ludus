@@ -280,6 +280,16 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
                                                  barycentric);
             return uint4(asuint(distance), asuint(barycentric.x), asuint(barycentric.y), isHit == true ? 1 : 0);
         }
+        case LUDUS_RANDOM_PARITY_CASE_TRIANGLE_OFFSET: {
+            uint4 vertexHeader = Cases[(index + 1) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE];
+            uint4 vertexOperand = Cases[(index + 1) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE + 1];
+            uint4 lastVertexHeader = Cases[(index + 2) * LUDUS_RANDOM_PARITY_WORDS_PER_CASE];
+            float3 offset = ComputeTriangleOffset(asfloat(header.yzw),
+                                                  asfloat(vertexHeader.yzw),
+                                                  asfloat(vertexOperand.xyz),
+                                                  asfloat(lastVertexHeader.yzw));
+            return uint4(asuint(offset), 0);
+        }
         case LUDUS_RANDOM_PARITY_CASE_RESERVOIR_CONSTANTS:
             return uint4(WEIGHTED_RESERVOIR_SELECTION_VERSION, WEIGHTED_RESERVOIR_MINIMUM_WEIGHT_BITS, 0, 0);
         default:

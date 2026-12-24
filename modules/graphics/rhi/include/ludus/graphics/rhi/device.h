@@ -126,6 +126,10 @@ struct DeviceFeatures final
     /// session then creates the queue and reports it in DeviceProfile::Queues. Metal only in
     /// this profile; Vulkan, Direct3D 12, WebGPU and WebGL 2 report it unavailable.
     bool HasAsyncComputeQueue = false;
+    /// Native binary64 shader arithmetic, enabled whenever available. Requires Vulkan shaderFloat64
+    /// or Direct3D 12 shader model 6.0 and DoublePrecisionFloatShaderOps. Never emulated.
+    /// Require it to refuse other devices, or inspect Enabled before selecting a Complex64 program.
+    bool HasShaderFloat64 = false;
 };
 
 /// Backend code compiled into this artifact; does not promise adapter/runtime availability.

@@ -1302,8 +1302,7 @@ Add `textDocument/signatureHelp` to `luslc lsp` and reuse the Editor's
 signature display. Derive candidates from the loaded declarations. Map
 the active argument by name or position, including nested calls. Show
 viable alternatives during incomplete input and highlight the resolved
-one when known. Explain surface offset, exact point origins and, when
-available, [checked edge receivers](shared-scene-shader-contract.md#edge-visibility-for-diffraction-proposed).
+one when known. Explain surface offset, exact point origins and, [checked edge receivers](shared-scene-shader-contract.md#edge-visibility-for-diffraction).
 Keep deliberate point calls easy to discover.
 Implemented: the explanation is the SDK header's own `///` comment on
 `TestVisibility`, so a project declaration of the same name shows only its

@@ -89,3 +89,46 @@ TEST_CASE("Rays that miss a triangle report zero outputs", "[math][ray-triangle]
     CHECK(distance == 0);
     CHECK(barycentric == math::Vector2{});
 }
+
+TEST_CASE("The triangle offset reaches the nearest face, edge or vertex point", "[math][ray-triangle]")
+{
+    struct OffsetCase
+    {
+        math::Vector3 Point;
+        math::Vector3 Expected;
+    };
+    constexpr usize CASE_COUNT = 8;
+    const StaticArray<OffsetCase, CASE_COUNT> cases{{
+        {ORIGIN, {0, 0, -HEIGHT}},                 // Above the face.
+        {{0.25F, 0.25F, -HEIGHT}, {0, 0, HEIGHT}}, // Below the face.
+        {{0.25F, 0.25F, 0}, {}},                   // On the face.
+        {{0.5F, -1, 0}, {0, 1, 0}},                // In the plane, past the first edge.
+        {{1, 1, 0}, {-0.5F, -0.5F, 0}},            // In the plane, past the hypotenuse.
+        {{-1, 0.5F, HEIGHT}, {1, 0, -HEIGHT}},     // Off the plane, past the last edge.
+        {{-1, -1, HEIGHT}, {1, 1, -HEIGHT}},       // Nearest to position0.
+        {{3, -1, 0}, {-2, 1, 0}},                  // Nearest to position1.
+    }};
+    // A translation that every corner represents exactly must not change an offset.
+    constexpr usize SHIFT_COUNT = 2;
+    const StaticArray<math::Vector3, SHIFT_COUNT> shifts{{{}, {1024, -2048, 512}}};
+    for (const OffsetCase& sample : cases)
+    {
+        for (const math::Vector3 shift : shifts)
+        {
+            const math::Vector3 forward = math::ComputeTriangleOffset(sample.Point + shift,
+                                                                      POSITION0 + shift,
+                                                                      POSITION1 + shift,
+                                                                      POSITION2 + shift);
+            const math::Vector3 reversed = math::ComputeTriangleOffset(sample.Point + shift,
+                                                                       POSITION2 + shift,
+                                                                       POSITION1 + shift,
+                                                                       POSITION0 + shift);
+            CHECK(math::Length(forward - sample.Expected) <= TOLERANCE);
+            CHECK(math::Length(reversed - sample.Expected) <= TOLERANCE);
+        }
+    }
+    // Degenerate triangles are their segments, down to one point.
+    CHECK(math::Length(math::ComputeTriangleOffset({0.5F, 1, 0}, POSITION0, POSITION1, POSITION1) -
+                       math::Vector3{0, -1, 0}) <= TOLERANCE);
+    CHECK(math::ComputeTriangleOffset({0, 0, HEIGHT}, POSITION0, POSITION0, POSITION0) == math::Vector3{0, 0, -HEIGHT});
+}

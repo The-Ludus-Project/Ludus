@@ -2,6 +2,7 @@
 #pragma once
 // clang-format off
 // GPU counterparts of FoundationMath operations.
+// Slang 2026.1.2 misrounds longer decimal literals for pi, its reciprocal and ln(2) in SPIR-V and DXIL.
 // The golden angle pi * (3 - sqrt(5)), which spreads successive azimuths of a sunflower (Vogel) disk evenly.
 // Thanks to Milton Abramowitz and Irene A. Stegun (eds.), Handbook of Mathematical
 // Functions, NBS Applied Mathematics Series 55 (1964), p.299, equation 7.1.26:
@@ -223,7 +224,7 @@ static const float SQRT_2 = 1.41421356237309504880f;
 #line 33 "math.lusl"
 static const float INV_SQRT_2 = 0.70710678118654752440f;
 #line 38 "math.lusl"
-static const double PI_F64 = 3.141592653589793238462643383279502884l;
+static const double PI_F64 = 3.141592653589793l;
 #line 40 "math.lusl"
 static const double TAU_F64 = 2.0l * PI_F64;
 #line 42 "math.lusl"
@@ -231,7 +232,7 @@ static const double HALF_PI_F64 = 0.5l * PI_F64;
 #line 44 "math.lusl"
 static const double QUARTER_PI_F64 = 0.5l * HALF_PI_F64;
 #line 46 "math.lusl"
-static const double INV_PI_F64 = 0.318309886183790671537767526745028724l;
+static const double INV_PI_F64 = 0.3183098861837907l;
 #line 48 "math.lusl"
 static const double INV_TAU_F64 = 0.5l * INV_PI_F64;
 #line 50 "math.lusl"
@@ -241,7 +242,7 @@ static const double RADIANS_TO_DEGREES_F64 = 57.29577951308232087679815481410517
 #line 54 "math.lusl"
 static const double E_F64 = 2.718281828459045235360287471352662498l;
 #line 56 "math.lusl"
-static const double LN_2_F64 = 0.693147180559945309417232121458176568l;
+static const double LN_2_F64 = 0.6931471805599453l;
 #line 58 "math.lusl"
 static const double LN_10_F64 = 2.302585092994045684017991454684364208l;
 #line 60 "math.lusl"
