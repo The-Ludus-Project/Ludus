@@ -181,6 +181,8 @@ private:
     /// Open the Starting World if needed and play it from the saved spawn.
     /// @return False with outProblem when the saved start no longer matches the project (Set Up Play then
     /// explains it); true when the game was requested or the author cancelled a confirmation.
+    /// Open the World named by the saved Play start, if the project has a readable one.
+    void openStartingWorld();
     [[nodiscard]] bool playFromStart(const PlayStartSettings& settings, QString& outProblem);
     /// Play the open World, asking for a spawn when the selection and World do not determine one.
     void playOpenWorld(PlayMode mode);

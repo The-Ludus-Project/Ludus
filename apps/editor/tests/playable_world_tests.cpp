@@ -933,6 +933,97 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
     }
 }
+TEST_CASE("Interact Behavior binds an optional Door and explains one that cannot open",
+          "[world][playable-world][world-behavior]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString panel;
+    QString door;
+    QString lamp;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, panel, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, door, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, lamp, error) == true);
+    REQUIRE(world.Attach(panel, error, "interactBehavior"_L1) == true);
+    const auto bind = [&](const QString& target, bool hasDoorField) {
+        QJsonObject components = world.Entity(panel).value("components"_L1).toObject();
+        QJsonObject behavior = components.value("interactBehavior"_L1).toObject();
+        behavior.insert("asset"_L1, "0000000000000001"_L1);
+        behavior.insert("revision"_L1, "1"_L1);
+        behavior.insert("light"_L1, lamp);
+        behavior.insert("door"_L1, target);
+        if (hasDoorField == false)
+        {
+            behavior.remove("door"_L1);
+        }
+        components.insert("interactBehavior"_L1, behavior);
+        const bool isAccepted = world.Edit(panel, components, QStringLiteral("Panel"), error);
+        INFO(error.toStdString());
+        REQUIRE(isAccepted == true);
+    };
+    const QString output = temporary.filePath("door.luplay"_L1);
+    const QByteArray package = QByteArrayLiteral("cooked behavior");
+    const auto prepare = [&] {
+        return PreparePlayableWorld(temporary.path(),
+                                    "test.world.json"_L1,
+                                    world,
+                                    "raster"_L1,
+                                    output,
+                                    nullptr,
+                                    error,
+                                    nullptr,
+                                    package);
+    };
+
+    // A World saved before doors existed has no Door field and still prepares.
+    bind({}, false);
+    REQUIRE(prepare() == true);
+    first_person::PlayableSnapshot withoutDoor;
+    REQUIRE(Decode(ReadBytes(output), withoutDoor) == true);
+    REQUIRE(withoutDoor.Behaviors.GetSize() == 1);
+    CHECK(withoutDoor.Behaviors[0].Door.empty() == true);
+    CHECK(withoutDoor.Behaviors[0].DoorObjects.IsEmpty() == true);
+
+    // The panel blocks the player but the new cube does not yet, so it cannot be a door.
+    bind(door, true);
+    CHECK(prepare() == false);
+    CHECK(error.contains("add a Static Collider to the Door"_L1) == true);
+    REQUIRE(world.Attach(door, error, GetStaticColliderComponentId()) == true);
+    REQUIRE(prepare() == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Behaviors.GetSize() == 1);
+    CHECK(snapshot.Behaviors[0].Door == door.toStdString());
+    REQUIRE(snapshot.Behaviors[0].DoorObjects.GetSize() == 1);
+    CHECK(snapshot.Behaviors[0].DoorObjects[0] < snapshot.Scene.Objects.GetSize());
+
+    // Losing only the cooked script is named as such; nothing falls back to a World without the behavior.
+    const qsizetype headerEnd = accepted.indexOf('\n');
+    REQUIRE(headerEnd > 0);
+    QJsonObject header = QJsonDocument::fromJson(accepted.first(headerEnd)).object();
+    REQUIRE(header.value("behaviorPackage"_L1).isObject() == true);
+    header.insert("behaviorPackage"_L1, QJsonValue::Null);
+    const QByteArray missing = QJsonDocument(header).toJson(QJsonDocument::Compact) + accepted.sliced(headerEnd);
+    first_person::PlayableSnapshot rejected;
+    CHECK(DecodeDiagnostic(missing, rejected).Status == first_person::PlayableSnapshotStatus::MissingBehaviorPackage);
+
+    // A failed preparation keeps the last accepted snapshot.
+    bind(lamp, true);
+    CHECK(prepare() == false);
+    CHECK(error.contains("choose a visible entity with geometry"_L1) == true);
+    CHECK(ReadBytes(output) == accepted);
+}
+
 TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted snapshot on a deleted target",
           "[world][playable-world][world-switch]")
 {

@@ -660,6 +660,7 @@ void EditorController::CreateProject(const ProjectCreationOptions& creation)
     options.PrepareEngine = creation.PrepareEngine;
     options.ShouldAddGitHubCi = creation.ShouldAddGitHubCi;
     options.Platforms = creation.Platforms;
+    options.ProjectTemplate = creation.Template;
     PendingCreatedProject_ = options.ProjectPath;
     StartJob(ActionKind::ProjectCreate, ToolOperation::ProjectCreate, options);
 }

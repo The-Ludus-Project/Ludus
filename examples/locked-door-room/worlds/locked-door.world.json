@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "room.floor",
+      "name": "Floor",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": -5.0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 1,
+          "sz": 14
+        },
+        "renderable": {
+          "mesh": "mesh.plane",
+          "texture": "",
+          "visible": true,
+          "r": 0.35,
+          "g": 0.36,
+          "b": 0.38
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "room.wall.left",
+      "name": "Left Wall",
+      "components": {
+        "transform": {
+          "x": -4.0,
+          "y": 1.5,
+          "z": -5.0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.3,
+          "sy": 3,
+          "sz": 14
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "room.wall.right",
+      "name": "Right Wall",
+      "components": {
+        "transform": {
+          "x": 4.0,
+          "y": 1.5,
+          "z": -5.0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.3,
+          "sy": 3,
+          "sz": 14
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "room.wall.back",
+      "name": "Back Wall",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.5,
+          "z": 2,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 3,
+          "sz": 0.3
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "room.wall.front",
+      "name": "Front Wall",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.5,
+          "z": -12,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 8,
+          "sy": 3,
+          "sz": 0.3
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "doorway.left",
+      "name": "Doorway Left",
+      "components": {
+        "transform": {
+          "x": -2.4,
+          "y": 1.5,
+          "z": -5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 3.2,
+          "sy": 3,
+          "sz": 0.3
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "doorway.right",
+      "name": "Doorway Right",
+      "components": {
+        "transform": {
+          "x": 2.4,
+          "y": 1.5,
+          "z": -5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 3.2,
+          "sy": 3,
+          "sz": 0.3
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "doorway.top",
+      "name": "Doorway Top",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2.7,
+          "z": -5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1.6,
+          "sy": 0.6,
+          "sz": 0.3
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.57,
+          "b": 0.6
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "exit.door",
+      "name": "Locked Door",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.2,
+          "z": -5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1.6,
+          "sy": 2.4,
+          "sz": 0.2
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.65,
+          "g": 0.2,
+          "b": 0.15
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "exit.marker",
+      "name": "Exit Marker",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.25,
+          "z": -10.4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 2.5,
+          "sz": 1
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.1,
+          "g": 0.75,
+          "b": 0.35
+        },
+        "staticCollider": {}
+      }
+    },
+    {
+      "id": "door.panel",
+      "name": "Door Panel",
+      "components": {
+        "transform": {
+          "x": 1.2,
+          "y": 1.2,
+          "z": -4.8,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.3,
+          "sy": 0.3,
+          "sz": 0.1
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.95,
+          "g": 0.85,
+          "b": 0.2
+        },
+        "interactBehavior": {
+          "asset": "0000000000000001",
+          "revision": "1",
+          "light": "door.lamp",
+          "door": "exit.door",
+          "reach": 2
+        }
+      }
+    },
+    {
+      "id": "room.sun",
+      "name": "Sun",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 5,
+          "z": 0,
+          "rx": -50,
+          "ry": 30,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "directional",
+          "enabled": true,
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "intensity": 3,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "door.lamp",
+      "name": "Door Lamp",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2.7,
+          "z": -3.8,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "point",
+          "enabled": true,
+          "r": 1,
+          "g": 0.85,
+          "b": 0.6,
+          "intensity": 40,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "player.spawn",
+      "name": "Player Spawn",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.6,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "firstPersonPlayer": {
+          "speed": 4
+        }
+      }
+    }
+  ]
+}

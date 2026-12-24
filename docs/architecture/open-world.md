@@ -23,7 +23,7 @@ replacing its controller, starting World or unrelated entities. An empty
 project and independent terrain, foliage and sky tools remain available.
 
 1. **Choose a starting point.** New Project uses the
-   [playable starter](https://github.com/The-Ludus-Project/Ludus/issues/1609)
+   [playable starter](playable-world-workflow.md#start-a-first-person-project)
    to supply controls, collision and a starting World. The landscape template
    [LA0](https://github.com/The-Ludus-Project/Ludus/issues/3471) supplies a usable default without a graph, scripts, network access
    or imported art. The guided dialog [LA1](https://github.com/The-Ludus-Project/Ludus/issues/3472) is optional. Both paths call the

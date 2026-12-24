@@ -71,6 +71,8 @@ struct ProjectCreationOptions
     bool ShouldAddGitHubCi = false;
     /// Native target platforms to record, such as linux-x64; empty records the host platform.
     QStringList Platforms;
+    /// Bundled project template (ludus_tools.templates). A browser session always creates the minimal project.
+    QString Template = QStringLiteral("minimal");
 };
 
 // One recorded command invocation for Copy Job Details (bounded).
