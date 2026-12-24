@@ -1888,6 +1888,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_browser_tests.cpp
         tests/world_json_references_tests.cpp
         tests/project_setup_dialog_tests.cpp
+        tests/first_person_starter_tests.cpp
         tests/first_play_fixture_tests.cpp
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
