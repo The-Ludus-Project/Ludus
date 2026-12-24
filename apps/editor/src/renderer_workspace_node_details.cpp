@@ -26,7 +26,9 @@ constexpr int32 MAX_COORDINATE = RenderGraphDocument::MAX_COORDINATE;
 } // namespace
 void RendererWorkspace::editNodeOnCanvas(const QString& diagnosticField)
 {
-    if (selectedNode().isEmpty() == true || CanCreateSubgraph() == false)
+    // Details edits the same draft as Properties, so it opens whenever Properties can edit. A running job reads its
+    // own snapshot, and Save still refuses to replace a file that changed on disk.
+    if (selectedNode().isEmpty() == true)
     {
         return;
     }
@@ -64,7 +66,13 @@ void RendererWorkspace::editNodeOnCanvas(const QString& diagnosticField)
     {
         dialog.ShowError(mStatus->text());
     }
-    connect(this, &RendererWorkspace::NodeFieldsChanged, &dialog, [&dialog, refresh](QWidget* editOriginOrNull) {
+    connect(this, &RendererWorkspace::NodeFieldsChanged, &dialog, [this, &dialog, refresh](QWidget* editOriginOrNull) {
+        if (selectedNode().isEmpty() == true)
+        {
+            // A reload or another graph removed the node, so no field here has a record to edit.
+            dialog.reject();
+            return;
+        }
         dialog.ShowError({});
         if (dialog.ContainsControl(editOriginOrNull) == false)
         {
