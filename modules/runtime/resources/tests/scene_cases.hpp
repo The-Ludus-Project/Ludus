@@ -726,6 +726,7 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
             ludus::foundation::core::TryWriteLittleEndian<uint32>(value, {bytes.GetData() + offset, sizeof(value)}) ==
             true);
     };
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): fields in record order.
     const auto writeSurface = [&](uint64 sourceId, uint32 kind, uint32 material, float32 scale, float32 height) {
         constexpr uint32 WORD_BITS = 32;
         writeInteger(static_cast<uint32>(sourceId));

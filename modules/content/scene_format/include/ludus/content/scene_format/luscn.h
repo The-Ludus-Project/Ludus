@@ -544,8 +544,12 @@ static_assert(sizeof(LightRecord) == 64 && offsetof(LightRecord, IntensityRgb) =
               offsetof(LightRecord, PositionWorld) == 28 && offsetof(LightRecord, DirectionWorld) == 40 &&
               offsetof(LightRecord, Range) == 52);
 static_assert(sizeof(AnalyticSurfaceTableRecord) == sizeof(uint32));
-static_assert(sizeof(AnalyticSurfaceRecord) == 64 && offsetof(AnalyticSurfaceRecord, Kind) == 8 &&
-              offsetof(AnalyticSurfaceRecord, Linear) == 16 && offsetof(AnalyticSurfaceRecord, Translation) == 52);
+static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
+              offsetof(AnalyticSurfaceRecord, Linear) == sizeof(uint64) + 2 * sizeof(uint32) &&
+              offsetof(AnalyticSurfaceRecord, Translation) ==
+                  offsetof(AnalyticSurfaceRecord, Linear) + sizeof(AnalyticSurfaceRecord::Linear) &&
+              sizeof(AnalyticSurfaceRecord) ==
+                  offsetof(AnalyticSurfaceRecord, Translation) + sizeof(AnalyticSurfaceRecord::Translation));
 static_assert(MAGIC.size() == sizeof(Header::Magic));
 
 /// True for a version this header describes.
