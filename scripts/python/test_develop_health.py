@@ -392,6 +392,14 @@ class WorkflowContractTests(unittest.TestCase):
                                   workflow))
         self.assertEqual(callers, develop_health.BATCH_WORKFLOWS)
         self.assertEqual(set(batch_ci.VALIDATION_JOBS) | {"recovery"}, set(develop_health.BATCH_WORKFLOWS))
+        self.assertEqual(set(batch_ci.RETIRED_SUITE_JOBS), set(develop_health.RETIRED_BATCH_WORKFLOWS))
+
+    def test_a_retired_suite_of_an_earlier_definition_still_turns_develop_red(self):
+        name = "threading / macOS threading race detection"
+        jobs = [job(name, "failure"), job("sdk / Host tooling (ludus_tools) unit tests", "success")]
+        self.assertEqual(develop_health.classify_batch({"id": 6, "conclusion": "failure"}, jobs).failed_jobs, (name,))
+        self.assertEqual(develop_health.dispatch_command("threading", "codex/fix", "macOS threading race detection"),
+                         "gh workflow run threading-platforms.yml --ref codex/fix")
 
     def test_successors_are_jobs_of_the_owning_workflow(self):
         for (suite, job_name), successor in develop_health.PENDING_PROMOTION_SUCCESSORS.items():

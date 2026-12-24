@@ -31,14 +31,19 @@ BATCH_WORKFLOWS = {
     "native": "ci.yml",
     "sdk": "project-sdk.yml",
     "wiki": "wiki.yml",
-    "wiki-macos": "wiki.yml",
     "wiki-macos-intel": "wiki.yml",
     "browser": "webgpu-probe.yml",
-    "threading": "threading-platforms.yml",
     "threading-windows": "threading-platforms.yml",
     "windows": "windows-direct3d12.yml",
     "recovery": "filesystem-recovery.yml",
 }
+# The macOS native job now runs these suites' checks. A batch that ran an earlier main's
+# definitions can still fail them, and their workflows still prove a fix on a branch.
+RETIRED_BATCH_WORKFLOWS = {
+    "wiki-macos": "wiki.yml",
+    "threading": "threading-platforms.yml",
+}
+SUITE_WORKFLOWS = BATCH_WORKFLOWS | RETIRED_BATCH_WORKFLOWS
 # A documentation-only change can still break these suites.
 DOCUMENTATION_SUITES = frozenset({"wiki", "wiki-macos", "wiki-macos-intel"})
 # Windows lanes that windows-direct3d12.yml's editor_only dispatch runs by themselves.
@@ -136,7 +141,7 @@ def split_batch_job(name: object) -> tuple[str, str] | None:
     if not isinstance(name, str) or " / " not in name:
         return None
     suite, job = name.split(" / ", 1)
-    if suite not in BATCH_WORKFLOWS or not job:
+    if suite not in SUITE_WORKFLOWS or not job:
         return None
     return suite, job
 
@@ -305,7 +310,7 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
     Native CI uses evidence_job. Browser compile-and-package and supported Windows lanes
     have dedicated flags. Other jobs use the whole workflow.
     """
-    workflow = BATCH_WORKFLOWS[suite]
+    workflow = SUITE_WORKFLOWS[suite]
     options = ""
     if workflow == PULL_REQUEST_WORKFLOW:
         options = " -f validation_tier=full"
@@ -331,7 +336,7 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
 
 def has_evidence(client, suite: str, job_name: str, head_sha: str) -> bool:
     """Whether the owning workflow's job, or its develop successor, succeeded on exactly this head commit."""
-    workflow = BATCH_WORKFLOWS[suite]
+    workflow = SUITE_WORKFLOWS[suite]
     names = {job_name, PENDING_PROMOTION_SUCCESSORS.get((suite, job_name), job_name)}
     listing = client.get(f"actions/workflows/{workflow}/runs?head_sha={head_sha}&per_page={MAX_EVIDENCE_RUNS}")
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
