@@ -12,8 +12,13 @@ endfunction()
 
 # Require a host executable, resolve command names through PATH, and return its
 # absolute path so Ninja never interprets a command name as a source dependency.
-# Version probes are bounded and never run target-platform binaries.
+# Version probes are bounded and never run target-platform binaries. Each resolved path and probe
+# argument set runs once per configure: shader helpers call this for every target, and the global
+# property that records a success is not cached, so the next configure probes the tool again.
 function(ludus_require_tool variable feature recovery)
+    # Bounds a hung tool. A working one can need more than 10 seconds to start on a loaded host.
+    # Set here because include_guard(GLOBAL) hides file-scope variables from sibling directories.
+    set(probe_timeout_seconds 120)
     set(value "${${variable}}")
     unset(resolved)
     find_program(resolved NAMES "${value}" NO_CACHE NO_CMAKE_FIND_ROOT_PATH)
@@ -22,14 +27,17 @@ function(ludus_require_tool variable feature recovery)
             "Missing or non-executable tool: '${value}' (setting ${variable})."
             "${recovery}\n  If already installed, set ${variable} to its host executable path.")
     endif()
-    if(ARGN)
+    string(SHA256 probe_key "${resolved};${ARGN}")
+    get_property(is_probed GLOBAL PROPERTY "LUDUS_TOOL_PROBE_${probe_key}")
+    if(ARGN AND NOT is_probed)
         execute_process(COMMAND "${resolved}" ${ARGN} RESULT_VARIABLE result
-            OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
+            OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT ${probe_timeout_seconds})
         if(NOT result STREQUAL "0")
             ludus_dependency_error("${feature}" "${variable}"
                 "Cannot run '${resolved}': ${result}\n${output}${error}"
                 "${recovery}\n  Check host architecture, permissions and shared libraries, or update ${variable}.")
         endif()
+        set_property(GLOBAL PROPERTY "LUDUS_TOOL_PROBE_${probe_key}" TRUE)
     endif()
     set(${variable} "${resolved}" PARENT_SCOPE)
 endfunction()
