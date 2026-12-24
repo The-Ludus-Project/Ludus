@@ -1355,11 +1355,15 @@ extern slang
     {
         None = 0,
         Triangle = 1,
+        Sphere = 2,
+        Plane = 3,
     };
     enum class SceneHitCodec : uint32
     {
         None = 0,
         Triangle = 1,
+        Sphere = 2,
+        Plane = 3,
     };
     struct ScenePrimitive
     {
@@ -1448,6 +1452,13 @@ extern slang
                                           inout RayQueryContext queries,
                                           in SceneInteraction interaction,
                                           in float32x3 directionAwayWorld);
+    RayLightEvaluation EvaluateInteractionLightAlongRay(in SceneContext scene,
+                                                        inout RayQueryContext queries,
+                                                        in float32x3 receiverPositionWorld,
+                                                        in float32x3 directionWorld,
+                                                        in SceneQuery status,
+                                                        in SceneInteraction endpoint,
+                                                        in LightSelectionPolicy policy);
     SceneHitRecord EncodeSceneHitRecord(in SceneContext scene,
                                         in uint32 sampleIndex,
                                         in uint32 slot,
@@ -1460,4 +1471,26 @@ extern slang
                                     in uint32 slot,
                                     in Ray incomingRay,
                                     out SceneInteraction outInteraction);
+    /// Analytic spheres and unbounded planes (scene_analytic.slang), served by the "Analytic" scene query provider.
+    static const uint32 SCENE_REPRESENTATION_ANALYTIC;
+    enum class SceneAnalyticKind : uint32
+    {
+        Sphere = 2,
+        Plane = 3,
+    };
+    struct SceneAnalyticSurface
+    {
+        SceneAnalyticKind Kind;
+        uint32 InstanceIndex;
+        uint32x2 SourceId;
+        float32x3 OriginWorld;
+        float32x3x3 WorldToLocal;
+        float32x3x3 LocalToWorld;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        SceneMaterialKind MaterialKind;
+        bool IsValid;
+    };
+    uint32 GetAnalyticSurfaceCount(in SceneContext scene);
+    SceneAnalyticSurface GetAnalyticSurface(in SceneContext scene, in uint32 index);
 };

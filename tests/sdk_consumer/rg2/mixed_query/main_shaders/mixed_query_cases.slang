@@ -239,5 +239,7 @@ float3 ResolveMixedQuery(SceneContext scene,
 {
     const uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
     const uint count = resources.Paths.GetCount();
-    return count == 0 ? float3(1, 0, 0) : resources.Paths.Load(pixel % count).RadianceAndCount.xyz;
+    if (count == 0 || resources.Records.GetCount() < MIXED_QUERY_CASE_COUNT)
+        return float3(1, 0, 0);
+    return resources.Paths.Load(pixel % count).RadianceAndCount.xyz;
 }

@@ -15,6 +15,9 @@
 
 /// Relative rounding bound of a reconstructed analytic position, the triangle profile's POSITION_ROUNDING.
 static const float SCENE_ANALYTIC_POSITION_ROUNDING = 0.000002;
+/// Smallest position error of an analytic hit, in metres. A position on an axis-aligned plane reconstructs exactly; a
+/// ray leaving it must still start off the plane, or a surface coincident with it would be hit at distance zero.
+static const float SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD = 0.000001;
 /// Largest |dot(p, p) - 1| of a stored sphere position; larger values cannot come from this provider.
 static const float SCENE_ANALYTIC_UNIT_TOLERANCE = 0.00001;
 /// Maximum distance of a shadow ray toward an infinite light in a view with unbounded planes, in metres. The scene

@@ -1,7 +1,7 @@
 {
   "configurations": [
     {
-      "id": "Mixed",
+      "id": "Default",
       "inputs": [],
       "outputs": [],
       "nodes": [
@@ -161,6 +161,11 @@
               "required": true
             },
             {
+              "id": "records",
+              "type": "Buffer",
+              "required": true
+            },
+            {
               "id": "paths",
               "type": "Buffer",
               "required": true
@@ -173,6 +178,14 @@
               "target": "color",
               "format": "RGBA8Unorm",
               "load": "Clear",
+              "store": "Store"
+            },
+            {
+              "id": "records",
+              "target": "records",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
               "store": "Store"
             },
             {
@@ -232,6 +245,10 @@
           "to": "resolve.color"
         },
         {
+          "from": "cases.records",
+          "to": "resolve.records"
+        },
+        {
           "from": "trace.paths",
           "to": "resolve.paths"
         },
@@ -242,7 +259,7 @@
       ]
     }
   ],
-  "default": "Mixed",
+  "default": "Default",
   "id": "Main",
   "version": 2
 }

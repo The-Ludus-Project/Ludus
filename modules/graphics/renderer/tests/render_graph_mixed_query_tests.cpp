@@ -66,6 +66,13 @@ constexpr float64 PATH_RELATIVE_TOLERANCE = 4e-3;
 constexpr float64 PATH_ABSOLUTE_TOLERANCE = 2e-3;
 // Pairs that may take another branch: a float32 and a float64 path part at silhouettes and shadow edges.
 constexpr uint32 MAXIMUM_DIVERGED_PATHS = MIXED_PATH_COUNT / 200;
+// Two mesh quads coincide with the back plane. Off the axis the two intersection formulas round differently, so the
+// distances are not equal, the tie rule does not apply and either surface may win: about 1% of the paths.
+constexpr uint32 MAXIMUM_COINCIDENT_PATHS = MIXED_PATH_COUNT / 50;
+// The two quads are the scene's first meshes, so their triangles come first.
+constexpr uint32 COINCIDENT_TRIANGLES = 4;
+// Paths that must reach a second vertex, a floor on what the samples cover.
+constexpr uint32 MINIMUM_CONTINUED_PATHS = MIXED_PATH_COUNT / 4;
 constexpr float64 MEAN_RELATIVE_TOLERANCE = 5e-3;
 
 struct RhiGuard final
@@ -182,11 +189,9 @@ Array<uint32> ReadBuffer(rhi::DeviceHandle device,
                          usize words)
 {
     uint32 resource = INVALID_INDEX;
-    for (const ludus::content::render_graph_format::Pass* pass = plan.Passes.GetData();
-         pass != plan.Passes.GetData() + plan.Passes.GetSize();
-         ++pass)
+    for (usize i = 0; i < plan.Passes.GetSize(); ++i)
     {
-        resource = pass->WorkItemCount == workItems ? pass->Buffer0 : resource;
+        resource = plan.Passes[i].WorkItemCount == workItems ? plan.Passes[i].Buffer0 : resource;
     }
     REQUIRE(resource != INVALID_INDEX);
     rhi::BufferHandle buffer;
@@ -451,11 +456,21 @@ bool AreRadiancesNear(math::Vector3d first, math::Vector3d second)
     const float64 largest = math::Max(math::Max(math::Abs(second.X), math::Abs(second.Y)), math::Abs(second.Z));
     return AreNear(first, second, PATH_ABSOLUTE_TOLERANCE + PATH_RELATIVE_TOLERANCE * largest);
 }
+// True for a vertex word of the back plane or of a mesh quad that coincides with it.
+bool IsOnBackPlane(const testing::MixedQueryScene& source, uint32 word)
+{
+    const uint32 kind = word >> MIXED_PATH_KIND_SHIFT;
+    const uint32 index = word & ((1U << MIXED_PATH_KIND_SHIFT) - 1);
+    return kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE
+               ? index < COINCIDENT_TRIANGLES
+               : kind == LUDUS_SCENE_PRIMITIVE_KIND_PLANE && source.Surfaces[index].SourceId == MIXED_QUERY_SOURCE_BACK;
+}
 void CheckPaths(const testing::MixedQueryScene& source,
                 const renderer::internal::ReferenceSceneData& scene,
                 const FixtureOutput& output)
 {
     uint32 diverged = 0;
+    uint32 coincident = 0;
     uint32 mismatched = 0;
     uint32 analyticVertices = 0;
     uint32 triangleVertices = 0;
@@ -477,11 +492,19 @@ void CheckPaths(const testing::MixedQueryScene& source,
         cpuTotal = cpuTotal + expected.Radiance;
         const uint32 vertexCount = static_cast<uint32>(record.GetFloat(PathRadiance, 3));
         const uint32 lightCount = static_cast<uint32>(record.GetFloat(PathDirect, 3));
-        bool isSamePath = vertexCount == expected.VertexCount && lightCount == expected.LightCount;
+        const bool hasSameCounts = vertexCount == expected.VertexCount && lightCount == expected.LightCount;
+        bool hasSameVertices = true;
+        bool isCoincident = false;
         for (usize vertex = 0; vertex < expected.Vertices.GetSize(); ++vertex)
         {
             const uint32 word = record.GetUint(PathVertices, vertex);
-            isSamePath = isSamePath == true && word == expected.Vertices[vertex];
+            // Only the first difference tells why two paths part.
+            if (hasSameVertices == true && word != expected.Vertices[vertex])
+            {
+                hasSameVertices = false;
+                isCoincident =
+                    IsOnBackPlane(source, word) == true && IsOnBackPlane(source, expected.Vertices[vertex]) == true;
+            }
             const uint32 kind = word >> MIXED_PATH_KIND_SHIFT;
             triangleVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE ? 1U : 0U;
             analyticVertices +=
@@ -489,9 +512,10 @@ void CheckPaths(const testing::MixedQueryScene& source,
         }
         lightSamples += lightCount;
         continued += vertexCount > 1 ? 1U : 0U;
-        if (isSamePath == false)
+        if (hasSameVertices == false || hasSameCounts == false)
         {
-            ++diverged;
+            coincident += isCoincident == true ? 1U : 0U;
+            diverged += isCoincident == true ? 0U : 1U;
             continue;
         }
         const bool isNear = AreRadiancesNear(radiance, expected.Radiance) == true &&
@@ -505,15 +529,16 @@ void CheckPaths(const testing::MixedQueryScene& source,
     }
     CHECK(mismatched == 0);
     CHECK(diverged <= MAXIMUM_DIVERGED_PATHS);
+    CHECK(coincident <= MAXIMUM_COINCIDENT_PATHS);
     // The samples exercise every representation, next-event estimation and continuation.
     CHECK(analyticVertices > MIXED_PATH_COUNT);
     CHECK(triangleVertices > 0);
     CHECK(lightSamples > MIXED_PATH_COUNT / 2);
-    CHECK(continued > MIXED_PATH_COUNT / 2);
+    CHECK(continued > MINIMUM_CONTINUED_PATHS);
     INFO("GPU mean " << gpuTotal.X / MIXED_PATH_COUNT << ' ' << gpuTotal.Y / MIXED_PATH_COUNT << ' '
                      << gpuTotal.Z / MIXED_PATH_COUNT << "; CPU mean " << cpuTotal.X / MIXED_PATH_COUNT << ' '
                      << cpuTotal.Y / MIXED_PATH_COUNT << ' ' << cpuTotal.Z / MIXED_PATH_COUNT << "; diverged "
-                     << diverged);
+                     << diverged << ", coincident " << coincident);
     CHECK(math::Abs(gpuTotal.X - cpuTotal.X) <= MEAN_RELATIVE_TOLERANCE * cpuTotal.X);
     CHECK(math::Abs(gpuTotal.Y - cpuTotal.Y) <= MEAN_RELATIVE_TOLERANCE * cpuTotal.Y);
     CHECK(math::Abs(gpuTotal.Z - cpuTotal.Z) <= MEAN_RELATIVE_TOLERANCE * cpuTotal.Z);

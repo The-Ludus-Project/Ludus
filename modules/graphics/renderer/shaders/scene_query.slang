@@ -486,8 +486,9 @@ static SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene,
     result.SourceId = surface.SourceId;
     result.DistanceWorld = distanceWorld;
     result.PositionWorld = surface.OriginWorld + mul(surface.LocalToWorld, positionLocal);
-    result.PositionErrorWorld = (mul(abs(surface.LocalToWorld), abs(positionLocal)) + abs(surface.OriginWorld)) *
-                                SCENE_ANALYTIC_POSITION_ROUNDING;
+    result.PositionErrorWorld = max((mul(abs(surface.LocalToWorld), abs(positionLocal)) + abs(surface.OriginWorld)) *
+                                        SCENE_ANALYTIC_POSITION_ROUNDING,
+                                    float3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
     result.GeometricNormalWorld = normalWorld;
     result.ShadingNormalWorld = normalWorld;
     result.TangentWorld = float4(tangentWorld, 1);

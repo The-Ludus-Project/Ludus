@@ -59,15 +59,14 @@ TEST_CASE("World features describe themselves and their available scene function
         const renderer::WorldFeatureDescription description = renderer::DescribeWorldFeature(FEATURES[i]);
         INFO("feature " << i);
         CHECK(std::string_view(description.Name).empty() == false);
+        // Queries reach analytic surfaces when the manifest declares the provider.
         const bool hasSceneFunction = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
-                                      FEATURES[i] == renderer::WorldFeature::AerialPerspective;
-        // Queries reach analytic surfaces through a manifest field instead of a scene function.
-        const bool hasRayImplementation =
-            hasSceneFunction == true || FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces;
+                                      FEATURES[i] == renderer::WorldFeature::AerialPerspective ||
+                                      FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces;
         CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasSceneFunction);
         CHECK(std::string_view(description.Callback).empty() == false);
         CHECK(std::string_view(description.Omission).empty() == false);
-        CHECK(std::string_view(description.Approximation).empty() == (hasRayImplementation == false));
+        CHECK(std::string_view(description.Approximation).empty() == (hasSceneFunction == false));
         CHECK(renderer::GetWorldFeatureBit(FEATURES[i]) == (renderer::WorldFeatureMask{1} << i));
         for (usize j = 0; j < i; ++j)
         {
