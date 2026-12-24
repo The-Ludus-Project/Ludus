@@ -90,12 +90,31 @@ void RendererWorkspace::populateNodeNameFields(QFormLayout& outFields,
     outFields.addRow(error);
 }
 
+QString RendererWorkspace::getRenameProblem() const
+{
+    if (IsJobActive() == true)
+    {
+        return QStringLiteral("Wait for the running graph job to finish before renaming a node.");
+    }
+    if (mSourceProblem.isEmpty() == false)
+    {
+        return QStringLiteral("Resolve the external source conflict before renaming a node. Undo local edits or reopen "
+                              "the graph; the current draft is retained.");
+    }
+    if (selectedNode().isEmpty() == true || mSelectedNodes.size() != 1)
+    {
+        return QStringLiteral("Select one node to rename it.");
+    }
+    return {};
+}
+
 bool RendererWorkspace::renameSelectedNode(const QString& name, QString& outError)
 {
-    if (CanCreateSubgraph() == false || selectedNode().isEmpty() == true || mSelectedNodes.size() != 1)
+    const QString problem = getRenameProblem();
+    if (problem.isEmpty() == false)
     {
-        outError = QStringLiteral("Select one node and resolve source conflicts before renaming it.");
-        mStatus->setText(outError);
+        outError = problem;
+        mStatus->setText(problem);
         return false;
     }
     const QString previous = mSelectedNode;
@@ -123,8 +142,11 @@ bool RendererWorkspace::renameSelectedNode(const QString& name, QString& outErro
 
 void RendererWorkspace::promptRenameNode()
 {
-    if (selectedNode().isEmpty() == true || CanCreateSubgraph() == false)
+    // The menu disables this action, but a job or a source conflict can start while the menu is open.
+    const QString problem = getRenameProblem();
+    if (problem.isEmpty() == false)
     {
+        mStatus->setText(problem);
         return;
     }
     QDialog dialog(this);
@@ -930,10 +952,8 @@ bool RendererWorkspace::PasteNodes(QPointF position)
 
 void RendererWorkspace::RemoveSelectedNodes()
 {
-    if (mSourceProblem.isEmpty() == false)
-    {
-        return;
-    }
+    // Allowed during a source conflict: this is one undoable draft edit, and Save still refuses to replace a file that
+    // changed on disk.
     const RenderGraphDocumentStatus status =
         mDocument.RemoveNodes(mSelectedFile, mCanvas->GetConfiguration(), mSelectedNodes);
     if (status == RenderGraphDocumentStatus::Ok)
