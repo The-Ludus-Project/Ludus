@@ -44,6 +44,10 @@ struct SlotPlan final
     bool HasBounds = false;
     /// First byte in the bounds table.
     uint32 BoundsOffset = 0;
+    /// Slot whose finished result this one takes over after each completed render, otherwise NO_SLOT.
+    uint32 CarryFrom = NO_SLOT;
+    /// Whether a missing result restores the default. Otherwise the last value stays.
+    bool ShouldResetOnMissingCarry = false;
 };
 
 /// Slots of one operation: current reads, previous reads, then outputs, each in slot order.
@@ -118,6 +122,8 @@ class StaticExecutor final : public Executor
 public:
     /// Both references outlive the executor.
     StaticExecutor(const Registry& registry, TraceSink& inoutSink) noexcept;
+    /// Evaluate with traces disabled. The registry outlives the executor.
+    explicit StaticExecutor(const Registry& registry) noexcept;
     /// Evaluate during the call.
     [[nodiscard]] bool
     Start(const Request& request, BorrowedView<uint8> outOutputs, Status& outStatus) noexcept override;
@@ -126,7 +132,7 @@ public:
 
 private:
     const Registry& mRegistry;
-    TraceSink& mSink;
+    TraceSink* mSinkOrNull = nullptr;
 };
 
 /// Display state of one operation.
@@ -156,7 +162,7 @@ enum class SessionStatus : uint8
 };
 
 /// Values, schedule and requested steps of one plan. Single owner thread, fixed storage, no waiting.
-/// It previews one session, target, graph and view, so each scope holds one instance.
+/// It serves one session, target, graph and view, so each scope holds one instance.
 class Session final : private variables::Evaluator
 {
 public:
@@ -174,8 +180,11 @@ public:
     [[nodiscard]] SessionStatus Activate(const SessionPlan& plan, Executor& inoutExecutor) noexcept;
     /// Copy compatible produced values from an accepted session before the first Advance.
     /// A value is kept when its contract matches and it satisfies the current bounds.
+    /// @param previous Session whose values are read, borrowed for the call and left unchanged.
+    /// @param slots One bit per slot of this plan that may keep a value. A World switch passes the
+    /// Project scope, so every other value restarts from its default.
     /// @return One bit per slot that kept its value.
-    uint64 Retain(const Session& previous) noexcept;
+    uint64 Retain(const Session& previous, uint64 slots = ~uint64{0}) noexcept;
 
     /// Continue queued steps until they finish or an evaluation is with the executor.
     [[nodiscard]] SessionStatus Advance() noexcept;
@@ -188,6 +197,19 @@ public:
     /// Queue the acceptance sequence: every on-demand operation, then two presentations with one render
     /// each. Two programs with equal callbacks finish it with equal values.
     [[nodiscard]] bool RequestReplay() noexcept;
+    /// Report committed changes of watched channels. Their consumers run with the next queued step.
+    /// @return False without a plan or for a channel that an operation writes, which changes nothing.
+    [[nodiscard]] bool Change(BorrowedView<const uint32> channels) noexcept;
+    /// Queue one live presentation: changed derived values, then HostFrame operations.
+    /// @return False without a plan or while steps are queued.
+    [[nodiscard]] bool RequestFrame() noexcept;
+    /// Queue the BeforeRender operations of the view's next render. A failed one leaves the render
+    /// unadmitted, so its completion publishes nothing. Published values stay usable.
+    [[nodiscard]] bool RequestRender() noexcept;
+    /// Queue the completion of the last render, then carry its results into the next one.
+    /// @param operations Bit i selects the Completion operation at schedule position i. Leave out one
+    /// that is not due.
+    [[nodiscard]] bool RequestFinish(uint64 operations = variables::ALL_OPERATIONS) noexcept;
     /// Report an outstanding evaluation. A failed status, a wrong size or an invalid value publishes nothing.
     /// @return False for a late, repeated or foreign run, which changes nothing.
     [[nodiscard]] bool Complete(uint64 run, const Status& status, BorrowedView<const uint8> outputs) noexcept;
@@ -261,6 +283,9 @@ private:
     [[nodiscard]] bool start(uint32 operation, variables::Reason why, uint64 scheduleRun, bool isPhase) noexcept;
     [[nodiscard]] bool accept(uint32 operation, const Status& status, BorrowedView<const uint8> outputs) noexcept;
     [[nodiscard]] usize getOutputBytes(uint32 operation) const noexcept;
+    [[nodiscard]] bool isCompletionSelected(uint32 operation) const noexcept;
+    [[nodiscard]] bool canRequest() const noexcept;
+    void carryResults(bool isRenderAdmitted) noexcept;
 
     SessionPlan mPlan;
     Executor* mExecutorOrNull = nullptr;
@@ -287,6 +312,8 @@ private:
     uint64 mFrame = 0;
     uint64 mRender = 0;
     uint64 mEvaluations = 0;
+    /// Completion operations of the queued Finish step.
+    uint64 mFinishSelection = variables::ALL_OPERATIONS;
     /// @endcond
 };
 

@@ -345,9 +345,9 @@ def _schedule(slots, invocations, order, reads, previous, outputs):
     return channels, schedule, dependents
 
 
-def link(slots, invocations, graph_digest):
+def link(slots, invocations, graph_digest, *, is_scheduled=False):
     """Link active dependencies only. A carry or a prior-version read crosses executions and never
-    adds a same-render edge."""
+    adds a same-render edge. is_scheduled orders invocations that bind no variable too."""
     producers = {}
     reads = {}
     previous = {}
@@ -367,7 +367,7 @@ def link(slots, invocations, graph_digest):
                 (previous if access == "Previous" else reads)[index].append(slot)
             request.clear()
             request.update(slot=number, access=access)
-    if not producers and not any(reads.values()) and not any(previous.values()):
+    if not invocations or not (is_scheduled or producers or any(reads.values()) or any(previous.values())):
         return None
     dependencies = {i: set() for i in reads}
     for index, inputs in reads.items():

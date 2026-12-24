@@ -105,6 +105,18 @@ class RenderCallbackTests(unittest.TestCase):
         self.assertIn("cd/m2", " ".join(result["changes"]))
         generate(self.root)
 
+    def test_the_builds_of_a_callback_are_an_edit(self):
+        result = edit(self.root, "create-callback", id="probe", purpose="Development", declare=[{"id": "mark", "type": "Float32"}],
+                      **SELECTION)
+        self.assertIn("Include probe in development builds only.", result["changes"])
+        self.assertEqual(editing.describe(self.root)["callbacks"][0]["purpose"], "Development")
+        self.assertNotIn("purpose", " ".join(edit(self.root, "set-callback", id="probe", writes=["mark"])["changes"]))
+        self.assertEqual(editing.describe(self.root)["callbacks"][0]["purpose"], "Development")
+        self.reject("unknown purpose", edit, self.root, "set-callback", id="probe", writes=["mark"], purpose="Debug")
+        result = edit(self.root, "set-callback", id="probe", writes=["mark"], purpose="Required")
+        self.assertIn("Include probe in every build.", result["changes"])
+        self.assertNotIn(b"purpose", (self.root / scripts.FILE_NAME).read_bytes())
+
     def test_edits_are_atomic_and_name_their_effects(self):
         edit(self.root, "create-callback", id="meter", example=True, **SELECTION)
         original = (self.root / scripts.FILE_NAME).read_bytes()

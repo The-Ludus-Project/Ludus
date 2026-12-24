@@ -104,6 +104,7 @@ def describe(directory):
             result["callbacks"].append({
                 **{key: item.get(key) for key in ("id", "source", "targets", "graph", "configuration", "cadence")},
                 "native": is_native, "available": is_available,
+                "purpose": item.get("purpose", scripts.PURPOSES[0]),
                 "line": callbacks.implementation_line(root, item["source"]) if is_native and is_available else 1,
                 "bindings": [{key: request[key] for key in ("id", "access")} for request in item.get("bindings", [])]})
     except ToolingError as error:
@@ -311,6 +312,19 @@ def _names_list(value, field):
     return value
 
 
+def _set_purpose(draft, item, purpose):
+    """Choose the builds that run a callback. Required is the default and stays unwritten."""
+    if purpose not in scripts.PURPOSES:
+        _reject("purpose", "unknown purpose", f"Choose one of {scripts.PURPOSES}.")
+    if purpose == item.get("purpose", scripts.PURPOSES[0]):
+        return
+    item.pop("purpose", None)
+    if purpose != scripts.PURPOSES[0]:
+        item["purpose"] = purpose
+    draft.changes.append(f"Include {item['id']} in "
+                         f"{'every build' if purpose == scripts.PURPOSES[0] else 'development builds only'}.")
+
+
 def _attach(draft, request, identity, source, cadence, reads, previous, writes):
     if cadence not in CADENCES:
         _reject("cadence", "unknown cadence", f"Choose one of {CADENCES}.")
@@ -377,8 +391,9 @@ def _create(draft, request):
         declared += rows.values()
     draft.changes += [f"Declare {row['id']} ({_brief(row['type'])})." for row in declared]
     _new_source(draft, source, identity)
-    _attach(draft, request, identity, source, request.get("cadence", "InputsChanged"), reads,
-            _names_list(request.get("previous", []), "previous"), writes)
+    item = _attach(draft, request, identity, source, request.get("cadence", "InputsChanged"), reads,
+                   _names_list(request.get("previous", []), "previous"), writes)
+    _set_purpose(draft, item, request.get("purpose", scripts.PURPOSES[0]))
 
 
 def _rows(request, key):
@@ -401,6 +416,8 @@ def _set_callback(draft, request):
         for name in names:
             draft.grant(item, access, name)
     draft.changes.append(f"Change the inputs and outputs of {item['id']}.")
+    if "purpose" in request:
+        _set_purpose(draft, item, request["purpose"])
 
 
 def _remove_callback(draft, request):

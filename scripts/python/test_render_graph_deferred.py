@@ -1,6 +1,7 @@
 """Deferred attachment validation, callback selection and stable cooked-role ABI regressions."""
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,35 @@ class DeferredTests(unittest.TestCase):
                     attachment[action] = required
                     passes = execution.lower_plan(package, configuration)[2]
                     self.assertEqual(depth_load, passes[-1]['DepthLoad'])
+
+    def test_an_upscale_can_follow_the_deferred_color_pass(self):
+        source = fixtures.ROOT / 'modules/graphics/renderer/render_graphs/default/main.lurender.json'
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'default/main.lurender.json'
+            shutil.copytree(source.parent, path.parent)
+            document = json.loads(path.read_text())
+            configuration = next(item for item in document['configurations'] if item['id'] == 'Default')
+            color = next(node for node in configuration['nodes'] if node['id'] == 'color')
+            configuration['nodes'] += [dict(color, id='probeColor', extent=[4, 2]),
+                                       {'id': 'probe', 'kind': 'Upscale', 'algorithm': 'bilinear'},
+                                       {'id': 'probeImage', 'kind': 'Export', 'type': 'ColorTexture'}]
+            configuration['edges'] += [{'from': 'antialias.color', 'to': 'probe.color'},
+                                       {'from': 'probeColor.texture', 'to': 'probe.destination'},
+                                       {'from': 'probe.color', 'to': 'probeImage.texture'}]
+            path.write_bytes(graph.canonical_asset(document))
+            plan = graph.compile_graph(path)
+        draw = next(operation for operation in plan['passes'] if operation['id'] == 'Main/raster/draw')
+        state = {'color': 'RGBA8Unorm', 'depth': 'Depth32Float', **draw['pipeline']['state']}
+        package = {'plans': [plan], 'recipes': [{'technique': draw['technique'], 'state': state,
+                                                 'clustered_forward': True, 'clustered_deferred': True}]}
+        passes = execution.lower_plan(package, 'Default')[2]
+        self.assertEqual(['ColorAndDepth', 'BilinearUpscale'], [item['Program'] for item in passes])
+        execution.validate_forward_passes(passes, True, 'Default')
+        # Every pass that draws the Scene still needs all of it, and an image pass alone draws nothing.
+        partial = [dict(passes[0], SceneData=1), passes[1]]
+        for rejected in (partial, passes[1:]):
+            with self.assertRaisesRegex(ToolingError, 'complete Scene bundle'):
+                execution.validate_forward_passes(rejected, True, 'Default')
 
     def test_flat_raster_can_discard_unobserved_depth(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -588,6 +588,59 @@ void CheckSchedule() noexcept
     LUDUS_LOG_INFO(CATEGORY, "RV2 replay matched {} native and Luau evaluations", EXPECTED);
 }
 
+/// Every value phase receives its own inputs, and only those phases can write.
+void CheckPhaseInputs() noexcept
+{
+    Fixture fixture;
+    const BorrowedView<const uint8> code = fixture.Read("verify");
+    constexpr float64 VALUE = 21;
+    constexpr float64 INVALID = std::numeric_limits<float64>::infinity();
+    const StaticArray<Phase, 5> phases{
+        {Phase::Activated, Phase::InputsChanged, Phase::HostFrame, Phase::BeforeRender, Phase::ResultsReady}};
+    for (const Phase phase : phases)
+    {
+        for (const Program& program : {Program{phase, OUTPUT, Verify, {}}, Program{phase, OUTPUT, nullptr, code}})
+        {
+            Host host;
+            Batch batch;
+            LUDUS_REQUIRE(host.Apply(LIVE, {&program, 1}, {}, batch, {&INVALID, 1}) == Status::InvalidValue);
+            LUDUS_REQUIRE(host.Apply(LIVE, {&program, 1}, {}, batch, {&VALUE, 1}) == Status::Committed);
+            Event event{ .Owner = LIVE, .Trigger = phase, .Revision = 1, .Frame = 1, .View = 1, .Render = 1 };
+            for (const Phase next : {Phase::HostFrame, Phase::BeforeRender, Phase::Submitted, phase})
+            {
+                if (phase == Phase::Activated || phase == Phase::InputsChanged)
+                {
+                    break;
+                }
+                event.Trigger = next;
+                event.Request = 1;
+                event.Inputs[0] = next == phase ? VALUE : 0;
+                event.InputCount = next == phase ? 1 : 0;
+                LUDUS_REQUIRE(host.Dispatch(event, batch) == Status::Committed);
+                if (next == phase)
+                {
+                    break;
+                }
+                LUDUS_REQUIRE(batch.IsEmpty() == true);
+            }
+            if (phase == Phase::InputsChanged)
+            {
+                event.Inputs[0] = VALUE;
+                event.InputCount = 1;
+                LUDUS_REQUIRE(host.Dispatch(event, batch) == Status::Committed);
+            }
+            LUDUS_REQUIRE(batch.GetSize() == 1 && batch[0].Value == VALUE * 2);
+        }
+    }
+    for (const Phase phase : {Phase::Submitted, Phase::AccumulationComplete, Phase::Retired, Phase::Observe})
+    {
+        Host host;
+        Batch batch;
+        const Program program{phase, OUTPUT, Verify, {}};
+        LUDUS_REQUIRE(host.Apply(LIVE, {&program, 1}, {}, batch) == Status::InvalidPlan);
+    }
+}
+
 void Measure(bool isEnabled) noexcept
 {
     constexpr usize COUNT = 1000;
@@ -637,6 +690,7 @@ int main()
     LUDUS_REQUIRE(logging::LogSystem::Initialize(config).Status == logging::LogStatus::Ok);
     CheckReplacement();
     CheckSchedule();
+    CheckPhaseInputs();
     ExerciseLoop();
     CheckResults();
     CheckOrder();

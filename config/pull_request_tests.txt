@@ -97,6 +97,7 @@ ludus_player_ambience_tests
 ludus_player_cloud_weather_tests
 ludus_player_fluid_surface_tests
 ludus_player_pickup_tests
+ludus_player_render_logic_tests
 ludus_player_sequence_tests
 ludus_player_switch_tests
 ludus_procedural_architecture_tests

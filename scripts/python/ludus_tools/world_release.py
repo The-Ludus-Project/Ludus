@@ -11,6 +11,7 @@ from pathlib import Path
 from . import behavior_cook
 from .behavior_workspace import MAX_WORLD_PROBE_BYTES, arguments, cooked_package, has_world_bindings, load
 from .package_verify import file_digest
+from .render_script_compiler import make_provider
 from .release_model import DIGEST, ReleaseProfile, canonical, fail, fields, json_bytes, sha256
 
 PROFILE = "macos-world-release"
@@ -24,6 +25,7 @@ SPAWN = f"{APP}/Contents/Resources/spawn.txt"
 # admits it against the table in place (apps/first_person_player/player_graph_selection.cpp).
 BOUND_GRAPHS = f"{APP}/Contents/Resources/bound-graphs"
 BOUND_GRAPH_FEATURE = "PlayableWorldBoundGraphs"
+RENDER_LOGIC_FEATURE = "PlayableWorldRenderLogic"
 BOUND_GRAPH_PROFILE = "metal"
 FRAMEWORKS = f"{APP}/Contents/Frameworks"
 # The player's install names the SDK runtime libraries it loads (apps/first_person_player/CMakeLists.txt).
@@ -153,6 +155,8 @@ def _verify_bound_graph(root: Path, world: str, graph, digests: dict[str, str]) 
     binding = manifest["binding"]
     revision = binding["sha256"] if binding["source"] == "file" else "legacy"
     expected = {f"{BOUND_GRAPHS}/{bound.MANIFEST}"} | {f"{BOUND_GRAPHS}/{item['path']}" for item in manifest["payloads"]}
+    if manifest.get("flavor", "shipping") != "shipping":
+        fail("packaged render scripts were cooked for development. Package the World again", "InvalidPackage")
     if (manifest["scope"] != "choice" or manifest["profile"] != BOUND_GRAPH_PROFILE or revision != graph["binding"]
             or (selection["graph"], selection["configuration"]) != (graph["graph"], graph["configuration"])
             or selection["artifact"] is None or shipped != expected):
@@ -160,7 +164,7 @@ def _verify_bound_graph(root: Path, world: str, graph, digests: dict[str, str]) 
 
 
 def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch: Path, features,
-                        tool_resolver=None, root_compiler=None) -> dict | None:
+                        tool_resolver=None, root_compiler=None, script_compiler=None) -> dict | None:
     """Cook the Starting World's default bound graph into the app, or None to play Engine Raster.
 
     A project without ludus.rendering.json, or whose Starting World defaults to Engine Raster, ships no
@@ -190,10 +194,20 @@ def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch
     try:
         result = bound.cook(project=root, output=output, worlds=(world,), graph=resolved["graph"],
                             configuration=resolved["configuration"], profile=BOUND_GRAPH_PROFILE,
-                            tool_resolver=tool_resolver, root_compiler=root_compiler)
+                            tool_resolver=tool_resolver, root_compiler=root_compiler, is_shipping=True,
+                            script_compiler=script_compiler)
     except ToolingError as error:
         fail(f"Could not cook {resolved['graph']}#{resolved['configuration']} for {world}: {error.message}",
              "GraphUnavailable")
+    if result["logic"]:
+        manifest = bound.verify_package(Path(result["package"]))
+        if RENDER_LOGIC_FEATURE not in features:
+            fail(f"{world} runs project render scripts, but the selected macOS Release SDK's player cannot. Select an "
+                 f"SDK with {RENDER_LOGIC_FEATURE}, or set the scripts to Development.", "SdkIncompatible")
+        if any(record["registry"] is not None for record in manifest["logic"].values()):
+            fail(f"{world} needs C++ render callbacks, and the SDK's prebuilt player contains none. Write the required "
+                 "callbacks in Luau, set them to Development, or ship a player built from source with "
+                 "LUDUS_PLAYER_CALLBACKS_PROJECT.", "SdkIncompatible")
     shutil.copytree(result["package"], payload / BOUND_GRAPHS)
     binding = result["binding"]
     return {"graph": resolved["graph"], "configuration": resolved["configuration"],
@@ -284,7 +298,8 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     shutil.copy2(player, entry)
     copy_player_frameworks(resolution.prefix, payload, runner, env)
     graph = package_bound_graph(root=root, start=start, payload=payload, scratch=scratch,
-                                features=resolution.identity.features, tool_resolver=bound_graph_tools(root))
+                                features=resolution.identity.features, tool_resolver=bound_graph_tools(root),
+                                script_compiler=make_provider(share / "behavior", is_shipping=True))
     (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
     (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": name,
