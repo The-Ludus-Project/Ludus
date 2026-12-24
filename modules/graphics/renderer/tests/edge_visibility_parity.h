@@ -86,8 +86,10 @@ inline void CheckEdgeVisibilityParity(const RecordPackage& location)
         RecordRun run;
         run.Open(location);
         // The Slang pass comes first in the graph.
-        const uint32 caseResource = run.FindRecordResource(EDGE_VISIBILITY_CASE_CAPACITY, 0);
-        const uint32 namedResource = run.FindRecordResource(EDGE_VISIBILITY_CASE_CAPACITY, 1);
+        const uint32 caseResource =
+            run.FindRecordResource({ .WorkItemCount = EDGE_VISIBILITY_CASE_CAPACITY, .Ordinal = 0 });
+        const uint32 namedResource =
+            run.FindRecordResource({ .WorkItemCount = EDGE_VISIBILITY_CASE_CAPACITY, .Ordinal = 1 });
         for (usize placement = 0; placement < sources.GetSize(); ++placement)
         {
             CAPTURE(placement);

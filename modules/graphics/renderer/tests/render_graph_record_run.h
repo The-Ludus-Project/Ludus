@@ -118,6 +118,13 @@ inline foundation::core::UniquePtr<RenderGraphPackage> LoadRecordPackage(const R
     return package;
 }
 
+/// The Ordinal-th pass, in graph order, among those that dispatch WorkItemCount buffer work items.
+struct RecordPass final
+{
+    foundation::uint32 WorkItemCount = 0;
+    foundation::usize Ordinal = 0;
+};
+
 /// A device and the fixture's graph on it. Construct one per test case, call Open, then Draw each scene and read its
 /// records before the next Draw.
 class RecordRun final
@@ -148,17 +155,16 @@ public:
         finishGraph(mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs));
     }
 
-    /// The ordinal-th pass of workItemCount buffer work items, in graph order: the resource it writes its records to.
+    /// The resource that the selected pass writes its records to, or RECORD_RUN_NO_RESOURCE.
     /// Raw words occupy the first graph binding. An ordered structured record occupies the second one in every pass of
     /// its graph, so a pass that binds only the second writes the structured record.
-    [[nodiscard]] foundation::uint32 FindRecordResource(foundation::uint32 workItemCount,
-                                                        foundation::usize ordinal) const
+    [[nodiscard]] foundation::uint32 FindRecordResource(const RecordPass& selected) const
     {
         const RenderGraphPlan plan = mPackage->GetPlan();
-        foundation::usize remaining = ordinal;
+        foundation::usize remaining = selected.Ordinal;
         for (foundation::usize pass = 0; pass < plan.Passes.GetSize(); ++pass)
         {
-            if (plan.Passes[pass].WorkItemCount != workItemCount)
+            if (plan.Passes[pass].WorkItemCount != selected.WorkItemCount)
             {
                 continue;
             }

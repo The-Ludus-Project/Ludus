@@ -79,7 +79,8 @@ inline void CheckEdgeHitParity(const RecordPackage& location)
             .Inputs = &source.Inputs,
             .Revision = EDGE_HIT_SCENE_REVISION,
         });
-        run.Read<EdgeHitRecord>(run.FindRecordResource(EDGE_HIT_CASE_COUNT, 0), {records.GetData(), records.GetSize()});
+        run.Read<EdgeHitRecord>(run.FindRecordResource({ .WorkItemCount = EDGE_HIT_CASE_COUNT, .Ordinal = 0 }),
+                                {records.GetData(), records.GetSize()});
     }
     const core::UniquePtr<internal::ReferenceJob> job = BuildEdgeHitReferenceScene(source);
     const internal::ReferenceSceneData& scene = job->Scene;
