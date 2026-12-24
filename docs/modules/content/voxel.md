@@ -239,7 +239,36 @@ folder and runs it with an empty environment. It then draws the same snapshot
 through the Development Play renderer. The two frames may differ by at most
 one 8-bit code. `results.json` holds the timings over 100 frames.
 
-@@MEASUREMENTS@@
+![Voxel Courtyard in the World viewport: a walled court with four towers, trees, an arcade and a pond](../../assets/voxel/voxel-courtyard.png)
+
+Measured December 24, 2026 at commit `2ee1482e2` on an Intel Core i5-8265U with
+UHD Graphics 620 (Mesa 26.2.4, Vulkan, Ubuntu 26.04.1). Other builds were running
+on the machine, so read the times as upper estimates.
+
+| Quantity | Voxel Courtyard |
+| --- | --- |
+| Source | 156 704 voxels, 627 912 bytes, SHA-256 `c5225c1a…` |
+| Chunks | 192, of which 133 have faces |
+| Exposed faces | 84 828 (169 656 triangles) in 8 materials |
+| Mesh bytes | 8 789 376: 140 698 vertices of 48 bytes and 508 968 indices of 4 bytes |
+| Scene bundle | 8 792 172 bytes, SHA-256 `e32e69b5…` from both the Development and the Release cooker |
+| Cook time, whole `ludus-cook import` process | 0.26 s Release, 0.38 s Development (median of 7) |
+| Release package | 7 174 194 bytes compressed, player and snapshot |
+
+| GPU time at 640 × 480, 100 frames | Median | 95th percentile |
+| --- | --- | --- |
+| Release package | 13.2 ms | 13.7 ms |
+| Play renderer, Development | 13.2 ms | 13.8 ms |
+
+The packaged frame and the Play frame are identical in every pixel. Of the three
+raster passes, the second takes about 9 ms and the first 3 ms. Faces are
+not merged, so the vertex and index bytes grow with the exposed surface.
+
+Checked on Vulkan only, on that GPU and on lavapipe. Metal, D3D12, WebGPU and the
+interactive macOS player are open in
+[#4127](https://github.com/The-Ludus-Project/Ludus/issues/4127); the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md#ledger) lists
+each pair.
 
 ## Use the modules from an installed SDK
 
