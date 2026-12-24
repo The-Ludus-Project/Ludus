@@ -307,8 +307,7 @@ private:
     void touch(uint32 channel) noexcept;
     void setOutputs(uint32 operation, State status) noexcept;
     void propagate() noexcept;
-    [[nodiscard]] Progress
-    runPhase(Trigger trigger, Reason why, uint64 view, uint64 render, uint64 selection = ALL_OPERATIONS) noexcept;
+    [[nodiscard]] Progress runPhase(Trigger trigger, uint64 selection, Reason why, uint64 view, uint64 render) noexcept;
 
     Plan mPlan;
     Evaluator* mEvaluatorOrNull = nullptr;
