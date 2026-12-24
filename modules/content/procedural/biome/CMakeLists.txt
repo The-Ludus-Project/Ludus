@@ -1,16 +1,21 @@
 # Ludus::ProceduralBiome: EG1 data-only biome definitions, project palettes,
 # validation with repairs, canonical JSON sources and order-independent digests
-# (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented).
+# (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented),
+# and EG2 classification of the shared fields into feathered biome weights
+# (docs/architecture/environment-generation.md#biome-classification-eg2-implemented).
 # Holds no placement; the foliage cooker keeps it. Native and web.
 add_library(ludus_procedural_biome STATIC
     src/biome_definition.cpp
     src/biome_validation.cpp
     src/biome_source.cpp
-    src/biome_catalog.cpp)
+    src/biome_catalog.cpp
+    src/biome_recipe.cpp
+    src/biome_classification.cpp)
 add_library(Ludus::ProceduralBiome ALIAS ludus_procedural_biome)
 set_target_properties(ludus_procedural_biome PROPERTIES EXPORT_NAME ProceduralBiome)
 target_sources(ludus_procedural_biome PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES
+        include/ludus/content/procedural/biome/biome_classification.h
         include/ludus/content/procedural/biome/biome_definition.h
         include/ludus/content/procedural/biome/biome_source.h)
 target_link_libraries(ludus_procedural_biome
@@ -25,6 +30,10 @@ target_link_libraries(ludus_procedural_biome
         Ludus::FoundationMath
         Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_procedural_biome)
+# Keep scores and distances unfused, so tiles and clean cooks round identically on every inlining decision.
+set_property(SOURCE src/biome_classification.cpp src/biome_definition.cpp APPEND PROPERTY COMPILE_OPTIONS
+    $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>
+    $<$<CXX_COMPILER_ID:MSVC>:/fp:precise>)
 
 install(TARGETS ludus_procedural_biome EXPORT LudusTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -32,8 +41,16 @@ install(TARGETS ludus_procedural_biome EXPORT LudusTargets
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_procedural_biome_tests tests/biome_definition_tests.cpp)
-    target_link_libraries(ludus_procedural_biome_tests PRIVATE Ludus::ProceduralBiome Catch2::Catch2WithMain)
+    add_executable(ludus_procedural_biome_tests
+        tests/biome_classification_tests.cpp
+        tests/biome_definition_tests.cpp)
+    # EG2 tests cook LUWTH climates and advance a GameplayWeather simulation to verify that ticks are not an input.
+    target_link_libraries(ludus_procedural_biome_tests
+        PRIVATE
+            Ludus::ProceduralBiome
+            Ludus::ContentWeather
+            Ludus::GameplayWeather
+            Catch2::Catch2WithMain)
     # The source tests read fixture files from the source tree on native hosts.
     if(NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
         target_sources(ludus_procedural_biome_tests PRIVATE tests/biome_source_tests.cpp)

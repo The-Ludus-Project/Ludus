@@ -626,6 +626,36 @@ public:
         return mParameters;
     }
 
+    /// Inclusive lattice samples this field set stores; meaningful when HasTerrain() is true.
+    [[nodiscard]] terrain::TerrainSampleRegion GetGridRegion() const noexcept;
+
+    /// Inclusive lattice samples of the complete terrain source domain, which contains GetGridRegion(); meaningful when
+    /// HasTerrain() is true. A tile consumer clips its own support halo to this region.
+    [[nodiscard]] terrain::TerrainSampleRegion GetDomainRegion() const noexcept;
+
+    /// @brief World XZ position of a global lattice sample, in metres.
+    ///
+    /// Computed from the terrain's World origin and the global address alone, so every tile of a domain gives a shared
+    /// sample the same bits.
+    /// @param globalSample Sample inside GetDomainRegion(); it need not be stored in this field set.
+    /// @param outWorldXMetres World X in metres (+X East); written only on Success.
+    /// @param outWorldZMetres World Z in metres (+Z South); written only on Success.
+    /// @return Success, MissingRequiredSource without terrain, or OutsideDomain.
+    [[nodiscard]] EnvironmentFieldStatus TryGetSampleWorldPosition(terrain::TerrainSampleAddress globalSample,
+                                                                   float64& outWorldXMetres,
+                                                                   float64& outWorldZMetres) const noexcept;
+
+    /// @brief Stored lattice sample nearest to a World XZ position; a midpoint resolves toward +X and +Z.
+    /// @param worldXMetres World X position in metres.
+    /// @param worldZMetres World Z position in metres.
+    /// @param outSample Written only on Success.
+    /// @return Success, NonFiniteInput, MissingRequiredSource without terrain, or OutsideDomain when the position lies
+    /// outside the stored extent.
+    [[nodiscard]] EnvironmentFieldStatus
+    TryFindNearestGridSample(float64 worldXMetres,
+                             float64 worldZMetres,
+                             terrain::TerrainSampleAddress& outSample) const noexcept;
+
     /// @brief Sample a scalar terrain or static climate channel at a World XZ position, in metres.
     ///
     /// Rejects Aspect and DrainageFlowDirection with InvalidArgument; use TrySampleAspect and TrySampleFlowDirection.

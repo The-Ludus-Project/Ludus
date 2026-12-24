@@ -1,11 +1,13 @@
 #pragma once
 
-// JSON source of EG1 biome definitions (*.biome.json) and project palettes (*.biomepalette.json): bounded reading,
-// schema upgrade and the canonical writer shared by the Editor and ludus-cook. Contract:
-// docs/architecture/environment-generation.md#biome-definitions-eg1-implemented.
+// JSON source of EG1 biome definitions (*.biome.json), project palettes (*.biomepalette.json) and EG2 classification
+// recipes (*.biomerecipe.json): bounded reading, schema upgrade and the canonical writer shared by the Editor and
+// ludus-cook. Contract: docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
+// docs/architecture/environment-generation.md#biome-classification-eg2-implemented.
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/content/procedural/biome/biome_classification.h>
 #include <ludus/content/procedural/biome/biome_definition.h>
 #include <ludus/foundation/containers/array.hpp>
 
@@ -21,6 +23,10 @@ inline constexpr usize MAX_BIOME_CATALOG_SOURCE_BYTES = usize{256} * 1024 * 1024
 inline constexpr std::string_view BIOME_DEFINITION_SUFFIX = ".biome.json";
 /// File name suffix of a project palette source.
 inline constexpr std::string_view BIOME_PALETTE_SUFFIX = ".biomepalette.json";
+/// File name suffix of a classification recipe source.
+inline constexpr std::string_view BIOME_RECIPE_SUFFIX = ".biomerecipe.json";
+/// Current schema version of classification recipe sources.
+inline constexpr uint32 BIOME_RECIPE_SCHEMA_VERSION = 1;
 
 /// @brief Outcome of reading one source.
 struct BiomeSourceReport final
@@ -69,6 +75,25 @@ TryReadBiomePaletteSource(std::string_view text, BiomePalette& outPalette, Biome
 /// @return InvalidArgument for a non-finite weight or invalid UTF-8; AllocationFailed when storage is unavailable.
 [[nodiscard]] BiomeStatus TryWriteBiomePaletteSource(const BiomePalette& palette,
                                                      foundation::Array<uint8>& outBytes) noexcept;
+
+/// @brief Read a classification recipe source.
+///
+/// Structure is checked here; references, ranges and duplicates are left to ValidateBiomeClassificationRecipe.
+/// @param text UTF-8 JSON, at most MAX_BIOME_SOURCE_BYTES.
+/// @param outRecipe Written only on success, with its sets in source order.
+/// @param outReport Always written; Failure names the JSON property on failure.
+/// @return InvalidSource for malformed text, an unknown member or an unsupported schema; CapacityExceeded beyond a
+/// bound; AllocationFailed when storage is unavailable.
+[[nodiscard]] BiomeStatus TryReadBiomeRecipeSource(std::string_view text,
+                                                   BiomeClassificationRecipe& outRecipe,
+                                                   BiomeSourceReport& outReport) noexcept;
+
+/// @brief Write a recipe as canonical JSON with biomes and constraints ordered by ID.
+/// @param recipe Any recipe with finite numbers; equal recipes up to set order produce equal bytes.
+/// @param outBytes Replaced on success; unchanged on failure.
+/// @return InvalidArgument for a non-finite number or invalid UTF-8; AllocationFailed when storage is unavailable.
+[[nodiscard]] BiomeStatus TryWriteBiomeRecipeSource(const BiomeClassificationRecipe& recipe,
+                                                    foundation::Array<uint8>& outBytes) noexcept;
 
 /// @brief Read the resources of a project asset catalog (assets/catalog.json) for a palette check.
 ///

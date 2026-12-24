@@ -2172,6 +2172,21 @@ struct EnvironmentFieldSetAccess final
         return EnvironmentFieldStatus::Success;
     }
 
+    /// Inclusive region of a grid whose sample (0, 0) is originSample.
+    [[nodiscard]] static TerrainSampleRegion GetRegion(TerrainSampleAddress originSample,
+                                                       const TerrainFieldGrid& grid) noexcept
+    {
+        return
+        {
+            .Minimum = originSample,
+            .Maximum =
+            {
+                .X = originSample.X + static_cast<int64>(grid.Columns) - 1,
+                .Z = originSample.Z + static_cast<int64>(grid.Rows) - 1,
+            },
+        };
+    }
+
     [[nodiscard]] static EnvironmentFieldStatus TryLocateGridSample(const EnvironmentFieldSet& fieldSet,
                                                                     TerrainSampleAddress globalSample,
                                                                     usize& outSampleIndex) noexcept
@@ -2475,6 +2490,67 @@ bool EnvironmentFieldSet::IsEmpty() const noexcept
         }
     }
     return true;
+}
+
+terrain::TerrainSampleRegion EnvironmentFieldSet::GetGridRegion() const noexcept
+{
+    return EnvironmentFieldSetAccess::GetRegion(mOriginSample, mGrid);
+}
+
+terrain::TerrainSampleRegion EnvironmentFieldSet::GetDomainRegion() const noexcept
+{
+    return EnvironmentFieldSetAccess::GetRegion(mDomainOriginSample, mDomainGrid);
+}
+
+EnvironmentFieldStatus EnvironmentFieldSet::TryGetSampleWorldPosition(
+    TerrainSampleAddress globalSample,
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): X precedes Z, as in every position.
+    float64& outWorldXMetres,
+    float64& outWorldZMetres) const noexcept
+{
+    if (HasTerrain() == false)
+    {
+        return EnvironmentFieldStatus::MissingRequiredSource;
+    }
+    const TerrainSampleRegion domain = GetDomainRegion();
+    if (globalSample.X < domain.Minimum.X || globalSample.X > domain.Maximum.X || globalSample.Z < domain.Minimum.Z ||
+        globalSample.Z > domain.Maximum.Z)
+    {
+        return EnvironmentFieldStatus::OutsideDomain;
+    }
+    outWorldXMetres =
+        mWorldOriginXMetres + (static_cast<float64>(globalSample.X) * static_cast<float64>(mGrid.SpacingXMetres));
+    outWorldZMetres =
+        mWorldOriginZMetres + (static_cast<float64>(globalSample.Z) * static_cast<float64>(mGrid.SpacingZMetres));
+    return EnvironmentFieldStatus::Success;
+}
+
+EnvironmentFieldStatus EnvironmentFieldSet::TryFindNearestGridSample(float64 worldXMetres,
+                                                                     float64 worldZMetres,
+                                                                     TerrainSampleAddress& outSample) const noexcept
+{
+    if (math::IsFinite(worldXMetres) == false || math::IsFinite(worldZMetres) == false)
+    {
+        return EnvironmentFieldStatus::NonFiniteInput;
+    }
+    if (HasTerrain() == false)
+    {
+        return EnvironmentFieldStatus::MissingRequiredSource;
+    }
+    const TerrainSampleRegion region = GetGridRegion();
+    const float64 sampleX = (worldXMetres - mWorldOriginXMetres) / static_cast<float64>(mGrid.SpacingXMetres);
+    const float64 sampleZ = (worldZMetres - mWorldOriginZMetres) / static_cast<float64>(mGrid.SpacingZMetres);
+    if (sampleX < static_cast<float64>(region.Minimum.X) || sampleX > static_cast<float64>(region.Maximum.X) ||
+        sampleZ < static_cast<float64>(region.Minimum.Z) || sampleZ > static_cast<float64>(region.Maximum.Z))
+    {
+        return EnvironmentFieldStatus::OutsideDomain;
+    }
+    outSample =
+    {
+        .X = static_cast<int64>(math::Floor(sampleX + 0.5)),
+        .Z = static_cast<int64>(math::Floor(sampleZ + 0.5)),
+    };
+    return EnvironmentFieldStatus::Success;
 }
 
 EnvironmentFieldStatus EnvironmentFieldSet::TrySampleScalar(EnvironmentFieldChannel channel,
