@@ -14,6 +14,7 @@ ludus_audio_tests
 ludus_best_effort_import_tests
 ludus_biome_cli_tests
 ludus_camera_allocation_tests
+ludus_climate_play
 ludus_configuration_cooker_tests
 ludus_containers_alloc_tests
 ludus_content_identity_tests
@@ -140,7 +141,6 @@ ludus_threading_startup_tests
 ludus_ui_allocation_tests
 ludus_ui_tests
 ludus_weather_format_tests
-ludus_climate_play
 ludus_weather_play
 ludus_world_agent_replay
 ludus_world_camera_view_tests
