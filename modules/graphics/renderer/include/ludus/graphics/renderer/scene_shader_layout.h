@@ -41,7 +41,9 @@
 #define LUDUS_SCENE_FAILURE_SURFACE_BUDGET 3    // More surface queries than scene_interface.surface_queries.
 #define LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET 4 // More visibility queries than scene_interface.visibility_queries.
 #define LUDUS_SCENE_FAILURE_LINE_BUDGET 5       // More line queries than scene_interface.line_queries.
-#define LUDUS_SCENE_FAILURE_INVALID_RAY 6       // A ray with a non-unit direction or an invalid distance range.
+// A ray with a non-unit direction or an invalid distance range, or a visibility ray at an EdgeHit whose contact with
+// the edge's faces or with another surface cannot be bounded (scene_edge_visibility.slang).
+#define LUDUS_SCENE_FAILURE_INVALID_RAY 6
 #define LUDUS_SCENE_FAILURE_TRAVERSAL 7         // The traversal could not finish, such as a full BVH stack.
 #define LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED 8  // The invocation's random stream ran out of dimensions.
 #define LUDUS_SCENE_FAILURE_INVALID_ARGUMENT 9  // A scene function received an out-of-range or degenerate input.
@@ -53,7 +55,7 @@
 // Reasons 15 to 30 belong to the layouts that include this header (metropolis_layout.h, photon_layout.h,
 // geometry_sampling_layout.h, wave_scene_layout.h, renderer_gpu_preview_layout.h).
 // A scene query v2 hit record or interaction from another scene generation, with an unknown representation or
-// codec, or with a malformed payload (scene_query.slang).
+// codec, or with a malformed payload (scene_query.slang), or a stale, edited or incomplete EdgeHit.
 #define LUDUS_SCENE_FAILURE_HIT_RECORD 31
 #define LUDUS_SCENE_FAILURE_AUTHORED_FIRST 32
 #define LUDUS_SCENE_FAILURE_REASON_COUNT 64

@@ -299,6 +299,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
         src/internal/render_target_reader.h src/render_target_reader.cpp
+        src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
+        src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
     list(APPEND editor_viewport_sources src/internal/play_viewport_source.h src/play_viewport_source.cpp)
@@ -409,6 +411,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_query.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_visibility.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"

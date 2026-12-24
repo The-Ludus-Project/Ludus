@@ -9,6 +9,7 @@
 #include "internal/profile.h"
 #include "internal/raster.h"
 #include "internal/resources.h"
+#include "internal/shader_features.h"
 #include "internal/storage.h"
 #include "internal/surface.h"
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -280,6 +281,7 @@ void Complete(uint32 token, StartupError error, const BackendLimits& limits) noe
         .MaxUniformBuffers = static_cast<uint32>(RESOURCE_CAPACITY),
         .MaxPipelines = static_cast<uint32>(RESOURCE_CAPACITY),
         .MaxDrawsPerFrame = 1,
+        .HasShaderFloat64 = limits.HasShaderFloat64,
     };
     GetSession().Startup.State = StartupState::Ready;
 }
@@ -806,6 +808,14 @@ ResourceStatus internal::CreateShader(const ShaderDescription& description, Shad
         validArtifact == false)
     {
         return ResourceStatus::InvalidDescription;
+    }
+    if (GetSession().Startup.State == StartupState::Ready)
+    {
+        const RasterStatus features = CheckShaderFeatures(description, GetSession().Startup);
+        if (features != RasterStatus::Ready)
+        {
+            return features == RasterStatus::Unsupported ? ResourceStatus::Failed : ResourceStatus::InvalidDescription;
+        }
     }
     usize slot = 0;
     const ResourceStatus admission = Allocate(GetResources().Shaders, slot);

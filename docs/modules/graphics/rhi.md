@@ -70,6 +70,39 @@ build-time profile; devices still negotiate ordinary compute before execution.
 
 Neither compiler tools nor probe headers are installed as engine dependencies.
 
+## Native float64 shaders
+
+Vulkan enables `VkPhysicalDeviceFeatures::shaderFloat64` when the selected
+adapter advertises it. Direct3D 12 requires shader model 6.0 for the SDK's
+DXIL and a successful `D3D12_FEATURE_D3D12_OPTIONS` query with
+[`DoublePrecisionFloatShaderOps`](https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_feature_data_d3d12_options)
+set. This covers both basic and extended doubles. Neither backend requires
+64-bit integer support for [Complex64](../foundation/math.md#ownership-and-precision).
+
+- Set `DeviceDescription::Required.HasShaderFloat64` to refuse unsupported
+  devices with `DeviceStatus::Unsupported`. Set `Required.Compute` separately
+  for compute workloads.
+- To keep a portable program available, set `Preferred.HasShaderFloat64`
+  and check `DeviceInfo::Enabled.HasShaderFloat64` after startup. The same
+  feature is visible in `StartupInfo::Capabilities.HasShaderFloat64`.
+  Metal, WebGPU and WebGL 2 report false. Select an explicitly authored
+  `float32` or `Complex32` variant on these devices.
+- For standalone reflected stages use, for example,
+  `ludus_compile_shader(TARGET optics NAME field SOURCE field.lusl COMPUTE ComputeMain NATIVE_FLOAT64)`.
+  The flag also works with `RASTER` and suppresses the browser outputs on
+  Vulkan. Render graphs select the `spirv` or `dxil` profile directly.
+  The flag changes which artifacts are built. The device still checks the
+  actual binary, including shaders supplied outside CMake.
+
+Before publishing a shader or queuing native preparation, the RHI checks
+SPIR-V `OpCapability Float64` or the DXIL `SFI0` doubles and double-extension
+bits. Missing or malformed DXIL feature data returns `InvalidDescription`.
+If the device lacks the feature, `CreateRasterShader` (including compute)
+and `CreateRayQueryProgram` return `RasterStatus::Unsupported`. Fullscreen
+`CreateShader` returns `ResourceStatus::Failed`. The handle stays empty.
+Select a supporting adapter or rebuild with an explicit lower-precision
+variant. The engine never narrows the shader or dispatches a CPU substitute.
+
 ## Migrate synchronous BeginFrame and EndFrame calls
 
 [PR #2086](https://github.com/The-Ludus-Project/Ludus/pull/2086) removed the

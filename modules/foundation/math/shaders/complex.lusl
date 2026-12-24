@@ -8,7 +8,8 @@ extern slang "math.slang"
     static const float64 INV_TAU_F64;
     static const float64 TAU_F64;
     static const float64 LN_2_F64;
-    float64 ldexp(float64 value, int32 exponent);
+    void asuint(float64 value, out uint32 outLow, out uint32 outHigh);
+    float64 asdouble(uint32 low, uint32 high);
     float32 ComputeArctangent(float32 value);
 };
 
@@ -138,6 +139,38 @@ float64 ComputeComplexSquaredMagnitude64(Complex64 value)
 {
     return value.Real * value.Real + value.Imaginary * value.Imaginary;
 }
+// DXC lowers sqrt, round and ldexp through float32. Work on the two binary64 words
+// without requiring 64-bit integer arithmetic. Halving the biased high word and
+// restoring half the bias seeds Newton iteration within 7% for normal inputs.
+static const uint32 COMPLEX_EXPONENT_SHIFT = 20;
+static const int32 COMPLEX_EXPONENT_BIAS = 1023;
+static const int32 COMPLEX_ROOT_ITERATIONS = 5;
+static const float64 COMPLEX_SUBNORMAL_ROOT_SCALE = 134217728.0;
+float64 ComputeComplexScalarRoot64(float64 value)
+{
+    if (value == 0)
+        return 0;
+    uint32 low;
+    uint32 high;
+    asuint(value = value, outLow => low, outHigh => high);
+    bool isSubnormal = (high >> COMPLEX_EXPONENT_SHIFT) == 0;
+    if (isSubnormal == true)
+    {
+        value *= COMPLEX_SUBNORMAL_ROOT_SCALE * COMPLEX_SUBNORMAL_ROOT_SCALE;
+        asuint(value = value, outLow => low, outHigh => high);
+    }
+    uint32 unit = uint32(COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT;
+    float64 root = asdouble(0, (high + unit) >> 1);
+    for (int32 i = 0; i < COMPLEX_ROOT_ITERATIONS; ++i)
+        root = 0.5 * (root + value / root);
+    return isSubnormal == true ? root / COMPLEX_SUBNORMAL_ROOT_SCALE : root;
+}
+
+int32 RoundComplexReduction64(float64 value)
+{
+    return int32(value < 0 ? value - 0.5 : value + 0.5);
+}
+
 /// Scaled Euclidean modulus.
 float64 ComputeComplexMagnitude64(Complex64 value)
 {
@@ -145,7 +178,7 @@ float64 ComputeComplexMagnitude64(Complex64 value)
     if (scale == 0)
         return 0;
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
-    return scale * sqrt(ComputeComplexSquaredMagnitude64(reduced));
+    return scale * ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
 }
 /// Principal square root. Both signs of zero on the negative axis select positive imaginary.
 Complex64 ComputeComplexSquareRoot64(Complex64 value)
@@ -154,7 +187,8 @@ Complex64 ComputeComplexSquareRoot64(Complex64 value)
     if (scale == 0)
         return MakeComplex64(0, 0);
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
-    float64 major = sqrt(scale) * sqrt((sqrt(ComputeComplexSquaredMagnitude64(reduced)) + abs(reduced.Real)) / 2);
+    float64 magnitude = ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
+    float64 major = ComputeComplexScalarRoot64(scale) * ComputeComplexScalarRoot64((magnitude + abs(reduced.Real)) / 2);
     if (value.Real >= 0)
         return MakeComplex64(major, value.Imaginary / (2 * major));
     return MakeComplex64(abs(value.Imaginary) / (2 * major), value.Imaginary < 0 ? -major : major);
@@ -258,7 +292,7 @@ float64 ComputeComplexPhase64(Complex64 value)
     float64 y = abs(value.Imaginary);
     float64 ratio = min(x, y) / max(x, y);
     for (int32 i = 0; i < COMPLEX_HALF_ANGLES; ++i)
-        ratio = ratio / (1.0 + sqrt(1.0 + ratio * ratio));
+        ratio = ratio / (1.0 + ComputeComplexScalarRoot64(1.0 + ratio * ratio));
     float64 term = ratio;
     float64 angle = term;
     for (int32 i = 1; i < COMPLEX_ATAN_TERMS; ++i)
@@ -278,7 +312,7 @@ static const int32 COMPLEX_CIRCULAR_TERMS = 13;
 /// Nonnegative radius and phase in radians. Requires native FP64. Reduce long paths before calling.
 Complex64 MakeComplexPolar64(float64 radius, float64 phase)
 {
-    float64 angle = phase - round(phase * INV_TAU_F64) * TAU_F64;
+    float64 angle = phase - float64(RoundComplexReduction64(phase * INV_TAU_F64)) * TAU_F64;
     bool isReflected = abs(angle) > HALF_PI_F64;
     if (isReflected == true)
         angle = (angle < 0 ? -PI_F64 : PI_F64) - angle;
@@ -296,15 +330,18 @@ Complex64 MakeComplexPolar64(float64 radius, float64 phase)
     }
     return MakeComplex64(radius * (isReflected == true ? -cosine : cosine), radius * sine);
 }
-// Reduce to half a natural log of two, then restore the binary exponent with ldexp.
+// Reduce to half a natural log of two, then restore the binary exponent in two normal factors.
 static const int32 COMPLEX_EXPONENTIAL_TERMS = 15;
 /// Natural exponential for representable normal exp(real), with imaginary argument in radians. Requires native FP64.
 Complex64 ComputeComplexExponential64(Complex64 value)
 {
-    float64 exponent = round(value.Real / LN_2_F64);
-    float64 reduced = value.Real - exponent * LN_2_F64;
+    int32 exponent = RoundComplexReduction64(value.Real / LN_2_F64);
+    float64 reduced = value.Real - float64(exponent) * LN_2_F64;
     float64 radius = 1.0;
     for (int32 i = COMPLEX_EXPONENTIAL_TERMS; i > 0; --i)
         radius = 1.0 + reduced * radius / float64(i);
-    return MakeComplexPolar64(ldexp(radius, int32(exponent)), value.Imaginary);
+    int32 halfExponent = exponent / 2;
+    float64 first = asdouble(0, uint32(halfExponent + COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT);
+    float64 second = asdouble(0, uint32(exponent - halfExponent + COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT);
+    return MakeComplexPolar64((radius * first) * second, value.Imaginary);
 }

@@ -39,6 +39,10 @@ public:
                              graphics::rhi::TextureHandle texture,
                              foundation::uint32 width,
                              foundation::uint32 height);
+    /// As Begin, with a top-oriented source rectangle in mip zero.
+    [[nodiscard]] bool BeginRegion(graphics::rhi::DeviceHandle device,
+                                   graphics::rhi::TextureHandle texture,
+                                   const graphics::rhi::TextureRegion& region);
     /// Collect completed bands and optionally issue more, without waiting.
     /// @param shouldRequestBands False yields shared staging capacity while retaining the unfinished image.
     [[nodiscard]] OffscreenReadStatus Poll(bool shouldRequestBands = true) noexcept;
@@ -66,6 +70,7 @@ private:
     graphics::rhi::DeviceHandle mDevice{};
     graphics::rhi::TextureHandle mTexture{};
     QImage mImage;
+    graphics::rhi::TextureRegion mRegion{};
     Band mBands[MAX_BANDS_IN_FLIGHT]{};
     foundation::uint32 mBandsAllowed = 0;
     foundation::uint32 mRowsPerBand = 0;

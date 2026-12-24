@@ -648,7 +648,11 @@ def main():
     parser.add_argument("--shader-debug", action="store_true", help="request standard debug information for a graph stage")
     parser.add_argument("--line-map", action="store_true",
                         help="also write the WGSL or SPIR-V graph stage's source line information (editor Target Code)")
+    parser.add_argument('--native-float64', action='store_true',
+                        help='Build a native SPIR-V or DXIL stage without portable browser artifacts')
     args = parser.parse_args()
+    if args.native_float64 and (args.metal or args.graph_stage or not (args.raster or args.compute) or args.spirv_cross):
+        parser.error('--native-float64 requires Vulkan or D3D12 raster or compute. Use float32/Complex32 on other targets.')
     if args.shader_debug and not args.graph_stage:
         parser.error('--shader-debug requires --graph-stage')
     if args.line_map and not args.graph_stage:

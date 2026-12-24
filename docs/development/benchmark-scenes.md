@@ -1094,6 +1094,8 @@ those interfaces leave their distribution unspecified in the source.
 The mesh fixture needs a transport integrator. The analytic panel graph
 cannot sample it directly. Compare methods with identical converted inputs,
 depth and filtering. The SMS paper's path filter is separate from its scene.
+RT1 does not resolve the slab's caustic at a practical budget. See
+[which sampler it needs](#which-sampler-the-sms-slab-needs) before comparing methods.
 
 To verify the checked-in files and all five imports offline, use Python 3.10+
 and a built `ludus-cook`. The optional second command recreates the assets from
@@ -1281,6 +1283,68 @@ an Intel UHD Graphics 620. The bare filament uses 256 samples per pixel.
 
 Metal, D3D12, WebGPU and native ray queries were not run for this study. The
 [GPU coverage ledger](gpu-coverage-ledger.md#ledger) lists them.
+
+### Which sampler the SMS slab needs
+
+The [double-refractive slab](#import-rough-flower-and-the-double-refractive-slab)
+is the showcase for sampling light through smooth glass in Zeltner, Georgiev and
+Jakob's *Specular Manifold Sampling* ([Figure 18 and §§5.5–5.6](https://doi.org/10.1145/3386569.3392408)).
+The paper compares its method with path tracing and an earlier manifold method,
+but not with tracing from the light. This check tests light tracing on the slab.
+
+**Try light tracing first where the camera sees the floor directly.** Consider a
+manifold sampler for the floor seen through the glass. That is 19% of
+the frame, and light paths cannot connect to the camera there.
+
+Values are linear luminance means of the imported scene at 128 × 128 and depth 8,
+with 95% intervals. The two runs used similar CPU time.
+
+| Region | RT1, 384 spp, 31 CPU s | Light, 4.8 million particles, 45 CPU s |
+| --- | --- | --- |
+| Caustic, brightest 10% of the floor | 0.0170 ±71% | 0.03132 ±0.49% |
+| Rest of the floor | 0.00457 ±68% | 0.00451 ±0.40% |
+| Floor seen through the glass | 0.0268 ±100% | Not estimated |
+
+One path supplied a third of RT1's caustic light. Its error is
+too uncertain to quote an exact speedup, but per-pixel variance at equal CPU time was
+thousands of times higher than for light tracing.
+
+RT1 is also too noisy here to confirm the light tracer. A control made the lamp
+10 times wider and 100 times dimmer, so camera paths could find it through the
+same glass:
+
+| Region, wide lamp | RT1 | Light | Difference |
+| --- | --- | --- | --- |
+| Whole floor | 0.1295 ±0.95% | 0.1296 ±0.39% | 0.04% |
+| Same caustic pixels | 0.0252 ±8.8% | 0.0255 ±0.88% | 1.4% |
+
+The control supports the light tracer on this glass. It does not make the
+original slab a target under the [rules above](#how-a-region-qualifies),
+because RT1 never resolved the small lamp. No manifold sampler ran here, so the
+check does not rank one against light tracing.
+[#1956](https://github.com/The-Ludus-Project/Ludus/issues/1956) owns that comparison, and
+[#3760](https://github.com/The-Ludus-Project/Ludus/issues/3760) owns light tracing in RT1.
+
+The check ran on 23 December 2026 at `3188f779a` on an Apple M5 CPU. It is
+exploratory and sits outside the frozen study. The caustic pixels came from a separate pilot
+(seed 900000, 4 batches of 200,000 particles). Costs are process CPU time because
+other work was running. As a tool check, two published chandelier batches
+were reproduced to 1 part in 10⁸.
+
+To repeat it, build the two tools as below, then cook the slab and run each strategy:
+
+```bash
+"$B/modules/content/scene_cook/ludus-cook" pbrt tests/scenes/specular_transport/SMS-Figure18/scene-v4.pbrt out/slab
+mkdir -p out/slab-camera out/slab-light
+"$B/modules/graphics/renderer/ludus_reference_target_study" out/slab out/slab-camera camera \
+  width=128 height=128 depth=8 samples=24 batches=16 seed=1000
+"$B/modules/graphics/renderer/ludus_reference_target_study" out/slab out/slab-light light \
+  width=128 height=128 depth=8 samples=300000 batches=16 seed=2000
+```
+
+For the control, scale the four corners in `light.ply` by 10 about their centre and
+set the radiance to 62.5. It used seeds 3000 and 4000 with 24 samples per pixel
+and 80,000 particles per batch.
 
 ### Reproduce the study
 

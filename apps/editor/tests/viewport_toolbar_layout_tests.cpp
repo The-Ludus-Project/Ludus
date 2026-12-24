@@ -348,7 +348,8 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
                        QStringLiteral("Force raster (local diagnostic)")};
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     // The RG4b recording switches follow the renderer fallback.
-    labels << QStringLiteral("Ordered graph") << QStringLiteral("Merge passes") << QStringLiteral("Debug text");
+    labels << QStringLiteral("Ordered graph") << QStringLiteral("Merge passes") << QStringLiteral("Debug text")
+           << QStringLiteral("World Graph");
 #endif
     CHECK(GetMenuLabels(*menu) == labels);
     // Every switch keeps its own tooltip, so a hovered row says what it does as its old button did.

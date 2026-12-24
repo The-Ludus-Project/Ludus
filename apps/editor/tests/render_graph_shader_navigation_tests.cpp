@@ -681,6 +681,30 @@ TEST_CASE("RW3 reveals both directions of a paired binding and returns to the or
     CHECK(workspace.GetDocument().GetRevision() == revision);
 }
 
+TEST_CASE("RW3 a workspace closes after the Code area that shows its pass bindings", "[editor][render-graph][rw3]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    // The main window may destroy its Code area first, as this scope does. The bindings go with it, and
+    // AddressSanitizer reports a workspace that still reads them.
+    RendererWorkspace workspace(ToolingPaths{});
+    CodeEditorArea code;
+    workspace.SetCodeEditorArea(code);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    EnterInstance(workspace.GetCanvas(), QStringLiteral("transport"));
+    SelectOnCanvas(workspace.GetCanvas(), TRACE);
+    QString reason;
+    REQUIRE(
+        workspace.OpenShaderStage(LIBRARY, LIBRARY_CONFIGURATION, TRACE, QStringLiteral("ray_generation"), reason) ==
+        true);
+    const QComboBox* bindingsOrNull = code.findChild<QComboBox*>(QStringLiteral("shaderApiBindings"));
+    REQUIRE(bindingsOrNull != nullptr);
+    CHECK(bindingsOrNull->count() > 0);
+    CHECK(workspace.SetShaderPinned(true) == true);
+}
+
 TEST_CASE("RW3 Details previews the named access repair and commits the linked pass and shader together",
           "[editor][render-graph][rw3]")
 {

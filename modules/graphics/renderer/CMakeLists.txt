@@ -98,7 +98,8 @@ else()
 endif()
 target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
     src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
-    src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp)
+    src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp
+    src/scene_edge_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/reference_sky.cpp)
 add_library(Ludus::GraphicsRenderer ALIAS ludus_graphics_renderer)
 install(FILES "${PROJECT_SOURCE_DIR}/third_party/pbrt/LICENSE.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses" RENAME pbrt-LICENSE)
@@ -177,7 +178,7 @@ install(TARGETS ludus_graphics_renderer EXPORT LudusTargets ARCHIVE DESTINATION 
 # Source is cooked by the existing installed shader helper; no runtime compiler dependency.
 install(FILES include/ludus/graphics/renderer/detail/deferred_binding_slots.inc
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ludus/graphics/renderer/detail")
-install(FILES "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/conductor_spectrum.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material_program.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/scene_data.h" include/ludus/graphics/renderer/scene_shader_layout.h include/ludus/graphics/renderer/scene_query_layout.h include/ludus/graphics/renderer/lighting_layout.h include/ludus/graphics/renderer/deferred_layout.h include/ludus/graphics/renderer/detail/deferred_binding_slots.inc shaders/renderer_deferred_fullscreen.slang shaders/renderer_atmosphere.lusl shaders/renderer_atmosphere_layout.luslh include/ludus/graphics/renderer/lighting_layout.luslh shaders/renderer_atmosphere_layout.h shaders/renderer_atmosphere_transport.slang shaders/renderer_atmosphere_celestial.slang shaders/renderer_atmosphere_surface.slang shaders/renderer_cloud_layer.slang shaders/renderer_aurora_layer.slang shaders/renderer_voxel_cloud.slang shaders/renderer_mesh_lights.slang shaders/renderer_deferred_depth.lusl shaders/recipes.json shaders/renderer_light_transformer_query.slang "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_encoder_layout.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_layout.h" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/shaders/point_search.slang" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/include/ludus/foundation/geometry/detail/point_search_layout.h" shaders/renderer_gpu_preview_layout.h shaders/scene_shader.slang shaders/stochastic_reuse.slang shaders/primary_hit_record.slang shaders/scene_query.slang shaders/emitter_chord.slang shaders/scene_edge_hit.slang shaders/geometry_sampling_layout.h shaders/photon_layout.h shaders/scene_payload.slang shaders/visibility_buffer.slang shaders/ray_shader.slang shaders/ray_shader.luslh shaders/scene_shader.luslh shaders/scene_payload.luslh shaders/scene_triangle_queries.luslh shaders/ray_triangle_loop.slang shaders/ray_line_visibility.slang shaders/ray_bvh_nodes.slang shaders/ray_bvh_box.slang shaders/ray_bvh_traversal.slang shaders/renderer_flat.lusl shaders/renderer_composite.lusl shaders/renderer_sdr_composite.lusl shaders/renderer_overlay.lusl shaders/renderer_selection_mask.lusl shaders/renderer_selection_outline.lusl shaders/renderer_grid.lusl shaders/renderer_material.lusl shaders/probe_volume_layout.h shaders/renderer_shadow.lusl shaders/renderer_output.lusl shaders/display_tone_mapping.slang shaders/renderer_gpu_preview.slang shaders/renderer_gpu_preview_software.slang shaders/renderer_gpu_preview_visibility_full.slang shaders/renderer_gpu_preview_hit_cached.slang shaders/renderer_gpu_preview_group32.slang shaders/renderer_gpu_preview_group64.slang shaders/renderer_gpu_preview_group128.slang shaders/renderer_gpu_preview_group8x8.slang shaders/renderer_gpu_preview_image.lusl shaders/renderer_reference.lusl shaders/renderer_reference_strand.lusl shaders/renderer_reference_strand_bridge.slang shaders/renderer_reference_strand_bridge.luslh shaders/reference_fiber.slang shaders/reference_fiber_layout.h shaders/reference_strand_scene.slang shaders/reference_strand_intersection.slang shaders/reference_strand_layout.h shaders/reference_strand_layout.luslh shaders/renderer_reference_optical.lusl shaders/renderer_reference_repeat_closest.lusl shaders/renderer_reference_repeat_visibility.lusl shaders/renderer_reference_permuted.lusl shaders/renderer_reference_transport.luslh shaders/renderer_reference_bindings.slang shaders/renderer_reference_bindings.luslh shaders/renderer_reference_optical_bindings.slang shaders/renderer_reference_optical_bindings.luslh shaders/renderer_reference_sky_layout.luslh shaders/ggx_albedo_table_layout.luslh shaders/wave_connection_layout.luslh shaders/wave_sampling_layout.luslh shaders/renderer_reference_layout.h shaders/metropolis_layout.h shaders/reference_light_sampling.slang shaders/renderer_surface_functions.slang shaders/renderer_eye.slang shaders/material_scattering.slang shaders/material_program.slang shaders/coated_diffuse.slang shaders/dielectric.slang shaders/reference_medium.slang shaders/reference_subsurface.slang shaders/coated_diffuse_layout.h shaders/renderer_environment_layout.h shaders/renderer_lit.lusl shaders/renderer_clear_coat_trial.lusl shaders/renderer_lit.luslh shaders/renderer_deferred_material.lusl shaders/renderer_deferred_lighting.lusl shaders/renderer_deferred_lighting_bindings.slang shaders/renderer_lit_bindings.slang shaders/renderer_environment_layout.luslh shaders/probe_volume_layout.luslh shaders/ltc_table.slang shaders/ltc_table_layout.h shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+install(FILES "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/conductor_spectrum.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material.h" "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/material_program.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/scene_data.h" include/ludus/graphics/renderer/scene_shader_layout.h include/ludus/graphics/renderer/scene_query_layout.h include/ludus/graphics/renderer/lighting_layout.h include/ludus/graphics/renderer/deferred_layout.h include/ludus/graphics/renderer/detail/deferred_binding_slots.inc shaders/renderer_deferred_fullscreen.slang shaders/renderer_atmosphere.lusl shaders/renderer_atmosphere_layout.luslh include/ludus/graphics/renderer/lighting_layout.luslh shaders/renderer_atmosphere_layout.h shaders/renderer_atmosphere_transport.slang shaders/renderer_atmosphere_celestial.slang shaders/renderer_atmosphere_surface.slang shaders/renderer_cloud_layer.slang shaders/renderer_aurora_layer.slang shaders/renderer_voxel_cloud.slang shaders/renderer_mesh_lights.slang shaders/renderer_deferred_depth.lusl shaders/recipes.json shaders/renderer_light_transformer_query.slang "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_encoder_layout.h" "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_layout.h" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/shaders/point_search.slang" "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/include/ludus/foundation/geometry/detail/point_search_layout.h" shaders/renderer_gpu_preview_layout.h shaders/scene_shader.slang shaders/stochastic_reuse.slang shaders/primary_hit_record.slang shaders/scene_query.slang shaders/emitter_chord.slang shaders/scene_edge_hit.slang shaders/scene_edge_visibility.slang shaders/geometry_sampling_layout.h shaders/photon_layout.h shaders/scene_payload.slang shaders/visibility_buffer.slang shaders/ray_shader.slang shaders/ray_shader.luslh shaders/scene_shader.luslh shaders/scene_payload.luslh shaders/scene_triangle_queries.luslh shaders/ray_triangle_loop.slang shaders/ray_line_visibility.slang shaders/ray_bvh_nodes.slang shaders/ray_bvh_box.slang shaders/ray_bvh_traversal.slang shaders/renderer_flat.lusl shaders/renderer_composite.lusl shaders/renderer_sdr_composite.lusl shaders/renderer_overlay.lusl shaders/renderer_selection_mask.lusl shaders/renderer_selection_outline.lusl shaders/renderer_grid.lusl shaders/renderer_material.lusl shaders/probe_volume_layout.h shaders/renderer_shadow.lusl shaders/renderer_output.lusl shaders/display_tone_mapping.slang shaders/renderer_gpu_preview.slang shaders/renderer_gpu_preview_software.slang shaders/renderer_gpu_preview_visibility_full.slang shaders/renderer_gpu_preview_hit_cached.slang shaders/renderer_gpu_preview_group32.slang shaders/renderer_gpu_preview_group64.slang shaders/renderer_gpu_preview_group128.slang shaders/renderer_gpu_preview_group8x8.slang shaders/renderer_gpu_preview_image.lusl shaders/renderer_reference.lusl shaders/renderer_reference_strand.lusl shaders/renderer_reference_strand_bridge.slang shaders/renderer_reference_strand_bridge.luslh shaders/reference_fiber.slang shaders/reference_fiber_layout.h shaders/reference_strand_scene.slang shaders/reference_strand_intersection.slang shaders/reference_strand_layout.h shaders/reference_strand_layout.luslh shaders/renderer_reference_optical.lusl shaders/renderer_reference_repeat_closest.lusl shaders/renderer_reference_repeat_visibility.lusl shaders/renderer_reference_permuted.lusl shaders/renderer_reference_transport.luslh shaders/renderer_reference_bindings.slang shaders/renderer_reference_bindings.luslh shaders/renderer_reference_optical_bindings.slang shaders/renderer_reference_optical_bindings.luslh shaders/renderer_reference_sky_layout.luslh shaders/ggx_albedo_table_layout.luslh shaders/wave_connection_layout.luslh shaders/wave_sampling_layout.luslh shaders/renderer_reference_layout.h shaders/metropolis_layout.h shaders/reference_light_sampling.slang shaders/renderer_surface_functions.slang shaders/renderer_eye.slang shaders/material_scattering.slang shaders/material_program.slang shaders/coated_diffuse.slang shaders/dielectric.slang shaders/reference_medium.slang shaders/reference_subsurface.slang shaders/coated_diffuse_layout.h shaders/renderer_environment_layout.h shaders/renderer_lit.lusl shaders/renderer_clear_coat_trial.lusl shaders/renderer_lit.luslh shaders/renderer_deferred_material.lusl shaders/renderer_deferred_lighting.lusl shaders/renderer_deferred_lighting_bindings.slang shaders/renderer_lit_bindings.slang shaders/renderer_environment_layout.luslh shaders/probe_volume_layout.luslh shaders/ltc_table.slang shaders/ltc_table_layout.h shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES
     shaders/renderer_lusl_layout_probe.lusl
     shaders/renderer_gpu_preview_layout.luslh
@@ -439,6 +440,7 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_shader_tests.cpp
         tests/scene_query_oracle_tests.cpp
         tests/scene_edge_hit_tests.cpp
+        tests/scene_edge_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
         tests/ltc_table_tests.cpp
@@ -481,11 +483,12 @@ if(LUDUS_BUILD_TESTS)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     # The skin exit reuse study reads the engine's character bust.
     target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
-    # The scene query v2 and checked edge fixtures' case tables and scene constants (scene_query_cases.h,
-    # edge_hit_cases.h).
+    # The scene query v2, checked edge and edge visibility fixtures' case tables and scene constants
+    # (scene_query_cases.h, edge_hit_cases.h, edge_visibility_cases.luslh).
     target_include_directories(ludus_renderer_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders"
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_hit/main_shaders")
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_hit/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility/main_shaders")
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
     # This case matches the reference backend's reported API to the SDR composite's native artifact.
@@ -548,11 +551,37 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
-        tests/render_graph_scene_query_tests.cpp tests/render_graph_edge_hit_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+        tests/render_graph_scene_query_tests.cpp tests/render_graph_edge_hit_tests.cpp
+        tests/render_graph_edge_visibility_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
         LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
+endif()
+if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
+    add_executable(ludus_native_float64_tests tests/native_float64_tests.cpp)
+    target_link_libraries(ludus_native_float64_tests PRIVATE Ludus::GraphicsRhi Ludus::FoundationMath
+        Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_native_float64_tests)
+    ludus_enable_test_exceptions(ludus_native_float64_tests)
+    target_compile_definitions(ludus_native_float64_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    if(WIN32)
+        ludus_configure_win32_target(ludus_native_float64_tests)
+        ludus_attach_d3d12_agility(ludus_native_float64_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+            "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+    endif()
+    ludus_add_software_vulkan_thread_stack(ludus_native_float64_tests)
+    ludus_compile_shader(TARGET ludus_native_float64_tests NAME native_float64 NATIVE_FLOAT64
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_float64.lusl" COMPUTE ComputeMain
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_float64_layout.h")
+    add_test(NAME ludus_native_float64 COMMAND ludus_native_float64_tests "[reference-compute]")
+    set_tests_properties(ludus_native_float64 PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
 if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
@@ -2832,6 +2861,23 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     endforeach()
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_hit_tests.cpp)
     target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_hit_source}/main_shaders")
+    # Edge visibility (issue 3942): both legs of a diffraction path against the CPU twin and an independent trace, once
+    # per traversal strategy, by position in Slang and by name in LUSL.
+    set(edge_visibility_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility")
+    set(edge_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edge_visibility")
+    ludus_stage_render_graph_fixture("${edge_visibility_source}" "${edge_visibility_staged}")
+    foreach(configuration IN ITEMS Bvh Loop Native)
+        string(TOLOWER "${configuration}" configuration_suffix)
+        string(TOUPPER "${configuration}" configuration_definition)
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_edge_visibility_${configuration_suffix}
+            MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET rg2_edge_visibility_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH
+            edge_visibility_package_directory)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_EDGE_VISIBILITY_${configuration_definition}_DIRECTORY=\"${edge_visibility_package_directory}\"")
+    endforeach()
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_visibility_tests.cpp)
+    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${edge_visibility_source}/main_shaders")
     # The point-line PL3 parity oracle: a staged graph cooked again with scene_interface.line_traversal
     # "TriangleLoop", so the GPU tests compare the default BVH line walk with the linear scan.
     function(ludus_stage_line_scan_variant staged destination)

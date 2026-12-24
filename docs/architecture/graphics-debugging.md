@@ -1396,6 +1396,122 @@ replay with an author and a second reviewer, the stale hosted target at arming
 time, World navigation, resize and edits during capture, and a reviewer run of
 the handoff note.
 
+### Compare a missing draw with a rejected mask
+
+For [#3854](https://github.com/The-Ludus-Project/Ludus/issues/3854), the
+[missing-mesh investigation](../development/editor-workspace.md#diagnose-a-missing-mesh-in-a-vulkan-capture)
+uses two edits to the same scene. The red panel and green backing have
+different index counts. A green pixel alone cannot tell you which edit was
+made.
+
+On a Mac with a display, build the Development Editor with native preview,
+`ludus_editor_tests`, `ludus_first_person_player` and `luslc`. From the source root,
+run the following command with a fresh output directory. Leave the mouse
+and keyboard idle during Play.
+
+```sh
+build="$PWD/out/build/macos-clang-development"
+LUDUS_LUSLC="$build/tools/luslc/luslc" python3 apps/editor/tests/capture_missing_mesh.py \
+  "$build/apps/editor/ludus_editor_tests" out/mesh-comparison
+```
+
+The runner imports a glTF into disposable copies of the first-Play World.
+It keeps the floor, sun and unrotated entrance spawn, fixes the viewport
+widget and uses Play's finite projection. It captures the selected World,
+then requests the player's own frame through the hosted channel. If hosted
+replay fails, record the viewer error and repeat with `--standalone` and
+another output directory. The separate window can have a different extent.
+Compare the three controls within one route.
+
+Give the reviewer only `review/`. Keep the projects, original manifests and
+`key.json` with the operator. Before reading the key, the reviewer should:
+
+1. Verify each bundle with `ludus capture verify`. Record its ID, World,
+   target role, producer identity and captured frame. For hosted Play, record
+   the generation and Present sequence too.
+2. Open a copy of the returned trace in Xcode. Inspect `Main/raster/draw` →
+   `Deferred/Material`. Find the triangle by its indices and input positions,
+   even if it changes draw order. Check its clip positions, viewport, scissor,
+   cull mode, sampled alpha and mask threshold. Inspect all draws before
+   reporting an omission.
+3. Record the center depth after material rendering and color after lighting.
+   Classify each frame and cite the draw or explain its absence. Compare with
+   the key only after recording all answers. Reject a comparison if the
+   projection, extent, lighting or graph changed between controls.
+
+#### Metal observations
+
+On 2026-12-23 the Development run used a physical Apple M5, macOS 26.6
+(25G72), Metal 373.7 and Xcode 27.3 (27C47). The focused test linked
+Editor and player build inputs from `104343cee8835a1c0c78d01f513c6b762380ad91`.
+The Editor default and Play raster packages shared graph generation
+`3d08fe9b8e74149fec820a8979bde7ed2fa3b19078b235b6b746228d3a22547b`.
+
+The foreground is a single instance with UInt32 indices `0, 1, 2`.
+Its mesh positions are `(-0.8, 0.9, -2)`, `(0.8, 0.9, -2)` and
+`(0, 2.4, -2)` in metres with an identity placement. The green quad at
+Z = −4 and the floor each have six indices. Both authored panel materials
+use glTF `MASK` with alpha 0.5. At the low threshold the
+[cooker](https://github.com/The-Ludus-Project/Ludus/blob/104343cee8835a1c0c78d01f513c6b762380ad91/modules/content/scene_cook/src/importers/best_effort_import.cpp#L721)
+can prove every texel survives and selects opaque coverage. Raising the
+threshold enables the discard path. In that draw the red texel's alpha
+128/255 is below 0.75. The panel then contributes neither depth nor color.
+
+The eye was at (0, 1.6, 0) looking down −Z with a 45° vertical field of
+view, near 0.05 m and far 10,000 m. The directional sun kept intensity 3
+and rotation (−50°, 30°, 0°). The 64 bytes of mesh-to-clip rows for the
+backing matched across all six frames and matched the panel whenever
+present. Multiplying those rows by the positions from the 80-byte vertex
+stream gives clip coordinates (rounded)
+`(−1.30971, −1.68995, 0.04999025, 2)`,
+`(1.30971, −1.68995, 0.04999025, 2)` and
+`(0, 1.93137, 0.04999025, 2)`. The triangle covers the center of the
+1280 × 868 viewport. Metal sets culling to `None` for these draws.
+
+The table pairs each shuffled directory with its verified bundle ID prefix.
+All six version 4 manifests name `panel.world.json` with zero skipped frames.
+Editor surface generation was 1. The hosted frames came from the first-person
+player. Draws list index counts in submission order in `Deferred/Material`.
+
+| Directory | Bundle ID prefix | Producer | PID | Frame | Hosted generation / sequence | Draws | Blind finding |
+| --- | --- | --- | ---: | ---: | --- | --- | --- |
+| `53386bb0` | `78b39f7db93b` | EditorViewport | 40745 | 3 | — | 6, 3, 6 | Visible |
+| `4459bfe7` | `575808e677d4` | HostedProducer | 40982 | 4 | 2 / 4 | 6, 3, 6 | Visible |
+| `0034b095` | `f0f85c5c36f0` | EditorViewport | 41110 | 3 | — | 6, 6, 3 | Discarded |
+| `ed5366fe` | `3f51c606c3d5` | HostedProducer | 41416 | 6 | 2 / 6 | 6, 6, 3 | Discarded |
+| `4a5ef561` | `3c472362943b` | EditorViewport | 40038 | 3 | — | 6, 6 | Omitted |
+| `d3a8305b` | `8802d84f5074` | HostedProducer | 40523 | 6 | 2 / 6 | 6, 6 | Omitted |
+
+For the measurements, local instrumentation recorded indexed calls and
+bound bytes, then used Metal blits to read pixel (640, 434) from stored
+attachments in the same command buffer. The runner leaves these extra
+copies out. Inspect the corresponding attachments in Xcode to repeat the
+comparison. Both producers gave the following results.
+
+| Control | Authored cutoff | Shader mask | Reverse-Z depth after material | RGBA8 after lighting |
+| --- | ---: | --- | ---: | --- |
+| Visible | 0.25 | Off | 0.024995126 | 248, 77, 77, 255 |
+| Discarded | 0.75 | On | 0.012495062 | 77, 248, 77, 255 |
+| Omitted | — | No panel draw | 0.012495062 | 77, 248, 77, 255 |
+
+A separate agent with only the anonymous bundles identified all six
+producers, frames and causes before seeing the key. It inspected the
+manifests, Metal draw records, buffers, shader and textures statically.
+The two missing cases are indistinguishable at the sample. Only the omitted
+case lacks the submission. The trace alone cannot say why a producer left
+a mesh out. Inspect the selected World and extraction to answer that.
+
+An earlier rehearsal also covered standalone Play. Xcode replayed a
+detached copy of hosted frame 4 (PID 20445, directory `6c9dac12`).
+Under `Main/raster/draw` → `Deferred/Material`, calls 31 and 53 drew
+six indices each. Calls 71–74 showed no culling, solid fill and full
+viewport and scissor. Call 75 drew one indexed triangle. That rehearsal
+used a 1356 × 934 viewport and automatic Editor clipping planes, so it
+establishes hosted replay only. The fixed comparison above uses separate
+traces. Raw traces and manifests stay with the operator. Vulkan selected-World
+evidence is tracked in [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117).
+This run makes no D3D12 or WebGPU claim.
+
 ### Pair an Editor World capture with the staged SDK graph
 
 Build `ludus_editor_tests` with native preview support on macOS. Give the

@@ -1,4 +1,5 @@
 #include "rg2_edge_hit.h"
+#include "rg2_edge_visibility.h"
 #include "rg2_line_visibility_loop.h"
 #include "rg2_salesin_jarosz_lines.h"
 #include "rg2_scene_compute.h"
@@ -85,6 +86,12 @@ int main()
     const renderer::RenderGraphPrograms edgeHit = ludus::render_graph_packages::rg2_edge_hit::MakePrograms({}, {});
     const bool isEdgeHitValid = edgeHit.HasSceneShaderInterface == true && edgeHit.HasPersistentRayBuffers == true &&
                                 edgeHit.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
+    // Edge visibility (scene_edge_visibility.slang) through the installed helper: a Slang and a LUSL compute pass.
+    const renderer::RenderGraphPrograms edgeVisibility =
+        ludus::render_graph_packages::rg2_edge_visibility::MakePrograms({}, {});
+    const bool isEdgeVisibilityValid =
+        edgeVisibility.HasSceneShaderInterface == true && edgeVisibility.HasPersistentRayBuffers == true &&
+        edgeVisibility.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
     const renderer::RenderGraphPlan pointLinePlan = ludus::render_graph_packages::rg2_salesin_jarosz_lines::MakePlan();
     constexpr ludus::foundation::usize POINT_LINE_PASS_COUNT = 4;
     const bool isPointLineValid =
@@ -104,7 +111,8 @@ int main()
                    programs.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    compute.HasSceneShaderInterface == true && compute.HasPersistentRayBuffers == true &&
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
-                   isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true
+                   isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
+                   isEdgeVisibilityValid == true
                ? 0
                : 1;
 }

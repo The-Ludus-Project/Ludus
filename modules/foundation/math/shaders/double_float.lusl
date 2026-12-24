@@ -22,8 +22,7 @@ extern slang "complex.slang"
 // an implicit stand-in.
 //
 // Fast-math requirement: error-free transforms require IEEE round-to-nearest
-// without reassociation. SPIR-V decorates them with NoContraction. Only native
-// Metal relies on a fused fma. Metal compute
+// without reassociation. Only native Metal relies on a fused fma. Metal compute
 // and ray passes use MTLMathModeSafe. Metal raster stages compile with fast math
 // and reject DoubleFloat emission.
 //
@@ -58,22 +57,19 @@ static const DoubleFloat DOUBLE_FLOAT_HALF_PI = { .High = HALF_PI, .Low = -4.371
 static const float32 DOUBLE_FLOAT_QUARTER_CYCLES_PER_TURN = 4.0;
 static const float32 DOUBLE_FLOAT_QUARTER_CYCLE = 0.25;
 
+// Compilers may simplify ordinary operations. These two keep the rounding that error-free transformations recover.
 extern slang "double_float_target.slang"
 {
     bool HasDoubleFloatFusedProduct();
-    float32 AddDoubleFloatParts(float32 first, float32 second);
-    float32 SubtractDoubleFloatParts(float32 first, float32 second);
-    float32 MultiplyDoubleFloatParts(float32 first, float32 second);
+    float32 ComputeDoubleFloatRoundedSum(float32 first, float32 second);
+    float32 ComputeDoubleFloatRoundedProduct(float32 first, float32 second);
 };
-
-// The error terms below are zero in real arithmetic, and a Vulkan driver may simplify them to that.
-// The *DoubleFloatParts operations forbid it.
 
 // Dekker (1971) QuickTwoSum / FastTwoSum. Requires |first| >= |second| (or first == 0).
 DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 {
-    float32 sum = AddDoubleFloatParts(first, second);
-    float32 error = SubtractDoubleFloatParts(second, SubtractDoubleFloatParts(sum, first));
+    float32 sum = ComputeDoubleFloatRoundedSum(first, second);
+    float32 error = ComputeDoubleFloatRoundedSum(second, -ComputeDoubleFloatRoundedSum(sum, -first));
     DoubleFloat result = { .High = sum, .Low = error };
     return result;
 }
@@ -81,12 +77,12 @@ DoubleFloat ComputeDoubleFloatQuickTwoSum(float32 first, float32 second)
 // Knuth (1998) TwoSum. No ordering assumption; exact when sum does not overflow.
 DoubleFloat ComputeDoubleFloatTwoSum(float32 first, float32 second)
 {
-    float32 sum = AddDoubleFloatParts(first, second);
-    float32 virtualSecond = SubtractDoubleFloatParts(sum, first);
-    float32 virtualFirst = SubtractDoubleFloatParts(sum, virtualSecond);
-    float32 errorFirst = SubtractDoubleFloatParts(first, virtualFirst);
-    float32 errorSecond = SubtractDoubleFloatParts(second, virtualSecond);
-    DoubleFloat result = { .High = sum, .Low = AddDoubleFloatParts(errorFirst, errorSecond) };
+    float32 sum = ComputeDoubleFloatRoundedSum(first, second);
+    float32 virtualSecond = ComputeDoubleFloatRoundedSum(sum, -first);
+    float32 virtualFirst = ComputeDoubleFloatRoundedSum(sum, -virtualSecond);
+    float32 errorFirst = ComputeDoubleFloatRoundedSum(first, -virtualFirst);
+    float32 errorSecond = ComputeDoubleFloatRoundedSum(second, -virtualSecond);
+    DoubleFloat result = { .High = sum, .Low = ComputeDoubleFloatRoundedSum(errorFirst, errorSecond) };
     return result;
 }
 
@@ -100,19 +96,20 @@ float32 ComputeDoubleFloatProductError(float32 first, float32 second, float32 pr
     if (HasDoubleFloatFusedProduct() == true)
         return fma(first, second, -product);
     float32 firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 firstLow = SubtractDoubleFloatParts(first, firstHigh);
+    float32 firstLow = ComputeDoubleFloatRoundedSum(first, -firstHigh);
     float32 secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
-    float32 secondLow = SubtractDoubleFloatParts(second, secondHigh);
-    float32 error = SubtractDoubleFloatParts(MultiplyDoubleFloatParts(firstHigh, secondHigh), product);
-    error = AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstHigh, secondLow));
-    error = AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstLow, secondHigh));
-    return AddDoubleFloatParts(error, MultiplyDoubleFloatParts(firstLow, secondLow));
+    float32 secondLow = ComputeDoubleFloatRoundedSum(second, -secondHigh);
+    float32 error = ComputeDoubleFloatRoundedSum(ComputeDoubleFloatRoundedProduct(firstHigh, secondHigh), -product);
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstHigh, secondLow));
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstLow, secondHigh));
+    error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstLow, secondLow));
+    return error;
 }
 
 // TwoProduct (Dekker 1971, Hida-Li-Bailey 2001 for the FMA form).
 DoubleFloat ComputeDoubleFloatTwoProduct(float32 first, float32 second)
 {
-    float32 product = MultiplyDoubleFloatParts(first, second);
+    float32 product = ComputeDoubleFloatRoundedProduct(first, second);
     float32 error = ComputeDoubleFloatProductError(first, second, product);
     DoubleFloat result = { .High = product, .Low = error };
     return result;
@@ -235,8 +232,8 @@ DoubleFloat DivideDoubleFloat(DoubleFloat numerator, float32 denominator)
 {
     float32 quotientHigh = numerator.High / denominator;
     DoubleFloat product = ComputeDoubleFloatTwoProduct(quotientHigh, denominator);
-    float32 diffHigh = SubtractDoubleFloatParts(numerator.High, product.High);
-    float32 diffLow = SubtractDoubleFloatParts(diffHigh, product.Low);
+    float32 diffHigh = numerator.High - product.High;
+    float32 diffLow = diffHigh - product.Low;
     float32 residual = diffLow + numerator.Low;
     float32 quotientLow = residual / denominator;
     return ComputeDoubleFloatQuickTwoSum(quotientHigh, quotientLow);

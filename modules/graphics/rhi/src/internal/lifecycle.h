@@ -47,6 +47,7 @@ struct BackendLimits final
 {
     ludus::foundation::uint32 MaxFrameDimension2D = 0;
     ludus::foundation::uint64 MaxUniformBufferSize = 0;
+    bool HasShaderFloat64 = false;
 };
 void Complete(ludus::foundation::uint32 token, StartupError error, const BackendLimits& limits) noexcept;
 void Fail(ludus::foundation::uint32 token, StartupError error) noexcept;

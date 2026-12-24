@@ -1176,3 +1176,30 @@ TEST_CASE("Display clock calibration preserves elapsed host time across differen
     constexpr ludus::foundation::uint64 MAXIMUM = ~ludus::foundation::uint64{0};
     CHECK(internal::MapPresentationTime(MAXIMUM, 1, MAXIMUM, 2) == 0);
 }
+
+TEST_CASE("Required float64 rejects unsupported native and portable devices without publishing owners",
+          "[rhi][device][shader-float64]")
+{
+    for (Backend kind : {Backend::Vulkan, Backend::Direct3D12, Backend::Metal, Backend::WebGPU, Backend::WebGL2})
+    {
+        Reset();
+        backend::ActiveKind = kind;
+        backend::ShouldCompleteDuringStart = true;
+        DeviceHandle device;
+        SurfaceHandle surface;
+        DeviceDescription description;
+        description.Required.HasShaderFloat64 = true;
+        CHECK(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Unsupported);
+        CHECK(GetStartup().State == StartupState::Idle);
+        description.Required.HasShaderFloat64 = false;
+        description.Preferred.HasShaderFloat64 = true;
+        REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+        DeviceInfo info;
+        REQUIRE(GetDeviceInfo(device, info) == DeviceStatus::Ready);
+        CHECK(info.Enabled.HasShaderFloat64 == false);
+        CHECK(info.Supported.HasShaderFloat64 == false);
+        CHECK(info.UnmetPreferences.HasShaderFloat64 == true);
+        REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+    }
+    Reset();
+}
