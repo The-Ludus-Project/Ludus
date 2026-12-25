@@ -146,12 +146,39 @@ float3 RunMixedQueryCases(SceneContext scene,
             break;
     }
 
+    const bool isVoxelCase = (scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0 && index <= MIXED_VOXEL_CORRUPT;
+    if (isVoxelCase == true)
+    {
+        ray = MakeCaseRay(float3(-2.25, -1.75, 1), ALONG_WORLD, 0, 1);
+        if (index == MIXED_VOXEL_GRAZING)
+            ray.OriginWorld.x = -2;
+        if (index == MIXED_VOXEL_EDGE)
+            ray = MakeCaseRay(float3(-1.875, -1.125, 1), normalize(float3(-1, 1, 0)), 0, 1);
+        if (index == MIXED_VOXEL_CORNER)
+            ray = MakeCaseRay(float3(-1.875, -1.125, 0.625), normalize(float3(-1, 1, 1)), 0, 1);
+        if (index == MIXED_VOXEL_REVERSE)
+            ray = MakeCaseRay(float3(-2.25, 1, 1), -ALONG_WORLD, 0, 1);
+        if (index == MIXED_VOXEL_LEAF)
+            ray.OriginWorld.x = -1.375;
+        if (index == MIXED_VOXEL_INSIDE)
+            ray.OriginWorld.y = -0.5;
+        if (index == MIXED_VOXEL_CLEAR)
+            ray.MaxDistanceWorld = 0.74;
+        firstRay = ray;
+        operation = MixedQueryOperation::DecodeRecord;
+        if (index == MIXED_VOXEL_CLEAR || index == MIXED_VOXEL_BLOCKED)
+            operation = MixedQueryOperation::Visibility;
+        if (index == MIXED_VOXEL_EXCLUDE)
+            operation = MixedQueryOperation::Closest;
+        hasFirstQuery = operation != MixedQueryOperation::Visibility;
+    }
+
     SceneInteraction first = (SceneInteraction)0;
     SceneQuery firstStatus = SceneQuery::Miss;
     if (hasFirstQuery == true)
         firstStatus = TraceClosestInteraction(scene, queries, firstRay, first);
     ScenePrimitiveExclusions exclusions = MakeScenePrimitiveExclusions();
-    if (index == MIXED_QUERY_CASE_TIE_EXCLUDED)
+    if (index == MIXED_QUERY_CASE_TIE_EXCLUDED || (isVoxelCase == true && index == MIXED_VOXEL_EXCLUDE))
         exclusions = MakeScenePrimitiveExclusions(first.Primitive);
     if (index == MIXED_QUERY_CASE_SPAWN_INSIDE || index == MIXED_QUERY_CASE_SPAWN_OUTSIDE)
     {
@@ -184,6 +211,8 @@ float3 RunMixedQueryCases(SceneContext scene,
     {
         ray = firstRay;
         SceneHitRecord record = EncodeSceneHitRecord(scene, launch.SampleIndex, index, firstStatus, first);
+        if (isVoxelCase == true && index == MIXED_VOXEL_CORRUPT)
+            record.Payload.w = SCENE_INVALID_INDEX;
         if (index == MIXED_QUERY_CASE_RECORD_PAYLOAD)
             record.Payload.x = asuint(0.5);
         else if (index == MIXED_QUERY_CASE_RECORD_KIND)

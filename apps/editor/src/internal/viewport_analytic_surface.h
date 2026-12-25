@@ -16,7 +16,7 @@
 
 namespace ludus::editor
 {
-/// The point of an analytic surface a click selected.
+/// The non-mesh surface selected in a ray graph.
 struct AnalyticSurfacePick final
 {
     QString Id;                      ///< Entity key; empty when no analytic surface was picked.
@@ -25,6 +25,7 @@ struct AnalyticSurfacePick final
     foundation::math::Vector3d NormalWorld{}; ///< Unit normal of the surface's front side.
     /// Metres from the camera, or from the near plane for an orthographic view.
     foundation::float64 DistanceWorld = 0;
+    content::voxel::VoxelRayHit Cell{}; ///< IsHit distinguishes a grid from a sphere or plane.
 };
 /// Find the first analytic surface of a scene that a pixel's ray meets, with the renderer's own CPU intersection.
 /// @param rayWorld Ray from the near plane; its direction need not be a unit vector.
@@ -36,7 +37,9 @@ struct AnalyticSurfacePick final
                                           const foundation::math::Ray3& rayWorld,
                                           foundation::float64 maximumParameter,
                                           const foundation::math::Matrix4& clipToWorld,
-                                          AnalyticSurfacePick& outPick);
+                                          AnalyticSurfacePick& outPick,
+                                          bool areAnalyticsShown = true,
+                                          bool areVoxelsShown = false);
 /// Distance, normal and source identity, such as "3.214 m · normal (0.000, 1.000, 0.000) · source 00c1…", with the
 /// identity as 16 hexadecimal digits.
 [[nodiscard]] QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick);

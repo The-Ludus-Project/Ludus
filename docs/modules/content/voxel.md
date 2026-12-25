@@ -10,10 +10,16 @@ is the header-only cooked format that the cooker and every runtime consumer
 share. Both modules depend only on Foundation, build for native and browser
 targets and are installed in the SDK.
 
-These are phases V1 and V4 of the [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model).
-A World draws a voxel file as ordinary meshes, in the viewport, Play and packaged
-games: see [Draw a voxel file in a World](#draw-a-voxel-file-in-a-world). Native
-voxel ray queries, editing and collision come in later phases.
+The [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model)
+defines the cooked grid in V1. Choose how to use it in a World.
+
+- For cell-level ray queries, [place a cooked grid in the Editor](../../development/editor-workspace.md#place-a-voxel-grid).
+  The [V2 query provider](../../development/render-graph-authoring.md#trace-voxel-grids)
+  reads the cooked bytes on the CPU and GPU.
+- For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
+  using the V4 scene importer.
+
+Cell editing and collision remain future work.
 
 ## Cells, palette and limits
 

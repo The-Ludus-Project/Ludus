@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.25)
+project(LudusSandboxSettings LANGUAGES CXX)
+find_package(Ludus CONFIG REQUIRED COMPONENTS UiAuthoring)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+add_library(settings_panel STATIC panel.cpp)
+target_link_libraries(settings_panel PUBLIC Ludus::UiAuthoring Ludus::FoundationMath Qt6::Widgets)
+target_compile_features(settings_panel PUBLIC cxx_std_23)
+target_compile_definitions(settings_panel PUBLIC QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+add_executable(LudusSandboxSettings player.cpp)
+target_link_libraries(LudusSandboxSettings PRIVATE settings_panel)
+configure_file(settings.ui.json settings.ui.json COPYONLY)
+enable_testing()
+add_executable(settings_checks checks.cpp)
+target_link_libraries(settings_checks PRIVATE settings_panel)
+foreach(target settings_panel LudusSandboxSettings settings_checks)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(${target} PRIVATE
+        $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wall;-Wextra;-Wpedantic;-Werror;-fno-exceptions>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4;/WX;/EHs-c->)
+endforeach()
+add_test(NAME settings_round_trip COMMAND settings_checks "$<TARGET_FILE:LudusSandboxSettings>"
+    "${CMAKE_CURRENT_BINARY_DIR}/settings.ui.json")
+set_tests_properties(settings_round_trip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)

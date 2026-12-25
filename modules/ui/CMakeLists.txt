@@ -17,10 +17,25 @@ target_link_libraries(ludus_ui PUBLIC Ludus::FoundationBase Ludus::FoundationStr
 ludus_apply_project_defaults(ludus_ui)
 install(TARGETS ludus_ui EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+# Opt-in source reader. Ui itself retains its small renderer-free dependency graph.
+add_library(ludus_ui_authoring STATIC src/document.cpp)
+add_library(Ludus::UiAuthoring ALIAS ludus_ui_authoring)
+set_target_properties(ludus_ui_authoring PROPERTIES EXPORT_NAME UiAuthoring)
+target_sources(ludus_ui_authoring PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/ui/document.hpp)
+target_link_libraries(ludus_ui_authoring PUBLIC Ludus::Ui Ludus::FoundationContainers Ludus::Localization
+    PRIVATE Ludus::FoundationParsingJson Ludus::FoundationMath)
+ludus_apply_project_defaults(ludus_ui_authoring)
+install(TARGETS ludus_ui_authoring EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/ui-settings/" DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/ui-settings"
+    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.cpp" PATTERN "*.json" PATTERN "CMakeLists.txt")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp)
-    target_link_libraries(ludus_ui_tests PRIVATE Ludus::Ui Catch2::Catch2WithMain)
+    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp tests/document_tests.cpp)
+    add_dependencies(ludus_ui_tests ludus_localization_fixture)
+    target_include_directories(ludus_ui_tests PRIVATE "${PROJECT_BINARY_DIR}/modules/localization/generated")
+    target_link_libraries(ludus_ui_tests PRIVATE Ludus::UiAuthoring Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_ui_tests)
     ludus_enable_test_exceptions(ludus_ui_tests)
     add_test(NAME ludus_ui_tests COMMAND ludus_ui_tests)

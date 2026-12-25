@@ -14,6 +14,7 @@
 
 namespace ludus::graphics::renderer
 {
+struct VoxelInstance;
 /// Logical scene API revision checked by generated graph headers and runtime identities.
 inline constexpr foundation::uint32 SCENE_SHADER_INTERFACE_VERSION = LUDUS_SCENE_SHADER_INTERFACE_VERSION;
 /// Maximum renderables in a standard RGBA8 visibility extraction, including raster-only label exports.
@@ -137,6 +138,10 @@ struct SceneShaderInputs final
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
+    /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider.
+    // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const VoxelInstance> Voxels{};
 };
 /// Ray preparation byte ceiling that rejected a candidate; independent of allocator failure.
 enum class SceneMemoryBudget : foundation::uint8

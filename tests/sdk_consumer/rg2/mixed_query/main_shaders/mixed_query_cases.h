@@ -45,6 +45,19 @@
 #define MIXED_QUERY_CASE_V1_CLOSEST 30       // v1 TraceClosest refuses the mixed view
 #define MIXED_QUERY_CASE_COUNT 31
 
+// In the Voxel configuration these slots probe a transformed grid at a chunk boundary.
+#define MIXED_VOXEL_AXIS 0
+#define MIXED_VOXEL_GRAZING 1
+#define MIXED_VOXEL_EDGE 2
+#define MIXED_VOXEL_CORNER 3
+#define MIXED_VOXEL_REVERSE 4
+#define MIXED_VOXEL_LEAF 5
+#define MIXED_VOXEL_INSIDE 6
+#define MIXED_VOXEL_CLEAR 7
+#define MIXED_VOXEL_BLOCKED 8
+#define MIXED_VOXEL_EXCLUDE 9
+#define MIXED_VOXEL_CORRUPT 10
+
 // MixedQueryCaseRecord.Diagnostics.y when the case latched no failure.
 #define MIXED_QUERY_NO_FAILURE 0xffffffffU
 

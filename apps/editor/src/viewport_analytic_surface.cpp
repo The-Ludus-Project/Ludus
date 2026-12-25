@@ -52,12 +52,14 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
                             const math::Ray3& rayWorld,
                             float64 maximumParameter,
                             const math::Matrix4& clipToWorld,
-                            AnalyticSurfacePick& outPick)
+                            AnalyticSurfacePick& outPick,
+                            bool areAnalyticsShown,
+                            bool areVoxelsShown)
 {
     const math::Vector3d originWorld = Widen(rayWorld.Origin);
     const math::Vector3d direction = Widen(rayWorld.Direction);
     const float64 length = math::Length(direction);
-    if (scene.AnalyticSurfaces.isEmpty() == true || length <= 0 || math::IsFinite(length) == false)
+    if (length <= 0 || math::IsFinite(length) == false)
     {
         return false;
     }
@@ -72,17 +74,48 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
         surfaces.append(surface);
     }
     rr::AnalyticSurfaceHit hit;
-    if (rr::TryTraceAnalyticSurfaces({surfaces.constData(), static_cast<usize>(surfaces.size())},
-                                     originWorld,
-                                     direction * (1.0 / length),
-                                     0,
-                                     maximumParameter * length,
-                                     hit) == false)
+    const bool hasAnalytic = areAnalyticsShown == true &&
+                             rr::TryTraceAnalyticSurfaces({surfaces.constData(), static_cast<usize>(surfaces.size())},
+                                                          originWorld,
+                                                          direction * (1.0 / length),
+                                                          0,
+                                                          maximumParameter * length,
+                                                          hit);
+    AnalyticSurfacePick pick;
+    if (hasAnalytic == true)
+    {
+        pick.Id = scene.AnalyticSurfaces[static_cast<qsizetype>(hit.Index)].Id;
+    }
+    if (areVoxelsShown == true && scene.Voxels.isEmpty() == false)
+    {
+        QVector<rr::VoxelInstance> grids;
+        for (const PreviewVoxel& voxel : scene.Voxels)
+        {
+            grids.append(voxel.Instance);
+        }
+        const rr::VoxelQueryRay ray{originWorld,
+                                    direction * (1.0 / length),
+                                    0,
+                                    hasAnalytic == true ? hit.DistanceWorld : maximumParameter * length};
+        rr::VoxelInteraction cell;
+        if (rr::TryTraceVoxels({grids.constData(), static_cast<usize>(grids.size())}, ray, cell) == true)
+        {
+            const PreviewVoxel& grid = scene.Voxels[static_cast<qsizetype>(cell.InstanceIndex)];
+            if (hasAnalytic == false || cell.Hit.Distance < hit.DistanceWorld || grid.Instance.SourceId < hit.SourceId)
+            {
+                pick.Id = grid.Id;
+                pick.Cell = cell.Hit;
+                hit.SourceId = grid.Instance.SourceId;
+                hit.PositionWorld = cell.PositionWorld;
+                hit.NormalWorld = cell.NormalWorld;
+                hit.DistanceWorld = cell.Hit.Distance;
+            }
+        }
+    }
+    if (pick.Id.isEmpty() == true)
     {
         return false;
     }
-    AnalyticSurfacePick pick;
-    pick.Id = scene.AnalyticSurfaces[static_cast<qsizetype>(hit.Index)].Id;
     pick.SourceId = hit.SourceId;
     pick.PositionWorld = hit.PositionWorld;
     pick.NormalWorld = hit.NormalWorld;
@@ -98,6 +131,19 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
 
 QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick)
 {
+    if (pick.Cell.IsHit == true)
+    {
+        using content::voxel::VoxelFace;
+        constexpr usize FACE_COUNT = static_cast<usize>(VoxelFace::PositiveZ) + 1;
+        constexpr StaticArray<const char*, FACE_COUNT> FACES{{"inside", "-X", "+X", "-Y", "+Y", "-Z", "+Z"}};
+        return QStringLiteral("Cell (%1, %2, %3) · face %4 · material %5 · %6 m")
+            .arg(pick.Cell.CellX)
+            .arg(pick.Cell.CellY)
+            .arg(pick.Cell.CellZ)
+            .arg(QString::fromLatin1(FACES[static_cast<usize>(pick.Cell.EnteredFace)]))
+            .arg(pick.Cell.Material)
+            .arg(FormatComponent(pick.DistanceWorld));
+    }
     return QStringLiteral("%1 m · normal (%2, %3, %4) · source %5")
         .arg(FormatComponent(pick.DistanceWorld),
              FormatComponent(pick.NormalWorld.X),
