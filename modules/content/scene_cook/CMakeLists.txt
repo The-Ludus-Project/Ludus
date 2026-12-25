@@ -39,6 +39,8 @@ add_executable(ludus_cook
     tool/biome_command.cpp
     tool/biome_command_io.cpp
     tool/biome_classify_command.cpp
+    tool/environment_inputs.cpp
+    tool/habitat_command.cpp
     tool/tool_output.cpp)
 set_target_properties(ludus_cook PROPERTIES OUTPUT_NAME ludus-cook)
 # The CLI supplies operating-system entropy for new UUIDs; the entropy target
@@ -59,8 +61,8 @@ if(LUDUS_BUILD_TESTS)
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/scenes/specular_transport/prepare.py"
             --cook "$<TARGET_FILE:ludus_cook>")
     set_tests_properties(ludus_scene_bundle_tests PROPERTIES LABELS "unit;content")
-    # Headless EG1 biome workflow (check, canonical format, schema upgrade and digests) and EG2 classification and
-    # inspection of the terrain and climates that the fixture tool cooks.
+    # Headless EG1 biome workflow (check, canonical format, schema upgrade and digests) and EG2 classification,
+    # inspection and WB08 habitat plans of the terrain and climates that the fixture tool cooks.
     add_executable(ludus_biome_cli_fixtures tests/biome_cli_fixtures.cpp)
     target_link_libraries(ludus_biome_cli_fixtures PRIVATE Ludus::Content Ludus::ContentTerrain Ludus::ContentWeather)
     ludus_apply_project_defaults(ludus_biome_cli_fixtures)

@@ -23,6 +23,8 @@ using PathBuffer = BiomePropertyPath;
 
 /// Members of the largest source object: a schema-2 definition root.
 inline constexpr usize MAX_SOURCE_OBJECT_MEMBERS = 16;
+/// Elements of a position or corner: [x, z] in World metres.
+inline constexpr usize CORNER_ELEMENTS = 2;
 /// Initial canonical writer buffer; doubled until the document fits.
 inline constexpr usize INITIAL_WRITE_BYTES = usize{64} * 1024;
 /// Largest canonical document the writer produces.
@@ -333,6 +335,50 @@ template <typename ParseType, typename ValueType>
                                  {},
                                  message.GetView(),
                                  "Fix the JSON syntax at that position.");
+    }
+    return BiomeStatus::Success;
+}
+
+/// Reads a required [x, z] pair in World metres.
+[[nodiscard]] inline BiomeStatus
+ReadCorner(JsonValue value, const PathBuffer& path, SourceFailure& inoutFailure, float64& outX, float64& outZ) noexcept
+{
+    if (value.Array() == false || value.Count() != CORNER_ELEMENTS ||
+        ReadNumber(value.At(0), path, 0, inoutFailure, outX) != BiomeStatus::Success ||
+        ReadNumber(value.At(1), path, 0, inoutFailure, outZ) != BiomeStatus::Success)
+    {
+        return inoutFailure.Malformed(path, "Expected [x, z] with two finite numbers in World metres.");
+    }
+    return BiomeStatus::Success;
+}
+
+/// Reads an optional array of at most capacity elements; readElement appends one.
+template <typename ReadType>
+[[nodiscard]] BiomeStatus ReadSet(JsonValue array,
+                                  const PathBuffer& path,
+                                  usize capacity,
+                                  SourceFailure& inoutFailure,
+                                  const ReadType& readElement) noexcept
+{
+    if (array.Valid() == false)
+    {
+        return BiomeStatus::Success;
+    }
+    if (array.Array() == false)
+    {
+        return inoutFailure.Malformed(path, "Expected an array.");
+    }
+    if (array.Count() > capacity)
+    {
+        return inoutFailure.Capacity(path, capacity);
+    }
+    for (usize i = 0; i < array.Count(); ++i)
+    {
+        const BiomeStatus status = readElement(array.At(i), MakePath(path, i));
+        if (status != BiomeStatus::Success)
+        {
+            return status;
+        }
     }
     return BiomeStatus::Success;
 }

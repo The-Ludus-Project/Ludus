@@ -22,6 +22,10 @@
 //   ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]
 //                             [--baseline-terrain DIR] [--baseline-climate FILE]
 //   ludus-cook biome inspect  ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z
+//   ludus-cook habitat check   ROOT HABITAT
+//   ludus-cook habitat plan    ROOT HABITAT --terrain DIR [--climate FILE] [--biome-recipe RECIPE DEFINITION...]
+//   ludus-cook habitat inspect ROOT HABITAT --terrain DIR [--climate FILE] [--biome-recipe RECIPE DEFINITION...]
+//                              --species ID --at X Z
 //
 // `cook` writes OUTPUT/scene.luscn, OUTPUT/manifest.json and OUTPUT/LICENSE.txt
 // and prints the manifest. `pbrt`, `gltf`, `obj` and `import` write
@@ -42,16 +46,20 @@
 // relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates
 // the definitions as one library and, with --palette, a project palette against CATALOG (default
 // assets/catalog.json), printing each finding's property, message and repair; any finding exits 1. `biome format`
-// rewrites each *.biome.json, *.biomepalette.json or *.biomerecipe.json in canonical form, upgrading older schemas;
-// --check only reports files that would change. `biome digest` prints order-independent definition, library and palette
-// digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin) and LUWTH climate with
-// a recipe and prints digests and coverage; with a baseline it classifies that first, updates it and prints the
-// affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are relative to ROOT
-// (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
-// #biome-classification-eg2-implemented). Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130
-// cancelled.
+// rewrites each *.biome.json, *.biomepalette.json, *.biomerecipe.json or *.habitat.json in canonical form, upgrading
+// older schemas; --check only reports files that would change. `biome digest` prints order-independent definition,
+// library and palette digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin)
+// and LUWTH climate with a recipe and prints digests and coverage; with a baseline it classifies that first, updates it
+// and prints the affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are
+// relative to ROOT (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
+// #biome-classification-eg2-implemented). `habitat check` validates a habitat recipe; `habitat plan` derives its
+// scores, sites, population limits and corridors over a cooked terrain and prints why ground, sites and corridors are
+// absent; `habitat inspect` explains the planning node nearest to World metres X, Z for one species
+// (docs/architecture/environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented). Exit status: 0
+// success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
 
 #include "biome_command.h"
+#include "habitat_command.h"
 #include "tool_output.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
@@ -169,7 +177,12 @@ int PrintUsage() noexcept
              "       ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]\n"
              "       ludus-cook biome classify ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE]"
              " [--baseline-terrain DIR] [--baseline-climate FILE]\n"
-             "       ludus-cook biome inspect ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z\n");
+             "       ludus-cook biome inspect ROOT RECIPE DEFINITION... --terrain DIR [--climate FILE] --at X Z\n"
+             "       ludus-cook habitat check ROOT HABITAT\n"
+             "       ludus-cook habitat plan ROOT HABITAT --terrain DIR [--climate FILE]"
+             " [--biome-recipe RECIPE DEFINITION...]\n"
+             "       ludus-cook habitat inspect ROOT HABITAT --terrain DIR [--climate FILE]"
+             " [--biome-recipe RECIPE DEFINITION...] --species ID --at X Z\n");
     return EXIT_USAGE;
 }
 
@@ -703,6 +716,11 @@ int RunCommand(int argc, char** argv) noexcept
     if (argc >= 2 && std::string_view(argv[1]) == "biome")
     {
         const int status = ludus::tools::cook::RunBiome(argc, argv);
+        return status == EXIT_USAGE ? PrintUsage() : status;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "habitat")
+    {
+        const int status = ludus::tools::cook::RunHabitat(argc, argv);
         return status == EXIT_USAGE ? PrintUsage() : status;
     }
     return PrintUsage();

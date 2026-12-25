@@ -1,18 +1,12 @@
 #include "biome_classify_command.h"
 
 #include "biome_command_io.h"
+#include "environment_inputs.h"
 #include "tool_output.h"
 
-#include <ludus/content/content.h>
 #include <ludus/content/procedural/biome/biome_classification.h>
-#include <ludus/content/procedural/biome/biome_source.h>
 #include <ludus/content/procedural/environment/environment_fields.h>
-#include <ludus/content/terrain/terrain_cook.h>
-#include <ludus/content/terrain_format/terrain_format.h>
-#include <ludus/content/weather_format/weather_format.h>
 #include <ludus/foundation/containers/array.hpp>
-#include <ludus/foundation/math/scalar.hpp>
-#include <ludus/foundation/strings/string.hpp>
 
 #include <string_view>
 
@@ -21,23 +15,11 @@ namespace ludus::tools::cook
 namespace
 {
 using foundation::Array;
-using foundation::BorrowedView;
-using foundation::core::float32;
 using foundation::core::float64;
-using foundation::core::int32;
-using foundation::core::int64;
-using foundation::core::uint8;
 using foundation::core::usize;
 namespace procedural = content::procedural;
 namespace terrain = content::terrain;
 using procedural::EnvironmentFieldChannel;
-using terrain::TerrainCookStatus;
-
-/// Files of a cooked terrain revision inside its directory.
-constexpr std::string_view TERRAIN_MANIFEST_FILE = "/manifest.lutrn";
-constexpr std::string_view TERRAIN_PAGES_FILE = "/pages.bin";
-/// Largest page pack: a full domain of signed 32-bit pages, with room for headers and halos.
-constexpr usize MAX_PAGE_PACK_BYTES = usize{1} << 28U;
 
 /// Parsed `biome classify` or `biome inspect` command line. Paths are relative to Root.
 struct ClassifyArguments final
@@ -56,6 +38,18 @@ struct ClassifyArguments final
     [[nodiscard]] bool HasBaseline() const noexcept
     {
         return BaselineTerrain.empty() == false || BaselineClimate.empty() == false;
+    }
+
+    /// The compared inputs, for the fields a classifier reads.
+    [[nodiscard]] EnvironmentInputs GetInputs(const procedural::BiomeClassifier& classifier) const noexcept
+    {
+        return
+        {
+            .Root = Root,
+            .Terrain = Terrain,
+            .Climate = Climate,
+            .ShouldComputeDrainage = IsDrainageUsed(classifier),
+        };
     }
 };
 
@@ -115,209 +109,6 @@ struct ClassifyArguments final
            outArguments.HasPosition == isInspection && (isInspection == false || outArguments.HasBaseline() == false);
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the path names the message, as in a diagnostic.
-[[nodiscard]] bool ReportFailure(std::string_view path, std::string_view message) noexcept
-{
-    WriteAll(2, path);
-    WriteAll(2, message);
-    return false;
-}
-
-/// A decoded terrain revision: its source grid and complete elevation field.
-struct TerrainField final
-{
-    terrain::TerrainFieldGrid Grid{};
-    terrain::TerrainSampleAddress Origin{};
-    foundation::uint64 Revision = 0;
-    Array<float32> ElevationMetres;
-};
-
-/// Copy one page's core samples into the domain field.
-[[nodiscard]] bool TryCopyPage(const terrain::TerrainPage& page,
-                               const terrain::TerrainRevisionLayout& layout,
-                               usize pageIndex,
-                               TerrainField& inoutField) noexcept
-{
-    const usize cells = layout.CellsPerPage;
-    const usize firstColumn = (pageIndex % layout.PagesX) * cells;
-    const usize firstRow = (pageIndex / layout.PagesX) * cells;
-    for (usize row = 0; row <= cells; ++row)
-    {
-        for (usize column = 0; column <= cells; ++column)
-        {
-            float64 height = 0;
-            if (terrain::TryGetTerrainPageHeight(page, static_cast<int32>(column), static_cast<int32>(row), height) !=
-                TerrainCookStatus::Success)
-            {
-                return false;
-            }
-            inoutField.ElevationMetres[(firstRow + row) * inoutField.Grid.Columns + firstColumn + column] =
-                static_cast<float32>(height);
-        }
-    }
-    return true;
-}
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): ROOT precedes a path below it, as in TryReadInput.
-[[nodiscard]] bool TryLoadTerrain(std::string_view root, std::string_view directory, TerrainField& outField) noexcept
-{
-    foundation::String manifestPath;
-    foundation::String pagesPath;
-    if (manifestPath.TryAppend(directory) != foundation::StringStatus::Ok ||
-        manifestPath.TryAppend(TERRAIN_MANIFEST_FILE) != foundation::StringStatus::Ok ||
-        pagesPath.TryAppend(directory) != foundation::StringStatus::Ok ||
-        pagesPath.TryAppend(TERRAIN_PAGES_FILE) != foundation::StringStatus::Ok)
-    {
-        return ReportFailure(directory, ": out of memory\n");
-    }
-    content::Bytes manifestBytes;
-    content::Bytes pageBytes;
-    if (TryReadInput(root, manifestPath.GetView(), content::terrain_format::MAX_MANIFEST_BYTES, manifestBytes) ==
-            false ||
-        TryReadInput(root, pagesPath.GetView(), MAX_PAGE_PACK_BYTES, pageBytes) == false)
-    {
-        return false;
-    }
-    terrain::TerrainManifest manifest;
-    if (terrain::TryReadTerrainManifest({manifestBytes.Data().data(), manifestBytes.Data().size()}, manifest) !=
-        TerrainCookStatus::Success)
-    {
-        return ReportFailure(manifestPath.GetView(), ": not a valid terrain manifest; cook the terrain again\n");
-    }
-    const terrain::TerrainRevisionLayout& layout = manifest.GetLayout();
-    outField.Grid =
-    {
-        .Columns = layout.PagesX * layout.CellsPerPage + 1,
-        .Rows = layout.PagesZ * layout.CellsPerPage + 1,
-        .SpacingXMetres = layout.SpacingMetres,
-        .SpacingZMetres = layout.SpacingMetres,
-    };
-    outField.Revision = layout.Revision;
-    // A valid manifest keeps its sample addresses inside the signed lattice.
-    outField.Origin =
-    {
-        .X = layout.FirstPage.X * static_cast<int64>(layout.CellsPerPage),
-        .Z = layout.FirstPage.Z * static_cast<int64>(layout.CellsPerPage),
-    };
-    if (outField.ElevationMetres.TryResize(terrain::GetTerrainSampleCount(outField.Grid)) == false)
-    {
-        return ReportFailure(directory, ": out of memory\n");
-    }
-    const BorrowedView<const uint8> pack{pageBytes.Data().data(), pageBytes.Data().size()};
-    const BorrowedView<const terrain::TerrainPageRecord> records = manifest.GetPageRecords();
-    for (usize i = 0; i < records.GetSize(); ++i)
-    {
-        const terrain::TerrainPageRecord& record = records[i];
-        terrain::TerrainPage page;
-        if (record.ByteOffset > pack.GetSize() || record.ByteSize > pack.GetSize() - record.ByteOffset ||
-            terrain::TryReadTerrainPage(manifest,
-                                        i,
-                                        {pack.GetDataOrNull() + record.ByteOffset, record.ByteSize},
-                                        page) != TerrainCookStatus::Success ||
-            TryCopyPage(page, layout, i, outField) == false)
-        {
-            return ReportFailure(pagesPath.GetView(), ": a page does not match the manifest; cook the terrain again\n");
-        }
-    }
-    return true;
-}
-
-/// Build the fields of one terrain and optional climate. Drainage covers the whole domain, so it is computed only for
-/// biomes that read it.
-[[nodiscard]] bool TryBuildFields(
-    const ClassifyArguments& arguments,
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): terrain precedes climate, as in the field sources.
-    std::string_view terrainPath,
-    std::string_view climatePath,
-    const procedural::BiomeClassifier& classifier,
-    procedural::EnvironmentFieldSet& outFields) noexcept
-{
-    TerrainField field;
-    if (TryLoadTerrain(arguments.Root, terrainPath, field) == false)
-    {
-        return false;
-    }
-    procedural::EnvironmentTerrainSource source{};
-    source.SourceRevision = field.Revision;
-    source.Grid = field.Grid;
-    source.DomainOriginSample = field.Origin;
-    source.ElevationMetres = {field.ElevationMetres.GetData(), field.ElevationMetres.GetSize()};
-    source.ShouldComputeDrainage = classifier.IsChannelUsed(EnvironmentFieldChannel::DrainageFlowDirection) == true ||
-                                   classifier.IsChannelUsed(EnvironmentFieldChannel::DrainageAccumulation) == true ||
-                                   classifier.IsChannelUsed(EnvironmentFieldChannel::Wetness) == true;
-    procedural::EnvironmentClimateNormals climate;
-    if (climatePath.empty() == false)
-    {
-        content::Bytes bytes;
-        if (TryReadInput(arguments.Root, climatePath, content::weather_format::MAX_CLIMATE_BYTES, bytes) == false)
-        {
-            return false;
-        }
-        if (procedural::TryBuildEnvironmentClimateNormalsFromBlob({bytes.Data().data(), bytes.Data().size()},
-                                                                  0,
-                                                                  {},
-                                                                  climate) !=
-            procedural::EnvironmentFieldStatus::Success)
-        {
-            return ReportFailure(climatePath, ": not a valid cooked climate; cook the climate again\n");
-        }
-    }
-    const procedural::EnvironmentFieldStatus status = procedural::TryBuildEnvironmentFieldSet(
-        { .TerrainOrNull = &source, .ClimateNormalsOrNull = climatePath.empty() == true ? nullptr : &climate },
-        outFields);
-    if (status != procedural::EnvironmentFieldStatus::Success)
-    {
-        return ReportFailure(terrainPath,
-                             status == procedural::EnvironmentFieldStatus::AllocationFailed
-                                 ? ": out of memory while deriving fields\n"
-                                 : ": the terrain cannot supply environment fields\n");
-    }
-    return true;
-}
-
-[[nodiscard]] bool TryLoadClassifier(const ClassifyArguments& arguments,
-                                     procedural::BiomeClassifier& outClassifier) noexcept
-{
-    Array<procedural::BiomeDefinition> definitions;
-    content::Bytes bytes;
-    if (TryLoadDefinitions(arguments.Root,
-                           {arguments.Definitions.GetData(), arguments.Definitions.GetSize()},
-                           definitions) == false ||
-        TryReadInput(arguments.Root, arguments.Recipe, procedural::MAX_BIOME_SOURCE_BYTES, bytes) == false)
-    {
-        return false;
-    }
-    procedural::BiomeClassificationRecipe recipe;
-    procedural::BiomeSourceReport report;
-    if (procedural::TryReadBiomeRecipeSource(bytes.String(), recipe, report) != procedural::BiomeStatus::Success)
-    {
-        WriteDiagnostic(2, arguments.Recipe, report.Failure);
-        return false;
-    }
-    procedural::BiomeDiagnostics diagnostics;
-    const procedural::BiomeStatus status =
-        procedural::TryCreateBiomeClassifier({definitions.GetData(), definitions.GetSize()},
-                                             recipe,
-                                             outClassifier,
-                                             diagnostics);
-    for (const procedural::BiomeDiagnostic& diagnostic : diagnostics.Items)
-    {
-        // Library findings name their definition; recipe findings belong to the recipe file.
-        const bool isRecipe = diagnostic.Target == procedural::BiomePropertyKind::Recipe;
-        const bool hasFile = isRecipe == false && diagnostic.Element < arguments.Definitions.GetSize();
-        WriteDiagnostic(2,
-                        isRecipe == true  ? arguments.Recipe
-                        : hasFile == true ? arguments.Definitions[diagnostic.Element]
-                                          : std::string_view("library"),
-                        diagnostic);
-    }
-    if (status != procedural::BiomeStatus::Success && diagnostics.Items.IsEmpty() == true)
-    {
-        WriteAll(2, "biome: the library or recipe exceeds its bounds or memory is unavailable\n");
-    }
-    return status == procedural::BiomeStatus::Success;
-}
-
 int ReportClassificationFailure(const procedural::BiomeClassificationFailure& failure) noexcept
 {
     WriteAll(2, "biome: ");
@@ -326,24 +117,6 @@ int ReportClassificationFailure(const procedural::BiomeClassificationFailure& fa
     WriteAll(2, failure.Repair.View());
     WriteAll(2, "\n");
     return EXIT_FAILED;
-}
-
-/// Percent with two decimals of a share of a total.
-void WritePercent(float64 share, float64 total) noexcept
-{
-    constexpr float64 HUNDREDTHS_PER_WHOLE = 10000.0;
-    constexpr float64 HUNDREDTHS_PER_PERCENT = 100.0;
-    WriteNumber(1, foundation::math::Floor(share / total * HUNDREDTHS_PER_WHOLE + 0.5) / HUNDREDTHS_PER_PERCENT);
-    WriteAll(1, "%");
-}
-
-void WritePosition(float64 xMetres, float64 zMetres) noexcept
-{
-    WriteAll(1, "(");
-    WriteNumber(1, xMetres);
-    WriteAll(1, ", ");
-    WriteNumber(1, zMetres);
-    WriteAll(1, ")");
 }
 
 /// World metres of a sample of the field set's domain.
@@ -458,7 +231,7 @@ void WriteUpdate(const procedural::EnvironmentFieldSet& fields, const procedural
 int RunClassify(const ClassifyArguments& arguments, const procedural::BiomeClassifier& classifier) noexcept
 {
     procedural::EnvironmentFieldSet fields;
-    if (TryBuildFields(arguments, arguments.Terrain, arguments.Climate, classifier, fields) == false)
+    if (TryBuildFields(arguments.GetInputs(classifier), fields) == false)
     {
         return EXIT_FAILED;
     }
@@ -475,11 +248,10 @@ int RunClassify(const ClassifyArguments& arguments, const procedural::BiomeClass
         return EXIT_OK;
     }
     procedural::EnvironmentFieldSet baselineFields;
-    if (TryBuildFields(arguments,
-                       arguments.BaselineTerrain.empty() == true ? arguments.Terrain : arguments.BaselineTerrain,
-                       arguments.BaselineClimate.empty() == true ? arguments.Climate : arguments.BaselineClimate,
-                       classifier,
-                       baselineFields) == false)
+    EnvironmentInputs baselineInputs = arguments.GetInputs(classifier);
+    baselineInputs.Terrain = arguments.BaselineTerrain.empty() == true ? arguments.Terrain : arguments.BaselineTerrain;
+    baselineInputs.Climate = arguments.BaselineClimate.empty() == true ? arguments.Climate : arguments.BaselineClimate;
+    if (TryBuildFields(baselineInputs, baselineFields) == false)
     {
         return EXIT_FAILED;
     }
@@ -495,33 +267,6 @@ int RunClassify(const ClassifyArguments& arguments, const procedural::BiomeClass
     WriteClassification(fields, result);
     WriteUpdate(fields, report);
     return EXIT_OK;
-}
-
-/// Unit suffix of an inspected value.
-[[nodiscard]] std::string_view GetUnitsText(procedural::EnvironmentFieldUnits units) noexcept
-{
-    using procedural::EnvironmentFieldUnits;
-    switch (units)
-    {
-        case EnvironmentFieldUnits::Metres:
-            return "m";
-        case EnvironmentFieldUnits::RiseOverRun:
-            return "rise/run";
-        case EnvironmentFieldUnits::RadiansClockwiseFromNorth:
-            return "rad clockwise from North";
-        case EnvironmentFieldUnits::InverseMetres:
-            return "1/m";
-        case EnvironmentFieldUnits::DegreesCelsius:
-            return "degrees C";
-        case EnvironmentFieldUnits::MillimetresPerHour:
-            return "mm/h";
-        case EnvironmentFieldUnits::MetresPerSecond:
-            return "m/s";
-        case EnvironmentFieldUnits::SampleCount:
-            return "samples";
-        default:
-            return "of 1";
-    }
 }
 
 void WriteCandidate(const procedural::BiomeInspectedCandidate& candidate) noexcept
@@ -555,7 +300,7 @@ void WriteCandidate(const procedural::BiomeInspectedCandidate& candidate) noexce
 int RunInspect(const ClassifyArguments& arguments, const procedural::BiomeClassifier& classifier) noexcept
 {
     procedural::EnvironmentFieldSet fields;
-    if (TryBuildFields(arguments, arguments.Terrain, arguments.Climate, classifier, fields) == false)
+    if (TryBuildFields(arguments.GetInputs(classifier), fields) == false)
     {
         return EXIT_FAILED;
     }
@@ -617,7 +362,7 @@ int RunBiomeClassification(int argc, char** argv, bool isInspection) noexcept
         return EXIT_USAGE;
     }
     procedural::BiomeClassifier classifier;
-    if (TryLoadClassifier(arguments, classifier) == false)
+    if (TryLoadClassifier(arguments.Root, arguments.Recipe, arguments.Definitions.AsView(), classifier) == false)
     {
         return EXIT_FAILED;
     }

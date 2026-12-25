@@ -505,12 +505,23 @@ TEST_CASE("A terrain that cannot be read names its repair and leaves the draft u
     const QList<WorldClimateTerrain> terrains = ListClimateTerrains(world);
     REQUIRE(terrains.size() == 1);
     content::procedural::EnvironmentFieldSet fields;
-    CHECK(TryBuildClimateTerrainFields(world, terrains[0].Key, fields, error) == false);
+    CHECK(TryBuildClimateTerrainFields(world, terrains[0].Key, false, fields, error) == false);
     CHECK(error.contains(u"Set its rotation to 0°"_s) == true);
-    CHECK(TryBuildClimateTerrainFields(world, u"gone"_s, fields, error) == false);
+    CHECK(TryBuildClimateTerrainFields(world, u"gone"_s, false, fields, error) == false);
     CHECK(error.contains(u"Choose another terrain"_s) == true);
-    CHECK(TryBuildClimateTerrainFields(world, {}, fields, error) == true);
+    CHECK(TryBuildClimateTerrainFields(world, {}, false, fields, error) == true);
     CHECK(fields.HasTerrain() == false);
+
+    // Habitat planning reads the same terrain with its drainage.
+    WorldDocument level;
+    MakeBuiltInWorld(level);
+    QTemporaryDir scratch;
+    WriteTerrainWorld(level, scratch.filePath(u"level.world.json"_s));
+    const QString terrain = ListClimateTerrains(level)[0].Key;
+    REQUIRE(TryBuildClimateTerrainFields(level, terrain, false, fields, error) == true);
+    CHECK(fields.HasDrainage() == false);
+    REQUIRE(TryBuildClimateTerrainFields(level, terrain, true, fields, error) == true);
+    CHECK(fields.HasDrainage() == true);
 }
 
 TEST_CASE("Two saved seasonal starts replay in standalone Play with the same placed objects",

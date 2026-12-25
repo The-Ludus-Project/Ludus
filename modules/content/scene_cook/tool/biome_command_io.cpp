@@ -4,6 +4,7 @@
 
 #include <ludus/content/procedural/biome/biome_source.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
 #include <span>
@@ -11,6 +12,7 @@
 namespace ludus::tools::cook
 {
 using foundation::Array;
+using foundation::core::float64;
 using foundation::core::uint32;
 using foundation::core::uint8;
 using foundation::core::usize;
@@ -142,4 +144,55 @@ bool TryLoadDefinitions(std::string_view root,
     return isOk;
 }
 
+/// Percent with two decimals of a share of a total.
+void WritePercent(float64 share, float64 total) noexcept
+{
+    constexpr float64 HUNDREDTHS_PER_WHOLE = 10000.0;
+    constexpr float64 HUNDREDTHS_PER_PERCENT = 100.0;
+    WriteNumber(1, foundation::math::Floor(share / total * HUNDREDTHS_PER_WHOLE + 0.5) / HUNDREDTHS_PER_PERCENT);
+    WriteAll(1, "%");
+}
+
+void WritePosition(float64 xMetres, float64 zMetres) noexcept
+{
+    WriteAll(1, "(");
+    WriteNumber(1, xMetres);
+    WriteAll(1, ", ");
+    WriteNumber(1, zMetres);
+    WriteAll(1, ")");
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the path names the message, as in a diagnostic.
+bool ReportFailure(std::string_view path, std::string_view message) noexcept
+{
+    WriteAll(2, path);
+    WriteAll(2, message);
+    return false;
+}
+
+std::string_view GetUnitsText(procedural::EnvironmentFieldUnits units) noexcept
+{
+    using procedural::EnvironmentFieldUnits;
+    switch (units)
+    {
+        case EnvironmentFieldUnits::Metres:
+            return "m";
+        case EnvironmentFieldUnits::RiseOverRun:
+            return "rise/run";
+        case EnvironmentFieldUnits::RadiansClockwiseFromNorth:
+            return "rad clockwise from North";
+        case EnvironmentFieldUnits::InverseMetres:
+            return "1/m";
+        case EnvironmentFieldUnits::DegreesCelsius:
+            return "degrees C";
+        case EnvironmentFieldUnits::MillimetresPerHour:
+            return "mm/h";
+        case EnvironmentFieldUnits::MetresPerSecond:
+            return "m/s";
+        case EnvironmentFieldUnits::SampleCount:
+            return "samples";
+        default:
+            return "of 1";
+    }
+}
 } // namespace ludus::tools::cook

@@ -1079,6 +1079,7 @@ void MainWindow::BuildMenus()
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
+    toolsMenu->addAction(QStringLiteral("Wildlife Habitat…"), this, &MainWindow::openWildlifeHabitat);
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
     // The Configuration document works without a project, so it stays reachable when the Explorer hides it.
