@@ -14,7 +14,7 @@ half-pixel vertical phase, which the one-texel gutter geometry removed.
 U2 adds retained semantic and modal input, bounded text editing, and the
 macOS AppKit accessibility projection. The
 [validation record](ui-validation.md#u2-modal-input-and-accessibility) tracks
-the installed-SDK Sandbox journey and its live qualification. [U3](#u3-authoring-and-live-settings) adds an opt-in document reader, a native settings preview and an installed SDK example. U4 remains planned.
+the installed-SDK Sandbox journey and its live qualification. [U3](#u3-authoring-and-live-settings) adds an opt-in document reader, a native settings preview and an installed SDK example. [U4](#u4-virtualized-lists-and-update-scaling) adds bounded large-list virtualization, explicit dirty revisions, selective template-layout caching, redraw-interval reflow transitions, wheel delta conversion, opt-in section slowdown and opt-in fast-traversal overview.
 
 ## Decision and current constraints
 
@@ -511,6 +511,79 @@ Increase the cap, reduce an excessive local minimum or shorten the
 translation. The example rejects overflow instead of wrapping or shrinking
 the hit region. The general document reader imposes no breakpoints.
 
+## U4 virtualized lists and update scaling
+
+`VirtualList` (`ludus/ui/virtual_list.hpp`) virtualizes large variable-height
+lists inside `Ludus::Ui` without adding renderer, platform, text or allocation
+dependencies on hot paths. `TryInitialize` allocates all row, Fenwick prefix-sum
+(`float64`), open-addressed ID hash, section metadata, recycled slot pool,
+transition and bounded shared-cache storage once. Subsequent item updates,
+height edits, scrolls, kinetic steps, `Update` calls and `PopulateElements`
+emissions perform zero heap allocations.
+
+### Explicit revisions, anchoring and slot recycling
+
+- **Revisions.** `VirtualListRevisions` tracks `Data`, `Layout`, `Paint` and
+  `Cache` separately; `Context::GetRevision()` advances on every successful
+  `TrySetDocument`. When neither data nor layout is dirty and no transition is
+  active, `Update` returns immediately and increments `SkippedUpdates`, leaving
+  `Paint` unchanged.
+- **Variable-height anchoring.** A `float64` Fenwick tree gives `O(log N)` row
+  offsets, prefix updates and offset-to-row lookup. When a row above the
+  anchored row grows or shrinks via `TrySetRowHeight`, the scroll offset shifts
+  by the same delta so the anchored row and its owning section remain visually
+  stationary, clamped to `[0, GetScrollMaximum()]`.
+- **Identity over slot indices.** Focus, anchoring and active transitions are
+  keyed by `WidgetId`, never by recycled pool slot index. `PopulateElements`
+  emits one clipping root container plus the active visible slots for direct
+  submission to `Context::TrySetDocument`.
+
+### Selective layout caching and memory accounting
+
+Following Tang and Linton (*Blending Structured Graphics and Layout*, UIST
+1994), shared layout reuse is keyed by `(TemplateKey, ContentRevision,
+FontRevision, AvailableWidthBits)` (with `-0.0` normalized to `+0.0`). Two
+visible instances of the same template share work only when all four inputs
+agree; distinct widths remain separate, font revision changes invalidate the
+cache, and per-instance `WidgetId`, bounds, focus and hit targets stay distinct.
+`IsSelectiveCacheEnabled = false` bypasses reuse for baseline comparisons.
+
+Following Calder and Linton (*Glyphs: Flyweight Objects for User Interfaces*,
+UIST 1990) and Calder and Weston (*Building User Interfaces with Shared
+Objects*, §5.1 and Table 2), `GetMemoryReport()` reports `SharedCacheBytes` and
+active/capacity entry counts separately from `PerRowStateBytes`,
+`VisibleSlotBytes` and `SectionMetadataBytes`. Bounded LRU eviction keeps the
+cache strictly within `MaxSharedCacheEntries` while preserving focus, clipping
+and hit targets.
+
+### Transitions, wheel conversion, kinetic slowdown and overview
+
+- **Delayed redraws and reduced motion.** Row reflow transitions run against
+  caller-supplied monotonic nanosecond timestamps (Hudson and Stasko, *Animation
+  Support in a User Interface Toolkit*, UIST 1993, §4 and Figs. 6–8). A
+  surviving row follows its smoothstep trajectory and lands on exact
+  `TargetBounds` on the first update at or after the endpoint. When a slot is
+  recycled to a different `RowId`—even during a redraw delay spanning the
+  endpoint—the prior owner's transition is immediately discarded. Under
+  `MotionMode::Reduced`, transitions and kinetic coasting are suppressed and
+  layout changes land immediately.
+- **Wheel conversion.** `ConvertWheelDeltaToCssPixels` matches the browser
+  Platform contract in `modules/platform/include/ludus/platform/browser/window.h`
+  (`Pixels = 1`, `Lines = 16`, `Pages = viewportHeightCss`; Quinn et al.,
+  *Exposing and Understanding Scrolling Transfer Functions*, UIST 2012).
+  `ApplyWheelScroll` optionally populates a `WheelTraceEntry` with raw delta,
+  mode, CSS pixels, previous/next offset, clamping and frame index.
+- **Opt-in section slowdown and overview.** `BoundarySlowdownMode` defaults to
+  `Off` (preserving baseline scrolling). `OptInSectionSlowdown` applies bounded
+  damping near named section starts only below `SlowdownBypassSpeed`, so fast
+  long traversals pass through unimpeded (Kim et al., *Content-Aware Kinetic
+  Scrolling for Supporting Web Page Navigation*, UIST 2014). `OverviewMode`
+  also defaults to `Off`; `OptInFastTraversal` activates a compact overview flag
+  above `OverviewEnterSpeed` and restores normal view below `OverviewExitSpeed`
+  around the anchored identity without activating rows or altering focus
+  (Igarashi and Hinckley, *Speed-dependent Automatic Zooming for Browsing Large
+  Documents*, UIST 2000). Both are disabled under `MotionMode::Reduced`.
+
 ## Delivery sequence and acceptance
 
 | Milestone | Deliverable | Acceptance |
@@ -519,7 +592,7 @@ the hit region. The general document reader imposes no breakpoints.
 | U1 (UiRender and UiText implemented) | RHI quad/index/texture/scissor capabilities; UiRender and UiText adapters, atlas uploads | Vulkan/WebGPU/WebGL 2 pixel parity; shaping fixtures, atlas exhaustion/device loss; no GPU work in Ui; batching/overdraw measurements |
 | U2 | Semantic names/values, native accessibility, text edit/IME, modal scopes, controller direction navigation, scrolling | Keyboard/controller/host IME journeys; automated native accessibility-tree tests; composition/bidi/grapheme tests; focus restore and cancellation under removal/reload |
 | U3 | Versioned authoring documents, shared themes/variants, localization, atomic hot reload, inspector | Bounds/ID/source diagnostics; rejected reload preserves live UI; portrait/ultrawide/DPI/safe-area/text-expansion matrix; no user-code callbacks in validation |
-| U4 | Virtualized lists, explicit dirty revisions, selective cache/animation | Representative large-menu captures; frame cost p50/p95 and memory before/after; invalidation regressions; reduced-motion support |
+| U4 (VirtualList implemented) | Virtualized lists, explicit dirty revisions, selective cache/animation, wheel conversion, opt-in slowdown/overview | CPU scaling and memory measurements, invalidation, delayed-redraw and reduced-motion checks, Noto Sans repeated-vs-unique LabelCache check; real-device/player sessions remain open |
 
 Do not claim a universal performance target before defining representative
 screens and hardware. Record CPU resolution/input/paint time, allocation count,

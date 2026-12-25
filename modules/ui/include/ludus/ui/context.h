@@ -235,6 +235,8 @@ public:
     [[nodiscard]] foundation::BorrowedView<const SemanticNode> GetSemanticNodes() const noexcept;
     /// Stable ID of the focused control, or zero, sampled independently of the semantic tree.
     [[nodiscard]] WidgetId GetFocused() const noexcept;
+    /// Monotonic document revision, starting at zero and incrementing on every successful TrySetDocument.
+    [[nodiscard]] uint64 GetRevision() const noexcept;
     /// Largest combined byte count of semantic name and value per element, excluding terminators.
     static constexpr usize MAXIMUM_SEMANTIC_BYTES = 512;
     [[nodiscard]] std::span<const LayoutBox> GetLayout() const noexcept;

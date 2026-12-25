@@ -1,9 +1,10 @@
-add_library(ludus_ui STATIC src/context.cpp src/text_edit.cpp)
+add_library(ludus_ui STATIC src/context.cpp src/text_edit.cpp src/virtual_list.cpp)
 add_library(Ludus::Ui ALIAS ludus_ui)
 set_target_properties(ludus_ui PROPERTIES EXPORT_NAME Ui)
 target_sources(ludus_ui PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/ui/context.h
     include/ludus/ui/text_edit.h
+    include/ludus/ui/virtual_list.hpp
     include/ludus/ui/cocoa_accessibility.h)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_sources(ludus_ui PRIVATE src/cocoa_accessibility.mm)
@@ -32,7 +33,7 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/ui-settings/" DESTINATION "${C
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.cpp" PATTERN "*.json" PATTERN "CMakeLists.txt")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp tests/document_tests.cpp)
+    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp tests/document_tests.cpp tests/virtual_list_tests.cpp)
     add_dependencies(ludus_ui_tests ludus_localization_fixture)
     target_include_directories(ludus_ui_tests PRIVATE "${PROJECT_BINARY_DIR}/modules/localization/generated")
     target_link_libraries(ludus_ui_tests PRIVATE Ludus::UiAuthoring Catch2::Catch2WithMain)
