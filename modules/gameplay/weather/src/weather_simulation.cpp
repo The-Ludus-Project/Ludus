@@ -510,8 +510,9 @@ bool TryAccumulateCloudDisplacement(const Climate& climate,
 
 /// Ticks, at most the given limit, for which every schedule holds the preset it has at the state's tick. The first tick
 /// that is not covered can change weather or emit events, so a replay steps onto it.
-uint64 CountHeldTicks(const Climate& climate, uint64 tick, uint64 limit) noexcept
+uint64 CountHeldTicks(const Climate& climate, const WeatherSimulationState& state, uint64 limit) noexcept
 {
+    const uint64 tick = state.Tick;
     uint64 held = limit;
     const auto limitToSchedule = [&climate, tick, &held](uint32 scheduleIndex) noexcept {
         const internal::SchedulePosition position = internal::LocateSchedule(climate, scheduleIndex, tick);
@@ -678,7 +679,7 @@ WeatherSimulationStatus WeatherSimulation::TryMountAt(const Climate& climate,
     while (state.Tick < start.Tick)
     {
         // Weather is constant while every schedule holds, so those ticks add the same wind and emit nothing.
-        const uint64 held = CountHeldTicks(simulation.mClimate, state.Tick, start.Tick - state.Tick);
+        const uint64 held = CountHeldTicks(simulation.mClimate, state, start.Tick - state.Tick);
         if (TryAccumulateCloudDisplacement(simulation.mClimate, state, static_cast<int64>(held)) == false)
         {
             return WeatherSimulationStatus::TickOverflow;

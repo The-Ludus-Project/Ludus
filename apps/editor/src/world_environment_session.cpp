@@ -6,6 +6,7 @@
 #include "internal/world_weather_start.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/world/celestial_transform.hpp>
@@ -102,7 +103,7 @@ bool WorldEnvironmentSession::TryOpen(const QJsonObject& world, const WorldEnvir
                             : 0;
     mState = state;
     mSimulation = foundation::Move(simulation);
-    mClimateProblem = climateProblem;
+    mClimateProblem = foundation::Move(climateProblem);
     mTick = state.Weather.Tick;
     mIsOpen = true;
     return true;

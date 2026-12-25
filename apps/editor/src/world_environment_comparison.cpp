@@ -2,6 +2,7 @@
 
 #include "internal/world_weather_start.h"
 
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
@@ -91,7 +92,7 @@ bool TryReadState(const QJsonValue& value, const QString& label, WorldEnvironmen
     {
         return Fail(outError, QStringLiteral("Comparison state %1: %2").arg(label, weatherError));
     }
-    outState = state;
+    outState = foundation::Move(state);
     return true;
 }
 } // namespace
@@ -103,7 +104,7 @@ bool TryReadWorldEnvironmentComparison(const QJsonValue& member,
     WorldEnvironmentComparison comparison;
     if (member.isUndefined() == true)
     {
-        outComparison = comparison;
+        outComparison = foundation::Move(comparison);
         return true;
     }
     const QJsonObject record = member.toObject();
@@ -142,7 +143,7 @@ bool TryReadWorldEnvironmentComparison(const QJsonValue& member,
         }
         comparison.Route.append(point);
     }
-    outComparison = comparison;
+    outComparison = foundation::Move(comparison);
     return true;
 }
 

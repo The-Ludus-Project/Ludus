@@ -9,6 +9,7 @@
 #include "internal/world_weather_start.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <QCheckBox>
@@ -92,6 +93,7 @@ QString FormatTick(uint64 tick)
     return QStringLiteral("tick %1 (%2 min)").arg(tick).arg(seconds / SECONDS_PER_MINUTE, 0, 'f', 1);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the label a person reads, then the object name.
 QPushButton* MakeButton(const QString& text, const QString& name, QWidget& inoutParent)
 {
     QPushButton* button = new QPushButton(text, &inoutParent);
@@ -381,7 +383,7 @@ void WorldEnvironmentComparisonPanel::SetWorld(const QJsonObject& world, bool ca
                               mWorld.value(WORLD_EARTH_OBSERVER) != world.value(WORLD_EARTH_OBSERVER);
     mWorld = world;
     mCanAuthor = canAuthor;
-    mComparison = comparison;
+    mComparison = foundation::Move(comparison);
     if (mSession.IsOpen() == true)
     {
         // Keep the tick; a state saved again supplies its new values.
