@@ -1,14 +1,16 @@
 // Generated from scene_analytic.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
 // clang-format off
-// Analytic surfaces of the scene: spheres and unbounded planes under an affine transform, and the "Analytic" provider
-// of scene query interface v2 (scene_query.slang includes this file). The provider scans every packed surface, so a
-// plane needs no bounds: it stays outside the triangle BVH and the finite scene bounds.
+// Analytic surfaces of the scene: spheres, unbounded planes and half-planes under an affine transform, and the
+// "Analytic" provider of scene query interface v2 (scene_query.slang includes this file). The provider scans every
+// packed surface, so a plane needs no bounds: it stays outside the triangle BVH and the finite scene bounds.
 //
-// Conventions. A sphere is the unit sphere |p| = 1 and a plane is z = 0 of the surface's local space; the transform may
-// scale unevenly or mirror. The outward side of a sphere and the local +Z side of a plane are the front, also under a
-// mirroring transform. A ray parallel to a plane misses it, including a ray inside the plane. A ray may hit a sphere
-// from inside, at its far side. Distances are along the unit world direction.
+// Conventions. A sphere is the unit sphere |p| = 1, a plane is z = 0 and a half-plane is z = 0 with x >= 0 of the
+// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends; the transform may scale
+// unevenly or mirror. The outward side of a sphere and the local +Z side of a plane are the front, also under a
+// mirroring transform. A ray parallel to a plane misses it, including a ray inside the plane. A ray through the edge
+// hits the half-plane. A ray may hit a sphere from inside, at its far side. Distances are along the unit world
+// direction.
 //
 // Thanks to Eric Haines, Johannes Guenther and Tomas Akenine-Moeller, "Precision Improvements for Ray/Sphere
 // Intersection", Ray Tracing Gems (2019), chapter 7, https://doi.org/10.1007/978-1-4842-4427-2_7, for measuring the
@@ -42,21 +44,22 @@ SceneAnalyticHit LudusSceneAnalyticZero1()
     value.PointLocal = float3(0.0f);
     return value;
 }
-#line 49 "scene_analytic.lusl"
+#line 51 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_POSITION_ROUNDING = 0.000002f;
-#line 52 "scene_analytic.lusl"
-static const float SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD = 0.000001f;
 #line 54 "scene_analytic.lusl"
+static const float SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD = 0.000001f;
+#line 56 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_UNIT_TOLERANCE = 0.00001f;
-#line 57 "scene_analytic.lusl"
+#line 59 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_UNBOUNDED_DISTANCE = 1000000000000.0f;
-#line 60 "scene_analytic.lusl"
+#line 62 "scene_analytic.lusl"
 enum class SceneAnalyticKind : uint
 {
     Sphere = 2u,
     Plane = 3u,
+    HalfPlane = 5u,
 };
-#line 67 "scene_analytic.lusl"
+#line 70 "scene_analytic.lusl"
 struct SceneAnalyticSurface
 {
     SceneAnalyticKind Kind;
@@ -70,34 +73,34 @@ struct SceneAnalyticSurface
     SceneMaterialKind MaterialKind;
     bool IsValid;
 };
-#line 81 "scene_analytic.lusl"
+#line 84 "scene_analytic.lusl"
 struct SceneAnalyticHit
 {
     uint Index;
     float DistanceWorld;
     float3 PointLocal;
 };
-#line 88 "scene_analytic.lusl"
+#line 91 "scene_analytic.lusl"
 uint4 LoadSceneAnalyticHeader(SceneContext scene)
 {
     return (scene.Version == SCENE_INTERFACE_VERSION) ? asuint(SceneValue(SurfaceLayout.y + (Counts.w * 4u))) : uint4(0u);
 }
-#line 96 "scene_analytic.lusl"
+#line 99 "scene_analytic.lusl"
 uint GetAnalyticSurfaceCount(SceneContext scene)
 {
     return LoadSceneAnalyticHeader(scene).z;
 }
-#line 101 "scene_analytic.lusl"
+#line 104 "scene_analytic.lusl"
 SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint index)
 {
     SceneAnalyticSurface result = LudusSceneAnalyticZero0();
     uint4 header = LoadSceneAnalyticHeader(scene);
     if (index >= header.z)
     {
-#line 106 "scene_analytic.lusl"
+#line 109 "scene_analytic.lusl"
         return result;
     }
-#line 107 "scene_analytic.lusl"
+#line 110 "scene_analytic.lusl"
     uint base = header.w + (index * 8u);
     uint4 identity = asuint(SceneValue(base + 3u));
     uint4 material = asuint(SceneValue(base + 7u));
@@ -117,54 +120,61 @@ SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint index)
     result.IsValid = true;
     return result;
 }
-#line 128 "scene_analytic.lusl"
+#line 131 "scene_analytic.lusl"
 bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maximumDistanceWorld, out float outDistanceWorld, out float3 outPositionLocal)
 {
-#line 134 "scene_analytic.lusl"
+#line 137 "scene_analytic.lusl"
     outDistanceWorld = 0.0f;
     outPositionLocal = float3(0.0f);
     float3 originLocal = mul(surface.WorldToLocal, ray.OriginWorld - surface.OriginWorld);
     float3 directionLocal = mul(surface.WorldToLocal, ray.DirectionWorld);
-    if (surface.Kind == SceneAnalyticKind::Plane)
+    if (surface.Kind != SceneAnalyticKind::Sphere)
     {
         if (directionLocal.z == 0.0f)
-        {
-#line 141 "scene_analytic.lusl"
-            return false;
-        }
-#line 142 "scene_analytic.lusl"
-        float planeWorld = (-originLocal.z) / directionLocal.z;
-        if (((planeWorld >= ray.MinDistanceWorld) && (planeWorld <= maximumDistanceWorld)) == false)
         {
 #line 144 "scene_analytic.lusl"
             return false;
         }
 #line 145 "scene_analytic.lusl"
+        float planeWorld = (-originLocal.z) / directionLocal.z;
+        if (((planeWorld >= ray.MinDistanceWorld) && (planeWorld <= maximumDistanceWorld)) == false)
+        {
+#line 147 "scene_analytic.lusl"
+            return false;
+        }
+#line 148 "scene_analytic.lusl"
+        float3 planeLocal = float3(originLocal.xy + (directionLocal.xy * planeWorld), 0.0f);
+        if ((surface.Kind == SceneAnalyticKind::HalfPlane) && ((planeLocal.x >= 0.0f) == false))
+        {
+#line 150 "scene_analytic.lusl"
+            return false;
+        }
+#line 151 "scene_analytic.lusl"
         outDistanceWorld = planeWorld;
-        outPositionLocal = float3(originLocal.xy + (directionLocal.xy * planeWorld), 0.0f);
+        outPositionLocal = planeLocal;
         return true;
     }
     float quadratic = dot(directionLocal, directionLocal);
     if ((quadratic > 0.0f) == false)
     {
-#line 151 "scene_analytic.lusl"
+#line 157 "scene_analytic.lusl"
         return false;
     }
-#line 152 "scene_analytic.lusl"
+#line 158 "scene_analytic.lusl"
     float halfLinear = -dot(originLocal, directionLocal);
     float3 closestLocal = originLocal + (directionLocal * (halfLinear / quadratic));
     float discriminant = 1.0f - dot(closestLocal, closestLocal);
     if ((discriminant >= 0.0f) == false)
     {
-#line 156 "scene_analytic.lusl"
+#line 162 "scene_analytic.lusl"
         return false;
     }
-#line 157 "scene_analytic.lusl"
+#line 163 "scene_analytic.lusl"
     float root = sqrt(quadratic * discriminant);
     float sum = halfLinear + ((halfLinear < 0.0f) ? (-root) : root);
     float originLength = length(originLocal);
     float constant = (originLength - 1.0f) * (originLength + 1.0f);
-#line 162 "scene_analytic.lusl"
+#line 168 "scene_analytic.lusl"
     float first = (sum == 0.0f) ? 0.0f : (constant / sum);
     float second = sum / quadratic;
     float nearWorld = min(first, second);
@@ -174,48 +184,48 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maxim
     {
         if (((farWorld >= ray.MinDistanceWorld) && (farWorld <= maximumDistanceWorld)) == false)
         {
-#line 170 "scene_analytic.lusl"
+#line 176 "scene_analytic.lusl"
             return false;
         }
-#line 171 "scene_analytic.lusl"
+#line 177 "scene_analytic.lusl"
         chosenWorld = farWorld;
     }
     outDistanceWorld = chosenWorld;
     outPositionLocal = NormalizeOrZero(originLocal + (directionLocal * chosenWorld));
     return true;
 }
-#line 178 "scene_analytic.lusl"
+#line 184 "scene_analytic.lusl"
 uint4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface)
 {
     return uint4(surface.SourceId.y, surface.SourceId.x, surface.InstanceIndex, 0u);
 }
-#line 183 "scene_analytic.lusl"
+#line 189 "scene_analytic.lusl"
 bool IsSceneTieKeyBefore(uint4 candidate, uint4 chosen)
 {
     if (candidate.x != chosen.x)
     {
-#line 186 "scene_analytic.lusl"
+#line 192 "scene_analytic.lusl"
         return candidate.x < chosen.x;
     }
-#line 187 "scene_analytic.lusl"
+#line 193 "scene_analytic.lusl"
     if (candidate.y != chosen.y)
     {
-#line 188 "scene_analytic.lusl"
+#line 194 "scene_analytic.lusl"
         return candidate.y < chosen.y;
     }
-#line 189 "scene_analytic.lusl"
+#line 195 "scene_analytic.lusl"
     if (candidate.z != chosen.z)
     {
-#line 190 "scene_analytic.lusl"
+#line 196 "scene_analytic.lusl"
         return candidate.z < chosen.z;
     }
-#line 191 "scene_analytic.lusl"
+#line 197 "scene_analytic.lusl"
     return candidate.w < chosen.w;
 }
-#line 195 "scene_analytic.lusl"
+#line 201 "scene_analytic.lusl"
 SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumDistanceWorld, bool isVisibility, uint2 excluded)
 {
-#line 198 "scene_analytic.lusl"
+#line 204 "scene_analytic.lusl"
     SceneAnalyticHit result = LudusSceneAnalyticZero1();
     result.Index = SCENE_INVALID_INDEX;
     float closestWorld = maximumDistanceWorld;
@@ -225,25 +235,25 @@ SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumD
     {
         if (any(uint2(index) == excluded) == true)
         {
-#line 206 "scene_analytic.lusl"
+#line 212 "scene_analytic.lusl"
             continue;
         }
-#line 207 "scene_analytic.lusl"
+#line 213 "scene_analytic.lusl"
         SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
         float distanceWorld;
         float3 positionLocal;
         if (IntersectAnalyticSurface(surface, ray, closestWorld, distanceWorld, positionLocal) == false)
         {
-#line 211 "scene_analytic.lusl"
+#line 217 "scene_analytic.lusl"
             continue;
         }
-#line 212 "scene_analytic.lusl"
+#line 218 "scene_analytic.lusl"
         uint4 key = GetSceneAnalyticTieKey(surface);
         if (((result.Index != SCENE_INVALID_INDEX) && (distanceWorld == closestWorld)) && (IsSceneTieKeyBefore(key, chosenKey) == false))
         {
             continue;
         }
-#line 216 "scene_analytic.lusl"
+#line 222 "scene_analytic.lusl"
         closestWorld = distanceWorld;
         chosenKey = key;
         result.Index = index;
@@ -251,11 +261,11 @@ SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumD
         result.PointLocal = positionLocal;
         if (isVisibility == true)
         {
-#line 222 "scene_analytic.lusl"
+#line 228 "scene_analytic.lusl"
             return result;
         }
     }
-#line 224 "scene_analytic.lusl"
+#line 230 "scene_analytic.lusl"
     return result;
 }
 // clang-format on

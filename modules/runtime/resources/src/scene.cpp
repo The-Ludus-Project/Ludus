@@ -256,8 +256,9 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
     }
     return Status::Ok;
 }
-/// Read the LUSCN v21 trailer: every surface names a material and has an invertible transform and its own identity.
-Status ReadAnalyticSurfaces(Reader& inoutReader, SceneDefinition& inoutScene) noexcept
+/// Read the analytic surface trailer (LUSCN v21 and later): every surface names a material and has an invertible
+/// transform and its own identity.
+Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition& inoutScene) noexcept
 {
     uint32 count = 0;
     if (inoutReader.Read(count) == false || count > format::MAX_ANALYTIC_SURFACES ||
@@ -275,8 +276,8 @@ Status ReadAnalyticSurfaces(Reader& inoutReader, SceneDefinition& inoutScene) no
         uint32 kind = 0;
         math::Affine3 inverse;
         if (inoutReader.Read(surface.SourceId) == false || surface.SourceId == 0 || inoutReader.Read(kind) == false ||
-            (kind != format::ANALYTIC_SPHERE && kind != format::ANALYTIC_PLANE) ||
-            inoutReader.Read(surface.Material) == false || surface.Material >= inoutScene.Materials.GetSize() ||
+            format::IsAnalyticSurfaceKind(version, kind) == false || inoutReader.Read(surface.Material) == false ||
+            surface.Material >= inoutScene.Materials.GetSize() ||
             inoutReader.Read(surface.Transform.Columns[0]) == false ||
             inoutReader.Read(surface.Transform.Columns[1]) == false ||
             inoutReader.Read(surface.Transform.Columns[2]) == false ||
@@ -638,7 +639,7 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
     }
     if (format::HasAnalyticSurfaces(version) == true)
     {
-        const Status surfaceStatus = ReadAnalyticSurfaces(reader, scene);
+        const Status surfaceStatus = ReadAnalyticSurfaces(reader, version, scene);
         if (surfaceStatus != Status::Ok)
         {
             return surfaceStatus;

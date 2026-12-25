@@ -1,7 +1,8 @@
 #pragma once
 
-// The scene of the mixed query fixture (mixed_query_cases.h): meshes, analytic spheres and unbounded planes, a mesh
-// lamp and a directional light. The GPU parity test submits it and the CPU oracle reads it. Test-only.
+// The scene of the mixed query fixture (mixed_query_cases.h): meshes, analytic spheres, unbounded planes and a
+// half-plane, a mesh lamp and a directional light. The GPU parity test submits it and the CPU oracle reads it.
+// Test-only.
 
 #include "mixed_query_cases.h"
 
@@ -37,7 +38,7 @@ struct MixedQueryScene final
     static constexpr foundation::usize QUAD_INDICES = 6;
     static constexpr foundation::usize MASK_VERTICES = 6;
     static constexpr foundation::usize MESH_COUNT = 4;
-    static constexpr foundation::usize ANALYTIC_COUNT = 6;
+    static constexpr foundation::usize ANALYTIC_COUNT = 7;
     static constexpr foundation::usize TEXEL_BYTES = 4;
     static constexpr foundation::float32 BACK_Y = 8;
     static constexpr foundation::float32 MASK_Y = -2;
@@ -102,6 +103,13 @@ struct MixedQueryScene final
                               AnalyticSurfaceKind::Sphere,
                               {{{2, 0, 0}, {0, 2, 0}, {0, 0, 2}}, {0, -20, 6}},
                               Floor};
+        constexpr foundation::usize HALF = 6;
+        constexpr foundation::float32 HALF_X = 20;
+        constexpr foundation::float32 HALF_EDGE_Z = 2;
+        Surfaces[HALF] = {MIXED_QUERY_SOURCE_HALF,
+                          AnalyticSurfaceKind::HalfPlane,
+                          {{{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}}, {HALF_X, 0, HALF_EDGE_Z}},
+                          Green};
         // Travels from the occluder's centre to the world origin.
         const foundation::float32 length = std::sqrt(20.0F * 20.0F + 6.0F * 6.0F);
         Sun.SourceId = 1;

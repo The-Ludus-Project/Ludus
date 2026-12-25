@@ -254,7 +254,7 @@ extern slang "scene_shader_layout.h"
 static const uint32 SCENE_INTERFACE_VERSION = LUDUS_SCENE_SHADER_INTERFACE_VERSION;
 /// SceneContext.Representations bit of the renderer's triangle meshes (scene_query_layout.h).
 static const uint32 SCENE_REPRESENTATION_TRIANGLES = LUDUS_SCENE_REPRESENTATION_TRIANGLES;
-/// SceneContext.Representations bit of analytic spheres and unbounded planes (scene_analytic.slang).
+/// SceneContext.Representations bit of analytic spheres, unbounded planes and half-planes (scene_analytic.slang).
 static const uint32 SCENE_REPRESENTATION_ANALYTIC = LUDUS_SCENE_REPRESENTATION_ANALYTIC;
 static const uint32 SCENE_INVALID_INDEX = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
 enum class RayPathTerm : uint32
@@ -2796,6 +2796,10 @@ extern slang "scene_edge_hit.slang"
 {
 };
 extern slang "scene_edge_visibility.slang"
+{
+};
+// The virtual detector: the measured field of one coherent source behind the scene's analytic half-planes.
+extern slang "scene_detector.slang"
 {
 };
 // Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the

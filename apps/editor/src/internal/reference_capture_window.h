@@ -291,6 +291,7 @@ private:
     bool mHasBatchComparisonResult = false;
     QPointer<RendererWorkspace> mProjectWorkspace;
     QPointer<RenderGraphPreview> mProjectGraph;
+    QPointer<QWidget> mDetectorView;
     QPointer<RenderGraphCaptureProfile> mCaptureProfile;
     QPointer<RenderGraphLibraryCapture> mLibraryCapture;
     /// Library outputs offered after the viewport's own in the Graph choice, in item order.

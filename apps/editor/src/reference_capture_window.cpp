@@ -2,6 +2,7 @@
 #include "design_tokens.h"
 
 #include "internal/captured_image_view.h"
+#include "internal/detector_measurement.h"
 #include "internal/inspector_fields.h"
 #include "internal/reference_comparison.h"
 #include "internal/render_preview.h"
@@ -533,6 +534,10 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     const int32 waveIndex = workflows->addTab(wave_power::CreateView(preview, workflows), QStringLiteral("Wave power"));
     workflows->setTabToolTip(waveIndex,
                              QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
+    mDetectorView = CreateDetectorView(preview, workflows);
+    const int32 detectorIndex = workflows->addTab(mDetectorView, QStringLiteral("Detector"));
+    workflows->setTabToolTip(detectorIndex,
+                             QStringLiteral("Measure the field behind half-planes on the World's Virtual Detector."));
     // Its controls column and three image columns need more width than the floating window has; scroll them
     // there rather than widening every tab of the window.
     QScrollArea* reconstructionScroll = new QScrollArea(workflows);
@@ -676,6 +681,7 @@ void ReferenceCaptureWindow::SetProjectGraph(RendererWorkspace* workspaceOrNull)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     RenderGraphPreview* graphOrNull = workspaceOrNull != nullptr ? workspaceOrNull->GetPreviewOrNull() : nullptr;
+    SetDetectorViewGraph(*mDetectorView, graphOrNull);
     if (mProjectWorkspace.data() != workspaceOrNull || mProjectGraph.data() != graphOrNull)
     {
         if (mProjectWorkspace.isNull() == false)

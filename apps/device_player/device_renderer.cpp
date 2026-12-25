@@ -77,8 +77,8 @@ template <typename Poll>
                    "Layered materials on the Terrain, then prepare and deploy the demo again.";
         case rr::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return "The demo's World has analytic spheres or planes that its graph's ray queries cannot intersect. Add "
-                   "the Analytic query provider to the graph or disable them in the Editor, then prepare and deploy "
-                   "the demo again.";
+                   "the Analytic query provider to the graph and build it again, or disable them in the Editor, then "
+                   "prepare and deploy the demo again.";
         default:
             break;
     }

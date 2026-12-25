@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
+#include "internal/world_virtual_detector.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -1056,6 +1057,17 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
     }
     return result;
 }
+void ViewportObjectInteraction::appendOutlineSegments(ViewportObjectOverlay& inoutOverlay)
+{
+    for (const SilhouetteSegment& segment : mOutlineSegments)
+    {
+        QLineF linePixel;
+        if (inoutOverlay.OutlineLinesPixel.GetSize() < MAX_OUTLINE_LINES && projectSegment(segment, linePixel) == true)
+        {
+            inoutOverlay.OutlineLinesPixel.Add(linePixel);
+        }
+    }
+}
 void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
 {
     const RenderScene& scene = mPreviewOrNull->Scene();
@@ -1071,15 +1083,21 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
         {
             return;
         }
-        for (const SilhouetteSegment& segment : mOutlineSegments)
+        appendOutlineSegments(inoutOverlay);
+    }
+    if (scene.Detector.IsPresent() == true && scene.Detector.Id == mSelected && mPlacement.isEmpty() == false)
+    {
+        const math::Affine3 windowToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
+        mOutlineSegments.Clear();
+        if (AppendVirtualDetectorOutline(scene.Detector.WindowWidth,
+                                         scene.Detector.WindowHeight,
+                                         windowToWorld,
+                                         mWorldToClip,
+                                         mOutlineSegments) == false)
         {
-            QLineF linePixel;
-            if (inoutOverlay.OutlineLinesPixel.GetSize() < MAX_OUTLINE_LINES &&
-                projectSegment(segment, linePixel) == true)
-            {
-                inoutOverlay.OutlineLinesPixel.Add(linePixel);
-            }
+            return;
         }
+        appendOutlineSegments(inoutOverlay);
     }
     if (IsDragging() == true || mAnalyticSurfacePick.Id.isEmpty() == true || mAnalyticSurfacePick.Id != mSelected ||
         mAnalyticSurfacePickIdentity != scene.Identity)

@@ -177,12 +177,12 @@ The triangle provider and its v1 adapter ship as `scene_query.slang`
 | Exact ties | World distance, then source identity, instance, mesh-local primitive and packed index (`SceneStableTieOrder`). v1 keeps its packed-order rule. |
 | Mixed input | A v1 query on a view with another representation fails with `InterfaceVersion`; a v2 query on a view no provider serves fails with `InvalidArgument`. |
 
-The analytic provider for spheres and unbounded planes ships as
+The analytic provider for spheres, unbounded planes and half-planes ships as
 `scene_analytic.slang` ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684));
 [Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)
 owns its conventions, materials and limits. A package names its providers in
 `scene_query_providers`. `TriangleScan` is the full-scan control of the BVH. The
-sphere codec stores three payload words and the plane codec two, so codec
+sphere codec stores three payload words and the plane and half-plane codecs two, so codec
 revision 1 and the triangle form are unchanged.
 
 The [voxel provider](../development/render-graph-authoring.md#trace-voxel-grids)
@@ -447,7 +447,9 @@ TestVisibilityToEdge(scene, inout queries, SurfaceHit receiver, EdgeHit edge) ->
    Reject duplicate or flat faces, ambiguous topology, masked incident
    faces and three or more owners. Other instances remain occluders.
    Analytic boundaries, mixed providers and edge-to-edge chains are
-   outside this first overload.
+   outside this first overload. The
+   [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+   tests the legs of an analytic half-plane's unbounded edge itself.
 3. Check finite coordinates, nondegenerate geometry and the projected
    along-edge interval and perpendicular residual using bounds from the
    triangle positions and reconstruction arithmetic. Require agreement

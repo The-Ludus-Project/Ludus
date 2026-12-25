@@ -1,6 +1,6 @@
-// Mixed mesh, analytic sphere and unbounded plane scene through scene query interface v2 (issue 3684). The fixture's
-// case records and raw linear path samples, with next-event estimation and continuation, are compared with the
-// independent float64 oracle (mixed_query_oracle.h) once per provider list: BVH, full scan, and analytic surfaces
+// Mixed mesh, analytic sphere, unbounded plane and half-plane scene through scene query interface v2 (issue 3684). The
+// fixture's case records and raw linear path samples, with next-event estimation and continuation, are compared with
+// the independent float64 oracle (mixed_query_oracle.h) once per provider list: BVH, full scan, and analytic surfaces
 // first.
 
 #include "../src/internal/reference_data.h"
@@ -304,6 +304,7 @@ CaseExpectation GetExpectation(uint32 index)
 {
     constexpr uint32 SPHERE = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE;
     constexpr uint32 PLANE = LUDUS_SCENE_PRIMITIVE_KIND_PLANE;
+    constexpr uint32 HALF_PLANE = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE;
     constexpr uint32 TRIANGLE = LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE;
     CaseExpectation result;
     switch (index)
@@ -346,6 +347,16 @@ CaseExpectation GetExpectation(uint32 index)
             return result;
         case MIXED_QUERY_CASE_SPAWN_OUTSIDE:
             return ExpectStatus(RESULT_MISS, 2, 0);
+        case MIXED_QUERY_CASE_HALF:
+        case MIXED_QUERY_CASE_RECORD_HALF:
+            return ExpectSurface(MIXED_QUERY_SOURCE_HALF, HALF_PLANE, 5);
+        case MIXED_QUERY_CASE_HALF_BEHIND:
+            return ExpectSurface(MIXED_QUERY_SOURCE_HALF, HALF_PLANE, 5, false);
+        case MIXED_QUERY_CASE_HALF_PAST_EDGE:
+            return ExpectStatus(RESULT_MISS, 1, 0);
+        case MIXED_QUERY_CASE_HALF_BLOCKED:
+            return ExpectStatus(RESULT_SURFACE, 0, 1);
+        case MIXED_QUERY_CASE_HALF_OPEN:
         case MIXED_QUERY_CASE_CLEAR:
         case MIXED_QUERY_CASE_OPEN_HOLE:
             return ExpectStatus(RESULT_MISS, 0, 1);
@@ -446,7 +457,8 @@ void CheckCase(const testing::MixedQueryScene& source,
     {
         CHECK(source.Surfaces[record.GetUint(CaseIdentity, 2)].MaterialIndex == material);
     }
-    if (index == MIXED_QUERY_CASE_RECORD_SPHERE || index == MIXED_QUERY_CASE_RECORD_PLANE)
+    if (index == MIXED_QUERY_CASE_RECORD_SPHERE || index == MIXED_QUERY_CASE_RECORD_PLANE ||
+        index == MIXED_QUERY_CASE_RECORD_HALF)
     {
         CHECK(record.GetUint(CaseMaterial, 2) == 1);
     }
@@ -519,8 +531,10 @@ void CheckPaths(const testing::MixedQueryScene& source,
             const uint32 kind = word >> MIXED_PATH_KIND_SHIFT;
             voxelContinuations += vertex > 0 && kind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL ? 1U : 0U;
             triangleVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE ? 1U : 0U;
-            analyticVertices +=
-                kind == LUDUS_SCENE_PRIMITIVE_KIND_SPHERE || kind == LUDUS_SCENE_PRIMITIVE_KIND_PLANE ? 1U : 0U;
+            analyticVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_SPHERE || kind == LUDUS_SCENE_PRIMITIVE_KIND_PLANE ||
+                                        kind == LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE
+                                    ? 1U
+                                    : 0U;
         }
         lightSamples += lightCount;
         continued += vertexCount > 1 ? 1U : 0U;
@@ -646,6 +660,34 @@ TEST_CASE("A ray graph without the analytic provider rejects a scene with analyt
     // The accepted scene stays drawable after both rejections.
     rhi::SubmissionToken completion;
     CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+}
+
+TEST_CASE("A provider built before half-planes rejects them instead of tracing another shape",
+          "[render-graph][gpu][mixed-query]")
+{
+    const testing::MixedQueryScene source;
+    RhiGuard session;
+    rhi::SurfaceHandle surface{};
+    const rhi::DeviceHandle device = OpenDevice(surface);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_MIXED_QUERY_SCAN_DIRECTORY, "rg2_mixed_query_scan.lurgrt"});
+    renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasHalfPlaneQueries == true);
+    programs.HasHalfPlaneQueries = false;
+    renderer::RenderGraph graph;
+    REQUIRE(Finish(graph, graph.Initialize(device, package->GetPlan(), programs)) == rhi::RasterStatus::Ready);
+    renderer::AnalyticSurface shape = source.Surfaces[0];
+    renderer::SceneShaderInputs inputs = source.Inputs;
+    inputs.AnalyticSurfaces = {&shape, 1};
+    shape.Kind = renderer::AnalyticSurfaceKind::Plane;
+    renderer::RenderGraphReport report;
+    REQUIRE(Submit(graph, source, inputs, 1, report) == rhi::RasterStatus::Ready);
+    shape.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+    CHECK(Submit(graph, source, inputs, 2, report) == rhi::RasterStatus::Unsupported);
+    CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider);
+    CHECK(report.SceneDiagnostics.AnalyticError == renderer::AnalyticSurfaceError::StaleProvider);
+    CHECK(report.SceneDiagnostics.ErrorSourceId == shape.SourceId);
 }
 
 TEST_CASE("A ray graph without providers accepts the surfaces its Scene excludes", "[render-graph][gpu][mixed-query]")

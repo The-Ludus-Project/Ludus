@@ -547,6 +547,8 @@ SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16
 # The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers).
 SCENE_RESOURCE_ANALYTIC_QUERIES = 32
 SCENE_RESOURCE_VOXEL_QUERIES = 64
+# The linked "Analytic" provider intersects half-planes; kernels cooked before the bit would trace one as a sphere.
+SCENE_RESOURCE_HALF_PLANE_QUERIES = 128
 RESOURCE_FIELD_COUNT = 9
 RESOURCE_RECORD_BYTES = RESOURCE_FIELD_COUNT * 4
 PASS_RECORD_BYTES = 26 * 4
@@ -1189,6 +1191,7 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.HasVoxelQueries = true;')
     if contents.get('analytic_queries', False):
         lines.append('    result.HasAnalyticQueries = true;')
+        lines.append('    result.HasHalfPlaneQueries = true;')
     # Generated headers always link the current ray kernel, which dispatches the uniform's tile region.
     if any(operation['kind'] == 'RayTracing' for operation in contents['plan']['passes']):
         lines.append('    result.HasRayTiles = true;')
@@ -1413,7 +1416,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                 (SCENE_RESOURCE_ATMOSPHERE_SKY if contents.get('atmosphere_sky', False) else 0) |
                 (SCENE_RESOURCE_AERIAL_PERSPECTIVE if contents.get('aerial_perspective', False) else 0) |
                 (SCENE_RESOURCE_VOXEL_QUERIES if contents.get('voxel_queries', False) else 0) |
-                (SCENE_RESOURCE_ANALYTIC_QUERIES if contents.get('analytic_queries', False) else 0))
+                (SCENE_RESOURCE_ANALYTIC_QUERIES | SCENE_RESOURCE_HALF_PLANE_QUERIES
+                 if contents.get('analytic_queries', False) else 0))
     data += u32(*contents.get('capture_warmup_samples', [0] * ray.MAX_RAY_PROGRAMS))
     keys = sorted(contents.get('recipe_keys', []),
                   key=lambda row: (PROGRAM_CODES[row['program']], TARGET_CODES[row['profile']]))

@@ -119,9 +119,14 @@ TEST_CASE("Analytic surface picking resolves ties, parallel rays and unbounded d
     CHECK(hit.SourceId == MIXED_QUERY_SOURCE_FLOOR);
     CHECK(hit.DistanceWorld == 1);
     // Parallel to both planes, then inside one: the output keeps the earlier hit.
-    CHECK(trace({0, -10, 3}, {1, 0, 0}, hit) == false);
+    CHECK(trace({0, -10, 3}, {-1, 0, 0}, hit) == false);
     CHECK(trace({0, -10, 0}, {1, 0, 0}, hit) == false);
     CHECK(hit.SourceId == MIXED_QUERY_SOURCE_FLOOR);
+    // The half-plane stops the ray above its edge and passes the one below.
+    CHECK(trace({0, -10, 1.75}, {1, 0, 0}, hit) == false);
+    REQUIRE(trace({0, -10, 3}, {1, 0, 0}, hit) == true);
+    CHECK(hit.SourceId == MIXED_QUERY_SOURCE_HALF);
+    CHECK(hit.DistanceWorld == 20);
     // A mirrored ellipsoid keeps its outward front side.
     REQUIRE(trace({3, -4, .5}, {0, 1, 0}, hit) == true);
     CHECK(hit.SourceId == MIXED_QUERY_SOURCE_ELLIPSOID);

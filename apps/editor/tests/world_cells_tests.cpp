@@ -259,10 +259,12 @@ TEST_CASE("An analytic sphere is held where it reaches and an unbounded plane st
     const QString sphere = project.Create(QStringLiteral("Analytic Sphere"), 60, 60);
     project.EditComponent(sphere, "transform"_L1, {{"sx"_L1, 100}, {"sy"_L1, 100}, {"sz"_L1, 100}});
     const QString plane = project.Create(QStringLiteral("Analytic Plane"), 60, 60);
+    const QString halfPlane = project.Create(QStringLiteral("Analytic Half-Plane"), 60, 60);
     const WorldCellsResult result = project.Cook();
     INFO(result.Problem.toStdString());
     REQUIRE(result.Status == WorldCellsStatus::Cooked);
     const QJsonObject report = DescribeWorldCells(result.Manifest);
+    CHECK(FindObject(report, halfPlane).value("residency"_L1) == "world-wide"_L1);
     CHECK(FindObject(report, plane).value("residency"_L1) == "world-wide"_L1);
     CHECK(FindObject(report, sphere).value("minimum"_L1).toArray()[0].toDouble() == -40);
     CHECK(FindObject(report, sphere).value("maximum"_L1).toArray()[0].toDouble() == 160);

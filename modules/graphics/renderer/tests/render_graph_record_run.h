@@ -56,6 +56,8 @@ struct RecordScene final
     foundation::BorrowedView<const RenderGraphItem> Items;
     const SceneShaderInputs* Inputs;
     foundation::uint64 Revision;
+    /// Camera of the frame, or null for the default orthographic one.
+    const ViewDescription* CameraOrNull = nullptr;
 };
 
 /// Shuts the RHI down on both sides of a run, so an earlier failure cannot leak its device into this one.
@@ -123,6 +125,8 @@ struct RecordPass final
 {
     foundation::uint32 WorkItemCount = 0;
     foundation::usize Ordinal = 0;
+    /// Select the second buffer of a pass that also binds the records it reads.
+    bool IsSecondBuffer = false;
 };
 
 /// A device and the fixture's graph on it. Construct one per test case, call Open, then Draw each scene and read its
@@ -152,7 +156,9 @@ public:
             mPackage->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()));
         const foundation::core::UniquePtr<RenderGraphPrograms> programs{programsOrNull};
         REQUIRE(programs.Get() != nullptr);
-        finishGraph(mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs));
+        // A graph that also draws a picture sizes it from the view.
+        finishGraph(
+            mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs, nullptr, RECORD_RUN_WIDTH, RECORD_RUN_HEIGHT));
     }
 
     /// The resource that the selected pass writes its records to, or RECORD_RUN_NO_RESOURCE.
@@ -170,6 +176,10 @@ public:
             }
             if (remaining == 0)
             {
+                if (selected.IsSecondBuffer == true)
+                {
+                    return plan.Passes[pass].Buffer1;
+                }
                 const foundation::uint32 words = plan.Passes[pass].Buffer0;
                 return words != content::render_graph_format::ABSENT ? words : plan.Passes[pass].Buffer1;
             }
@@ -183,6 +193,10 @@ public:
     {
         foundation::StaticArray<ViewDescription, 1> cameras{};
         cameras[0].OrthographicCamera = true;
+        if (scene.CameraOrNull != nullptr)
+        {
+            cameras[0] = *scene.CameraOrNull;
+        }
         RenderGraphReport report;
         finishGraph(mGraph.Update(scene.Meshes,
                                   scene.Items,

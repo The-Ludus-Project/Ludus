@@ -591,6 +591,11 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v23 keeps the v22 layout and admits `ANALYTIC_HALF_PLANE` as a third kind of
+analytic surface. World assembly selects it only
+when an enabled Analytic Surface is a half-plane. An earlier version with that kind is
+rejected. Scene bounds omit half-planes too.
+
 LUSCN v22 appends three little-endian `uint32` texture indices to every material
 after its cliff width: the colour atlas, surface atlas and control image of a
 [layered terrain](terrain.md#layered-materials-in-world). All three are

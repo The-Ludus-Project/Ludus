@@ -13,6 +13,7 @@
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_layers.h"
+#include "internal/world_virtual_detector.h"
 #include "internal/world_visibility.h"
 #include "internal/world_weather_start.h"
 
@@ -261,6 +262,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     // A composed packet decodes the authored surfaces without their entity names, which the snapshot still has.
     inoutScene.AnalyticSurfaces = authored.AnalyticSurfaces;
     inoutScene.Voxels = authored.Voxels;
+    inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
@@ -875,7 +877,7 @@ bool LoadVoxel(const QString& root,
     return true;
 }
 
-/// Preview descriptor binding of an analytic sphere or plane.
+/// Preview descriptor binding of an analytic sphere, plane or half-plane.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
 /// Read an analytic surface's shape, constant material and placement; its identity is the caller's.
@@ -888,11 +890,22 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
     PreviewAnalyticSurface surface;
     const QString shape = values.value(QStringLiteral("shape")).toString();
-    if (shape != QStringLiteral("sphere") && shape != QStringLiteral("plane"))
+    if (shape == QStringLiteral("sphere"))
     {
-        return Fail(outError, QStringLiteral("choose the Sphere or Plane shape for the Analytic Surface."));
+        surface.Kind = rr::AnalyticSurfaceKind::Sphere;
     }
-    surface.Kind = shape == QStringLiteral("plane") ? rr::AnalyticSurfaceKind::Plane : rr::AnalyticSurfaceKind::Sphere;
+    else if (shape == QStringLiteral("plane"))
+    {
+        surface.Kind = rr::AnalyticSurfaceKind::Plane;
+    }
+    else if (shape == QStringLiteral("halfPlane"))
+    {
+        surface.Kind = rr::AnalyticSurfaceKind::HalfPlane;
+    }
+    else
+    {
+        return Fail(outError, QStringLiteral("choose the Sphere, Plane or Half Plane shape for the Analytic Surface."));
+    }
     const auto readUnit = [&values](const QString& key, float32& outValue) {
         return Number(values.value(key), outValue) == true && outValue >= 0 && outValue <= 1;
     };
@@ -914,6 +927,20 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     return true;
 }
 
+/// Serialized shape tag of an analytic surface.
+uint32 EncodeAnalyticKind(rr::AnalyticSurfaceKind kind) noexcept
+{
+    switch (kind)
+    {
+        case rr::AnalyticSurfaceKind::Plane:
+            return format::ANALYTIC_PLANE;
+        case rr::AnalyticSurfaceKind::HalfPlane:
+            return format::ANALYTIC_HALF_PLANE;
+        case rr::AnalyticSurfaceKind::Sphere:
+            break;
+    }
+    return format::ANALYTIC_SPHERE;
+}
 template <class T>
 int32 Find(const QVector<T>& values, const QString& id)
 {
@@ -1606,9 +1633,12 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVoxelComponentId()).toObject() : QJsonObject{};
         const QString voxelPath = voxel.value(QStringLiteral("asset")).toString();
         const bool hasVoxel = voxel.value(QStringLiteral("enabled")).toBool() == true && voxelPath.isEmpty() == false;
+        const QJsonObject detector =
+            hasBuiltInSchema == true ? components.value(GetVirtualDetectorComponentId()).toObject() : QJsonObject{};
+        const bool hasDetector = detector.value(QStringLiteral("enabled")).toBool() == true;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
-        if (hasVoxel == false && hasTerrain == false && hasAperture == false && hasMedium == false &&
-            hasRenderable == false && Attached(entity, cameraBinding) == false &&
+        if (hasDetector == false && hasVoxel == false && hasTerrain == false && hasAperture == false &&
+            hasMedium == false && hasRenderable == false && Attached(entity, cameraBinding) == false &&
             Attached(entity, lightBinding) == false && Attached(entity, luminaireBinding) == false &&
             Attached(entity, analyticBinding) == false)
         {
@@ -1778,6 +1808,27 @@ bool RenderScene::Load(const QString& root,
             }
             assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
         }
+        if (hasDetector == true)
+        {
+            if (candidate.Detector.IsPresent() == true)
+            {
+                return Fail(outError,
+                            QStringLiteral("'%1' and '%2' are both enabled Virtual Detectors; a World measures one. "
+                                           "Disable or remove one.")
+                                .arg(candidate.Detector.Name, name));
+            }
+            PreviewVirtualDetector extracted;
+            extracted.Id = id;
+            extracted.Name = name;
+            extracted.WindowWidth = static_cast<float32>(detector.value(QStringLiteral("width")).toDouble());
+            extracted.WindowHeight = static_cast<float32>(detector.value(QStringLiteral("height")).toDouble());
+            if (ReadWorldVirtualDetector(detector, trs, ComputeSourceId(id), extracted.Detector, outError) == false)
+            {
+                return Fail(outError, name + QStringLiteral(": ") + outError);
+            }
+            candidate.Detector = extracted;
+            assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
+        }
         if (Attached(entity, analyticBinding) == true)
         {
             const QJsonObject values = Values(entity, analyticBinding);
@@ -1797,7 +1848,7 @@ bool RenderScene::Load(const QString& root,
                 if (static_cast<usize>(candidate.AnalyticSurfaces.size()) >= rr::MAX_ANALYTIC_SURFACES)
                 {
                     return Fail(outError,
-                                QStringLiteral("World exceeds the %1-surface limit for analytic spheres and planes; "
+                                QStringLiteral("World exceeds the %1-surface limit for analytic surfaces; "
                                                "disable or remove one.")
                                     .arg(rr::MAX_ANALYTIC_SURFACES));
                 }
@@ -2514,7 +2565,8 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
     return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
-           AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
+           Detector.IsPresent() == false && AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false &&
+           AtmosphereStatus.isEmpty() == true;
 }
 QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
 {
@@ -2648,6 +2700,25 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
                                      math::Max(candidate.Max.Z, point.Z)};
                     hasPoint = true;
                 }
+            }
+        }
+    }
+    if (Detector.IsPresent() == true && (id.isEmpty() == true || Detector.Id == id))
+    {
+        const rr::VirtualDetector& window = Detector.Detector;
+        for (const float32 across : {-0.5F * window.WidthWorld, 0.5F * window.WidthWorld})
+        {
+            for (const float32 along : {-0.5F * window.HeightWorld, 0.5F * window.HeightWorld})
+            {
+                const math::Vector3 cornerWorld =
+                    window.CenterWorld + window.AxisXWorld * across + window.AxisYWorld * along;
+                candidate.Min = {math::Min(candidate.Min.X, cornerWorld.X),
+                                 math::Min(candidate.Min.Y, cornerWorld.Y),
+                                 math::Min(candidate.Min.Z, cornerWorld.Z)};
+                candidate.Max = {math::Max(candidate.Max.X, cornerWorld.X),
+                                 math::Max(candidate.Max.Y, cornerWorld.Y),
+                                 math::Max(candidate.Max.Z, cornerWorld.Z)};
+                hasPoint = true;
             }
         }
     }
@@ -2912,8 +2983,10 @@ bool ComposeWorldScene(const RenderScene& authored,
             encodedOrNull->clear();
         }
         // A cooked packet needs a mesh, so a World of only analytic surfaces previews without one.
-        RenderScene uncooked =
-            authored.AnalyticSurfaces.isEmpty() == true && authored.Voxels.isEmpty() == true ? RenderScene{} : authored;
+        RenderScene uncooked = authored.AnalyticSurfaces.isEmpty() == true && authored.Voxels.isEmpty() == true &&
+                                       authored.Detector.IsPresent() == false
+                                   ? RenderScene{}
+                                   : authored;
         output = foundation::Move(uncooked);
         error.clear();
         return true;
@@ -2996,6 +3069,13 @@ bool ComposeWorldScene(const RenderScene& authored,
     if (layerTextures.isEmpty() == false)
     {
         version = math::Max(version, format::VERSION_22);
+    }
+    for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+    {
+        if (surface.Kind == rr::AnalyticSurfaceKind::HalfPlane)
+        {
+            version = math::Max(version, format::VERSION_23);
+        }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -3249,9 +3329,7 @@ bool ComposeWorldScene(const RenderScene& authored,
         for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
         {
             WriteLittleEndianUint64(stream, surface.SourceId);
-            stream << (surface.Kind == rr::AnalyticSurfaceKind::Plane ? format::ANALYTIC_PLANE
-                                                                      : format::ANALYTIC_SPHERE)
-                   << static_cast<uint32>(material);
+            stream << EncodeAnalyticKind(surface.Kind) << static_cast<uint32>(material);
             ++material;
             for (const math::Vector3 column : surface.ShapeToWorld.Columns)
             {

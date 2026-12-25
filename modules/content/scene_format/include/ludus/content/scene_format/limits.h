@@ -26,8 +26,8 @@ inline constexpr uint32 MAX_TEXTURE_DIMENSION = 4096;
 inline constexpr usize MAX_TEXTURE_BYTES = usize{16} * 1024 * 1024;
 /// Largest combined texture bytes in a bundle.
 inline constexpr usize MAX_TOTAL_TEXTURE_BYTES = usize{32} * 1024 * 1024;
-/// Most analytic surfaces (spheres and unbounded planes) in a version 21 bundle and in one rendered scene. Every ray
-/// query tests each of them.
+/// Most analytic surfaces (spheres, unbounded planes and half-planes) in a version 21 or later bundle and in one
+/// rendered scene. Every ray query tests each of them.
 inline constexpr uint32 MAX_ANALYTIC_SURFACES = 256;
 /// Most vertices per mesh and combined across all meshes.
 inline constexpr uint32 MAX_VERTICES = 500000;

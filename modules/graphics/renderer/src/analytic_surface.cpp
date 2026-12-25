@@ -59,14 +59,15 @@ bool TryIntersectShape(AnalyticSurfaceKind kind,
                        float64 maximum,
                        float64& outDistance) noexcept
 {
-    if (kind == AnalyticSurfaceKind::Plane)
+    if (kind != AnalyticSurfaceKind::Sphere)
     {
         if (directionLocal.Z == 0)
         {
             return false;
         }
         const float64 distance = -originLocal.Z / directionLocal.Z;
-        if (IsWithin(distance, minimum, maximum) == false)
+        const bool isOnShape = kind == AnalyticSurfaceKind::Plane || originLocal.X + directionLocal.X * distance >= 0;
+        if (IsWithin(distance, minimum, maximum) == false || isOnShape == false)
         {
             return false;
         }
@@ -110,7 +111,8 @@ bool IsAnalyticSurfaceValid(const AnalyticSurface& surface) noexcept
 {
     math::Matrix3 normalMatrix;
     return surface.SourceId != 0 &&
-           (surface.Kind == AnalyticSurfaceKind::Sphere || surface.Kind == AnalyticSurfaceKind::Plane) &&
+           (surface.Kind == AnalyticSurfaceKind::Sphere || surface.Kind == AnalyticSurfaceKind::Plane ||
+            surface.Kind == AnalyticSurfaceKind::HalfPlane) &&
            math::IsFinite(surface.ShapeToWorld) == true &&
            math::TryNormalMatrix(surface.ShapeToWorld, {}, normalMatrix) == math::MathStatus::Success;
 }

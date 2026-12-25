@@ -197,7 +197,7 @@ extern slang
 //
 // The package's scene_interface.scene_query_providers chooses the providers at build time; the authored shader does not
 // change with them. TriangleBvh, the default, walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) and
-// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres and unbounded planes
+// TriangleScan tests every packed triangle, its full-scan control. Analytic scans spheres, planes and half-planes
 // (scene_analytic.slang). Every provider answers over the closed interval [MinDistanceWorld, MaxDistanceWorld],
 // whatever traversal strategy the package selects, and the nearest answer wins. Exact distance ties resolve in one
 // stable order: source identity, then instance, then local feature. The order of the providers changes no result.
@@ -239,6 +239,7 @@ enum class ScenePrimitiveKind : uint32
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< An analytic sphere (GetAnalyticSurface).
     Voxel = LUDUS_SCENE_PRIMITIVE_KIND_VOXEL, ///< X-fastest cell index in the grid instance.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< An unbounded analytic plane (GetAnalyticSurface).
+    HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE, ///< An analytic half-plane (GetAnalyticSurface).
 };
 /// How a hit record's payload words reconstruct its interaction.
 enum class SceneHitCodec : uint32
@@ -248,6 +249,7 @@ enum class SceneHitCodec : uint32
     Sphere = LUDUS_SCENE_HIT_CODEC_SPHERE, ///< Three words: asuint of the hit's unit local position.
     Voxel = LUDUS_SCENE_HIT_CODEC_VOXEL, ///< Cell xyz and VoxelFace.
     Plane = LUDUS_SCENE_HIT_CODEC_PLANE, ///< Two words: asuint of the hit's local x and y.
+    HalfPlane = LUDUS_SCENE_HIT_CODEC_HALF_PLANE, ///< As Plane, with a nonnegative x.
 };
 
 /// A primitive of one scene generation. Kind with PrimitiveIndex is unique within Generation; InstanceIndex names
@@ -344,7 +346,7 @@ struct SceneHitRecord
     uint32x4 Payload;
 };
 
-// Analytic spheres and unbounded planes, and their provider.
+// Analytic spheres, unbounded planes and half-planes, and their provider.
 extern slang "scene_analytic.slang"
 {
     static const float32 SCENE_ANALYTIC_POSITION_ROUNDING;
@@ -355,6 +357,7 @@ extern slang "scene_analytic.slang"
     {
         Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE,
         Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,
+        HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
     };
     struct SceneAnalyticSurface
     {
@@ -830,10 +833,15 @@ bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
             SceneValue(primitive.PrimitiveIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GRAPH_INSTANCE_WORD).w) ==
         primitive.InstanceIndex;
 }
+bool IsSceneAnalyticKind(ScenePrimitiveKind kind)
+{
+    return kind == ScenePrimitiveKind::Sphere || kind == ScenePrimitiveKind::Plane ||
+        kind == ScenePrimitiveKind::HalfPlane;
+}
 // A current analytic reference: this generation, an in-range index of the same shape and its owning instance.
 bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
-    if ((primitive.Kind != ScenePrimitiveKind::Sphere && primitive.Kind != ScenePrimitiveKind::Plane) ||
+    if (IsSceneAnalyticKind(primitive.Kind) == false ||
         all(primitive.Generation == scene.Generation) == false)
         return false;
     SceneAnalyticSurface surface = GetAnalyticSurface(scene, primitive.PrimitiveIndex);
@@ -979,7 +987,8 @@ SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene,
     result.SourceMaterialIndex = surface.SourceMaterialIndex;
     result.MaterialKind = surface.MaterialKind;
     result.EmitterIndex = SCENE_INVALID_INDEX;
-    result.Codec = isSphere == true ? SceneHitCodec::Sphere : SceneHitCodec::Plane;
+    // Analytic codecs and primitive kinds share their numbers (scene_query_layout.h).
+    result.Codec = SceneHitCodec(uint32(surface.Kind));
     result.Payload =
         isSphere == true ? uint32x4(asuint(positionLocal), 0) : uint32x4(asuint(positionLocal.xy), 0, 0);
     result.IsFrontFace = isFrontFace;
@@ -1000,15 +1009,16 @@ bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float
         IsSceneAnalyticPrimitiveCurrent(scene, primitive) == false)
         return false;
     float32x3 positionLocal = asfloat(payload.xyz);
-    if (primitive.Kind == ScenePrimitiveKind::Plane)
-        return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true;
+    if (primitive.Kind != ScenePrimitiveKind::Sphere)
+        return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true &&
+        (primitive.Kind == ScenePrimitiveKind::Plane || positionLocal.x >= 0);
     return payload.w == 0 && IsFiniteBits(positionLocal) == true &&
         abs(dot(positionLocal, positionLocal) - 1) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
 }
-// The payload's local position: a plane's stored x and y, or a sphere's three words.
+// The payload's local position: a plane's or half-plane's stored x and y, or a sphere's three words.
 float32x3 GetSceneAnalyticPayloadPosition(ScenePrimitiveKind kind, uint32x4 payload)
 {
-    return kind == ScenePrimitiveKind::Plane ? float32x3(asfloat(payload.xy), 0) : asfloat(payload.xyz);
+    return kind == ScenePrimitiveKind::Sphere ? asfloat(payload.xyz) : float32x3(asfloat(payload.xy), 0);
 }
 // Apply the same triangle contract before packing, after unpacking and at direct interaction consumers.
 bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float32 distanceWorld, uint32x4 payload)
@@ -1044,9 +1054,8 @@ bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction interaction)
         return true;
     if (interaction.Codec == SceneHitCodec::Voxel)
         return interaction.IsValid == true && IsVoxelHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
-    bool hasAnalyticCodec =
-        (interaction.Codec == SceneHitCodec::Sphere && interaction.Primitive.Kind == ScenePrimitiveKind::Sphere) ||
-        (interaction.Codec == SceneHitCodec::Plane && interaction.Primitive.Kind == ScenePrimitiveKind::Plane);
+    bool hasAnalyticCodec = IsSceneAnalyticKind(interaction.Primitive.Kind) == true &&
+        uint32(interaction.Codec) == uint32(interaction.Primitive.Kind);
     return interaction.IsValid == true && hasAnalyticCodec == true &&
         IsSceneAnalyticHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true;
 }
@@ -1070,8 +1079,7 @@ bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext queries, 
 }
 bool IsSceneAnalyticInteraction(SceneInteraction interaction)
 {
-    return interaction.Primitive.Kind == ScenePrimitiveKind::Sphere ||
-        interaction.Primitive.Kind == ScenePrimitiveKind::Plane;
+    return IsSceneAnalyticKind(interaction.Primitive.Kind);
 }
 
 /// Trace the closest accepted surface over the closed interval [ray.MinDistanceWorld, ray.MaxDistanceWorld], skipping
@@ -1340,7 +1348,7 @@ uint32 GetSceneCodecPayloadWords(uint32 codec)
         return LUDUS_SCENE_HIT_VOXEL_PAYLOAD_WORDS;
     if (codec == LUDUS_SCENE_HIT_CODEC_SPHERE)
         return LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS;
-    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
+    if (codec == LUDUS_SCENE_HIT_CODEC_PLANE || codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
         return LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS;
     return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS : 0;
 }
@@ -1353,6 +1361,8 @@ ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint32 codec)
         return ScenePrimitiveKind::Sphere;
     if (codec == LUDUS_SCENE_HIT_CODEC_PLANE)
         return ScenePrimitiveKind::Plane;
+    if (codec == LUDUS_SCENE_HIT_CODEC_HALF_PLANE)
+        return ScenePrimitiveKind::HalfPlane;
     return codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? ScenePrimitiveKind::Triangle : ScenePrimitiveKind::None;
 }
 /// Encode the result of a query for a later pass of the same frame. sampleIndex and slot (for example the launch

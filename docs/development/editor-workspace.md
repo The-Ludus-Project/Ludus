@@ -817,7 +817,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), [**Voxel Grid**](#place-a-voxel-grid), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1312,24 +1312,27 @@ imported geometry. Like the other presets, apertures need a default World.
 
 ### Place analytic surfaces
 
-An analytic surface is an exact sphere or an unbounded plane without a mesh. It is
-drawn only by a render graph that declares the
+An analytic surface is an exact sphere, an unbounded plane or a half-plane
+without a mesh. It is drawn only by a render graph that declares the
 [`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
-1. Choose **Add World Preset → Analytic Sphere** or **Analytic Plane**. The sphere
-   has a radius of 0.5 m and rests on the origin. The plane is a floor through the
-   origin.
+1. Choose **Add World Preset → Analytic Sphere**, **Analytic Plane** or **Analytic
+   Half-Plane**. The sphere has a radius of 0.5 m and rests on the origin. The plane
+   is a floor through the origin. The half-plane stands upright: it covers positive
+   X, and its vertical edge passes through the origin.
 2. Move, turn or scale it with the viewport handles or Transform. A sphere's scale is
    its radius; three different scales give an ellipsoid. A plane is unbounded, so its
-   scale changes only its outline and texture coordinates.
+   scale changes only its outline and texture coordinates. A half-plane's edge is its
+   local Y axis, and has no ends at any scale.
 3. Edit **Red**, **Green**, **Blue**, **Metallic** and **Roughness** in the
    **Analytic Surface** component, then **Apply Changes**. Clear **Enabled** to leave
    the surface out of rendering.
 
 The selected surface always has an outline: three circles for a sphere, and for a
-plane a square of one scale unit to each side with a line along its front normal.
-**Frame Selected** frames that square for a plane.
+plane a square of one scale unit to each side with a line along its front normal. A
+half-plane shows the covered half of that square and a longer line for its edge.
+**Frame Selected** frames that square for a plane or half-plane.
 
 While the viewport shows a graph with the provider, click a surface to select the
 nearest one under the pointer. A label at the clicked point shows the distance from the camera, the
@@ -5650,6 +5653,47 @@ If the direct check cannot explain the residual, the result is inconclusive.
 Increase **Bounce depth** to investigate later reflections or **Probe density**
 to investigate sampling error. **Scene setup** messages identify a property or
 input that must change for this measurement to run.
+
+#### Measure a field on a virtual detector
+
+Measure the light behind a knife edge, on a window that stays put while you move the
+viewport camera.
+
+1. In a default World, choose **Add World Preset → Analytic Half-Plane**, then
+   **Directional Light** or **Point Light**, then **Virtual Detector**. The half-plane
+   stands at the origin, the light is in front of it and the detector is one metre
+   behind. Remove other lights.
+2. Open **Reference… → Detector** and choose **Measure**. Each table row is a cell,
+   with its position, complex field, phase, relative power and status. The power
+   ripples on the lit side, passes one quarter at X = 0 and falls off in the shadow.
+3. To compare with the GPU, create the **Virtual detector — field behind half-planes**
+   graph, build it and show it in the viewport. The picture draws the detector's power
+   as a grey scale, where white is 1.5, and unresolved cells in magenta. Choose
+   **Measure** again to list the largest difference from the CPU.
+4. Move the viewport camera and measure again. Positions and values stay the same.
+
+Edit the detector in **Properties**, then **Apply Changes**:
+
+| Field | Meaning |
+| --- | --- |
+| **Transform** | Position is the window's centre. Local X runs along columns and local Y along rows. Scale multiplies the size |
+| **Width**, **Height** | Window size in metres |
+| **Columns**, **Rows** | Cells: at most 16,384 together |
+| **Footprint samples** | 1 measures the power at each cell's centre. 2 to 4 average the power over the cell's area |
+| **Wavelength** | Wavelength in metres; 5 mm by default |
+| **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
+
+A World has one enabled detector. A selected detector shows its outline and a line
+along increasing columns. The settings are saved with the World.
+
+The report names the light, the sampling and every reason for unresolved cells with
+its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
+phase convention, boundary condition, light and coherence group, detector frame,
+footprint and every cell. **Open…** reads such a file and compares it with the current
+measurement of the same detector. An edited World makes the shown measurement stale.
+
+[What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
+and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
 
 #### Measure wave power around a PEC screen
 

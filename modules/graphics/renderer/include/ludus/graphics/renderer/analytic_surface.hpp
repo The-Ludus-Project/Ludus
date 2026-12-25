@@ -9,9 +9,9 @@
 #include <ludus/graphics/renderer/scene_query_layout.h>
 
 /// @file
-/// Analytic surfaces: spheres and unbounded planes that scene query interface v2 intersects directly, without
-/// triangles. docs/development/render-graph-authoring.md, "Trace analytic spheres and planes", owns their conventions,
-/// supported materials and limits.
+/// Analytic surfaces: spheres, unbounded planes and half-planes that scene query interface v2 intersects directly,
+/// without triangles. docs/development/render-graph-authoring.md, "Trace analytic spheres and planes", owns their
+/// conventions, supported materials and limits.
 namespace ludus::graphics::renderer
 {
 /// Maximum analytic surfaces of one scene, the cooked format's limit. Every query tests each of them, so this is a
@@ -25,6 +25,9 @@ enum class AnalyticSurfaceKind : foundation::uint32
 {
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< The unit sphere around the origin; its outside is the front.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,   ///< The unbounded plane z = 0; its +Z side is the front.
+    /// The half x >= 0 of the plane z = 0; its +Z side is the front. Its only edge is the local Y axis, which has no
+    /// ends: an opaque knife edge for wave measurements (virtual_detector.hpp).
+    HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
 };
 /// One analytic surface of a scene. SceneShaderInputs::AnalyticSurfaces borrows a table of these.
 struct AnalyticSurface final
@@ -49,6 +52,9 @@ enum class AnalyticSurfaceError : foundation::uint8
     /// The graph traces rays but its package does not declare the "Analytic" scene query provider, so its closest-hit
     /// and visibility queries would pass through the surface.
     MissingProvider,
+    /// The graph's "Analytic" provider was built before half-planes, so its queries would trace this one as another
+    /// shape. Build the graph again.
+    StaleProvider,
 };
 /// The nearest intersection of a ray with analytic surfaces, computed on the CPU in binary64.
 struct AnalyticSurfaceHit final
@@ -64,8 +70,9 @@ struct AnalyticSurfaceHit final
 /// checked.
 [[nodiscard]] bool IsAnalyticSurfaceValid(const AnalyticSurface& surface) noexcept;
 /// Find the nearest intersection over the closed interval [minimumDistanceWorld, maximumDistanceWorld], with the same
-/// conventions as the shader provider: a ray parallel to a plane misses it, a ray may hit a sphere from inside, and
-/// equal distances resolve to the smaller SourceId, then the smaller index. Tools use it to pick surfaces.
+/// conventions as the shader provider: a ray parallel to a plane misses it, a ray through a half-plane's edge hits it,
+/// a ray may hit a sphere from inside, and equal distances resolve to the smaller SourceId, then the smaller index.
+/// Tools use it to pick surfaces.
 /// @param surfaces Surfaces to test; invalid ones are skipped. Borrowed for the call.
 /// @param originWorld Finite ray origin in metres.
 /// @param directionWorld Unit ray direction.

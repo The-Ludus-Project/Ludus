@@ -100,6 +100,15 @@
     },
     {
       "kind": "graph",
+      "identity": "virtual-detector",
+      "label": "Virtual detector — field behind half-planes",
+      "category": "ray-traced",
+      "requirements": ["compute-ray-tracing"],
+      "keywords": ["wave", "diffraction", "knife edge", "utd", "sensor", "phase", "optical bench"],
+      "description": "Measure the World's Virtual Detector: the complex field and relative power of one coherent light behind analytic half-planes, stored per cell in a Buffer that the Detector tab reads. The picture shows the detector from the inspection camera, with unresolved cells in magenta. Requires Metal or Vulkan compute."
+    },
+    {
+      "kind": "graph",
       "identity": "simple-compute-ray-tracing",
       "label": "Simple compute ray tracing — triangle loop",
       "category": "ray-traced",

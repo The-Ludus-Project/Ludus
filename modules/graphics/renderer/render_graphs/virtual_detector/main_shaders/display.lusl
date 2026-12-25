@@ -1,0 +1,48 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// Pass 3 of 3: the inspection camera's picture of the scene with the measured cells drawn on the detector's window.
+// The picture is for inspection only: read quantities from the Cells buffer or the Editor's Detector tab.
+
+/// Relative power that displays as white. The field behind one half-plane peaks near 1.37.
+static const float32 DISPLAY_FULL_SCALE_POWER = 1.5;
+/// An unresolved cell. The scene has no such colour to confuse it with a dark or bright measurement.
+static const float32x3 UNRESOLVED_COLOR = float32x3(1.0, 0.0, 1.0);
+/// Scale of the unlit scene around the detector.
+static const float32 SCENE_DISPLAY_SCALE = 0.35;
+
+float32x3 DisplayScene(in SceneContext scene, inout RayQueryContext queries, in Ray ray, out float32 distanceWorld)
+{
+    distanceWorld = ray.MaxDistanceWorld;
+    SceneInteraction hit;
+    SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => hit);
+    if (status == SceneQuery::Miss)
+        return SCENE_DISPLAY_SCALE * EvaluateEnvironment(scene, ray.DirectionWorld);
+    if (status != SceneQuery::Surface)
+        return float32x3(0.0);
+    distanceWorld = hit.DistanceWorld;
+    MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
+    // A headlight term keeps edges between surfaces of one colour visible.
+    float32 facing = abs(dot(hit.GeometricNormalWorld, ray.DirectionWorld));
+    return SCENE_DISPLAY_SCALE * material.BaseColor * (0.5 + 0.5 * facing);
+}
+
+float32x3 DisplayDetector(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                          in DisplayDetectorResources resources)
+{
+    Ray ray = MakeCameraRay(launch, float32x2(0.5));
+    float32 distanceWorld;
+    float32x3 color = DisplayScene(scene = scene, queries <=> queries, ray = ray, distanceWorld => distanceWorld);
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == false)
+        return color;
+    ray.MaxDistanceWorld = distanceWorld;
+    float32 windowDistanceWorld;
+    uint32 cellIndex;
+    if (TryIntersectSceneDetector(detector = detector, ray = ray, outDistanceWorld => windowDistanceWorld, outCellIndex => cellIndex) == false)
+        return color;
+    DetectorCellRecord cell = resources.Cells.Load(cellIndex);
+    if (GetSceneDetectorStatus(cell.Field.w) != SceneDetectorStatus::Measured)
+        return UNRESOLVED_COLOR;
+    return float32x3(saturate(asfloat(cell.Field.z) / DISPLAY_FULL_SCALE_POWER));
+}

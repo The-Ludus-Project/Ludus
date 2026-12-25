@@ -18,6 +18,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -181,7 +182,7 @@ struct PreviewViewOptions final
     const gameplay::camera::CameraSample* EditorCameraOrNull = nullptr;
     /// Replace an infinite perspective lens by a finite one whose far plane encloses the World's
     /// geometry from the camera, keeping the viewport's reverse-Z depth. A loaded sky-only World
-    /// (no objects, an Atmosphere request) or one of only analytic planes uses the minimum far
+    /// (no objects, an Atmosphere request) or one of only analytic planes and half-planes uses the minimum far
     /// distance; any other scene without geometry bounds, including an unloaded one, fails.
     bool ShouldUseFiniteFar = false;
     /// Produce DepthConvention::Conventional (near 0, far 1, Less) instead of the viewport's
@@ -233,7 +234,21 @@ struct PreviewVoxel final
     graphics::renderer::VoxelInstance Instance;
 };
 
-/// One enabled analytic sphere or unbounded plane of the World, drawn by the Analytic provider.
+/// The World's enabled virtual detector: a passive measurement window that only the Detector tab and render graphs with
+/// detector passes read. No raster graph or ray meets it.
+struct PreviewVirtualDetector final
+{
+    QString Id;   ///< Entity key; empty when the World has none.
+    QString Name; ///< Entity name, for messages.
+    graphics::renderer::VirtualDetector Detector{};
+    foundation::float32 WindowWidth = 0;  ///< Width in metres before the Transform scale, for the drag outline.
+    foundation::float32 WindowHeight = 0; ///< Height in metres before the Transform scale.
+    [[nodiscard]] bool IsPresent() const noexcept
+    {
+        return Id.isEmpty() == false;
+    }
+};
+/// One enabled analytic sphere, unbounded plane or half-plane of the World, drawn by the Analytic provider.
 struct PreviewAnalyticSurface final
 {
     QString Id;                      ///< Entity key.
@@ -292,6 +307,9 @@ struct RenderScene final
     /// Merge keeps the authored snapshot's. Bounds include spheres and never planes, which have no extent.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces;
     QVector<PreviewVoxel> Voxels;
+    /// The World's virtual detector; absent unless an authored entity declares one. Merge keeps the authored
+    /// snapshot's.
+    PreviewVirtualDetector Detector;
     /// Project-owned analytic surface property binding; empty when the preview descriptor declares none.
     QJsonObject AnalyticSurfaceBinding;
     /// The World's absorbing medium; absent unless an authored entity declares one. Merge keeps the authored
@@ -396,8 +414,9 @@ struct RenderScene final
     [[nodiscard]] foundation::float64 MeterDirectionalIlluminance(foundation::math::Vector3 upWorld) const noexcept;
     /// True when a loaded World has neither drawable objects, analytic surfaces nor an Atmosphere request.
     [[nodiscard]] bool ShouldUseEmptyWorldView() const noexcept;
-    /// Bounds of the extracted visible objects and analytic spheres, or one selected stable ID; failure preserves
-    /// output. Unbounded planes contribute nothing, so a World of planes, or a selected plane, has no bounds.
+    /// Bounds of the extracted visible objects, analytic spheres and the detector window, or one selected stable ID;
+    /// failure preserves output. Unbounded planes contribute nothing, so a World of planes, or a selected plane, has no
+    /// bounds.
     [[nodiscard]] bool TryGetBounds(const QString& id, foundation::math::Aabb3& outBoundsWorld) const noexcept;
     // camera=-1 selects the independent editor orbit. All failures preserve output.
     // Cooked scenes (Definition set) read their geometry from the definition for bounds.

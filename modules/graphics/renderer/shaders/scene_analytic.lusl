@@ -31,14 +31,16 @@ extern slang
 };
 
 #pragma once
-// Analytic surfaces of the scene: spheres and unbounded planes under an affine transform, and the "Analytic" provider
-// of scene query interface v2 (scene_query.slang includes this file). The provider scans every packed surface, so a
-// plane needs no bounds: it stays outside the triangle BVH and the finite scene bounds.
+// Analytic surfaces of the scene: spheres, unbounded planes and half-planes under an affine transform, and the
+// "Analytic" provider of scene query interface v2 (scene_query.slang includes this file). The provider scans every
+// packed surface, so a plane needs no bounds: it stays outside the triangle BVH and the finite scene bounds.
 //
-// Conventions. A sphere is the unit sphere |p| = 1 and a plane is z = 0 of the surface's local space; the transform may
-// scale unevenly or mirror. The outward side of a sphere and the local +Z side of a plane are the front, also under a
-// mirroring transform. A ray parallel to a plane misses it, including a ray inside the plane. A ray may hit a sphere
-// from inside, at its far side. Distances are along the unit world direction.
+// Conventions. A sphere is the unit sphere |p| = 1, a plane is z = 0 and a half-plane is z = 0 with x >= 0 of the
+// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends; the transform may scale
+// unevenly or mirror. The outward side of a sphere and the local +Z side of a plane are the front, also under a
+// mirroring transform. A ray parallel to a plane misses it, including a ray inside the plane. A ray through the edge
+// hits the half-plane. A ray may hit a sphere from inside, at its far side. Distances are along the unit world
+// direction.
 //
 // Thanks to Eric Haines, Johannes Guenther and Tomas Akenine-Moeller, "Precision Improvements for Ray/Sphere
 // Intersection", Ray Tracing Gems (2019), chapter 7, https://doi.org/10.1007/978-1-4842-4427-2_7, for measuring the
@@ -61,6 +63,7 @@ enum class SceneAnalyticKind : uint32
 {
     Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE, ///< The local unit sphere.
     Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE, ///< The unbounded local plane z = 0.
+    HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE, ///< The half x >= 0 of that plane, with one unbounded edge.
 };
 /// One analytic surface (graphics::renderer::AnalyticSurface). The rows map a world offset from OriginWorld to local
 /// space and a local position to a world offset from OriginWorld.
@@ -82,7 +85,7 @@ struct SceneAnalyticHit
 {
     uint32 Index; ///< GetAnalyticSurface index, or SCENE_INVALID_INDEX for a miss.
     float32 DistanceWorld;
-    float32x3 PointLocal; ///< Unit position on a sphere; x and y on a plane, with z zero.
+    float32x3 PointLocal; ///< Unit position on a sphere; x and y on a plane or half-plane, with z zero.
 };
 
 uint32x4 LoadSceneAnalyticHeader(SceneContext scene)
@@ -135,15 +138,18 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
     positionLocal = float32x3(0);
     float32x3 originLocal = surface.WorldToLocal * (ray.OriginWorld - surface.OriginWorld);
     float32x3 directionLocal = surface.WorldToLocal * ray.DirectionWorld;
-    if (surface.Kind == SceneAnalyticKind::Plane)
+    if (surface.Kind != SceneAnalyticKind::Sphere)
     {
         if (directionLocal.z == 0)
             return false;
         float32 planeWorld = -originLocal.z / directionLocal.z;
         if ((planeWorld >= ray.MinDistanceWorld && planeWorld <= maximumDistanceWorld) == false)
             return false;
+        float32x3 planeLocal = float32x3(originLocal.xy + directionLocal.xy * planeWorld, 0);
+        if (surface.Kind == SceneAnalyticKind::HalfPlane && (planeLocal.x >= 0) == false)
+            return false;
         distanceWorld = planeWorld;
-        positionLocal = float32x3(originLocal.xy + directionLocal.xy * planeWorld, 0);
+        positionLocal = planeLocal;
         return true;
     }
     float32 quadratic = dot(directionLocal, directionLocal);
