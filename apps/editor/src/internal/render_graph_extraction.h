@@ -29,6 +29,8 @@ struct RenderGraphExtraction final
     /// Scene.AnalyticSurfaces, which ShaderInputs.AnalyticSurfaces borrows; each names its own entry of Materials.
     QVector<graphics::renderer::AnalyticSurface> AnalyticSurfaces;
     QVector<graphics::renderer::VoxelInstance> Voxels;
+    /// Scene.DistanceFields, which ShaderInputs.Fields borrows; each names its own entry of Materials.
+    QVector<graphics::renderer::BoundedField> Fields;
     QVector<QImage> MaterialImages;
     QVector<foundation::uint32> MaterialOverrides;
     QSharedPointer<const WorldSurfaceBake> SurfaceBake;

@@ -4321,6 +4321,11 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     {
         unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::VoxelGrids);
     }
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Fields.IsEmpty() == false && hasRayPasses == false &&
+        state.RoleRules.IsReceiverExcluded(format::SceneClass::Field) == false)
+    {
+        unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::DistanceFields);
+    }
     if (sceneInputsOrNull != nullptr && sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false &&
         hasRayPasses == false && state.RoleRules.IsReceiverExcluded(format::SceneClass::Analytic) == false)
     {
@@ -4676,9 +4681,11 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     // excludes the class from every role the rays use.
     const bool isAnalyticExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Analytic);
     const bool isVoxelExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Voxel);
+    const bool isFieldExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Field);
     if (sceneInputsOrNull != nullptr && hasRayPasses == true)
     {
-        if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false || sceneInputsOrNull->Voxels.IsValid() == false)
+        if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false || sceneInputsOrNull->Voxels.IsValid() == false ||
+            sceneInputsOrNull->Fields.IsValid() == false)
         {
             return Status::InvalidDescription;
         }
@@ -4699,6 +4706,15 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
+    }
+    if (sceneInputsOrNull != nullptr && hasRayPasses == true && sceneInputsOrNull->Fields.IsEmpty() == false &&
+        state.Programs.HasFieldQueries == false && isFieldExcluded == false)
+    {
+        state.LastRejection = RenderGraphSceneRejection::FieldProvider;
+        state.Report.SceneDiagnostics.FieldError = BoundedFieldError::MissingProvider;
+        state.Report.SceneDiagnostics.ErrorSourceId = sceneInputsOrNull->Fields[0].SourceId;
+        outReport = state.Report;
+        return Status::Unsupported;
     }
     // Neither an older lit program nor a ray scene can blend terrain layers, so reject instead of drawing another
     // surface. Passes that read no materials are unaffected.
@@ -5068,6 +5084,10 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     if (isVoxelExcluded == true)
     {
         rayScene.Inputs.Voxels = {};
+    }
+    if (isFieldExcluded == true)
+    {
+        rayScene.Inputs.Fields = {};
     }
     state.Step = RenderGraphFailureStage::LightTransformer;
     if (state.Model.Get() != nullptr)

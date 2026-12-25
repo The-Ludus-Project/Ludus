@@ -1887,6 +1887,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 record['analytic_queries'] = True
                             if ray.has_voxel_queries(technique.get('scene_interface', {})):
                                 record['voxel_queries'] = True
+                            if ray.has_field_queries(technique.get('scene_interface', {})):
+                                record['field_queries'] = True
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)
                             from . import render_graph_settings
                             record['capture_warmup_samples'] = [

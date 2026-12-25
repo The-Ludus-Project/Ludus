@@ -175,6 +175,9 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16U;
 inline constexpr foundation::uint32 SCENE_RESOURCE_ANALYTIC_QUERIES = 32U;
 /// Ray kernels link voxel closest and visibility queries, without a voxel light proposal.
 inline constexpr foundation::uint32 SCENE_RESOURCE_VOXEL_QUERIES = 64U;
+/// Scene resource bit: the package declares the "Field" scene query provider, so interface v2 queries march the scene's
+/// bounded distance fields. Admitted like SCENE_RESOURCE_ANALYTIC_QUERIES, without a package version of its own.
+inline constexpr foundation::uint32 SCENE_RESOURCE_FIELD_QUERIES = 128U;
 /// First generation carrying each pass's buffer-only scene dispatch work item count.
 inline constexpr foundation::uint32 SCENE_WORK_ITEMS_PACKAGE_VERSION = 39;
 /// First package whose deferred resolve blends a stabilized near directional region with its whole-scene region.

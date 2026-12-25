@@ -408,6 +408,13 @@ bool RayPathCapture::prepare() noexcept
                 surfaceName = surface.Name;
             }
         }
+        for (const PreviewField& field : extraction.Scene.DistanceFields)
+        {
+            if (field.Instance.SourceId == report.SceneDiagnostics.ErrorSourceId)
+            {
+                surfaceName = field.Name;
+            }
+        }
         fail(DescribeRenderGraphExtractionFailure(updated, report.SceneDiagnostics, inputs.Materials, surfaceName));
         return true;
     }

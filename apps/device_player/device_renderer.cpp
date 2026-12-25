@@ -79,6 +79,9 @@ template <typename Poll>
             return "The demo's World has analytic spheres or planes that its graph's ray queries cannot intersect. Add "
                    "the Analytic query provider to the graph or disable them in the Editor, then prepare and deploy "
                    "the demo again.";
+        case rr::RenderGraphSceneRejection::FieldProvider:
+            return "The demo's World has distance fields that its graph's ray queries cannot march. Add the Field "
+                   "query provider to the graph or disable them in the Editor, then prepare and deploy the demo again.";
         default:
             break;
     }

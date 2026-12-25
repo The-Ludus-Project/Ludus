@@ -7,6 +7,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_participation.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
@@ -41,11 +42,12 @@ constexpr uint64 TRANSPARENT_ID = 43;
 constexpr float32 OFF_CAMERA_X = 100;
 using Records = StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT>;
 
-/// Intent bits that declare a role with the classes in mask, one bit per SceneClass.
+/// Intent bits that declare a role with the classes in mask, one bit per SceneClass before Field.
 [[nodiscard]] constexpr uint32 Declare(SceneRole role, uint32 mask) noexcept
 {
     const uint32 index = static_cast<uint32>(role);
-    return (mask << (index * format::SCENE_CLASS_COUNT)) | (uint32{1} << (format::SCENE_ROLE_FLAG_SHIFT + index));
+    return (mask << (index * format::SCENE_PACKED_CLASS_COUNT)) |
+           (uint32{1} << (format::SCENE_ROLE_FLAG_SHIFT + index));
 }
 constexpr uint32 OPAQUE_MASK = 1;
 
@@ -495,4 +497,69 @@ TEST_CASE("Placed voxel grids are members of their own class", "[scene-participa
     CHECK(excluded.IsRaySceneExcluded(SceneClass::Voxel) == true);
     CHECK(renderer::internal::GetMemberParticipation(excluded, table->Members[0], SceneRole::Blocker, cameras).Status ==
           SceneParticipation::IntentionallyExcluded);
+}
+
+TEST_CASE("A bounded field without edges keeps its shadow role", "[scene-participation][bounded-field]")
+{
+    StaticArray<renderer::BoundedField, 2> fields{};
+    fields[0].SourceId = OPAQUE_ID;
+    fields[0].Radius = 0.5F;
+    fields[0].IsBoundaryExcluded = true;
+    fields[1] = fields[0];
+    fields[1].SourceId = TRANSPARENT_ID;
+    fields[1].IsBoundaryExcluded = false;
+    fields[1].FieldToWorld.Translation.X = OFF_CAMERA_X;
+    renderer::SceneShaderInputs inputs;
+    inputs.Fields = {fields.GetData(), fields.GetSize()};
+    renderer::internal::SceneMemberTablePtr table;
+    REQUIRE(renderer::internal::TryMakeSceneMembers({}, {}, &inputs, 0, {}, table) == true);
+    REQUIRE(table->Members.GetSize() == fields.GetSize());
+    REQUIRE(table->Members[0].HasBounds == true);
+    CHECK(table->Members[0].BoundsWorld.Min.X <= -1);
+    CHECK(table->Members[0].BoundsWorld.Max.Z >= 1);
+
+    // One ray pass that marches fields for every traced role and may also use edges.
+    StaticArray<format::Pass, 1> passes{};
+    passes[0].Program = format::Technique::RayTracing;
+    passes[0].SceneService = format::GetSceneClassBit(SceneRole::Receiver, SceneClass::Field) |
+                             format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Field) |
+                             format::GetSceneClassBit(SceneRole::Surface, SceneClass::Field) |
+                             format::GetSceneUnprovedBit(SceneRole::Boundary);
+    const auto resolve = [&passes](uint32 intent) {
+        passes[0].SceneIntent = intent;
+        renderer::internal::SceneRoleRules rules;
+        rules.Resolve({passes.GetData(), passes.GetSize()}, {}, false);
+        return rules;
+    };
+    const ParticipationFixture fixture;
+    const BorrowedView<const renderer::ViewDescription> cameras{fixture.Cameras.GetData(), fixture.Cameras.GetSize()};
+    const auto classify = [&](const renderer::internal::SceneRoleRules& rules, usize member, SceneRole role) {
+        return renderer::internal::GetMemberParticipation(rules, table->Members[member], role, cameras);
+    };
+    const renderer::internal::SceneRoleRules undeclared = resolve(0);
+    CHECK(classify(undeclared, 0, SceneRole::Boundary).Status == SceneParticipation::IntentionallyExcluded);
+    // Without the statement the missing capability is named, and no pass is blamed for it.
+    const renderer::SceneParticipationRecord missing = classify(undeclared, 1, SceneRole::Boundary);
+    CHECK(missing.Class == SceneClass::Field);
+    CHECK(missing.Status == SceneParticipation::Unsupported);
+    CHECK(missing.Pass == renderer::NO_SCENE_PASS);
+    for (usize member = 0; member < fields.GetSize(); ++member)
+    {
+        CAPTURE(member);
+        const renderer::SceneParticipationRecord blocker = classify(undeclared, member, SceneRole::Blocker);
+        CHECK(blocker.Status == SceneParticipation::Covered);
+        CHECK(blocker.IsOutsideView == (member == 1));
+    }
+    CHECK(undeclared.IsRaySceneExcluded(SceneClass::Field) == false);
+    // A Scene that lists the classes with edges leaves fields out of that role alone.
+    const renderer::internal::SceneRoleRules declared = resolve(Declare(SceneRole::Boundary, OPAQUE_MASK));
+    CHECK(classify(declared, 1, SceneRole::Boundary).Status == SceneParticipation::IntentionallyExcluded);
+    CHECK(classify(declared, 1, SceneRole::Blocker).Status == SceneParticipation::Covered);
+    CHECK(declared.IsRaySceneExcluded(SceneClass::Field) == false);
+    // Neither word may claim edges of a field.
+    const uint32 edges = format::GetSceneClassBit(SceneRole::Boundary, SceneClass::Field);
+    CHECK(format::IsSceneIntentAdmitted(Declare(SceneRole::Boundary, 0) | edges) == false);
+    CHECK(format::IsSceneServiceAdmitted(edges) == false);
+    CHECK(format::IsSceneIntentAdmitted(Declare(SceneRole::Blocker, 0) |
+                                        format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Field)) == true);
 }

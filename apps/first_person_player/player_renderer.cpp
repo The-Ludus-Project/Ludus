@@ -244,6 +244,13 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                             "queries cannot intersect. Add \"Analytic\" to scene_interface.scene_query_providers in "
                             "its shader manifest, or disable those entities.");
         }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::FieldProvider)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has distance fields that the graph's closest-hit and visibility queries cannot "
+                            "march. Add \"Field\" to scene_interface.scene_query_providers in its shader manifest, or "
+                            "disable those entities.");
+        }
         return updated;
     }
     ++mUpdateCount;

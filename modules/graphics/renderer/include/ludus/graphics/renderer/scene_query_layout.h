@@ -17,6 +17,8 @@
 #define LUDUS_SCENE_PRIMITIVE_KIND_PLANE 3U
 // One occupied cell, indexed X fastest within the grid instance.
 #define LUDUS_SCENE_PRIMITIVE_KIND_VOXEL 4U
+// A bounded signed-distance field (BoundedField), marched within a finite step budget.
+#define LUDUS_SCENE_PRIMITIVE_KIND_FIELD 5U
 
 // Grid descriptor in float4 words, followed by packed groups of four node indices.
 #define LUDUS_VOXEL_GRID_WORDS 6U
@@ -34,6 +36,26 @@
 #define LUDUS_VOXEL_EDGE 4U
 // Scalar node entries in each float4.
 #define LUDUS_VOXEL_LANES 4U
+// Component of the voxel directory's first word (count, first instance) that holds the relative offset of the field
+// directory; zero for a scene without fields. The field directory starts with its own count and first instance.
+#define LUDUS_FIELD_DIRECTORY_COMPONENT 2U
+
+// Field descriptor in float4 words: three rows of the linear world-to-field map with the half extents in w, three rows
+// of the field-to-world map with the world origin in w, then the scalar and identity words below.
+#define LUDUS_FIELD_WORDS 9U
+#define LUDUS_FIELD_TO_WORLD_WORD 3U
+// Corner radius, base convergence tolerance in field units, world length bound of a unit field vector, step budget.
+#define LUDUS_FIELD_MARCH_WORD 6U
+// Source identity low then high, material table index, index in the submitted material table.
+#define LUDUS_FIELD_SOURCE_WORD 7U
+// Material kind; the other components are zero.
+#define LUDUS_FIELD_MATERIAL_KIND_WORD 8U
+// A march converges where the field is below this many metres, or below its rounding bound if that is larger.
+#define LUDUS_FIELD_TOLERANCE_WORLD 0.00001F
+// Rounding bound of a binary32 field evaluation, relative to the coordinates that enter it.
+#define LUDUS_FIELD_RELATIVE_ROUNDING 0.000001F
+// Half width, in base tolerances, of the symmetric difference that must confirm a reconstructed normal.
+#define LUDUS_FIELD_NORMAL_PROBE_TOLERANCES 4.0F
 
 // SceneContext.Representations bits: the representations a pass's query view admits. A v1 (triangle-only)
 // query rejects a view with any other bit, and a v2 query rejects a bit none of the kernel's providers serves.
@@ -42,6 +64,8 @@
 #define LUDUS_SCENE_REPRESENTATION_ANALYTIC 2U
 // Voxel provider bit of the scene query view.
 #define LUDUS_SCENE_REPRESENTATION_VOXEL 4U
+// Bounded fields, admitted by the package's "Field" scene query provider.
+#define LUDUS_SCENE_REPRESENTATION_FIELD 8U
 
 // Hit record codecs: how the payload words reconstruct an interaction. A miss or failure uses NONE.
 #define LUDUS_SCENE_HIT_CODEC_NONE 0U
@@ -50,6 +74,8 @@
 #define LUDUS_SCENE_HIT_CODEC_PLANE 3U
 // Cell coordinates and entered face in VoxelFace order.
 #define LUDUS_SCENE_HIT_CODEC_VOXEL 4U
+// Position in the field's local space, in field units.
+#define LUDUS_SCENE_HIT_CODEC_FIELD 5U
 // Revision of the record layout below; zero marks memory no producer wrote.
 #define LUDUS_SCENE_HIT_RECORD_REVISION 1U
 // uint4 words in one record and its size in bytes.
@@ -63,6 +89,8 @@
 #define LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS 2U
 // Three coordinates and one face tag.
 #define LUDUS_SCENE_HIT_VOXEL_PAYLOAD_WORDS 4U
+// Local x, y and z.
+#define LUDUS_SCENE_HIT_FIELD_PAYLOAD_WORDS 3U
 
 // Record word 0 (Header): x = header bits, y/z = scene generation low/high, w = sample index.
 // Record word 1 (Identity): x = slot, y = instance index, z = representation-local primitive, w = asuint(distance).

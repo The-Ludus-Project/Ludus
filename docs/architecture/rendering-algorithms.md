@@ -306,6 +306,11 @@ coefficient only for matching boundary conditions. A bounded SDF with no
 feature model may occlude without contributing edges when the author
 explicitly selects that model.
 
+**Implemented** ([#3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)):
+one bounded field, a rounded box, that keeps its occlusion role while its edges
+are excluded or reported as unsupported. See
+[Trace bounded distance fields](../development/render-graph-authoring.md#trace-bounded-distance-fields).
+
 For [slice sampling](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling),
 first choose the random variable and measure. Sampling the emitter point
 for an incoherent extended source can leave all coherent edge terms inside

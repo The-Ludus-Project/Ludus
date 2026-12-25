@@ -10,6 +10,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
@@ -38,6 +39,7 @@ struct MixedQueryScene final
     static constexpr foundation::usize MASK_VERTICES = 6;
     static constexpr foundation::usize MESH_COUNT = 4;
     static constexpr foundation::usize ANALYTIC_COUNT = 6;
+    static constexpr foundation::usize FIELD_COUNT = 4;
     static constexpr foundation::usize TEXEL_BYTES = 4;
     static constexpr foundation::float32 BACK_Y = 8;
     static constexpr foundation::float32 MASK_Y = -2;
@@ -64,6 +66,8 @@ struct MixedQueryScene final
     // The constructor sets every kind.
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     foundation::StaticArray<AnalyticSurface, ANALYTIC_COUNT> Surfaces{};
+    /// Fields of the Field configuration; UseFields submits them.
+    foundation::StaticArray<BoundedField, FIELD_COUNT> Fields{};
     DirectLight Sun;
     SceneShaderInputs Inputs;
 
@@ -111,6 +115,32 @@ struct MixedQueryScene final
         Inputs.Materials = {Materials.GetData(), Materials.GetSize()};
         Inputs.Lights = {&Sun, 1};
         Inputs.AnalyticSurfaces = {Surfaces.GetData(), Surfaces.GetSize()};
+    }
+    /// Add the bounded fields that mixed_query_cases.h places to the submitted scene.
+    void UseFields()
+    {
+        // A rounded box under uneven scale. It crosses the floor plane and the covered masked triangle.
+        Fields[0].SourceId = MIXED_QUERY_SOURCE_FIELD_ROOM;
+        Fields[0].FieldToWorld = {{{1.2F, 0, 0}, {0, 0.8F, 0}, {0, 0, 2}}, {-2, MASK_Y, 0.5F}};
+        Fields[0].HalfExtent = {0.25F, 0.25F, 0.25F};
+        Fields[0].Radius = 0.25F;
+        Fields[0].MaterialIndex = Metal;
+        Fields[1].SourceId = MIXED_QUERY_SOURCE_FIELD_SHADE;
+        Fields[1].FieldToWorld.Translation = {6, -20, 6};
+        Fields[1].HalfExtent = {};
+        Fields[1].Radius = 1.5F;
+        Fields[1].MaterialIndex = Floor;
+        Fields[2].SourceId = MIXED_QUERY_SOURCE_FIELD_EXHAUSTED;
+        Fields[2].FieldToWorld.Translation = {0, -6, -5};
+        Fields[2].Radius = 0.5F;
+        Fields[2].MaximumSteps = 2;
+        Fields[2].MaterialIndex = Floor;
+        constexpr foundation::usize SHEET = 3;
+        Fields[SHEET].SourceId = MIXED_QUERY_SOURCE_FIELD_SHEET;
+        Fields[SHEET].FieldToWorld.Translation = {4, -6, -5};
+        Fields[SHEET].HalfExtent = {1, 0, 1};
+        Fields[SHEET].MaterialIndex = Floor;
+        Inputs.Fields = {Fields.GetData(), Fields.GetSize()};
     }
     MixedQueryScene(const MixedQueryScene&) = delete;
     MixedQueryScene& operator=(const MixedQueryScene&) = delete;

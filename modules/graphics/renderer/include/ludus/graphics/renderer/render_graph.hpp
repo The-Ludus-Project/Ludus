@@ -233,6 +233,9 @@ struct RenderGraphPrograms final
     bool HasAnalyticQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
+    /// The package declares the "Field" scene query provider, so interface v2 closest-hit and visibility queries march
+    /// SceneShaderInputs::Fields. No area proposal or edge feature is provided. Requires HasSceneShaderInterface.
+    bool HasFieldQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
     /// and every generated header), so RenderGraph::SetRayTileGrid may split a sample into bands. Older
     /// kernels cover the whole image on every dispatch and therefore cannot be tiled.
@@ -274,13 +277,13 @@ enum class RenderGraphFailureReason : foundation::uint8
     VisibilityBudget,       ///< More visibility queries than scene_interface.visibility_queries.
     LineBudget,             ///< More line queries than scene_interface.line_queries.
     InvalidRay,             ///< A ray with a non-unit direction, an invalid range or an unresolved mesh-edge contact.
-    Traversal,              ///< The traversal could not finish, such as a full BVH stack.
+    Traversal,              ///< The traversal could not finish: a full BVH stack or a spent field step budget.
     RandomExhausted,        ///< The invocation's random stream ran out of dimensions.
     InvalidArgument,        ///< A scene function received an out-of-range or degenerate input.
     LightSample,            ///< No light could be selected or sampled.
     StorageCapacity,        ///< A graph storage buffer has fewer entries than the pixels using it.
     StoredRecord,           ///< Per-pixel data an earlier pass did not write for this pixel or frame.
-    SceneData,              ///< An invalid triangle, surface or material from a scene lookup.
+    SceneData,              ///< An invalid triangle, surface or material, or a field without a normal at the hit.
     InvalidWeight,          ///< A non-finite or negative sampling weight, probability or PDF.
     BsdfOnlyLights,         ///< Analytic lights require a light-sampling transport profile.
     PrimaryMaterial,        ///< A material requires random dimensions outside the primary-sample profile.
@@ -679,6 +682,10 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
     AnalyticSurfaceProvider,
     VoxelProvider, ///< A ray graph lacks the Voxel provider required by the submitted grids.
+    /// The scene has bounded fields, and this graph traces rays without the "Field" scene query provider.
+    /// RenderGraphReport::SceneDiagnostics names the first field in ErrorSourceId with
+    /// BoundedFieldError::MissingProvider.
+    FieldProvider,
     /// The scene has a layered terrain material that this graph cannot sample: it traces rays, or its lit programs
     /// were built before layered terrain. RenderGraphReport::SceneDiagnostics.ErrorMaterial names the material.
     TerrainLayers,

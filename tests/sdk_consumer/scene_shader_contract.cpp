@@ -10,8 +10,10 @@
 #include "rg2_scene_ray_package.h"
 
 #include <ludus/foundation/base/borrowed_view.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
 #include <ludus/graphics/renderer/scene_shader.hpp>
@@ -73,6 +75,11 @@ bool HaveAnalyticProviders(const renderer::RenderGraphPrograms& withoutProvider)
     return bvh.HasVoxelQueries == true && scan.HasVoxelQueries == false &&
            renderer::GetWorldFeatureSupport(bvh, renderer::WorldFeature::VoxelGrids) ==
                renderer::WorldFeatureSupport::Approximated &&
+           bvh.HasFieldQueries == true && scan.HasFieldQueries == false &&
+           renderer::GetWorldFeatureSupport(bvh, renderer::WorldFeature::DistanceFields) ==
+               renderer::WorldFeatureSupport::Approximated &&
+           renderer::GetWorldFeatureSupport(scan, renderer::WorldFeature::DistanceFields) ==
+               renderer::WorldFeatureSupport::NotRendered &&
            bvh.HasAnalyticQueries == true && scan.HasAnalyticQueries == true &&
            bvh.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute &&
            scan.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute && withoutProvider.HasAnalyticQueries == false &&
@@ -101,6 +108,33 @@ bool CanPickAnalyticSurfaces() noexcept
            renderer::TryTraceAnalyticSurfaces(surfaces, {2, 0, EYE_HEIGHT}, downWorld, 0, 2 * EYE_HEIGHT, floor) ==
                true &&
            floor.SourceId == FLOOR_SOURCE_ID && floor.DistanceWorld == EYE_HEIGHT && floor.IsFrontFace == true;
+}
+
+/// March a unit ball through the installed CPU provider, then with a budget too small for the same ray.
+bool CanMarchBoundedFields() noexcept
+{
+    constexpr uint64 BALL_SOURCE_ID = 9;
+    constexpr float64 EYE_HEIGHT = 5;
+    constexpr float64 OFFSET = 0.5;
+    constexpr float64 DISTANCE_TOLERANCE = 1e-4;
+    renderer::BoundedField ball;
+    ball.SourceId = BALL_SOURCE_ID;
+    ball.HalfExtent = {0, 0, 0};
+    ball.Radius = 1;
+    const renderer::BoundedFieldRay rayWorld{{OFFSET, 0, EYE_HEIGHT}, {0, 0, -1}, 0, 2 * EYE_HEIGHT};
+    const float64 expected = EYE_HEIGHT - math::Sqrt(1 - OFFSET * OFFSET);
+    renderer::BoundedFieldHit hit;
+    if (renderer::TraceBoundedFields({&ball, 1}, rayWorld, hit) != renderer::BoundedFieldStatus::Hit ||
+        hit.SourceId != BALL_SOURCE_ID || math::Abs(hit.DistanceWorld - expected) > DISTANCE_TOLERANCE ||
+        math::Abs(hit.NormalWorld.X - OFFSET) > DISTANCE_TOLERANCE ||
+        renderer::TestBoundedFieldVisibility({&ball, 1}, rayWorld) != renderer::BoundedFieldStatus::Hit)
+    {
+        return false;
+    }
+    ball.MaximumSteps = 1;
+    return renderer::TraceBoundedFields({&ball, 1}, rayWorld, hit) == renderer::BoundedFieldStatus::StepBudget &&
+           hit.SourceId == BALL_SOURCE_ID && hit.DistanceWorld < expected &&
+           renderer::TestBoundedFieldVisibility({&ball, 1}, rayWorld) == renderer::BoundedFieldStatus::StepBudget;
 }
 } // namespace
 
@@ -158,7 +192,7 @@ int main()
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
                    HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
-                   isEdgeVisibilityValid == true
+                   CanMarchBoundedFields() == true && isEdgeVisibilityValid == true
                ? 0
                : 1;
 }

@@ -16,6 +16,7 @@
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
@@ -233,6 +234,16 @@ struct PreviewVoxel final
     graphics::renderer::VoxelInstance Instance;
 };
 
+/// One enabled distance field of the World, drawn by the Field provider.
+struct PreviewField final
+{
+    QString Id;                                   ///< Entity key.
+    QString Name;                                 ///< Entity name, for messages.
+    graphics::renderer::BoundedField Instance;    ///< Admitted shape; MaterialIndex is set by the extraction.
+    foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
+    foundation::float32 Metallic = 0;             ///< [0,1].
+    foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
+};
 /// One enabled analytic sphere or unbounded plane of the World, drawn by the Analytic provider.
 struct PreviewAnalyticSurface final
 {
@@ -292,6 +303,8 @@ struct RenderScene final
     /// Merge keeps the authored snapshot's. Bounds include spheres and never planes, which have no extent.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces;
     QVector<PreviewVoxel> Voxels;
+    /// Enabled distance fields, at most MAX_BOUNDED_FIELDS. Merge keeps the authored snapshot's.
+    QVector<PreviewField> DistanceFields;
     /// Project-owned analytic surface property binding; empty when the preview descriptor declares none.
     QJsonObject AnalyticSurfaceBinding;
     /// The World's absorbing medium; absent unless an authored entity declares one. Merge keeps the authored

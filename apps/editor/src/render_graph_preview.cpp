@@ -118,14 +118,48 @@ bool IsAccepted(rhi::RasterStatus status)
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
 }
 
+/// The refused member's entity name, or its identity when the World no longer has it.
+QString NameRejectedSource(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
+{
+    constexpr int32 HEXADECIMAL = 16;
+    return sourceName.isEmpty() == false
+               ? QStringLiteral("'%1'").arg(sourceName)
+               : QStringLiteral("source %1").arg(diagnostics.ErrorSourceId, HEXADECIMAL, HEXADECIMAL, QLatin1Char('0'));
+}
+/// Name the distance field a graph refused, the query roles or property at fault, and the repair. Empty for None.
+QString DescribeFieldFailure(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
+{
+    const QString name = NameRejectedSource(diagnostics, sourceName);
+    switch (diagnostics.FieldError)
+    {
+        case renderer::BoundedFieldError::None:
+            return {};
+        case renderer::BoundedFieldError::MissingProvider:
+            return QStringLiteral("The graph's closest-hit and visibility queries cannot march the distance field %1, "
+                                  "so its rays would pass through it. Choose Mixed geometry, add \"Field\" to "
+                                  "scene_interface.scene_query_providers in the graph's shader manifest and build "
+                                  "again, or turn off Enabled on %1.")
+                .arg(name);
+        case renderer::BoundedFieldError::Capacity:
+            return QStringLiteral("The World has more than %1 distance fields. Disable or remove some of them.")
+                .arg(renderer::MAX_BOUNDED_FIELDS);
+        case renderer::BoundedFieldError::Shape:
+            return QStringLiteral("The distance field %1 has no usable shape. Give it a half size or Rounding above "
+                                  "0, nonzero scales and Maximum steps from 1 to %2.")
+                .arg(name)
+                .arg(renderer::MAX_BOUNDED_FIELD_STEPS);
+        case renderer::BoundedFieldError::MissingMaterial:
+        case renderer::BoundedFieldError::UnsupportedMaterial:
+            return QStringLiteral("The distance field %1 needs an opaque material with constant values and no "
+                                  "emission. Set its colour, Metallic and Roughness.")
+                .arg(name);
+    }
+    return {};
+}
 /// Name the analytic surface a graph refused, the query roles or property at fault, and the repair. Empty for None.
 QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& diagnostics, const QString& sourceName)
 {
-    constexpr int32 HEXADECIMAL = 16;
-    const QString name =
-        sourceName.isEmpty() == false
-            ? QStringLiteral("'%1'").arg(sourceName)
-            : QStringLiteral("source %1").arg(diagnostics.ErrorSourceId, HEXADECIMAL, HEXADECIMAL, QLatin1Char('0'));
+    const QString name = NameRejectedSource(diagnostics, sourceName);
     switch (diagnostics.AnalyticError)
     {
         case renderer::AnalyticSurfaceError::None:
@@ -161,6 +195,10 @@ QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
     if (diagnostics.AnalyticError != renderer::AnalyticSurfaceError::None)
     {
         return DescribeAnalyticSurfaceFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
+    }
+    if (diagnostics.FieldError != renderer::BoundedFieldError::None)
+    {
+        return DescribeFieldFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
     }
     if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
         materials[diagnostics.ErrorMaterial].CliffRepeatMetres > 0)
@@ -280,6 +318,8 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
             return QStringLiteral("The graph cannot trace voxel grid %1. Choose Mixed geometry or add Voxel to "
                                   "scene_interface.scene_query_providers and use v2 ray queries.")
                 .arg(report.SceneDiagnostics.ErrorSourceId);
+        case renderer::RenderGraphSceneRejection::FieldProvider:
+            return DescribeFieldFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return DescribeAnalyticSurfaceFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::TerrainLayers:
@@ -903,6 +943,7 @@ struct RenderGraphPreview::State final
             .Objects = extraction.Scene.Objects,
             .AnalyticSurfaces = extraction.Scene.AnalyticSurfaces,
             .Voxels = extraction.Scene.Voxels,
+            .Fields = extraction.Scene.DistanceFields,
         };
     }
     /// Objects of the submitted frame's revision and of the latest Update, which the graph may have refused.
@@ -1760,6 +1801,17 @@ QString RenderGraphPreview::GetRejectedObjectName(const renderer::RenderGraphRep
             if (surface.SourceId == report.SceneDiagnostics.ErrorSourceId)
             {
                 return surface.Name.isEmpty() == true ? surface.Id : surface.Name;
+            }
+        }
+        return {};
+    }
+    if (report.SceneDiagnostics.FieldError != renderer::BoundedFieldError::None)
+    {
+        for (const PreviewField& field : mState->Extraction.Scene.DistanceFields)
+        {
+            if (field.Instance.SourceId == report.SceneDiagnostics.ErrorSourceId)
+            {
+                return field.Name.isEmpty() == true ? field.Id : field.Name;
             }
         }
         return {};

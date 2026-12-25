@@ -3435,6 +3435,12 @@ void PreviewViewport::applyPresentedView()
         mState->ProjectGraph->GetWorldFeatureSupport(graphics::renderer::WorldFeature::VoxelGrids, voxelSupport) ==
             true &&
         voxelSupport != graphics::renderer::WorldFeatureSupport::NotRendered);
+    graphics::renderer::WorldFeatureSupport fieldSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
+    mObjectInteraction->SetFieldsShown(
+        isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&
+        mState->ProjectGraph->GetWorldFeatureSupport(graphics::renderer::WorldFeature::DistanceFields, fieldSupport) ==
+            true &&
+        fieldSupport != graphics::renderer::WorldFeatureSupport::NotRendered);
     graphics::renderer::WorldFeatureSupport analyticSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
     mObjectInteraction->SetAnalyticSurfacesShown(
         isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&

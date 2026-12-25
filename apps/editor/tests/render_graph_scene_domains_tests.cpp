@@ -182,6 +182,7 @@ TEST_CASE("A Scene node's domains round-trip through the intent word", "[editor]
                                 R"({"receiver":["Water"]})",
                                 R"({"receiver":"Opaque"})",
                                 R"({"caster":["Opaque"]})",
+                                R"({"boundary":["Field"]})",
                                 R"({})"})
     {
         INFO(invalid);
@@ -416,6 +417,51 @@ TEST_CASE("The participation panel separates culling, exclusion, approximation a
     REQUIRE(repairs.size() == 2);
     CHECK(repairs.first().last().toBool() == true);
     CHECK(repairs.last().last().toBool() == false);
+}
+
+TEST_CASE("A field without an edge model is explained and never offered to the Boundary role",
+          "[editor][render-graph][scene-domains][bounded-field]")
+{
+    // The Scene editor refuses the choice, and keeps the same class available as a blocker.
+    RenderGraphSceneDomainsEditor editor(0, 0, {}, nullptr);
+    const QCheckBox* boundaryOrNull =
+        editor.findChild<QCheckBox*>(QStringLiteral("renderGraphSceneClass_boundary_Field"));
+    const QCheckBox* blockerOrNull =
+        editor.findChild<QCheckBox*>(QStringLiteral("renderGraphSceneClass_blocker_Field"));
+    REQUIRE((boundaryOrNull != nullptr && blockerOrNull != nullptr));
+    CHECK(boundaryOrNull->isEnabled() == false);
+    CHECK(boundaryOrNull->toolTip().contains(QStringLiteral("no edge feature model")) == true);
+    CHECK(blockerOrNull->isEnabled() == true);
+
+    renderer::SceneParticipationRecord missing =
+        MakeRecord(format::SceneRole::Boundary, renderer::SceneParticipation::Unsupported, format::ABSENT);
+    missing.Class = format::SceneClass::Field;
+    renderer::SceneParticipationRecord blocker =
+        MakeRecord(format::SceneRole::Blocker, renderer::SceneParticipation::Covered, 0);
+    blocker.Class = format::SceneClass::Field;
+    CHECK(DescribeSceneParticipation(missing, {}).contains(QStringLiteral("still blocks light")) == true);
+    CHECK(DescribeSceneParticipation(missing, {}).contains(QStringLiteral("Exclude from diffraction")) == true);
+    renderer::SceneParticipationRecord excluded = missing;
+    excluded.Status = renderer::SceneParticipation::IntentionallyExcluded;
+    excluded.IsDeclared = true;
+    CHECK(DescribeSceneParticipation(excluded, {}).contains(QStringLiteral("no diffracting edges")) == true);
+
+    // No change to the Scene's domains can supply the capability, so the panel offers none.
+    RenderGraphSceneParticipationView view;
+    view.show();
+    RenderGraphParticipationSnapshot snapshot;
+    snapshot.HasGraph = true;
+    snapshot.ObjectId = QStringLiteral("field");
+    snapshot.Members = 1;
+    snapshot.Drawing = MakeRenderGraphParticipationRows({blocker, excluded}, {MAIN_PASS});
+    view.SetSnapshot(snapshot);
+    QTableWidget* rowsOrNull = view.findChild<QTableWidget*>(QStringLiteral("renderGraphParticipationRows"));
+    const QPushButton* repairOrNull = view.findChild<QPushButton*>(QStringLiteral("renderGraphParticipationRepair"));
+    REQUIRE((rowsOrNull != nullptr && repairOrNull != nullptr));
+    REQUIRE(rowsOrNull->rowCount() == 2);
+    CHECK(rowsOrNull->item(0, 1)->text() == QStringLiteral("Covered"));
+    rowsOrNull->setCurrentCell(1, 0);
+    CHECK(repairOrNull->isVisible() == false);
 }
 
 TEST_CASE("The participation panel is one hint until an object is chosen and then fits a narrow dock",

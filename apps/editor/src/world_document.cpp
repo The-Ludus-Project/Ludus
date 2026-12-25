@@ -806,6 +806,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             components.append(voxelComponent);
+            QByteArray fieldBytes;
+            QJsonObject fieldComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("distance_field.component.json"), fieldBytes, error) == false ||
+                Decode(fieldBytes, MAX_SCHEMA_BYTES, fieldComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(fieldComponent);
             QByteArray mediumBytes;
             QJsonObject mediumComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("absorbing_medium.component.json"), mediumBytes, error) == false ||
@@ -1452,6 +1460,17 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             return Fail(error,
                         QStringLiteral(
                             "A Voxel Grid needs a Transform and its own entity. Use Add World Preset → Voxel Grid."));
+        }
+        if (HasBuiltInSchema() == true && components.contains(GetDistanceFieldComponentId()) == true &&
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
+             components.contains(QStringLiteral("renderable")) == true ||
+             components.contains(terrainComponent) == true || components.contains(apertureComponent) == true ||
+             components.contains(mediumComponent) == true || components.contains(GetVoxelComponentId()) == true ||
+             components.contains(GetAnalyticSurfaceComponentId()) == true))
+        {
+            return Fail(error,
+                        QStringLiteral("A Distance Field needs a Transform and its own entity. Use Add World Preset → "
+                                       "Distance Field."));
         }
         if (HasBuiltInSchema() == true && components.contains(GetAnalyticSurfaceComponentId()) == true &&
             (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||

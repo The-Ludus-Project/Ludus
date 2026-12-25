@@ -1,5 +1,7 @@
 #include "mixed_query_oracle.h"
 
+#include "bounded_field_reference.h"
+
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
@@ -129,8 +131,9 @@ ShadingInputs GetShading(const internal::ReferenceSceneData& scene,
         return result;
     }
     const bool isTriangle = hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE;
-    const uint32 index =
-        isTriangle == true ? scene.Triangles[hit.Index].ShaderMaterial : source.Surfaces[hit.Index].MaterialIndex;
+    const uint32 index = isTriangle == true                             ? scene.Triangles[hit.Index].ShaderMaterial
+                         : hit.Kind == LUDUS_SCENE_PRIMITIVE_KIND_FIELD ? source.Inputs.Fields[hit.Index].MaterialIndex
+                                                                        : source.Surfaces[hit.Index].MaterialIndex;
     const SceneShaderMaterial& material = source.Materials[index];
     result.Bsdf.BaseColor = material.BaseColor;
     result.Bsdf.Metallic = material.Metallic;
@@ -278,6 +281,29 @@ MixedQueryOracleHit TraceMixedQueryOracle(const internal::ReferenceSceneData& sc
         {
             result = candidate;
             result.Index = static_cast<uint32>(index);
+        }
+    }
+    for (usize index = 0; index < source.Inputs.Fields.GetSize(); ++index)
+    {
+        const BoundedField& field = source.Inputs.Fields[index];
+        if (excludedKind == LUDUS_SCENE_PRIMITIVE_KIND_FIELD && index == excludedIndex)
+        {
+            continue;
+        }
+        const FieldReferenceHit crossing = IntersectFieldReference(
+            field,
+            {ray.OriginWorld, ray.DirectionWorld, ray.MinimumDistanceWorld, ray.MaximumDistanceWorld});
+        if (crossing.IsHit == true &&
+            (result.Kind == LUDUS_SCENE_PRIMITIVE_KIND_NONE || crossing.DistanceWorld < result.DistanceWorld ||
+             (crossing.DistanceWorld == result.DistanceWorld && field.SourceId < result.SourceId)))
+        {
+            result.Kind = LUDUS_SCENE_PRIMITIVE_KIND_FIELD;
+            result.Index = static_cast<uint32>(index);
+            result.SourceId = field.SourceId;
+            result.DistanceWorld = crossing.DistanceWorld;
+            result.PositionWorld = ray.OriginWorld + ray.DirectionWorld * crossing.DistanceWorld;
+            result.NormalWorld = crossing.NormalWorld;
+            result.IsFrontFace = crossing.IsFrontFace;
         }
     }
     VoxelInteraction voxel;

@@ -591,6 +591,10 @@ QString GetVoxelComponentId()
 {
     return QStringLiteral("voxel");
 }
+QString GetDistanceFieldComponentId()
+{
+    return QStringLiteral("distanceField");
+}
 QString GetAnalyticSurfaceComponentId()
 {
     return QStringLiteral("analyticSurface");
@@ -735,6 +739,27 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
             QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
                         {component, MakeDefaultValues(inoutWorld, component)}},
             "Add Voxel Grid");
+    }
+    if (preset == QStringLiteral("Distance Field"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Use the default World schema to place a Distance Field.");
+            return false;
+        }
+        const QString component = GetDistanceFieldComponentId();
+        const QJsonObject field = MakeDefaultValues(inoutWorld, component);
+        QJsonObject transform = MakeDefaultValues(inoutWorld, QStringLiteral("transform"));
+        // Rest the rounded box on the origin.
+        transform.insert(QStringLiteral("y"),
+                         field.value(QStringLiteral("halfY")).toDouble() +
+                             field.value(QStringLiteral("radius")).toDouble());
+        return inoutWorld.CreateEntity(entropy,
+                                       outError,
+                                       preset,
+                                       outId,
+                                       QJsonObject{{QStringLiteral("transform"), transform}, {component, field}},
+                                       "Add Distance Field");
     }
     if (preset == QStringLiteral("Analytic Sphere") || preset == QStringLiteral("Analytic Plane"))
     {

@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 
 #include <QString>
 
@@ -26,6 +27,10 @@ struct AnalyticSurfacePick final
     /// Metres from the camera, or from the near plane for an orthographic view.
     foundation::float64 DistanceWorld = 0;
     content::voxel::VoxelRayHit Cell{}; ///< IsHit distinguishes a grid from a sphere or plane.
+    /// Miss for anything but a distance field. A failed march still selects its field, whose readout then names the
+    /// failure; NormalWorld is zero.
+    graphics::renderer::BoundedFieldStatus FieldStatus = graphics::renderer::BoundedFieldStatus::Miss;
+    foundation::uint32 FieldSteps = 0; ///< Field evaluations of that march.
 };
 /// Find the first analytic surface of a scene that a pixel's ray meets, with the renderer's own CPU intersection.
 /// @param rayWorld Ray from the near plane; its direction need not be a unit vector.
@@ -39,9 +44,11 @@ struct AnalyticSurfacePick final
                                           const foundation::math::Matrix4& clipToWorld,
                                           AnalyticSurfacePick& outPick,
                                           bool areAnalyticsShown = true,
-                                          bool areVoxelsShown = false);
+                                          bool areVoxelsShown = false,
+                                          bool areFieldsShown = false);
 /// Distance, normal and source identity, such as "3.214 m · normal (0.000, 1.000, 0.000) · source 00c1…", with the
-/// identity as 16 hexadecimal digits.
+/// identity as 16 hexadecimal digits. A distance field adds the steps of its march, or names why the march failed and
+/// the property that repairs it.
 [[nodiscard]] QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick);
 /// Append the selection outline: three great circles of a sphere, or a plane's square of one Transform unit to each
 /// side and its front normal. The square marks the placement; the plane itself has no edge.
@@ -50,6 +57,12 @@ struct AnalyticSurfacePick final
                                                 const foundation::math::Affine3& shapeToWorld,
                                                 const foundation::math::Matrix4& worldToClip,
                                                 foundation::Array<SilhouetteSegment>& inoutSegments);
+/// Append the edges of a distance field's local bounds.
+/// @return False when storage runs out.
+[[nodiscard]] bool AppendFieldOutline(const graphics::renderer::BoundedField& field,
+                                      const foundation::math::Affine3& fieldToWorld,
+                                      const foundation::math::Matrix4& worldToClip,
+                                      foundation::Array<SilhouetteSegment>& inoutSegments);
 /// Bounds of that outline square, which framing a selected plane uses.
 [[nodiscard]] foundation::math::Aabb3 ComputePlaneOutlineBounds(const foundation::math::Affine3& shapeToWorld) noexcept;
 } // namespace ludus::editor

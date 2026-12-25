@@ -230,6 +230,7 @@ struct RenderGraphPackage::State final
     bool HasAtmosphereSky = false;
     bool HasAerialPerspective = false;
     bool HasVoxelQueries = false;
+    bool HasFieldQueries = false;
     bool HasAnalyticQueries = false;
     /// Version 28 and later ray kernels dispatch the uniform's tile region.
     bool HasRayTiles = false;
@@ -1504,7 +1505,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
                (version >= format::LIGHT_TRANSFORMER_PACKAGE_VERSION ? format::SCENE_RESOURCE_LIGHT_TRANSFORMER : 0) |
                (version >= format::WORLD_FEATURE_PACKAGE_VERSION
                     ? format::SCENE_RESOURCE_ATMOSPHERE_SKY | format::SCENE_RESOURCE_AERIAL_PERSPECTIVE |
-                          format::SCENE_RESOURCE_ANALYTIC_QUERIES | format::SCENE_RESOURCE_VOXEL_QUERIES
+                          format::SCENE_RESOURCE_ANALYTIC_QUERIES | format::SCENE_RESOURCE_VOXEL_QUERIES |
+                          format::SCENE_RESOURCE_FIELD_QUERIES
                     : 0))) != 0)
         {
             return RenderGraphPackageStatus::Malformed;
@@ -1512,6 +1514,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
         candidate->HasLightTransformer = (sceneResources & format::SCENE_RESOURCE_LIGHT_TRANSFORMER) != 0;
         candidate->HasAtmosphereSky = (sceneResources & format::SCENE_RESOURCE_ATMOSPHERE_SKY) != 0;
         candidate->HasAerialPerspective = (sceneResources & format::SCENE_RESOURCE_AERIAL_PERSPECTIVE) != 0;
+        candidate->HasFieldQueries = (sceneResources & format::SCENE_RESOURCE_FIELD_QUERIES) != 0;
         candidate->HasVoxelQueries = (sceneResources & format::SCENE_RESOURCE_VOXEL_QUERIES) != 0;
         candidate->HasAnalyticQueries = (sceneResources & format::SCENE_RESOURCE_ANALYTIC_QUERIES) != 0;
         candidate->HasLtcTable = (sceneResources & format::SCENE_RESOURCE_LTC_TABLE) != 0;
@@ -1934,6 +1937,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
     result.HasAtmosphereSky = state.HasAtmosphereSky;
     result.HasAerialPerspective = state.HasAerialPerspective;
     result.HasVoxelQueries = state.HasVoxelQueries;
+    result.HasFieldQueries = state.HasFieldQueries;
     result.HasAnalyticQueries = state.HasAnalyticQueries;
     result.HasLightTransformer = state.HasLightTransformer;
     result.HasRayTiles = state.HasRayTiles;

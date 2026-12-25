@@ -8,8 +8,9 @@
 /// serves. Both are one word per pass, written by the cooker (render_graph_domains.py) and read by Renderer.
 ///
 /// An intent word holds one bit per role and class, then one declared bit per role. A service word holds one served bit
-/// per role and class, then one approximate and one unproved bit per role. A zero intent declares nothing, and a zero
-/// service was not recorded by the cooker.
+/// per role and class, then one approximate and one unproved bit per role. The Field class was added after those bits,
+/// so its one bit per role follows them all in both words. A zero intent declares nothing, and a zero service was not
+/// recorded by the cooker.
 namespace ludus::content::render_graph_format
 {
 /// How a pass uses a World member. Values are serialized bit positions.
@@ -30,21 +31,28 @@ enum class SceneClass : foundation::uint32
     Transparent, ///< Blended triangles.
     Analytic,    ///< Spheres and unbounded planes.
     Voxel,       ///< Cells of placed voxel grids.
+    Field,       ///< Bounded signed-distance fields. No feature model exists, so no word names it for Boundary.
 };
 /// Number of SceneRole values.
 inline constexpr foundation::usize SCENE_ROLE_COUNT = 4;
 /// Number of SceneClass values.
-inline constexpr foundation::usize SCENE_CLASS_COUNT = 5;
+inline constexpr foundation::usize SCENE_CLASS_COUNT = 6;
+/// Classes whose bits are packed together by role at the start of a word: every class before Field.
+inline constexpr foundation::usize SCENE_PACKED_CLASS_COUNT = 5;
 /// First of the per-role bits that follow the class bits: declared in an intent word, approximate in a service word.
-inline constexpr foundation::uint32 SCENE_ROLE_FLAG_SHIFT = SCENE_ROLE_COUNT * SCENE_CLASS_COUNT;
+inline constexpr foundation::uint32 SCENE_ROLE_FLAG_SHIFT = SCENE_ROLE_COUNT * SCENE_PACKED_CLASS_COUNT;
 /// First of a service word's unproved bits, one per role.
 inline constexpr foundation::uint32 SCENE_UNPROVED_SHIFT = SCENE_ROLE_FLAG_SHIFT + SCENE_ROLE_COUNT;
+/// First of the Field class bits, one per role.
+inline constexpr foundation::uint32 SCENE_FIELD_CLASS_SHIFT = SCENE_UNPROVED_SHIFT + SCENE_ROLE_COUNT;
 
 /// Bit of one class in one role, shared by intent and service words.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetSceneClassBit(SceneRole role, SceneClass sceneClass) noexcept
 {
-    return foundation::uint32{1} << (static_cast<foundation::uint32>(role) * SCENE_CLASS_COUNT +
-                                     static_cast<foundation::uint32>(sceneClass));
+    return foundation::uint32{1} << (sceneClass == SceneClass::Field
+                                         ? SCENE_FIELD_CLASS_SHIFT + static_cast<foundation::uint32>(role)
+                                         : static_cast<foundation::uint32>(role) * SCENE_PACKED_CLASS_COUNT +
+                                               static_cast<foundation::uint32>(sceneClass));
 }
 /// Service bit that marks a role as served by an approximation.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetSceneApproximateBit(SceneRole role) noexcept
@@ -59,8 +67,14 @@ inline constexpr foundation::uint32 SCENE_UNPROVED_SHIFT = SCENE_ROLE_FLAG_SHIFT
 /// Bits of every class in one role.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetSceneRoleMask(SceneRole role) noexcept
 {
-    return ((foundation::uint32{1} << SCENE_CLASS_COUNT) - 1)
-           << (static_cast<foundation::uint32>(role) * SCENE_CLASS_COUNT);
+    return (((foundation::uint32{1} << SCENE_PACKED_CLASS_COUNT) - 1)
+            << (static_cast<foundation::uint32>(role) * SCENE_PACKED_CLASS_COUNT)) |
+           GetSceneClassBit(role, SceneClass::Field);
+}
+/// Whether any renderer can supply a class in a role. Diffracting edges need a feature model, which fields lack.
+[[nodiscard]] LUDUS_INLINE constexpr bool HasSceneRoleModel(SceneRole role, SceneClass sceneClass) noexcept
+{
+    return role != SceneRole::Boundary || sceneClass != SceneClass::Field;
 }
 /// Whether the Scene declares the role at all. An undeclared role has no intent to compare coverage with.
 [[nodiscard]] LUDUS_INLINE constexpr bool IsSceneRoleDeclared(foundation::uint32 intent, SceneRole role) noexcept
@@ -89,7 +103,7 @@ IsSceneClassServed(foundation::uint32 service, SceneRole role, SceneClass sceneC
 {
     return ((service >> (SCENE_UNPROVED_SHIFT + static_cast<foundation::uint32>(role))) & 1U) != 0;
 }
-/// Whether an intent word has no unknown bits and names classes only for declared roles.
+/// Whether an intent word has no unknown bits, names classes only for declared roles and asks no field for edges.
 [[nodiscard]] LUDUS_INLINE constexpr bool IsSceneIntentAdmitted(foundation::uint32 intent) noexcept
 {
     for (foundation::uint32 index = 0; index < SCENE_ROLE_COUNT; ++index)
@@ -100,10 +114,11 @@ IsSceneClassServed(foundation::uint32 service, SceneRole role, SceneClass sceneC
             return false;
         }
     }
-    return (intent >> SCENE_UNPROVED_SHIFT) == 0;
+    constexpr foundation::uint32 UNPROVED = ((foundation::uint32{1} << SCENE_ROLE_COUNT) - 1) << SCENE_UNPROVED_SHIFT;
+    return (intent & (UNPROVED | GetSceneClassBit(SceneRole::Boundary, SceneClass::Field))) == 0;
 }
-/// Whether a service word has no unknown bits, and qualifies as approximate only a role it serves and as unproved only
-/// a role it does not claim to serve.
+/// Whether a service word claims no edges of fields, and qualifies as approximate only a role it serves and as unproved
+/// only a role it does not claim to serve.
 [[nodiscard]] LUDUS_INLINE constexpr bool IsSceneServiceAdmitted(foundation::uint32 service) noexcept
 {
     for (foundation::uint32 index = 0; index < SCENE_ROLE_COUNT; ++index)
@@ -116,6 +131,6 @@ IsSceneClassServed(foundation::uint32 service, SceneRole role, SceneClass sceneC
             return false;
         }
     }
-    return (service >> (SCENE_UNPROVED_SHIFT + SCENE_ROLE_COUNT)) == 0;
+    return IsSceneClassServed(service, SceneRole::Boundary, SceneClass::Field) == false;
 }
 } // namespace ludus::content::render_graph_format
