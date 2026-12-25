@@ -465,6 +465,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/render.preview.json"
@@ -501,7 +502,7 @@ function(ludus_editor_add_default_render_graph target)
         FILES "${restir_template}/library.lurender.json" "${restir_template}/main.lushader.json.in"
               ${restir_template_shaders})
     foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
-            simple_compute_ray_tracing veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
+            simple_compute_ray_tracing mixed_geometry veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         string(REPLACE "_" "-" template_identity "${template_directory}")
         set(visibility_template "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/${template_directory}")
@@ -1436,6 +1437,11 @@ if(NOT EMSCRIPTEN)
 endif()
 # Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
 if(NOT EMSCRIPTEN)
+    ludus_editor_add_objects(ludus_editor_ui_settings src/internal/ui_workflow.h src/ui_workflow.cpp
+        "${PROJECT_SOURCE_DIR}/examples/ui-settings/panel.cpp")
+    target_include_directories(ludus_editor_ui_settings PRIVATE "${PROJECT_SOURCE_DIR}/examples/ui-settings")
+    target_link_libraries(ludus_editor_ui_settings PUBLIC Qt6::Widgets Ludus::UiAuthoring Ludus::FoundationMath)
+    list(APPEND editor_application_objects ludus_editor_ui_settings)
     ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_biome)
@@ -1793,6 +1799,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_cooked_content_recovery_tests PROPERTIES
             LABELS "unit;editor;native" TIMEOUT 20 ENVIRONMENT "${editor_test_environment}")
     endif()
+    if(TARGET ludus_editor_ui_settings)
+        add_executable(ludus_editor_ui_settings_tests tests/ui_workflow_tests.cpp)
+        target_include_directories(ludus_editor_ui_settings_tests PRIVATE src)
+        target_compile_definitions(ludus_editor_ui_settings_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_SETTINGS_FIXTURE="${PROJECT_SOURCE_DIR}/examples/ui-settings/settings.ui.json")
+        target_link_libraries(ludus_editor_ui_settings_tests PRIVATE ludus_editor_ui_settings ludus_editor_test_main Qt6::Test)
+        ludus_apply_project_defaults(ludus_editor_ui_settings_tests)
+        ludus_enable_test_exceptions(ludus_editor_ui_settings_tests)
+        add_test(NAME ludus_editor_ui_settings_tests COMMAND ludus_editor_ui_settings_tests)
+        set_tests_properties(ludus_editor_ui_settings_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
     if(TARGET ludus_editor_biome)
         add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp)
         target_include_directories(ludus_editor_biome_tests PRIVATE src)
@@ -2092,7 +2110,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
-            tests/world_depth_separation_tests.cpp)
+            tests/world_depth_separation_tests.cpp
+            tests/voxel_world_tests.cpp)
+        target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
@@ -2275,6 +2295,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_ray_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_ray_tracing
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(mixed_geometry_staged "${CMAKE_CURRENT_BINARY_DIR}/mixed-geometry-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/mixed_geometry" "${mixed_geometry_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_mixed_geometry
+            MANIFEST "${mixed_geometry_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE=\"${editor_mixed_geometry_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
@@ -2458,7 +2484,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
         # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
         # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
         set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
@@ -2488,6 +2514,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_world_depth_separation COMMAND ludus_editor_tests "[world-depth-separation]")
         set_tests_properties(ludus_editor_world_depth_separation PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        add_test(NAME ludus_editor_voxel_world COMMAND ludus_editor_tests "[voxel-world]")
+        set_tests_properties(ludus_editor_voxel_world PROPERTIES LABELS "editor;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_patch_seam_capture COMMAND ludus_editor_tests "[patch-seam-capture]")
         set_tests_properties(ludus_editor_patch_seam_capture PROPERTIES LABELS "editor;geometry;gpu"

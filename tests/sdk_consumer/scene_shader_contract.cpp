@@ -70,7 +70,10 @@ bool HaveAnalyticProviders(const renderer::RenderGraphPrograms& withoutProvider)
     const auto getSupport = [](const renderer::RenderGraphPrograms& programs) noexcept {
         return renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AnalyticSurfaces);
     };
-    return bvh.HasAnalyticQueries == true && scan.HasAnalyticQueries == true &&
+    return bvh.HasVoxelQueries == true && scan.HasVoxelQueries == false &&
+           renderer::GetWorldFeatureSupport(bvh, renderer::WorldFeature::VoxelGrids) ==
+               renderer::WorldFeatureSupport::Approximated &&
+           bvh.HasAnalyticQueries == true && scan.HasAnalyticQueries == true &&
            bvh.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute &&
            scan.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute && withoutProvider.HasAnalyticQueries == false &&
            getSupport(bvh) == renderer::WorldFeatureSupport::Approximated &&

@@ -18,6 +18,7 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/voxel_format/luvox.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -258,6 +259,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.AnalyticSurfaceBinding = authored.AnalyticSurfaceBinding;
     // A composed packet decodes the authored surfaces without their entity names, which the snapshot still has.
     inoutScene.AnalyticSurfaces = authored.AnalyticSurfaces;
+    inoutScene.Voxels = authored.Voxels;
     inoutScene.Medium = authored.Medium;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
@@ -778,6 +780,57 @@ bool Transform(const QJsonObject& values, math::TransformTRS& output, QString& e
     output = candidate;
     return true;
 }
+
+bool LoadVoxel(const QString& root,
+               const QString& path,
+               const math::TransformTRS& placement,
+               const QString& id,
+               RenderScene& inoutScene,
+               QByteArray& inoutAssetsIdentity,
+               QString& outError)
+{
+    if (static_cast<usize>(inoutScene.Voxels.size()) >= rr::MAX_VOXEL_INSTANCES)
+    {
+        return Fail(
+            outError,
+            QStringLiteral("Disable or remove grids to fit the %1 voxel instance limit.").arg(rr::MAX_VOXEL_INSTANCES));
+    }
+    QByteArray bytes;
+    if (Read(root, path, bytes, outError, static_cast<int64>(content::voxel_format::MAX_ASSET_BYTES)) == false)
+    {
+        return false;
+    }
+    SharedPtr<rr::VoxelAsset> asset;
+    if (TryMakeShared<rr::VoxelAsset>(GetSystemAllocationDomain(), asset) != OwnershipStatus::Ok)
+    {
+        return Fail(outError, QStringLiteral("Free memory and reopen the voxel asset %1.").arg(path));
+    }
+    const content::voxel::VoxelResult result =
+        asset->Load({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())});
+    if (result.IsSuccess() == false)
+    {
+        return Fail(
+            outError,
+            QStringLiteral("Cannot decode %1 (%2). Select a valid cooked LUVOX file or cook the source again.")
+                .arg(path, QString::fromUtf8(result.Field.data(), static_cast<qsizetype>(result.Field.size()))));
+    }
+    PreviewVoxel voxel;
+    voxel.Id = id;
+    voxel.Asset = asset;
+    voxel.Instance.SourceId = ComputeRenderSceneSourceId(id);
+    voxel.Instance.AssetOrNull = asset.Get();
+    math::Matrix3 normal;
+    if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, voxel.Instance.ObjectToWorld) !=
+            math::MathStatus::Success ||
+        rr::TryGetVoxelNormalMatrix(voxel.Instance, normal) == false)
+    {
+        return Fail(outError, QStringLiteral("Use finite, nonzero scales for the Voxel Grid transform."));
+    }
+    inoutScene.Voxels.append(voxel);
+    inoutAssetsIdentity += QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    return true;
+}
+
 /// Preview descriptor binding of an analytic sphere or plane.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
@@ -1508,10 +1561,15 @@ bool RenderScene::Load(const QString& root,
         const QJsonObject medium =
             hasBuiltInSchema == true ? components.value(mediumComponent).toObject() : QJsonObject{};
         const bool hasMedium = medium.isEmpty() == false;
+        const QJsonObject voxel =
+            hasBuiltInSchema == true ? components.value(GetVoxelComponentId()).toObject() : QJsonObject{};
+        const QString voxelPath = voxel.value(QStringLiteral("asset")).toString();
+        const bool hasVoxel = voxel.value(QStringLiteral("enabled")).toBool() == true && voxelPath.isEmpty() == false;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
-        if (hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
-            Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
-            Attached(entity, luminaireBinding) == false && Attached(entity, analyticBinding) == false)
+        if (hasVoxel == false && hasTerrain == false && hasAperture == false && hasMedium == false &&
+            hasRenderable == false && Attached(entity, cameraBinding) == false &&
+            Attached(entity, lightBinding) == false && Attached(entity, luminaireBinding) == false &&
+            Attached(entity, analyticBinding) == false)
         {
             continue;
         }
@@ -1670,6 +1728,14 @@ bool RenderScene::Load(const QString& root,
                                                             {QStringLiteral("transform"), Values(entity, transform)}})
                                       .toJson(QJsonDocument::Compact);
             }
+        }
+        if (hasVoxel == true)
+        {
+            if (LoadVoxel(canonical, voxelPath, trs, id, candidate, assetsIdentity, outError) == false)
+            {
+                return Fail(outError, name + QStringLiteral(": ") + outError);
+            }
+            assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
         }
         if (Attached(entity, analyticBinding) == true)
         {
@@ -2355,8 +2421,8 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
-    return Identity.isEmpty() == false && Objects.isEmpty() == true && AnalyticSurfaces.isEmpty() == true &&
-           Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
+    return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
+           AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
 QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
 {
@@ -2458,6 +2524,39 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
                              math::Max(candidate.Max.Y, positionWorld.Y),
                              math::Max(candidate.Max.Z, positionWorld.Z)};
             hasPoint = true;
+        }
+    }
+    for (const PreviewVoxel& voxel : Voxels)
+    {
+        if (id.isEmpty() == false && voxel.Id != id)
+        {
+            continue;
+        }
+        const rr::VoxelCoordinates size = voxel.Asset->GetSize();
+        const float32 edge = static_cast<float32>(voxel.Asset->GetCellSize());
+        const math::Vector3 extent = {static_cast<float32>(size[0]) * edge,
+                                      static_cast<float32>(size[1]) * edge,
+                                      static_cast<float32>(size[2]) * edge};
+        for (const float32 x : {0.0F, extent.X})
+        {
+            for (const float32 y : {0.0F, extent.Y})
+            {
+                for (const float32 z : {0.0F, extent.Z})
+                {
+                    const math::Vector3 point = math::TransformPoint(voxel.Instance.ObjectToWorld, {x, y, z});
+                    if (math::IsFinite(point) == false)
+                    {
+                        return false;
+                    }
+                    candidate.Min = {math::Min(candidate.Min.X, point.X),
+                                     math::Min(candidate.Min.Y, point.Y),
+                                     math::Min(candidate.Min.Z, point.Z)};
+                    candidate.Max = {math::Max(candidate.Max.X, point.X),
+                                     math::Max(candidate.Max.Y, point.Y),
+                                     math::Max(candidate.Max.Z, point.Z)};
+                    hasPoint = true;
+                }
+            }
         }
     }
     for (const PreviewAnalyticSurface& surface : AnalyticSurfaces)
@@ -2717,7 +2816,8 @@ bool ComposeWorldScene(const RenderScene& authored,
             encodedOrNull->clear();
         }
         // A cooked packet needs a mesh, so a World of only analytic surfaces previews without one.
-        RenderScene uncooked = authored.AnalyticSurfaces.isEmpty() == true ? RenderScene{} : authored;
+        RenderScene uncooked =
+            authored.AnalyticSurfaces.isEmpty() == true && authored.Voxels.isEmpty() == true ? RenderScene{} : authored;
         output = foundation::Move(uncooked);
         error.clear();
         return true;

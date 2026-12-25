@@ -16,11 +16,15 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
-  # batch-follow-up.yml dispatches this for a batch that a workflow started.
+  # Batches that GITHUB_TOKEN started raise no completion event; their last job dispatches this.
   workflow_dispatch:
     inputs:
-      batch_run_id:
-        description: The batch run that just completed.
+      run_id:
+        description: Batch run to act on.
+        required: true
+        type: string
+      run_attempt:
+        description: Attempt of that run to wait for.
         required: true
         type: string
 
@@ -38,7 +42,7 @@ jobs:
     name: Start a batch if one is needed
     if: vars.BATCH_CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: write
@@ -49,8 +53,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Wait for the dispatching batch attempt to complete
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH_RUN_ID: ${{ inputs.run_id }}
+          BATCH_RUN_ATTEMPT: ${{ inputs.run_attempt }}
+        run: python3 scripts/python/batch_ci.py await-attempt
       - name: Request a batch when develop needs one and none is waiting
         env:
           GH_TOKEN: ${{ github.token }}
-          COMPLETED_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}
+          COMPLETED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: python3 scripts/python/batch_start.py

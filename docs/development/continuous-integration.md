@@ -299,21 +299,27 @@ trigger works as soon as this workflow is on `develop`; the completion trigger u
 `main`'s definition, so it starts after promotion. It adds no pull-request check, but
 batches run for more hours of the day and share the hosted runners with pull requests.
 
-### Follow a batch that a workflow started
+#### Follow-up workflows of an automatic batch
 
-The outcome report, the [runner retry](#retry-jobs-that-found-no-runner), the
-[batch starter](#start-the-next-batch) and the [develop health](#develop-health)
-re-evaluation listen for a completed batch with `workflow_run`. GitHub sends that event
-for a batch that a person or the schedule started, but not for one started with
-`GITHUB_TOKEN`, as the batch starter does. Batch 51655871011 passed 48 jobs, lost only
-the macOS native job to a missing runner, and was neither retried nor reported.
+Four workflows act on a completed batch: the
+[outcome report](#read-the-batch-outcome-report), the
+[runner retry](#retry-jobs-that-found-no-runner), the
+[develop health](#develop-health) re-evaluation and the starter itself. They start on
+the batch's `workflow_run` event. GitHub
+[raises no such event](https://docs.github.com/en/actions/concepts/security/github_token)
+for a run that `GITHUB_TOKEN` started, which is how the starter and the runner retry
+request a batch. On 2026-12-24 both batches that the starter had requested completed with
+no follow-up. Batch 51655871011 lost only its native macOS job, for lack of a runner.
 
-A batch that a workflow started therefore requests `batch-follow-up.yml` in its last job.
-That workflow waits for the batch to complete, then dispatches the same four workflows
-with the run ID. A workflow that listens for completed batches must also accept
-`batch_run_id` and appear in `request_follow_ups()` in `scripts/python/batch_ci.py`;
-`test_batch_ci.py` checks both. Like every coordinator edit, this starts once it reaches
-`main`. Until then, re-run the lost jobs of such a batch by hand.
+The last job of such a batch, **Start the follow-up workflows**, therefore dispatches
+them (`FOLLOW_UP_WORKFLOWS` in `scripts/python/batch_ci.py`). Each waits up to four
+minutes for the batch attempt to complete. The account that first started the batch
+decides, so a re-run of an automatic batch dispatches them too, and a batch started by
+the schedule or by a person keeps using the event. Add a workflow that reacts to
+completed batches to that table; `test_batch_ci.py` rejects one that is missing. If a
+dispatch fails, the job reports it without turning the batch red; dispatch the named
+workflow on `main` with the batch's run ID and, where it asks for one, the attempt. The
+job and the inputs work once this change reaches `main`.
 
 ### Read the batch outcome report
 

@@ -1,7 +1,8 @@
 #pragma once
 
 // SceneIR v1: the format-neutral intermediate representation produced by the
-// best-effort front-ends (pbrt-v4, glTF 2.0/GLB and Wavefront OBJ/MTL) and
+// best-effort front-ends (pbrt-v4, glTF 2.0/GLB, Wavefront OBJ/MTL, Ludus scene
+// sources and voxel assets) and
 // consumed by the budget planner. Geometry stays in object space with an
 // object-to-world transform, and instancing (pbrt ObjectBegin/ObjectInstance,
 // glTF meshes referenced by several nodes) is preserved so the planner decides
@@ -328,6 +329,22 @@ struct IrAnalyticLight final
     uint32 Line = 0;
 };
 
+/// Voxel grid a front-end meshed, kept for the report.
+struct IrVoxelGrid final
+{
+    bool IsPresent = false;
+    /// Grid size in cells.
+    uint32 SizeX = 0;
+    uint32 SizeY = 0;
+    uint32 SizeZ = 0;
+    uint32 CellSizeMicrometres = 0;
+    /// Chunks covering the grid, and those that expose at least one face.
+    uint32 Chunks = 0;
+    uint32 ChunksWithFaces = 0;
+    /// Exposed cell faces; each cooks to two triangles.
+    usize Faces = 0;
+};
+
 /// Source directives counted by kind, independent of whether cooking retains them.
 struct IrLightCounts final
 {
@@ -365,6 +382,7 @@ struct SceneIr final
     IrEnvironment Environment;
     IrLightCounts Lights;
     Array<IrAnalyticLight> AnalyticLights;
+    IrVoxelGrid Voxels;
     /// Film resolution when declared; zero otherwise.
     uint32 FilmWidth = 0;
     uint32 FilmHeight = 0;

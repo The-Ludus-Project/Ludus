@@ -16,6 +16,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QHash>
@@ -198,8 +199,15 @@ struct PreviewBrowserGraphChoice final
     QString PackagePath;
     [[nodiscard]] bool operator==(const PreviewBrowserGraphChoice&) const = default;
 };
-/// One enabled analytic sphere or unbounded plane of the World (an `analyticSurface` entity). It has no mesh: only
-/// render graphs whose package declares the "Analytic" scene query provider draw it.
+/// The shared asset keeps Instance valid across copies of the preview snapshot.
+struct PreviewVoxel final
+{
+    QString Id;
+    foundation::SharedPtr<const graphics::renderer::VoxelAsset> Asset;
+    graphics::renderer::VoxelInstance Instance;
+};
+
+/// One enabled analytic sphere or unbounded plane of the World, drawn by the Analytic provider.
 struct PreviewAnalyticSurface final
 {
     QString Id;                      ///< Entity key.
@@ -257,6 +265,7 @@ struct RenderScene final
     /// Enabled analytic surfaces (the preview descriptor's `analyticSurface` binding), at most MAX_ANALYTIC_SURFACES.
     /// Merge keeps the authored snapshot's. Bounds include spheres and never planes, which have no extent.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces;
+    QVector<PreviewVoxel> Voxels;
     /// Project-owned analytic surface property binding; empty when the preview descriptor declares none.
     QJsonObject AnalyticSurfaceBinding;
     /// The World's absorbing medium; absent unless an authored entity declares one. Merge keeps the authored

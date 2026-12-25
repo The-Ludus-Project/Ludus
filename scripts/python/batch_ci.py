@@ -54,15 +54,26 @@ PROMOTION_JOB = "Promote validated candidate"
 # The capture job; a newer tick without suite jobs captured nothing.
 CAPTURE_JOB = "Capture develop candidate"
 BATCH_WORKFLOW = "batch-ci.yml"
-# Publication and cache pruning may still run when a batch requests its follow-ups. Below
-# the follow-up job's 60-minute limit, so it reports instead of timing out.
-FOLLOW_UP_LIMIT_SECONDS = 50 * 60
 MAX_JOB_PAGES = 5
 # GitHub cancels a job that no hosted runner accepts and annotates it with this.
 # Retry such jobs a bounded number of times: an outage must not hold the single
 # promotion slot indefinitely. The delay gives hosted capacity time to recover.
 ACQUISITION_FAILURE = "was not acquired by Runner"
 MAX_ACQUISITION_RETRIES = 2
+RETRY_WORKFLOW = "batch-runner-retry.yml"
+# The workflows that act on a completed batch, with the inputs each takes when dispatched.
+# A workflow with a workflow_run trigger on the coordinator belongs here too.
+FOLLOW_UP_WORKFLOWS = {
+    "batch-outcome.yml": ("run_id", "run_attempt"),
+    RETRY_WORKFLOW: ("run_id",),
+    "develop-health.yml": ("run_id", "run_attempt"),
+    "batch-start.yml": ("run_id", "run_attempt"),
+}
+# The batch's last job dispatches them, so the run completes moments later. Its own
+# failure says nothing about the candidate.
+FOLLOW_UP_JOB = "Start the follow-up workflows"
+FOLLOW_UP_INTERVAL_SECONDS = 10
+FOLLOW_UP_WAIT_SECONDS = 4 * 60
 RETRY_DELAY_SECONDS = 5 * 60
 # A scheduled tick that starts this soon after a batch lost jobs for lack of a runner
 # captures nothing, so the retry can finish that candidate. Longer than the delay
@@ -600,7 +611,8 @@ def retry_candidates(client: GitHub, jobs: list[dict],
     if any(job.get("name") == STOP_JOB and job.get("conclusion") not in {None, "skipped"} for job in jobs):
         return [], "The batch was stopped after a suite failed; the candidate is already rejected."
     failed = sorted(job.get("name", "?") for job in jobs
-                    if job.get("conclusion") in STOP_CONCLUSIONS and job.get("name") not in AGGREGATE_JOBS)
+                    if job.get("conclusion") in STOP_CONCLUSIONS
+                    and job.get("name") not in AGGREGATE_JOBS | {FOLLOW_UP_JOB})
     if failed:
         return [], "Jobs failed for reasons other than runner capacity: " + ", ".join(failed) + "."
     unacquired = [job for job in jobs if is_unacquired(client, job, known)]
@@ -827,38 +839,43 @@ def retry_and_start_held_batch(client: GitHub, run_id: int) -> tuple[bool, list[
     return needs_attention or held_needs_attention, [*lines, *held_lines]
 
 
-def request_follow_ups(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
-                       interval_seconds: float = WATCH_INTERVAL_SECONDS,
-                       limit_seconds: float = FOLLOW_UP_LIMIT_SECONDS) -> list[str]:
-    """Wait for a batch that a workflow started, then dispatch the workflows that follow it.
+def start_follow_ups(client: GitHub, run_id: int, attempt: int) -> tuple[list[str], list[str]]:
+    """Dispatch every workflow that acts on a completed batch; return the started and failed ones.
 
-    GitHub sends no workflow_run event for a run started with GITHUB_TOKEN: all 197 batches
-    that a person or the schedule started between 2026-11-22 and 2026-12-24 were reported,
-    and neither of the two that a workflow started. The runner retry covers every
-    attempt of a run in its own loop, so only the first attempt requests it.
+    GitHub raises no workflow_run event for a run that GITHUB_TOKEN started, so nothing
+    else starts them for such a batch. The retry's own loop covers later attempts.
     """
-    clock = clock or (lambda: datetime.now(timezone.utc))
-    run = wait_for_run(client, run_id, clock=clock, sleep=sleep, deadline=clock() + timedelta(seconds=limit_seconds),
-                       interval_seconds=interval_seconds)
-    if run is None:
-        raise BatchError(f"Batch {run_id} did not complete within the follow-up time limit.")
-    if run.get("path") != f".github/workflows/{BATCH_WORKFLOW}" or run.get("head_branch") != "main":
-        raise BatchError(f"Run {run_id} is not a batch run on main.")
-    attempt = run["run_attempt"]
-    inputs = {"batch_run_id": str(run_id)}
-    follow_ups = [("batch-outcome.yml", {**inputs, "batch_run_attempt": str(attempt)}), ("develop-health.yml", inputs)]
-    if attempt == 1 and run.get("conclusion") != "success":
-        follow_ups.append(("batch-runner-retry.yml", inputs))
-    follow_ups.append(("batch-start.yml", inputs))
-    failures = []
-    for workflow, values in follow_ups:
+    # Thanks to GitHub, "GITHUB_TOKEN", When GITHUB_TOKEN triggers workflow runs:
+    # only workflow_dispatch and repository_dispatch events create further runs.
+    # https://docs.github.com/en/actions/concepts/security/github_token
+    started: list[str] = []
+    failures: list[str] = []
+    values = {"run_id": str(int(run_id)), "run_attempt": str(int(attempt))}
+    for workflow, names in FOLLOW_UP_WORKFLOWS.items():
+        if workflow == RETRY_WORKFLOW and attempt != 1:
+            continue
         try:
-            client.request(f"actions/workflows/{workflow}/dispatches", "POST", {"ref": "main", "inputs": values})
+            client.request(f"actions/workflows/{workflow}/dispatches", "POST",
+                           {"ref": "main", "inputs": {name: values[name] for name in names}})
+            started.append(workflow)
         except BatchError as error:
             failures.append(f"{workflow}: {error}")
-    if failures:
-        raise BatchError(f"Batch {run_id} is missing follow-ups. " + " ".join(failures))
-    return [workflow for workflow, _ in follow_ups]
+    return started, failures
+
+
+def await_attempt(client: GitHub, run_id: int, attempt: int, *, clock=None, sleep=time.sleep) -> None:
+    """Wait until this attempt of the batch has completed; its last job starts the caller."""
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    deadline = clock() + timedelta(seconds=FOLLOW_UP_WAIT_SECONDS)
+    while clock() < deadline:
+        run = client.request(f"actions/runs/{int(run_id)}")
+        current = run.get("run_attempt") if isinstance(run, dict) else None
+        if not isinstance(current, int):
+            raise BatchError(f"Run {run_id} returned no metadata.")
+        if current > attempt or (current == attempt and run.get("status") == "completed"):
+            return
+        sleep(FOLLOW_UP_INTERVAL_SECONDS)
+    raise BatchError(f"Batch {run_id} attempt {attempt} did not complete within the waiting limit.")
 
 
 def describe_retry(needs_attention: bool, lines: list[str]) -> str:
@@ -885,7 +902,8 @@ def scheduled_retry_check() -> int | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners", "follow-up"))
+    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners",
+                                            "start-follow-ups", "await-attempt"))
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--base", default="")
     parser.add_argument("--candidate", default="")
@@ -925,11 +943,17 @@ def main() -> int:
                     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
                         stream.write(summary)
                 return 1
-        elif arguments.command == "follow-up":
-            run_id = int(os.environ["BATCH_RUN_ID"])
-            started = request_follow_ups(client, run_id)
-            summary = f"### Batch {run_id} follow-ups\n\n" + "\n".join(f"- {name}" for name in started) + "\n"
+        elif arguments.command == "start-follow-ups":
+            started, failures = start_follow_ups(client, int(os.environ["GITHUB_RUN_ID"]),
+                                                 int(os.environ["GITHUB_RUN_ATTEMPT"]))
+            summary = "### Follow-up workflows\n\n" + "".join(
+                [*(f"- Started {name}\n" for name in started), *(f"- Not started: {line}\n" for line in failures)])
             print(summary, end="")
+            if failures:
+                raise BatchError("some follow-up workflows did not start; dispatch them on main by hand.")
+        elif arguments.command == "await-attempt":
+            await_attempt(client, int(os.environ["BATCH_RUN_ID"]), int(os.environ["BATCH_RUN_ATTEMPT"]))
+            return 0
         elif arguments.command == "prune-caches":
             deleted, failures = prune_caches(client, os.environ["GITHUB_REF"])
             summary = describe_pruning(deleted, failures)

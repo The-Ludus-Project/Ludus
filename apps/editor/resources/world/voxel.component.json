@@ -1,0 +1,24 @@
+{
+  "id": "voxel",
+  "label": "Voxel Grid",
+  "help": "Place a cooked LUVOX asset with this Transform. Use the Mixed geometry ray graph to draw and inspect cells. Raster and Play omit the grid.",
+  "required": false,
+  "properties": [
+    {
+      "id": "asset",
+      "label": "Cooked asset",
+      "type": "string",
+      "default": "",
+      "help": "Enter the project-relative path to a cooked LUVOX file. Leave empty while choosing the file.",
+      "unit": ""
+    },
+    {
+      "id": "enabled",
+      "label": "Enabled",
+      "type": "boolean",
+      "default": true,
+      "help": "Include the grid in World ray queries.",
+      "unit": ""
+    }
+  ]
+}

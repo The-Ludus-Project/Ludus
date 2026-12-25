@@ -1269,7 +1269,7 @@ def build_parser() -> argparse.ArgumentParser:
     new_graph.add_argument("--template", choices=("raster", "forward-lit", "restir-di", "visibility-buffer",
                                                    "opaque-material-resolve", "secondary-ray-starter", "visibility-secondary-rays", "hybrid-shadows", "hybrid-reflections",
                                                    "hybrid-indirect-diffuse", "tiled-vbuffer-nee", "compute-ray-tracing",
-                                                   "simple-compute-ray-tracing", "veach-guibas-mis", "line-sampling",
+                                                   "mixed-geometry", "simple-compute-ray-tracing", "veach-guibas-mis", "line-sampling",
                                                    "ris-projected-solid-angle", "salesin-jarosz-lines",
                                                    "polygonal-light-sampling", "slice-sampling-luminaire", "rough-pair-slice",
                                                    "steinberg-plt", "steinberg-physical-optics", "wave-tracing",

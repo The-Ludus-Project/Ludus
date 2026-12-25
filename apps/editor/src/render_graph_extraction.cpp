@@ -296,6 +296,11 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         extraction.Materials.append(material);
         extraction.AnalyticSurfaces.append(surface);
     }
+    for (const PreviewVoxel& voxel : extraction.Scene.Voxels)
+    {
+        extraction.Voxels.append(voxel.Instance);
+    }
+    extraction.ShaderInputs.Voxels = {extraction.Voxels.constData(), static_cast<usize>(extraction.Voxels.size())};
     extraction.ShaderInputs.AnalyticSurfaces = {extraction.AnalyticSurfaces.constData(),
                                                 static_cast<usize>(extraction.AnalyticSurfaces.size())};
     extraction.ShaderInputs.Materials = {extraction.Materials.constData(),

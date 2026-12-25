@@ -28,6 +28,7 @@ struct RenderGraphExtraction final
     QVector<graphics::renderer::PanelLuminaire> Luminaires;
     /// Scene.AnalyticSurfaces, which ShaderInputs.AnalyticSurfaces borrows; each names its own entry of Materials.
     QVector<graphics::renderer::AnalyticSurface> AnalyticSurfaces;
+    QVector<graphics::renderer::VoxelInstance> Voxels;
     QVector<QImage> MaterialImages;
     QVector<foundation::uint32> MaterialOverrides;
     QSharedPointer<const WorldSurfaceBake> SurfaceBake;

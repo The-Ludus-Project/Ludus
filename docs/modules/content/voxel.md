@@ -1,16 +1,25 @@
-# Voxel grids: format, cook, import and CPU rays
+# Voxel grids: format, cook, import, meshes and CPU rays
 
 `Ludus::ContentVoxel` (`modules/content/voxel`, headers under
 `ludus/content/voxel/`) turns an authored voxel source or a MagicaVoxel `.vox`
-file into a canonical cell grid, cooks that grid into deterministic LUVOX bytes
-and casts CPU reference rays against its cells. `Ludus::VoxelFormat`
+file into a canonical cell grid, cooks that grid into deterministic LUVOX bytes,
+builds triangle meshes of its exposed faces and casts CPU reference rays
+against its cells. `Ludus::VoxelFormat`
 (`modules/content/voxel_format`, headers under `ludus/content/voxel_format/`)
 is the header-only cooked format that the cooker and every runtime consumer
 share. Both modules depend only on Foundation, build for native and browser
 targets and are installed in the SDK.
 
-This is phase V1 of the [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model).
-Rendering, World placement, editing and collision come in later phases.
+The [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model)
+defines the cooked grid in V1. Choose how to use it in a World.
+
+- For cell-level ray queries, [place a cooked grid in the Editor](../../development/editor-workspace.md#place-a-voxel-grid).
+  The [V2 query provider](../../development/render-graph-authoring.md#trace-voxel-grids)
+  reads the cooked bytes on the CPU and GPU.
+- For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
+  using the V4 scene importer.
+
+Cell editing and collision remain future work.
 
 ## Cells, palette and limits
 
@@ -157,6 +166,115 @@ Thanks to John Amanatides and Andrew Woo for
 "A Fast Voxel Traversal Algorithm for Ray Tracing" (Eurographics 1987,
 pp. 3–10). The oracle recomputes each boundary distance from the cell index
 instead of accumulating increments, so long rays do not drift.
+
+## Build chunk meshes
+
+`TryBuildVoxelChunkMesh` (`voxel_mesh.h`) turns one 16³-cell chunk into
+triangles. `GetVoxelChunkCounts` gives the number of chunks on each axis.
+
+- A face is emitted when its cell is filled and the cell across it is empty.
+  Cells outside the grid count as empty, and the cell across may lie in the next
+  chunk, so a chunk seam between filled cells has no faces. A face between two
+  filled cells of different materials is hidden and is not emitted.
+- Each face is two triangles, counter-clockwise seen from outside the cell.
+  `Sections` groups the triangles by palette index, in ascending order.
+- Faces are not merged. Every corner lies on the cell lattice, so there are no
+  T-junctions, and a ray meets the same face in the mesh and in the cells.
+  Coplanar faces with the same normal share corners.
+- One texture repeat covers one cell face, continuously across coplanar faces.
+- A chunk's mesh depends only on its own cells and those one step outside it.
+
+The tests check the triangles against the cells face by face, and cast rays at
+both the mesh and the CPU oracle: they must report the same face and palette
+index.
+
+## Draw a voxel file in a World
+
+In a World, choose **Import scene…** and pick a `.vox` file or a voxel source
+(`.luvox.json`). The World's graph, Play and packaged games then draw it as
+ordinary static meshes, so every render graph that draws triangle meshes or
+traces them sees the voxels. `ludus-cook import model.vox out/model` cooks the
+same bundle without the Editor.
+
+- The import adds one object per palette entry that has an exposed face, named
+  `Palette <index>`, with that entry's base color, roughness, metallic and
+  emission as its material.
+- The grid's minimum corner lies at the import's origin. A voxel source gives its
+  own cell size. A `.vox` file does not record one, so the importer uses 0.1 m
+  and says so in the report (`VOXEL_SCALE_ASSUMED`); scale the imported objects to
+  change it.
+- The report's `voxels` object gives the grid size, cell size, number of chunks,
+  chunks with faces and exposed faces.
+- A file without a filled cell is refused, and so is a grid whose faces cannot
+  fit in one scene bundle. The message says what to change.
+
+The objects cover the whole grid rather than one chunk each, so a changed file
+is imported again as a whole. Rebuilding single chunks comes with
+[editing](https://github.com/The-Ludus-Project/Ludus/issues/3789). See
+[Voxel files](../../development/best-effort-scene-import.md#voxel-files) for
+the import profile.
+
+## Measure a voxel World
+
+Voxel Courtyard is the named voxel World: a 128 × 48 × 128 walled court with
+towers, an arcade, trees and a pond. A script writes the same `.vox` file on
+every host. Run from the repository root with a desktop session, a prepared
+Development Editor build and an [installed Release SDK](../../development/project-sdk-workflow.md);
+use a new output folder for each run.
+
+```sh
+build="$PWD/out/build/linux-clang-development"
+world="$PWD/out/voxel-courtyard"
+cmake --build "$build" --target ludus_editor_tests ludus_terrain_player_trial ludus_cook
+python3 tests/sdk_consumer/voxel_world/make_courtyard.py "$world/model.vox"
+time "$build/modules/content/scene_cook/ludus-cook" import "$world/model.vox" "$world/cooked"
+LUDUS_VOXEL_WORLD="$world" "$build/apps/editor/ludus_editor_tests" "[.voxel-world-trial]"
+python3 tests/sdk_consumer/voxel_world/verify.py "$world" out/install/linux-clang-release \
+  out/conan/linux-clang-release out/voxel-package \
+  --play "$build/apps/first_person_player/ludus_terrain_player_trial" \
+  --compiler "$PWD/out/host-tools/bin/clang++" \
+  --define=-DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  --define=-DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val"
+```
+
+The Editor test imports the file into a new World with a floor, a sun and a
+player, saves it, reopens it, writes the viewport image as `editor.png` and
+prepares `world.luplay` as Play does. The verifier builds a player from the
+installed SDK, packs it with that snapshot, unpacks the archive in another
+folder and runs it with an empty environment. It then draws the same snapshot
+through the Development Play renderer. The two frames may differ by at most
+one 8-bit code. `results.json` holds the timings over 100 frames.
+
+![Voxel Courtyard in the World viewport: a walled court with four towers, trees, an arcade and a pond](../../assets/voxel/voxel-courtyard.png)
+
+Measured December 24, 2026 at commit `2ee1482e2` on an Intel Core i5-8265U with
+UHD Graphics 620 (Mesa 26.2.4, Vulkan, Ubuntu 26.04.1). Other builds were running
+on the machine, so read the times as upper estimates.
+
+| Quantity | Voxel Courtyard |
+| --- | --- |
+| Source | 156 704 voxels, 627 912 bytes, SHA-256 `c5225c1a…` |
+| Chunks | 192, of which 133 have faces |
+| Exposed faces | 84 828 (169 656 triangles) in 8 materials |
+| Mesh bytes | 8 789 376: 140 698 vertices of 48 bytes and 508 968 indices of 4 bytes |
+| Scene bundle | 8 792 172 bytes, SHA-256 `e32e69b5…` from both the Development and the Release cooker |
+| Cook time, whole `ludus-cook import` process | 0.26 s Release, 0.38 s Development (median of 7) |
+| Release package | 7 174 194 bytes compressed, player and snapshot |
+
+| GPU time at 640 × 480, 100 frames | Median | 95th percentile |
+| --- | --- | --- |
+| Release package | 13.2 ms | 13.7 ms |
+| Play renderer, Development | 13.2 ms | 13.8 ms |
+
+The packaged frame and the Play frame are identical in every pixel. Of the three
+raster passes, the second takes about 9 ms and the first 3 ms. Faces are
+not merged, so the vertex and index bytes grow with the exposed surface.
+
+Checked on Vulkan only, on that GPU and on lavapipe. Metal, D3D12, WebGPU and the
+interactive macOS player are open in
+[#4127](https://github.com/The-Ludus-Project/Ludus/issues/4127); the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md#ledger) lists
+each pair.
 
 ## Use the modules from an installed SDK
 

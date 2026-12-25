@@ -15,17 +15,41 @@
 // Analytic surfaces (AnalyticSurfaceKind): the unit sphere and the unbounded plane z = 0 of a shape's local space.
 #define LUDUS_SCENE_PRIMITIVE_KIND_SPHERE 2U
 #define LUDUS_SCENE_PRIMITIVE_KIND_PLANE 3U
+// One occupied cell, indexed X fastest within the grid instance.
+#define LUDUS_SCENE_PRIMITIVE_KIND_VOXEL 4U
+
+// Grid descriptor in float4 words, followed by packed groups of four node indices.
+#define LUDUS_VOXEL_GRID_WORDS 6U
+// The inverse transform has one row for each local axis. Faces have two signs per axis.
+#define LUDUS_VOXEL_AXES 3U
+// Origin in metres and first packed palette surface.
+#define LUDUS_VOXEL_ORIGIN_WORD 3U
+// Grid dimensions in cells and relative offset to node storage.
+#define LUDUS_VOXEL_SIZE_WORD 4U
+// Source identity, low then high.
+#define LUDUS_VOXEL_SOURCE_WORD 5U
+// Nodes below this value are palette indices. Larger nodes encode relative child offsets.
+#define LUDUS_VOXEL_CHILD_BASE 65536U
+// Child count per axis in a mixed chunk or block.
+#define LUDUS_VOXEL_EDGE 4U
+// Scalar node entries in each float4.
+#define LUDUS_VOXEL_LANES 4U
+
 // SceneContext.Representations bits: the representations a pass's query view admits. A v1 (triangle-only)
 // query rejects a view with any other bit, and a v2 query rejects a bit none of the kernel's providers serves.
 #define LUDUS_SCENE_REPRESENTATION_TRIANGLES 1U
 // Analytic spheres and unbounded planes, admitted by the package's "Analytic" scene query provider.
 #define LUDUS_SCENE_REPRESENTATION_ANALYTIC 2U
+// Voxel provider bit of the scene query view.
+#define LUDUS_SCENE_REPRESENTATION_VOXEL 4U
 
 // Hit record codecs: how the payload words reconstruct an interaction. A miss or failure uses NONE.
 #define LUDUS_SCENE_HIT_CODEC_NONE 0U
 #define LUDUS_SCENE_HIT_CODEC_TRIANGLE 1U
 #define LUDUS_SCENE_HIT_CODEC_SPHERE 2U
 #define LUDUS_SCENE_HIT_CODEC_PLANE 3U
+// Cell coordinates and entered face in VoxelFace order.
+#define LUDUS_SCENE_HIT_CODEC_VOXEL 4U
 // Revision of the record layout below; zero marks memory no producer wrote.
 #define LUDUS_SCENE_HIT_RECORD_REVISION 1U
 // uint4 words in one record and its size in bytes.
@@ -37,6 +61,8 @@
 #define LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS 2U
 #define LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS 3U
 #define LUDUS_SCENE_HIT_PLANE_PAYLOAD_WORDS 2U
+// Three coordinates and one face tag.
+#define LUDUS_SCENE_HIT_VOXEL_PAYLOAD_WORDS 4U
 
 // Record word 0 (Header): x = header bits, y/z = scene generation low/high, w = sample index.
 // Record word 1 (Identity): x = slot, y = instance index, z = representation-local primitive, w = asuint(distance).

@@ -227,7 +227,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("    permissions:\n      contents: read\n      actions: write\n      checks: read\n"
                       "      pull-requests: read\n    steps:", jobs)
         self.assertNotIn("secrets.", workflow)
-        self.assertIn("COMPLETED_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}\n"
+        self.assertIn("COMPLETED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}\n"
                       "        run: python3 scripts/python/batch_start.py\n", jobs)
         # Listing polls fit the job limit.
         self.assertLess(batch_start.APPEARANCE_INTERVAL_SECONDS * batch_start.MAX_APPEARANCE_POLLS, 5 * 60 / 2)
