@@ -63,8 +63,6 @@ struct SharedPrimaryScene final
     foundation::StaticArray<foundation::uint8, MASK_TEXTURE_BYTES> MaskTexels{{230, 200, 60, 0, 230, 200, 60, 255}};
     // Emissive lamp quad at z = 6.0 facing -Z.
     Quad LampPositions{{{-1.2F, 1.0F, 6.0F}, {-1.2F, 3.0F, 6.0F}, {1.2F, 3.0F, 6.0F}, {1.2F, 1.0F, 6.0F}}};
-    // NOTE: MESH_COUNT is 6, so Lamp is mesh 5 or we keep tie_mesh/mask/front/mirror/wall/lamp!
-    // Wait: let's put Floor as an analytic plane or include 7 meshes. Let's use 7 meshes cleanly.
     foundation::StaticArray<foundation::float32, 1> ZeroMaskThreshold{{0.0F}};
     foundation::StaticArray<foundation::uint32, MESH_COUNT> Bindings{{Wall, Mirror, FrontQuad, TieMat, Masked, Lamp}};
     foundation::StaticArray<RenderGraphMesh, MESH_COUNT> Meshes{};

@@ -2929,10 +2929,6 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         "${shared_primary_ray_only_staged}/main_shaders")
     file(COPY_FILE "${shared_primary_source}/ray_only.lurender.json"
         "${shared_primary_ray_only_staged}/main.lurender.json" ONLY_IF_DIFFERENT)
-    set(RG2_TEST_PROFILES "[\"metal\"]")
-    if(LUDUS_RENDER_GRAPH_TEST_VULKAN)
-        set(RG2_TEST_PROFILES "[\"spirv\"]")
-    endif()
     configure_file("${shared_primary_source}/ray_only.lushader.json.in"
         "${shared_primary_ray_only_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_shared_primary_ray_only
