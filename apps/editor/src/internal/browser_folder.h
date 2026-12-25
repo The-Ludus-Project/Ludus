@@ -37,7 +37,8 @@ enum class BrowserFolderIntent : foundation::uint8
 {
     /// A project folder containing ludus.project.json at its top level; read-write where the browser allows.
     Project,
-    /// A scene folder whose .pbrt, .gltf, .glb, .obj or .luscene.json entry is imported; always read-only.
+    /// A scene folder whose .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json entry is imported; always
+    /// read-only.
     Scene,
 };
 

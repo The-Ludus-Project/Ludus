@@ -803,7 +803,7 @@ selected, and clicking the background keeps the current selection. Right-drag
 still looks around, and holding the right button with the fly keys still moves
 the camera. Above the viewport, one row holds
 the World's path (hover for the full path), the **World ▾** menu (**New World…**,
-**Open World…** and **Import scene…**), the **Viewport ▾** menu and the commands
+**Open World…**, **Import scene…** and **Cook World Cells…**), the **Viewport ▾** menu and the commands
 that apply now; **Restore Recovery**, **Cancel scene operation**, **Play This
 World** with its Play mode, **Import report** and **Sequencer** appear only while
 they apply. **Play This World** plays the open World from its saved file
@@ -1219,9 +1219,10 @@ collide in Play.
 5. Save and reopen the World. Click the same cell again to inspect it. The
    World stores the asset path and placement. The label belongs to the current pick.
 
-The template displays base color plus emission. Raster and Play omit the
-grid. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
-for query limits and material behavior.
+The template displays base color plus emission. See
+[Trace voxel grids](render-graph-authoring.md#trace-voxel-grids) for query
+limits and material behavior. Raster and Play omit the **Voxel Grid** component.
+To draw voxels there, [import the source file as meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world).
 
 ### Absorbing media
 
@@ -2158,6 +2159,10 @@ entity. In **Properties**, click **+ Add Component** and choose **Static Collide
 Select several meshes to attach the component to the eligible entities in one
 undoable edit. Existing Worlds, new renderable entities and scene imports use
 the same opt-in. Remove the component to let the player pass through the mesh.
+
+**World ▾ → Cook World Cells…** divides the World into the cells that open-world
+streaming will load. **Always Loaded** in the same component menu keeps an entity out of
+the cells. See [Cook a World into cells](../architecture/world-partition.md#cook-a-world-into-cells).
 
 Apply or cancel any open Terrain draft. Select a player in the hierarchy and
 click **Explore as Player**. Hold the right

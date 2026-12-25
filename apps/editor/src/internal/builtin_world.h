@@ -96,6 +96,8 @@ struct WorldSunPlacement final
                                               QString& outError);
 /// Built-in component that admits an entity's visible mesh to editor walking collision.
 [[nodiscard]] QString GetStaticColliderComponentId();
+/// Built-in component that keeps an entity out of the World's cells: it stays loaded wherever the player is.
+[[nodiscard]] QString GetAlwaysLoadedComponentId();
 /// True when a default World entity has mesh geometry and can receive a Static Collider.
 [[nodiscard]] bool CanAttachWorldStaticCollider(const QJsonObject& entity);
 /// Collect the stable keys of default World entities with an applied Static Collider.

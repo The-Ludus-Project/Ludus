@@ -987,6 +987,7 @@ TEST_CASE("The World menu gathers New, Open and Import and runs their commands",
                                 QStringLiteral("|"),
                                 QStringLiteral("Import scene…"),
                                 QStringLiteral("Reimport scene"),
+                                QStringLiteral("Cook World Cells…"),
                                 QStringLiteral("Render Graphs")});
     // Each item presses the command it names, so the command keeps one implementation.
     QPushButton* openOrNull = view.findChild<QPushButton*>(QStringLiteral("worldOpen"));

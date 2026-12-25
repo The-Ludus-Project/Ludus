@@ -32,19 +32,20 @@
 // picks the importer from the entry's bytes, falling back to its extension. --workers N
 // decodes texture images on N job workers plus the calling thread (default 0: serial);
 // the output bytes do not depend on N. `scene import` reads SOURCE's directory, with --entry naming a scene file in it
-// (pbrt-v4, glTF/GLB, OBJ or Ludus scene source; omit it for the reference scene-v4.pbrt profile). --environment FILE
-// selects a lighting image relative to SOURCE and --source-lighting keeps the source's own lighting. Without either, a
-// reimport starts from the options the earlier import of SOURCE recorded; a stored image that no longer exists fails
-// and names both flags, and an import made before options were recorded reimports with the defaults and a note
-// (docs/development/best-effort-scene-import.md#reimport-with-stored-options). Every `scene` command prints the level's
-// dump (the level, its exact resident closure and byte total); --json prints it on one line with "schema": 1, or the
-// error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once for version-1 World documents and
-// atomically creates MANIFEST; it never replaces an existing manifest or edits a World. `identity apply` replays
-// MANIFEST to create the version-2 World record OUTPUT, minting nothing; it never replaces an existing file. Paths are
-// relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates
-// the definitions as one library and, with --palette, a project palette against CATALOG (default
-// assets/catalog.json), printing each finding's property, message and repair; any finding exits 1. `biome format`
-// rewrites each *.biome.json, *.biomepalette.json or *.biomerecipe.json in canonical form, upgrading older schemas;
+// (pbrt-v4, glTF/GLB, OBJ, Ludus scene source or voxel asset (.vox, .luvox.json); omit it for the reference
+// scene-v4.pbrt profile). --environment FILE selects a lighting image relative to SOURCE and --source-lighting keeps
+// the source's own lighting. Without either, a reimport starts from the options the earlier import of SOURCE recorded;
+// a stored image that no longer exists fails and names both flags, and an import made before options were recorded
+// reimports with the defaults and a note (docs/development/best-effort-scene-import.md#reimport-with-stored-options).
+// Every `scene` command prints the level's dump (the level, its exact resident closure and byte total); --json prints
+// it on one line with "schema": 1, or the error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once
+// for version-1 World documents and atomically creates MANIFEST; it never replaces an existing manifest or edits a
+// World. `identity apply` replays MANIFEST to create the version-2 World record OUTPUT, minting nothing; it never
+// replaces an existing file. Paths are relative to ROOT
+// (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates the definitions as
+// one library and, with --palette, a project palette against CATALOG (default assets/catalog.json), printing each
+// finding's property, message and repair; any finding exits 1. `biome format` rewrites each *.biome.json,
+// *.biomepalette.json or *.biomerecipe.json in canonical form, upgrading older schemas;
 // --check only reports files that would change. `biome digest` prints order-independent definition, library and palette
 // digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin) and LUWTH climate with
 // a recipe and prints digests and coverage; with a baseline it classifies that first, updates it and prints the

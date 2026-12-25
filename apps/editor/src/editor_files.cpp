@@ -309,7 +309,7 @@ void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<v
     state->Input.set("multiple", true);
     // One .zip archive, or a scene entry plus its companion files picked together (flat).
     state->Input.set("accept",
-                     emscripten::val(".pbrt,.gltf,.glb,.bin,.obj,.mtl,.json,.zip,application/zip,image/*,"
+                     emscripten::val(".pbrt,.gltf,.glb,.bin,.obj,.mtl,.json,.vox,.zip,application/zip,image/*,"
                                      ".ply,.spd,.exr,.hdr"));
     state->Input.set("hidden", true);
     auto finish = [weak]() {
@@ -348,8 +348,8 @@ void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<v
             if (count == 0 || count > static_cast<foundation::uint32>(MAX_BROWSER_FOLDER_FILES))
             {
                 Report(state->Owner,
-                       QStringLiteral(
-                           "Choose a scene folder, one .pbrt/.gltf/.glb/.obj/.luscene.json file, or a .zip archive."));
+                       QStringLiteral("Choose a scene folder, one .pbrt/.gltf/.glb/.obj/.luscene.json/.vox/"
+                                      ".luvox.json file, or a .zip archive."));
                 finish();
                 return;
             }
@@ -375,8 +375,9 @@ void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<v
             if (ValidateSceneImportPaths(state->Paths, false, state->Descriptor) == false)
             {
                 Report(state->Owner,
-                       QStringLiteral("Choose one .pbrt, .gltf, .glb, .obj or .luscene.json file with its companion "
-                                      "files, or one .zip archive, or use Scene folder… for a folder."));
+                       QStringLiteral(
+                           "Choose one .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json "
+                           "file with its companion files, or one .zip archive, or use Scene folder… for a folder."));
                 finish();
                 return;
             }
@@ -433,7 +434,7 @@ void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<v
                     ImportedBytes += static_cast<foundation::int64>(expanded) - state->ChargedBytes;
                     state->ChargedBytes = static_cast<foundation::int64>(expanded);
                     QString entry;
-                    // Prefer a .pbrt entry; otherwise the first glTF, OBJ or Ludus scene source entry.
+                    // Prefer a .pbrt entry; otherwise the first glTF, OBJ, Ludus scene source or voxel entry.
                     QDirIterator pbrtFiles(state->Directory,
                                            QStringList{QStringLiteral("*.pbrt")},
                                            QDir::Files,
@@ -442,15 +443,17 @@ void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<v
                                             QStringList{QStringLiteral("*.gltf"),
                                                         QStringLiteral("*.glb"),
                                                         QStringLiteral("*.obj"),
-                                                        QStringLiteral("*.luscene.json")},
+                                                        QStringLiteral("*.luscene.json"),
+                                                        QStringLiteral("*.vox"),
+                                                        QStringLiteral("*.luvox.json")},
                                             QDir::Files,
                                             QDirIterator::Subdirectories);
                     QDirIterator& files = pbrtFiles.hasNext() == true ? pbrtFiles : otherFiles;
                     if (files.hasNext() == false)
                     {
                         Report(state->Owner,
-                               QStringLiteral(
-                                   "The .zip archive contains no .pbrt, .gltf, .glb, .obj or .luscene.json entry."));
+                               QStringLiteral("The .zip archive contains no .pbrt, .gltf, .glb, .obj, "
+                                              ".luscene.json, .vox or .luvox.json entry."));
                         finish();
                         return;
                     }

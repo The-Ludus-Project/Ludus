@@ -2424,6 +2424,72 @@ bool RenderScene::ShouldUseEmptyWorldView() const noexcept
     return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
            AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
+QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
+{
+    QHash<QString, math::Aabb3> objectBounds;
+    QVector<math::Aabb3> meshBounds(scene.Meshes.size(), math::EmptyAabb3());
+    QVector<bool> isMeshMeasured(scene.Meshes.size(), false);
+    QVector<bool> isMeshValid(scene.Meshes.size(), false);
+    const auto include = [](math::Aabb3& inoutBounds, math::Vector3 point) {
+        inoutBounds.Min = {math::Min(inoutBounds.Min.X, point.X),
+                           math::Min(inoutBounds.Min.Y, point.Y),
+                           math::Min(inoutBounds.Min.Z, point.Z)};
+        inoutBounds.Max = {math::Max(inoutBounds.Max.X, point.X),
+                           math::Max(inoutBounds.Max.Y, point.Y),
+                           math::Max(inoutBounds.Max.Z, point.Z)};
+    };
+    for (const PreviewObject& object : scene.Objects)
+    {
+        if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || object.Id.isEmpty() == true)
+        {
+            continue;
+        }
+        if (isMeshMeasured[object.Mesh] == false)
+        {
+            isMeshMeasured[object.Mesh] = true;
+            const BorrowedView<const math::Vector3> positions = GetRenderSceneMeshPositions(scene, object.Mesh);
+            math::Aabb3 bounds = math::EmptyAabb3();
+            bool isValid = positions.GetSize() != 0;
+            for (usize i = 0; i < positions.GetSize(); ++i)
+            {
+                isValid = isValid == true && math::IsFinite(positions[i]) == true;
+                include(bounds, positions[i]);
+            }
+            meshBounds[object.Mesh] = bounds;
+            isMeshValid[object.Mesh] = isValid;
+        }
+        if (isMeshValid[object.Mesh] == false)
+        {
+            continue;
+        }
+        const math::Aabb3& boundsMesh = meshBounds[object.Mesh];
+        math::Aabb3 boundsWorld = math::EmptyAabb3();
+        bool isFinite = true;
+        for (usize corner = 0; corner < AABB_CORNER_COUNT; ++corner)
+        {
+            const math::Vector3 cornerMesh{(corner & 1U) != 0 ? boundsMesh.Max.X : boundsMesh.Min.X,
+                                           (corner & 2U) != 0 ? boundsMesh.Max.Y : boundsMesh.Min.Y,
+                                           (corner & 4U) != 0 ? boundsMesh.Max.Z : boundsMesh.Min.Z};
+            const math::Vector3 cornerWorld = math::TransformPoint(object.Transform, cornerMesh);
+            isFinite = isFinite == true && math::IsFinite(cornerWorld) == true;
+            include(boundsWorld, cornerWorld);
+        }
+        if (isFinite == false)
+        {
+            continue;
+        }
+        const QHash<QString, math::Aabb3>::iterator existing = objectBounds.find(object.Id);
+        if (existing == objectBounds.end())
+        {
+            objectBounds.insert(object.Id, boundsWorld);
+            continue;
+        }
+        include(existing.value(), boundsWorld.Min);
+        include(existing.value(), boundsWorld.Max);
+    }
+    return objectBounds;
+}
+
 bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) const noexcept
 {
     math::Aabb3 candidate = math::EmptyAabb3();

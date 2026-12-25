@@ -1,5 +1,5 @@
-// Best-effort scene import: a front-end (pbrt-v4, glTF 2.0/GLB or Wavefront
-// OBJ/MTL) builds SceneIR -> budget plan -> LUSCN v6 bundle and a deterministic
+// Best-effort scene import: a front-end (pbrt-v4, glTF 2.0/GLB, Wavefront
+// OBJ/MTL, Ludus scene source or voxel asset) builds SceneIR -> budget plan -> LUSCN v6 bundle and a deterministic
 // import report. See docs/development/best-effort-scene-import.md.
 
 #include <ludus/content/content.h>
@@ -24,6 +24,7 @@
 #include "tangent_generation.h"
 #include "texture_decode_queue.h"
 #include "transform_utilities.h"
+#include "voxel/voxel_reader.h"
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
@@ -1721,6 +1722,24 @@ void WriteReport(const SceneIr& scene,
     json.EndArray();
     json.EndObject();
 
+    if (scene.Voxels.IsPresent == true)
+    {
+        json.WriteKey("voxels");
+        json.BeginObject();
+        json.WriteKey("size");
+        json.BeginArray();
+        for (const uint32 cells : {scene.Voxels.SizeX, scene.Voxels.SizeY, scene.Voxels.SizeZ})
+        {
+            json.WriteInteger(static_cast<int64>(cells));
+        }
+        json.EndArray();
+        writeCount("cell_size_micrometres", scene.Voxels.CellSizeMicrometres);
+        writeCount("chunks", scene.Voxels.Chunks);
+        writeCount("chunks_with_faces", scene.Voxels.ChunksWithFaces);
+        writeCount("faces", scene.Voxels.Faces);
+        json.EndObject();
+    }
+
     json.WriteKey("cooked");
     json.BeginObject();
     writeCount("meshes", summary.CookedMeshes);
@@ -2420,6 +2439,10 @@ SceneSourceFormat DetectSceneSourceFormat(std::span<const uint8> prefix, std::st
     {
         return SceneSourceFormat::Gltf;
     }
+    if (voxel_asset::IsMagicaVoxelPrefix(text) == true)
+    {
+        return SceneSourceFormat::Voxel;
+    }
     constexpr std::string_view UTF8_BYTE_ORDER_MARK = "\xEF\xBB\xBF";
     if (StartsWith(text, UTF8_BYTE_ORDER_MARK) == true)
     {
@@ -2446,8 +2469,13 @@ SceneSourceFormat DetectSceneSourceFormat(std::span<const uint8> prefix, std::st
         }
         if (value == '{')
         {
-            return scene_source::IsSceneSourcePrefix(text.substr(at)) == true ? SceneSourceFormat::LudusScene
-                                                                              : SceneSourceFormat::Gltf;
+            if (scene_source::IsSceneSourcePrefix(text.substr(at)) == true)
+            {
+                return SceneSourceFormat::LudusScene;
+            }
+            const bool isVoxelSource = voxel_asset::IsVoxelSourcePrefix(text.substr(at)) == true ||
+                                       HasExtension(fileName, voxel_asset::VOXEL_SOURCE_EXTENSION) == true;
+            return isVoxelSource == true ? SceneSourceFormat::Voxel : SceneSourceFormat::Gltf;
         }
         usize end = at;
         while (end < text.size() && text[end] != ' ' && text[end] != '\t' && text[end] != '\r' && text[end] != '\n')
@@ -2487,6 +2515,11 @@ SceneSourceFormat DetectSceneSourceFormat(std::span<const uint8> prefix, std::st
     if (HasExtension(fileName, scene_source::SCENE_SOURCE_EXTENSION) == true)
     {
         return SceneSourceFormat::LudusScene;
+    }
+    if (HasExtension(fileName, voxel_asset::MAGICA_VOXEL_EXTENSION) == true ||
+        HasExtension(fileName, voxel_asset::VOXEL_SOURCE_EXTENSION) == true)
+    {
+        return SceneSourceFormat::Voxel;
     }
     return SceneSourceFormat::Unknown;
 }
@@ -2683,6 +2716,52 @@ bool ImportLudusScene(std::string_view entryFile,
                              cancelOrNull);
 }
 
+bool ImportVoxelAsset(std::string_view entryFile,
+                      const BestEffortOptions& options,
+                      BestEffortResult& outResult,
+                      CookError& outError,
+                      const Cancellation* cancelOrNull) noexcept
+{
+    ResetResult(outResult);
+    outResult.Format = SceneSourceFormat::Voxel;
+    outResult.Profile = VOXEL_CHUNK_MESH_PROFILE;
+    SceneIr scene;
+    DiagnosticLog log;
+    Array<uint8> bytes;
+    ResolvedEntry resolved;
+    Status status = ResolveEntry(entryFile, resolved);
+    const String& root = resolved.Root;
+    const std::string_view native = resolved.Native.GetView();
+    if (status == Status::Ok)
+    {
+        status = detail::ReadFileBounded(native, voxel_asset::MAX_ENTRY_BYTES, bytes);
+        if (status == Status::Limit)
+        {
+            (void)log.Add(DiagnosticSeverity::Error,
+                          codes::LIMIT_EXCEEDED,
+                          detail::GetBaseName(native),
+                          0,
+                          "voxel file exceeds the size limit");
+            status = Status::Invalid;
+        }
+    }
+    if (status == Status::Ok)
+    {
+        status =
+            voxel_asset::ReadScene(foundation::MakeSpan(bytes), detail::GetBaseName(native), scene, log, cancelOrNull);
+    }
+    return CookImportedScene(VOXEL_CHUNK_MESH_PROFILE,
+                             scene,
+                             log,
+                             root,
+                             status,
+                             entryFile,
+                             options,
+                             outResult,
+                             outError,
+                             cancelOrNull);
+}
+
 bool ImportSceneBestEffort(std::string_view entryFile,
                            const BestEffortOptions& options,
                            BestEffortResult& outResult,
@@ -2706,13 +2785,15 @@ bool ImportSceneBestEffort(std::string_view entryFile,
             return ImportObjBestEffort(entryFile, options, outResult, outError, cancelOrNull);
         case SceneSourceFormat::LudusScene:
             return ImportLudusScene(entryFile, options, outResult, outError, cancelOrNull);
+        case SceneSourceFormat::Voxel:
+            return ImportVoxelAsset(entryFile, options, outResult, outError, cancelOrNull);
         case SceneSourceFormat::Unknown:
             break;
     }
     ResetResult(outResult);
     return FailWith(outError,
                     Status::Unsupported,
-                    "the entry file is not a pbrt-v4, glTF 2.0/GLB, OBJ or Ludus scene source");
+                    "the entry file is not a pbrt-v4, glTF 2.0/GLB, OBJ, Ludus scene source or voxel asset");
 }
 
 bool WriteBestEffortImport(std::string_view output, const BestEffortResult& result, CookError& outError) noexcept

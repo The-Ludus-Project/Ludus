@@ -1,0 +1,48 @@
+#include <ludus/content/world_cell_format/luwcm.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace format = ludus::content::world_cell_format;
+
+TEST_CASE("LUWCM version 1 pins its field offsets and record widths", "[world-cells][format]")
+{
+    STATIC_REQUIRE(format::MAGIC.size() == 8);
+    STATIC_REQUIRE(format::CURRENT_FORMAT_VERSION == 1);
+    STATIC_REQUIRE(format::PARTITION_KIND_OFFSET == 16);
+    STATIC_REQUIRE(format::PARTITION_PARAMETERS_OFFSET == 24);
+    STATIC_REQUIRE(format::WORLD_ID_OFFSET == 56);
+    STATIC_REQUIRE(format::STRING_COUNT_OFFSET == 60);
+    STATIC_REQUIRE(format::STRING_BYTES_OFFSET == 92);
+    STATIC_REQUIRE(format::ALWAYS_LOADED_REQUIRED_BYTES_OFFSET == 96);
+    STATIC_REQUIRE(format::ALWAYS_LOADED_IDENTITY_OFFSET == 112);
+    STATIC_REQUIRE(format::SOURCE_DIGEST_OFFSET == 144);
+    STATIC_REQUIRE(format::CONTENT_DIGEST_OFFSET == 176);
+    STATIC_REQUIRE(format::HEADER_BYTES == 208);
+
+    STATIC_REQUIRE(format::STRING_RECORD_BYTES == 4);
+    STATIC_REQUIRE(format::CELL_MINIMUM_X_FIELD == 8);
+    STATIC_REQUIRE(format::CELL_FIRST_ENTRY_FIELD == 40);
+    STATIC_REQUIRE(format::CELL_REQUIRED_BYTES_FIELD == 56);
+    STATIC_REQUIRE(format::CELL_IDENTITY_FIELD == 72);
+    STATIC_REQUIRE(format::CELL_RECORD_BYTES == 104);
+    STATIC_REQUIRE(format::OBJECT_PIVOT_FIELD == 32);
+    STATIC_REQUIRE(format::OBJECT_SOURCE_DIGEST_FIELD == 104);
+    STATIC_REQUIRE(format::OBJECT_RECORD_BYTES == 136);
+    STATIC_REQUIRE(format::ENTRY_RECORD_BYTES == 8);
+    STATIC_REQUIRE(format::REFERENCE_RECORD_BYTES == 16);
+    STATIC_REQUIRE(format::DEPENDENCY_KEY_FIELD == 16);
+    STATIC_REQUIRE(format::DEPENDENCY_RECORD_BYTES == 48);
+    STATIC_REQUIRE(format::USE_RECORD_BYTES == 8);
+}
+
+TEST_CASE("LUWCM version 1 pins its stored enumerations", "[world-cells][format]")
+{
+    STATIC_REQUIRE(format::NO_INDEX == 0xffffffffU);
+    STATIC_REQUIRE(format::PARTITION_REGULAR_GRID == 1);
+    STATIC_REQUIRE(format::FIRST_CUSTOM_PARTITION == 65536);
+    STATIC_REQUIRE(format::RESIDENCY_CELL == 0);
+    STATIC_REQUIRE(format::RESIDENCY_REQUIRED_BY_ALWAYS_LOADED == 3);
+    STATIC_REQUIRE(format::ENTRY_FLAGS == 7);
+    STATIC_REQUIRE(format::REFERENCE_EXTERNAL == 2);
+    STATIC_REQUIRE(format::LEVEL_OPTIONAL == 1);
+}
