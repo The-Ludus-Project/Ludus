@@ -55,8 +55,10 @@ struct AmbienceGenerationInputs final
     /// Biome weights over the whole lattice, or null without biomes.
     const BiomeClassification* ClassificationOrNull = nullptr;
     /// Definitions that give the zones their names; a biome that is missing here is named after its ID.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const BiomeDefinition> Definitions{};
     /// One nonzero entry per lattice sample under water; empty without water.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const uint8> WetSamples{};
     /// Inputs to record in the zones. ShouldIncludeWater, WaterReachMetres and Removed affect the result.
     const ambience::AmbienceGeneration* SettingsOrNull = nullptr;

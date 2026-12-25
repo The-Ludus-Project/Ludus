@@ -146,6 +146,7 @@ private:
     /// How much of the change has happened at a sample, in [0, 1]. A change from or to silence is measured against
     /// the loudest the audible cue gets on its side of the change.
     [[nodiscard]] float64
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): from, then to.
     getProgress(usize sample, const AmbienceTransition& transition, float64 fromPeak, float64 toPeak) const noexcept
     {
         const float64 fromGain = GetGain(mLeg, mCueCount, sample, transition.FromCue);

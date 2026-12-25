@@ -85,8 +85,9 @@ constexpr qsizetype COORDINATE_COUNT = 3;
     {
         const float64 weight = grid.Coverage[i];
         total += weight;
+        const usize row = i / grid.Columns;
         sumX += weight * static_cast<float64>(i % grid.Columns);
-        sumZ += weight * static_cast<float64>(i / grid.Columns);
+        sumZ += weight * static_cast<float64>(row);
         peak = math::Max(peak, grid.Coverage[i]);
     }
     if (total <= 0)
@@ -98,7 +99,8 @@ constexpr qsizetype COORDINATE_COUNT = 3;
     for (usize i = 0; i < grid.Coverage.GetSize(); ++i)
     {
         const float64 column = static_cast<float64>(i % grid.Columns);
-        const float64 row = static_cast<float64>(i / grid.Columns);
+        const usize rowIndex = i / grid.Columns;
+        const float64 row = static_cast<float64>(rowIndex);
         const float64 distance =
             ((column - (sumX / total)) * (column - (sumX / total))) + ((row - (sumZ / total)) * (row - (sumZ / total)));
         if (grid.Coverage[i] == peak && (nearest < 0 || distance < nearest))
@@ -113,6 +115,7 @@ constexpr qsizetype COORDINATE_COUNT = 3;
 }
 
 [[nodiscard]] QDoubleSpinBox*
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the object name, then the spoken label.
 MakeSpin(const QString& name, const QString& label, float64 maximum, const QString& unit, QWidget* parentOrNull)
 {
     QDoubleSpinBox* spin = new QDoubleSpinBox(parentOrNull);
@@ -125,6 +128,7 @@ MakeSpin(const QString& name, const QString& label, float64 maximum, const QStri
 }
 
 [[nodiscard]] QTreeWidget*
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the object name, then the spoken label.
 MakeTable(const QString& name, const QString& label, const QStringList& headers, QWidget* parentOrNull)
 {
     QTreeWidget* table = new QTreeWidget(parentOrNull);

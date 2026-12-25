@@ -15,8 +15,8 @@ namespace ambience = content::ambience;
 
 QString DescribeAmbienceProblem(const ambience::AmbienceZones& zones, const ambience::AmbienceDiagnostic& diagnostic)
 {
-    const QString text = QStringLiteral("%1 %2").arg(QString::fromUtf8(diagnostic.Message.View()),
-                                                     QString::fromUtf8(diagnostic.Repair.View()));
+    QString text = QStringLiteral("%1 %2").arg(QString::fromUtf8(diagnostic.Message.View()),
+                                               QString::fromUtf8(diagnostic.Repair.View()));
     if (diagnostic.HasZone == false)
     {
         return text;

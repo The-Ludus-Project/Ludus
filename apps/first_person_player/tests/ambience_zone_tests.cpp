@@ -143,6 +143,7 @@ public:
         Tick = 0;
         service(x);
     }
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): where, then for how long.
     void Stay(float64 x, uint32 ticks)
     {
         for (uint32 i = 0; i < ticks; ++i)

@@ -135,6 +135,7 @@ bool TryReadSource(const QString& path, QByteArray& outBytes)
 }
 
 /// The recipe's classifier over every definition of the project.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the project, then a path inside it.
 bool TryLoadClassifier(const QString& projectRoot,
                        const QString& recipePath,
                        Array<procedural::BiomeDefinition>& outDefinitions,

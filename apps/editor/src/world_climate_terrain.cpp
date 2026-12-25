@@ -52,11 +52,13 @@ QList<WorldClimateTerrain> ListClimateTerrains(const WorldDocument& world)
     return terrains;
 }
 
-bool TryReadTerrainPlacement(const WorldDocument& world,
-                             const QString& key,
-                             const QString& alternative,
-                             WorldTerrainPlacement& outPlacement,
-                             QString& outError)
+bool TryReadTerrainPlacement(
+    const WorldDocument& world,
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the key, then the alternative that errors offer.
+    const QString& key,
+    const QString& alternative,
+    WorldTerrainPlacement& outPlacement,
+    QString& outError)
 {
     const QJsonObject entity = world.Entity(key);
     const QString name = entity.value("name"_L1).toString();

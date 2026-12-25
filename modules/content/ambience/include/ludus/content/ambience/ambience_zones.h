@@ -201,7 +201,9 @@ struct AmbienceGeneration final
     AmbienceInputText Recipe{};     ///< Project-relative path of the biome classification recipe; empty without biomes.
     bool ShouldIncludeWater = true; ///< Whether a shoreline zone is generated.
     float64 WaterReachMetres = DEFAULT_AMBIENCE_WATER_REACH_METRES; ///< Distance over which water is heard.
-    foundation::Array<AmbienceZoneId> Removed{}; ///< Generated zones the author removed; they are not made again.
+    /// Generated zones the author removed; they are not made again.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::Array<AmbienceZoneId> Removed{};
 };
 
 /// @brief Every zone of a World. Copy it explicitly with TryCopyAmbienceZones.

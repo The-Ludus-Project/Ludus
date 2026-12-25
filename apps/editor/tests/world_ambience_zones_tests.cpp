@@ -158,13 +158,14 @@ struct Project final
         Write(GetPath(WORLD_PATH), fixture.readAll());
         REQUIRE(LoadSavedProjectWorld(Directory.path(), WORLD_PATH, World, Error) == true);
         // A valley that falls towards +X, with a river along its middle.
+        constexpr int32 MIDDLE_ROW = PAGE_CELLS / 2;
         QJsonArray rows;
         for (int32 z = 0; z < ROWS; ++z)
         {
             QJsonArray row;
             for (int32 x = 0; x < COLUMNS; ++x)
             {
-                const float64 height = 20 - (0.05 * x) + (0.2 * math::Abs(static_cast<float64>(z - (PAGE_CELLS / 2))));
+                const float64 height = 20 - (0.05 * x) + (0.2 * math::Abs(static_cast<float64>(z - MIDDLE_ROW)));
                 // Terrain sources hold exact binary32 heights.
                 row.append(static_cast<float64>(static_cast<float32>(height)));
             }

@@ -211,9 +211,11 @@ private:
     foundation::uint32 mCount = 0;
 };
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the project read from, then the folder written to.
 bool StageCues(const QString& root,
                const QString& destination,
                const QList<CueRequest>& requests,
+               // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the error comes last, as in every Editor call.
                QString& outRevision,
                QString& outError)
 {

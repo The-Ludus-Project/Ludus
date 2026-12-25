@@ -29,6 +29,7 @@ public:
 
     /// Replace the squared distances of one line by the smallest parabola at each sample.
     /// @param stride Distance between the line's samples in the array.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a count of samples, their stride, then metres.
     void Transform(float64* inoutSquared, usize count, usize stride, float64 spacing) noexcept
     {
         usize parabolas = 0;

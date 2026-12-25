@@ -32,6 +32,7 @@ struct SampleRange final
     usize Last = 0;  ///< Last lattice sample, at least First.
 };
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an index, then the size of each lattice.
 [[nodiscard]] SampleRange GetSampleRange(uint32 stored, uint32 storedCount, uint32 latticeCount) noexcept
 {
     constexpr float64 HALF = 0.5;
@@ -443,6 +444,7 @@ private:
 
 [[nodiscard]] AmbienceGenerationStatus Fail(AmbienceGenerationReport& outReport,
                                             AmbienceGenerationStatus status,
+                                            // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): what, then the fix.
                                             std::string_view message,
                                             std::string_view repair) noexcept
 {

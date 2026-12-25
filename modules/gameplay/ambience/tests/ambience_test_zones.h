@@ -19,6 +19,7 @@ inline constexpr float64 HALF_DEPTH_METRES = 50;
 inline constexpr float64 HEIGHT_METRES = 10;
 
 /// A box from minimumX to maximumX that covers the whole route's height and depth.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the zone and its cue, then from and to.
 inline AmbienceZone MakeZone(std::string_view zoneId, std::string_view cue, float64 minimumX, float64 maximumX)
 {
     AmbienceZone zone;

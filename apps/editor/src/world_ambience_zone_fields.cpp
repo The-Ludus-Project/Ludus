@@ -60,6 +60,7 @@ WorldAmbienceZoneFields::WorldAmbienceZoneFields(const QStringList& musicIds, QW
 }
 
 QDoubleSpinBox*
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the object name, then the spoken label.
 WorldAmbienceZoneFields::makeNumber(const QString& name, const QString& label, float64 minimum, float64 maximum)
 {
     QDoubleSpinBox* field = new QDoubleSpinBox(this);

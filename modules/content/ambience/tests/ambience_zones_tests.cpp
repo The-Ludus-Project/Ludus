@@ -20,6 +20,7 @@ void Assign(StaticString<CAPACITY>& outText, std::string_view text)
     REQUIRE(outText.TryAssign(text) == StringStatus::Ok);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the zone, then the cue it plays.
 AmbienceZone MakeBoxZone(std::string_view zoneId, std::string_view cue)
 {
     AmbienceZone zone;

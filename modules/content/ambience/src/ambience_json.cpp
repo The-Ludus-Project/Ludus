@@ -440,6 +440,7 @@ public:
     }
 
 private:
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a JSON key, then its value.
     void writeText(std::string_view key, std::string_view value) noexcept
     {
         mWriter.Raw(key);

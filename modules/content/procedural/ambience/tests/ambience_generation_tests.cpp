@@ -28,6 +28,7 @@ constexpr float64 ORIGIN_Z = -64;
 constexpr uint32 WET_COLUMN = 96;
 
 BiomeDefinition
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ID, then the shown name.
 MakeBiome(std::string_view id, std::string_view name, std::initializer_list<BiomeCurvePoint> elevationMetres)
 {
     BiomeDefinition definition{};
@@ -66,10 +67,10 @@ struct Ground final
         REQUIRE(Library.TryAdd(MakeBiome("meadow", "Meadow", {{60, 0}, {70, 1}, {200, 1}})) == true);
         REQUIRE(Library.TryAdd(MakeBiome("forest", "", {{-10, 1}, {60, 1}, {70, 0}})) == true);
         REQUIRE(Library.TryAdd(MakeBiome("glacier", "Glacier", {{900, 0}, {1000, 1}})) == true);
-        classify();
+        Classify();
     }
 
-    void classify()
+    void Classify()
     {
         EnvironmentTerrainSource source{};
         source.SourceRevision = 1;
@@ -191,8 +192,10 @@ TEST_CASE("Distances match a direct search", "[content][ambience]")
         {
             if (marked[other] != 0)
             {
+                const usize row = i / 23;
+                const usize otherRow = other / 23;
                 const float64 x = (static_cast<float64>(i % 23) - static_cast<float64>(other % 23)) * 1.5;
-                const float64 z = (static_cast<float64>(i / 23) - static_cast<float64>(other / 23)) * 4;
+                const float64 z = (static_cast<float64>(row) - static_cast<float64>(otherRow)) * 4;
                 nearest = math::Min(nearest, math::Sqrt((x * x) + (z * z)));
             }
         }
@@ -218,8 +221,9 @@ TEST_CASE("Biomes and water become zones over their ground", "[content][ambience
     CHECK(SampleAmbienceCoverage(zones.Zones[0], {-100, 0, 0}) == 1);
     CHECK(SampleAmbienceCoverage(zones.Zones[0], {60, 0, 0}) == 0);
     CHECK(SampleAmbienceCoverage(zones.Zones[1], {60, 0, 0}) == 1);
-    for (float64 x = -120; x < 120; x += 3)
+    for (int32 step = -40; step < 40; ++step)
     {
+        const float64 x = step * 3.0;
         INFO("x " << x);
         CHECK_THAT(SampleAmbienceCoverage(zones.Zones[0], {x, 0, 0}) +
                        SampleAmbienceCoverage(zones.Zones[1], {x, 0, 0}),
@@ -254,7 +258,7 @@ TEST_CASE("Regeneration follows the ground and keeps author changes", "[content]
     // The forest retreats: lower the tree line.
     ground.Library[1] = MakeBiome("forest", "", {{-10, 1}, {30, 1}, {40, 0}});
     ground.Library[0] = MakeBiome("meadow", "Meadow", {{30, 0}, {40, 1}, {200, 1}});
-    ground.classify();
+    ground.Classify();
     AmbienceZones regenerated = Generate(ground, zones, settings, report);
     AmbienceZone& updated = GetZone(regenerated, "biome.forest");
     CHECK(updated.Cue.View() == "music/forest");
@@ -292,7 +296,7 @@ TEST_CASE("A changed shape, a removed zone and a missing biome survive regenerat
     REQUIRE(removed.TryAssign("biome.meadow") == StringStatus::Ok);
     REQUIRE(settings.Removed.TryAdd(removed) == true);
     ground.Library.RemoveAt(1);
-    ground.classify();
+    ground.Classify();
 
     AmbienceZones regenerated = Generate(ground, zones, settings, report);
     CHECK(HasZone(regenerated, "biome.meadow") == false);
