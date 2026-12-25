@@ -65,85 +65,9 @@ GenerationStatus Load(Input input,
     return status == GenerationStatus::Success ? status : RejectDocument(document, status, outReport);
 }
 
-bool TryReadResourceId(JsonValue value, ResourceId& outId) noexcept
-{
-    std::string_view text;
-    return TryReadId(value, text) == true && outId.Set(text) == true;
-}
-
-bool TryReadInRange(JsonValue value, float64 minimum, float64 maximum, float64& outValue) noexcept
-{
-    return TryReadFinite(value, outValue) == true && outValue >= minimum && outValue <= maximum;
-}
-
 bool IsUnitRange(Vector3d value) noexcept
 {
     return value.X >= 0 && value.Y >= 0 && value.Z >= 0 && value.X <= 1 && value.Y <= 1 && value.Z <= 1;
-}
-
-bool TryReadColor(JsonValue value, Vector3d& outColor) noexcept
-{
-    return TryReadVector(value, outColor) == true && IsUnitRange(outColor) == true;
-}
-
-bool TryReadMessage(JsonValue value, MessageText& outText) noexcept
-{
-    std::string_view text;
-    return IsReadableText(value) == true && value.String(text) == true && outText.Set(text) == true;
-}
-
-/// Whether a map file is a plain relative path without parent references, backslashes or a drive.
-bool IsPortableFile(std::string_view file) noexcept
-{
-    if (file.empty() == true || file.front() == '/' || file.find("..") != std::string_view::npos)
-    {
-        return false;
-    }
-    for (char character : file)
-    {
-        const bool isLetter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-        const bool isDigit = character >= '0' && character <= '9';
-        if (isLetter == false && isDigit == false && character != '.' && character != '-' && character != '_' &&
-            character != '/')
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool TryReadMaps(JsonValue maps, Array<SurfaceMap>& outMaps) noexcept
-{
-    if (maps.Object() == false || maps.MemberCount() == 0 || maps.MemberCount() > MAX_HUMAN_MAPS ||
-        outMaps.TryResize(maps.MemberCount()) == false)
-    {
-        return false;
-    }
-    for (usize i = 0; i < maps.MemberCount(); ++i)
-    {
-        SurfaceMap& map = outMaps[i];
-        std::string_view name;
-        std::string_view file;
-        std::string_view encoding;
-        JsonValue value;
-        uint64 size = 0;
-        uint64 channels = 0;
-        if (maps.MemberAt(i, name, value) == false || ValidId(name) == false || map.Id.Set(name) == false ||
-            value.Fields({"file", "uvRevision", "encoding", "size", "channels", "sha256"}) == false ||
-            value.Get("file").String(file) == false || IsPortableFile(file) == false || map.File.Set(file) == false ||
-            TryReadResourceId(value.Get("uvRevision"), map.UvRevision) == false ||
-            value.Get("encoding").String(encoding) == false ||
-            (encoding != SRGB_ENCODING && encoding != LINEAR_ENCODING) || value.Get("size").Integer(size) == false ||
-            size == 0 || size > MAX_HUMAN_MAP_SIZE || value.Get("channels").Integer(channels) == false ||
-            (channels != 1 && channels != COLOR_CHANNELS) || TryReadDigest(value.Get("sha256"), map.Content) == false)
-        {
-            return false;
-        }
-        map.IsSrgb = encoding == SRGB_ENCODING;
-        map.Size = static_cast<uint32>(size);
-        map.Channels = static_cast<uint32>(channels);
-    }
-    return true;
 }
 
 bool TryReadMapReference(JsonValue value, const Array<SurfaceMap>& maps, uint32& outMap) noexcept
@@ -492,6 +416,110 @@ bool TrySkipNumber(Input file, uint32 expected, usize& inoutOffset) noexcept
     return hasDigit == true && value == expected;
 }
 } // namespace
+
+bool TryReadResourceId(JsonValue value, ResourceId& outId) noexcept
+{
+    std::string_view text;
+    return TryReadId(value, text) == true && outId.Set(text) == true;
+}
+
+bool TryReadInRange(JsonValue value, float64 minimum, float64 maximum, float64& outValue) noexcept
+{
+    return TryReadFinite(value, outValue) == true && outValue >= minimum && outValue <= maximum;
+}
+
+bool TryReadColor(JsonValue value, Vector3d& outColor) noexcept
+{
+    return TryReadVector(value, outColor) == true && IsUnitRange(outColor) == true;
+}
+
+bool TryReadMessage(JsonValue value, MessageText& outText) noexcept
+{
+    std::string_view text;
+    return IsReadableText(value) == true && value.String(text) == true && outText.Set(text) == true;
+}
+
+bool IsPortableFile(std::string_view file) noexcept
+{
+    if (file.empty() == true || file.front() == '/' || file.find("..") != std::string_view::npos)
+    {
+        return false;
+    }
+    for (char character : file)
+    {
+        const bool isLetter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+        const bool isDigit = character >= '0' && character <= '9';
+        if (isLetter == false && isDigit == false && character != '.' && character != '-' && character != '_' &&
+            character != '/')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool TryReadMaps(JsonValue maps, Array<SurfaceMap>& outMaps) noexcept
+{
+    if (maps.Object() == false || maps.MemberCount() == 0 || maps.MemberCount() > MAX_HUMAN_MAPS ||
+        outMaps.TryResize(maps.MemberCount()) == false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < maps.MemberCount(); ++i)
+    {
+        SurfaceMap& map = outMaps[i];
+        std::string_view name;
+        std::string_view file;
+        std::string_view encoding;
+        JsonValue value;
+        uint64 size = 0;
+        uint64 channels = 0;
+        if (maps.MemberAt(i, name, value) == false || ValidId(name) == false || map.Id.Set(name) == false ||
+            value.Fields({"file", "uvRevision", "encoding", "size", "channels", "sha256"}) == false ||
+            value.Get("file").String(file) == false || IsPortableFile(file) == false || map.File.Set(file) == false ||
+            TryReadResourceId(value.Get("uvRevision"), map.UvRevision) == false ||
+            value.Get("encoding").String(encoding) == false ||
+            (encoding != SRGB_ENCODING && encoding != LINEAR_ENCODING) || value.Get("size").Integer(size) == false ||
+            size == 0 || size > MAX_HUMAN_MAP_SIZE || value.Get("channels").Integer(channels) == false ||
+            (channels != 1 && channels != COLOR_CHANNELS) || TryReadDigest(value.Get("sha256"), map.Content) == false)
+        {
+            return false;
+        }
+        map.IsSrgb = encoding == SRGB_ENCODING;
+        map.Size = static_cast<uint32>(size);
+        map.Channels = static_cast<uint32>(channels);
+    }
+    return true;
+}
+
+GenerationStatus ReadShapedFace(const HumanFaceInputs& inputs,
+                                const HumanFace& face,
+                                FaceInputs& outFace,
+                                FaceSurface& outShaped,
+                                HumanAppearanceReport& outReport) noexcept
+{
+    GenerationStatus status = TryReadFaceInputs(inputs, outFace, outReport.Face);
+    if (status == GenerationStatus::Success)
+    {
+        if (TryEvaluateFace(outFace.Model, outFace.Identity, outShaped) == false)
+        {
+            return GenerationStatus::OutOfMemory;
+        }
+        if (DigestPositions(outShaped.Points) == face.Positions)
+        {
+            return GenerationStatus::Success;
+        }
+        outReport.Face.Document = HumanFaceDocument::Recipe;
+        outReport.Face.Issue = HumanFaceIssue::IdentityMismatch;
+        status = GenerationStatus::ConstraintFailed;
+    }
+    if (status != GenerationStatus::OutOfMemory)
+    {
+        outReport.Issue = HumanAppearanceIssue::InvalidFace;
+        outReport.Document = HumanAppearanceDocument::Face;
+    }
+    return status;
+}
 
 GenerationStatus
 TryReadSurfaceManifest(Input surface, SurfaceModel& outModel, HumanAppearanceReport& outReport) noexcept

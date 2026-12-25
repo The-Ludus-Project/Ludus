@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/world_terrain_repair.h"
 #include "internal/world_terrain_surface.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
@@ -59,17 +60,6 @@ struct TerrainWaterwayBuild final
     QList<foundation::uint8> Exclusions;
 };
 
-/// One change that resolves a conflict.
-struct TerrainWaterRepair final
-{
-    /// Recipe with the repair applied.
-    QJsonObject Recipe;
-    /// Button text naming the change, for example "Lower lake 1 to 4.25 m".
-    QString Action;
-    /// What the change does to the authored data, for the confirmation.
-    QString Consequence;
-};
-
 /// Read the recipe's payload. A recipe without one yields the defaults and true.
 /// @param outError The field to change and its range on failure, which preserves outSettings.
 [[nodiscard]] bool
@@ -105,5 +95,5 @@ void WriteTerrainWaterways(const TerrainWaterwaySettings& settings, QJsonObject&
 /// @return False when no single change does; the conflict's message then names the next step.
 [[nodiscard]] bool ProposeTerrainWaterRepair(const QJsonObject& recipe,
                                              const content::terrain::TerrainWaterwayConflict& conflict,
-                                             TerrainWaterRepair& outRepair);
+                                             TerrainRepair& outRepair);
 } // namespace ludus::editor

@@ -194,6 +194,25 @@ struct MapTexels final
 
 // Parsing and canonical encoding (human_appearance_model.cpp).
 
+/// Parse a valid ID; false otherwise.
+bool TryReadResourceId(JsonValue value, ResourceId& outId) noexcept;
+/// Parse a finite number in [minimum, maximum].
+bool TryReadInRange(JsonValue value, float64 minimum, float64 maximum, float64& outValue) noexcept;
+/// Parse three numbers in [0, 1].
+bool TryReadColor(JsonValue value, Vector3d& outColor) noexcept;
+/// Parse bounded readable text.
+bool TryReadMessage(JsonValue value, MessageText& outText) noexcept;
+/// Whether a file is a plain relative path without parent references, backslashes or a drive.
+bool IsPortableFile(std::string_view file) noexcept;
+/// Parse a `maps` object.
+bool TryReadMaps(JsonValue maps, foundation::Array<SurfaceMap>& outMaps) noexcept;
+/// Validate the face inputs, re-evaluate the identity and require it to match the accepted face.
+GenerationStatus ReadShapedFace(const HumanFaceInputs& inputs,
+                                const HumanFace& face,
+                                FaceInputs& outFace,
+                                FaceSurface& outShaped,
+                                HumanAppearanceReport& outReport) noexcept;
+
 /// Parse `surface.json` without its layout. Fills outReport on a domain failure.
 GenerationStatus
 TryReadSurfaceManifest(Input surface, SurfaceModel& outModel, HumanAppearanceReport& outReport) noexcept;
@@ -222,6 +241,14 @@ bool TryReadPoints(GenerationByteReader& inoutReader,
                    foundation::Array<Vector3d>& outPoints) noexcept;
 
 // Evaluation (human_appearance_surface.cpp).
+
+/// The first vertex with the same binding per vertex, so both sides of a UV seam share one group. False on allocation
+/// failure.
+bool TryGroupVertices(const SurfacePart& part, foundation::Array<uint32>& outGroups) noexcept;
+/// The angle at a corner of a triangle in radians.
+float64 ComputeCornerAngle(const foundation::Array<Vector3d>& points, const Triangle& triangle, usize corner) noexcept;
+/// The radius of LeftGlobe or RightGlobe as in HumanFaceMeasurements: the mean distance to its canthi.
+float64 MeasureGlobeRadius(const foundation::Array<Vector3d>& features, HumanFaceFeature globe) noexcept;
 
 /// Anchor positions in SurfaceVertex::Anchors order: the surface, then the features. False on allocation failure.
 bool TryJoinAnchors(const foundation::Array<Vector3d>& points,

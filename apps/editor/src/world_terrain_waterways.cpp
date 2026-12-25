@@ -493,7 +493,7 @@ bool SolveTerrainWaterways(const terrain::TerrainFieldGrid& grid,
 
 bool ProposeTerrainWaterRepair(const QJsonObject& recipe,
                                const terrain::TerrainWaterwayConflict& conflict,
-                               TerrainWaterRepair& outRepair)
+                               TerrainRepair& outRepair)
 {
     TerrainWaterwaySettings settings;
     QString error;
@@ -503,7 +503,7 @@ bool ProposeTerrainWaterRepair(const QJsonObject& recipe,
     }
     const qsizetype index = static_cast<qsizetype>(conflict.Constraint);
     const qsizetype number = index + 1;
-    TerrainWaterRepair repair;
+    TerrainRepair repair;
     const auto setLakeLevel = [&](float32 levelMetres, const QString& verb) {
         repair.Action = QStringLiteral("%1 lake %2 to %3 m").arg(verb).arg(number).arg(FormatHeight(levelMetres));
         repair.Consequence = QStringLiteral("The level of lake %1 changes from %2 m to %3 m.")

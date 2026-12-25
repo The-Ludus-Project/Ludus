@@ -32,7 +32,7 @@ constexpr usize RGBA_BYTES = 4;
 constexpr uint8 OPAQUE = 0xFF;
 constexpr usize ELEMENT_BYTES = 4;
 /// Positions, normals, texture coordinates and indices.
-constexpr usize ACCESSORS_PER_SLOT = 4;
+constexpr usize ACCESSORS_PER_PART = 4;
 /// glTF enumerants (sections 3.6.2 and 5.4): component types, buffer targets and the clamp-to-edge wrap mode.
 constexpr uint64 GLTF_FLOAT = 5126;
 constexpr uint64 GLTF_UNSIGNED_INT = 5125;
@@ -117,6 +117,12 @@ public:
     {
         Key(name);
         Value(value);
+    }
+    void Boolean(std::string_view name, bool isSet) noexcept
+    {
+        Key(name);
+        separate();
+        mWriter.Raw(isSet == true ? "true" : "false");
     }
     void Value(float64 value) noexcept
     {
@@ -268,6 +274,33 @@ void WriteMaterial(RecordWriter& inoutWriter, HumanSlot slot, const HumanSlotAss
     inoutWriter.Close('}');
 }
 
+void WriteHairMaterial(RecordWriter& inoutWriter,
+                       std::string_view name,
+                       const HumanHair& hair,
+                       const HumanHairAssignment& assignment) noexcept
+{
+    inoutWriter.Break();
+    inoutWriter.Open('{');
+    inoutWriter.Key("name").Value(name);
+    inoutWriter.Key("alphaMode").Value(std::string_view{"MASK"});
+    inoutWriter.Number("alphaCutoff", hair.AlphaCutoff);
+    inoutWriter.Boolean("doubleSided", true);
+    inoutWriter.OpenKey("pbrMetallicRoughness", '{');
+    inoutWriter.OpenKey("baseColorTexture", '{');
+    inoutWriter.Integer("index", HUMAN_TEXTURE_COUNT);
+    inoutWriter.Close('}');
+    inoutWriter.OpenKey("baseColorFactor", '[');
+    inoutWriter.Value(assignment.BaseColor.X);
+    inoutWriter.Value(assignment.BaseColor.Y);
+    inoutWriter.Value(assignment.BaseColor.Z);
+    inoutWriter.Value(1);
+    inoutWriter.Close(']');
+    inoutWriter.Integer("metallicFactor", 0);
+    inoutWriter.Number("roughnessFactor", assignment.Roughness);
+    inoutWriter.Close('}');
+    inoutWriter.Close('}');
+}
+
 void WriteAccessor(RecordWriter& inoutWriter,
                    usize view,
                    uint64 componentType,
@@ -327,14 +360,14 @@ void WriteLightNode(RecordWriter& inoutWriter, usize index) noexcept
     inoutWriter.Close('}');
 }
 
-void WriteNodes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes) noexcept
+void WriteNodes(RecordWriter& inoutWriter, const HumanExportParts& parts) noexcept
 {
     inoutWriter.Integer("scene", 0);
     inoutWriter.OpenKey("scenes", '[');
     inoutWriter.Open('{');
     inoutWriter.OpenKey("nodes", '[');
-    // The slots, the lights and the camera.
-    for (usize i = 0; i < HUMAN_SLOT_COUNT + PORTRAIT_LIGHT_COUNT + 1; ++i)
+    // The parts, the lights and the camera.
+    for (usize i = 0; i < parts.GetSize() + PORTRAIT_LIGHT_COUNT + 1; ++i)
     {
         inoutWriter.Index(i);
     }
@@ -342,13 +375,13 @@ void WriteNodes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMA
     inoutWriter.Close('}');
     inoutWriter.Close(']');
     inoutWriter.OpenKey("nodes", '[');
-    for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
+    for (usize i = 0; i < parts.GetSize(); ++i)
     {
         inoutWriter.Break();
         inoutWriter.Open('{');
-        inoutWriter.Key("name").Value(GetHumanSlotName(static_cast<HumanSlot>(i)));
+        inoutWriter.Key("name").Value(parts[i].Name);
         inoutWriter.Integer("mesh", i);
-        inoutWriter.Vector("translation", meshes[i].Origin);
+        inoutWriter.Vector("translation", parts[i].Mesh->Origin);
         inoutWriter.Close('}');
     }
     for (usize i = 0; i < PORTRAIT_LIGHT_COUNT; ++i)
@@ -397,15 +430,15 @@ void WriteLightsAndCamera(RecordWriter& inoutWriter) noexcept
     inoutWriter.Close(']');
 }
 
-void WriteMeshes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes) noexcept
+void WriteMeshes(RecordWriter& inoutWriter, const HumanExportParts& parts) noexcept
 {
     inoutWriter.OpenKey("meshes", '[');
-    for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
+    for (usize i = 0; i < parts.GetSize(); ++i)
     {
-        const usize accessor = i * ACCESSORS_PER_SLOT;
+        const usize accessor = i * ACCESSORS_PER_PART;
         inoutWriter.Break();
         inoutWriter.Open('{');
-        inoutWriter.Key("name").Value(GetHumanSlotName(static_cast<HumanSlot>(i)));
+        inoutWriter.Key("name").Value(parts[i].Name);
         inoutWriter.OpenKey("primitives", '[');
         inoutWriter.Open('{');
         inoutWriter.OpenKey("attributes", '{');
@@ -413,7 +446,7 @@ void WriteMeshes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUM
         inoutWriter.Integer("NORMAL", accessor + 1);
         inoutWriter.Integer("TEXCOORD_0", accessor + 2);
         inoutWriter.Close('}');
-        inoutWriter.Integer("indices", accessor + ACCESSORS_PER_SLOT - 1);
+        inoutWriter.Integer("indices", accessor + ACCESSORS_PER_PART - 1);
         inoutWriter.Integer("material", i);
         inoutWriter.Close('}');
         inoutWriter.Close(']');
@@ -421,37 +454,38 @@ void WriteMeshes(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUM
     }
     inoutWriter.Close(']');
     inoutWriter.OpenKey("accessors", '[');
-    for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
+    for (usize i = 0; i < parts.GetSize(); ++i)
     {
-        const usize view = i * ACCESSORS_PER_SLOT;
-        const HumanSlotMesh& mesh = meshes[i];
+        const usize view = i * ACCESSORS_PER_PART;
+        const HumanSlotMesh& mesh = *parts[i].Mesh;
         const usize vertices = mesh.Positions.GetSize() / POSITION_COMPONENTS;
         WriteAccessor(inoutWriter, view, GLTF_FLOAT, vertices, "VEC3", &mesh.Positions);
         WriteAccessor(inoutWriter, view + 1, GLTF_FLOAT, vertices, "VEC3");
         WriteAccessor(inoutWriter, view + 2, GLTF_FLOAT, vertices, "VEC2");
-        WriteAccessor(inoutWriter, view + ACCESSORS_PER_SLOT - 1, GLTF_UNSIGNED_INT, mesh.Indices.GetSize(), "SCALAR");
+        WriteAccessor(inoutWriter, view + ACCESSORS_PER_PART - 1, GLTF_UNSIGNED_INT, mesh.Indices.GetSize(), "SCALAR");
     }
     inoutWriter.Close(']');
 }
 
-void WriteBuffer(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes) noexcept
+void WriteBuffer(RecordWriter& inoutWriter, const HumanExportParts& parts) noexcept
 {
     usize offset = 0;
     inoutWriter.OpenKey("bufferViews", '[');
-    for (const HumanSlotMesh& mesh : meshes)
+    for (const HumanExportPart& part : parts)
     {
-        const StaticArray<usize, ACCESSORS_PER_SLOT> counts{{mesh.Positions.GetSize(),
+        const HumanSlotMesh& mesh = *part.Mesh;
+        const StaticArray<usize, ACCESSORS_PER_PART> counts{{mesh.Positions.GetSize(),
                                                              mesh.Normals.GetSize(),
                                                              mesh.TextureCoordinates.GetSize(),
                                                              mesh.Indices.GetSize()}};
-        for (usize i = 0; i < ACCESSORS_PER_SLOT; ++i)
+        for (usize i = 0; i < ACCESSORS_PER_PART; ++i)
         {
             inoutWriter.Break();
             inoutWriter.Open('{');
             inoutWriter.Integer("buffer", 0);
             inoutWriter.Integer("byteOffset", offset);
             inoutWriter.Integer("byteLength", counts[i] * ELEMENT_BYTES);
-            inoutWriter.Integer("target", i + 1 == ACCESSORS_PER_SLOT ? GLTF_ELEMENT_ARRAY_BUFFER : GLTF_ARRAY_BUFFER);
+            inoutWriter.Integer("target", i + 1 == ACCESSORS_PER_PART ? GLTF_ELEMENT_ARRAY_BUFFER : GLTF_ARRAY_BUFFER);
             inoutWriter.Close('}');
             offset += counts[i] * ELEMENT_BYTES;
         }
@@ -465,7 +499,8 @@ void WriteBuffer(RecordWriter& inoutWriter, const StaticArray<HumanSlotMesh, HUM
     inoutWriter.Close(']');
 }
 
-void WriteTextures(RecordWriter& inoutWriter) noexcept
+// The face textures in HumanTexture order, then the strands when a part uses them.
+void WriteTextures(RecordWriter& inoutWriter, usize textureCount) noexcept
 {
     inoutWriter.OpenKey("samplers", '[');
     inoutWriter.Open('{');
@@ -474,7 +509,7 @@ void WriteTextures(RecordWriter& inoutWriter) noexcept
     inoutWriter.Close('}');
     inoutWriter.Close(']');
     inoutWriter.OpenKey("textures", '[');
-    for (usize i = 0; i < HUMAN_TEXTURE_COUNT; ++i)
+    for (usize i = 0; i < textureCount; ++i)
     {
         inoutWriter.Open('{');
         inoutWriter.Integer("source", i);
@@ -483,10 +518,11 @@ void WriteTextures(RecordWriter& inoutWriter) noexcept
     }
     inoutWriter.Close(']');
     inoutWriter.OpenKey("images", '[');
-    for (usize i = 0; i < HUMAN_TEXTURE_COUNT; ++i)
+    for (usize i = 0; i < textureCount; ++i)
     {
         inoutWriter.Open('{');
-        inoutWriter.Key("uri").Value(GetHumanTextureFile(static_cast<HumanTexture>(i)));
+        inoutWriter.Key("uri").Value(i < HUMAN_TEXTURE_COUNT ? GetHumanTextureFile(static_cast<HumanTexture>(i))
+                                                             : HUMAN_EXPORT_STRANDS);
         inoutWriter.Close('}');
     }
     inoutWriter.Close(']');
@@ -531,6 +567,103 @@ void WriteSlot(RecordWriter& inoutWriter, HumanSlot slot, const HumanSlotAssignm
     }
     inoutWriter.Close('}');
 }
+void WriteHairLimits(RecordWriter& inoutWriter, const HumanHairLimits& limits) noexcept
+{
+    inoutWriter.OpenKey("limits", '{');
+    inoutWriter.Number("rootGapMetres", limits.RootGap);
+    inoutWriter.Number("rootPenetrationMetres", limits.RootPenetration);
+    inoutWriter.Number("cardPenetrationMetres", limits.CardPenetration);
+    inoutWriter.Number("eyePenetrationMetres", limits.EyePenetration);
+    inoutWriter.Number("silhouetteMetres", limits.Silhouette);
+    inoutWriter.Close('}');
+}
+
+void WriteHairFit(RecordWriter& inoutWriter, const HumanHairFit& fit) noexcept
+{
+    constexpr StaticArray<std::string_view, HUMAN_FACE_CAMERA_COUNT> CAMERAS{{"front", "threeQuarter", "profile"}};
+    inoutWriter.Break();
+    inoutWriter.Open('{');
+    inoutWriter.Key("pose").Value(fit.Pose.View().empty() == true ? std::string_view{"neutral"} : fit.Pose.View());
+    inoutWriter.Number("rootGapMetres", fit.RootGap);
+    inoutWriter.Number("rootPenetrationMetres", fit.RootPenetration);
+    inoutWriter.Number("cardPenetrationMetres", fit.CardPenetration);
+    inoutWriter.Number("eyePenetrationMetres", fit.EyePenetration);
+    inoutWriter.OpenKey("silhouetteMetres", '{');
+    for (usize i = 0; i < HUMAN_FACE_CAMERA_COUNT; ++i)
+    {
+        inoutWriter.Number(CAMERAS[i], fit.Silhouette[i]);
+    }
+    inoutWriter.Close('}');
+    inoutWriter.Close('}');
+}
+
+void WriteHairRegion(RecordWriter& inoutWriter, HumanHairRegion region, const HumanHairAssignment& assignment) noexcept
+{
+    inoutWriter.Break();
+    inoutWriter.Open('{');
+    inoutWriter.Key("region").Value(GetHumanHairRegionId(region));
+    if (assignment.IsExcluded == true)
+    {
+        inoutWriter.Boolean("excluded", true);
+        inoutWriter.Close('}');
+        return;
+    }
+    inoutWriter.Key("slot").Value(GetHumanHairSlotName(region));
+    inoutWriter.Key("style").Value(assignment.Style.View());
+    inoutWriter.Integer("fitRevision", assignment.FitRevision);
+    inoutWriter.Boolean("locked", assignment.IsLocked);
+    inoutWriter.Key("dye").Value(assignment.Dye.View());
+    inoutWriter.Vector("baseColor", assignment.BaseColor);
+    inoutWriter.Number("roughness", assignment.Roughness);
+    inoutWriter.Integer("cards", assignment.CardCount);
+    inoutWriter.Integer("vertices", assignment.VertexCount);
+    inoutWriter.Integer("triangles", assignment.TriangleCount);
+    inoutWriter.Digest("meshSha256", assignment.Mesh);
+    WriteHairLimits(inoutWriter, assignment.Limits);
+    inoutWriter.OpenKey("fits", '[');
+    for (usize i = 0; i < assignment.FitCount; ++i)
+    {
+        WriteHairFit(inoutWriter, assignment.Fits[i]);
+    }
+    inoutWriter.Close(']');
+    inoutWriter.Close('}');
+}
+
+void WriteHair(RecordWriter& inoutWriter, const HumanHair& hair) noexcept
+{
+    inoutWriter.OpenKey("hair", '{');
+    inoutWriter.Key("library").Value(hair.Library.View());
+    inoutWriter.Integer("libraryRevision", hair.LibraryRevision);
+    inoutWriter.Key("attribution").Value(hair.Attribution.View());
+    inoutWriter.Key("license").Value(hair.License.View());
+    inoutWriter.Key("hairline").Value(hair.Hairline.View());
+    inoutWriter.Key("uvRevision").Value(hair.UvRevision.View());
+    inoutWriter.Number("alphaCutoff", hair.AlphaCutoff);
+    inoutWriter.OpenKey("regions", '[');
+    for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
+    {
+        WriteHairRegion(inoutWriter, static_cast<HumanHairRegion>(i), hair.Regions[i]);
+    }
+    inoutWriter.Close(']');
+    inoutWriter.Digest("strandsSha256", hair.Texture);
+    inoutWriter.Digest("definitionSha256", hair.Definition);
+    inoutWriter.Close('}');
+}
+
+// Encode interleaved RGBA8 texels.
+bool TryEncodePixels(uint32 size, foundation::BorrowedView<const uint8> pixels, Bytes& outPng) noexcept
+{
+    usize encoded = 0;
+    Bytes text;
+    if (png::TryGetPngBytes(size, size, encoded) == false || text.Resize(encoded) == false ||
+        png::TryEncodePng(pixels, usize{size} * RGBA_BYTES, size, size, {text.Data().data(), text.Data().size()}) ==
+            false)
+    {
+        return false;
+    }
+    outPng = foundation::Move(text);
+    return true;
+}
 } // namespace
 
 std::string_view GetHumanTextureFile(HumanTexture texture) noexcept
@@ -550,13 +683,38 @@ std::string_view GetHumanTextureFile(HumanTexture texture) noexcept
     }
 }
 
-bool TryPackHumanBuffer(const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes, Bytes& outBuffer) noexcept
+bool TryListHumanParts(const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes,
+                       const HumanExportHair* hairOrNull,
+                       HumanExportParts& outParts) noexcept
+{
+    HumanExportParts parts;
+    for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
+    {
+        if (parts.TryAdd({GetHumanSlotName(static_cast<HumanSlot>(i)), &meshes[i], HUMAN_HAIR_REGION_COUNT}) == false)
+        {
+            return false;
+        }
+    }
+    for (usize i = 0; hairOrNull != nullptr && i < HUMAN_HAIR_REGION_COUNT; ++i)
+    {
+        if (hairOrNull->Hair.Regions[i].IsExcluded == false &&
+            parts.TryAdd({GetHumanHairSlotName(static_cast<HumanHairRegion>(i)), &hairOrNull->Meshes[i].Mesh, i}) ==
+                false)
+        {
+            return false;
+        }
+    }
+    outParts = foundation::Move(parts);
+    return true;
+}
+
+bool TryPackHumanBuffer(const HumanExportParts& parts, Bytes& outBuffer) noexcept
 {
     usize words = 0;
-    for (const HumanSlotMesh& mesh : meshes)
+    for (const HumanExportPart& part : parts)
     {
-        words += mesh.Positions.GetSize() + mesh.Normals.GetSize() + mesh.TextureCoordinates.GetSize() +
-                 mesh.Indices.GetSize();
+        words += part.Mesh->Positions.GetSize() + part.Mesh->Normals.GetSize() +
+                 part.Mesh->TextureCoordinates.GetSize() + part.Mesh->Indices.GetSize();
     }
     Bytes buffer;
     if (buffer.Resize(words * ELEMENT_BYTES) == false)
@@ -564,12 +722,12 @@ bool TryPackHumanBuffer(const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& mesh
         return false;
     }
     WordWriter writer(buffer);
-    for (const HumanSlotMesh& mesh : meshes)
+    for (const HumanExportPart& part : parts)
     {
-        writer.Write(mesh.Positions);
-        writer.Write(mesh.Normals);
-        writer.Write(mesh.TextureCoordinates);
-        for (uint32 index : mesh.Indices)
+        writer.Write(part.Mesh->Positions);
+        writer.Write(part.Mesh->Normals);
+        writer.Write(part.Mesh->TextureCoordinates);
+        for (uint32 index : part.Mesh->Indices)
         {
             writer.Write(index);
         }
@@ -581,11 +739,8 @@ bool TryPackHumanBuffer(const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& mesh
 bool TryEncodeHumanTexture(const HumanTextureImage& image, Bytes& outPng) noexcept
 {
     const usize texels = usize{image.Size} * image.Size;
-    usize encoded = 0;
     Bytes pixels;
-    Bytes text;
-    if (image.Texels.GetSize() != texels * RGB_BYTES || png::TryGetPngBytes(image.Size, image.Size, encoded) == false ||
-        pixels.Resize(texels * RGBA_BYTES) == false || text.Resize(encoded) == false)
+    if (image.Texels.GetSize() != texels * RGB_BYTES || pixels.Resize(texels * RGBA_BYTES) == false)
     {
         return false;
     }
@@ -597,20 +752,18 @@ bool TryEncodeHumanTexture(const HumanTextureImage& image, Bytes& outPng) noexce
         }
         pixels.Data()[(i * RGBA_BYTES) + RGB_BYTES] = OPAQUE;
     }
-    if (png::TryEncodePng({pixels.Data().data(), pixels.Data().size()},
-                          usize{image.Size} * RGBA_BYTES,
-                          image.Size,
-                          image.Size,
-                          {text.Data().data(), text.Data().size()}) == false)
-    {
-        return false;
-    }
-    outPng = foundation::Move(text);
-    return true;
+    return TryEncodePixels(image.Size, {pixels.Data().data(), pixels.Data().size()}, outPng);
+}
+
+bool TryEncodeHumanStrands(const HumanHairTexture& image, Bytes& outPng) noexcept
+{
+    return image.Texels.GetSize() == usize{image.Size} * image.Size * RGBA_BYTES &&
+           TryEncodePixels(image.Size, {image.Texels.GetData(), image.Texels.GetSize()}, outPng) == true;
 }
 
 bool TryWriteHumanScene(const HumanAppearance& appearance,
-                        const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes,
+                        const HumanExportHair* hairOrNull,
+                        const HumanExportParts& parts,
                         Bytes& outScene) noexcept
 {
     Bytes storage;
@@ -624,22 +777,28 @@ bool TryWriteHumanScene(const HumanAppearance& appearance,
     writer.Key("version").Value(std::string_view{"2.0"});
     writer.Key("generator").Value(std::string_view{"ludus_export_human"});
     writer.Close('}');
-    WriteNodes(writer, meshes);
+    WriteNodes(writer, parts);
     WriteLightsAndCamera(writer);
-    WriteMeshes(writer, meshes);
+    WriteMeshes(writer, parts);
     writer.OpenKey("materials", '[');
     for (usize i = 0; i < HUMAN_SLOT_COUNT; ++i)
     {
         WriteMaterial(writer, static_cast<HumanSlot>(i), appearance.Slots[i]);
     }
+    for (usize i = HUMAN_SLOT_COUNT; hairOrNull != nullptr && i < parts.GetSize(); ++i)
+    {
+        WriteHairMaterial(writer, parts[i].Name, hairOrNull->Hair, hairOrNull->Hair.Regions[parts[i].HairRegion]);
+    }
     writer.Close(']');
-    WriteTextures(writer);
-    WriteBuffer(writer, meshes);
+    WriteTextures(writer, HUMAN_TEXTURE_COUNT + (parts.GetSize() > HUMAN_SLOT_COUNT ? 1 : 0));
+    WriteBuffer(writer, parts);
     writer.Close('}');
     return writer.TryFinish(outScene);
 }
 
-bool TryWriteHumanRecord(const HumanAppearance& appearance, Bytes& outRecord) noexcept
+bool TryWriteHumanRecord(const HumanAppearance& appearance,
+                         const HumanExportHair* hairOrNull,
+                         Bytes& outRecord) noexcept
 {
     Bytes storage;
     if (storage.Resize(MAX_EXPORT_TEXT_BYTES) == false)
@@ -679,6 +838,11 @@ bool TryWriteHumanRecord(const HumanAppearance& appearance, Bytes& outRecord) no
     writer.Digest("rigSha256", appearance.Rig);
     writer.Digest("geometrySha256", appearance.Geometry);
     writer.Digest("definitionSha256", appearance.Definition);
+    if (hairOrNull != nullptr)
+    {
+        writer.Break();
+        WriteHair(writer, hairOrNull->Hair);
+    }
     writer.Close('}');
     return writer.TryFinish(outRecord);
 }

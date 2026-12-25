@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "hairline": "full",
+  "scalp": {"style": "cropped", "fitRevision": 1, "locked": false, "dye": "brown"},
+  "brows": {"style": "natural-brows", "fitRevision": 1, "locked": false, "dye": "brown"},
+  "lashes": {"style": "short-lashes", "fitRevision": 1, "locked": false, "dye": "black"},
+  "facial-hair": {"style": "short-beard", "fitRevision": 1, "locked": false, "dye": "brown"}
+}

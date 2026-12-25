@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_landforms.h"
 #include "internal/world_visibility.h"
 
 #include <ludus/foundation/base/core.h>
@@ -109,6 +110,37 @@ constexpr usize RECTANGLE_CORNER_COUNT = 4;
         return false;
     }
     return math::TryToAffine3(trs, ROTATION_UNIT_TOLERANCE, outLocalToWorld) == math::MathStatus::Success;
+}
+
+/// Plan polylines of a terrain recipe's landform guides under its Transform; empty when it has none or they cannot be
+/// read, which the Terrain panel reports.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the terrain recipe, then its Transform component values.
+[[nodiscard]] QList<QList<QPointF>> MakeTerrainGuides(const QJsonObject& recipe, const QJsonObject& transform)
+{
+    TerrainLandformSettings settings;
+    QString error;
+    math::Affine3 localToWorld;
+    if (ReadTerrainLandforms(recipe, settings, error) == false ||
+        TryMakeTransformToWorld(transform, localToWorld) == false)
+    {
+        return {};
+    }
+    QList<QList<QPointF>> guidesPlan;
+    for (const TerrainLandform& guide : settings.Guides)
+    {
+        QList<QPointF> guidePlan;
+        for (const math::Vector2 pointLocal : guide.PointsMesh)
+        {
+            const math::Vector3 pointWorld = math::TransformPoint(localToWorld, {pointLocal.X, 0, pointLocal.Y});
+            guidePlan.append(QPointF(static_cast<float64>(pointWorld.X), static_cast<float64>(pointWorld.Z)));
+        }
+        if (content::terrain::IsTerrainLandformOutline(guide.Kind) == true)
+        {
+            guidePlan.append(guidePlan.first());
+        }
+        guidesPlan.append(guidePlan);
+    }
+    return guidesPlan;
 }
 
 /// Plan footprint of a terrain recipe's local extent, centred on its origin, under its Transform.
@@ -444,6 +476,7 @@ QList<WorldMapFeature> CollectWorldMapFeatures(const WorldDocument& world,
                 TryReadPlanPosition(transform, QStringLiteral("x"), QStringLiteral("z"), feature.PositionPlan);
             feature.FootprintPlan =
                 MakeTerrainFootprint(components.value(GetTerrainComponentId()).toObject(), transform);
+            feature.GuidesPlan = MakeTerrainGuides(components.value(GetTerrainComponentId()).toObject(), transform);
         }
         else if (placement.isEmpty() == false)
         {
