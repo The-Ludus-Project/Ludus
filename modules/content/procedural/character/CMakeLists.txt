@@ -86,8 +86,16 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
     add_test(NAME ludus_human_hair_tests COMMAND ludus_procedural_character_tests "[hair]"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
-    set_tests_properties(ludus_procedural_character_tests ludus_human_hair_tests PROPERTIES
+    set_tests_properties(ludus_procedural_character_tests PROPERTIES
         LABELS "unit;content;procedural" TIMEOUT 120)
+    # ASan and UBSan run the hair cases about 10 times slower: 13 s became 131-213 s on a laptop
+    # whose development run takes almost twice as long as the pull request runner's (7 s).
+    set(human_hair_timeout_seconds 120)
+    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(human_hair_timeout_seconds 300)
+    endif()
+    set_tests_properties(ludus_human_hair_tests PROPERTIES
+        LABELS "unit;content;procedural" TIMEOUT ${human_hair_timeout_seconds})
     # The H5 rig, skin and motion documents are generated from the neutral mesh.
     add_custom_target(ludus_generate_human_rig
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_rig.py"
