@@ -176,8 +176,10 @@ class HumanExportTests(unittest.TestCase):
         world = json.loads((fixture / "authoring/generated-human.world.json").read_text())
         entities = {entity["name"]: entity["components"]["renderable"] for entity in world["entities"]}
         self.assertEqual(set(entities), set(SLOTS))
-        self.assertEqual(entities["Skin"]["skin"]["scattering_distance"],
-                         stored["slots"][0]["scatteringDistanceMetres"])
+        # The inspector stores 32-bit distances, so compare them to one part in a million.
+        distances = zip(entities["Skin"]["skin"]["scattering_distance"], stored["slots"][0]["scatteringDistanceMetres"])
+        for authored, cooked in distances:
+            self.assertAlmostEqual(authored / cooked, 1, places=6)
         eye = {"cornea_index": "corneaIndex", "iris_radius": "irisRadius", "limbus_radius": "limbusRadius",
                "iris_depth": "irisDepth", "wetness": "wetness"}
         for name in ("Eye left", "Eye right"):

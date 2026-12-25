@@ -2,6 +2,8 @@
 // Thanks to Joshua Barczak, "Comments on Future Directions for Compute in Graphics", The Burning Basis Vector
 // (2017), "Visibility Buffers and Shading", https://www.joshbarczak.com/blog/?p=1317, for motivating a matched
 // clustered-forward control before testing an opaque visibility resolve.
+#include "internal/controller.h"
+#include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/offscreen_frame_reader.h"
 #include "internal/project_store.h"
@@ -11,12 +13,14 @@
 #include "internal/viewport_device_description.h"
 #include "internal/world_workspace.h"
 #include "renderer_composite.h"
+#include "scene_fixture.h"
 #include "viewport_fixture.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
@@ -26,7 +30,6 @@
 #include <QAction>
 #include <QCryptographicHash>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -64,7 +67,15 @@ void OpenFixtureWorld(const QDir& project, const QString& worldPath, WorldWorksp
     ProjectStore projects;
     REQUIRE(projects.Load(project.filePath(QStringLiteral("ludus.project.json"))).Ok() == true);
     inoutWorkspace.SetProject(project.absolutePath(), 1);
-    REQUIRE(inoutWorkspace.Open(project.filePath(worldPath)) == true);
+    QString problem;
+    const QMetaObject::Connection connection =
+        QObject::connect(&inoutWorkspace,
+                         &WorldWorkspace::OpenProblemChanged,
+                         [&problem](const QString&, const QString& message) { problem = message; });
+    const bool isOpen = inoutWorkspace.Open(project.filePath(worldPath));
+    QObject::disconnect(connection);
+    INFO(problem.toStdString());
+    REQUIRE(isOpen == true);
     constexpr int32 START_VIEW_TIMEOUT_MILLISECONDS = 20000;
     QElapsedTimer wait;
     wait.start();
@@ -73,6 +84,9 @@ void OpenFixtureWorld(const QDir& project, const QString& worldPath, WorldWorksp
     {
         QTest::qWait(1);
     }
+    const LevelWorkspace* levelOrNull = inoutWorkspace.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    INFO(levelOrNull->StatusText().toStdString());
     REQUIRE(inoutWorkspace.GetRenderPreview().GoToStartView() == true);
 }
 
@@ -301,7 +315,13 @@ struct HumanSlotView final
     ludus::content::scene_format::MaterialScattering Scattering;
     math::Vector3 Reflectance;
     float32 Roughness = 0;
-    math::Vector3 Translation;
+    /// World-space bounds in metres. The importer bakes node offsets into the mesh.
+    math::Vector3 Minimum;
+    math::Vector3 Maximum;
+    /// First texel of the colour texture, decoded to linear.
+    math::Vector3 FirstColor;
+    /// Whether every texel of the colour texture has the same colour, as an imported colour factor does.
+    bool HasUniformColor = true;
     /// SHA-256 of the RGB bytes of the sRGB colour texture; empty without one.
     QString Color;
     /// SHA-256 of the packed linear normal and roughness map; empty without one.
@@ -337,13 +357,42 @@ QHash<QString, HumanSlotView> DescribeHumanSlots(const RenderScene& scene)
             .Scattering = materialOrNull->Scattering,
             .Reflectance = materialOrNull->Reflectance,
             .Roughness = materialOrNull->Roughness,
-            .Translation = object.Transform.Translation,
+            .Minimum = {},
+            .Maximum = {},
+            .FirstColor = {},
+            .Color = {},
+            .Surface = {},
         };
+        // An imported object's mesh indexes the cooked definition; the preview mesh carries no geometry.
+        const ludus::resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(object.Mesh)];
+        REQUIRE(mesh.Positions.IsEmpty() == false);
+        view.Minimum = math::TransformPoint(object.Transform, mesh.Positions[0]);
+        view.Maximum = view.Minimum;
+        for (const math::Vector3& positionMesh : mesh.Positions)
+        {
+            const math::Vector3 positionWorld = math::TransformPoint(object.Transform, positionMesh);
+            view.Minimum.X = math::Min(view.Minimum.X, positionWorld.X);
+            view.Minimum.Y = math::Min(view.Minimum.Y, positionWorld.Y);
+            view.Minimum.Z = math::Min(view.Minimum.Z, positionWorld.Z);
+            view.Maximum.X = math::Max(view.Maximum.X, positionWorld.X);
+            view.Maximum.Y = math::Max(view.Maximum.Y, positionWorld.Y);
+            view.Maximum.Z = math::Max(view.Maximum.Z, positionWorld.Z);
+        }
         if (materialOrNull->Texture != format::NO_TEXTURE)
         {
             const ludus::resources::SceneTexture& texture = scene.Definition->Textures[materialOrNull->Texture];
             CHECK(texture.IsLinear == false);
             view.Color = DigestTexture(texture, false);
+            const auto decode = [&texture](usize channel) {
+                constexpr float32 BYTE_RANGE = 255;
+                return math::DecodeSrgb(static_cast<float32>(texture.Pixels[channel]) / BYTE_RANGE);
+            };
+            view.FirstColor = {decode(0), decode(1), decode(2)};
+            constexpr usize RGBA_CHANNELS = 4;
+            for (usize i = 0; i < texture.Pixels.GetSize() && view.HasUniformColor == true; ++i)
+            {
+                view.HasUniformColor = texture.Pixels[i] == texture.Pixels[i % RGBA_CHANNELS];
+            }
         }
         if (materialOrNull->SurfaceTexture != format::NO_TEXTURE)
         {
@@ -361,7 +410,7 @@ void CheckHumanSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObje
     namespace format = ludus::content::scene_format;
     const QJsonArray recorded = record.value(QStringLiteral("slots")).toArray();
     REQUIRE(slots.size() == recorded.size());
-    for (const QJsonValue& value : recorded)
+    for (const QJsonValue value : recorded)
     {
         const QJsonObject slot = value.toObject();
         const QString name = slot.value(QStringLiteral("slot")).toString();
@@ -369,21 +418,36 @@ void CheckHumanSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObje
         REQUIRE(slots.contains(name) == true);
         const HumanSlotView view = slots.value(name);
         CHECK(view.MaterialName == name);
-        // The texels World resolves are the texels the cook accepted, byte for byte.
-        CHECK(view.Color == slot.value(QStringLiteral("colorSha256")).toString());
         CHECK(view.Surface.isEmpty() == (slot.contains(QStringLiteral("normalSha256")) == false));
         const QJsonArray color = slot.value(QStringLiteral("baseColor")).toArray();
-        CHECK(view.Reflectance.X == static_cast<float32>(color.at(0).toDouble()));
-        CHECK(view.Reflectance.Y == static_cast<float32>(color.at(1).toDouble()));
-        CHECK(view.Reflectance.Z == static_cast<float32>(color.at(2).toDouble()));
+        if (slot.contains(QStringLiteral("colorSha256")) == true)
+        {
+            // The texels World resolves are the texels the cook accepted, byte for byte.
+            CHECK(view.Color == slot.value(QStringLiteral("colorSha256")).toString());
+            CHECK(view.HasUniformColor == false);
+            CHECK(view.Reflectance.X == static_cast<float32>(color.at(0).toDouble()));
+            CHECK(view.Reflectance.Y == static_cast<float32>(color.at(1).toDouble()));
+            CHECK(view.Reflectance.Z == static_cast<float32>(color.at(2).toDouble()));
+        }
+        else
+        {
+            // The importer stores a colour factor as a uniform sRGB texture: exact to one 8-bit step.
+            constexpr float64 SRGB_STEP = 0.01;
+            CHECK(view.HasUniformColor == true);
+            CHECK(view.Reflectance.X * view.FirstColor.X == Catch::Approx(color.at(0).toDouble()).margin(SRGB_STEP));
+            CHECK(view.Reflectance.Y * view.FirstColor.Y == Catch::Approx(color.at(1).toDouble()).margin(SRGB_STEP));
+            CHECK(view.Reflectance.Z * view.FirstColor.Z == Catch::Approx(color.at(2).toDouble()).margin(SRGB_STEP));
+        }
         CHECK(view.Roughness == static_cast<float32>(slot.value(QStringLiteral("roughness")).toDouble()));
         const QJsonArray distance = slot.value(QStringLiteral("scatteringDistanceMetres")).toArray();
         if (name == QStringLiteral("Skin"))
         {
+            // The inspector edits millimetres, so a stored distance may differ in its last bit.
+            constexpr float64 FIELD_ROUNDING = 1.0e-6;
             CHECK(view.Scattering.Model == format::MaterialModel::Skin);
-            CHECK(view.Scattering.K[0] == static_cast<float32>(distance.at(0).toDouble()));
-            CHECK(view.Scattering.K[1] == static_cast<float32>(distance.at(1).toDouble()));
-            CHECK(view.Scattering.K[2] == static_cast<float32>(distance.at(2).toDouble()));
+            CHECK(view.Scattering.K[0] == Catch::Approx(distance.at(0).toDouble()).epsilon(FIELD_ROUNDING));
+            CHECK(view.Scattering.K[1] == Catch::Approx(distance.at(1).toDouble()).epsilon(FIELD_ROUNDING));
+            CHECK(view.Scattering.K[2] == Catch::Approx(distance.at(2).toDouble()).epsilon(FIELD_ROUNDING));
         }
         else if (name.startsWith(QStringLiteral("Eye")) == true)
         {
@@ -404,9 +468,20 @@ void CheckHumanSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObje
             CHECK(view.Scattering.Model == format::MaterialModel::MetallicRoughness);
         }
     }
-    // The person's left eye is on +X, and the globes sit at their own centres.
-    CHECK(slots.value(QStringLiteral("Eye left")).Translation.X > 0);
-    CHECK(slots.value(QStringLiteral("Eye right")).Translation.X < 0);
+    // Real scale in metres: a 1.76 m adult on the ground, with 24 mm eyes 1.65 m above it.
+    const HumanSlotView skin = slots.value(QStringLiteral("Skin"));
+    CHECK(skin.Minimum.Y == Catch::Approx(0).margin(0.001));
+    CHECK(skin.Maximum.Y == Catch::Approx(1.76).margin(0.001));
+    // The person's left eye is on +X.
+    const HumanSlotView left = slots.value(QStringLiteral("Eye left"));
+    const HumanSlotView right = slots.value(QStringLiteral("Eye right"));
+    CHECK(left.Minimum.X > 0);
+    CHECK(right.Maximum.X < 0);
+    for (const HumanSlotView& eye : {left, right})
+    {
+        CHECK(eye.Maximum.Y - eye.Minimum.Y == Catch::Approx(0.024).margin(0.001));
+        CHECK((eye.Maximum.Y + eye.Minimum.Y) / 2 == Catch::Approx(1.65).margin(0.001));
+    }
     CHECK(slots.value(QStringLiteral("Eye left")).Color != slots.value(QStringLiteral("Eye right")).Color);
 }
 } // namespace
@@ -415,16 +490,10 @@ TEST_CASE("The generated human keeps its slots and texture digests after save an
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
-    const QDir project(directory.path());
+    // The Editor refuses a World behind a symbolic link, which the macOS temporary directory is.
+    const QDir project(QFileInfo(directory.path()).canonicalFilePath());
     const QString source = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/generated-human");
-    QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
-    while (files.hasNext() == true)
-    {
-        const QString path = files.next();
-        const QString target = project.filePath(QDir(source).relativeFilePath(path));
-        REQUIRE(QDir().mkpath(QFileInfo(target).absolutePath()) == true);
-        REQUIRE(QFile::copy(path, target) == true);
-    }
+    REQUIRE(tests::CopyTree(source, project.absolutePath()) == true);
     const QString world = QStringLiteral("authoring/generated-human.world.json");
     const QJsonObject record =
         QJsonDocument::fromJson(tests::ReadTestFile(project.filePath(QStringLiteral("art/appearance.json")))).object();
@@ -455,7 +524,8 @@ TEST_CASE("The generated human keeps its slots and texture digests after save an
         INFO(name.toStdString());
         CHECK(reloaded.value(name).Color == authored.value(name).Color);
         CHECK(reloaded.value(name).Surface == authored.value(name).Surface);
-        CHECK(reloaded.value(name).Translation == authored.value(name).Translation);
+        CHECK(reloaded.value(name).Minimum == authored.value(name).Minimum);
+        CHECK(reloaded.value(name).Maximum == authored.value(name).Maximum);
     }
 }
 
@@ -499,32 +569,42 @@ void TypeField(const QString& key, float64 value, WorldWorkspace& inoutWorkspace
 } // namespace
 
 // Rebuild the committed World from an export:
-//   ludus_export_human tests/scenes/characters/neutral-human faces/a.json appearances/marked.json <export>
-// then run this case with LUDUS_HUMAN_EXPORT=<export> and LUDUS_HUMAN_PROJECT set to a directory that holds only the
-// fixture's ludus.project.json. It repeats the documented Editor steps: create, Import scene…, Make Skin and Make Eye.
+//   ludus_export_human tests/scenes/characters/neutral-human faces/a.json appearances/marked.json <project>/art
+// then run this case with LUDUS_HUMAN_PROJECT=<project>, a directory that holds only that export and the fixture's
+// ludus.project.json. It imports the export, then uses Make Skin and Make Eye as the guide describes. Commit authoring,
+// assets without .scene-writer.lock, and from art the record and the license.
 TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-fixture]")
 {
-    const QString source = qEnvironmentVariable("LUDUS_HUMAN_EXPORT");
     const QDir project(qEnvironmentVariable("LUDUS_HUMAN_PROJECT"));
-    if (source.isEmpty() == true || qEnvironmentVariableIsSet("LUDUS_HUMAN_PROJECT") == false)
+    if (qEnvironmentVariableIsSet("LUDUS_HUMAN_PROJECT") == false)
     {
-        SKIP("Set LUDUS_HUMAN_EXPORT and LUDUS_HUMAN_PROJECT to the export and the fixture directory.");
+        SKIP("Set LUDUS_HUMAN_PROJECT to the fixture directory.");
     }
-    const QString world = project.filePath(QStringLiteral("authoring/generated-human.world.json"));
+    const QDir source(project.filePath(QStringLiteral("art")));
     REQUIRE(project.mkpath(QStringLiteral("authoring")) == true);
+    // The import names its source relative to the project, so that the committed fixture holds no machine path.
+    const QString level = project.filePath(QStringLiteral("authoring/generated-human.lulevel"));
+    QString error;
+    const bool isImported = tests::PrepareImportedLevel(project.absolutePath(),
+                                                        QStringLiteral("authoring/generated-human.lulevel"),
+                                                        source.absolutePath(),
+                                                        error,
+                                                        "human.gltf",
+                                                        "art/human.gltf");
+    INFO(error.toStdString());
+    REQUIRE(isImported == true);
     ToolingPaths tools;
     tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
     WorldWorkspace workspace(tools, nullptr);
     workspace.SetProject(project.absolutePath(), 1);
-    REQUIRE(workspace.Create(world) == true);
-    REQUIRE(workspace.ImportScene(QDir(source).filePath(QStringLiteral("human.gltf"))) == true);
+    // Opening a level converts it to the World beside it.
+    REQUIRE(workspace.Open(level) == true);
     WaitForWorld(workspace);
 
     const QJsonObject record =
-        QJsonDocument::fromJson(tests::ReadTestFile(QDir(source).filePath(QStringLiteral("appearance.json")))).object();
+        QJsonDocument::fromJson(tests::ReadTestFile(source.filePath(QStringLiteral("appearance.json")))).object();
     const QJsonObject skin = record.value(QStringLiteral("slots")).toArray().at(0).toObject();
     const QJsonArray distance = skin.value(QStringLiteral("scatteringDistanceMetres")).toArray();
-    constexpr float64 MILLIMETRES_PER_METRE = 1000;
     AssignMaterialModel(QStringLiteral("Skin"), workspace, QStringLiteral("worldAssignSkin"));
     TypeField(QStringLiteral("scene/skin/scattering_red_mm"),
               distance.at(0).toDouble() * MILLIMETRES_PER_METRE,
@@ -560,6 +640,7 @@ TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-f
     REQUIRE(workspace.Save() == true);
     WaitForWorld(workspace);
     REQUIRE(workspace.Dirty() == false);
+    REQUIRE(QFile::remove(level) == true);
 }
 
 TEST_CASE("Raster benchmark distinguishes a zero sample count from missing invocations", "[editor][profiling]")

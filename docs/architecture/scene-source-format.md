@@ -189,8 +189,8 @@ scale, with a fixed key, fill and back light. The slots are **Skin**,
 
 At the start view, check that the orange fleck is on the person's left side of
 the left iris, that the other iris is hazel and that the mole is on the left
-cheek. Then choose **View → Back** and zoom to the neck. The dark birthmark
-there crosses a UV seam and must look like one patch. Use **View → Go to start
+cheek. Then choose **View → Back** and zoom to the head. The birthmark
+above the neck crosses a UV seam and must look like one patch. Use **View → Go to start
 view** to return.
 
 `art/appearance.json` is the exporter's record of the choices, factors and

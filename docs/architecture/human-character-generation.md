@@ -519,6 +519,8 @@ irises, teeth and gums. It fills five material slots: **Skin**, **Eye left**,
 **Eye right**, **Teeth** and **Gums**. Left and right are the person's own.
 Choices never depend on the face shape or on a game role.
 
+![Four views of the generated human in the default graph. Front portrait: hazel right eye, blue left eye and a mole on the left cheek. Eye close-up: an orange fleck below the left pupil. Back of the head: one unbroken birthmark across a texture seam. Front portrait with a darker skin tone and the same shape, eyes and marks.](../assets/characters/generated-human-surfaces.jpg)
+
 #### Choose an appearance
 
 To look at the result, open the [generated human](scene-source-format.md#generated-human)
@@ -599,8 +601,8 @@ the maps from the H0 mesh, using the Python standard library. Build
 maps are original Ludus work under the repository MIT license.
 
 Two marks make orientation errors visible. The `birthmarks` mask paints a
-mole on the person's left cheek and a patch behind the neck that crosses
-the seam between two charts. The `blue-marked` iris has an orange fleck on
+mole on the person's left cheek and a patch on the back of the head that
+crosses the seam between two charts. The `blue-marked` iris has an orange fleck on
 the person's left, below the pupil.
 
 | Limit | Value |
@@ -658,7 +660,25 @@ The process peaked at 22 MiB.
 
 #### Renderer profile
 
-RENDERER_PROFILE
+The portraits were checked in World's default clustered deferred graph on Metal
+(Apple M5), under the three fixed directional lights of the export: 3.6 lux key,
+1.4 lux fill and 2.4 lux back.
+
+| Slot | Material model in this profile | Map use |
+| --- | --- | --- |
+| Skin | [Skin](renderer-systems.md#raster-skin-diffusion): dielectric specular and diffuse, with the diffuse light spread by the tone's scattering distance | sRGB colour, linear roughness and normals |
+| Eye left, Eye right | [Eye](renderer-systems.md#raster-eye): refracting cornea over a recessed iris | sRGB colour, mapped by the eye's own front projection |
+| Teeth, Gums | Metallic-roughness dielectric | None; colour and roughness factors |
+
+The views cover the front, eyes, three-quarter, back and whole body, the
+darker tone and the open jaw. The eyes, mole and fleck are on their authored
+sides, the birthmark is unbroken across its seam, and no part shows its
+inner side. Hard key-light shadows and faint shadow stripes at the temple
+follow the coarse facets.
+
+Other raster profiles and ray previews shade the skin and eyes with their
+metallic-roughness surface. The CPU and GPU reference captures carry skin
+diffusion, but shade the eye without its cornea.
 
 H3 covers the head and body surface of the H0 mannequin, whose coarse shape
 stays visible. The textures are 512 texels wide, and the skin has no pore
