@@ -96,6 +96,14 @@ if(LUDUS_BUILD_TESTS AND TARGET ludus_shader_compiler)
         # Slang dlopens its SPIR-V optimizer beside itself; name that directory as the compiler tests do.
         set_target_properties(ludus_shader_language_target_tests PROPERTIES BUILD_RPATH "${LUDUS_SLANG_ROOT}/lib")
     endif()
-    add_test(NAME ludus_shader_language_target_tests COMMAND ludus_shader_language_target_tests)
-    set_tests_properties(ludus_shader_language_target_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 120)
+    # Slang and DXC run about 30 times slower under MSVC ASan than in the Ninja build (3-4 s).
+    # The sanitized test took 73-85 s until 2026-12-23 and 103-108 s after more LUSL cases landed;
+    # batch 51715451114 then reached the former 120 s limit on a runner about 11% slower.
+    set(shader_language_target_timeout_seconds 120)
+    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(shader_language_target_timeout_seconds 300)
+    endif()
+    add_test(NAME ludus_shader_language_target_tests COMMAND ludus_shader_language_target_tests --durations yes)
+    set_tests_properties(ludus_shader_language_target_tests PROPERTIES LABELS "unit;shader;tooling"
+        TIMEOUT ${shader_language_target_timeout_seconds})
 endif()

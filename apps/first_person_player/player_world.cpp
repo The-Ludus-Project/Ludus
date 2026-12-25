@@ -51,8 +51,8 @@ const char* DescribeCollisionRepair(WalkingController::StartStatus status) noexc
     return "";
 }
 
-/// Mount the World's cooked climate at Play's fixed tick rate and report the weather at the spawn. A World
-/// without a climate needs nothing. The climate was admitted by the same loader rules as the Editor's cooker.
+/// Mount the World's cooked climate in the weather Play starts in and report it at the spawn. A World without a
+/// climate needs nothing. The climate was admitted by the same loader rules as the Editor's cooker.
 bool MountWeather(const PlayableSnapshot& snapshot,
                   const PlayerSpawn& spawn,
                   gameplay::weather::WeatherSimulation& outWeather) noexcept
@@ -64,10 +64,7 @@ bool MountWeather(const PlayableSnapshot& snapshot,
     }
     weather::WeatherSample sample;
     weather::WindSample wind;
-    if (weather::WeatherSimulation::TryMount(snapshot.Climate,
-                                             content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND,
-                                             0,
-                                             outWeather) != weather::WeatherSimulationStatus::Success ||
+    if (TryMountPlayableWeather(snapshot, outWeather) != weather::WeatherSimulationStatus::Success ||
         outWeather.TrySample(spawn.Pose.Position.X, spawn.Pose.Position.Z, sample) !=
             weather::WeatherSimulationStatus::Success ||
         outWeather.TrySampleWind(spawn.Pose.Position, wind) != weather::WeatherSimulationStatus::Success)
@@ -81,7 +78,9 @@ bool MountWeather(const PlayableSnapshot& snapshot,
     [[maybe_unused]] const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
     [[maybe_unused]] const math::Vector3d windWorld = weather::ConvertWindVelocity(wind.Velocity);
     LUDUS_LOG_INFO(LOG_WORLD,
-                   "Weather at spawn: {} C, {} mm/h precipitation, {} cloud coverage, wind ({}, {}, {}) m/s.",
+                   "Weather at spawn at tick {}: {} C, {} mm/h precipitation, {} cloud coverage, wind ({}, {}, {}) "
+                   "m/s.",
+                   outWeather.GetTick(),
                    conditions.TemperatureCelsius,
                    conditions.PrecipitationMillimetresPerHour,
                    conditions.CloudCoverage,

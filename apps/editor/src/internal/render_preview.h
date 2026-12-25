@@ -79,6 +79,25 @@ public:
     void SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms);
     [[nodiscard]] foundation::uint64 GetSequencePreviewRevision() const noexcept;
     [[nodiscard]] RenderScene MakeSequencePreviewScene() const;
+    /// Show a simulated calendar and weather, resolved against whatever scene is loaded, until
+    /// ClearEnvironmentPreview. The scene, its identity and the World stay as they are. Project graphs draw it; the
+    /// built-in views keep the authored light. GUI thread only.
+    void SetEnvironmentPreview(const PreviewEnvironment& environment);
+    /// Show the scene's own environment again.
+    void ClearEnvironmentPreview();
+    [[nodiscard]] LUDUS_INLINE bool HasEnvironmentPreview() const noexcept
+    {
+        return mHasEnvironmentPreview;
+    }
+    /// Show a fixed view and ignore navigation until ReleaseView, which returns to the free or authored camera exactly
+    /// as it was. Navigation() keeps describing that camera. First-person exploration still works from it.
+    /// @return False for a degenerate view, which changes nothing.
+    [[nodiscard]] bool HoldView(const PreviewStartView& view);
+    void ReleaseView();
+    [[nodiscard]] LUDUS_INLINE bool IsViewHeld() const noexcept
+    {
+        return mIsViewHeld;
+    }
     [[nodiscard]] foundation::math::Affine3 GetObjectPreviewTransform(const PreviewObject& object) const;
 
     /// Update lighting inputs without changing the World extraction or its geometry resources.
@@ -429,6 +448,11 @@ public:
     /// Return frame production to the project graph and restore the shading from before
     /// ShowBuiltInView; nothing happens while no built-in view is shown. GUI thread only.
     void HideBuiltInView();
+    /// Whether the project's render graph draws the viewport, rather than a built-in view.
+    [[nodiscard]] LUDUS_INLINE bool IsProjectGraphShown() const noexcept
+    {
+        return isDelegatingToProjectGraph();
+    }
     [[nodiscard]] LUDUS_INLINE bool IsBuiltInViewShown() const noexcept
     {
         return mIsBuiltInViewShown;
@@ -592,6 +616,8 @@ private:
     EditorCameraController mCameraController;
     gameplay::camera::CameraSample mCameraCompositionSample{};
     bool mHasCameraCompositionPreview = false;
+    gameplay::camera::CameraSample mHeldViewSample;
+    bool mIsViewHeld = false;
     EditorCameraController mFirstPersonCamera;
     gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
@@ -712,6 +738,12 @@ private:
     RenderScene Scene_;
     QHash<QString, foundation::math::Affine3> mSequencePreviewTransforms;
     foundation::uint64 mSequencePreviewRevision = 0;
+    PreviewEnvironment mEnvironmentPreview;
+    bool mHasEnvironmentPreview = false;
+    /// The scene a frame shows: Scene_, with the environment preview applied.
+    [[nodiscard]] RenderScene makeShownScene() const;
+    /// The atmosphere of makeShownScene(). Without an environment preview it copies no scene, as every frame needs it.
+    [[nodiscard]] graphics::renderer::AtmosphereDescription makeShownAtmosphere() const;
     WorldSurfaceBakeState mSurfaceBake;
     /// TryGetBounds({}) of Scene_, replaced with it in SetScene.
     foundation::math::Aabb3 mSceneBoundsWorld{};

@@ -35,7 +35,10 @@
 #include "internal/viewport_trace.h"
 #include "internal/world_lighting_coverage.h"
 
+#include <ludus/content/render_graph_format/scene_domains.h>
+
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QPointF>
 #include <QPointer>
@@ -72,6 +75,8 @@ struct WorldSurfaceBake;
 struct ViewportRenderRecovery;
 class ViewportRenderRecoveryNotice;
 class RenderGraphLightTransportEditor;
+class RenderGraphSceneDomainsEditor;
+class RenderGraphSceneParticipationView;
 class RenderGraphQuickAdd;
 class RenderGraphRecovery;
 struct RenderGraphTemplate;
@@ -586,6 +591,15 @@ public:
     /// first row, so an author activating the RenderGraphFeatureNotRendered warning lands on the function to call.
     /// The caller shows the Render Preview tool window that hosts the table. GUI thread only.
     void RevealWorldFeatures();
+    /// Explain in Render Preview's Scene participation panel how one World object takes part in each role of the
+    /// drawing graph. The caller shows the Render Preview tool window that hosts the panel. GUI thread only.
+    /// @param objectId World entity key; an entity without drawable content is reported as such.
+    /// @param name Displayed name; empty shows objectId.
+    void ShowObjectParticipation(const QString& objectId, const QString& name);
+    /// Show the node that authors an operation of the drawing graph on the canvas, inside its nested graph, as one
+    /// browser-history visit. @return False with the reason in the panel and status line when the draft no longer has
+    /// it or a graph of another package draws.
+    [[nodiscard]] bool RevealDrawingOperation(const QString& operation);
     /// The World edit that resolves GetRenderWarning, fitted around the viewport's current camera; Repair is None
     /// when the warning offers none. The caller confirms it with the user and applies it to the World as one
     /// undoable edit (WorldWorkspace::ApplyLuminaireRepair). GUI thread only.
@@ -715,6 +729,8 @@ Q_SIGNALS:
     void CodeViewportRequested();
     /// Request that the shell toggle its reversible focus layout for this document.
     void FocusViewRequested();
+    /// The Scene participation panel asks the shell to select this object in the World.
+    void WorldObjectRequested(const QString& objectId);
     /// A viewport asked to see the problems listed for this graph; the shell shows its Error List.
     void ErrorListRequested();
     /// A viewport asked for the Add values repair (MakeUniformRepair); the shell confirms and applies it.
@@ -789,6 +805,22 @@ private:
     void applySourceEdit();
     void setProblem(QString& inoutProblem, const QString& text);
     void refreshRenderWarning(const RenderScene& scene);
+    /// Declaration that the drawing graph's passes satisfy, or zero when it was not built from the selected Scene.
+    [[nodiscard]] foundation::uint32 findSuggestedSceneIntent() const;
+    /// Declare intent on the selected Scene node as one undoable edit shared by Properties, Details and the canvas
+    /// menu. A failure is reported to editOriginOrNull, the status line and an open Details dialog.
+    bool applySceneIntent(foundation::uint32 intent, RenderGraphSceneDomainsEditor* editOriginOrNull);
+    void populateSceneDomains(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
+    void addSceneDomainActions(QMenu& inoutMenu, const QJsonObject& node);
+    void setupSceneParticipation();
+    /// Select the Scene node that feeds the drawing graph; false with the reason in the panel.
+    [[nodiscard]] bool revealDrawingScene();
+    /// Include or, after confirmation, exclude one class in a role of the drawing graph's Scene.
+    void repairSceneRole(content::render_graph_format::SceneRole role,
+                         content::render_graph_format::SceneClass sceneClass,
+                         bool isIncluded);
+    /// Refill the Scene participation panel when the drawing or latest extraction, or the generation, changed.
+    void refreshSceneParticipation();
     /// Fill the World features table from the drawing graph's support and mUnrenderedWorldFeatures.
     void refreshWorldFeatures();
     /// Show the current World features row's scene function and where to call it under the list.
@@ -937,7 +969,10 @@ private:
                            RenderGraphLightTransportEditor* editOriginOrNull);
     [[nodiscard]] QWidget* createNodeOptionsEditor(QWidget& inoutParent);
     void editExposedOptionsOnCanvas();
-    void editNodeOnCanvas(const QString& diagnosticField = {});
+    /// Open the selected node's modal Details.
+    /// @param diagnosticField Field that a diagnostic names; it is outlined and the status text is shown as the error.
+    /// @param requestedField Field that the user asked to edit; it is focused without an error.
+    void editNodeOnCanvas(const QString& diagnosticField = {}, const QString& requestedField = {});
     void openNodeShader(const QString& shaderId, QWidget* editor);
     void renderEdges();
     void renderSource();
@@ -1178,6 +1213,11 @@ private:
     QLabel* mWorldFeatureDetail;
     /// Under the World features: the programs the presented preview runs, linked to source (code editor M7).
     RenderGraphPreviewSources* mPreviewSources;
+    RenderGraphSceneParticipationView* mSceneParticipation;
+    QString mParticipationObject;
+    QString mParticipationName;
+    QByteArray mParticipationIdentity;
+    QElapsedTimer mParticipationTimer;
     QTimer mPreviewSourcesRefresh;
     /// Features of the latest World extraction the drawing graph does not render; refreshed with the warning.
     graphics::renderer::WorldFeatureMask mUnrenderedWorldFeatures = 0;

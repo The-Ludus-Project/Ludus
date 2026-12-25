@@ -13,6 +13,7 @@
 #include "internal/world_play_sequence.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
+#include "internal/world_weather_start.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -160,6 +161,37 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
     }
     const QByteArray bytes(reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize()));
     outClimate = QJsonObject{{"bytes"_L1, QString::fromLatin1(bytes.toHex())}, {"sha256"_L1, ComputeDigest(bytes)}};
+    return true;
+}
+
+/// The manifest's starting weather: the state a session holds at the World's start, so Play loads it without a replay.
+/// Undefined when the World starts at its climate's baseline.
+bool EncodeWeatherStart(const WorldDocument& world,
+                        const QString& relativeWorld,
+                        QJsonValue& outStart,
+                        QString& outError)
+{
+    outStart = QJsonValue::Undefined;
+    if (world.Draft().contains(WORLD_WEATHER_START) == false)
+    {
+        return true;
+    }
+    gameplay::weather::WeatherSimulation simulation;
+    foundation::Array<uint8> state;
+    QString error;
+    if (TryMountWorldStartWeather(world.Draft(), simulation, error) == false)
+    {
+        outError = QStringLiteral("%1: %2").arg(relativeWorld, error);
+        return false;
+    }
+    if (simulation.TrySaveState(state) != gameplay::weather::WeatherSimulationStatus::Success)
+    {
+        outError = QStringLiteral("%1: the starting weather could not be stored. Choose it again in the Compare tab.")
+                       .arg(relativeWorld);
+        return false;
+    }
+    const QByteArray bytes(reinterpret_cast<const char*>(state.GetData()), static_cast<qsizetype>(state.GetSize()));
+    outStart = QJsonObject{{"bytes"_L1, QString::fromLatin1(bytes.toHex())}, {"sha256"_L1, ComputeDigest(bytes)}};
     return true;
 }
 
@@ -646,10 +678,11 @@ bool PreparePlayableWorld(const QString& root,
         outError = QStringLiteral("Choose a .luplay output file.");
         return false;
     }
-    const bool hasLoop = world.Draft().contains("ambience"_L1) == true;
+    QJsonValue weatherStart;
     QJsonObject zones;
     QStringList zoneWarnings;
-    if (CheckCancellation(cancelOrNull, outError) == false ||
+    if (EncodeWeatherStart(world, relativeWorld, weatherStart, outError) == false ||
+        CheckCancellation(cancelOrNull, outError) == false ||
         StageWorldAmbienceZones(root, destination, world.Draft(), zones, zoneWarnings, outError) == false)
     {
         return false;
@@ -662,19 +695,32 @@ bool PreparePlayableWorld(const QString& root,
         }
         manifest.insert("warnings"_L1, warnings);
     }
-    if (hasLoop == true || zones.isEmpty() == false)
+    const bool hasAmbience = world.Draft().contains("ambience"_L1);
+    const bool hasWeatherStart = weatherStart.isUndefined() == false;
+    const bool hasZones = zones.isEmpty() == false;
+    // Each version holds the members of the one before it, null when this World does not use them.
+    if (hasAmbience == true || hasWeatherStart == true || hasZones == true)
     {
-        QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
-        if (hasLoop == true && StageWorldAmbience(root, destination, binding, outError) == false)
+        QJsonValue ambience(QJsonValue::Null);
+        if (hasAmbience == true)
         {
-            return false;
+            QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
+            if (StageWorldAmbience(root, destination, binding, outError) == false)
+            {
+                return false;
+            }
+            ambience = binding;
         }
-        manifest.insert("version"_L1,
-                        static_cast<int32>(zones.isEmpty() == true ? format::PLAYABLE_WORLD_AMBIENCE_VERSION
-                                                                   : format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION));
-        manifest.insert("ambience"_L1, hasLoop == true ? QJsonValue(binding) : QJsonValue(QJsonValue::Null));
-        if (zones.isEmpty() == false)
+        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
+        manifest.insert("ambience"_L1, ambience);
+        if (hasWeatherStart == true || hasZones == true)
         {
+            manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_WEATHER_START_VERSION));
+            manifest.insert("weatherStart"_L1, hasWeatherStart == true ? weatherStart : QJsonValue(QJsonValue::Null));
+        }
+        if (hasZones == true)
+        {
+            manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION));
             manifest.insert("ambienceZones"_L1, zones);
         }
         if (lighting.isEmpty() == true)

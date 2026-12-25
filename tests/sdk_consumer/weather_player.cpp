@@ -46,6 +46,9 @@ constexpr WeatherOverrideCommand RAIN
     .BlendOutTicks = 4,
 };
 
+/// Weather the SDK-only check starts Play in: the storm preset held over the whole World.
+constexpr WeatherStart FIXTURE_START{ .Tick = 90, .HeldPresetId = 4 };
+
 bool LoadFixture(std::string_view path, first_person::PlayableSnapshot& outSnapshot) noexcept
 {
     Array<uint8> bytes;
@@ -57,6 +60,16 @@ bool LoadFixture(std::string_view path, first_person::PlayableSnapshot& outSnaps
     }
     if (path.empty() == true)
     {
+        WeatherSimulation start;
+        if (WeatherSimulation::TryMountAt(golden,
+                                          content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND,
+                                          0,
+                                          FIXTURE_START,
+                                          start) != WeatherSimulationStatus::Success ||
+            start.TrySaveState(outSnapshot.WeatherStart) != WeatherSimulationStatus::Success)
+        {
+            return false;
+        }
         outSnapshot.Climate = Move(golden);
         return true;
     }
@@ -259,6 +272,38 @@ bool Play(const first_person::PlayableSnapshot& snapshot, bool shouldRain, parsi
     inoutReport.Raw("}");
     return true;
 }
+/// Start Play as the first-person player does and report the weather it starts in; null at the climate's baseline.
+bool PlayStart(const first_person::PlayableSnapshot& snapshot, parsing::JsonWriter& inoutReport) noexcept
+{
+    if (snapshot.WeatherStart.IsEmpty() == true)
+    {
+        inoutReport.Raw("null");
+        return true;
+    }
+    first_person::PlayerSimulation session;
+    WeatherSample sample;
+    if (first_person::TryMountPlayableWeather(snapshot, session.Weather) != WeatherSimulationStatus::Success ||
+        session.Start(snapshot.Atmosphere) == false || session.GetElapsedTicks() != 0 ||
+        session.Weather.TrySample(PROBE_X_WORLD, PROBE_Z_WORLD, sample) != WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+    const uint64 startTick = session.GetTick();
+    const FixedArray<WeatherOverrideState, MAX_ACTIVE_WEATHER_OVERRIDES>& overrides =
+        session.Weather.GetState().ActiveOverrides;
+    inoutReport.Raw(R"({"tick":)");
+    inoutReport.Integer(startTick);
+    inoutReport.Raw(R"(,"preset":)");
+    inoutReport.Integer(overrides.IsEmpty() == true ? 0U : overrides[0].PresetId);
+    inoutReport.Raw(R"(,"precipitationUmPerHour":)");
+    inoutReport.Integer(static_cast<uint64>(GetRate(sample)));
+    inoutReport.Raw(R"(,"cloudTracer":)");
+    WriteVector(session.Weather.GetCloudDisplacementWorld(), inoutReport);
+    inoutReport.Raw("}");
+    // Play time begins at the start, and weather continues from it.
+    session.SetPaused(true);
+    return session.Step() == true && session.GetTick() == startTick + 1 && session.GetElapsedTicks() == 1;
+}
 } // namespace
 
 int main(int argumentCount, char** arguments)
@@ -297,6 +342,13 @@ int main(int argumentCount, char** arguments)
     report.Raw(R"(,"rain":)");
     if (Play(snapshot, true, report) == false)
     {
+        return 1;
+    }
+    report.Raw(R"(,"start":)");
+    if (PlayStart(snapshot, report) == false)
+    {
+        std::fputs("Play did not start in the saved weather. Choose it again in the World editor's Compare tab.\n",
+                   stderr);
         return 1;
     }
     if (WriteGustDelay(report) == false)

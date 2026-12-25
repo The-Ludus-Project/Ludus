@@ -22,7 +22,7 @@ struct PlayerAmbienceFrame final
     const PlayerAmbienceBinding& Binding;             ///< The World loop; its cue is empty without one.
     const PlayerAmbienceZones* ZonesOrNull = nullptr; ///< The World's ambience zones.
     gameplay::ambience::AmbienceListener Listener{};  ///< The player's head, with the time and weather there.
-    foundation::uint64 Tick = 0;                      ///< Simulation tick. A smaller one restarts the zones.
+    foundation::uint64 Tick = 0;                      ///< Ticks since Play started. A smaller one restarts the zones.
     /// Whether the World is on screen. A hosted launch waits for the Editor's session-local receipt.
     bool IsVisible = false;
     bool IsPaused = false; ///< Silences the zones and holds their loops. The World loop continues.

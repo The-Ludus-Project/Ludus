@@ -17,6 +17,7 @@
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/playable_world/playable_lighting.h>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/gameplay/world/light_flicker.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -152,6 +153,8 @@ struct PlayableSnapshot final
     foundation::Array<PlayerFluidSurface> FluidSurfaces; ///< Fluid surface settings.
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
+    /// Saved weather state Play starts in, checked against Climate; empty for the climate's authored baseline.
+    foundation::Array<foundation::uint8> WeatherStart;
     /// Optional cooked sequence bindings. Older readers discard the optional entity member.
     foundation::Array<PlayerSequenceBinding> Sequences;
     /// Lighting hash-matched to this snapshot. Empty when unavailable or rejected.
@@ -199,4 +202,13 @@ void DecodePlayableSnapshot(foundation::BorrowedView<const foundation::uint8> by
 /// Use the three-argument overload to distinguish an unsupported renderer from an unreadable file.
 [[nodiscard]] bool DecodePlayableSnapshot(foundation::BorrowedView<const foundation::uint8> bytes,
                                           PlayableSnapshot& outSnapshot) noexcept;
+
+/// Mount the snapshot's climate at Play's fixed tick rate in the weather the World starts in. The session's first tick
+/// is then WeatherSimulation::GetTick(), which is nonzero for a World with a starting weather, so measure elapsed Play
+/// time from it.
+/// @param snapshot Decoded snapshot with a climate.
+/// @param outWeather Replaced only on Success.
+/// @return InvalidArgument for a snapshot without a climate; otherwise the first failure of mounting or restoring.
+[[nodiscard]] gameplay::weather::WeatherSimulationStatus
+TryMountPlayableWeather(const PlayableSnapshot& snapshot, gameplay::weather::WeatherSimulation& outWeather) noexcept;
 } // namespace ludus::first_person

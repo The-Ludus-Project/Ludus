@@ -28,6 +28,7 @@ from . import render_graph_endpoints as endpoints
 from . import render_graph_pipeline as pipeline
 from . import render_graph_buffers as buffers
 from . import render_graph_scene as scene_bundle
+from . import render_graph_domains as domains
 from . import render_graph_ray as ray
 from . import render_graph_compute as compute
 from . import render_graph_upscale as upscale
@@ -210,10 +211,13 @@ def _validate_node(node, where):
         fields |= {"asset", "configuration"}
     elif kind == "Export":
         fields |= {"type"}
-    _keys(node, fields, where, ("overrides",) if kind == "Subgraph" else ())
+    _keys(node, fields, where, ("overrides",) if kind == "Subgraph" else ("domains",) if kind == "Scene" else ())
     _identifier(node["id"], where)
     _require(node["id"] != "input", "Schema", where, "input is reserved for interface ports")
-    if kind == "Switch":
+    if kind == "Scene":
+        if "domains" in node:
+            domains.validate(node["domains"], where + "/domains", sys.modules[__name__])
+    elif kind == "Switch":
         _integer(node["input_count"], 2, MAX_SWITCH_INPUTS, where + "/input_count")
         _integer(node["selected"], 1, node["input_count"], where + "/selected")
     elif kind == "Denoise":
@@ -937,6 +941,8 @@ class _Compiler:
     def __init__(self, library):
         self.library = library
         self.passes = []
+        # Declared domains by Scene origin, which every value of that Scene carries through subgraph interfaces.
+        self.scene_domains = {}
         self.resources = {}
         self.writers = set()
         self.latest = {}
@@ -1026,6 +1032,10 @@ class _Compiler:
                 inputs = {name: inputs[port] for name, port in input_mapping.items() if port in inputs}
                 kind = node['kind']
             if kind == "Scene":
+                if "domains" in node:
+                    self.scene_domains[where] = {"id": where, "source": self.library.label(path),
+                                                 "configuration": config["id"], "node": node["id"],
+                                                 "domains": node["domains"]}
                 outputs["scene"] = _Value("Scene", origin=where)
                 outputs["bakedLighting"] = _Value(scene_bundle.BAKED_LIGHTING, origin=where)
                 outputs.update({part: _Value(kind, origin=where, scene_data=1 << scene_bundle.PARTS.index(part))
@@ -1577,6 +1587,13 @@ def compile_script_candidates(path, *, configuration=None, root=None):
     return _compile_graph(path, configuration, root, links_scripts=False)
 
 
+def _plan_scene_domains(compiler):
+    """The declared domains of the one Scene the plan's passes read; empty when undeclared."""
+    origins = {entry["scene"] for entry in compiler.passes if "scene" in entry}
+    declared = [compiler.scene_domains[origin] for origin in sorted(origins) if origin in compiler.scene_domains]
+    return {"scene_domains": declared[0]} if len(origins) == 1 and declared else {}
+
+
 def _compile_graph(path, configuration, root, *, links_scripts=True):
     library, path = _library(path, root)
     asset = library.assets[path]
@@ -1614,6 +1631,7 @@ def _compile_graph(path, configuration, root, *, links_scripts=True):
                              for p in sorted(library.bytes, key=library.label)],
             "source": library.label(path), "activity": compiler.activity,
             **({"script_endpoints": config["script_endpoints"]} if "script_endpoints" in config else {}),
+            **_plan_scene_domains(compiler),
             "passes": compiler.passes, "resources": compiler.resources, "roots": compiler.roots,
             "cameras": compiler.cameras, "techniques": sorted(compiler.techniques),
             "checks_pending": ["ShaderBuild", "DeviceCapabilities", "SceneCoverage", "GpuExecution"]}
@@ -1677,6 +1695,9 @@ def _dump_resource_uses(plan):
 def dump_plan(plan):
     """Format the validated plan as readable text; includes source/instance IDs."""
     lines = [f"RG0 serial plan {plan['asset']}#{plan['configuration']} (contract only)"]
+    if 'scene_domains' in plan:
+        lines.append(f"Scene domains of {plan['scene_domains']['id']}:")
+        lines += ['    ' + line for line in domains.describe(plan['scene_domains']['domains'])]
     for ordinal, entry in enumerate(plan["passes"]):
         detail = " " + entry["configuration"] if entry["kind"] == "Raster" else ""
         lines.append(f"{ordinal:03} {entry['id']} {entry['kind']}{detail} [{entry['source']}#{entry['asset_configuration']}]")

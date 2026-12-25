@@ -10,6 +10,7 @@
 #include "internal/world_climate.h"
 #include "internal/world_coverage.h"
 #include "internal/world_demo_support.h"
+#include "internal/world_environment_comparison.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_map.h"
 #include "internal/world_material_creation.h"
@@ -17,6 +18,7 @@
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 #include "internal/world_visibility.h"
+#include "internal/world_weather_start.h"
 
 #include <ludus/content/content.h>
 #include <ludus/content/identity_records/migration_manifest.h>
@@ -1150,6 +1152,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("entities"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_AMBIENCE_ZONES),
@@ -1163,6 +1167,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("shared_coatings"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QString(WORLD_WEATHER_START),
+                                                     QString(WORLD_ENVIRONMENT_COMPARISON),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_AMBIENCE_ZONES),
@@ -1290,6 +1296,31 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         if (TryCookWorldClimate(climate, cooked, climateError) == false)
         {
             return Fail(error, QStringLiteral("World climate: %1").arg(climateError));
+        }
+    }
+    if (candidate.contains(WORLD_WEATHER_START) == true)
+    {
+        gameplay::weather::WeatherSimulation simulation;
+        QString startError;
+        if (mIsBuiltInSchema == false || TryMountWorldStartWeather(candidate, simulation, startError) == false)
+        {
+            return Fail(error,
+                        QStringLiteral("Starting weather: %1")
+                            .arg(mIsBuiltInSchema == false
+                                     ? QStringLiteral("it needs the built-in World schema. Remove the weather_start "
+                                                      "member or use the default World authoring contract.")
+                                     : startError));
+        }
+    }
+    if (candidate.contains(WORLD_ENVIRONMENT_COMPARISON) == true)
+    {
+        WorldEnvironmentComparison comparison;
+        QString comparisonError;
+        if (TryReadWorldEnvironmentComparison(candidate.value(WORLD_ENVIRONMENT_COMPARISON),
+                                              comparison,
+                                              comparisonError) == false)
+        {
+            return Fail(error, comparisonError);
         }
     }
     const QJsonValue sharedCoatings = candidate.value(QStringLiteral("shared_coatings"));
@@ -2788,7 +2819,7 @@ bool WorldDocument::SetAmbienceZones(const QJsonObject& member, QString& outErro
     }
     return commit(candidate, outError, "Edit Ambience Zones");
 }
-bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
+bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart)
 {
     QJsonObject candidate = Draft_;
     if (climate.isUndefined() == true)
@@ -2803,7 +2834,67 @@ bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
     {
         candidate.insert(WORLD_CLIMATE, ReviseWorldClimate(Draft_.value(WORLD_CLIMATE), climate.toObject()));
     }
+    if (shouldRemoveWeatherStart == true)
+    {
+        candidate.remove(WORLD_WEATHER_START);
+    }
     return commit(candidate, outError, "Edit Climate");
+}
+bool WorldDocument::CanKeepWeatherStart(const QJsonValue& climate) const
+{
+    if (Draft_.contains(WORLD_WEATHER_START) == false)
+    {
+        return true;
+    }
+    QJsonObject candidate = Draft_;
+    if (climate.isUndefined() == true)
+    {
+        candidate.remove(WORLD_CLIMATE);
+    }
+    else
+    {
+        candidate.insert(WORLD_CLIMATE, climate);
+    }
+    gameplay::weather::WeatherSimulation simulation;
+    QString error;
+    return TryMountWorldStartWeather(candidate, simulation, error);
+}
+bool WorldDocument::SetEnvironmentStart(const WorldEnvironmentState& state, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    const QJsonValue start = MakeWorldWeatherStart(state.Weather);
+    if (candidate.contains(WORLD_CLIMATE) == false || start.isUndefined() == true)
+    {
+        candidate.remove(WORLD_WEATHER_START);
+    }
+    else
+    {
+        candidate.insert(WORLD_WEATHER_START, start);
+    }
+    SetWorldEarthTime(state.UtcDays, candidate);
+    return commit(candidate, outError, "Set Starting Environment");
+}
+bool WorldDocument::ClearWeatherStart(QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    candidate.remove(WORLD_WEATHER_START);
+    return commit(candidate, outError, "Clear Starting Weather");
+}
+bool WorldDocument::SetEnvironmentComparison(const WorldEnvironmentComparison& comparison,
+                                             QString& outError,
+                                             const char* commandName)
+{
+    QJsonObject candidate = Draft_;
+    const QJsonValue member = MakeWorldEnvironmentComparison(comparison);
+    if (member.isUndefined() == true)
+    {
+        candidate.remove(WORLD_ENVIRONMENT_COMPARISON);
+    }
+    else
+    {
+        candidate.insert(WORLD_ENVIRONMENT_COMPARISON, member);
+    }
+    return commit(candidate, outError, commandName);
 }
 QJsonObject WorldDocument::ScenePlacement(const QJsonObject& entity) const
 {

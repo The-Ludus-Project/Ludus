@@ -374,6 +374,19 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         Output_->setTextCursor(result);
         Output_->centerCursor();
     });
+    connect(World_, &WorldWorkspace::RenderParticipationRequested, this, [this](const QString& entity) {
+        showToolWindow(mRenderPreviewDock);
+        Renderer_->ShowObjectParticipation(entity, World_->Document().GetQualifiedEntityName(entity));
+    });
+    connect(Renderer_, &RendererWorkspace::WorldObjectRequested, this, [this](const QString& entity) {
+        static_cast<void>(mDocuments->OpenDocument(World_));
+        if (World_->SelectEntity(entity) == false)
+        {
+            StatusLabel_->setText(QStringLiteral("The open World no longer has %1. Choose another object and Show "
+                                                 "Render Participation.")
+                                      .arg(entity));
+        }
+    });
     connect(Scripts_, &ScriptWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
     connect(Scripts_, &ScriptWorkspace::CookDiagnosticsChanged, this, [this]() {
         mErrorList->ReplaceEntries(ErrorListProducer::ScriptCook, Scripts_->GetCookEntries());

@@ -629,7 +629,7 @@ an adjacent `ambience-<revision>` directory with a two-entry catalog, music defi
 source. Keep that directory beside the snapshot when copying it to the standalone player.
 World Release includes it under app resources. The player streams from that copy, so it can
 run without the original project. Older snapshots and Worlds without a binding stay silent.
-Version 13 snapshots add [ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented),
+Version 14 snapshots add [ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented),
 which play different cues in different places beside this loop.
 
 To check playback on a Mac, use a disposable project with an empty content directory.

@@ -988,7 +988,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 }
                 ShowDoorPrompt(native, DoorPrompt::Repair);
             }
-            simulationSeconds = static_cast<float64>(world.Simulation.GetTick()) * TICK_SECONDS;
+            simulationSeconds = static_cast<float64>(world.Simulation.GetElapsedTicks()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
             {
                 stagedPickupOrNull = pickupOrNull;
@@ -1201,7 +1201,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 .Listener = MakeAmbienceListener(world.Simulation,
                                                  world.EyeWorld,
                                                  ComputeAmbienceHour(world.Snapshot, stagedUtcDays)),
-                .Tick = world.Simulation.GetTick(),
+                .Tick = world.Simulation.GetElapsedTicks(),
                 .IsVisible = hasVisibleFrame,
                 .IsPaused = isPaused,
                 .ShouldWaitForCues = isWalk,

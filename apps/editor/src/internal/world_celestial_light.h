@@ -95,6 +95,10 @@ void CopyWorldEarthObserver(const QJsonObject& source, QJsonObject& inoutLight);
 /// @param editedIndex Index in `entities` of the edited entity.
 /// @param inoutWorld The World after the edit.
 void LiftWorldEarthObserver(const QJsonObject& previousWorld, qsizetype editedIndex, QJsonObject& inoutWorld);
+/// Set the date and time that the World's Earth lights share, storing the observer in the World root member.
+/// A World without an Earth light is unchanged.
+/// @param utcDays Fractional UTC days since 2000-01-01 12:00 UTC, within the Earth date range.
+void SetWorldEarthTime(foundation::float64 utcDays, QJsonObject& inoutWorld);
 /// True when a root WORLD_EARTH_OBSERVER value has only WORLD_EARTH_OBSERVER_PROPERTIES members: numbers
 /// within the Earth date and coordinate ranges, a well-formed time zone identifier, and valid cycle settings.
 [[nodiscard]] bool IsWorldEarthObserverValid(const QJsonValue& value);

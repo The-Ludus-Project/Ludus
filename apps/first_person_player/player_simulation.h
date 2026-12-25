@@ -31,6 +31,12 @@ public:
     {
         return mTick;
     }
+    /// Fixed ticks since Start. A World with a starting weather begins at that weather's tick, so clocks that measure
+    /// Play time (sky, sequences, light flicker) use this count instead of GetTick.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetElapsedTicks() const noexcept
+    {
+        return mTick - mStartTick;
+    }
 
     /// Wind that presentation shows at a World position on the current tick, from a snapshot captured there.
     /// @return World metres per second; zero without a climate.
@@ -58,5 +64,6 @@ private:
     foundation::usize mEventCount = 0;
     gameplay::world::TickDriver mDriver;
     foundation::uint64 mTick = 0;
+    foundation::uint64 mStartTick = 0;
 };
 } // namespace ludus::first_person

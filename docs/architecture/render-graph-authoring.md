@@ -1270,7 +1270,10 @@ distinct roles; unexpected duplication within a role is diagnosed unless the
 author declares additive/compositional participation.
 
 Report Covered, Unsupported (reason and rejected route), Conflicting, or
-IntentionallyExcluded. Ordinary visibility/occlusion culling is an execution
+IntentionallyExcluded, and Unknown or Pending where the declarations or the
+stream do not settle it. A Scene
+[declares its classes per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+Ordinary visibility/occlusion culling is an execution
 outcome, not proof of an unsupported layout. Report against graph, scene, view,
 material/schema and capability revisions; streaming/new content invalidates
 affected coverage. Cache by compatible render signature and update changed

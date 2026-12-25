@@ -20,6 +20,7 @@
 #include "internal/render_graph_scene_resources.h"
 #include "internal/render_graph_upscale.h"
 #include "internal/render_graph_world_features.h"
+#include "internal/scene_participation.h"
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -117,6 +118,21 @@ Status CreateRayStorageTarget(rhi::DeviceHandle device,
                                                   outTexture);
 }
 
+bool ArePendingMembersValid(BorrowedView<const ScenePendingMember> members) noexcept
+{
+    if (members.IsValid() == false || members.GetSize() > format::MAX_ITEMS)
+    {
+        return false;
+    }
+    for (const ScenePendingMember& member : members)
+    {
+        if (member.SourceId == 0 || static_cast<usize>(member.Class) >= format::SCENE_CLASS_COUNT)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
@@ -657,6 +673,10 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
         {
             return Status::InvalidDescription;
         }
+    }
+    if (internal::AreSceneDomainsConsistent(plan.Passes) == false)
+    {
+        return Status::InvalidDescription;
     }
     for (usize passIndex = 0; passIndex < plan.Passes.GetSize(); ++passIndex)
     {
@@ -1407,6 +1427,9 @@ struct RenderGraph::State final
         uint64 Revision = 0;
         uint64 ContentRevision = 0;
         uint64 DeferredAttachmentBytes = 0;
+        internal::SceneMemberTablePtr Members;
+        /// What the latest encoded frame of this scene did with each pass.
+        StaticArray<ScenePassActivity, format::MAX_PASSES> Activities{};
         RenderGraphSceneRevisions Revisions{};
         /// Atmosphere of the ray camera the World-feature tables were resolved from (internal::AreRayAtmospheresEqual).
         AtmosphereDescription RayAtmosphere{};
@@ -1694,6 +1717,13 @@ struct RenderGraph::State final
         PendingCamera.Reset();
         return Status::Ready;
     }
+    internal::SceneRoleRules RoleRules;
+    /// Members of the latest Update, kept when it is refused; shared with the scene that Update prepared.
+    internal::SceneMemberTablePtr LatestMembers;
+    uint64 LatestRevision = 0;
+    /// Item copies with the Scene's excluded classes marked, for raster passes and for the shared ray scene.
+    Array<RenderGraphItem> RasterItems;
+    Array<RenderGraphItem> RayItems;
     StaticArray<RenderGraphCoverageRecord, MAX_COVERAGE> Coverage{};
     usize CoverageCount = 0;
     RenderGraphReport Report{};
@@ -1719,6 +1749,7 @@ struct RenderGraph::State final
         StaticArray<RayLaunchSize, format::MAX_PASSES> LaunchSizes{};
         Status Result = Status::CapacityExceeded;
         RenderGraphReport Report{};
+        internal::SceneMemberTablePtr Members;
     };
     StaticArray<RefusedScene, REFUSED_SCENE_CAPACITY> RefusedScenes{};
     /// Entry the next refusal overwrites once every entry is in use.
@@ -1757,6 +1788,7 @@ struct RenderGraph::State final
             .LaunchSizes = scene.LaunchSizes,
             .Result = result,
             .Report = Report,
+            .Members = scene.Members,
         };
     }
     /// Step the running Poll or Update has reached; Poll and Update record it when they fail.
@@ -2174,8 +2206,16 @@ struct RenderGraph::State final
         RecordingStatus = Current->Probes.Encode(surface);
         for (usize pass = 0; pass < Header.PassCount && RecordingStatus == Status::Ready; ++pass)
         {
-            const rhi::GpuScope scope(Device, PassScopes[pass]);
             const format::Pass& operation = Passes[pass];
+            if (CanSkipEmptyPass(pass) == true)
+            {
+                // An unchanged image is this pass's complete output, so the frame still counts as drawn.
+                HasAttemptedDraw = true;
+                Current->Activities[pass] = ScenePassActivity::SkippedEmpty;
+                continue;
+            }
+            Current->Activities[pass] = ScenePassActivity::Encoded;
+            const rhi::GpuScope scope(Device, PassScopes[pass]);
             if (Execution != RenderGraphExecution::Direct)
             {
                 // PrepareEncoding lowered the whole admitted plan between frames; the RHI opens one nested scope
@@ -2262,6 +2302,34 @@ struct RenderGraph::State final
                     : GetContext(operation.Program).DrawView(Current->Views[pass], description);
         }
         return RecordingStatus;
+    }
+    /// Members of one extraction with the cameras and revision it was last given.
+    struct SceneMembersView final
+    {
+        const internal::SceneMemberTable* TableOrNull = nullptr;
+        BorrowedView<const ViewDescription> Cameras;
+        uint64 Revision = 0;
+    };
+    [[nodiscard]] SceneMembersView GetMembers(SceneExtraction extraction) const noexcept
+    {
+        if (extraction == SceneExtraction::Drawing)
+        {
+            return Current.Get() == nullptr ? SceneMembersView{}
+                                            : SceneMembersView{Current->Members.Get(),
+                                                               {Current->Cameras.GetData(), Header.CameraCount},
+                                                               Current->Revision};
+        }
+        return {LatestMembers.Get(), {AdmittedCameras.GetData(), Header.CameraCount}, LatestRevision};
+    }
+    /// Whether the drawing scene gives a raster pass nothing to draw and the pass would leave its attachments
+    /// unchanged. Lit profiles compose more than draws, and visibility producers belong to the ray sequence.
+    [[nodiscard]] bool CanSkipEmptyPass(usize pass) const noexcept
+    {
+        const format::Pass& operation = Passes[pass];
+        return Execution == RenderGraphExecution::Direct && HasForwardProfile() == false &&
+               format::IsImageTechnique(operation.Program) == false &&
+               operation.Program != format::Technique::RayTracing && Current->Counts[pass] == 0 &&
+               internal::IsDeadWithoutDraws(operation) == true && IsVisibilityProducer(pass) == false;
     }
     /// Whether a raster pass produces the visibility pair of the ray pass after it or after the next producer.
     [[nodiscard]] bool IsVisibilityProducer(usize pass) const noexcept
@@ -3389,6 +3457,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         }
     }
     candidate->Programs = programs;
+    candidate->RoleRules.Resolve(plan.Passes, programs, candidate->HasForwardProfile());
     candidate->Programs.RecipeKeys = {};
     if (programs.RecipeKeys.IsValid() == false)
     {
@@ -4247,11 +4316,13 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     const bool hasRayPasses = state.IsUsed[static_cast<usize>(format::Technique::RayTracing)];
-    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Voxels.IsEmpty() == false && hasRayPasses == false)
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Voxels.IsEmpty() == false && hasRayPasses == false &&
+        state.RoleRules.IsReceiverExcluded(format::SceneClass::Voxel) == false)
     {
         unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::VoxelGrids);
     }
-    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && hasRayPasses == false)
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false &&
+        hasRayPasses == false && state.RoleRules.IsReceiverExcluded(format::SceneClass::Analytic) == false)
     {
         unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::AnalyticSurfaces);
     }
@@ -4335,6 +4406,8 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return Status::NotReady;
         }
+        state.LatestMembers = state.Current->Members;
+        state.LatestRevision = sceneRevision;
         state.Step = RenderGraphFailureStage::ScenePreparation;
         const Status prepared = state.PrepareCameras(cameras, sceneRevision, footprint);
         if (prepared != Status::IdentityExhausted || meshes.IsEmpty() == true)
@@ -4379,6 +4452,8 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         if (isSameExtent == true)
         {
             State::Scene& pending = *state.Pending;
+            state.LatestMembers = pending.Members;
+            state.LatestRevision = sceneRevision;
             pending.HasQueuedCameras = true;
             for (usize cameraIndex = 0; cameraIndex < cameras.GetSize(); ++cameraIndex)
             {
@@ -4419,6 +4494,8 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         if (isSameExtent == true)
         {
             state.Step = RenderGraphFailureStage::RayScene;
+            state.LatestMembers = refused.Members;
+            state.LatestRevision = sceneRevision;
             state.Report = refused.Report;
             state.Report.SceneRevision = sceneRevision;
             outReport = state.Report;
@@ -4453,6 +4530,37 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 return Status::InvalidDescription;
             }
         }
+    }
+    if (sceneInputsOrNull != nullptr && ArePendingMembersValid(sceneInputsOrNull->PendingMembers) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    if (internal::TryMakeSceneMembers(meshes,
+                                      items,
+                                      sceneInputsOrNull,
+                                      hasRevisions == true ? revisions.Geometry : 0,
+                                      state.LatestMembers,
+                                      state.LatestMembers) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    state.LatestRevision = sceneRevision;
+    // Classes the Scene excludes become per-item exclusions, separately for what the camera sees and for the scene the
+    // ray passes share. A marked copy cannot outlive this call, so it is not offered to a retained preparation.
+    const BorrowedView<const RenderGraphItem> submittedItems = items;
+    BorrowedView<const RenderGraphItem> rayItems = items;
+    if (internal::ApplySceneExclusions(state.RoleRules,
+                                       internal::SceneExclusionScope::RayScene,
+                                       submittedItems,
+                                       state.RayItems,
+                                       rayItems) == false ||
+        internal::ApplySceneExclusions(state.RoleRules,
+                                       internal::SceneExclusionScope::Raster,
+                                       submittedItems,
+                                       state.RasterItems,
+                                       items) == false)
+    {
+        return Status::OutOfMemory;
     }
     state.CoverageCount = 0;
     state.Report = {};
@@ -4564,21 +4672,26 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         state.LastRejection = RenderGraphSceneRejection::Coverage;
         return Status::Unsupported;
     }
-    // A ray through an unserved surface would show the scene behind it, so reject before any dispatch.
+    // A ray through an unserved surface would show the scene behind it, so reject before any dispatch unless the Scene
+    // excludes the class from every role the rays use.
+    const bool isAnalyticExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Analytic);
+    const bool isVoxelExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Voxel);
     if (sceneInputsOrNull != nullptr && hasRayPasses == true)
     {
         if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false || sceneInputsOrNull->Voxels.IsValid() == false)
         {
             return Status::InvalidDescription;
         }
-        if (sceneInputsOrNull->Voxels.IsEmpty() == false && state.Programs.HasVoxelQueries == false)
+        if (sceneInputsOrNull->Voxels.IsEmpty() == false && state.Programs.HasVoxelQueries == false &&
+            isVoxelExcluded == false)
         {
             state.LastRejection = RenderGraphSceneRejection::VoxelProvider;
             state.Report.SceneDiagnostics.ErrorSourceId = sceneInputsOrNull->Voxels[0].SourceId;
             outReport = state.Report;
             return Status::Unsupported;
         }
-        if (sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && state.Programs.HasAnalyticQueries == false)
+        if (sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && state.Programs.HasAnalyticQueries == false &&
+            isAnalyticExcluded == false)
         {
             state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
             state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::MissingProvider;
@@ -4596,6 +4709,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     candidate->OwnerOrNull = &state;
     candidate->MeshCount = meshes.GetSize();
     candidate->Revision = sceneRevision;
+    candidate->Members = state.LatestMembers;
     candidate->ContentRevision = contentRevision;
     candidate->Revisions = revisions;
     candidate->RayAtmosphere = rayAtmosphere;
@@ -4895,7 +5009,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     const StaticArray<format::Resource, format::MAX_RESOURCES>& preparingResources =
         state.Resizing.Get() != nullptr ? state.Resizing->Resources : state.Resources;
     RenderGraphSceneDescription rayScene{meshes,
-                                         items,
+                                         rayItems,
                                          sceneInputsOrNull != nullptr && state.Programs.HasSceneShaderInterface == true
                                              ? *sceneInputsOrNull
                                              : SceneShaderInputs{},
@@ -4903,10 +5017,11 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                                          policy == RenderGraphCoveragePolicy::DiagnosticColor,
                                          &state.Report.SceneDiagnostics,
                                          sceneRevision};
-    rayScene.InputRetentionOrNull =
-        state.InputRetention.RetainOrNull != nullptr && state.InputRetention.ReleaseOrNull != nullptr
-            ? &state.InputRetention
-            : nullptr;
+    rayScene.InputRetentionOrNull = rayItems.GetDataOrNull() == submittedItems.GetDataOrNull() &&
+                                            state.InputRetention.RetainOrNull != nullptr &&
+                                            state.InputRetention.ReleaseOrNull != nullptr
+                                        ? &state.InputRetention
+                                        : nullptr;
     state.Step = RenderGraphFailureStage::WorldTables;
     if (hasWorldTables == true)
     {
@@ -4923,6 +5038,14 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         rayScene.Inputs = state.WorldTables.GetInputs();
         rayScene.AtmosphereSkyTable = state.WorldTables.GetSkyTable();
         rayScene.AerialPerspectiveTable = state.WorldTables.GetAerialPerspectiveTable();
+    }
+    if (isAnalyticExcluded == true)
+    {
+        rayScene.Inputs.AnalyticSurfaces = {};
+    }
+    if (isVoxelExcluded == true)
+    {
+        rayScene.Inputs.Voxels = {};
     }
     state.Step = RenderGraphFailureStage::LightTransformer;
     if (state.Model.Get() != nullptr)
@@ -5227,6 +5350,55 @@ Status RenderGraph::GetPipelineReport(RenderGraphPipelineReport& outReport) cons
 bool RenderGraph::CanUseReverseDepth() const noexcept
 {
     return mState.Get() != nullptr && mState->CanUseReverseDepth() == true;
+}
+bool RenderGraph::GetSceneParticipation(
+    SceneExtraction extraction,
+    uint64 sourceId,
+    StaticArray<SceneParticipationRecord, format::SCENE_ROLE_COUNT>& outRecords) const noexcept
+{
+    const State::SceneMembersView view =
+        mState.Get() != nullptr ? mState->GetMembers(extraction) : State::SceneMembersView{};
+    if (view.TableOrNull == nullptr)
+    {
+        return false;
+    }
+    for (const internal::SceneMember& member : view.TableOrNull->Members)
+    {
+        if (member.SourceId != sourceId)
+        {
+            continue;
+        }
+        for (usize role = 0; role < format::SCENE_ROLE_COUNT; ++role)
+        {
+            outRecords[role] = internal::GetMemberParticipation(mState->RoleRules,
+                                                                member,
+                                                                static_cast<format::SceneRole>(role),
+                                                                view.Cameras);
+        }
+        return true;
+    }
+    return false;
+}
+SceneParticipationReport RenderGraph::GetSceneParticipationReport(SceneExtraction extraction) const noexcept
+{
+    const State::SceneMembersView view =
+        mState.Get() != nullptr ? mState->GetMembers(extraction) : State::SceneMembersView{};
+    if (view.TableOrNull == nullptr)
+    {
+        return {};
+    }
+    SceneParticipationReport report =
+        internal::MakeParticipationReport(mState->RoleRules, *view.TableOrNull, view.Cameras, mState->Header.PassCount);
+    report.SceneRevision = view.Revision;
+    // The latest update shares its table with the drawing scene until its content changes.
+    if (mState->Current.Get() != nullptr && mState->Current->Members.Get() == view.TableOrNull)
+    {
+        for (usize pass = 0; pass < mState->Header.PassCount; ++pass)
+        {
+            report.Passes[pass].Activity = mState->Current->Activities[pass];
+        }
+    }
+    return report;
 }
 BorrowedView<const RenderGraphCoverageRecord> RenderGraph::GetCoverage() const noexcept
 {

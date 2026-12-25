@@ -665,8 +665,14 @@ void MainWindow::BuildUi()
     // The render-graph preview shows the World viewport through the open graph.
     mRenderPreviewDock->setObjectName(QStringLiteral("renderPreviewDock"));
     mRenderPreviewDock->setWindowIcon(GetEditorIcon(EditorIcon::RenderGraph));
-    QWidget* renderPreview = Renderer_->TakePreviewPanel(mRenderPreviewDock);
+    // Scrolls, because an object's scene participation can be taller than the dock.
+    QScrollArea* renderPreview = new QScrollArea(mRenderPreviewDock);
+    renderPreview->setObjectName(QStringLiteral("renderPreviewScroll"));
+    renderPreview->setFrameShape(QFrame::NoFrame);
+    renderPreview->setWidgetResizable(true);
+    renderPreview->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     renderPreview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    renderPreview->setWidget(Renderer_->TakePreviewPanel(renderPreview));
     mRenderPreviewDock->setWidget(renderPreview);
 
     mProjectExplorerDock->setObjectName(QStringLiteral("projectExplorerDock"));

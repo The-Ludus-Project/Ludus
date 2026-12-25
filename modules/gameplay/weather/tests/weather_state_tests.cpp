@@ -235,3 +235,108 @@ TEST_CASE("A save from before the cloud displacement restores with a zero displa
     CHECK(restored.GetState().PendingCommands.GetSize() == original.GetState().PendingCommands.GetSize());
     CHECK(restored.GetCloudDisplacementWorld() == ludus::foundation::math::Vector3d{});
 }
+
+TEST_CASE("A start replays accumulated weather to the state a session reaches by advancing", "[weather][state][start]")
+{
+    const Climate climate = LoadGolden();
+    for (const uint32 tick : {0U, 1U, 7U, 40U, 333U, 2000U})
+    {
+        CAPTURE(tick);
+        WeatherSimulation session = Mount(climate);
+        (void)Advance(session, tick);
+        WeatherSimulation started;
+        REQUIRE(WeatherSimulation::TryMountAt(climate,
+                                              weather_testing::GOLDEN_TICKS_PER_SECOND,
+                                              42,
+                                              { .Tick = tick },
+                                              started) == WeatherSimulationStatus::Success);
+        CHECK(Save(started) == Save(session));
+    }
+}
+
+TEST_CASE("A start holds its preset from the baseline until its override is released", "[weather][state][start]")
+{
+    const Climate climate = LoadGolden();
+    WeatherSimulation schedule;
+    WeatherSimulation storm;
+    constexpr uint32 START_TICK = 50;
+    REQUIRE(WeatherSimulation::TryMountAt(climate,
+                                          weather_testing::GOLDEN_TICKS_PER_SECOND,
+                                          42,
+                                          { .Tick = START_TICK },
+                                          schedule) == WeatherSimulationStatus::Success);
+    REQUIRE(WeatherSimulation::TryMountAt(climate,
+                                          weather_testing::GOLDEN_TICKS_PER_SECOND,
+                                          42,
+                                          { .Tick = START_TICK, .HeldPresetId = STORM },
+                                          storm) == WeatherSimulationStatus::Success);
+    uint32 stormIndex = 0;
+    REQUIRE(climate.TryFindPresetIndex(STORM, stormIndex) == true);
+    WeatherSample sample;
+    REQUIRE(storm.TrySample(0, 0, sample) == WeatherSimulationStatus::Success);
+    CHECK(sample.Channels == climate.GetPresets()[stormIndex].Channels);
+    CHECK(storm.GetState().CloudDisplacement != schedule.GetState().CloudDisplacement);
+
+    // The saved start restores, also at the baseline tick, and continues like the simulation it came from.
+    WeatherSimulation baseline;
+    REQUIRE(WeatherSimulation::TryMountAt(climate,
+                                          weather_testing::GOLDEN_TICKS_PER_SECOND,
+                                          42,
+                                          { .HeldPresetId = STORM },
+                                          baseline) == WeatherSimulationStatus::Success);
+    for (WeatherSimulation* source : {&baseline, &storm})
+    {
+        const Array<uint8> bytes = Save(*source);
+        CHECK(bytes.GetSize() <= MAX_WEATHER_STATE_BYTES);
+        WeatherSimulation restored = Mount(climate);
+        REQUIRE(restored.TryLoadState({bytes.GetData(), bytes.GetSize()}) == WeatherSimulationStatus::Success);
+        (void)Advance(restored, 25);
+        (void)Advance(*source, 25);
+        CHECK(Save(restored) == Save(*source));
+    }
+
+    // Releasing the start's override returns the session to the schedules.
+    REQUIRE(storm.TrySubmit(
+    {
+        .Action = WeatherOverrideAction::Release,
+        .OverrideId = WEATHER_START_OVERRIDE_ID,
+        .ApplyTick = storm.GetTick() + 1,
+    }) == WeatherSimulationStatus::Success);
+    (void)Advance(storm, 1);
+    WeatherSample scheduled;
+    REQUIRE(storm.TryPreview(WeatherPreviewMode::Authored, storm.GetTick(), 0, 0, scheduled) ==
+            WeatherSimulationStatus::Success);
+    REQUIRE(storm.TrySample(0, 0, sample) == WeatherSimulationStatus::Success);
+    CHECK(sample.Channels == scheduled.Channels);
+}
+
+TEST_CASE("A start holds its preset inside one region", "[weather][state][start]")
+{
+    const Climate climate = LoadGolden();
+    REQUIRE(climate.GetRegions().GetSize() != 0);
+    const format::WeatherRegionRecord& region = climate.GetRegions()[0];
+    WeatherSimulation started;
+    REQUIRE(WeatherSimulation::TryMountAt(climate,
+                                          weather_testing::GOLDEN_TICKS_PER_SECOND,
+                                          42,
+                                          { .Tick = 5, .HeldPresetId = STORM, .RegionId = region.Id },
+                                          started) == WeatherSimulationStatus::Success);
+    REQUIRE(started.GetState().ActiveOverrides.GetSize() == 1);
+    CHECK(started.GetState().ActiveOverrides[0].IsGlobal == false);
+    CHECK(started.GetState().ActiveOverrides[0].FootprintWorld == region.BoundsWorld);
+}
+
+TEST_CASE("A start the climate cannot honour leaves the simulation unchanged", "[weather][state][start]")
+{
+    const Climate climate = LoadGolden();
+    WeatherSimulation simulation = MakeBusySimulation(climate);
+    const Array<uint8> before = Save(simulation);
+    const auto mount = [&climate, &simulation](const WeatherStart& start) {
+        return WeatherSimulation::TryMountAt(climate, weather_testing::GOLDEN_TICKS_PER_SECOND, 42, start, simulation);
+    };
+    constexpr uint32 MISSING_ID = 9999;
+    CHECK(mount({ .Tick = MAX_WEATHER_START_TICK + 1 }) == WeatherSimulationStatus::InvalidArgument);
+    CHECK(mount({ .HeldPresetId = MISSING_ID }) == WeatherSimulationStatus::UnknownPreset);
+    CHECK(mount({ .HeldPresetId = STORM, .RegionId = MISSING_ID }) == WeatherSimulationStatus::InvalidArgument);
+    CHECK(Save(simulation) == before);
+}

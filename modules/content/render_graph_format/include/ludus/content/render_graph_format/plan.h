@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/compiler.h>
 
 #include <ludus/content/render_graph_format/scene_data.h>
+#include <ludus/content/render_graph_format/scene_domains.h>
 #include <ludus/foundation/base/types.h>
 
 /// @file
@@ -348,7 +349,22 @@ struct Pass final
     /// Filter of the pass's finished color, after its display conversion and overlays. Off except for a clustered
     /// deferred ColorAndDepth pass; see IsAntialiasingAdmitted.
     SpatialAntialiasing Antialiasing = SpatialAntialiasing::Off;
+    /// Declared per-role domains of the Scene the pass reads (scene_domains.h); equal in every scene pass of a plan,
+    /// which reads one Scene. Zero when the Scene declares none, and in image operations.
+    foundation::uint32 SceneIntent = 0;
+    /// Classes the pass serves per role with their quality (scene_domains.h). Zero when the cooker recorded none.
+    foundation::uint32 SceneService = 0;
 };
+/// Whether a pass's scene words are both zero, or both known on a scene pass.
+[[nodiscard]] LUDUS_INLINE constexpr bool AreSceneDomainsAdmitted(const Pass& pass) noexcept
+{
+    if (pass.SceneIntent == 0 && pass.SceneService == 0)
+    {
+        return true;
+    }
+    return IsImageTechnique(pass.Program) == false && pass.SceneIntent != 0 && pass.SceneService != 0 &&
+           IsSceneIntentAdmitted(pass.SceneIntent) == true && IsSceneServiceAdmitted(pass.SceneService) == true;
+}
 /// Whether a pass may filter its finished image: Off anywhere, or a known mode on a ColorAndDepth pass that clears its
 /// color. Any other mode also needs the clustered deferred profile, which owns the filter; that program check belongs
 /// to its consumer.

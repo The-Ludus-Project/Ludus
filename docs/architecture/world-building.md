@@ -143,7 +143,10 @@ can continue independently across Worlds.
 the preview calendar, region, tick and overrides. Replay accumulated effects
 such as snow from a compatible state, or label them unavailable. Reset restores
 the previous presentation. Making the preview the starting state is a
-separate undoable edit. A transient storm never recooks the forest.
+separate undoable edit. A transient storm never recooks the forest. The
+[Compare tab](../modules/gameplay/weather.md#compare-seasons-and-weather)
+implements this for calendar, weather and clouds; wet surfaces, snow and
+seasonal foliage are listed there as not simulated.
 
 ### Spatial ambience zones (WB10, implemented)
 
@@ -244,7 +247,7 @@ from the device or the recording.
 `Ludus::ContentAmbience` owns the zone document, `Ludus::ProceduralAmbience`
 generation, and `Ludus::GameplayAmbience` the mix and the route. The first-person
 player's frame loop supplies the listener and the elapsed simulation ticks. Zones
-are stored in the World's `ambienceZones` member and in version 13 snapshots.
+are stored in the World's `ambienceZones` member and in version 14 snapshots.
 
 Tests cover the generated valley, both walking directions, overlap, silence, missing
 cues, pause, restart, voice pressure and equal decisions from a prepared World and

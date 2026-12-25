@@ -2113,7 +2113,11 @@ must verify that separately. Asset kinds prevent choosing a sound for a mesh fie
 
 The world root has `schema` (the schema's stable ID) and `entities`. A default
 World may also have `mapAreas`, the named areas of
-[the World Map](#plan-a-world-on-the-map). An entity has
+[the World Map](#plan-a-world-on-the-map), `environment_comparison`, the states
+and route of [the Compare tab](../modules/gameplay/weather.md#compare-seasons-and-weather),
+and `weather_start`, the
+[starting weather](../modules/gameplay/weather.md#choose-the-starting-weather).
+An entity has
 `id`, `name` and `components`, an object keyed by component ID; each value is an
 object keyed by property ID. Every attached component supplies every declared
 property. Required components are present on every entity. An imported mesh may

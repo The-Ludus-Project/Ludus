@@ -13,7 +13,9 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_sampled_heights.h"
+#include "internal/world_weather_start.h"
 #include "internal/world_workspace.h"
+#include "world_climate_fixture.h"
 #if defined(LUDUS_EDITOR_AMBIENCE_AUDITION)
 #    include "ambience_trace.h"
 #    include "ambience_zone_playback.h"
@@ -25,6 +27,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
+#include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -395,6 +398,35 @@ TEST_CASE("Preparing a World stages every zone cue and names the zone to repair"
                 snapshot) == true);
     CHECK(snapshot.Ambience.Cue == "music/room");
     CHECK(snapshot.AmbienceZones.Zones.Zones.GetSize() == 2);
+    CHECK(snapshot.WeatherStart.IsEmpty() == true);
+
+    // A starting weather is kept beside the zones, with and without the World loop.
+    constexpr uint64 START_TICK = 90;
+    REQUIRE(project.World.SetClimate(tests::MakeGoldenWorldClimate(), project.Error) == true);
+    draft = project.World.Draft();
+    draft.insert(WORLD_WEATHER_START, MakeWorldWeatherStart({ .Tick = START_TICK }));
+    for (const bool hasLoop : {true, false})
+    {
+        if (hasLoop == false)
+        {
+            draft.remove("ambience"_L1);
+        }
+        REQUIRE(project.World.Restore(draft, project.Error, "Edit Weather Start") == true);
+        const QString weatherOutput = project.GetPath("weather.luplay"_L1);
+        const bool isWeatherPrepared = project.Prepare(weatherOutput, warnings);
+        INFO(project.Error.toStdString());
+        REQUIRE(isWeatherPrepared == true);
+        const QByteArray weatherBytes = Read(weatherOutput);
+        REQUIRE(first_person::DecodePlayableSnapshot(
+                    {reinterpret_cast<const uint8*>(weatherBytes.constData()), static_cast<usize>(weatherBytes.size())},
+                    snapshot) == true);
+        CHECK(snapshot.Ambience.Cue.empty() == (hasLoop == false));
+        CHECK(snapshot.AmbienceZones.Zones.Zones.GetSize() == 2);
+        gameplay::weather::WeatherSimulation simulation;
+        REQUIRE(first_person::TryMountPlayableWeather(snapshot, simulation) ==
+                gameplay::weather::WeatherSimulationStatus::Success);
+        CHECK(simulation.GetTick() == START_TICK);
+    }
 
     REQUIRE(QFile::remove(project.GetPath("content/river.wav"_L1)) == true);
     CHECK(project.Prepare(output, warnings) == false);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/content/render_graph_format/scene_domains.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 
@@ -97,6 +98,15 @@ struct SceneGiProbeVolume final
     /// Linear RGBA8 atlas whose extent satisfies HasGiProbeAtlasExtent for Grid; copied on update.
     rhi::TextureCpuContent Atlas{};
 };
+/// A World member whose content is still streaming. It draws nothing; reports keep it apart from a World without the
+/// member (scene_participation.hpp).
+struct ScenePendingMember final
+{
+    /// Stable nonzero identity the member will use as RenderGraphItem::SourceId once its content arrives.
+    foundation::uint64 SourceId = 0;
+    /// Class the content will have.
+    content::render_graph_format::SceneClass Class = content::render_graph_format::SceneClass::Opaque;
+};
 /// Optional shared scene inputs. Empty material assignments use the neutral default;
 /// malformed references use diagnostic magenta only under DiagnosticColor admission.
 /// Analytic lights have no required geometry. Raster area proxy records are rejected:
@@ -138,10 +148,16 @@ struct SceneShaderInputs final
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
-    /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider.
+    /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider unless the
+    /// Scene's domains exclude the Voxel class from every role they trace.
     // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const VoxelInstance> Voxels{};
+    /// Members still streaming, at most format::MAX_ITEMS, each with a nonzero SourceId that no item uses. Only
+    /// participation reports read them. A caller that promises revisions changes Instances when this list changes.
+    /// Copied on update.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const ScenePendingMember> PendingMembers{};
 };
 /// Ray preparation byte ceiling that rejected a candidate; independent of allocator failure.
 enum class SceneMemoryBudget : foundation::uint8

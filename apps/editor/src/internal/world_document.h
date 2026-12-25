@@ -23,6 +23,8 @@
 
 namespace ludus::editor
 {
+struct WorldEnvironmentComparison;
+struct WorldEnvironmentState;
 inline constexpr QLatin1StringView WORLD_RASTER_SHADOWS{"rasterShadows"};
 /// World member that saves a World-demo room's scatter overrides and accepted placements; its layout is the sample
 /// game's, and the registered WorldDemoSupport validates it.
@@ -259,7 +261,21 @@ public:
     /// @param climate The new member, or an undefined value to remove the World's climate.
     /// @param outError Why the edit was refused, naming the failing record and its repair. Failure preserves
     /// the draft and history; an unchanged climate adds no history.
-    [[nodiscard]] bool SetClimate(const QJsonValue& climate, QString& outError);
+    /// @param shouldRemoveWeatherStart Also remove the starting weather in the same step, for a climate it does not fit
+    /// (CanKeepWeatherStart).
+    [[nodiscard]] bool SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart = false);
+    /// Whether the World's starting weather, if any, still names a preset and region of climate.
+    [[nodiscard]] bool CanKeepWeatherStart(const QJsonValue& climate) const;
+    /// Start Play in an environment, as one undoable "Set Starting Environment" step: its weather, and its date and
+    /// time when the World has Earth lights. The state's camera and name are not applied.
+    /// @param outError Why the edit was refused. Failure preserves the draft and history; an unchanged World adds none.
+    [[nodiscard]] bool SetEnvironmentStart(const WorldEnvironmentState& state, QString& outError);
+    /// Start Play at tick 0 of the climate's schedules again, as one undoable step. The date and time stay.
+    [[nodiscard]] bool ClearWeatherStart(QString& outError);
+    /// Replace the World's saved environment comparison as one undoable step; an empty one removes the member.
+    /// @param commandName Undo history name with static storage duration, such as "Save Comparison State".
+    [[nodiscard]] bool
+    SetEnvironmentComparison(const WorldEnvironmentComparison& comparison, QString& outError, const char* commandName);
     /// @brief Replace or remove a World-demo World's saved scatter generation (WORLD_SCATTER_GENERATION) in one
     ///        undoable "Edit Scatter" step.
     ///
