@@ -46,6 +46,7 @@
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_ambience.h"
 #include "internal/world_ambience_dialog.h"
+#include "internal/world_ambience_zones_dialog.h"
 #if !defined(Q_OS_WASM)
 #    include "internal/world_cells_dialog.h"
 #endif
@@ -1530,6 +1531,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::GenerationRequested, this, &WorldWorkspace::generateClimate);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
+    connect(mEnvironmentPanel,
+            &WorldEnvironmentPanel::AmbienceZonesRequested,
+            this,
+            &WorldWorkspace::editAmbienceZones);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::PreviewChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
@@ -3218,6 +3223,45 @@ void WorldWorkspace::editAmbience()
         Render();
         Snapshot();
         Changed(QStringLiteral("Ambience updated. Save the World to use the change in Play."));
+    }
+}
+
+void WorldWorkspace::editAmbienceZones()
+{
+    const QJsonObject original = Document_.Draft();
+    WorldAmbienceZonesDialog dialog(Document_, Root_, this);
+    const QJsonObject transform = Document_.Entity(Selected_)
+                                      .value(QStringLiteral("components"))
+                                      .toObject()
+                                      .value(QStringLiteral("transform"))
+                                      .toObject();
+    dialog.SetShelterCentre({transform.value(QStringLiteral("x")).toDouble(),
+                             transform.value(QStringLiteral("y")).toDouble(),
+                             transform.value(QStringLiteral("z")).toDouble()});
+    dialog.SetRoute(mAmbienceRoute);
+    QDialogButtonBox* buttonsOrNull = dialog.findChild<QDialogButtonBox*>(QStringLiteral("worldAmbienceZonesButtons"));
+    connect(buttonsOrNull, &QDialogButtonBox::accepted, &dialog, [&]() {
+        if (SceneBusy() == true || Pending_ == true || original != Document_.Draft())
+        {
+            dialog.ShowProblem(QStringLiteral("Cancel, finish pending World edits and reopen Ambience Zones."));
+            return;
+        }
+        QJsonObject member;
+        QString error;
+        if (dialog.TryGetMember(member, error) == false || Document_.SetAmbienceZones(member, error) == false)
+        {
+            dialog.ShowProblem(error);
+            return;
+        }
+        dialog.accept();
+    });
+    const bool isAccepted = dialog.exec() == QDialog::Accepted;
+    mAmbienceRoute = dialog.GetRoute();
+    if (isAccepted == true && original != Document_.Draft())
+    {
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Ambience zones updated. Save the World to use the change in Play."));
     }
 }
 

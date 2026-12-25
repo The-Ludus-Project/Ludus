@@ -250,6 +250,11 @@ public:
     /// unchanged member adds no history.
     /// @param commandName Undo history name with static storage duration, such as "Add Map Area".
     [[nodiscard]] bool SetMapAreas(const QJsonValue& member, QString& outError, const char* commandName);
+    /// Replace the World's ambience zones (WORLD_AMBIENCE_ZONES) in one undoable "Edit Ambience Zones" step.
+    /// @param member A member from TryWriteWorldAmbienceZones, or an empty object to remove the zones.
+    /// @param outError Why the edit was refused, naming the zone and its repair. Failure preserves the draft and
+    /// history; an unchanged member adds no history.
+    [[nodiscard]] bool SetAmbienceZones(const QJsonObject& member, QString& outError);
     /// Replace or remove the World's authored climate (WORLD_CLIMATE) in one undoable "Edit Climate" step.
     /// The edit's revisions are assigned by ReviseWorldClimate, and the cooker validates the result, so a
     /// committed climate always cooks for Play.
