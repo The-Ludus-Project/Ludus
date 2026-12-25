@@ -239,14 +239,8 @@ private:
             return;
         }
         REQUIRE(Trace.Record(*Player.GetZonesOrNull(), ListenAt(x).PositionWorld) == true);
-        // Offline rendering runs ahead of real time; let the decode worker keep up. A stream buffers about 40 ticks,
-        // and a sleep on every tick took 50 s on a macOS runner.
-        constexpr uint32 TICKS_PER_SLEEP = 8;
-        mTicksToSleep = mTicksToSleep == 0 ? TICKS_PER_SLEEP - 1 : mTicksToSleep - 1;
-        if (mTicksToSleep == 0)
-        {
-            threading::SleepFor(time::Milliseconds(1));
-        }
+        // Offline rendering runs ahead of real time; let the decode worker keep up.
+        threading::SleepFor(time::Milliseconds(1));
         REQUIRE(Player.GetSystemOrNull()->RenderOffline({mOutput.GetData(), mOutput.GetSize()},
                                                         audio::ChannelLayout::Stereo,
                                                         audio::BufferLayout::Interleaved,
@@ -282,12 +276,12 @@ private:
     float32 mPrevious = 0;
     uint64 mStarvations = 0;
     uint32 mRecovery = 0;
-    uint32 mTicksToSleep = 0;
     bool mIsPaused = false;
 };
 } // namespace
 
-TEST_CASE("A forest, water and interior walk sounds the same in every host and never clicks", "[world][ambience]")
+TEST_CASE("A forest, water and interior walk sounds the same in every host and never clicks",
+          "[world][ambience][ambience-walk]")
 {
     const Fixture fixture({"music/forest", "music/river", "music/room"});
     StaticArray<String, 2> decisions;

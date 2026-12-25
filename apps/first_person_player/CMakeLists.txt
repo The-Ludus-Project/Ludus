@@ -134,8 +134,11 @@ if(LUDUS_BUILD_TESTS)
             Ludus::FoundationThreading Catch2::Catch2WithMain)
         ludus_apply_project_defaults(ludus_player_ambience_tests)
         ludus_enable_test_exceptions(ludus_player_ambience_tests)
-        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests)
+        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests "~[ambience-walk]")
         set_tests_properties(ludus_player_ambience_tests PROPERTIES LABELS "unit;world;audio" TIMEOUT 60)
+        # Sleeps 1 ms on each of 3600 ticks for the decode worker. All cases together took 50 s on a macOS runner.
+        add_test(NAME ludus_player_ambience_walk COMMAND ludus_player_ambience_tests "[ambience-walk]")
+        set_tests_properties(ludus_player_ambience_walk PROPERTIES LABELS "unit;world;audio" TIMEOUT 120)
     endif()
     ludus_require_python("First-person response trace analysis")
     add_test(NAME ludus_first_person_response_analysis

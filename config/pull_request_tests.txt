@@ -102,6 +102,7 @@ ludus_platform_hosted_tests
 ludus_platform_native_keymap_tests
 ludus_platform_pacing_tests
 ludus_player_ambience_tests
+ludus_player_ambience_walk
 ludus_player_cloud_weather_tests
 ludus_player_fluid_surface_tests
 ludus_player_pickup_tests
