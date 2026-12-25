@@ -74,6 +74,18 @@ public:
     /// Create the skin diffusion shaders, kernel and pipelines on first use, then poll them. Unsupported, and stays
     /// so, in builds without the renderer's built-in shaders; a view with skin then shades it as metallic/roughness.
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;
+    /// Resolve variants that draw a diagnostic lighting view: the ordinary one, the atmosphere-lit one, and the
+    /// ordinary one into clear glass's floating-point background.
+    enum class LightingViewStage : foundation::uint8
+    {
+        Surface,
+        AtmosphereSurface,
+        ClearGlass,
+        Count,
+    };
+    /// Create one lighting-view resolve on first use, then poll it. The shipping resolves draw only the final colour.
+    /// Unsupported, and stays so, in builds without the renderer's built-in shaders.
+    [[nodiscard]] rhi::RasterStatus PrepareLightingView(LightingViewStage stage) noexcept;
     /// The shared atmospheric lighting environment's generations across this program's views.
     [[nodiscard]] const AtmosphereEnvironmentCounters& GetAtmosphereEnvironmentCounters() const noexcept;
 
@@ -89,13 +101,23 @@ private:
         Composite,
         Count,
     };
-    struct SkinStageResources final
+    struct ResolveStageResources final
     {
         rhi::RasterShaderHandle Shader{};
         rhi::BindingLayoutHandle Layout{};
         rhi::RasterPipelineHandle Pipeline{};
         foundation::BorrowedView<const rhi::RasterBinding> Bindings;
     };
+    using SkinStageResources = ResolveStageResources;
+    struct LightingViewResources final
+    {
+        ResolveStageResources Stage;
+        rhi::RasterShaderHandle Vertex{};
+        rhi::RasterStatus Status = rhi::RasterStatus::NotReady;
+        bool HasResources = false;
+        bool HasPipeline = false;
+    };
+    [[nodiscard]] const ResolveStageResources& getLightingViewStage(LightingViewStage stage) const noexcept;
     [[nodiscard]] rhi::RasterStatus draw(rhi::RasterPipelineHandle pipeline, rhi::BindingSetHandle bindings) noexcept;
     [[nodiscard]] const SkinStageResources& getSkinStage(SkinStage stage) const noexcept;
     RenderGraphAtmosphereProgram mAtmosphere;
@@ -128,6 +150,8 @@ private:
     /// file, so a conditional member would give translation units different layouts of this class.
     [[maybe_unused]] bool mHasEnvironmentProbe = false;
     foundation::StaticArray<SkinStageResources, static_cast<foundation::usize>(SkinStage::Count)> mSkinStages{};
+    foundation::StaticArray<LightingViewResources, static_cast<foundation::usize>(LightingViewStage::Count)>
+        mLightingViews{};
     rhi::RasterShaderHandle mSkinVertex{};
     /// Uniform SkinDiffusionKernel words, shared by every view.
     rhi::BufferHandle mSkinKernel{};

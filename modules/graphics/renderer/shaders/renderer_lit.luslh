@@ -1955,6 +1955,17 @@ float32 ComputeSpotConeAttenuation(float32 directionCosine, float32 innerCosine,
 }
 // Shade the surface and report its lighting terms. With shouldSeparateDiffuse the diffuse terms go to terms.Diffuse
 // instead of the returned radiance; otherwise the radiance keeps the summation order of the combined path.
+#if LUDUS_DEFERRED_MESH_LIGHTS != 0
+// Whether the resolve shows the sky visibility diagnostic. Only its lighting-view recipe can.
+bool IsSkyVisibilityLightingView()
+{
+#    if LUDUS_DEFERRED_LIGHTING_VIEW != 0
+    return int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
+#    else
+    return false;
+#    endif
+}
+#endif
 float32x4 ShadeMaterialTerms(in SurfaceSample surface,
                              in Varying input,
                              int32 isolatedLight,
@@ -1990,8 +2001,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
 #        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
     // The resolve reads its sky lighting from the view's reduced-resolution target. The Sky visibility lighting view
     // shows the cosine-weighted visibility itself, which the target does not keep, so that view evaluates every pixel.
-    bool isSkyVisibilityView =
-        int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
+    bool isSkyVisibilityView = IsSkyVisibilityLightingView();
     SkyVisibility sky = GetSkyVisibilityAvailability(input);
     if (isSkyVisibilityView == true)
     {
@@ -2005,7 +2015,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     SkyVisibility sky = { .Irradiance = 1, .Specular = 1, .Ground = 1 };
     if (any(material.EnvironmentIrradiance.rgb > float32x3(0)) == true ||
         any(material.EnvironmentRadiance.rgb > float32x3(0)) == true || material.Authored.z > 0.5 ||
-        int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
+        IsSkyVisibilityLightingView() == true)
     {
         sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
     }
