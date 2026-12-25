@@ -61,6 +61,7 @@ class RenderPanel;
 class RenderPreview;
 class RendererWorkspace;
 struct RenderScene;
+struct TerrainRouteJob;
 class WorldRotationTimeline;
 class LevelWorkspace;
 class InspectorLabelColumn;
@@ -491,6 +492,12 @@ private:
     void showTerrainLandforms();
     /// Cut the section at the inspected point again from the ready terrain.
     void inspectTerrainLandforms(foundation::math::Vector3 positionMesh);
+    /// Solve the ready terrain's planned routes on a worker and show them in the panel and the viewport.
+    void updateTerrainRoutes();
+    /// Replace the draft's open junctions and routes with a proposal computed on a worker.
+    void proposeTerrainRoutes();
+    /// Show a finished route job, or drop it when the draft moved on.
+    void finishTerrainRoutes(TerrainRouteJob&& job);
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.

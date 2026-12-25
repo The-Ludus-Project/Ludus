@@ -5,7 +5,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
-#include "internal/png_encoder.h"
+#include "png_encoder.h"
 
 #include <span>
 
@@ -404,11 +404,11 @@ SequenceCaptureStatus SequenceCaptureRunner::commit(const SequenceFrameImage& im
     {
         return SequenceCaptureStatus::ReadbackFailed;
     }
-    if (detail::TryEncodePng(image.Pixels,
-                             image.RowPitch,
-                             image.Width,
-                             image.Height,
-                             {mImage.GetData(), mImage.GetSize()}) == false)
+    if (content::png::TryEncodePng(image.Pixels,
+                                   image.RowPitch,
+                                   image.Width,
+                                   image.Height,
+                                   {mImage.GetData(), mImage.GetSize()}) == false)
     {
         return SequenceCaptureStatus::ReadbackFailed;
     }

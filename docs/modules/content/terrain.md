@@ -893,6 +893,120 @@ second draws the snapshot through the native player's scene, camera and raster
 renderer into `run/frame.rgba`, 640 × 480 pixels of 8-bit RGBA. The interactive
 first-person player itself builds only on macOS and has not run this World.
 
+## Roads and trails
+
+`terrain_routes.h` plans a network of roads and trails between named places on
+finished ground and water. Planning only draws lines. It never changes the
+terrain and never states that a crossing can be used.
+
+A network holds **nodes** (anchors and junctions), **edges** between them and
+**waypoints**. The caller owns every ID. Two operations use it:
+
+- `TryProposeTerrainRouteNetwork` adds the junctions and edges that connect
+  every anchor.
+- `TryRouteTerrainNetwork` derives the centre line, estimates and problems of
+  each edge.
+
+### Route classes
+
+`TerrainRouteClass` sets the rules and the cost terms of a road or trail. Costs
+are metres of extra route, so a climb cost of 5 means one metre of climb is
+worth a detour of five metres.
+
+| Field | Road default | Trail default |
+| --- | --- | --- |
+| Width | 5 m | 1.5 m |
+| Maximum grade, rise over run | 0.12 | 0.25 |
+| Minimum bend radius | 8 m | 2 m |
+| Cut or fill limit across the width | 1.5 m | 0.75 m |
+| Crossing policy | Bridge | Ford |
+| Longest crossing | 40 m | 12 m |
+| Deepest ford | Not used | 0.5 m |
+| Climb cost per metre | 5 | 3 |
+| Earthwork cost per m³ | 0.05 | 0.1 |
+| Crossing cost | 40, plus 5 per metre | 10, plus 2 per metre |
+| Switchback cost | 20 | 5 |
+
+The defaults are starting points for a game, not an engineering standard.
+
+### Search
+
+An edge without waypoints takes the cheapest path of straight legs between
+ground samples:
+
+- Legs follow 48 headings, every offset of up to four samples per axis that is
+  not a multiple of a shorter one.
+- A bend turns at most 45°, and the legs beside it are long enough for an arc
+  of the minimum radius.
+- A sharper turn, up to 160°, is a switchback. It needs a dry, unprotected pad
+  that the cut or fill limit can level.
+- A leg that meets water crosses it in a straight line to the first dry bank.
+  A bridge deck must clear the ground and the water between its banks.
+- Protected areas keep out the whole width of the route.
+
+An edge with waypoints is the centripetal Catmull–Rom spline through them. The
+solver checks the spline and never moves it.
+
+| Edge status | Meaning |
+| --- | --- |
+| `Routed` | Every rule holds. Its crossings are still unverified |
+| `Rejected` | The spline breaks the listed rules. Each entry names the worst segment, its value and the limit |
+| `EndBlocked` | An end lies in water, in a protected area or on the other end |
+| `NoRoute` | The search finished and no path of its lattice keeps the rules |
+| `SearchLimit` | The search stopped at its state limit first, so a route may exist |
+
+A routed edge reports length, climb, descent, steepest grade, cut, fill,
+crossing cost and switchbacks. `Direct` names the rule that the straight line
+between its ends breaks first, which explains the detour. A `NoRoute` edge lists
+**alternatives**: single changes, each checked by its own search, that would
+admit a route, with the length of that route. Examples are a steeper grade, a
+smaller bend radius, a longer span, a bridge or one protected area removed.
+
+The search covers its lattice, not every possible road. A finer grid, a
+waypoint or a moved junction can admit a route where the search found none.
+Nothing limits the angle between two edges at a node.
+
+Crossings are proposals. `TerrainRouteCrossing` holds the banks, span and
+greatest depth of a line over water. The summary counts the connected parts of
+the network with and without crossings, so a caller can tell what depends on a
+bridge that does not exist yet.
+
+### Proposals and edits
+
+A proposal keeps every anchor, locked junction, locked edge, edge with waypoints
+and node at such an edge's end. It replaces the other junctions and edges.
+Starting from the node with the lowest ID, it repeatedly adds the cheapest path
+from the connected network to a node outside it. The path may leave an existing
+new edge between its ends, which creates a junction. This greedy tree adds no
+loops and does not compare all networks. A replaced junction or edge that
+returns at the same place keeps its ID.
+
+Every edge is solved alone, from its lower node ID to its higher one, with ties
+broken by sample and heading. The order of the inputs therefore changes
+nothing, and rerouting one edge leaves the others and their IDs unchanged. The
+network does not store derived lines. Solve it again after the ground, the water
+or the rules change, and store `TERRAIN_ROUTES_LAYOUT_VERSION` with any line you
+keep.
+
+An independent reference in `modules/content/terrain/tests` sweeps all states of
+64 small grids to a fixed point. It agrees with the search on whether a route
+exists and on its cost.
+
+The hidden `[.terrain-route-trial]` case plans a refused and a bridged network
+in the Terrain panel on the native World viewport. It reads the presented
+frames with and without the route lines. Every projected line vertex must
+change, and the gaps of a dashed route must show the ground. Keep its window on
+screen and uncovered; it writes both frames to `LUDUS_TERRAIN_TRIAL`. It passed
+on 2026-12-24 on an Apple GPU with Metal; other backends have not run it.
+
+```sh
+build=$PWD/out/build/macos-clang-debug
+output=$PWD/out/route-trial
+mkdir -p "$output"
+cmake --build "$build" --target ludus_editor_tests luslc
+LUDUS_LUSLC="$build/tools/luslc/luslc" LUDUS_TERRAIN_TRIAL="$output" "$build/apps/editor/ludus_editor_tests" "[.terrain-route-trial]"
+```
+
 ## Limits and status
 
 | Limit | Value |
@@ -909,6 +1023,10 @@ first-person player itself builds only on macOS and has not run this World.
 | Outlets, lakes and crossings per solve | 8, 16 and 16 |
 | Carving passes per solve | 1 through 16 |
 | Bank exclusion reach | 256 rows |
+| Samples per route solve | 65536 |
+| Nodes, edges and waypoints per route network | 32, 32 and 128 |
+| Route classes and protected areas per solve | 4 and 16 |
+| Search states per path search | 400000 by default (`DEFAULT_TERRAIN_ROUTE_SEARCH_STATES`) |
 | Cells per cooked page edge | 1 through 256 |
 | Cells per cooked revision axis | 4096 |
 | Pages per cooked revision | 4096 |
@@ -918,7 +1036,7 @@ first-person player itself builds only on macOS and has not run this World.
 
 The tiled codec, queries and mesh export, elevation recipe, slope, aspect,
 curvature, local relief, reference exposure, drainage,
-wetness, rules and palettes, landform guides, river networks and carving, waterway solves, and versioned page
+wetness, rules and palettes, landform guides, river networks and carving, waterway solves, route networks, and versioned page
 cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
 levels and blended material textures remain future pipeline work.
@@ -970,6 +1088,12 @@ these kernels to carve rivers and bake its terrain surface; see
   ([paper](https://www.cs.rpi.edu/~cutler/classes/advancedgraphics/S23/papers/perlin_improving_noise_2002.pdf)).
   The cubic interpolant's nonzero second derivatives at the cell ends and the
   quintic replacement adopted as noise layout 2.
+- Éric Galin, Adrien Peytavie, Nicolas Maréchal and Éric Guérin, *Procedural
+  Generation of Roads*, Computer Graphics Forum 29(2), pp. 429–438, 2010
+  ([doi:10.1111/j.1467-8659.2009.01612.x](https://doi.org/10.1111/j.1467-8659.2009.01612.x)).
+  Anisotropic shortest paths over segment masks, with headings in the search
+  state. Ludus makes the bend radius a limit on leg length, adds level
+  switchback pads and lets a crossing span exactly the water it meets.
 - Ferenc Pintér, *Large-Scale Terrain Rendering for Outdoor Games*, GPU Pro 2,
   chapter II.3. Procedural soil maps combined with artist paint.
 - Lyle W. Zevenbergen and Colin R. Thorne, *Quantitative Analysis of Land

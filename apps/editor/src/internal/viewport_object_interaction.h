@@ -140,6 +140,15 @@ public:
     {
         return mTerrainWaterKey.isEmpty() == true ? 0 : static_cast<foundation::usize>(mTerrainWaterLinesMesh.size());
     }
+    /// Draw planned roads and trails over the preview object with this key.
+    /// @param key Preview object of the terrain; empty removes the overlay.
+    /// @param linesMesh Polylines in the terrain's local space.
+    void SetTerrainRouteLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Number of planned-route polylines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainRouteLineCount() const noexcept
+    {
+        return mTerrainRouteKey.isEmpty() == true ? 0 : static_cast<foundation::usize>(mTerrainRouteLinesMesh.size());
+    }
     /// Number of page-border polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainCookedPageLineCount() const noexcept
     {
@@ -244,6 +253,7 @@ public:
     /// Whether the shown image draws the World's analytic surfaces. While it does not, clicks pass through them to the
     /// meshes the user sees, and a selected one still has its outline.
     void SetAnalyticSurfacesShown(bool areShown);
+    void SetVoxelsShown(bool areShown);
     /// Closest mesh triangle or shown analytic surface under a point; empty means background. An analytic surface it
     /// returns is described by GetAnalyticSurfacePick.
     [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
@@ -391,6 +401,7 @@ private:
     /// Scene the pick was made in: an edit moves the surface, so its measurements then no longer hold.
     QByteArray mAnalyticSurfacePickIdentity;
     bool mAreAnalyticSurfacesShown = false;
+    bool mAreVoxelsShown = false;
     [[nodiscard]] bool updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel);
     /// Returns true when the hit became the stroke's newest point.
     [[nodiscard]] bool appendTerrainStrokePoint();
@@ -430,6 +441,8 @@ private:
     QList<QList<foundation::math::Vector3>> mTerrainLandformLinesMesh;
     QString mTerrainWaterKey;
     QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
+    QString mTerrainRouteKey;
+    QList<QList<foundation::math::Vector3>> mTerrainRouteLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
     foundation::float32 mTerrainBaseElevation = 0;
     foundation::float32 mTerrainDragExtent = 0;

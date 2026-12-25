@@ -1002,4 +1002,51 @@ bool TryDecodeFaceParameters(Input parameters, FaceModel& outModel, FaceValues& 
     }
     return reader.IsAtEnd() == true;
 }
+
+GenerationDigest DigestPositions(const Array<Vector3d>& points) noexcept
+{
+    GenerationByteWriter positions;
+    for (const Vector3d& point : points)
+    {
+        WriteVector(point, positions);
+    }
+    return positions.HasFailed() == true ? GenerationDigest{} : positions.ComputeDigest();
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the identity comes first, as in every face control array.
+FaceValues WithExpressions(const FaceModel& model, const FaceValues& identity, const FaceValues& expressions) noexcept
+{
+    FaceValues values = identity;
+    for (usize i = model.IdentityCount; i < model.Controls.GetSize(); ++i)
+    {
+        values[i] = expressions[i];
+    }
+    return values;
+}
+
+GenerationStatus
+TryReadFaceInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept
+{
+    GenerationStatus status = TryReadFamily(inputs.Family, inputs.Mesh, outInputs.Family);
+    if (status != GenerationStatus::Success)
+    {
+        outReport.Document = HumanFaceDocument::Family;
+        outReport.Issue = status == GenerationStatus::InvalidInput || status == GenerationStatus::ConstraintFailed
+                              ? HumanFaceIssue::InvalidDocument
+                              : HumanFaceIssue::None;
+        return status;
+    }
+    status = TryReadFace(inputs.Face, inputs.Targets, outInputs.Family, outInputs.Model, outReport);
+    if (status != GenerationStatus::Success)
+    {
+        return status;
+    }
+    FaceRequest recipe;
+    status = TryReadFaceRequest(inputs.Recipe, HumanFaceDocument::Recipe, outInputs.Model, recipe, outReport);
+    if (status == GenerationStatus::Success)
+    {
+        outInputs.Identity = recipe.Values;
+    }
+    return status;
+}
 } // namespace ludus::content::procedural::human

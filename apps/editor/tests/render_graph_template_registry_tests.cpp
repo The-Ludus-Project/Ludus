@@ -91,6 +91,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                                QStringLiteral("restir-di"),
                                                QStringLiteral("tiled-vbuffer-nee"),
                                                QStringLiteral("compute-ray-tracing"),
+                                               QStringLiteral("mixed-geometry"),
                                                QStringLiteral("simple-compute-ray-tracing"),
                                                QStringLiteral("veach-guibas-mis"),
                                                QStringLiteral("line-sampling"),
@@ -140,7 +141,8 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
         CHECK(graph.Requirements.contains(QStringLiteral("native-ray-tracing")) == isRayTraced);
         // Triangle-loop and compute-BVH templates run on Metal or Vulkan compute and must not claim ray hardware.
         CHECK(graph.Requirements.contains(QStringLiteral("compute-ray-tracing")) ==
-              (graph.Identity == QStringLiteral("secondary-ray-starter") ||
+              (graph.Identity == QStringLiteral("mixed-geometry") ||
+               graph.Identity == QStringLiteral("secondary-ray-starter") ||
                graph.Identity == QStringLiteral("opaque-material-resolve") ||
                graph.Identity == QStringLiteral("line-sampling") ||
                graph.Identity == QStringLiteral("ris-projected-solid-angle") ||

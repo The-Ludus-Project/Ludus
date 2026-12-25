@@ -470,6 +470,17 @@ void ViewportObjectInteraction::SetTerrainLandformLines(const QString& key,
     mTerrainLandformLinesMesh = lines;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetTerrainRouteLines(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+{
+    const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
+    if (mTerrainRouteKey == key && mTerrainRouteLinesMesh == lines)
+    {
+        return;
+    }
+    mTerrainRouteKey = key;
+    mTerrainRouteLinesMesh = lines;
+    Q_EMIT Changed();
+}
 void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
                                                   const QList<QList<math::Vector3>>& windLinesWorld)
 {
@@ -869,6 +880,15 @@ bool ViewportObjectInteraction::refreshMeshBounds()
     mMeshBoundsIdentity = scene.Identity;
     return true;
 }
+void ViewportObjectInteraction::SetVoxelsShown(bool areShown)
+{
+    if (mAreVoxelsShown != areShown)
+    {
+        mAreVoxelsShown = areShown;
+        mAnalyticSurfacePick = {};
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
 {
     if (mAreAnalyticSurfacesShown != areShown)
@@ -888,11 +908,17 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
-    if (mAreAnalyticSurfacesShown == false || framePixel.contains(positionPixel) == false ||
-        describe(framePixel, worldToClip) == false ||
+    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false) ||
+        framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
-        TryPickAnalyticSurface(mPreviewOrNull->Scene(), rayWorld, distance, clipToWorld, mAnalyticSurfacePick) == false)
+        TryPickAnalyticSurface(mPreviewOrNull->Scene(),
+                               rayWorld,
+                               distance,
+                               clipToWorld,
+                               mAnalyticSurfacePick,
+                               mAreAnalyticSurfacesShown,
+                               mAreVoxelsShown) == false)
     {
         return meshId;
     }
@@ -2475,6 +2501,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
     appendTerrainLines(mTerrainLandformKey, mTerrainLandformLinesMesh, outOverlay);
+    appendTerrainLines(mTerrainRouteKey, mTerrainRouteLinesMesh, outOverlay);
     appendTerrainBrush(outOverlay);
     appendProbeVolume(outOverlay);
     if (mHasUniformHandle == true)

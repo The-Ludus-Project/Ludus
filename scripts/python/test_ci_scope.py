@@ -1100,8 +1100,8 @@ class PendingPromotionJobTests(unittest.TestCase):
         return RequiredGateTests().results(True, ci_scope.FULL_TIER)
 
     def test_main_without_a_pending_job_passes_and_a_present_job_is_still_checked(self):
-        for name in ci_scope.PENDING_PROMOTION_JOBS:
-            with self.subTest(job=name):
+        for name in {"vulkan-pixels", *ci_scope.PENDING_PROMOTION_JOBS}:
+            with self.subTest(job=name), mock.patch.object(ci_scope, "PENDING_PROMOTION_JOBS", (name,)):
                 results = self.results()
                 self.assertEqual(ci_scope.gate_failures(results), [])
                 del results[name]
@@ -1116,7 +1116,7 @@ class PendingPromotionJobTests(unittest.TestCase):
         del results["macos-compile"]
         self.assertIn("inventory", " ".join(ci_scope.gate_failures(results)))
 
-    def test_pending_jobs_exist_on_develop_and_are_removed_once_main_has_them(self):
+    def test_pending_jobs_exist_on_develop_and_warn_once_main_has_them(self):
         workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         for name in ci_scope.PENDING_PROMOTION_JOBS:
             self.assertIn(f"\n  {name}:\n", workflow)
@@ -1125,7 +1125,11 @@ class PendingPromotionJobTests(unittest.TestCase):
         if shown.returncode != 0:
             self.skipTest("origin/main is not available in this checkout")
         promoted = [name for name in ci_scope.PENDING_PROMOTION_JOBS if f"\n  {name}:\n" in shown.stdout]
-        self.assertEqual(promoted, [], "main defines these jobs now; remove them from PENDING_PROMOTION_JOBS")
+        # Promotion makes an entry stale without any change on develop. Failing here rejected
+        # batch 51711099527, the first after the promotion that gave main vulkan-pixels.
+        if promoted:
+            print(f"::warning title=Stale pending jobs::main defines {', '.join(promoted)} now; "
+                  "remove from PENDING_PROMOTION_JOBS in scripts/python/ci_scope.py")
 
 
 if __name__ == "__main__":

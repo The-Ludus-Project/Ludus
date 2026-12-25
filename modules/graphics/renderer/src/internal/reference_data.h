@@ -379,6 +379,8 @@ struct ReferenceJob final
     /// Admitted analytic surfaces of a scene-shader job, in submission order; packed after the closure programs. The
     /// CPU reference captures trace triangles only and never receive any.
     Array<ReferenceAnalyticSurface> AnalyticSurfaces;
+    /// Frozen v2 grid descriptors and packed hierarchy words. No borrowed input survives Update.
+    Array<math::Vector4> VoxelWords;
     EnvironmentData* EnvironmentOrNull = nullptr;
     ReferenceSky Sky;
     /// Admitted copy of Description.MediumOrNull, which the job keeps null; empty for vacuum.

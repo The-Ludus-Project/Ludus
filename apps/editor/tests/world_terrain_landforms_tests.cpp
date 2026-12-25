@@ -16,6 +16,7 @@
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_landforms.h"
+#include "internal/world_terrain_routes.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_waterways.h"
 #include "internal/world_workspace.h"
@@ -236,7 +237,7 @@ TEST_CASE("Landform guides round trip through the terrain recipe", "[editor][wor
     QJsonObject recipe = source;
     WriteTerrainLandforms(MakeRange(), recipe);
     QString error;
-    CHECK(recipe.value(QStringLiteral("version")).toInt() == 8);
+    CHECK(recipe.value(QStringLiteral("version")).toInt() == 9);
     CHECK(CountTerrainPayloadFields(recipe) == 2);
     REQUIRE(ValidateTerrainRecipe(recipe, error) == true);
     // The guides never touch the imported samples.
@@ -254,6 +255,29 @@ TEST_CASE("Landform guides round trip through the terrain recipe", "[editor][wor
         WriteTerrainLandforms({}, recipe);
         CHECK(recipe == source);
         CHECK(Build(recipe).Mesh.Positions == Build(source).Mesh.Positions);
+    }
+
+    SECTION("planned routes and guides share a recipe")
+    {
+        TerrainRouteSettings routes;
+        TerrainRoutePlace gate;
+        gate.NodeMesh.Id = 1;
+        gate.NodeMesh.PositionMetres = {-12, -6};
+        routes.Places = {gate};
+        routes.NextId = 2;
+        WriteTerrainRoutes(routes, recipe);
+        CHECK(recipe.value(QStringLiteral("version")).toInt() == 9);
+        CHECK(CountTerrainPayloadFields(recipe) == 3);
+        REQUIRE(ValidateTerrainRecipe(recipe, error) == true);
+        // Routes are planned on the ground the guides shape.
+        TerrainBuild ground;
+        REQUIRE(BuildTerrainGround(recipe, ground, error) == true);
+        CHECK(ground.Mesh.Positions == Build(recipe).Mesh.Positions);
+        CHECK(ground.Mesh.Positions != Build(source).Mesh.Positions);
+        // Without guides the recipe returns to the version that readers of planned routes accept.
+        WriteTerrainLandforms({}, recipe);
+        CHECK(recipe.value(QStringLiteral("version")).toInt() == 8);
+        CHECK(ValidateTerrainRecipe(recipe, error) == true);
     }
 
     SECTION("malformed and outside guides are refused by name")
@@ -822,5 +846,20 @@ TEST_CASE("The Terrain panel lays, repairs and moves guides that reopen unchange
     const QWidget* sculptOrNull = panelOrNull->findChild<QWidget*>(QStringLiteral("worldTerrainSculptBrush"));
     REQUIRE(sculptOrNull != nullptr);
     CHECK(sculptOrNull->isEnabled() == true);
+
+    // One tool owns the click: placing a route's anchor and drawing a guide switch each other off.
+    QCheckBox* planOrNull = panelOrNull->findChild<QCheckBox*>(QStringLiteral("worldTerrainRoutePlan"));
+    QPushButton* anchorOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("worldTerrainRouteAddAnchor"));
+    REQUIRE(planOrNull != nullptr);
+    REQUIRE(anchorOrNull != nullptr);
+    planOrNull->setChecked(true);
+    REQUIRE(waitForReady() == true);
+    chooseTool(QStringLiteral("Draw ridge"));
+    anchorOrNull->click();
+    CHECK(anchorOrNull->isChecked() == true);
+    CHECK(toolOrNull->currentIndex() == 0);
+    chooseTool(QStringLiteral("Draw ridge"));
+    CHECK(anchorOrNull->isChecked() == false);
+    CHECK(toolOrNull->currentText() == QStringLiteral("Draw ridge"));
 }
 } // namespace ludus::editor

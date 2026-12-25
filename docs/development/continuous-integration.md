@@ -299,6 +299,28 @@ trigger works as soon as this workflow is on `develop`; the completion trigger u
 `main`'s definition, so it starts after promotion. It adds no pull-request check, but
 batches run for more hours of the day and share the hosted runners with pull requests.
 
+#### Follow-up workflows of an automatic batch
+
+Four workflows act on a completed batch: the
+[outcome report](#read-the-batch-outcome-report), the
+[runner retry](#retry-jobs-that-found-no-runner), the
+[develop health](#develop-health) re-evaluation and the starter itself. They start on
+the batch's `workflow_run` event. GitHub
+[raises no such event](https://docs.github.com/en/actions/concepts/security/github_token)
+for a run that `GITHUB_TOKEN` started, which is how the starter and the runner retry
+request a batch. On 2026-12-24 both batches that the starter had requested completed with
+no follow-up. Batch 51655871011 lost only its native macOS job, for lack of a runner.
+
+The last job of such a batch, **Start the follow-up workflows**, therefore dispatches
+them (`FOLLOW_UP_WORKFLOWS` in `scripts/python/batch_ci.py`). Each waits up to four
+minutes for the batch attempt to complete. The account that first started the batch
+decides, so a re-run of an automatic batch dispatches them too, and a batch started by
+the schedule or by a person keeps using the event. Add a workflow that reacts to
+completed batches to that table; `test_batch_ci.py` rejects one that is missing. If a
+dispatch fails, the job reports it without turning the batch red; dispatch the named
+workflow on `main` with the batch's run ID and, where it asks for one, the attempt. The
+job and the inputs work once this change reaches `main`.
+
 ### Read the batch outcome report
 
 From the coordinator's **Summary**, follow **Batch outcome reports** and open
@@ -543,7 +565,9 @@ validated batch appears within the scan bound, develop is treated as open. If
 GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
 instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
-soon as it reaches `develop`.
+soon as it reaches `develop`. A batch in which only **Ubuntu Clang** failed, because the
+batch was cancelled by hand or a job found no runner, rejected nothing: the gate then
+uses the batch before it.
 
 | Develop | Pull request | Result |
 | --- | --- | --- |
@@ -1037,7 +1061,8 @@ and exactly one failed assertion, the one the compiler failure aborted, runs onc
 in a new process, with a warning annotation. Every other failure is final, including a
 parity failure beside a compiler failure, and a case that fails again fails the job. A new
 native job reaches batches only after promotion, so `ci_scope.py` lists it in
-`PENDING_PROMOTION_JOBS` until `main` defines it; a test reports when to remove it.
+`PENDING_PROMOTION_JOBS` until `main` defines it; a test then warns that the entry can
+go. It does not fail, because promotion alone makes the entry stale.
 The nightly analyzer uses an explicit status
 condition so a sanitizer failure does not suppress its evidence; cancelling the
 workflow still stops it. All required results remain part of the promotion gate.

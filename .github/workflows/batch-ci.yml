@@ -367,3 +367,31 @@ jobs:
           sleep 180
           echo "::error title=Run was not cancelled::This run validated nothing but could not be cancelled."
           exit 1
+
+  follow-ups:
+    name: Start the follow-up workflows
+    # The outcome report, runner retry, develop health re-evaluation and next batch start
+    # on this run's completion event. GitHub raises none for a run that GITHUB_TOKEN
+    # started, as the batch starter does, so such a run starts them itself. The starting
+    # actor decides, also for a re-run. Runs last, whatever the outcome, because each
+    # follow-up waits for this run to complete.
+    # Thanks to GitHub, "GITHUB_TOKEN", When GITHUB_TOKEN triggers workflow runs:
+    # https://docs.github.com/en/actions/concepts/security/github_token
+    needs: [stop, promote, publish, publish-sdks, prune-caches, unvalidated]
+    if: always() && github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
+    # A failed request must not turn a promoted batch red.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # The scheduler's trusted main revision, never candidate code.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Dispatch each workflow that acts on a completed batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/python/batch_ci.py start-follow-ups

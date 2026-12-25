@@ -97,6 +97,8 @@ struct TerrainBuild final
     PreviewMesh Water;
     /// River lines, shores and exclusions; empty unless Carve rivers applies a waterways payload.
     TerrainWaterwayBuild Waterways;
+    /// Water surface and wet samples of the river setting; empty without rivers.
+    TerrainWaterLevels WaterLevels;
     /// Sample grid of Mesh's positions, which are row-major with columns along +X.
     content::terrain::TerrainFieldGrid Grid{};
 };
@@ -137,6 +139,10 @@ struct TerrainStages final
 
 /// Build a terrain's heights and keep the steps between them. Failure preserves outStages.
 [[nodiscard]] bool BuildTerrainStages(const QJsonObject& recipe, TerrainStages& outStages, QString& outError);
+
+/// Generate the mesh, its sample grid and its water levels, without the baked surface or the water mesh. Failure
+/// preserves outBuild.
+[[nodiscard]] bool BuildTerrainGround(const QJsonObject& recipe, TerrainBuild& outBuild, QString& outError);
 
 /// Explain a failed build: whether the recipe's authored water is what prevents it, and which constraint.
 /// @param outConflict Written only when this returns true.

@@ -213,7 +213,7 @@ if(NOT EMSCRIPTEN)
     # One path tracer over triangles, analytic spheres and unbounded planes (issue 3684), cooked with the triangle BVH
     # and with the full scan. Only scene_query_providers differs between the two packages.
     set(mixed_query_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/mixed_query")
-    set(mixed_query_providers_bvh "[\"TriangleBvh\", \"Analytic\"]")
+    set(mixed_query_providers_bvh "[\"TriangleBvh\", \"Analytic\", \"Voxel\"]")
     set(mixed_query_providers_scan "[\"TriangleScan\", \"Analytic\"]")
     foreach(mixed_query_variant IN ITEMS bvh scan)
         set(mixed_query_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/mixed_query_${mixed_query_variant}")

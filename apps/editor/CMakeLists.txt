@@ -465,6 +465,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/render.preview.json"
@@ -501,7 +502,7 @@ function(ludus_editor_add_default_render_graph target)
         FILES "${restir_template}/library.lurender.json" "${restir_template}/main.lushader.json.in"
               ${restir_template_shaders})
     foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
-            simple_compute_ray_tracing veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
+            simple_compute_ray_tracing mixed_geometry veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         string(REPLACE "_" "-" template_identity "${template_directory}")
         set(visibility_template "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/${template_directory}")
@@ -1086,6 +1087,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
+    src/internal/world_terrain_route_editor.h
+    src/world_terrain_route_editor.cpp
+    src/internal/world_terrain_routes.h
+    src/world_terrain_routes.cpp
     src/internal/world_terrain_water_editor.h
     src/world_terrain_water_editor.cpp
     src/internal/world_terrain_waterways.h
@@ -1439,11 +1444,26 @@ if(NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report)
     list(APPEND editor_application_objects ludus_editor_problem_report)
 endif()
-# Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
+# Tools > Biome Definitions and Tools > Wildlife Habitat: biome (EG1) and habitat (WB08) sources checked, planned and
+# saved by Ludus::ProceduralBiome.
 if(NOT EMSCRIPTEN)
-    ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
-    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
+    ludus_editor_add_objects(ludus_editor_ui_settings src/internal/ui_workflow.h src/ui_workflow.cpp
+        "${PROJECT_SOURCE_DIR}/examples/ui-settings/panel.cpp")
+    target_include_directories(ludus_editor_ui_settings PRIVATE "${PROJECT_SOURCE_DIR}/examples/ui-settings")
+    target_link_libraries(ludus_editor_ui_settings PUBLIC Qt6::Widgets Ludus::UiAuthoring Ludus::FoundationMath)
+    list(APPEND editor_application_objects ludus_editor_ui_settings)
+    ludus_editor_add_objects(ludus_editor_biome
+        src/internal/biome_files.h src/biome_files.cpp
+        src/internal/biome_workflow.h src/biome_workflow.cpp
+        src/internal/habitat_planning.h src/habitat_planning.cpp
+        src/internal/habitat_report.h src/habitat_report.cpp
+        src/internal/habitat_map_view.h src/habitat_map_view.cpp
+        src/internal/habitat_workflow.h src/habitat_workflow.cpp)
+    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers
+        Ludus::FoundationMath)
     list(APPEND editor_application_objects ludus_editor_biome)
+    target_sources(ludus_editor_application PRIVATE src/main_window_habitat.cpp)
+    target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
         src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp)
@@ -1798,8 +1818,20 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_cooked_content_recovery_tests PROPERTIES
             LABELS "unit;editor;native" TIMEOUT 20 ENVIRONMENT "${editor_test_environment}")
     endif()
+    if(TARGET ludus_editor_ui_settings)
+        add_executable(ludus_editor_ui_settings_tests tests/ui_workflow_tests.cpp)
+        target_include_directories(ludus_editor_ui_settings_tests PRIVATE src)
+        target_compile_definitions(ludus_editor_ui_settings_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_SETTINGS_FIXTURE="${PROJECT_SOURCE_DIR}/examples/ui-settings/settings.ui.json")
+        target_link_libraries(ludus_editor_ui_settings_tests PRIVATE ludus_editor_ui_settings ludus_editor_test_main Qt6::Test)
+        ludus_apply_project_defaults(ludus_editor_ui_settings_tests)
+        ludus_enable_test_exceptions(ludus_editor_ui_settings_tests)
+        add_test(NAME ludus_editor_ui_settings_tests COMMAND ludus_editor_ui_settings_tests)
+        set_tests_properties(ludus_editor_ui_settings_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
     if(TARGET ludus_editor_biome)
-        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp)
         target_include_directories(ludus_editor_biome_tests PRIVATE src)
         target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
@@ -1884,6 +1916,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_terrain_stroke_tests.cpp
+        tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
         tests/world_terrain_landforms_tests.cpp
         tests/world_aperture_tests.cpp
@@ -2283,6 +2316,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_ray_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_ray_tracing
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(mixed_geometry_staged "${CMAKE_CURRENT_BINARY_DIR}/mixed-geometry-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/mixed_geometry" "${mixed_geometry_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_mixed_geometry
+            MANIFEST "${mixed_geometry_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE=\"${editor_mixed_geometry_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
