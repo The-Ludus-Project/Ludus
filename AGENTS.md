@@ -32,6 +32,20 @@ with only the prerequisites users receive or are told to install. Add a
 regression check at that boundary when practical. A workaround that depends
 on an agent’s private files or cache is temporary and must be identified as such.
 
+## Show visual results in review
+
+When reviewers need to see the result to judge the change, agents and human
+contributors must [post visual evidence](docs/wiki/contribute/index.md#show-visual-results)
+by review time. Embed a representative render or screenshot from the tested
+revision in the PR or linked issue and link it from the other when both exist.
+This includes changes to generated humans, environments, rendering and editor
+layout. Skip images for work with no visual acceptance criterion.
+
+Caption what to inspect and refresh the image if the result changes. If capture
+or upload is blocked, record the reason and the missing evidence on the PR or
+issue. Keep visual acceptance pending. Images supplement the required tests
+and platform checks.
+
 ## Own backlog items through completion
 
 Use [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1) and its
