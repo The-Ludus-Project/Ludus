@@ -28,16 +28,22 @@ bool TryIntersectRayTriangle(float32x3 origin,
     float32 denominator = dot(normal, direction);
     // Both comparisons are false for NaN, so a nonfinite normal or direction is rejected here.
     if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
+    {
         return false;
+    }
     float32 planeDistance = dot(normal, position0 - origin) / denominator;
     if (IsFiniteBits(planeDistance) == false || (planeDistance > 0) == false)
+    {
         return false;
+    }
     float32x3 offset = origin + direction * planeDistance - position0;
     float32x2 hitBarycentric =
         float32x2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
     if (IsFiniteBits(hitBarycentric.x) == false || IsFiniteBits(hitBarycentric.y) == false || any(hitBarycentric < float32x2(0)) == true ||
         hitBarycentric.x + hitBarycentric.y > 1)
+    {
         return false;
+    }
     distance = planeDistance;
     barycentric = hitBarycentric;
     return true;
@@ -62,10 +68,14 @@ float32x3 ComputeTriangleOffset(float32x3 point, float32x3 position0, float32x3 
     float32x3 nearest = ComputeSegmentOffset(offset0, offset1);
     float32x3 candidate = ComputeSegmentOffset(offset1, offset2);
     if (dot(candidate, candidate) < dot(nearest, nearest))
+    {
         nearest = candidate;
+    }
     candidate = ComputeSegmentOffset(offset2, offset0);
     if (dot(candidate, candidate) < dot(nearest, nearest))
+    {
         nearest = candidate;
+    }
     // The projection of point onto the plane is nearer still when it lies inside every edge.
     float32x3 normal = cross(offset1 - offset0, offset2 - offset0);
     float32 normalLengthSquared = dot(normal, normal);
@@ -74,7 +84,9 @@ float32x3 ComputeTriangleOffset(float32x3 point, float32x3 position0, float32x3 
     {
         candidate = normal * (dot(normal, offset0) / normalLengthSquared);
         if (dot(candidate, candidate) < dot(nearest, nearest))
+        {
             nearest = candidate;
+        }
     }
     return nearest;
 }

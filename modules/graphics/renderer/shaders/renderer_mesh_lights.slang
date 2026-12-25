@@ -416,122 +416,92 @@ float3 GetMeshLightShadowForward(uint face)
 {
     if (face == 0u)
     {
-#line 383 "renderer_mesh_lights.lusl"
         return float3(1.0f, 0.0f, 0.0f);
     }
-#line 384 "renderer_mesh_lights.lusl"
     if (face == 1u)
     {
-#line 385 "renderer_mesh_lights.lusl"
         return float3((-1.0f), 0.0f, 0.0f);
     }
-#line 386 "renderer_mesh_lights.lusl"
     if (face == 2u)
     {
-#line 387 "renderer_mesh_lights.lusl"
         return float3(0.0f, 1.0f, 0.0f);
     }
-#line 388 "renderer_mesh_lights.lusl"
     if (face == 3u)
     {
-#line 389 "renderer_mesh_lights.lusl"
         return float3(0.0f, (-1.0f), 0.0f);
     }
-#line 390 "renderer_mesh_lights.lusl"
     if (face == 4u)
     {
-#line 391 "renderer_mesh_lights.lusl"
         return float3(0.0f, 0.0f, 1.0f);
     }
-#line 392 "renderer_mesh_lights.lusl"
     return float3(0.0f, 0.0f, (-1.0f));
 }
 float3 GetMeshLightShadowRight(uint face)
 {
     if (face == 0u)
     {
-#line 397 "renderer_mesh_lights.lusl"
         return float3(0.0f, 0.0f, 1.0f);
     }
-#line 398 "renderer_mesh_lights.lusl"
     if (face == 1u)
     {
-#line 399 "renderer_mesh_lights.lusl"
         return float3(0.0f, 0.0f, (-1.0f));
     }
-#line 400 "renderer_mesh_lights.lusl"
     if (face == 2u)
     {
-#line 401 "renderer_mesh_lights.lusl"
         return float3((-1.0f), 0.0f, 0.0f);
     }
-#line 402 "renderer_mesh_lights.lusl"
     if (face == 3u)
     {
-#line 403 "renderer_mesh_lights.lusl"
         return float3((-1.0f), 0.0f, 0.0f);
     }
-#line 404 "renderer_mesh_lights.lusl"
     if (face == 4u)
     {
-#line 405 "renderer_mesh_lights.lusl"
         return float3((-1.0f), 0.0f, 0.0f);
     }
-#line 406 "renderer_mesh_lights.lusl"
     return float3(1.0f, 0.0f, 0.0f);
 }
 float3 GetMeshLightShadowUp(uint face)
 {
     if (face == 0u)
     {
-#line 411 "renderer_mesh_lights.lusl"
         return float3(0.0f, 1.0f, 0.0f);
     }
-#line 412 "renderer_mesh_lights.lusl"
     if (face == 1u)
     {
-#line 413 "renderer_mesh_lights.lusl"
         return float3(0.0f, 1.0f, 0.0f);
     }
-#line 414 "renderer_mesh_lights.lusl"
     if (face == 2u)
     {
-#line 415 "renderer_mesh_lights.lusl"
         return float3(0.0f, 0.0f, (-1.0f));
     }
-#line 416 "renderer_mesh_lights.lusl"
     if (face == 3u)
     {
-#line 417 "renderer_mesh_lights.lusl"
         return float3(0.0f, 0.0f, 1.0f);
     }
-#line 418 "renderer_mesh_lights.lusl"
     if (face == 4u)
     {
-#line 419 "renderer_mesh_lights.lusl"
         return float3(0.0f, 1.0f, 0.0f);
     }
-#line 420 "renderer_mesh_lights.lusl"
     return float3(0.0f, 1.0f, 0.0f);
 }
-#line 424 "renderer_mesh_lights.lusl"
+#line 454 "renderer_mesh_lights.lusl"
 static const uint MESH_LIGHT_SHADOW_WIDE_RING_COUNT = 4u;
 static const uint MESH_LIGHT_SHADOW_COMPACT_RING_COUNT = 2u;
 static const uint MESH_LIGHT_SHADOW_SEARCH_RING_TAP_COUNT = 3u;
 static const uint MESH_LIGHT_SHADOW_FILTER_TAP_COUNT = 12u;
-#line 431 "renderer_mesh_lights.lusl"
+#line 461 "renderer_mesh_lights.lusl"
 static const float MESH_LIGHT_SHADOW_MAXIMUM_SPREAD = 2.0f;
-#line 434 "renderer_mesh_lights.lusl"
+#line 464 "renderer_mesh_lights.lusl"
 static const float MESH_LIGHT_SHADOW_LAYER_SPREAD_RATIO = 1.5f;
-#line 437 "renderer_mesh_lights.lusl"
+#line 467 "renderer_mesh_lights.lusl"
 static const float MESH_LIGHT_SHADOW_NARROW_TEXELS = 2.0f;
-#line 439 "renderer_mesh_lights.lusl"
+#line 469 "renderer_mesh_lights.lusl"
 static const float2 MESH_LIGHT_SHADOW_NOISE_WEIGHTS = float2(0.06711056f, 0.00583715f);
 static const float MESH_LIGHT_SHADOW_NOISE_SCALE = 52.9829189f;
-#line 442 "renderer_mesh_lights.lusl"
+#line 472 "renderer_mesh_lights.lusl"
 struct MeshLightShadowView
 {
-#line 445 "renderer_mesh_lights.lusl"
+#line 475 "renderer_mesh_lights.lusl"
     float4 OriginsX;
     float4 OriginsY;
     float4 OriginsZ;
@@ -540,19 +510,19 @@ struct MeshLightShadowView
     float NearMeters;
     float FarMeters;
     float InverseRange;
-#line 455 "renderer_mesh_lights.lusl"
+#line 485 "renderer_mesh_lights.lusl"
     float RebuiltErrorScale;
     float3 NormalWorld;
-#line 459 "renderer_mesh_lights.lusl"
+#line 489 "renderer_mesh_lights.lusl"
     float PlaneReach;
 };
-#line 463 "renderer_mesh_lights.lusl"
+#line 493 "renderer_mesh_lights.lusl"
 float2 ComputeMeshLightShadowNoise(float2 positionPixel)
 {
     float2 pixel = floor(positionPixel);
     return frac(MESH_LIGHT_SHADOW_NOISE_SCALE * frac(float2(dot(pixel, MESH_LIGHT_SHADOW_NOISE_WEIGHTS), dot(pixel.yx, MESH_LIGHT_SHADOW_NOISE_WEIGHTS))));
 }
-#line 470 "renderer_mesh_lights.lusl"
+#line 500 "renderer_mesh_lights.lusl"
 uint GetMeshLightShadowFace(float3 directionWorld, out float outForward)
 {
     float3 magnitude = abs(directionWorld);
@@ -561,18 +531,18 @@ uint GetMeshLightShadowFace(float3 directionWorld, out float outForward)
     outForward = abs(component);
     return (2u * axis) + ((component < 0.0f) ? 1u : 0u);
 }
-#line 479 "renderer_mesh_lights.lusl"
+#line 509 "renderer_mesh_lights.lusl"
 float2 GetMeshLightShadowOrigin(MeshLightShadowView view, uint face)
 {
     float4 origins = (face < 2u) ? view.OriginsX : ((face < 4u) ? view.OriginsY : view.OriginsZ);
     return ((face % 2u) == 0u) ? origins.xy : origins.zw;
 }
-#line 485 "renderer_mesh_lights.lusl"
+#line 515 "renderer_mesh_lights.lusl"
 float2 TurnMeshLightShadowTap(float2 direction, float2 turn)
 {
     return float2((direction.x * turn.x) - (direction.y * turn.y), (direction.x * turn.y) + (direction.y * turn.x));
 }
-#line 495 "renderer_mesh_lights.lusl"
+#line 525 "renderer_mesh_lights.lusl"
 bool ReadMeshLightShadowDirection(MeshLightShadowView view, float3 directionWorld, out float3 outOccluderWorld)
 {
     outOccluderWorld = float3(0.0f);
@@ -594,16 +564,16 @@ bool ReadMeshLightShadowDirection(MeshLightShadowView view, float3 directionWorl
     float2 texelNdc = float2((uv.x * 2.0f) - 1.0f, 1.0f - (uv.y * 2.0f));
     float3 texelDirectionWorld = forwardWorld + (((rightWorld * texelNdc.x) + (upWorld * texelNdc.y)) * view.Tangent);
     float along = -dot(view.NormalWorld, texelDirectionWorld);
-#line 517 "renderer_mesh_lights.lusl"
+#line 547 "renderer_mesh_lights.lusl"
     float planeForward = (along > 0.0f) ? (view.PlaneReach / along) : view.FarMeters;
-#line 520 "renderer_mesh_lights.lusl"
+#line 550 "renderer_mesh_lights.lusl"
     planeForward = clamp(planeForward, view.NearMeters, view.FarMeters);
     float plane = (((planeForward - view.NearMeters) * view.InverseRange) - (3.0f / SHADOW_DEPTH_CODE_MAXIMUM)) - ((view.RebuiltErrorScale * planeForward) * planeForward);
-#line 524 "renderer_mesh_lights.lusl"
+#line 554 "renderer_mesh_lights.lusl"
     outOccluderWorld = texelDirectionWorld * (view.NearMeters + (stored / view.InverseRange));
     return stored < plane;
 }
-#line 528 "renderer_mesh_lights.lusl"
+#line 558 "renderer_mesh_lights.lusl"
 MeshLightShadowView ReadMeshLightShadowView(uint casterWord, float4 placement, float4 shape, float3 normalWorld)
 {
     MeshLightShadowView view;
@@ -621,10 +591,10 @@ MeshLightShadowView ReadMeshLightShadowView(uint casterWord, float4 placement, f
     view.PlaneReach = 0.0f;
     return view;
 }
-#line 548 "renderer_mesh_lights.lusl"
+#line 578 "renderer_mesh_lights.lusl"
 float ComparePunctualShadowTap(MeshLightShadowView view, float2 samplePixel, float2 receiverPixel, float receiverDepth, float uncertaintyDepth, float2 uncertaintyPixel)
 {
-#line 555 "renderer_mesh_lights.lusl"
+#line 585 "renderer_mesh_lights.lusl"
     float4 code = meshLightShadowAtlas.Load(int3(int2(samplePixel), 0));
     float storedDepth = DecodeShadowDepth(code.rg);
     float2 slope = DecodeShadowSlope(code.ba);
@@ -632,18 +602,18 @@ float ComparePunctualShadowTap(MeshLightShadowView view, float2 samplePixel, flo
     float2 slopeRounding = ComputeShadowSlopeRoundingError(slope);
     float2 slopeBound = abs(slope) + slopeRounding;
     float projectedDepth = storedDepth + dot(slope, offsetPixel);
-#line 564 "renderer_mesh_lights.lusl"
+#line 594 "renderer_mesh_lights.lusl"
     float storedForward = view.NearMeters + (storedDepth / view.InverseRange);
     float variation = dot(abs(offsetPixel), slopeBound);
     float curvature = (variation * (slopeBound.x + slopeBound.y)) / (storedForward * view.InverseRange);
     float tolerance = ((uncertaintyDepth + dot(uncertaintyPixel, slopeBound)) + dot(abs(offsetPixel), slopeRounding)) + curvature;
-#line 569 "renderer_mesh_lights.lusl"
+#line 599 "renderer_mesh_lights.lusl"
     return (receiverDepth <= (projectedDepth + tolerance)) ? 1.0f : 0.0f;
 }
-#line 574 "renderer_mesh_lights.lusl"
+#line 604 "renderer_mesh_lights.lusl"
 float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, float3 positionUncertaintyWorld, out bool outHasCoverage)
 {
-#line 579 "renderer_mesh_lights.lusl"
+#line 609 "renderer_mesh_lights.lusl"
     float4 placement = meshLightWords[casterWord];
     float4 shape = meshLightWords[casterWord + 1u];
     MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, float3(0.0f));
@@ -656,25 +626,25 @@ float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, flo
     {
         return 1.0f;
     }
-#line 592 "renderer_mesh_lights.lusl"
+#line 622 "renderer_mesh_lights.lusl"
     float3 rightWorld = GetMeshLightShadowRight(face);
     float3 downWorld = -GetMeshLightShadowUp(face);
-#line 596 "renderer_mesh_lights.lusl"
+#line 626 "renderer_mesh_lights.lusl"
     float faceTexels = (uint(shape.x) == (face + 1u)) ? (2.0f * view.Texels) : view.Texels;
     float projectionScale = ((faceTexels * 0.5f) - float(MESH_LIGHT_SHADOW_GUTTER_TEXELS)) / forward;
     float2 lateral = float2(dot(offsetWorld, rightWorld), dot(offsetWorld, downWorld));
     float2 receiverPixel = (originPixel + (faceTexels * 0.5f)) + (lateral * projectionScale);
     float2 firstPixel = floor(receiverPixel - 0.5f);
     float2 fraction = receiverPixel - (firstPixel + 0.5f);
-#line 603 "renderer_mesh_lights.lusl"
+#line 633 "renderer_mesh_lights.lusl"
     float receiverDepth = (forward - view.NearMeters) * view.InverseRange;
     float uncertaintyForward = dot(GetMeshLightShadowForward(face), positionUncertaintyWorld);
     float2 uncertaintyLateral = float2(dot(rightWorld, positionUncertaintyWorld), dot(downWorld, positionUncertaintyWorld));
-#line 607 "renderer_mesh_lights.lusl"
+#line 637 "renderer_mesh_lights.lusl"
     float2 uncertaintyPixel = abs(uncertaintyLateral - (lateral * (uncertaintyForward / forward))) * projectionScale;
-#line 609 "renderer_mesh_lights.lusl"
+#line 639 "renderer_mesh_lights.lusl"
     float uncertaintyDepth = ((abs(uncertaintyForward) * view.InverseRange) + (3.0f / SHADOW_DEPTH_CODE_MAXIMUM)) + ((view.RebuiltErrorScale * forward) * forward);
-#line 612 "renderer_mesh_lights.lusl"
+#line 642 "renderer_mesh_lights.lusl"
     uint PUNCTUAL_SHADOW_TAP_COUNT = 4u;
     float visibility = 0.0f;
     for (uint tap = 0u; tap < PUNCTUAL_SHADOW_TAP_COUNT; tap++)
@@ -683,13 +653,13 @@ float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, flo
         float2 weights = lerp(1.0f - fraction, fraction, corner);
         visibility += (weights.x * weights.y) * ComparePunctualShadowTap(view, firstPixel + corner, receiverPixel, receiverDepth, uncertaintyDepth, uncertaintyPixel);
     }
-#line 626 "renderer_mesh_lights.lusl"
+#line 656 "renderer_mesh_lights.lusl"
     return visibility;
 }
-#line 633 "renderer_mesh_lights.lusl"
+#line 663 "renderer_mesh_lights.lusl"
 float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 positionWorld, float3 positionUncertaintyWorld, float3 normalWorld, float2 noise)
 {
-#line 640 "renderer_mesh_lights.lusl"
+#line 670 "renderer_mesh_lights.lusl"
     if ((tableWord == 0u) || (casterKey == 0u))
     {
         return 1.0f;
@@ -698,34 +668,34 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
     float4 placement = meshLightWords[casterWord];
     float4 shape = meshLightWords[casterWord + 1u];
     MeshLightShadowView view = ReadMeshLightShadowView(casterWord, placement, shape, normalWorld);
-#line 649 "renderer_mesh_lights.lusl"
+#line 679 "renderer_mesh_lights.lusl"
     float texelSpread = (2.0f * view.Tangent) / view.Texels;
     float texelMeters = texelSpread * length(positionWorld - placement.xyz);
     float3 deltaWorld = (positionWorld + (normalWorld * (1.5f * texelMeters))) - placement.xyz;
-#line 653 "renderer_mesh_lights.lusl"
+#line 683 "renderer_mesh_lights.lusl"
     float planeHeight = -dot(normalWorld, deltaWorld);
-#line 657 "renderer_mesh_lights.lusl"
+#line 687 "renderer_mesh_lights.lusl"
     view.PlaneReach = max(planeHeight - abs(dot(normalWorld, positionUncertaintyWorld)), 0.0f);
     float forward;
     uint face = GetMeshLightShadowFace(deltaWorld, forward);
-#line 662 "renderer_mesh_lights.lusl"
+#line 692 "renderer_mesh_lights.lusl"
     if ((((GetMeshLightShadowOrigin(view, face).x < 0.0f) || (planeHeight <= 0.0f)) || (forward <= view.NearMeters)) || (forward >= view.FarMeters))
     {
-#line 665 "renderer_mesh_lights.lusl"
+#line 695 "renderer_mesh_lights.lusl"
         return 1.0f;
     }
     float distance = length(deltaWorld);
-#line 670 "renderer_mesh_lights.lusl"
+#line 700 "renderer_mesh_lights.lusl"
     float4 header = meshLightWords[tableWord];
     float4 disk = float4(0.0f, 0.0f, 0.0f, shape.x);
     if (header.w > 0.0f)
     {
         disk = meshLightWords[((tableWord + MESH_LIGHT_SHADOW_HEADER_WORDS) + (uint(header.x) * MESH_LIGHT_SHADOW_CASTER_WORDS)) + ((casterKey - 1u) * MESH_LIGHT_SHADOW_DISK_WORDS)];
     }
-#line 678 "renderer_mesh_lights.lusl"
+#line 708 "renderer_mesh_lights.lusl"
     float3 lightNormalWorld = (dot(disk.xyz, disk.xyz) > 0.0f) ? disk.xyz : (deltaWorld / distance);
     float lightRadius = disk.w;
-#line 682 "renderer_mesh_lights.lusl"
+#line 712 "renderer_mesh_lights.lusl"
     float height = dot(deltaWorld, lightNormalWorld);
     if (height <= 0.0f)
     {
@@ -737,18 +707,18 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
     float rotation = (2.0f * PI) * noise.x;
     float2 rotationDirection = float2(cos(rotation), sin(rotation));
     float2 goldenTurn = float2(cos(GOLDEN_ANGLE_RADIANS), sin(GOLDEN_ANGLE_RADIANS));
-#line 695 "renderer_mesh_lights.lusl"
+#line 725 "renderer_mesh_lights.lusl"
     float widestLateral = MESH_LIGHT_SHADOW_MAXIMUM_SPREAD * distance;
     float searchLateral = min(lightRadius * ((height / view.NearMeters) - 1.0f), widestLateral);
-#line 698 "renderer_mesh_lights.lusl"
+#line 728 "renderer_mesh_lights.lusl"
     float ringOctaves = min(log2(max(searchLateral / (texelSpread * distance), 1.0f)) / float(MESH_LIGHT_SHADOW_WIDE_RING_COUNT), 1.0f);
-#line 700 "renderer_mesh_lights.lusl"
+#line 730 "renderer_mesh_lights.lusl"
     float inverseHeightSum = 0.0f;
     float blockerCount = 0.0f;
     float nearestInverseHeight = 0.0f;
     float farthestInverseHeight = 1.0f / view.NearMeters;
     float3 occluderWorld;
-#line 706 "renderer_mesh_lights.lusl"
+#line 736 "renderer_mesh_lights.lusl"
     if (ReadMeshLightShadowDirection(view, deltaWorld, occluderWorld) == true)
     {
         float inverseHeight = 1.0f / clamp(dot(occluderWorld, lightNormalWorld), view.NearMeters, height);
@@ -758,16 +728,16 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
         farthestInverseHeight = inverseHeight;
     }
     float2 spokeTurn = float2(cos((2.0f * PI) / float(MESH_LIGHT_SHADOW_SEARCH_RING_TAP_COUNT)), sin((2.0f * PI) / float(MESH_LIGHT_SHADOW_SEARCH_RING_TAP_COUNT)));
-#line 716 "renderer_mesh_lights.lusl"
+#line 746 "renderer_mesh_lights.lusl"
     float2 ringDirection = rotationDirection;
     uint ringCount = (searchLateral > (MESH_LIGHT_SHADOW_NARROW_TEXELS * texelMeters)) ? 6u : 0u;
-#line 720 "renderer_mesh_lights.lusl"
+#line 750 "renderer_mesh_lights.lusl"
     for (uint ring = 0u; ring < ringCount; ring++)
     {
         bool isWideRing = ring < MESH_LIGHT_SHADOW_WIDE_RING_COUNT;
-#line 725 "renderer_mesh_lights.lusl"
+#line 755 "renderer_mesh_lights.lusl"
         float lateral = (isWideRing == true) ? (searchLateral * exp2((-(float(ring) + noise.y)) * ringOctaves)) : (lightRadius * exp2((float(MESH_LIGHT_SHADOW_WIDE_RING_COUNT) - float(ring)) - 1.0f));
-#line 728 "renderer_mesh_lights.lusl"
+#line 758 "renderer_mesh_lights.lusl"
         float2 spokeDirection = ringDirection;
         ringDirection = TurnMeshLightShadowTap(ringDirection, goldenTurn);
         if ((isWideRing == false) && ((lateral < texelMeters) || (lateral >= searchLateral)))
@@ -777,13 +747,13 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
         for (uint spoke = 0u; spoke < MESH_LIGHT_SHADOW_SEARCH_RING_TAP_COUNT; spoke++)
         {
             float3 directionWorld = deltaWorld + (((tangentWorld * spokeDirection.x) + (bitangentWorld * spokeDirection.y)) * lateral);
-#line 738 "renderer_mesh_lights.lusl"
+#line 768 "renderer_mesh_lights.lusl"
             spokeDirection = TurnMeshLightShadowTap(spokeDirection, spokeTurn);
             if (ReadMeshLightShadowDirection(view, directionWorld, occluderWorld) == false)
             {
                 continue;
             }
-#line 746 "renderer_mesh_lights.lusl"
+#line 776 "renderer_mesh_lights.lusl"
             float occluderHeight = dot(occluderWorld, lightNormalWorld);
             if ((occluderHeight <= 0.0f) || (occluderHeight >= height))
             {
@@ -805,12 +775,12 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
     {
         return 1.0f;
     }
-#line 768 "renderer_mesh_lights.lusl"
+#line 798 "renderer_mesh_lights.lusl"
     float meanLateral = clamp(lightRadius * (((height * inverseHeightSum) / blockerCount) - 1.0f), texelMeters, widestLateral);
     float nearLateral = clamp(lightRadius * ((height * nearestInverseHeight) - 1.0f), texelMeters, widestLateral);
     float farLateral = clamp(lightRadius * ((height * farthestInverseHeight) - 1.0f), texelMeters, widestLateral);
     bool isLayered = (nearLateral > (MESH_LIGHT_SHADOW_LAYER_SPREAD_RATIO * farLateral)) && ((nearLateral - farLateral) > texelMeters);
-#line 774 "renderer_mesh_lights.lusl"
+#line 804 "renderer_mesh_lights.lusl"
     float splitHeight = 2.0f / (nearestInverseHeight + farthestInverseHeight);
     float lit = 0.0f;
     float weightSum = 0.0f;
@@ -820,11 +790,11 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
         float2 offset = tapDirection * sqrt((float(tap) + 0.5f) / float(MESH_LIGHT_SHADOW_FILTER_TAP_COUNT));
         tapDirection = TurnMeshLightShadowTap(tapDirection, goldenTurn);
         float3 lateralWorld = (tangentWorld * offset.x) + (bitangentWorld * offset.y);
-#line 785 "renderer_mesh_lights.lusl"
+#line 815 "renderer_mesh_lights.lusl"
         float3 towardLightWorld = (lateralWorld * lightRadius) - deltaWorld;
         float lengthSquared = dot(towardLightWorld, towardLightWorld);
         float weight = (max(dot(normalWorld, towardLightWorld), 0.0f) * max(-dot(lightNormalWorld, towardLightWorld), 0.0f)) / (lengthSquared * lengthSquared);
-#line 789 "renderer_mesh_lights.lusl"
+#line 819 "renderer_mesh_lights.lusl"
         if (weight <= 0.0f)
         {
             continue;
@@ -847,7 +817,7 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
             }
             if ((isBlocked == false) && (ReadMeshLightShadowDirection(view, deltaWorld + (lateralWorld * farLateral), occluderWorld) == true))
             {
-#line 812 "renderer_mesh_lights.lusl"
+#line 842 "renderer_mesh_lights.lusl"
                 isBlocked = dot(occluderWorld, lightNormalWorld) >= splitHeight;
             }
         }
@@ -855,17 +825,17 @@ float ComputeMeshLightShadowVisibility(uint tableWord, uint casterKey, float3 po
     }
     return (weightSum > 0.0f) ? (lit / weightSum) : 1.0f;
 }
-#line 820 "renderer_mesh_lights.lusl"
+#line 850 "renderer_mesh_lights.lusl"
 uint GetMeshLightGridEntry(uint entryWord, uint entry)
 {
     float4 packed = meshLightWords[entryWord + (entry / MESH_LIGHT_GRID_ENTRIES_PER_WORD)];
     uint lane = entry % MESH_LIGHT_GRID_ENTRIES_PER_WORD;
     return uint((lane == 0u) ? packed.x : ((lane == 1u) ? packed.y : ((lane == 2u) ? packed.z : packed.w)));
 }
-#line 834 "renderer_mesh_lights.lusl"
+#line 864 "renderer_mesh_lights.lusl"
 float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 outDiffuse)
 {
-#line 843 "renderer_mesh_lights.lusl"
+#line 873 "renderer_mesh_lights.lusl"
     outDiffuse = float3(0.0f);
     float nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0.0f);
     if ((nv <= 0.0f) || (polygonCount == 0u))
@@ -881,10 +851,10 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
     {
         float4 origin = meshLightWords[gridWord];
         float4 cells = meshLightWords[gridWord + 1u];
-#line 860 "renderer_mesh_lights.lusl"
+#line 890 "renderer_mesh_lights.lusl"
         uint3 lastCell = uint3(cells.xyz) - 1u;
         uint3 cell = min(uint3(clamp(floor((positionWorld - origin.xyz) / origin.w), float3(0.0f), cells.xyz - 1.0f)), lastCell);
-#line 863 "renderer_mesh_lights.lusl"
+#line 893 "renderer_mesh_lights.lusl"
         uint index = cell.x + (uint(cells.x) * (cell.y + (uint(cells.y) * cell.z)));
         float4 pair = meshLightWords[(gridWord + MESH_LIGHT_GRID_HEADER_WORDS) + (index / MESH_LIGHT_GRID_CELLS_PER_WORD)];
         bool isSecond = (index % MESH_LIGHT_GRID_CELLS_PER_WORD) != 0u;
@@ -899,13 +869,13 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
             return float3(0.0f);
         }
     }
-#line 878 "renderer_mesh_lights.lusl"
+#line 908 "renderer_mesh_lights.lusl"
     MeshLightReceiver receiver = LudusRendererMeshLightsZero6();
     bool hasReceiver = false;
     float3 result = float3(0.0f);
     float3 diffuseSum = float3(0.0f);
     uint first = 0u;
-#line 884 "renderer_mesh_lights.lusl"
+#line 914 "renderer_mesh_lights.lusl"
     uint visibleCaster = 4294967295u;
     float visibility = 1.0f;
     float2 shadowNoise = ComputeMeshLightShadowNoise(positionPixel);
@@ -920,7 +890,7 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
         {
             first += MESH_LIGHT_POLYGON_HEADER_WORDS + min(uint(meshLightWords[first + 1u].w), MAX_MESH_LIGHT_POLYGON_CORNERS);
         }
-#line 899 "renderer_mesh_lights.lusl"
+#line 929 "renderer_mesh_lights.lusl"
         if (CanMeshLightRecordReach(record, positionWorld, cullThreshold) == false)
         {
             continue;
@@ -941,11 +911,11 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
             continue;
         }
         uint casterKey = uint(meshLightWords[(record + MESH_LIGHT_POLYGON_HEADER_WORDS) + MESH_LIGHT_SHADOW_CASTER_CORNER].w);
-#line 920 "renderer_mesh_lights.lusl"
+#line 950 "renderer_mesh_lights.lusl"
         if (casterKey != visibleCaster)
         {
             visibility = ComputeMeshLightShadowVisibility(shadowTableWord, casterKey, positionWorld, positionUncertaintyWorld, surface.NormalWorld, shadowNoise);
-#line 928 "renderer_mesh_lights.lusl"
+#line 958 "renderer_mesh_lights.lusl"
             visibleCaster = casterKey;
         }
         if (shouldSeparateDiffuse == true)
@@ -963,7 +933,7 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
 }
 float3 EvaluateRasterMeshLights(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord)
 {
-#line 950 "renderer_mesh_lights.lusl"
+#line 980 "renderer_mesh_lights.lusl"
     float3 diffuse;
     return EvaluateRasterMeshLightLobes(surface, positionWorld, positionUncertaintyWorld, positionPixel, polygonCount, gridWord, false, diffuse);
 }

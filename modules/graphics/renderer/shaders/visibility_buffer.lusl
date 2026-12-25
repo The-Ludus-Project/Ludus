@@ -139,7 +139,9 @@ uint32 GetRasterPrimitiveIndex(float32x2 primitive)
 float32x4 EncodeVisibility(uint32 instanceIndex, uint32 primitiveIndex)
 {
     if (instanceIndex >= VISIBILITY_MAX_INSTANCE_COUNT || primitiveIndex > VISIBILITY_MAX_PRIMITIVE)
+    {
         return float32x4(1, 0, 1, 1);
+    }
     uint32x4 bytes = uint32x4(primitiveIndex & VISIBILITY_BYTE_MASK,
                               (primitiveIndex >> VISIBILITY_BYTE_BITS) & VISIBILITY_BYTE_MASK,
                               (primitiveIndex >> VISIBILITY_HALF_BITS) & VISIBILITY_BYTE_MASK,
@@ -260,10 +262,14 @@ uint32 FindVisibilityTriangle(SceneContext scene, uint32 instanceIndex, uint32 p
             count -= step + 1;
         }
         else
+        {
             count = step;
+        }
     }
     if (scene.Version != SCENE_INTERFACE_VERSION || first >= Counts.x)
+    {
         return SCENE_INVALID_INDEX;
+    }
     uint32x3 record = asuint(SceneValue(table + first).xyz);
     return record.x == instanceIndex && record.y == primitiveIndex ? record.z : SCENE_INVALID_INDEX;
 }
@@ -294,9 +300,11 @@ void MeasureVisibilityEdgeMiss(RayLaunch launch,
     const float32 denominator = dot(edgeWorld, edgeWorld) - edgeAlongRay * edgeAlongRay;
     segment = 0;
     if (denominator > 0)
+    {
         segment =
-        saturate((edgeAlongRay * dot(startOffsetWorld, ray.DirectionWorld) - dot(edgeWorld, startOffsetWorld)) /
-                 denominator);
+            saturate((edgeAlongRay * dot(startOffsetWorld, ray.DirectionWorld) - dot(edgeWorld, startOffsetWorld)) /
+                     denominator);
+    }
     const float32x3 pointWorld = startWorld + edgeWorld * segment;
     const float32 distanceWorld = dot(pointWorld - ray.OriginWorld, ray.DirectionWorld);
     const float32x3 rayPointWorld = ray.OriginWorld + ray.DirectionWorld * distanceWorld;
@@ -318,7 +326,9 @@ bool IsCloserVisibilityEdge(float32 missSquared,
 {
     if (IsFiniteBits(missSquared) == false || IsFiniteBits(footprintSquared) == false || footprintSquared <= 0 ||
         missSquared > VISIBILITY_COVERAGE_TOLERANCE_PIXELS * VISIBILITY_COVERAGE_TOLERANCE_PIXELS * footprintSquared)
+    {
         return false;
+    }
     return hasBest == false || missSquared * bestFootprintSquared < bestMissSquared * footprintSquared;
 }
 /// The boundary point of a triangle nearest the launch's pixel-centre camera ray, as barycentric weights of corners
@@ -388,7 +398,9 @@ SceneQuery DecodeVisibilityTriangleHit(SceneContext scene,
     }
     uint32x4 bytes = uint32x4(round(saturate(GraphVisibility.Load(int32x3(int32x2(launch.PositionPixel), 0))) * VISIBILITY_BYTE_SCALE));
     if (bytes.w == 0)
+    {
         return SceneQuery::Miss;
+    }
     uint32 primitiveIndex = bytes.x | (bytes.y << VISIBILITY_BYTE_BITS) | (bytes.z << VISIBILITY_HALF_BITS);
     uint32 resolvedTriangle = FindVisibilityTriangle(scene, bytes.w - 1, primitiveIndex);
     float32 depth = GraphVisibilityDepth.Load(int32x3(int32x2(launch.PositionPixel), 0));
@@ -472,7 +484,9 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
                                                     barycentric   => barycentric,
                                                     distanceWorld => distanceWorld);
     if (status != SceneQuery::Surface)
+    {
         return status;
+    }
     hit = GetSurfaceHit(scene, triangleIndex, barycentric);
     hit.IncomingRay = launch.CameraRay;
     hit.DistanceWorld = dot(hit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
@@ -496,7 +510,9 @@ SceneQuery LoadVisibilityInteraction(SceneContext scene,
 {
     interaction = 0;
     if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
+    {
         return SceneQuery::Failure;
+    }
     if (IsSceneRayValid(ray) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
@@ -513,7 +529,9 @@ SceneQuery LoadVisibilityInteraction(SceneContext scene,
                                                     barycentric   => barycentric,
                                                     distanceWorld => distanceWorld);
     if (status != SceneQuery::Surface)
+    {
         return status;
+    }
     if (distanceWorld < ray.MinDistanceWorld || distanceWorld > ray.MaxDistanceWorld)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
@@ -544,9 +562,13 @@ SceneQuery ResolveHybridPrimaryInteraction(SceneContext scene,
 {
     interaction = 0;
     if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
+    {
         return SceneQuery::Failure;
+    }
     if (route == PrimaryVisibilityRoute::RayOnly)
+    {
         return TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, interaction => interaction);
+    }
     if (route != PrimaryVisibilityRoute::Hybrid || CanUseVisibilityPrimary(contract) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
@@ -559,10 +581,14 @@ SceneQuery ResolveHybridPrimaryInteraction(SceneContext scene,
                                                               ray         = ray,
                                                               interaction => rasterInteraction);
     if (rasterStatus == SceneQuery::Failure)
+    {
         return SceneQuery::Failure;
+    }
     Ray proceduralRay = ray;
     if (rasterStatus == SceneQuery::Surface && rasterInteraction.DistanceWorld < proceduralRay.MaxDistanceWorld)
+    {
         proceduralRay.MaxDistanceWorld = rasterInteraction.DistanceWorld;
+    }
     SceneInteraction proceduralInteraction;
     const SceneQuery proceduralStatus = TraceClosestProceduralInteraction(scene       = scene,
                                                                           queries    <=> queries,
@@ -570,7 +596,9 @@ SceneQuery ResolveHybridPrimaryInteraction(SceneContext scene,
                                                                           exclusions  = MakeScenePrimitiveExclusions(),
                                                                           interaction => proceduralInteraction);
     if (proceduralStatus == SceneQuery::Failure)
+    {
         return SceneQuery::Failure;
+    }
     if (rasterStatus == SceneQuery::Surface && proceduralStatus == SceneQuery::Surface)
     {
         interaction = IsSceneInteractionCloser(proceduralInteraction, rasterInteraction) == true

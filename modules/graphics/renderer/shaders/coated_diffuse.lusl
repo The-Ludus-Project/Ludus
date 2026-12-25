@@ -149,7 +149,9 @@ float32 ComputeCoatingDistribution(float32 alpha, float32x3 halfTangent)
 {
     float32 cosineSquared = halfTangent.z * halfTangent.z;
     if (cosineSquared * cosineSquared < COATING_MIN_NORMAL_COSINE_FOURTH)
+    {
         return 0;
+    }
     float32 alphaSquared = alpha * alpha;
     float32 denominator =
         halfTangent.x * halfTangent.x + halfTangent.y * halfTangent.y + alphaSquared * halfTangent.z * halfTangent.z;
@@ -350,7 +352,9 @@ DielectricSample SampleGlassInterface(MaterialModel model,
                                       float32x3 samples)
 {
     if (model == MaterialModel::ThinDielectric || alpha < LUDUS_SMOOTH_INTERFACE_ALPHA || eta == 1)
+    {
         return SampleDielectric(model, eta, isViewerInside, normalWorld, viewWorld, samples.x);
+    }
     DielectricSample result = 0;
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float32x3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
@@ -358,7 +362,9 @@ DielectricSample SampleGlassInterface(MaterialModel model,
     CoatingInterfaceSample sampled =
         SampleCoatingInterface(alpha, relativeEta, viewTangent, samples, true, COATING_ALL);
     if (sampled.HasSample == false)
+    {
         return result;
+    }
     result.DirectionWorld = TransformCoatingToWorld(frame, sampled.DirectionTangent);
     result.Weight = float32x3(sampled.Value * abs(sampled.DirectionTangent.z) / sampled.Pdf);
     result.HasSample = true;
@@ -419,11 +425,15 @@ CoatingSubstrateConnection
         return result;
     }
     if (outgoingTangent.z <= 0 || incidentTangent.z <= 0)
+    {
         return result;
+    }
     float32x3 halfTangent = NormalizeCoatingVector(outgoingTangent + incidentTangent);
     float32 outgoingDotHalf = dot(outgoingTangent, halfTangent);
     if (halfTangent.z <= 0 || outgoingDotHalf <= 0)
+    {
         return result;
+    }
     float32 alpha = layer.ConductorAlpha;
     float32 distribution = ComputeCoatingDistribution(alpha, halfTangent);
     float32 geometry = ComputeCoatingGeometry(alpha, outgoingTangent, incidentTangent);
@@ -454,15 +464,21 @@ CoatingSubstrateSample SampleCoatingSubstrate(CoatingMaterial layer, float32x3 o
         return result;
     }
     if (outgoingTangent.z <= 0)
+    {
         return result;
+    }
     float32x3 normalTangent = SampleCoatingNormal(layer.ConductorAlpha, outgoingTangent, float32x2(samples.y, samples.z));
     float32x3 directionTangent = normalTangent * (2 * dot(outgoingTangent, normalTangent)) - outgoingTangent;
     // A visible normal reflected below the substrate is a null proposal.
     if (directionTangent.z <= 0)
+    {
         return result;
+    }
     result.Connection = ConnectCoatingSubstrate(layer, outgoingTangent, directionTangent);
     if (result.Connection.Pdf <= 0)
+    {
         return result;
+    }
     result.DirectionTangent = directionTangent;
     result.Pdf = result.Connection.Pdf;
     result.Weight = result.Connection.Reflectance * (result.Connection.Scale / result.Pdf);
@@ -515,7 +531,9 @@ float32x3 EvaluateCoatingValue(CoatingMaterial layer, float32x3 viewTangent, flo
     float32 reflection = ComputeCoatingInterface(alpha = alpha, eta = eta, viewTangent = viewTangent, lightTangent = lightTangent, isRadiance = true, choices = COATING_ALL, pdf => unusedPdf);
     float32x3 result = float32x3(reflection, reflection, reflection);
     if (HasCoatingSubstrate(layer) == false)
+    {
         return result;
+    }
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_EVALUATION_DOMAIN);
     CoatingInterfaceSample entrance =
         SampleCoatingInterface(alpha, eta, viewTangent, NextCoatingThree(stream <=> stream), true, COATING_TRANSMISSION);
@@ -615,12 +633,16 @@ CoatingEvaluation EvaluateCoating(CoatingMaterial bsdf,
 {
     CoatingEvaluation result = 0;
     if (random.Address.Dimension > COATING_MAX_EVENT)
+    {
         return result;
+    }
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float32x3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     float32x3 lightTangent = TransformCoatingToTangent(frame, lightWorld);
     if (viewTangent.z <= 0 || lightTangent.z <= 0)
+    {
         return result;
+    }
     CoatingMaterial layer = MakeCoatingLayer(bsdf);
     if (layer.Eta == 1)
     {
@@ -648,11 +670,15 @@ CoatingSample
 {
     CoatingSample result = 0;
     if (random.Address.Dimension > COATING_MAX_EVENT)
+    {
         return result;
+    }
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float32x3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     if (viewTangent.z <= 0)
+    {
         return result;
+    }
     CoatingMaterial layer = MakeCoatingLayer(bsdf);
     float32 alpha = layer.Alpha;
     float32 eta = layer.Eta;
@@ -661,7 +687,9 @@ CoatingSample
     {
         CoatingSubstrateSample base = SampleCoatingSubstrate(layer, viewTangent, samples);
         if (base.HasSample == false)
+        {
             return result;
+        }
         float32 transmittance = ComputeCoatingTransmittance(thickness, viewTangent) *
             ComputeCoatingTransmittance(thickness, base.DirectionTangent);
         result.DirectionWorld = TransformCoatingToWorld(frame, base.DirectionTangent);
@@ -682,7 +710,9 @@ CoatingSample
     }
     CoatingInterfaceSample sampled = SampleCoatingInterface(alpha, eta, viewTangent, samples, true, COATING_ALL);
     if (sampled.HasSample == false || (sampled.IsTransmission == true && HasCoatingSubstrate(layer) == false))
+    {
         return result;
+    }
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_SAMPLE_DOMAIN);
     float32 entranceWeight = sampled.Value * abs(sampled.DirectionTangent.z) / sampled.Pdf;
     float32x3 weight = float32x3(entranceWeight);
@@ -693,11 +723,15 @@ CoatingSample
     {
         float32 maximum = GetCoatingMaximum(weight);
         if (maximum == 0 || directionTangent.z == 0)
+        {
             return result;
+        }
         if (depth > COATING_ROULETTE_START && maximum < COATING_ROULETTE_THRESHOLD)
         {
             if (NextCoatingFloat(stream <=> stream) >= maximum)
+            {
                 return result;
+            }
             weight = weight / maximum;
         }
         weight *= ComputeCoatingTransmittance(thickness, directionTangent);
@@ -706,7 +740,9 @@ CoatingSample
         {
             CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -directionTangent, NextCoatingThree(stream <=> stream));
             if (base.HasSample == false)
+            {
                 return result;
+            }
             directionTangent = base.DirectionTangent;
             weight *= base.Weight;
         }
@@ -715,7 +751,9 @@ CoatingSample
             sampled =
                 SampleCoatingInterface(alpha, eta, -directionTangent, NextCoatingThree(stream <=> stream), true, COATING_ALL);
             if (sampled.HasSample == false)
+            {
                 return result;
+            }
             weight *= sampled.Value * abs(sampled.DirectionTangent.z) / sampled.Pdf;
             directionTangent = sampled.DirectionTangent;
             hasExited = sampled.IsTransmission;

@@ -326,12 +326,17 @@ Parsing enforces LUSL's syntactic rules:
 - positional arguments before named ones;
 - `=>` and `<=>` only after an argument's parameter name, and both sides of
   every named argument, also when they have the same name;
-- only calls, assignments and `++`/`--` as statements.
+- only calls, assignments and `++`/`--` as statements;
+- braced bodies for every `if` (including `if constexpr`), final `else`, `for`,
+  `while` and `do` after preprocessing. Conventional `else if` chains and the
+  terminating `while (condition);` of `do`-`while` are accepted, and `switch`
+  clause rules are unchanged. A missing `{` is `LUSL0301` under every style
+  setting (`strict`, `warn` and `off`), points at the first body token, names
+  the construct, tells you to wrap the body in `{ ... }` and recovers for later
+  diagnostics. The Editor Tree-sitter grammar enforces the same rule.
 
-The parser currently accepts unbraced branch and loop bodies. Use
-[braced blocks](../../architecture/shading-language.md#control-flow-blocks)
-now to prepare for the planned grammar change. The built-in templates and
-engine shaders already use them.
+See [control-flow blocks](../../architecture/shading-language.md#control-flow-blocks)
+for the design and examples.
 
 ### Brace copied shaders
 
@@ -344,7 +349,7 @@ if (light.HasSample == false)
     return float32x3(0);
 ```
 
-They compile today and will stop compiling when the parser requires blocks.
+They now fail to compile with `LUSL0301` until each body is wrapped in braces.
 To update a project:
 
 1. Commit or back up the package, then save and close its graph in the Editor.

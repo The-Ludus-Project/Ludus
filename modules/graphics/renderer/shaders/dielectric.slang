@@ -33,17 +33,15 @@ float ComputeDielectricIndex(float indexD, float abbeNumber, float wavelengthNan
 {
     if ((abbeNumber == 0.0f) || (wavelengthNanometers <= 0.0f))
     {
-#line 30 "dielectric.lusl"
         return indexD;
     }
-#line 31 "dielectric.lusl"
     float relativeF = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / LUDUS_DIELECTRIC_F_LINE_NANOMETERS;
     float relativeC = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / LUDUS_DIELECTRIC_C_LINE_NANOMETERS;
     float relative = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / wavelengthNanometers;
     float spread = (relativeF * relativeF) - (relativeC * relativeC);
     return indexD + (((indexD - 1.0f) / abbeNumber) * (((relative * relative) - 1.0f) / spread));
 }
-#line 38 "dielectric.lusl"
+#line 40 "dielectric.lusl"
 float ComputeDielectricFresnel(float cosine, float eta)
 {
     cosine = clamp(cosine, (-1.0f), 1.0f);
@@ -55,33 +53,29 @@ float ComputeDielectricFresnel(float cosine, float eta)
     float transmittedSineSquared = (1.0f - (cosine * cosine)) / (eta * eta);
     if (transmittedSineSquared >= 1.0f)
     {
-#line 48 "dielectric.lusl"
         return 1.0f;
     }
-#line 49 "dielectric.lusl"
     float transmittedCosine = sqrt(1.0f - transmittedSineSquared);
     float parallel = ((eta * cosine) - transmittedCosine) / ((eta * cosine) + transmittedCosine);
     float perpendicular = (cosine - (eta * transmittedCosine)) / (cosine + (eta * transmittedCosine));
     return ((parallel * parallel) + (perpendicular * perpendicular)) * 0.5f;
 }
-#line 56 "dielectric.lusl"
+#line 60 "dielectric.lusl"
 DielectricSample SampleDielectric(MaterialModel model, float eta, bool isViewerInside, float3 normalWorld, float3 viewWorld, float lobeSample)
 {
-#line 63 "dielectric.lusl"
+#line 67 "dielectric.lusl"
     DielectricSample result = LudusDielectricZero0();
     float cosine = dot(normalWorld, viewWorld);
     if (cosine <= 0.0f)
     {
-#line 66 "dielectric.lusl"
         return result;
     }
-#line 67 "dielectric.lusl"
     bool isThin = model == MaterialModel::ThinDielectric;
     float relativeEta = ((isThin == false) && (isViewerInside == true)) ? (1.0f / eta) : eta;
     float reflectance = ComputeDielectricFresnel(cosine, relativeEta);
     if ((isThin == true) && (reflectance < 1.0f))
     {
-#line 73 "dielectric.lusl"
+#line 79 "dielectric.lusl"
         float transmittance = 1.0f - reflectance;
         reflectance += ((transmittance * transmittance) * reflectance) / (1.0f - (reflectance * reflectance));
     }
@@ -97,11 +91,11 @@ DielectricSample SampleDielectric(MaterialModel model, float eta, bool isViewerI
         result.DirectionWorld = -viewWorld;
         return result;
     }
-#line 89 "dielectric.lusl"
+#line 95 "dielectric.lusl"
     float transmittedSineSquared = (1.0f - (cosine * cosine)) / (relativeEta * relativeEta);
     float transmittedCosine = sqrt(max(0.0f, 1.0f - transmittedSineSquared));
     result.DirectionWorld = normalize(((-viewWorld) / relativeEta) + (normalWorld * ((cosine / relativeEta) - transmittedCosine)));
-#line 94 "dielectric.lusl"
+#line 100 "dielectric.lusl"
     result.Weight = float3(1.0f) / (relativeEta * relativeEta);
     return result;
 }

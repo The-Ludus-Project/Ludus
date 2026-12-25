@@ -402,7 +402,9 @@ struct RayQueryContext
 void FailSceneQuery(inout RayQueryContext queries, uint32 reason)
 {
     if (queries.HasFailed == false)
+    {
         queries.FailureReason = reason < LUDUS_SCENE_FAILURE_REASON_COUNT ? reason : LUDUS_SCENE_FAILURE_UNSPECIFIED;
+    }
     queries.HasFailed = true;
 }
 
@@ -643,7 +645,9 @@ EmitterBounds GetEmitterBounds(SceneContext scene, uint32 emitterIndex)
     EmitterBounds result = 0;
     const uint32 emitterCount = GetEmitterCount(scene);
     if (emitterIndex >= emitterCount)
+    {
         return result;
+    }
     const uint32 offset = Offsets.z + Counts.z + emitterCount + emitterIndex * LUDUS_GPU_PREVIEW_EMITTER_BOUNDS_WORDS;
     const float32x4 sphereWorld = SceneValue(offset);
     const float32x4 normalConeWorld = SceneValue(offset + 1);
@@ -670,7 +674,9 @@ LightInfo GetLightInfo(SceneContext scene, uint32 lightIndex)
     result.EmitterIndex = SCENE_INVALID_INDEX;
     result.IsValid = lightIndex < GetLightCount(scene);
     if (result.IsValid == false)
+    {
         return result;
+    }
     if (lightIndex < Counts.w)
     {
         uint32 offset = SurfaceLayout.y + lightIndex * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
@@ -733,7 +739,9 @@ LuminaireInfo GetLuminaireInfo(SceneContext scene, uint32 luminaireIndex)
 {
     LuminaireInfo result = 0;
     if (luminaireIndex >= GetLuminaireCount(scene))
+    {
         return result;
+    }
     uint32 offset = SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS +
         LUDUS_GPU_PREVIEW_LUMINAIRE_HEADER_WORDS + luminaireIndex * LUDUS_GPU_PREVIEW_LUMINAIRE_WORDS;
     float32x4 centerAndHalfExtentWorld = SceneValue(offset);
@@ -758,7 +766,9 @@ MaterialSample GetMaterial(SceneContext scene, uint32 materialIndex)
     MaterialSample result = 0;
     result.IsValid = materialIndex < GetMaterialCount(scene);
     if (result.IsValid == false)
+    {
         return result;
+    }
     uint32 base = Offsets.w + materialIndex * SurfaceLayout.x;
     float32x4 etaAndModel = SceneValue(base + LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD);
     float32x4 extinctionAndAlpha = SceneValue(base + LUDUS_GPU_PREVIEW_SCATTERING_K_WORD);
@@ -840,10 +850,14 @@ MaterialSample EvaluateMaterial(SceneContext scene, SurfaceHit hit)
 bool IsSurfaceCovered(SceneContext scene, SurfaceHit hit)
 {
     if (scene.Version != SCENE_INTERFACE_VERSION || hit.IsValid == false || hit.TriangleIndex >= Counts.x)
+    {
         return false;
+    }
     uint32 triangle = hit.TriangleIndex;
     if (asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) == 0)
+    {
         return true;
+    }
     float32 alpha = Texture(triangle, hit.TexcoordUv).w * Surface(triangle, 2).w *
         InterpolateTriangleColor(triangle, hit.Barycentric).w;
     return IsFiniteBits(alpha) == true && alpha >= Surface(triangle, 1).y;
@@ -853,7 +867,9 @@ float32x3 EvaluateEmission(SceneContext scene, SurfaceHit hit, float32x3 directi
     MaterialSample material = EvaluateMaterial(scene, hit);
     if (material.IsValid == false ||
         (material.IsEmissionTwoSided == false && dot(hit.GeometricNormalWorld, directionAwayWorld) <= 0))
+    {
         return float32x3(0);
+    }
     return material.Emission;
 }
 // World features (graphics::renderer::WorldFeature; docs/development/render-graph-authoring.md#world-features). A
@@ -877,7 +893,9 @@ bool TryEvaluateAtmosphereSky(float32x3 directionWorld, out float32x3 radiance)
     const uint32 width = uint32(header.x);
     const uint32 height = uint32(header.y);
     if (width == 0 || height == 0)
+    {
         return false;
+    }
     // Texel centres sit at half-texel offsets; longitude wraps, latitude clamps at the poles.
     const float32x2 positionTexel =
         ComputeEnvironmentCoordinates(directionWorld) * float32x2(float32(width), float32(height)) - float32x2(0.5);
@@ -916,7 +934,9 @@ float32x3 EvaluateEnvironment(SceneContext scene, float32x3 directionWorld)
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     float32x3 sky;
     if (TryEvaluateAtmosphereSky(directionWorld = directionWorld, radiance => sky) == true)
+    {
         return sky;
+    }
 #endif
     return EvaluateEnvironmentWorld(directionWorld).xyz;
 }
@@ -929,11 +949,15 @@ float32x3 ApplyAerialPerspective(SceneContext scene, float32x3 originWorld, floa
 {
 #if defined(LUDUS_AERIAL_PERSPECTIVE_BINDING)
     if (LudusAerialPerspective[0].x <= 0)
+    {
         return radiance;
+    }
     const float32x3 offsetWorld = hitWorld - originWorld;
     const float32 distanceWorld = length(offsetWorld);
     if (IsFiniteBits(distanceWorld) == false || distanceWorld <= 0)
+    {
         return radiance;
+    }
     const float32x3 upWorld = LudusAerialPerspective[1].xyz;
     const float32x3 sunWorld = LudusAerialPerspective[2].xyz;
     const float32x3 directionWorld = offsetWorld / distanceWorld;
@@ -1001,7 +1025,9 @@ SceneQuery TraceClosestExcludingTriangles(in SceneContext scene,
 {
     hit = 0;
     if (queries.HasFailed == true)
+    {
         return SceneQuery::Failure;
+    }
     if (scene.Version != SCENE_INTERFACE_VERSION || IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
@@ -1035,7 +1061,9 @@ SceneQuery TraceClosestExcludingTriangles(in SceneContext scene,
         return SceneQuery::Failure;
     }
     if (traced.Triangle == SCENE_INVALID_INDEX)
+    {
         return SceneQuery::Miss;
+    }
     uint32 base = traced.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
     hit.IncomingRay = ray;
     hit.TriangleIndex = traced.Triangle;
@@ -1086,7 +1114,9 @@ bool TryAdvanceSceneRandomDimension(inout RayQueryContext queries, out uint32 di
 {
     dimension = 0;
     if (queries.HasFailed == true)
+    {
         return false;
+    }
     if (queries.NextRandomDimension > RANDOM_MAX_DIMENSION)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED);
@@ -1104,17 +1134,23 @@ SelectedLight SelectLight(SceneContext scene, inout RayQueryContext queries)
     SelectedLight result = 0;
     uint32 count = GetLightCount(scene);
     if (count == 0)
+    {
         return result;
+    }
     uint32 dimension;
     if (TryAdvanceSceneRandomDimension(queries <=> queries, dimension => dimension) == false)
+    {
         return result;
+    }
     result.HasSample =
         TrySampleRandomBounded(key      = queries.RandomSeed,
                                address  = PixelRandomAddress(queries.RandomPixel, queries.RandomSampleIndex, dimension),
                                bound    = count,
                                outValue => result.LightIndex);
     if (result.HasSample == false)
+    {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
+    }
     result.SelectionPmf = result.HasSample == true ? 1.0 / float32(count) : 0;
     return result;
 }
@@ -1123,7 +1159,9 @@ SelectedLight SelectLightAtAddress(SceneContext scene, uint32x2 seed, RandomAddr
     SelectedLight result = 0;
     uint32 count = GetLightCount(scene);
     if (count == 0)
+    {
         return result;
+    }
     result.HasSample = TrySampleRandomBounded(key = seed, address = address, bound = count, outValue => result.LightIndex);
     result.SelectionPmf = result.HasSample == true ? 1.0 / float32(count) : 0;
     return result;
@@ -1145,14 +1183,20 @@ float32 EvaluateMeshPowerLightSelectionPmf(SceneContext scene, uint32 lightIndex
 {
     const uint32 lightCount = GetLightCount(scene);
     if (lightIndex >= lightCount)
+    {
         return 0;
+    }
     const uint32 meshCount = GetEmitterCount(scene);
     if (lightIndex < Counts.w || lightIndex >= Counts.w + meshCount)
+    {
         return 1.0 / float32(lightCount);
+    }
     const uint32 meshIndex = lightIndex - Counts.w;
     const uint32 meshTotal = ReadMeshPowerCumulative(meshCount, meshCount - 1);
     if (meshTotal == 0)
+    {
         return 1.0 / float32(lightCount);
+    }
     const uint32 previous = meshIndex == 0 ? 0 : ReadMeshPowerCumulative(meshCount, meshIndex - 1);
     const uint32 weight = ReadMeshPowerCumulative(meshCount, meshIndex) - previous;
     return float32(weight) / float32((meshTotal / meshCount) * lightCount);
@@ -1162,13 +1206,17 @@ SelectedLight SelectLightByMeshPowerAtAddress(SceneContext scene, uint32x2 seed,
     const uint32 meshCount = GetEmitterCount(scene);
     const uint32 meshTotal = meshCount == 0 ? 0 : ReadMeshPowerCumulative(meshCount, meshCount - 1);
     if (meshTotal == 0)
+    {
         return SelectLightAtAddress(scene, seed, address);
+    }
     const uint32 ticketsPerSource = meshTotal / meshCount;
     const uint32 total = ticketsPerSource * GetLightCount(scene);
     SelectedLight result = 0;
     uint32 ticket;
     if (TrySampleRandomBounded(key = seed, address = address, bound = total, outValue => ticket) == false)
+    {
         return result;
+    }
     if (ticket < meshTotal)
     {
         uint32 low = 0;
@@ -1177,9 +1225,13 @@ SelectedLight SelectLightByMeshPowerAtAddress(SceneContext scene, uint32x2 seed,
         {
             const uint32 middle = low + (high - low) / 2;
             if (ReadMeshPowerCumulative(meshCount, middle) <= ticket)
+            {
                 low = middle + 1;
+            }
             else
+            {
                 high = middle;
+            }
         }
         result.LightIndex = Counts.w + low;
     }
@@ -1226,14 +1278,18 @@ EmissiveTriangleSelection SelectEmissiveTriangle(SceneContext scene, RayLaunch l
     EmissiveTriangleSelection result = 0;
     result.TriangleIndex = SCENE_INVALID_INDEX;
     if (HasEmissiveTriangleCdf(scene) == false)
+    {
         return result;
+    }
     uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
     uint32 value;
     if (TrySampleRandomBounded(key      = launch.Seed,
                                address  = PixelRandomAddress(pixel, launch.SampleIndex, dimension),
                                bound    = EmitterCumulative(Counts.z - 1),
                                outValue => value) == false)
+    {
         return result;
+    }
     uint32 emitter = SelectEmitter(value);
     result.TriangleIndex = sceneWords[Offsets.z + emitter].x;
     result.SelectionPmf = EmitterProbability(emitter);
@@ -1246,7 +1302,9 @@ float32 EvaluateEmissiveTriangleSelectionPmf(SceneContext scene, uint32 triangle
 {
     uint32 emitter;
     if (HasEmissiveTriangleCdf(scene) == false || FindEmitter(t = triangleIndex, outEmitter => emitter) == false)
+    {
         return 0;
+    }
     return EmitterProbability(emitter);
 }
 /// Resolve an emissive hit's source index in this snapshot, or SCENE_INVALID_INDEX.
@@ -1269,13 +1327,19 @@ uint32 GetEnvironmentLightIndex(SceneContext scene)
 float32 GetDistantCoherenceWidth(SceneContext scene, uint32 lightIndex)
 {
     if (HasSceneData(scene, SCENE_DATA_LIGHTS) == false)
+    {
         return 0;
+    }
     // The environment's width sits in the luminaire header after the light records; a directional light's in its
     // source word.
     if (lightIndex == GetEnvironmentLightIndex(scene))
+    {
         return SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y;
+    }
     if (lightIndex >= Counts.w)
+    {
         return 0;
+    }
     uint32 offset = SurfaceLayout.y + lightIndex * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
     return SceneLightKind(uint32(SceneValue(offset).w)) == SceneLightKind::Directional
         ? SceneValue(offset + LUDUS_GRAPH_LIGHT_SOURCE_WORD).x
@@ -1290,7 +1354,9 @@ float32 ComputeMeshIncidentPdfSolidAngle(float32 distanceSquaredWorld, float32 a
 float32 EvaluateIncidentLightPdfSolidAngle(SceneContext scene, float32x3 receiverPositionWorld, SurfaceHit endpoint)
 {
     if (GetSurfaceLightIndex(scene, endpoint) == SCENE_INVALID_INDEX)
+    {
         return 0;
+    }
     float32x4 emitter = GetEmitter(scene, endpoint.EmitterIndex);
     float32x3 offsetWorld = endpoint.PositionWorld - receiverPositionWorld;
     float32 cosine = abs(dot(endpoint.GeometricNormalWorld, -NormalizeOrZero(offsetWorld)));
@@ -1322,17 +1388,23 @@ IncidentLightSample
     float32x3 offsetWorld = result.PositionWorld - positionWorld;
     result.DistanceWorld = length(offsetWorld);
     if (result.DistanceWorld <= 0)
+    {
         return result;
+    }
     result.DirectionWorld = offsetWorld / result.DistanceWorld;
     float32x3 normalWorld = SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
     float32 cosine = abs(dot(normalWorld, -result.DirectionWorld));
     if (cosine <= 0)
+    {
         return result;
+    }
     result.ConditionalProbability = ComputeMeshIncidentPdfSolidAngle(dot(offsetWorld, offsetWorld), emitter.z, cosine);
     result.IncidentCoefficient =
         Surface(triangle, 4).xyz * Texture(triangle, TexcoordUv(triangle, result.Barycentric), 2).xyz;
     if (asuint(Surface(triangle, 5).w) == 0 && dot(normalWorld, -result.DirectionWorld) <= 0)
+    {
         result.IncidentCoefficient = 0;
+    }
     result.HasFiniteEndpoint = true;
     result.HasSample = true;
     return result;
@@ -1354,10 +1426,14 @@ IncidentLightSample
             triangle = asuint(SceneValue(Offsets.z + uint32(emitter.x) + i).x);
             targetArea -= SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 1).w;
             if (targetArea <= 0)
+            {
                 break;
+            }
         }
         if (triangle == SCENE_INVALID_INDEX)
+        {
             return result;
+        }
         float32 root = sqrt(shapeSample.y);
         return EvaluateEmitterTriangleIncidentLight(emitter,
                                                     triangle,
@@ -1385,7 +1461,9 @@ IncidentLightSample
             float32x3 offsetWorld = light.PositionWorld - positionWorld;
             float32 distanceSquared = dot(offsetWorld, offsetWorld);
             if (distanceSquared <= 0)
+            {
                 return result;
+            }
             result.DistanceWorld = sqrt(distanceSquared);
             result.DirectionWorld = offsetWorld / result.DistanceWorld;
             result.HasFiniteEndpoint = true;
@@ -1410,7 +1488,9 @@ LightSample SampleIncidentLight(SceneContext scene, SelectedLight selected, Surf
     result.TriangleIndex = SCENE_INVALID_INDEX;
     if (selected.HasSample == false || selected.LightIndex >= GetLightCount(scene) || any(shapeSample < float32x3(0)) == true ||
         any(shapeSample >= float32x3(1)) == true || IsFiniteBits(shapeSample) == false)
+    {
         return result;
+    }
     IncidentLightSample incident = SampleIncidentLightAtCoordinates(scene,
                                                                     GetLightInfo(scene, selected.LightIndex),
                                                                     receiver.PositionWorld,
@@ -1458,7 +1538,9 @@ Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light)
         shadow.DirectionWorld = NormalizeOrZero(offsetWorld);
         shadow.MaxDistanceWorld = length(offsetWorld);
         if (shadow.MaxDistanceWorld > 0)
+        {
             shadow.MaxDistanceWorld = asfloat(asuint(shadow.MaxDistanceWorld) - 1);
+        }
     }
     else
     {
@@ -1478,7 +1560,9 @@ Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light)
 bool TryAdmitVisibilityQuery(SceneContext scene, inout RayQueryContext queries, bool hasSample)
 {
     if (queries.HasFailed == true)
+    {
         return false;
+    }
     if (IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
@@ -1509,7 +1593,9 @@ SceneQuery TestVisibilityExcludingTriangles(in SceneContext scene,
                                             in uint32x2 excludedTriangles)
 {
     if (TryAdmitVisibilityQuery(scene = scene, queries <=> queries, hasSample = light.HasSample) == false)
+    {
         return SceneQuery::Failure;
+    }
     if (AreSceneTriangleExclusionsValid(excludedTriangles) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
@@ -1592,7 +1678,9 @@ void ClearLineVisibility(out LineVisibility visibility)
 {
     LineVisibility cleared = void;
     for (uint32 i = 0; i < SCENE_LINE_INTERVAL_CAPACITY; ++i)
+    {
         cleared.Intervals[i] = float32x2(0, 0);
+    }
     cleared.IntervalCount = 0;
     cleared.VisibleLengthWorld = 0;
     cleared.HasMaskedOccluders = false;
@@ -1625,7 +1713,9 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene,
 {
     ClearLineVisibility(visibility => visibility);
     if (queries.HasFailed == true)
+    {
         return SceneQuery::Failure;
+    }
     if (scene.Version != SCENE_INTERFACE_VERSION || IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
@@ -1693,7 +1783,9 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene,
     }
     float32 visibleParameter = 0;
     for (uint32 i = 0; i < visibility.IntervalCount; ++i)
+    {
         visibleParameter += visibility.Intervals[i].y - visibility.Intervals[i].x;
+    }
     // Parameters address the caller's unoffset segment, so its length scales them.
     visibility.VisibleLengthWorld = visibleParameter * segmentLengthWorld;
     return isOccluded == true ? SceneQuery::Surface : SceneQuery::Miss;
@@ -1719,7 +1811,9 @@ TriangleData GetTriangle(SceneContext scene, uint32 triangleIndex)
     TriangleData result = 0;
     result.IsValid = scene.Version == SCENE_INTERFACE_VERSION && triangleIndex < Counts.x;
     if (result.IsValid == false)
+    {
         return result;
+    }
     result.TriangleIndex = triangleIndex;
     uint32 base = triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
     result.Position0World = SceneValue(base).xyz;
@@ -1757,7 +1851,9 @@ GeometryHierarchyNode GetGeometryHierarchyNode(SceneContext scene, uint32 nodeIn
 {
     GeometryHierarchyNode result = 0;
     if (nodeIndex >= GetGeometryHierarchyNodeCount(scene))
+    {
         return result;
+    }
     BvhNode node = LoadBvhNode(nodeIndex);
     result.MinimumWorld = node.MinimumWorld;
     result.MaximumWorld = node.MaximumWorld;
@@ -1799,13 +1895,17 @@ float32 EvaluateEnvironmentPdfSolidAngle(SceneContext scene, float32x3 direction
 float32 EvaluateLightSelectionPmf(SceneContext scene, uint32 lightIndex, LightSelectionPolicy policy)
 {
     if (policy == LightSelectionPolicy::MeshPower)
+    {
         return EvaluateMeshPowerLightSelectionPmf(scene, lightIndex);
+    }
     if (policy == LightSelectionPolicy::NonMesh)
     {
         const uint32 count = GetLightCount(scene);
         const uint32 meshCount = GetEmitterCount(scene);
         if (lightIndex >= count || (lightIndex >= Counts.w && lightIndex < Counts.w + meshCount))
+        {
             return 0;
+        }
         return 1.0 / float32(count - meshCount);
     }
     return EvaluateLightSelectionPmf(scene, lightIndex);
@@ -1853,10 +1953,14 @@ IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene,
     IncidentLightSample empty = 0;
     empty.TriangleIndex = SCENE_INVALID_INDEX;
     if (queries.HasFailed == true)
+    {
         return empty;
+    }
     LightInfo light = GetLightInfo(scene, lightIndex);
     if (light.IsValid == false)
+    {
         return empty;
+    }
     float32x3 shapeSample = float32x3(0);
     if (light.Kind == SceneLightKind::Mesh || light.Kind == SceneLightKind::Environment)
     {
@@ -1867,7 +1971,9 @@ IncidentLightSample SampleIncidentLightAtAddress(SceneContext scene,
         }
         RandomAddress address = firstAddress;
         if (light.Kind == SceneLightKind::Mesh)
+        {
             shapeSample.x = SampleRandomFloat01(seed, address);
+        }
         address.Dimension = firstAddress.Dimension + INCIDENT_LIGHT_SECOND_DIMENSION_OFFSET;
         shapeSample.y = SampleRandomFloat01(seed, address);
         address.Dimension = firstAddress.Dimension + INCIDENT_LIGHT_LAST_DIMENSION_OFFSET;
@@ -1920,7 +2026,9 @@ IncidentLightSample EvaluateMeshIncidentLight(SceneContext scene,
     empty.TriangleIndex = SCENE_INVALID_INDEX;
     LightInfo light = GetLightInfo(scene, lightIndex);
     if (light.IsValid == false || light.Kind != SceneLightKind::Mesh || triangleIndex == SCENE_INVALID_INDEX)
+    {
         return empty;
+    }
     return EvaluateEmitterTriangleIncidentLight(GetEmitter(scene, light.EmitterIndex),
                                                 triangleIndex,
                                                 barycentric,
@@ -1936,31 +2044,43 @@ SceneLightSample SampleLightAtAddresses(SceneContext scene,
 {
     SceneLightSample result = 0;
     if (queries.HasFailed == true)
+    {
         return result;
+    }
     if (policy == LightSelectionPolicy::MeshPower)
+    {
         result.Selection = SelectLightByMeshPowerAtAddress(scene, seed, selectionAddress);
+    }
     else if (policy == LightSelectionPolicy::NonMesh)
     {
         const uint32 meshCount = GetEmitterCount(scene);
         const uint32 count = GetLightCount(scene) - meshCount;
         if (count == 0)
+        {
             return result;
+        }
         uint32 ordinal;
         if (TrySampleRandomBounded(key = seed, address = selectionAddress, bound = count, outValue => ordinal) == false)
+        {
             return result;
+        }
         result.Selection.LightIndex = ordinal < Counts.w ? ordinal : ordinal + meshCount;
         result.Selection.SelectionPmf = 1.0 / float32(count);
         result.Selection.HasSample = true;
     }
     else
+    {
         result.Selection = SelectLightAtAddress(scene, seed, selectionAddress);
+    }
     if (result.Selection.HasSample == true)
+    {
         result.Incident = SampleIncidentLightAtAddress(scene         = scene,
                                                        lightIndex    = result.Selection.LightIndex,
                                                        positionWorld = positionWorld,
                                                        seed          = seed,
                                                        firstAddress  = incidentAddress,
                                                        queries      <=> queries);
+    }
     return result;
 }
 /// Select and sample one scene light at a finite position in world metres. No scene hit is required.
@@ -2013,10 +2133,14 @@ SceneLightSample
 {
     SceneLightSample empty = 0;
     if (queries.HasFailed == true)
+    {
         return empty;
+    }
     const uint32 lightCount = GetLightCount(scene);
     if (lightCount == 0 || (policy == LightSelectionPolicy::NonMesh && lightCount == GetEmitterCount(scene)))
+    {
         return empty;
+    }
 
     const uint32 selectionDimension = queries.NextRandomDimension;
     if (selectionDimension > RANDOM_MAX_DIMENSION - SCENE_INCIDENT_LIGHT_DIMENSION_COUNT)
@@ -2037,7 +2161,9 @@ SceneLightSample
                                                      policy           = policy,
                                                      queries         <=> queries);
     if (result.Selection.HasSample == false)
+    {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
+    }
     return result;
 }
 /// Select and sample a light at shadingHit.PositionWorld using the invocation random stream.
@@ -2056,7 +2182,9 @@ float32 SampleUniformFloat01(inout RayQueryContext queries)
 {
     uint32 dimension;
     if (TryAdvanceSceneRandomDimension(queries <=> queries, dimension => dimension) == false)
+    {
         return 0;
+    }
     return SampleRandomFloat01(queries.RandomSeed,
                                PixelRandomAddress(queries.RandomPixel, queries.RandomSampleIndex, dimension));
 }
@@ -2074,7 +2202,9 @@ uint32 SampleUniformUInt(inout RayQueryContext queries, uint32 minimumInclusive,
     }
     uint32 dimension;
     if (TryAdvanceSceneRandomDimension(queries <=> queries, dimension => dimension) == false)
+    {
         return 0;
+    }
     uint32 offset;
     if (TrySampleRandomBounded(key      = queries.RandomSeed,
                                address  = PixelRandomAddress(queries.RandomPixel, queries.RandomSampleIndex, dimension),
@@ -2119,7 +2249,9 @@ float32x3 OrientDielectricNormal(MaterialSample material, float32x3 viewDirectio
 float32 ComputeStandardBsdfCosine(MaterialSample material, float32x3 viewDirectionWorld, float32x3 directionWorld)
 {
     if (IsDielectricMaterial(material) == true)
+    {
         return 0;
+    }
     return max(0, dot(material.ShadingNormalWorld, directionWorld));
 }
 bool HasStandardDirectionalGgx(MaterialSample material)
@@ -2143,7 +2275,9 @@ void EvaluateStandardDirectionalGgx(MaterialSample material,
     pdf = 0;
     float32x3 normalWorld = material.ShadingNormalWorld;
     if (dot(normalWorld, viewWorld) <= 0 || dot(normalWorld, lightWorld) <= 0)
+    {
         return;
+    }
     float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float32 viewHalfCosine = saturate(dot(viewWorld, halfWorld));
     float32x3 terms = ComputeDirectionalGgxWorld(float32x2(material.AlphaU, material.AlphaV),
@@ -2166,7 +2300,9 @@ void EvaluateStandardDirectionalGgx(MaterialSample material,
 float32x3 SampleStandardDirectionalGgx(MaterialSample material, float32x3 viewWorld, float32x2 samples)
 {
     if (dot(material.ShadingNormalWorld, viewWorld) <= 0)
+    {
         return float32x3(0);
+    }
     float32 radius = sqrt(samples.x);
     float32 angle = 2 * PI * samples.y;
     return SampleDirectionalGgxReflection(float32x2(material.AlphaU, material.AlphaV),
@@ -2204,7 +2340,9 @@ void EvaluateStandardBsdf(MaterialSample material,
 float32x3 SampleStandardBsdf(MaterialSample material, float32x3 viewDirectionWorld, float32x3 samples)
 {
     if (HasStandardDirectionalGgx(material) == true)
+    {
         return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples.yz);
+    }
     if (material.Model == MaterialModel::Program)
     {
         MaterialProgramInputs inputs = void;
@@ -2218,12 +2356,14 @@ float32x3 SampleStandardBsdf(MaterialSample material, float32x3 viewDirectionWor
                                               samples);
     }
     if (material.Model == MaterialModel::ProjectBrdf)
+    {
         return SampleProjectBrdfDirection(material.Roughness,
                                           material.Eta,
                                           material.K,
                                           material.ShadingNormalWorld,
                                           viewDirectionWorld,
                                           samples);
+    }
     return SampleScatteringBsdf(material.ShadingNormalWorld,
                                 viewDirectionWorld,
                                 ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU),
@@ -2239,7 +2379,9 @@ bool HasStandardSpecularLobe(MaterialSample material)
 {
     if (material.Model == MaterialModel::MetallicRoughness || material.Model == MaterialModel::Conductor ||
         material.Model == MaterialModel::AnisotropicMetal)
+    {
         return true;
+    }
     return material.Model == MaterialModel::DiffuseConductorMix && material.Metallic > 0;
 }
 /// The GGX specular lobe of EvaluateStandardBsdf alone, and the solid-angle density of lightDirectionWorld under
@@ -2255,7 +2397,9 @@ void EvaluateStandardSpecularLobe(MaterialSample material,
     value = 0;
     pdf = 0;
     if (HasStandardSpecularLobe(material) == false)
+    {
         return;
+    }
     if (HasStandardDirectionalGgx(material) == true)
     {
         EvaluateStandardDirectionalGgx(material = material, viewWorld = viewDirectionWorld, lightWorld = lightDirectionWorld, value => value, pdf => pdf);
@@ -2280,9 +2424,13 @@ void EvaluateStandardSpecularLobe(MaterialSample material,
 float32x3 SampleStandardSpecularLobe(MaterialSample material, float32x3 viewDirectionWorld, float32x2 samples)
 {
     if (HasStandardSpecularLobe(material) == false)
+    {
         return float32x3(0);
+    }
     if (HasStandardDirectionalGgx(material) == true)
+    {
         return SampleStandardDirectionalGgx(material, viewDirectionWorld, samples);
+    }
     // Probability one selects the visible-normal branch of the standard mixture sampler.
     const float32x3 directionWorld =
         SampleScatteringBsdf(material.ShadingNormalWorld,
@@ -2333,7 +2481,9 @@ StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material,
                                                     samples);
     result.HasSample = sampled.HasSample;
     if (result.HasSample == false)
+    {
         return result;
+    }
     result.DirectionWorld = sampled.DirectionWorld;
     result.Weight = sampled.Weight;
     result.Pdf = 1;
@@ -2376,7 +2526,9 @@ StandardBsdfTransportSample SampleSmoothConductorTransport(MaterialSample materi
         SampleSmoothConductor(material.Eta, material.K, material.ShadingNormalWorld, viewDirectionWorld);
     result.HasSample = sampled.HasSample;
     if (result.HasSample == false)
+    {
         return result;
+    }
     result.DirectionWorld = sampled.DirectionWorld;
     result.Weight = sampled.Weight;
     result.Pdf = 1;
@@ -2432,11 +2584,13 @@ StandardBsdfTransportSample SampleStandardBsdfTransport(MaterialSample material,
 {
     StandardBsdfTransportSample result = 0;
     if (IsDielectricMaterial(material) == true)
+    {
         return SampleDielectricTransport(material,
                                          viewDirectionWorld,
                                          samples,
                                          dot(material.ShadingNormalWorld, viewDirectionWorld) < 0,
                                          wavelengthNanometers);
+    }
     if (IsCoatedModel(material.Model) == true)
     {
         CoatingSample sampled = SampleCoating(MakeCoatingMaterial(material),
@@ -2512,7 +2666,9 @@ SpecularChain FollowSpecularChain(SceneContext scene,
     {
         MaterialSample material = EvaluateMaterial(scene, chain.Hit);
         if (material.IsValid == false || IsSpecularMaterial(material) == false)
+        {
             return chain;
+        }
         float32x3 emission = chain.Throughput * EvaluateEmission(scene, chain.Hit, chain.ViewDirectionWorld);
         chain.Radiance += emission;
         RecordPathDecision(chain.Events,
@@ -2636,7 +2792,9 @@ SurfaceHit GetSurfaceHit(SceneContext scene, uint32 triangleIndex, float32x2 bar
     SurfaceHit result = 0;
     if (scene.Version != SCENE_INTERFACE_VERSION || triangleIndex >= Counts.x || any(IsFiniteBits(barycentric) == false) == true ||
         any(barycentric < float32x2(0)) == true || barycentric.x + barycentric.y > 1)
+    {
         return result;
+    }
     uint32 base = triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
     result.TriangleIndex = triangleIndex;
     result.Primitive = asuint(SceneValue(base + 2).w);
@@ -2722,16 +2880,22 @@ bool TryMakeCameraRayFromWorldPosition(RayLaunch launch,
     float32x3 horizontalNormalEye = cross(verticalEye, depthEye);
     float32 determinant = dot(horizontalEye, horizontalNormalEye);
     if (determinant == 0 || IsFiniteBits(determinant) == false)
+    {
         return false;
+    }
 
     float32x2 projectedClip =
         float32x2(dot(offsetEye, horizontalNormalEye), dot(horizontalEye, cross(offsetEye, depthEye))) / determinant;
     if (IsFiniteBits(projectedClip) == false)
+    {
         return false;
+    }
 
     Ray cameraRay = MakeCameraRayAtClipPosition(launch, projectedClip);
     if (IsSceneRayValid(cameraRay) == false || (launch.IsOrthographic == false && dot(positionEye, cameraRay.DirectionWorld) <= 0))
+    {
         return false;
+    }
     ray = cameraRay;
     positionClip = projectedClip;
     return true;
@@ -2750,7 +2914,9 @@ float32x4 SampleMaterialTexture(SceneContext scene, SurfaceHit hit, float32x2 te
 {
     if (scene.Version != SCENE_INTERFACE_VERSION || hit.IsValid == false || hit.TriangleIndex >= Counts.x ||
         mapIndex > 2)
+    {
         return float32x4(-1);
+    }
     return Texture(hit.TriangleIndex, texcoordUv, mapIndex);
 }
 
@@ -2782,7 +2948,9 @@ bool IsWaveTriangleCovered(SceneContext scene, uint32 triangleIndex, float32x2 b
 bool IsWaveTriangleConducting(SceneContext scene, uint32 triangleIndex)
 {
     if (scene.Version != SCENE_INTERFACE_VERSION || triangleIndex >= Counts.x)
+    {
         return false;
+    }
     MaterialSample material =
         GetMaterial(scene, asuint(SceneValue(triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w));
     return material.IsValid == true &&
@@ -2810,7 +2978,9 @@ static const float32 SCENE_CHANNEL_MEAN_WEIGHT = 1.0 / 3;
 float32x2 GetStandardBsdfWaveIndex(MaterialSample material, float32 wavelengthNanometers)
 {
     if (HasRoughConductorLobe(material.Model) == true)
+    {
         return SelectConductorSpectrumIndex(material.IndexSpectrum, wavelengthNanometers, material.Eta, material.K);
+    }
     float32x3 reflectance =
         material.Model == MaterialModel::AnisotropicMetal
         ? material.BaseColor
@@ -2896,7 +3066,9 @@ bool TryMakeWaveSamplingConnection(SceneContext scene,
 {
     chain = 0;
     if (light.HasSample == false || light.TriangleIndex == SCENE_INVALID_INDEX || light.ConditionalProbability <= 0)
+    {
         return false;
+    }
     float32x3 centroidWorld =
         (PositionWorld(light.TriangleIndex, float32x2(0, 0)) + PositionWorld(light.TriangleIndex, float32x2(1, 0)) +
          PositionWorld(light.TriangleIndex, float32x2(0, 1))) *
@@ -2907,7 +3079,9 @@ bool TryMakeWaveSamplingConnection(SceneContext scene,
     float32x3 deltaWorld = shadow.OriginWorld - sourceWorld;
     float32 distanceWorld = length(deltaWorld);
     if (distanceWorld <= 0 || IsFiniteBits(distanceWorld) == false)
+    {
         return false;
+    }
     chain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
     return true;
 }
@@ -2918,7 +3092,9 @@ WaveSamplingModel
     MakeWaveTriangleSamplingModel(SceneContext scene, uint32 triangleIndex, WaveSamplingTerms terms, float32 wavelengthWorld)
 {
     if (triangleIndex == SCENE_INVALID_INDEX)
+    {
         return MakeClassicalWaveSamplingModel();
+    }
     return MakeWaveSamplingModel(terms,
                                  PositionWorld(triangleIndex, float32x2(0, 0)),
                                  PositionWorld(triangleIndex, float32x2(1, 0)),

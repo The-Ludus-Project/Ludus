@@ -21,7 +21,9 @@ float32x3 ClipShadingNormalToOutgoingHemisphere(float32x3 normalWorld, float32x3
 {
     float32 cosine = dot(normalWorld, outgoingDirectionWorld);
     if (cosine >= SHADING_NORMAL_MINIMUM_OUTGOING_COSINE)
+    {
         return normalWorld;
+    }
     // |n + (m - c) v|^2 = 1 + m^2 - c^2 >= m^2 for unit n and v and c in [-1, m), so the length is never zero.
     return normalize(normalWorld + (SHADING_NORMAL_MINIMUM_OUTGOING_COSINE - cosine) * outgoingDirectionWorld);
 }

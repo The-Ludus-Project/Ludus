@@ -21,10 +21,8 @@ bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, fl
     outEntryDistanceWorld = 0.0f;
     if (any(minimumWorld > maximumWorld) == true)
     {
-#line 24 "ray_bvh_box.lusl"
         return false;
     }
-#line 25 "ray_bvh_box.lusl"
     float entry = ray.MinimumDistanceWorld;
     float exit = maximumDistanceWorld * BVH_SLAB_EXIT_SCALE;
     for (uint axis = 0u; axis < 3u; axis++)
@@ -35,10 +33,8 @@ bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, fl
         {
             if ((origin < minimumWorld[axis]) || (origin > maximumWorld[axis]))
             {
-#line 34 "ray_bvh_box.lusl"
                 return false;
             }
-#line 35 "ray_bvh_box.lusl"
             continue;
         }
         float near = (minimumWorld[axis] - origin) / direction;
@@ -53,15 +49,13 @@ bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, fl
         exit = min(exit, far * BVH_SLAB_EXIT_SCALE);
         if (entry > exit)
         {
-#line 48 "ray_bvh_box.lusl"
             return false;
         }
     }
-#line 50 "ray_bvh_box.lusl"
     outEntryDistanceWorld = entry;
     return true;
 }
-#line 54 "ray_bvh_box.lusl"
+#line 60 "ray_bvh_box.lusl"
 bool IntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, float maximumDistanceWorld)
 {
     float entryDistanceWorld;

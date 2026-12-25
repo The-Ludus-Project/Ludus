@@ -27,7 +27,9 @@ bool IsDielectricModel(MaterialModel model)
 float32 ComputeDielectricIndex(float32 indexD, float32 abbeNumber, float32 wavelengthNanometers)
 {
     if (abbeNumber == 0 || wavelengthNanometers <= 0)
+    {
         return indexD;
+    }
     float32 relativeF = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / LUDUS_DIELECTRIC_F_LINE_NANOMETERS;
     float32 relativeC = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / LUDUS_DIELECTRIC_C_LINE_NANOMETERS;
     float32 relative = LUDUS_DIELECTRIC_D_LINE_NANOMETERS / wavelengthNanometers;
@@ -45,7 +47,9 @@ float32 ComputeDielectricFresnel(float32 cosine, float32 eta)
     }
     float32 transmittedSineSquared = (1 - cosine * cosine) / (eta * eta);
     if (transmittedSineSquared >= 1)
+    {
         return 1;
+    }
     float32 transmittedCosine = sqrt(1 - transmittedSineSquared);
     float32 parallel = (eta * cosine - transmittedCosine) / (eta * cosine + transmittedCosine);
     float32 perpendicular = (cosine - eta * transmittedCosine) / (cosine + eta * transmittedCosine);
@@ -63,7 +67,9 @@ DielectricSample SampleDielectric(MaterialModel model,
     DielectricSample result = 0;
     float32 cosine = dot(normalWorld, viewWorld);
     if (cosine <= 0)
+    {
         return result;
+    }
     bool isThin = model == MaterialModel::ThinDielectric;
     float32 relativeEta = isThin == false && isViewerInside == true ? 1 / eta : eta;
     float32 reflectance = ComputeDielectricFresnel(cosine, relativeEta);

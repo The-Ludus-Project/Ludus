@@ -243,16 +243,14 @@ LUSL keeps a C preprocessor, run before parsing:
 
 #### Control flow blocks
 
-**Planned syntax.** The current parser still accepts unbraced statements. The
-shaders, templates and fixtures in this repository already use blocks. The
-[compiler and Editor change](https://github.com/The-Ludus-Project/Ludus/issues/4005)
-will reject unbraced bodies. For shaders in your own project, see
+Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
+requires a braced body. Both the compiler parser and the Editor's Tree-sitter
+grammar enforce this rule. For shaders copied from older templates, see
 [Brace copied shaders](../modules/tooling/shader-language.md#brace-copied-shaders).
 
-Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
-requires a braced body. This makes the extent of a branch explicit even when
-it contains only a `return` or `continue`. An `else` can introduce another
-`if` directly. Each arm of the chain still has its own block.
+This makes the extent of a branch explicit even when it contains only a `return`
+or `continue`. An `else` can introduce another `if` directly. Each arm of the
+chain still has its own block.
 
 ```c
 if (distance <= 0.0)
@@ -269,9 +267,10 @@ Use an empty block for an intentionally empty body. A lone semicolon is
 invalid. In a `do` loop the trailing `while (condition);` closes the loop
 and takes no second body. The rules for `switch` cases stay unchanged.
 
-After preprocessing, the parser reports a missing block at the first token
-where it expected `{` and tells the author to wrap the body in braces.
-This is a syntax error under every [style setting](#style-rules).
+After preprocessing, the parser reports `LUSL0301` at the first token where it
+expected `{`, names the construct and tells the author to wrap the body in
+braces. It recovers from the missing braces so later diagnostics are still
+reported. This is a syntax error under every [style setting](#style-rules).
 The [formatter](#tooling) changes whitespace only. Put braces on their own
 lines, keep expressions on one line when they fit and leave no blank lines
 between arms. For C++ and Slang, the equivalent convention belongs in

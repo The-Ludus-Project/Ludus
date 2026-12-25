@@ -84,9 +84,13 @@ float32 RaiseMultipleImportanceTerm(float32 value, float32 exponent)
     // A dropped strategy stays dropped without pow(0, beta), which fast math need not keep exact,
     // and beta = 2 squares exactly on every backend.
     if (value <= 0)
+    {
         return 0;
+    }
     if (exponent == MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT)
+    {
         return value * value;
+    }
     return pow(value, exponent);
 }
 
@@ -109,7 +113,9 @@ float32 ComputeMultipleImportanceWeight(MultipleImportanceRule rule,
     if (IsMultipleImportanceRuleValid(rule) == false || IsMultipleImportanceFinite(sampledDensity) == false ||
         sampledDensity <= 0 || IsMultipleImportanceFinite(otherDensity0) == false ||
         IsMultipleImportanceFinite(otherDensity1) == false)
+    {
         return 0;
+    }
     float32 other0Density = max(otherDensity0, 0);
     float32 other1Density = max(otherDensity1, 0);
     // Scale every density by the largest, so the heuristic neither overflows nor flushes every term to zero.
@@ -140,7 +146,9 @@ float32 ComputeMultipleImportanceWeight(MultipleImportanceRule rule,
             break;
     }
     if (sampled <= 0)
+    {
         return 0;
+    }
     return sampled / (sampled + other0 + other1);
 }
 

@@ -64,7 +64,9 @@ float32 ComputeComplexMagnitude32(Complex32 value)
 {
     float32 scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0)
+    {
         return 0;
+    }
     Complex32 reduced = MakeComplex32(value.Real / scale, value.Imaginary / scale);
     return scale * sqrt(ComputeComplexSquaredMagnitude32(reduced));
 }
@@ -73,11 +75,15 @@ Complex32 ComputeComplexSquareRoot32(Complex32 value)
 {
     float32 scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0)
+    {
         return MakeComplex32(0, 0);
+    }
     Complex32 reduced = MakeComplex32(value.Real / scale, value.Imaginary / scale);
     float32 major = sqrt(scale) * sqrt((sqrt(ComputeComplexSquaredMagnitude32(reduced)) + abs(reduced.Real)) / 2);
     if (value.Real >= 0)
+    {
         return MakeComplex32(major, value.Imaginary / (2 * major));
+    }
     return MakeComplex32(abs(value.Imaginary) / (2 * major), value.Imaginary < 0 ? -major : major);
 }
 /// Quotient for a nonzero denominator. Normalize before squaring, as in complex.hpp.
@@ -88,11 +94,15 @@ Complex32 DivideComplex32(Complex32 numerator, Complex32 denominator)
     float32 power = ComputeComplexSquaredMagnitude32(reduced);
     Complex32 scaled = numerator;
     if (scale >= 1)
+    {
         scaled = MakeComplex32(numerator.Real / scale, numerator.Imaginary / scale);
+    }
     Complex32 factor = MakeComplex32(reduced.Real / power, -reduced.Imaginary / power);
     Complex32 result = MultiplyComplex32(scaled, factor);
     if (scale >= 1)
+    {
         return result;
+    }
     return MakeComplex32(result.Real / scale, result.Imaginary / scale);
 }
 
@@ -149,7 +159,9 @@ static const float64 COMPLEX_SUBNORMAL_ROOT_SCALE = 134217728.0;
 float64 ComputeComplexScalarRoot64(float64 value)
 {
     if (value == 0)
+    {
         return 0;
+    }
     uint32 low;
     uint32 high;
     asuint(value = value, outLow => low, outHigh => high);
@@ -162,7 +174,9 @@ float64 ComputeComplexScalarRoot64(float64 value)
     uint32 unit = uint32(COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT;
     float64 root = asdouble(0, (high + unit) >> 1);
     for (int32 i = 0; i < COMPLEX_ROOT_ITERATIONS; ++i)
+    {
         root = 0.5 * (root + value / root);
+    }
     return isSubnormal == true ? root / COMPLEX_SUBNORMAL_ROOT_SCALE : root;
 }
 
@@ -176,7 +190,9 @@ float64 ComputeComplexMagnitude64(Complex64 value)
 {
     float64 scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0)
+    {
         return 0;
+    }
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
     return scale * ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
 }
@@ -185,12 +201,16 @@ Complex64 ComputeComplexSquareRoot64(Complex64 value)
 {
     float64 scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0)
+    {
         return MakeComplex64(0, 0);
+    }
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
     float64 magnitude = ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
     float64 major = ComputeComplexScalarRoot64(scale) * ComputeComplexScalarRoot64((magnitude + abs(reduced.Real)) / 2);
     if (value.Real >= 0)
+    {
         return MakeComplex64(major, value.Imaginary / (2 * major));
+    }
     return MakeComplex64(abs(value.Imaginary) / (2 * major), value.Imaginary < 0 ? -major : major);
 }
 /// Quotient for a nonzero denominator. Normalize before squaring, as in complex.hpp.
@@ -201,11 +221,15 @@ Complex64 DivideComplex64(Complex64 numerator, Complex64 denominator)
     float64 power = ComputeComplexSquaredMagnitude64(reduced);
     Complex64 scaled = numerator;
     if (scale >= 1)
+    {
         scaled = MakeComplex64(numerator.Real / scale, numerator.Imaginary / scale);
+    }
     Complex64 factor = MakeComplex64(reduced.Real / power, -reduced.Imaginary / power);
     Complex64 result = MultiplyComplex64(scaled, factor);
     if (scale >= 1)
+    {
         return result;
+    }
     return MakeComplex64(result.Real / scale, result.Imaginary / scale);
 }
 
@@ -213,9 +237,13 @@ Complex64 DivideComplex64(Complex64 numerator, Complex64 denominator)
 float32 ComputeComplexPhase32(Complex32 value)
 {
     if (value.Imaginary == 0)
+    {
         return value.Real < 0 ? PI : 0;
+    }
     if (value.Real == 0)
+    {
         return value.Imaginary < 0 ? -HALF_PI : HALF_PI;
+    }
     return atan2(value.Imaginary, value.Real);
 }
 // Vulkan and WGSL bound sin and cos only by an absolute 2^-11, so evaluate them from basic operations.
@@ -253,11 +281,17 @@ Complex32 EvaluateQuadrantPhasor32(float32 quarterTurns, float32 angle)
     float32 sine = fma(sinePolynomial * square, angle, angle);
     uint32 quadrant = uint32(int32(quarterTurns)) & COMPLEX_QUADRANT_MASK;
     if (quadrant == 0)
+    {
         return MakeComplex32(cosine, sine);
+    }
     if (quadrant == 1)
+    {
         return MakeComplex32(-sine, cosine);
+    }
     if (quadrant == 2)
+    {
         return MakeComplex32(-cosine, -sine);
+    }
     return MakeComplex32(sine, -cosine);
 }
 
@@ -287,12 +321,16 @@ static const float64 COMPLEX_ANGLE_MULTIPLIER = 4.0;
 float64 ComputeComplexPhase64(Complex64 value)
 {
     if (value.Imaginary == 0)
+    {
         return value.Real < 0 ? PI_F64 : 0.0;
+    }
     float64 x = abs(value.Real);
     float64 y = abs(value.Imaginary);
     float64 ratio = min(x, y) / max(x, y);
     for (int32 i = 0; i < COMPLEX_HALF_ANGLES; ++i)
+    {
         ratio = ratio / (1.0 + ComputeComplexScalarRoot64(1.0 + ratio * ratio));
+    }
     float64 term = ratio;
     float64 angle = term;
     for (int32 i = 1; i < COMPLEX_ATAN_TERMS; ++i)
@@ -302,9 +340,13 @@ float64 ComputeComplexPhase64(Complex64 value)
     }
     angle *= COMPLEX_ANGLE_MULTIPLIER;
     if (y > x)
+    {
         angle = HALF_PI_F64 - angle;
+    }
     if (value.Real < 0)
+    {
         angle = PI_F64 - angle;
+    }
     return value.Imaginary < 0 ? -angle : angle;
 }
 // Reduce a turn to [-pi/2, pi/2]. Through degree 25 the first omitted cosine term is below 1e-21.
@@ -315,7 +357,9 @@ Complex64 MakeComplexPolar64(float64 radius, float64 phase)
     float64 angle = phase - float64(RoundComplexReduction64(phase * INV_TAU_F64)) * TAU_F64;
     bool isReflected = abs(angle) > HALF_PI_F64;
     if (isReflected == true)
+    {
         angle = (angle < 0 ? -PI_F64 : PI_F64) - angle;
+    }
     float64 cosine = 1.0;
     float64 sine = angle;
     float64 cosineTerm = cosine;
@@ -339,7 +383,9 @@ Complex64 ComputeComplexExponential64(Complex64 value)
     float64 reduced = value.Real - float64(exponent) * LN_2_F64;
     float64 radius = 1.0;
     for (int32 i = COMPLEX_EXPONENTIAL_TERMS; i > 0; --i)
+    {
         radius = 1.0 + reduced * radius / float64(i);
+    }
     int32 halfExponent = exponent / 2;
     float64 first = asdouble(0, uint32(halfExponent + COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT);
     float64 second = asdouble(0, uint32(exponent - halfExponent + COMPLEX_EXPONENT_BIAS) << COMPLEX_EXPONENT_SHIFT);

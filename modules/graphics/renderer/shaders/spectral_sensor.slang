@@ -75,28 +75,26 @@ float EvaluateUpliftedSpectrum(float3 linearRgb, float wavelengthNanometers)
     float3 band = SPECTRUM_UPLIFT_BLUE_BAND;
     if (wavelengthNanometers >= SPECTRUM_RED_BAND_MINIMUM_NANOMETERS)
     {
-#line 121 "spectral_sensor.lusl"
         band = SPECTRUM_UPLIFT_RED_BAND;
     }
     else
     {
-#line 122 "spectral_sensor.lusl"
+#line 124 "spectral_sensor.lusl"
         if (wavelengthNanometers >= SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS)
         {
-#line 123 "spectral_sensor.lusl"
             band = SPECTRUM_UPLIFT_GREEN_BAND;
         }
     }
-#line 124 "spectral_sensor.lusl"
+#line 128 "spectral_sensor.lusl"
     return max(dot(band, linearRgb), 0.0f);
 }
-#line 129 "spectral_sensor.lusl"
+#line 133 "spectral_sensor.lusl"
 float SampleWavelengthNanometers(float randomValue, uint heroIndex)
 {
     float fraction = frac(randomValue + (float(heroIndex) / float(SPECTRUM_HERO_WAVELENGTH_COUNT)));
     return SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS + (fraction * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS);
 }
-#line 136 "spectral_sensor.lusl"
+#line 140 "spectral_sensor.lusl"
 float3 ConvertSpectralRadiance(float spectralRadiance, float wavelengthNanometers)
 {
     return (spectralRadiance * EvaluateSensorSensitivity(wavelengthNanometers)) * SPECTRUM_WAVELENGTH_RANGE_NANOMETERS;

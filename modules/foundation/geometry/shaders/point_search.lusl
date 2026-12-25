@@ -43,27 +43,41 @@ bool FindPointNeighbors(uint32 nodeCount,
         uint32 index = nodeStack[stackSize];
         float32 minimumDistanceSquared = distanceStack[stackSize];
         if (found == neighborCount && minimumDistanceSquared > neighbors[found - 1].DistanceSquared)
+        {
             continue;
+        }
         if (index >= nodeCount || visited >= nodeCount)
+        {
             return false;
+        }
         ++visited;
         uint32x4 point = ReadPointSearchNodeWord(index * LUDUS_POINT_SEARCH_NODE_WORDS);
         uint32x4 children = ReadPointSearchNodeWord(index * LUDUS_POINT_SEARCH_NODE_WORDS + 1);
         if (children.z > 2)
+        {
             return false;
+        }
         float32x3 nodePositionWorld = asfloat(point.xyz);
         if (point.w >= nodeCount || all((asuint(nodePositionWorld) & uint32x3(0x7f800000)) != uint32x3(0x7f800000)) == false ||
             any(abs(nodePositionWorld) > float32x3(LUDUS_MAX_POINT_SEARCH_COORDINATE)) == true)
+        {
             return false;
+        }
         float32x3 offsetWorld = positionWorld - nodePositionWorld;
         PointNeighbor neighbor = { .PointIndex = point.w, .DistanceSquared = dot(offsetWorld, offsetWorld) };
         uint32 insertion = found;
         if (insertion < neighborCount)
-            ++ found;
+        {
+            ++found;
+        }
         else if (IsPointNearer(neighbor, neighbors[insertion - 1]) == true)
-            -- insertion;
+        {
+            --insertion;
+        }
         else
+        {
             insertion = neighborCount;
+        }
         if (insertion < neighborCount)
         {
             while (insertion > 0 && IsPointNearer(neighbor, neighbors[insertion - 1]) == true)
@@ -79,7 +93,9 @@ bool FindPointNeighbors(uint32 nodeCount,
         if (farNode != LUDUS_ABSENT_POINT_NODE)
         {
             if (stackSize >= LUDUS_POINT_SEARCH_STACK_SIZE)
+            {
                 return false;
+            }
             nodeStack[stackSize] = farNode;
             distanceStack[stackSize] = delta * delta;
             ++stackSize;
@@ -87,7 +103,9 @@ bool FindPointNeighbors(uint32 nodeCount,
         if (nearNode != LUDUS_ABSENT_POINT_NODE)
         {
             if (stackSize >= LUDUS_POINT_SEARCH_STACK_SIZE)
+            {
                 return false;
+            }
             nodeStack[stackSize] = nearNode;
             distanceStack[stackSize] = 0;
             ++stackSize;

@@ -29,38 +29,33 @@ bool TryComputePairwiseConfidenceScale(uint drawCount, uint neighborCount, inout
 {
     if (drawCount == 0u)
     {
-#line 42 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 43 "stochastic_pairwise_mis.lusl"
     float value = (neighborCount == 0u) ? 0.0f : min(float(drawCount) / float(neighborCount), 1.0f);
     inoutScale = value;
     return true;
 }
-#line 53 "stochastic_pairwise_mis.lusl"
+#line 55 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseCanonicalBase(float confidenceSum, float canonicalConfidence, inout float inoutWeight)
 {
     if (ArePairwiseInputsValid(0.0f, confidenceSum, canonicalConfidence, 0.0f, 0.0f) == false)
     {
-#line 56 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 57 "stochastic_pairwise_mis.lusl"
     float scale = max(confidenceSum, canonicalConfidence);
     float value = (canonicalConfidence / scale) / ((confidenceSum / scale) + (canonicalConfidence / scale));
     inoutWeight = value;
     return true;
 }
-#line 73 "stochastic_pairwise_mis.lusl"
+#line 77 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseNeighborMis(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float inoutWeight)
 {
-#line 80 "stochastic_pairwise_mis.lusl"
+#line 84 "stochastic_pairwise_mis.lusl"
     if (ArePairwiseInputsValid(neighborConfidence, confidenceSum, canonicalConfidence, sourceTargetInDestinationMeasure, destinationTarget) == false)
     {
-#line 85 "stochastic_pairwise_mis.lusl"
+#line 90 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 86 "stochastic_pairwise_mis.lusl"
     float value = 0.0f;
     float targetScale = max(sourceTargetInDestinationMeasure, destinationTarget);
     if ((neighborConfidence > 0.0f) && (targetScale > 0.0f))
@@ -74,24 +69,21 @@ bool TryComputePairwiseNeighborMis(float neighborConfidence, float confidenceSum
         float denominator = (sum * source) + (canonical * destination);
         if (denominator > 0.0f)
         {
-#line 98 "stochastic_pairwise_mis.lusl"
             value = (sum / (sum + canonical)) * ((neighbor * source) / denominator);
         }
     }
-#line 100 "stochastic_pairwise_mis.lusl"
     inoutWeight = value;
     return true;
 }
-#line 111 "stochastic_pairwise_mis.lusl"
+#line 119 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseCanonicalTerm(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float inoutWeight)
 {
-#line 118 "stochastic_pairwise_mis.lusl"
+#line 126 "stochastic_pairwise_mis.lusl"
     if (ArePairwiseInputsValid(neighborConfidence, confidenceSum, canonicalConfidence, sourceTargetInDestinationMeasure, destinationTarget) == false)
     {
-#line 123 "stochastic_pairwise_mis.lusl"
+#line 132 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 124 "stochastic_pairwise_mis.lusl"
     float value = 0.0f;
     float targetScale = max(sourceTargetInDestinationMeasure, destinationTarget);
     if ((neighborConfidence > 0.0f) && (targetScale > 0.0f))
@@ -105,127 +97,99 @@ bool TryComputePairwiseCanonicalTerm(float neighborConfidence, float confidenceS
         float denominator = (sum * source) + (canonical * destination);
         if (denominator > 0.0f)
         {
-#line 136 "stochastic_pairwise_mis.lusl"
             value = (neighbor / (sum + canonical)) * ((canonical * destination) / denominator);
         }
     }
-#line 138 "stochastic_pairwise_mis.lusl"
     inoutWeight = value;
     return true;
 }
-#line 150 "stochastic_pairwise_mis.lusl"
+#line 162 "stochastic_pairwise_mis.lusl"
 bool TryComputeStochasticMisWeight(float misWeight, float selectionPmf, uint drawCount, inout float inoutWeight)
 {
     if ((IsPairwiseFinite(misWeight) == false) || (IsPairwiseFinite(selectionPmf) == false))
     {
-#line 153 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 154 "stochastic_pairwise_mis.lusl"
     if ((((misWeight < 0.0f) || (selectionPmf <= 0.0f)) || (selectionPmf > 1.0f)) || (drawCount == 0u))
     {
-#line 155 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 156 "stochastic_pairwise_mis.lusl"
     float value = (misWeight / float(drawCount)) / selectionPmf;
     if (IsPairwiseFinite(value) == false)
     {
-#line 158 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 159 "stochastic_pairwise_mis.lusl"
     inoutWeight = value;
     return true;
 }
-#line 169 "stochastic_pairwise_mis.lusl"
+#line 187 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseShiftedTarget(float sourceTarget, float forwardJacobian, inout float inoutTarget)
 {
     if ((IsPairwiseFinite(sourceTarget) == false) || (IsPairwiseFinite(forwardJacobian) == false))
     {
-#line 172 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 173 "stochastic_pairwise_mis.lusl"
     if ((sourceTarget < 0.0f) || (forwardJacobian < 0.0f))
     {
-#line 174 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 175 "stochastic_pairwise_mis.lusl"
     float value = (forwardJacobian == 0.0f) ? 0.0f : (sourceTarget / forwardJacobian);
     if (IsPairwiseFinite(value) == false)
     {
-#line 177 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 178 "stochastic_pairwise_mis.lusl"
     inoutTarget = value;
     return true;
 }
-#line 189 "stochastic_pairwise_mis.lusl"
+#line 213 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseResamplingWeight(float misWeight, float destinationTarget, float sourceContributionWeight, float forwardJacobian, inout float inoutWeight)
 {
-#line 195 "stochastic_pairwise_mis.lusl"
+#line 219 "stochastic_pairwise_mis.lusl"
     if ((((IsPairwiseFinite(misWeight) == false) || (IsPairwiseFinite(destinationTarget) == false)) || (IsPairwiseFinite(sourceContributionWeight) == false)) || (IsPairwiseFinite(forwardJacobian) == false))
     {
+#line 222 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 198 "stochastic_pairwise_mis.lusl"
     if ((((misWeight < 0.0f) || (destinationTarget < 0.0f)) || (sourceContributionWeight < 0.0f)) || (forwardJacobian < 0.0f))
     {
-#line 199 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 200 "stochastic_pairwise_mis.lusl"
     float value = ((misWeight * destinationTarget) * sourceContributionWeight) * forwardJacobian;
     if (IsPairwiseFinite(value) == false)
     {
-#line 202 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 203 "stochastic_pairwise_mis.lusl"
     inoutWeight = value;
     return true;
 }
-#line 214 "stochastic_pairwise_mis.lusl"
+#line 244 "stochastic_pairwise_mis.lusl"
 bool TryComputePairwiseContributionWeight(float weightSum, float selectedTarget, inout float inoutWeight)
 {
     if (IsPairwiseFinite(weightSum) == false)
     {
-#line 217 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 218 "stochastic_pairwise_mis.lusl"
     if (weightSum < 0.0f)
     {
-#line 219 "stochastic_pairwise_mis.lusl"
         return false;
     }
-#line 220 "stochastic_pairwise_mis.lusl"
     float value = 0.0f;
     if (weightSum > 0.0f)
     {
         if (IsPairwiseFinite(selectedTarget) == false)
         {
-#line 224 "stochastic_pairwise_mis.lusl"
             return false;
         }
-#line 225 "stochastic_pairwise_mis.lusl"
         if (selectedTarget <= 0.0f)
         {
-#line 226 "stochastic_pairwise_mis.lusl"
             return false;
         }
-#line 227 "stochastic_pairwise_mis.lusl"
         value = weightSum / selectedTarget;
         if (IsPairwiseFinite(value) == false)
         {
-#line 229 "stochastic_pairwise_mis.lusl"
             return false;
         }
     }
-#line 231 "stochastic_pairwise_mis.lusl"
     inoutWeight = value;
     return true;
 }

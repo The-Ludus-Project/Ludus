@@ -234,14 +234,18 @@ float32x2 EvaluateFraunhoferSegment(WaveEdgeConnection connection,
     if (heightWorld == 0)
     {
         if (beginWorld <= 0 && 0 < endWorld)
+        {
             return float32x2(connection.IsBallisticBlocked == true ? WAVE_FRAUNHOFER_HALF : -WAVE_FRAUNHOFER_HALF, 0);
+        }
         return float32x2(0);
     }
     float32 distanceWorld = abs(heightWorld);
     float32 heightSign = heightWorld < 0 ? -1.0 : 1.0;
     float32 angle = heightSign * (atan2(endWorld, distanceWorld) - atan2(beginWorld, distanceWorld));
     if (angle == 0)
+    {
         return float32x2(0);
+    }
     float32x2 first = SampleFraunhoferKernel(connection, line, beginWorld);
     float32x2 last = SampleFraunhoferKernel(connection, line, endWorld);
     float32x2 middle = SampleFraunhoferKernel(connection, line, (beginWorld + endWorld) * 0.5);
@@ -294,25 +298,37 @@ WaveEdgeSide ClassifyFraunhoferSegment(SceneContext scene,
     for (uint32 face = 0; face < faceCount; ++face)
     {
         if (faceSides[face] == WaveEdgeSide::None)
+        {
             continue;
+        }
         float32x3 weights = float32x3(0);
         weights[faceBegins[face]] = 1 - edgeCoordinate;
         weights[faceEnds[face]] = edgeCoordinate;
         if (IsWaveTriangleCovered(scene, faceTriangles[face], weights.yz) == false)
+        {
             continue;
+        }
         if (faceSides[face] == WaveEdgeSide::ObstacleLeft)
+        {
             isLeftOwned = true;
+        }
         else
+        {
             isRightOwned = true;
+        }
     }
     if (isLeftOwned == isRightOwned)
+    {
         return WaveEdgeSide::None;
+    }
     float32 offsetWorld = max(LUDUS_WAVE_FRAUNHOFER_SIDE_OFFSET * (endWorld - beginWorld), connection.RoundoffWorld);
     float32 openSign = isLeftOwned == true ? -1.0 : 1.0;
     float32x2 normal = float32x2(-line.TangentFrustum.y, line.TangentFrustum.x);
     float32x2 samplePlaneWorld = normal * (line.OffsetWorld + openSign * offsetWorld) + line.TangentFrustum * middleWorld;
     if (IsWavePointBlocked(scene, region, samplePlaneWorld) == true)
+    {
         return WaveEdgeSide::None;
+    }
     return isLeftOwned == true ? WaveEdgeSide::ObstacleLeft : WaveEdgeSide::ObstacleRight;
 }
 /// Add the boundary-diffraction waves of the region's projected obstacle; mirrors AddFraunhoferRegionFields.
@@ -331,7 +347,9 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             float32x3 beginWorld = GetUtdCorner(triangle, corner);
             float32x3 endWorld = GetUtdCorner(triangle, endCorner);
             if (all(asuint(beginWorld) == asuint(endWorld)) == true)
+            {
                 continue;
+            }
             uint32 faceTriangles[WAVE_FRAUNHOFER_DIFFRACTION_EDGE_FACES] = 0;
             faceTriangles[0] = region.Triangles[slot];
             faceTriangles[1] = WAVE_UTD_NO_TRIANGLE;
@@ -347,12 +365,16 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             for (uint32 other = 0; other < region.TriangleCount; ++other)
             {
                 if (other == slot)
+                {
                     continue;
+                }
                 TriangleData candidate = GetTriangle(scene, region.Triangles[other]);
                 uint32 candidateBegin = FindUtdCorner(candidate, beginWorld);
                 uint32 candidateEnd = FindUtdCorner(candidate, endWorld);
                 if (candidateBegin == WAVE_UTD_NO_CORNER || candidateEnd == WAVE_UTD_NO_CORNER)
+                {
                     continue;
+                }
                 if (other < slot || faceCount == WAVE_FRAUNHOFER_DIFFRACTION_EDGE_FACES)
                 {
                     isVisitedElsewhere = true;
@@ -364,7 +386,9 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 ++faceCount;
             }
             if (isVisitedElsewhere == true)
+            {
                 continue;
+            }
             if (faceCount == 1)
             {
                 // The edge's other face may lie beyond the region's slab: without it the diagonal of a flat quad
@@ -382,10 +406,14 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                                                                     outEndCorner   => outsideEnd,
                                                                     outCount       => outsideCount);
                 if (searched != WaveQuery::Ready)
+                {
                     return searched;
+                }
                 // Three or more faces make a non-manifold edge, which is not diffracted.
                 if (outsideCount == WAVE_FRAUNHOFER_DIFFRACTION_EDGE_FACES)
+                {
                     continue;
+                }
                 if (outsideCount == 1)
                 {
                     faceTriangles[faceCount] = outsideTriangle;
@@ -400,14 +428,18 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             float32 endDepthWorld = dot(endOffsetWorld, connection.DirectionWorld);
             if (beginDepthWorld <= 0 || beginDepthWorld >= connection.DistanceWorld || endDepthWorld <= 0 ||
                 endDepthWorld >= connection.DistanceWorld)
+            {
                 continue;
+            }
             float32x2 beginPlaneWorld =
                 float32x2(dot(beginOffsetWorld, connection.AxisXWorld), dot(beginOffsetWorld, axisYWorld));
             float32x2 endPlaneWorld = float32x2(dot(endOffsetWorld, connection.AxisXWorld), dot(endOffsetWorld, axisYWorld));
             float32x2 deltaPlaneWorld = endPlaneWorld - beginPlaneWorld;
             float32 lengthWorld = length(deltaPlaneWorld);
             if (lengthWorld <= 0 || IsFiniteBits(lengthWorld) == false)
+            {
                 continue;
+            }
             FraunhoferLine line = void;
             line.TangentFrustum = deltaPlaneWorld / lengthWorld;
             line.OffsetWorld = beginPlaneWorld.y * line.TangentFrustum.x - beginPlaneWorld.x * line.TangentFrustum.y;
@@ -448,7 +480,9 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 float32 linear = dot(origin, change);
                 float32 discriminant = linear * linear - quadratic * (dot(origin, origin) - 1);
                 if (discriminant <= 0 || quadratic <= 0)
+                {
                     continue;
+                }
                 float32 root = sqrt(discriminant);
                 lowWorld = max(lowWorld, (-linear - root) / quadratic);
                 highWorld = min(highWorld, (-linear + root) / quadratic);
@@ -458,13 +492,17 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 float32 chordSquaredWorld =
                     envelopeRadiusWorld * envelopeRadiusWorld - line.OffsetWorld * line.OffsetWorld;
                 if (chordSquaredWorld <= 0)
+                {
                     continue;
+                }
                 float32 chordWorld = sqrt(chordSquaredWorld);
                 lowWorld = max(line.BeginAlongWorld, -chordWorld);
                 highWorld = min(line.EndAlongWorld, chordWorld);
             }
             if (lowWorld >= highWorld)
+            {
                 continue;
+            }
             float32 magnitude = 0;
             // Segments are shortest at the stationary point of the kernel's phase along the line (AccumulateEdge).
             float32 stationaryWorld = 0;
@@ -479,8 +517,10 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                     EvaluateAstigmaticFraunhoferKernel(connection, (line.BeginDepthWorld + line.EndDepthWorld) * 0.5);
                 float32 alongCurvature = EvaluateWaveComplexQuadratic(middleKernel, line.TangentFrustum).y;
                 if (alongCurvature != 0)
+                {
                     stationaryWorld = -line.OffsetWorld *
-                    EvaluateWaveComplexCross(middleKernel, line.TangentFrustum).y / alongCurvature;
+                        EvaluateWaveComplexCross(middleKernel, line.TangentFrustum).y / alongCurvature;
+                }
             }
             else
             {
@@ -500,7 +540,9 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                 while ((walkSign > 0 ? alongWorld < highWorld : alongWorld > lowWorld) == true)
                 {
                     if (segment == LUDUS_WAVE_FRAUNHOFER_SIDE_SEGMENTS)
+                    {
                         return WaveQuery::PropagationCapacity;
+                    }
                     ++segment;
                     float32 stepWorld =
                         max(shortestWorld, LUDUS_WAVE_FRAUNHOFER_SEGMENT_GROWTH * abs(alongWorld - stationaryWorld));
@@ -521,15 +563,21 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                                                                   spanBeginWorld,
                                                                   spanEndWorld);
                     if (side == WaveEdgeSide::None)
+                    {
                         continue;
+                    }
                     edgeField += EvaluateFraunhoferSegment(connection, line, side, spanBeginWorld, spanEndWorld);
                     hasBoundary = true;
                 }
             }
             if (hasBoundary == false)
+            {
                 continue;
+            }
             if (IsFiniteBits(edgeField.x) == false || IsFiniteBits(edgeField.y) == false)
+            {
                 return WaveQuery::Invalid;
+            }
             float32 stationaryCoordinate = (startWorld - line.BeginAlongWorld) / lengthWorld;
             float32x3 pointWorld = beginWorld + (endWorld - beginWorld) * stationaryCoordinate;
             float32 pointDepthWorld = beginDepthWorld + (endDepthWorld - beginDepthWorld) * stationaryCoordinate;
@@ -552,9 +600,13 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                                                   excluded       = excluded,
                                                   outIsClear     => isIncidentClear);
             if (status != WaveQuery::Ready)
+            {
                 return status;
+            }
             if (isIncidentClear == false)
+            {
                 continue;
+            }
             float32 diffractedLengthWorld = length(connection.ReceiverWorld - pointWorld);
             float32 diffractedFraction =
                 max(0.0, (region.Frustum.FarWorld - pointDepthWorld) / (connection.DistanceWorld - pointDepthWorld));
@@ -572,9 +624,13 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
                                         excluded       = excluded,
                                         outIsClear     => isDiffractedClear);
             if (status != WaveQuery::Ready)
+            {
                 return status;
+            }
             if (isDiffractedClear == true)
+            {
                 field += edgeField;
+            }
         }
     }
     return WaveQuery::Ready;

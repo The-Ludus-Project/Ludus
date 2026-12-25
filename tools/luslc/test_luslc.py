@@ -373,6 +373,68 @@ void ComputeMain()
         self.assertEqual((self.root / "format.lusl").read_text(encoding="utf-8"), "static const uint32 COUNT = 4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 0)
 
+    def test_control_flow_blocks_required_under_every_style(self):
+        self.write("valid.lusl", """static const uint32 LIMIT = 2;
+uint32 Compute(in bool isFirst, in bool isSecond)
+{
+    uint32 total = 0;
+    if (isFirst == true)
+    {
+        total = 1;
+    }
+    else if (isSecond == true)
+    {
+        total = 2;
+    }
+    else
+    {
+    }
+    [unroll] for (uint32 i = 0; i < LIMIT; ++i)
+    {
+        continue;
+    }
+    do
+    {
+        total += 1;
+    } while (total < LIMIT);
+    switch (total)
+    {
+        case 0:
+            return 0;
+        default:
+            break;
+    }
+    return total;
+}
+""")
+        self.assertEqual(run("check", "valid.lusl", root=self.root).returncode, 0)
+        self.assertEqual(run("format", "--check", "valid.lusl", root=self.root).returncode, 0)
+
+        self.write("unbraced.lusl", """uint32 Fail(in bool isOn)
+{
+    if (isOn == true)
+        return 1;
+    do
+        return 2;
+    while (isOn == true);
+    return 0;
+}
+""")
+        for style in ("strict", "warn", "off"):
+            result = run("check", "unbraced.lusl", "--style", style, root=self.root)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("unbraced.lusl:4:9: error LUSL0301 unexpected-token:", result.stderr)
+            self.assertIn("'if'", result.stderr)
+            self.assertIn("wrap the body in '{ ... }'", result.stderr)
+            self.assertIn("unbraced.lusl:6:9: error LUSL0301 unexpected-token:", result.stderr)
+            self.assertIn("'do'", result.stderr)
+
+        # Formatting stays whitespace-only and never inserts missing braces.
+        formatted = run("format", "--write", "unbraced.lusl", root=self.root)
+        self.assertEqual(formatted.returncode, 0, formatted.stderr)
+        self.assertIn("if (isOn == true)\n        return 1;\n", (self.root / "unbraced.lusl").read_text(encoding="utf-8"))
+        self.assertEqual(run("check", "unbraced.lusl", root=self.root).returncode, 1)
+
     def test_migrate_previews_then_writes_the_same_edits(self):
         header = ("#pragma once\nvoid Load(in uint32 index, out uint32 outWord)\n{\n    outWord = index;\n}\n")
         module = ('#include "load.luslh"\nuint32 %s()\n{\n    uint32 word = 0;\n    Load(1, out word); // keep\n'

@@ -174,15 +174,21 @@ void TransformWaveLine(inout WaveConnectionGrid grid, uint32 offset, uint32 stri
     if (isInverse == true)
     {
         for (uint32 index = 0; index < LUDUS_WAVE_CONNECTION_AXIS; ++index)
+        {
             grid.Values[offset + index * stride] /= float32(LUDUS_WAVE_CONNECTION_AXIS);
+        }
     }
 }
 void TransformWaveGrid(inout WaveConnectionGrid grid, bool isInverse)
 {
     for (uint32 row = 0; row < LUDUS_WAVE_CONNECTION_AXIS; ++row)
+    {
         TransformWaveLine(grid <=> grid, offset = row * LUDUS_WAVE_CONNECTION_AXIS, stride = 1, isInverse = isInverse);
+    }
     for (uint32 column = 0; column < LUDUS_WAVE_CONNECTION_AXIS; ++column)
+    {
         TransformWaveLine(grid <=> grid, offset = column, stride = LUDUS_WAVE_CONNECTION_AXIS, isInverse = isInverse);
+    }
 }
 /// Propagate the lattice over a reduced distance. An astigmatic chain (isAstigmatic) gives the step's reduced-distance
 /// matrix distanceMatrixWorld (xx, xy, yy) in place of distanceWorld, and its lattice a half width per axis.
@@ -247,9 +253,13 @@ bool IsWavePointBlocked(SceneContext scene, WaveInteractionRegion region, float3
         bool hasNegative = any(weights < float32x3(0)) == true;
         bool hasPositive = any(weights > float32x3(0)) == true;
         if (sum == 0 || (hasNegative == true && hasPositive == true))
+        {
             continue;
+        }
         if (IsWaveTriangleCovered(scene, triangleIndex, weights.yz / sum) == true)
+        {
             return true;
+        }
     }
     return false;
 }
@@ -274,16 +284,24 @@ static const uint32 WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 0xffffffff;
         uint32 nodeIndex = stack[stackCount];
         GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
         if (nodeIndex >= nodeCount || node.IsValid == false)
+        {
             return WaveQuery::Invalid;
+        }
         bool canIntersect;
         if (TryTestEllipticalConeBounds(cone = rayCone, minimumWorld = node.MinimumWorld, maximumWorld = node.MaximumWorld, outMayIntersect => canIntersect) == false)
+        {
             return WaveQuery::Invalid;
+        }
         if (canIntersect == false)
+        {
             continue;
+        }
         if (node.TriangleCount == 0)
         {
             if (stackCount > LUDUS_REFERENCE_STACK_SIZE - 2)
+            {
                 return WaveQuery::Invalid;
+            }
             stack[stackCount] = node.Right;
             ++stackCount;
             stack[stackCount] = node.Left;
@@ -295,16 +313,22 @@ static const uint32 WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 0xffffffff;
             uint32 triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + slot);
             TriangleData triangle = GetTriangle(scene, triangleIndex);
             if (triangle.IsValid == false)
+            {
                 return WaveQuery::Invalid;
+            }
             if (triangleIndex == excluded.x || triangleIndex == excluded.y)
+            {
                 continue;
+            }
             ConeTriangle geometry = void;
             geometry.FirstWorld = triangle.Position0World;
             geometry.SecondWorld = triangle.Position1World;
             geometry.ThirdWorld = triangle.Position2World;
             ConeTriangleIntersection intersection = 0;
             if (TryIntersectEllipticalConeTriangle(cone = rayCone, triangle = geometry, inoutIntersection <=> intersection) == false)
+            {
                 return WaveQuery::Invalid;
+            }
             if (intersection.IsHit == true &&
                 IsWaveTriangleCovered(scene, triangleIndex, intersection.NearBarycentric.yz) == true)
             {
@@ -341,14 +365,18 @@ static const uint32 WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 0xffffffff;
             WaveQuery status =
                 TraceWaveBallistic(scene = scene, rayCone = segment, excluded = uint32x2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), isBlocked => isBlocked);
             if (status != WaveQuery::Ready || isBlocked == true)
+            {
                 return status;
+            }
         }
         segment.NearWorld = segmentEndWorld;
         segment.FarWorld = min(cone.FarWorld, segmentEndWorld + cone.NearWorld);
         bool hasHit;
         WaveQuery status = TestWaveInteraction(scene = scene, cone = segment, outHasHit => hasHit);
         if (status != WaveQuery::Ready)
+        {
             return status;
+        }
         if (hasHit == false)
         {
             distanceWorld = segmentEndWorld;
@@ -360,7 +388,9 @@ static const uint32 WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 0xffffffff;
             segment.FarWorld = cone.FarWorld;
             isEntirelyBallistic = true;
             if (shouldTraceBallistic == false)
+            {
                 return WaveQuery::Ready;
+            }
             return TraceWaveBallistic(scene = scene, rayCone = segment, excluded = uint32x2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), isBlocked => isBlocked);
         }
         previousWorld = segmentEndWorld;
@@ -413,7 +443,9 @@ bool TryAppendWaveConnectionLeg(inout WaveConnectionChain chain,
     if (chain.LegCount >= LUDUS_WAVE_CONNECTION_LEGS || IsFiniteBits(beginWorld) == false ||
         IsFiniteBits(endWorld) == false || IsFiniteBits(lengthWorld) == false || lengthWorld <= 0 ||
         IsFiniteBits(refractiveIndex) == false || refractiveIndex <= 0)
+    {
         return false;
+    }
     uint32 leg = chain.LegCount;
     chain.BeginWorld[leg] = beginWorld;
     chain.EndWorld[leg] = endWorld;
@@ -421,7 +453,9 @@ bool TryAppendWaveConnectionLeg(inout WaveConnectionChain chain,
     chain.LengthWorld[leg] = lengthWorld;
     chain.RefractiveIndex[leg] = refractiveIndex;
     if (isReflectedEntry == true)
+    {
         chain.ReflectedEntryMask |= 1 << leg;
+    }
     chain.LegCount = leg + 1;
     return true;
 }
@@ -438,12 +472,16 @@ bool TryMakeDistantWaveSourceDistance(SceneContext scene,
     float32 minimumWorld = LUDUS_WAVE_DISTANT_SOURCE_MIN_WAVELENGTHS * wavelengthWorld;
     distanceWorld = minimumWorld;
     if (GetGeometryHierarchyNodeCount(scene) == 0)
+    {
         return IsFiniteBits(minimumWorld);
+    }
     GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
     float32x3 centreWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
     float32 radiusWorld = length(root.MaximumWorld - centreWorld);
     if (root.IsValid == false || IsFiniteBits(centreWorld) == false || IsFiniteBits(radiusWorld) == false)
+    {
         return false;
+    }
     // Every triangle lies beyond the tangent plane of the bounding sphere across the light's direction.
     float32 sphereDepthWorld = max(0.0, dot(centreWorld - originWorld, towardLightWorld) + radiusWorld);
     float32 largestWorld = max(abs(originWorld.x), max(abs(originWorld.y), abs(originWorld.z)));
@@ -451,7 +489,9 @@ bool TryMakeDistantWaveSourceDistance(SceneContext scene,
                               LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * (largestWorld + sphereDepthWorld));
     float32 sourceDistanceWorld = max(minimumWorld, sphereDepthWorld + LUDUS_WAVE_DISTANT_SOURCE_MARGIN_ESCAPES * escapeWorld);
     if (IsFiniteBits(sourceDistanceWorld) == false)
+    {
         return false;
+    }
     distanceWorld = sourceDistanceWorld;
     return true;
 }
@@ -491,7 +531,9 @@ float32 ComputeDistantCoherenceDeviation(float32 coherenceWidthWorld, float32 re
 float32x3 SampleDistantCoherenceDirection(float32x3 towardLightWorld, float32 deviationRadians, float32x2 sample)
 {
     if (deviationRadians <= 0)
+    {
         return towardLightWorld;
+    }
     float32x3 axisXWorld = MakeWaveConnectionAxis(towardLightWorld);
     float32x3 axisYWorld = cross(towardLightWorld, axisXWorld);
     float32 radius = deviationRadians * sqrt(-2 * log(1 - sample.x));
@@ -514,7 +556,9 @@ bool TryCarryWaveConnectionFrame(float32x3 incidentWorld,
         float32x3 normalWorld = incidentWorld - outgoingWorld;
         float32 normalLength = length(normalWorld);
         if (normalLength <= 0 || IsFiniteBits(normalLength) == false)
+        {
             return false;
+        }
         float32x3 unitNormalWorld = normalWorld / normalLength;
         axisWorld -= unitNormalWorld * (2 * dot(axisWorld, unitNormalWorld));
         handedness = -handedness;
@@ -525,7 +569,9 @@ bool TryCarryWaveConnectionFrame(float32x3 incidentWorld,
         float32x3 rotationWorld = cross(incidentWorld, outgoingWorld);
         float32 sine = length(rotationWorld);
         if (cosine <= 0 || IsFiniteBits(cosine) == false || IsFiniteBits(sine) == false)
+        {
             return false;
+        }
         if (sine > 0)
         {
             float32x3 unitAxisWorld = rotationWorld / sine;
@@ -536,7 +582,9 @@ bool TryCarryWaveConnectionFrame(float32x3 incidentWorld,
     axisWorld -= outgoingWorld * dot(axisWorld, outgoingWorld);
     float32 axisLength = length(axisWorld);
     if (axisLength <= 0 || IsFiniteBits(axisLength) == false)
+    {
         return false;
+    }
     axisXWorld = axisWorld / axisLength;
     return true;
 }
@@ -553,7 +601,9 @@ WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain,
     roundoffWorld = 0;
     if (chain.LegCount == 0 || chain.LegCount > LUDUS_WAVE_CONNECTION_LEGS || IsFiniteBits(wavelengthWorld) == false ||
         wavelengthWorld < LUDUS_WAVE_CONNECTION_MIN_WAVELENGTH_WORLD)
+    {
         return WaveQuery::Invalid;
+    }
     float32 effectiveDistanceWorld = 0;
     float32 geometricLengthWorld = 0;
     float32 coordinateMagnitudeWorld = 0;
@@ -567,7 +617,9 @@ WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain,
             chain.LengthWorld[leg] <= 0 || IsFiniteBits(chain.RefractiveIndex[leg]) == false ||
             chain.RefractiveIndex[leg] <= 0 ||
             abs(dot(directionWorld, directionWorld) - 1) > WAVE_CONNECTION_UNIT_TOLERANCE)
+        {
             return WaveQuery::Invalid;
+        }
         effectiveDistanceWorld += chain.LengthWorld[leg] / chain.RefractiveIndex[leg];
         geometricLengthWorld += chain.LengthWorld[leg];
         coordinateMagnitudeWorld = max(coordinateMagnitudeWorld,
@@ -576,12 +628,16 @@ WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain,
     }
     if (IsFiniteBits(effectiveDistanceWorld) == false ||
         wavelengthWorld / effectiveDistanceWorld > WAVE_CONNECTION_MAX_WAVELENGTH_TO_DISTANCE)
+    {
         return WaveQuery::Invalid;
+    }
     float32 coordinateScaleWorld = max(geometricLengthWorld, coordinateMagnitudeWorld);
     float32 requiredEscapeWorld = max(LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS * wavelengthWorld,
                                       LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * coordinateScaleWorld);
     if (2 * requiredEscapeWorld >= effectiveDistanceWorld)
+    {
         return WaveQuery::Invalid;
+    }
     distanceWorld = effectiveDistanceWorld;
     endpointEscapeWorld = requiredEscapeWorld;
     roundoffWorld = LUDUS_WAVE_CONNECTION_ENDPOINT_ROUNDOFF_SCALE * coordinateScaleWorld;
@@ -697,24 +753,32 @@ void EnterWaveAstigmaticLeg(WaveConnectionChain chain,
     float32 incidentIndex = chain.RefractiveIndex[leg - 1];
     float32 outgoingIndex = chain.RefractiveIndex[leg];
     if ((chain.ReflectedEntryMask & (1 << leg)) != 0 || incidentIndex == outgoingIndex)
+    {
         return;
+    }
     float32x3 incidentWorld = chain.DirectionWorld[leg - 1];
     float32x3 outgoingWorld = chain.DirectionWorld[leg];
     float32x3 rotationWorld = cross(incidentWorld, outgoingWorld);
     if (dot(rotationWorld, rotationWorld) <= 0)
+    {
         return;
+    }
     // Snell's law in vector form: n1 d1 - n2 d2 lies along the interface normal.
     float32x3 normalWorld = incidentWorld * incidentIndex - outgoingWorld * outgoingIndex;
     float32 normalLength = length(normalWorld);
     if (normalLength <= 0 || IsFiniteBits(normalLength) == false)
+    {
         return;
+    }
     float32x3 unitNormalWorld = normalWorld / normalLength;
     float32 incidentCosine = abs(dot(incidentWorld, unitNormalWorld));
     float32 outgoingCosine = abs(dot(outgoingWorld, unitNormalWorld));
     float32x3 tangentialWorld = unitNormalWorld - incidentWorld * dot(unitNormalWorld, incidentWorld);
     float32 tangentialLength = length(tangentialWorld);
     if (incidentCosine <= 0 || tangentialLength <= 0 || IsFiniteBits(tangentialLength) == false)
+    {
         return;
+    }
     float32 stretch = outgoingCosine / incidentCosine - 1;
     float32x2 tangent =
         float32x2(dot(tangentialWorld, axisXWorld), handedness * dot(tangentialWorld, cross(incidentWorld, axisXWorld))) /
@@ -758,7 +822,9 @@ WaveAstigmatism MeasureWaveAstigmatism(WaveConnectionChain chain)
                                             isReflected   = (chain.ReflectedEntryMask & (1 << leg)) != 0,
                                             axisXWorld   <=> axisXWorld,
                                             handedness   <=> handedness) == false)
+            {
                 break;
+            }
         }
         AdvanceWaveAstigmatism(reducedLengthWorld = chain.LengthWorld[leg] / chain.RefractiveIndex[leg], astigmatism <=> astigmatism);
     }
@@ -779,7 +845,9 @@ WaveLegAstigmatism MakeWaveLegAstigmatism(WaveAstigmatism legStart,
 {
     WaveLegAstigmatism astigmatism = 0;
     if (total.IsAstigmatic == false)
+    {
         return astigmatism;
+    }
     float32x3 crossBasis = float32x3(1, handedness, 1);
     float32x3 sourceDepth = TransformWaveSymmetric(legStart.SourceToLeg, legStart.DistanceWorld) * crossBasis;
     float32x3 totalDepth = TransformWaveSymmetric(legStart.SourceToLeg, total.DistanceWorld) * crossBasis;
@@ -794,7 +862,9 @@ float32x3 EncloseWaveEllipseSum(float32x3 first, float32x3 second)
 {
     float32 secondTrace = second.x + second.z;
     if (secondTrace <= 0)
+    {
         return first;
+    }
     float32 ratio = sqrt(secondTrace / (first.x + first.z));
     return first * (1 + ratio) + second * (1 + 1 / ratio);
 }
@@ -868,7 +938,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
     WaveQuery measured =
         MeasureWaveConnectionChain(chain = chain, wavelengthWorld = wavelengthWorld, distanceWorld => distanceWorld, endpointEscapeWorld => endpointEscapeWorld, roundoffWorld => roundoffWorld);
     if (measured != WaveQuery::Ready)
+    {
         return measured;
+    }
     float32 wavenumber = 2 * PI / wavelengthWorld;
     float32 sigmaWorldSquared = distanceWorld / wavenumber;
     WaveEnvelope envelope = MakeWaveEnvelope(sigmaWorldSquared, distanceWorld, chain.IsDistantSource);
@@ -883,7 +955,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
     bool isAstigmatic = total.IsAstigmatic;
     float32x2 halfWidthsWorld = float32x2(halfWidthWorld);
     if (isAstigmatic == true)
+    {
         halfWidthsWorld = LUDUS_WAVE_CONNECTION_TAIL_DEVIATIONS * sqrt(2 * total.DistanceWorld.xz / wavenumber);
+    }
     WaveAstigmatism walker = MakeStigmaticWaveAstigmatism();
     float32x3 fieldDistanceMatrixWorld = float32x3(0);
     float32x3 axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
@@ -896,13 +970,17 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
     for (uint32 leg = 0; leg < chain.LegCount; ++leg)
     {
         if (leg > 0)
+        {
             EnterWaveAstigmaticLeg(chain = chain, leg = leg, axisXWorld = axisXWorld, handedness = handedness, astigmatism <=> walker);
+        }
         if (leg > 0 && TryCarryWaveConnectionFrame(incidentWorld = chain.DirectionWorld[leg - 1],
                                                    outgoingWorld = chain.DirectionWorld[leg],
                                                    isReflected   = (chain.ReflectedEntryMask & (1 << leg)) != 0,
                                                    axisXWorld   <=> axisXWorld,
                                                    handedness   <=> handedness) == false)
+        {
             return WaveQuery::Invalid;
+        }
         float32 refractiveIndex = chain.RefractiveIndex[leg];
         float32 legLengthWorld = chain.LengthWorld[leg];
         float32 legStartReducedWorld = legStartWorld;
@@ -911,7 +989,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
         AdvanceWaveAstigmatism(reducedLengthWorld = legLengthWorld / refractiveIndex, astigmatism <=> walker);
         // Inside both endpoint escapes: no interaction region is resolvable on this leg.
         if (2 * endpointEscapeWorld >= legLengthWorld)
+        {
             continue;
+        }
         float32x2 depthsReducedWorld = float32x2(legStartReducedWorld, distanceWorld);
         EllipticalCone cone =
             isAstigmatic == true
@@ -931,14 +1011,18 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
         WaveQuery escapeStatus =
             EscapeWaveOrigin(scene = scene, cone = cone, wavelengthWorld = wavelengthWorld, shouldTraceBallistic = true, distanceWorld => sourceEscapeWorld, isBlocked => isBlocked, isEntirelyBallistic => isEntirelyBallistic);
         if (escapeStatus != WaveQuery::Ready)
+        {
             return escapeStatus;
+        }
         if (isBlocked == true)
         {
             field = float32x2(0);
             return WaveQuery::Ready;
         }
         if (isEntirelyBallistic == true)
+        {
             continue;
+        }
         // The cone narrows towards the source: the receiver's probe uses a cylinder of the leg's far radius.
         EllipticalCone reverse = cone;
         reverse.OriginWorld = chain.EndWorld[leg];
@@ -954,14 +1038,18 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
                                         isBlocked            => isBlocked,
                                         isEntirelyBallistic  => isEntirelyBallistic);
         if (escapeStatus != WaveQuery::Ready)
+        {
             return escapeStatus;
+        }
         if (isBlocked == true)
         {
             field = float32x2(0);
             return WaveQuery::Ready;
         }
         if (isEntirelyBallistic == true)
+        {
             continue;
+        }
         cone.NearWorld = sourceEscapeWorld;
         cone.FarWorld = max(cone.NearWorld, legLengthWorld - receiverEscapeWorld);
         for (; interaction < LUDUS_WAVE_CONNECTION_REGIONS; ++interaction)
@@ -970,9 +1058,13 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
             WaveQuery status =
                 cone.NearWorld < cone.FarWorld ? FindWaveInteractionRegion(scene = scene, cone = cone, inoutRegion <=> region) : WaveQuery::Ready;
             if (status != WaveQuery::Ready)
+            {
                 return status;
+            }
             if (region.TriangleCount == 0)
+            {
                 break;
+            }
             // Coverage is projected in the leg's frame; an elliptical cone's major axis need not be its first axis.
             region.Frustum.AxisXWorld = axisXWorld;
             float32 screenDistanceWorld = region.Frustum.NearWorld * 0.5 + region.Frustum.FarWorld * 0.5;
@@ -1035,8 +1127,10 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
                             // opposite handedness, so its second coordinate changes sign.
                             float32x2 legPlaneWorld = float32x2(positionXWorld + offsetXWorld, positionYWorld + offsetYWorld);
                             if (isAstigmatic == true)
+                            {
                                 legPlaneWorld = float32x2(dot(legStart.SourceToLeg.xy, legPlaneWorld),
                                                           dot(legStart.SourceToLeg.zw, legPlaneWorld));
+                            }
                             coveredSamples +=
                                 IsWavePointBlocked(scene,
                                                    region,
@@ -1057,11 +1151,13 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
                             PackWaveField(ComputeComplexExponential32(ToWaveComplex(-0.5 * exponent))));
                     }
                     else if (hasField == false)
+                    {
                         grid.Values[cell] =
-                        EvaluateWaveGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
-                                             screenDistanceWorld - waistDepthWorld,
-                                             sigmaWorldSquared,
-                                             wavenumber);
+                            EvaluateWaveGaussian(positionXWorld * positionXWorld + positionYWorld * positionYWorld,
+                                                 screenDistanceWorld - waistDepthWorld,
+                                                 sigmaWorldSquared,
+                                                 wavenumber);
+                    }
                 }
             }
             if (blockedCount == LUDUS_WAVE_CONNECTION_CELLS * LUDUS_WAVE_CONNECTION_MASK_SAMPLES)
@@ -1072,12 +1168,14 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
             if (blockedCount > 0)
             {
                 if (hasField == true)
+                {
                     PropagateWaveGrid(grid               <=> grid,
                                       distanceWorld       = screenDistanceWorld - fieldDistanceWorld,
                                       wavelengthWorld     = wavelengthWorld,
                                       halfWidthWorld      = halfWidthsWorld,
                                       distanceMatrixWorld = screenMatrixWorld - fieldDistanceMatrixWorld,
                                       isAstigmatic        = isAstigmatic);
+                }
                 for (uint32 cell = 0; cell < LUDUS_WAVE_CONNECTION_CELLS; ++cell)
                 {
                     grid.Values[cell] *= transmission[cell];
@@ -1104,7 +1202,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
                                                      isBlocked            => isBlocked,
                                                      isEntirelyBallistic  => isEntirelyBallistic);
                 if (escaped != WaveQuery::Ready)
+                {
                     return escaped;
+                }
                 if (isBlocked == true)
                 {
                     field = float32x2(0);
@@ -1115,7 +1215,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
             }
         }
         if (interaction == LUDUS_WAVE_CONNECTION_REGIONS)
+        {
             return WaveQuery::PropagationCapacity;
+        }
         // The empty region that ended this leg used one step, as it does for a one-leg connection.
         ++interaction;
     }
@@ -1135,10 +1237,14 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
         grid.Values[(LUDUS_WAVE_CONNECTION_AXIS / 2) * LUDUS_WAVE_CONNECTION_AXIS + LUDUS_WAVE_CONNECTION_AXIS / 2];
     float32x2 normalization = EvaluateWaveGaussian(0, distanceWorld - waistDepthWorld, sigmaWorldSquared, wavenumber);
     if (all(normalization == float32x2(0)) == true)
+    {
         return WaveQuery::Invalid;
+    }
     float32x2 result = DivideWaveField(propagatedField, normalization);
     if (IsFiniteBits(result.x) == false || IsFiniteBits(result.y) == false)
+    {
         return WaveQuery::Invalid;
+    }
     field = result;
     return WaveQuery::Ready;
 }
