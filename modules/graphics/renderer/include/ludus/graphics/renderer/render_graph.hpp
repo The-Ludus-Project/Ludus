@@ -231,6 +231,8 @@ struct RenderGraphPrograms final
     /// v2 queries of RayCompute intersect SceneShaderInputs::AnalyticSurfaces. Update rejects a scene with analytic
     /// surfaces when a graph that traces rays leaves this false. Requires HasSceneShaderInterface.
     bool HasAnalyticQueries = false;
+    /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
+    bool HasVoxelQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
     /// and every generated header), so RenderGraph::SetRayTileGrid may split a sample into bands. Older
     /// kernels cover the whole image on every dispatch and therefore cannot be tiled.
@@ -673,6 +675,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// RenderGraphReport::SceneDiagnostics names the first surface in ErrorSourceId with
     /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
     AnalyticSurfaceProvider,
+    VoxelProvider, ///< A ray graph lacks the Voxel provider required by the submitted grids.
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize

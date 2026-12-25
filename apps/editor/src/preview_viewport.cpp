@@ -3429,6 +3429,12 @@ void PreviewViewport::applyPresentedView()
         mObjectInteraction->ClearPresentedView();
     }
     // Clicks select what the shown image draws: the built-in views and raster graphs omit analytic surfaces.
+    graphics::renderer::WorldFeatureSupport voxelSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
+    mObjectInteraction->SetVoxelsShown(
+        isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&
+        mState->ProjectGraph->GetWorldFeatureSupport(graphics::renderer::WorldFeature::VoxelGrids, voxelSupport) ==
+            true &&
+        voxelSupport != graphics::renderer::WorldFeatureSupport::NotRendered);
     graphics::renderer::WorldFeatureSupport analyticSupport = graphics::renderer::WorldFeatureSupport::NotRendered;
     mObjectInteraction->SetAnalyticSurfacesShown(
         isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&

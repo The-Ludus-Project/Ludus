@@ -6434,6 +6434,49 @@ cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
+### Trace voxel grids
+
+Use the **Mixed geometry** template to
+[inspect a cooked grid](editor-workspace.md#place-a-voxel-grid) alongside
+meshes, spheres and planes. In a custom ray package, set
+`scene_interface.scene_query_providers` to `["TriangleBvh", "Analytic", "Voxel"]`.
+You can omit `Analytic` or use `TriangleScan` as a control. Put `Voxel` last.
+
+In C++, load [cooked LUVOX bytes](../modules/content/voxel.md) with
+`VoxelAsset::Load` from `ludus/graphics/renderer/voxel_query.hpp`. Give each
+`VoxelInstance` a nonzero source ID, an invertible object-to-world transform
+and a pointer to the loaded asset. Supply up to 256 instances in
+`SceneShaderInputs::Voxels`. Keep the assets alive through scene submission.
+A ray graph missing the provider rejects this input. Raster passes omit it.
+
+`TraceClosestInteraction` and `TestRayVisibility` use the same closed world
+interval as the CPU's `TryTraceVoxels` and `IsVoxelOccluded`. Both paths
+transform the ray into cell units without renormalizing its direction. This
+preserves distance in metres under rotation and unequal scale. Empty chunks
+skip 16-cell regions and empty blocks skip 4-cell regions. A uniform node
+answers immediately. At a shared edge or corner all crossed axes advance
+together, with X, then Y, then Z taking precedence for the face.
+
+The voxel codec stores unsigned X, Y, Z and the entered face (1 through 6
+for −X, +X, −Y, +Y, −Z, +Z). A start inside has face 0 and a zero normal.
+Reconstruction evaluates the ray at the recorded distance and transforms
+the local face normal with the inverse transpose. The primitive number is
+the X-fastest cell index. Excluding one cell leaves its neighbors visible.
+`SourceMaterialIndex` is the one-based palette entry. Material evaluation
+decodes the sRGB color and uses the palette's metallic and roughness values.
+
+An emissive cell contributes its linear color times emission on camera and
+BSDF hits. It offers no light proposal. Its light PDF is zero. A tracer
+that needs a proposal must set `scene_interface.requires_voxel_light_proposal`
+to `true`, which fails package admission with a capability error.
+
+The `[voxel-query]` cases require exact cell, face and palette matches against
+the independent V1 cell walk. Absolute distance tolerances are 1e-10 m for
+the CPU fixtures and 2e-6 m for the GPU fixtures. The mixed path test
+compares raw linear results with the same samples and integrator as the
+other mixed providers. Per-channel tolerances are 0.002 plus 0.4% of the
+larger magnitude per path and 0.5% of the CPU mean across paths.
+
 ### Trace analytic spheres and planes
 
 An analytic surface is an exact sphere or an unbounded plane. It has no mesh,
@@ -6462,8 +6505,9 @@ Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analyti
 | `TriangleBvh` | Walks the packed triangle BVH. This is the default when the field is absent. |
 | `TriangleScan` | Tests every packed triangle with the same intersection, coverage and tie rules. Use it as the control for the BVH. |
 | `Analytic` | Tests every analytic surface of the scene. |
+| `Voxel` | Traverses [cooked grids](#trace-voxel-grids) after the other providers. |
 
-Name exactly one triangle provider, and `Analytic` at most once. A closest query
+Name exactly one triangle provider. Add `Analytic` and a final `Voxel` at most once each. A closest query
 keeps the nearest answer over one shared interval. Exact ties resolve by source
 identity, then instance, then local feature, across representations. A
 visibility query stops at the first blocker. The list's order changes which
@@ -7363,6 +7407,7 @@ even when its ray kernels draw the Atmosphere sky and aerial perspective.
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
 | Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
 | Analytic surfaces | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add "Analytic" to scene_interface.scene_query_providers in the shader manifest and trace with interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too. | The World's analytic spheres and planes are not drawn. | Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes of the same graph omit them. |
+| Voxel grids | `TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)` | Add Voxel to scene_interface.scene_query_providers and use interface v2 closest and visibility queries. | The World's voxel assets are not drawn. | Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster passes omit the grid. |
 
 <!-- END GENERATED WORLD FEATURES -->
 

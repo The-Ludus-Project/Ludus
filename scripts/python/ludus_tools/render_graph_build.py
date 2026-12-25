@@ -472,7 +472,7 @@ def validate_manifest(value, *, check_ray_targets=True):
                 keys(scene_interface, ('version', 'surface_queries', 'visibility_queries'), 'scene interface',
                      ('payload', 'local_payload_bytes', 'visibility_buffer', 'line_queries', 'line_traversal',
                       'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking',
-                      'scene_query_providers'))
+                      'scene_query_providers', 'requires_voxel_light_proposal'))
                 if 'visibility_buffer' in scene_interface:
                     require(type(scene_interface['visibility_buffer']) is bool, 'Schema', 'visibility_buffer', 'Boolean required')
                 # Optional and additive: stages the projected-solid-angle, LTC, reservoir and LTC-table helpers.
@@ -505,6 +505,12 @@ def validate_manifest(value, *, check_ray_targets=True):
                 # Optional: absent providers mean the packed triangle BVH alone.
                 if 'scene_query_providers' in scene_interface:
                     ray.validate_query_providers(scene_interface['scene_query_providers'], sys.modules[__name__])
+                if 'requires_voxel_light_proposal' in scene_interface:
+                    require(type(scene_interface['requires_voxel_light_proposal']) is bool,
+                            'Schema', 'requires_voxel_light_proposal', 'Boolean required')
+                    require(not scene_interface['requires_voxel_light_proposal'], 'Capability',
+                            'requires_voxel_light_proposal',
+                            'Voxel offers no light proposal. Use BSDF continuation for emissive cells.')
                 if 'payload' in scene_interface:
                     require(type(scene_interface['payload']) is str and
                             scene_interface['payload'].endswith(('.slang', '.lusl')),
@@ -1879,6 +1885,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 record['light_transformer_programs'] = profile['light_transformer_programs']
                             if ray.has_analytic_queries(technique.get('scene_interface', {})):
                                 record['analytic_queries'] = True
+                            if ray.has_voxel_queries(technique.get('scene_interface', {})):
+                                record['voxel_queries'] = True
                             record['scene_interface_version'] = technique.get('scene_interface', {}).get('version', 0)
                             from . import render_graph_settings
                             record['capture_warmup_samples'] = [

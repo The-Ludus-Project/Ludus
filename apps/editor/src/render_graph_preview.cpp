@@ -270,6 +270,10 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
                 .arg(format::MAX_UNIFORM_SETS)
                 .arg(objects);
         }
+        case renderer::RenderGraphSceneRejection::VoxelProvider:
+            return QStringLiteral("The graph cannot trace voxel grid %1. Choose Mixed geometry or add Voxel to "
+                                  "scene_interface.scene_query_providers and use v2 ray queries.")
+                .arg(report.SceneDiagnostics.ErrorSourceId);
         case renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return DescribeAnalyticSurfaceFailure(report.SceneDiagnostics, sourceName);
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:

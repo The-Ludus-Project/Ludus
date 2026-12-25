@@ -1378,6 +1378,7 @@ extern slang
         None = 0,
         Triangle = 1,
         Sphere = 2,
+        Voxel = 4,
         Plane = 3,
     };
     enum class SceneHitCodec : uint32
@@ -1385,6 +1386,7 @@ extern slang
         None = 0,
         Triangle = 1,
         Sphere = 2,
+        Voxel = 4,
         Plane = 3,
     };
     struct ScenePrimitive
@@ -1495,6 +1497,7 @@ extern slang
                                     out SceneInteraction outInteraction);
     /// Analytic spheres and unbounded planes (scene_analytic.slang), served by the "Analytic" scene query provider.
     static const uint32 SCENE_REPRESENTATION_ANALYTIC;
+    static const uint32 SCENE_REPRESENTATION_VOXEL;
     enum class SceneAnalyticKind : uint32
     {
         Sphere = 2,

@@ -185,6 +185,11 @@ owns its conventions, materials and limits. A package names its providers in
 sphere codec stores three payload words and the plane codec two, so codec
 revision 1 and the triangle form are unchanged.
 
+The [voxel provider](../development/render-graph-authoring.md#trace-voxel-grids)
+uses all four payload words for the cell and entered face. The V1 CPU cell
+oracle checks its hierarchical traversal independently. A voxel can emit on
+a hit and has zero probability under the scene light proposal.
+
 v2 triangle queries take their traversal from that list, whatever the pass's
 strategy, so the GPU records match the independent float64 full scan in
 `scene_query_oracle.cpp` on each strategy. Native hardware traversal and ray path

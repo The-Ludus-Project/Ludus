@@ -2,10 +2,11 @@
 
 **Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3784)
 
-Ludus can cook a voxel grid, query it on the CPU and draw it in a World as
-triangle meshes ([module guide](../modules/content/voxel.md)). Native voxel
-rays, editing and collision are not built yet. This page plans voxel geometry
-for three consumers:
+Ludus can trace a cooked grid on the CPU and GPU through the
+[voxel query provider](../development/render-graph-authoring.md#trace-voxel-grids).
+A World can also [import a voxel file as triangle meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)
+for the viewport, Play and packaged games. Cell editing and collision remain
+future work. The design covers three uses.
 
 - **Rendering research.** A voxel grid is another surface that an unchanged path
   tracer can query beside meshes, analytic shapes and distance fields.
