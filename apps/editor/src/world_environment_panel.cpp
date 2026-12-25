@@ -269,6 +269,11 @@ void WorldEnvironmentPanel::buildLayout()
     mAmbienceOrNull->setEnabled(false);
     layout->addWidget(mAmbienceOrNull);
     connect(mAmbienceOrNull, &QPushButton::clicked, this, &WorldEnvironmentPanel::AmbienceRequested);
+    mAmbienceZonesOrNull = new QPushButton(QStringLiteral("Ambience Zones…"), this);
+    mAmbienceZonesOrNull->setObjectName(QStringLiteral("worldAmbienceZones"));
+    mAmbienceZonesOrNull->setEnabled(false);
+    layout->addWidget(mAmbienceZonesOrNull);
+    connect(mAmbienceZonesOrNull, &QPushButton::clicked, this, &WorldEnvironmentPanel::AmbienceZonesRequested);
     mStatus->setObjectName(QStringLiteral("worldEnvironmentStatus"));
     mStatus->setWordWrap(true);
     mStatus->setTextFormat(Qt::PlainText);
@@ -559,6 +564,7 @@ void WorldEnvironmentPanel::SetCommittedClimate(const QJsonValue& climate, bool 
     mCommitted = climate;
     mCanAuthor = canAuthor;
     mAmbienceOrNull->setEnabled(canAuthor);
+    mAmbienceZonesOrNull->setEnabled(canAuthor);
     if (shouldKeepDraft == false && (hasChanged == true || shouldReplaceDraft == true))
     {
         mHasDraft = climate.isObject() == true;

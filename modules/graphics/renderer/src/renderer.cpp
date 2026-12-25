@@ -244,6 +244,7 @@ bool IsDebugDepthRangeValid(math::Vector2 range) noexcept
 static_assert(static_cast<uint32>(MaterialDebugView::LightCount) == MATERIAL_DEBUG_VIEW_LIGHT_COUNT);
 static_assert(static_cast<uint32>(MaterialDebugView::Wireframe) == MATERIAL_DEBUG_VIEW_WIREFRAME);
 static_assert(static_cast<uint32>(MaterialDebugView::OpaqueWireframe) == MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME);
+static_assert(static_cast<uint32>(MaterialDebugView::BaseColor) == MATERIAL_DEBUG_VIEW_BASE_COLOR);
 bool ValidColor(math::Vector4 color) noexcept
 {
     return math::IsFinite(color) && color.X >= 0 && color.X <= 1 && color.Y >= 0 && color.Y <= 1 && color.Z >= 0 &&
@@ -625,6 +626,86 @@ struct MeshLess final
                                                      : left.MeshSlot < right.MeshSlot;
     }
 };
+/// Checks the three images of a layered terrain against the extents its dimensions declare. Ready admits them.
+[[nodiscard]] Status ValidateTerrainMaps(rhi::DeviceHandle device, const LitMaterialDescription& description) noexcept
+{
+    const content::scene_format::TerrainLayerDimensions& dimensions = description.TerrainDimensions;
+    if (content::scene_format::AreTerrainLayerDimensionsValid(dimensions) == false ||
+        description.CliffRepeatMetres != 0 || rhi::IsNull(description.EmissionMap) == false ||
+        description.Surface.Sampler.Filter != rhi::RasterFilter::Linear ||
+        (description.Surface.UvTransform == math::Vector4{1, 1, 0, 0}) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    struct TerrainMap final
+    {
+        rhi::TextureHandle Texture{};
+        rhi::RasterFormat Format = rhi::RasterFormat::Rgba8Unorm;
+        uint32 Width = 0;
+        uint32 Height = 0;
+    };
+    const uint32 atlasHeight = content::scene_format::GetTerrainAtlasHeight(dimensions.LayerCount);
+    const TerrainMap color{description.Surface.Texture,
+                           rhi::RasterFormat::Rgba8Srgb,
+                           LUDUS_TERRAIN_LAYER_ATLAS_WIDTH,
+                           atlasHeight};
+    const TerrainMap surface{description.SurfaceMap,
+                             rhi::RasterFormat::Rgba8Unorm,
+                             LUDUS_TERRAIN_LAYER_ATLAS_WIDTH,
+                             atlasHeight};
+    const TerrainMap control{description.TerrainControlMap,
+                             rhi::RasterFormat::Rgba8Unorm,
+                             content::scene_format::GetTerrainControlWidth(dimensions),
+                             content::scene_format::GetTerrainControlHeight(dimensions)};
+    constexpr usize TERRAIN_MAP_COUNT = 3;
+    const StaticArray<TerrainMap, TERRAIN_MAP_COUNT> maps{{color, surface, control}};
+    for (const TerrainMap& map : maps)
+    {
+        if (rhi::IsNull(map.Texture) == true)
+        {
+            return Status::InvalidDescription;
+        }
+        rhi::TextureDescription texture;
+        Status status = rhi::GetTextureDescription(device, map.Texture, texture);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        if (texture.Format != map.Format || texture.Width != map.Width || texture.Height != map.Height ||
+            texture.Attachment == true || texture.Dimension != rhi::TextureDimension::D2)
+        {
+            return Status::InvalidDescription;
+        }
+        status = rhi::GetStatus(device, map.Texture);
+        if (status != Status::Ready)
+        {
+            return status == Status::Pending ? Status::NotReady : status;
+        }
+    }
+    return Status::Ready;
+}
+/// Packs a layered terrain into words that only hair, eye, cliff, coat and skin materials use otherwise.
+void PackTerrainLayers(const LitMaterialDescription& description, LitMaterialParameters& inoutParameters) noexcept
+{
+    const content::scene_format::TerrainLayerDimensions& dimensions = description.TerrainDimensions;
+    const math::Vector3 originWorld = description.CliffOriginWorld;
+    // Negative W tags the terrain payload; a cliff stores a positive inverse repeat there.
+    inoutParameters.HairHighlights = {originWorld.X, originWorld.Y, originWorld.Z, -1};
+    inoutParameters.HairStrand = {0,
+                                  static_cast<float32>(dimensions.CellsX),
+                                  static_cast<float32>(dimensions.CellsZ),
+                                  static_cast<float32>(dimensions.CellsPerPatch)};
+    // W stays zero: it selects a skin profile, and the coat trial reads XYZ only for clear-coated materials.
+    inoutParameters.SkinScattering = {
+        1 / static_cast<float32>(content::scene_format::GetTerrainControlWidth(dimensions)),
+        1 / static_cast<float32>(content::scene_format::GetTerrainControlHeight(dimensions)),
+        1 / static_cast<float32>(content::scene_format::GetTerrainAtlasHeight(dimensions.LayerCount)),
+        0};
+    inoutParameters.UvTransform = {static_cast<float32>(dimensions.MacroWidth),
+                                   static_cast<float32>(dimensions.MacroHeight),
+                                   0,
+                                   0};
+}
 } // namespace
 struct Renderer::State final
 {
@@ -3682,9 +3763,12 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
                                         m.EnvironmentTexture);
         if (Accepted(status))
         {
+            // The emission slot carries a layered terrain's control image; the two maps are mutually exclusive.
+            const rhi::TextureHandle emissionSource =
+                rhi::IsNull(lighting->TerrainControlMap) == false ? lighting->TerrainControlMap : lighting->EmissionMap;
             status = rhi::CreateTextureView(s.Device,
-                                            rhi::IsNull(lighting->EmissionMap) ? s.Programs[m.ProgramSlot].White
-                                                                               : lighting->EmissionMap,
+                                            rhi::IsNull(emissionSource) == true ? s.Programs[m.ProgramSlot].White
+                                                                                : emissionSource,
                                             m.EmissionTexture);
         }
     }
@@ -5498,7 +5582,7 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     {
         return Status::InvalidDescription;
     }
-    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::OpaqueWireframe))
+    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::BaseColor))
     {
         return Status::InvalidDescription;
     }
@@ -5518,6 +5602,21 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         if (p->HasAuthoredProfile == false || description.Surface.Alpha != MaterialAlpha::Opaque ||
             description.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness ||
             description.IsRasterWater == true || rhi::IsNull(description.EmissionMap) == false)
+        {
+            return Status::Unsupported;
+        }
+    }
+    const bool isTerrainLayered = rhi::IsNull(description.TerrainControlMap) == false;
+    if (isTerrainLayered == true)
+    {
+        const Status terrain = ValidateTerrainMaps(s.Device, description);
+        if (terrain != Status::Ready)
+        {
+            return terrain;
+        }
+        if (p->HasAuthoredProfile == false || description.Surface.Alpha != MaterialAlpha::Opaque ||
+            description.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness ||
+            description.IsRasterWater == true)
         {
             return Status::Unsupported;
         }
@@ -5795,6 +5894,10 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         // This authored payload is mutually exclusive with hair and eye shading. W is zero for both.
         const math::Vector3 originWorld = description.CliffOriginWorld;
         parameters.HairHighlights = {originWorld.X, originWorld.Y, originWorld.Z, 1 / description.CliffRepeatMetres};
+    }
+    if (isTerrainLayered == true)
+    {
+        PackTerrainLayers(description, parameters);
     }
     if (description.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse &&
         description.Surface.Alpha == MaterialAlpha::Opaque)

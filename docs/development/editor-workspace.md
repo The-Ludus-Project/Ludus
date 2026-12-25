@@ -960,6 +960,48 @@ that introduced the fifth ID. The previous view stays available. Clear the
 JSON to return to the snow line profile with your paint intact. See the
 [material cook and Lagazuoi comparison](../modules/content/terrain.md#lagazuoi-material-comparison).
 
+#### Layer textures on terrain materials
+
+Turn on **Layered materials** under **Paint surface materials** to tile a
+texture set over each material. The terrain then shows ground detail up close
+and fades to each tile's average colour in the distance. Layers blend named
+rules, so a terrain without any also gets the example rules. The JSON starts
+with one built-in tile per material:
+
+```json
+{
+  "tintStrength": 0.12,
+  "tintWavelengthMetres": 12,
+  "layers": [
+    {"material": 1, "repeatMetres": 2, "projection": "Planar"},
+    {"material": 3, "repeatMetres": 4, "normalScale": 1, "projection": "Cliff",
+     "baseColor": "assets/rock-color.png", "normal": "assets/rock-normal.png",
+     "roughness": "assets/rock-roughness.png"}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `material` | Palette ID, 1–5, at most once. Omitted materials keep their built-in tile. |
+| `repeatMetres` | Width one tile covers, 0.25–64 m |
+| `normalScale` | Normal strength, 0–3. Zero keeps the terrain's own normal. |
+| `projection` | `Planar` projects from above. `Cliff` projects on three axes, so steep faces do not stretch, for up to 26 texture samples per pixel instead of 10. |
+| `baseColor`, `normal`, `roughness` | PNG paths inside the project. Images must be square, at most 2048 pixels per side and 4 MiB, and are resampled to 256 × 256. Green points up in normal maps. Roughness reads red. |
+| `tintStrength`, `tintWavelengthMetres` | Broad brightness variation, 0–0.9, over 1–256 m |
+
+Material weights, brushes and paint work as before. Layers change only the
+look, never the heights, collision or physical IDs. A missing or non-square
+texture names the material, its patches and the repair, and the last accepted
+view stays drawn. Save with recipe version 10, which older editors refuse.
+
+The **Raster** view, Play and the native player draw layers in a World with a
+light. **Albedo**, **Normal** and **Roughness** show the blended values. A World
+without lights, thumbnails and the software viewport show the baked colour.
+Path tracing and ray-traced graphs reject layered terrain. Turn the option off
+to use them. Rebuild a custom graph once so its lit shaders can sample layers.
+See [the material contract](../architecture/terrain.md#layered-materials-in-world).
+
 #### Lay out landforms
 
 **Landform tool** in the Terrain panel lays ridges, valleys, basins and plateaus

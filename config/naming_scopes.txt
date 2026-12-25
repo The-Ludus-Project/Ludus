@@ -15,7 +15,10 @@ modules/content/procedural/core
 modules/content/procedural/environment
 modules/content/procedural/biome
 modules/content/environment_pack
+modules/content/ambience
+modules/content/procedural/ambience
 modules/content/procedural/climate
+modules/gameplay/ambience
 modules/content/procedural/storage
 modules/content/terrain
 modules/content/weather

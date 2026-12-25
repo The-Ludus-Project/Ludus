@@ -1668,6 +1668,24 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.IsRasterWater = material.IsRasterWater;
             description.CliffRepeatMetres = material.CliffRepeatMetres;
             description.CliffOriginWorld = material.CliffOriginWorld;
+            const bool isTerrainLayered = material.TerrainControl.Bytes != nullptr;
+            if (isTerrainLayered == true)
+            {
+                if (material.EmissionTexture.Bytes != nullptr ||
+                    material.TerrainControl.RowPitch !=
+                        material.TerrainControl.Width * content::scene_format::TERRAIN_LAYER_TEXEL_BYTES ||
+                    content::scene_format::TryReadTerrainControl(
+                        foundation::BorrowedView<const uint8>{static_cast<const uint8*>(material.TerrainControl.Bytes),
+                                                              material.TerrainControl.Size},
+                        material.TerrainControl.Width,
+                        material.TerrainControl.Height,
+                        description.TerrainDimensions) == false)
+                {
+                    return Status::InvalidDescription;
+                }
+                description.Surface.UvTransform = {1, 1, 0, 0};
+                description.Surface.Sampler.Filter = rhi::RasterFilter::Linear;
+            }
             description.Program = material.Program;
             description.NormalScale = material.NormalScale;
             description.Emission = material.Emission;
@@ -1677,13 +1695,20 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.EnvironmentRadiance = scene.Inputs.Environment;
             description.EnvironmentOrNull = candidate.Environment.Get();
             const StaticArray<rhi::TextureCpuContent, MATERIAL_TEXTURE_COUNT> sources{
-                {material.ColorTexture, material.SurfaceTexture, material.EmissionTexture}};
+                {isTerrainLayered == true ? material.TerrainColorAtlas : material.ColorTexture,
+                 isTerrainLayered == true ? material.TerrainSurfaceAtlas : material.SurfaceTexture,
+                 isTerrainLayered == true ? material.TerrainControl : material.EmissionTexture}};
             StaticArray<rhi::TextureHandle*, MATERIAL_TEXTURE_COUNT> destinations{
-                {&description.Surface.Texture, &description.SurfaceMap, &description.EmissionMap}};
+                {&description.Surface.Texture,
+                 &description.SurfaceMap,
+                 isTerrainLayered == true ? &description.TerrainControlMap : &description.EmissionMap}};
             for (usize texture = 0; texture < MATERIAL_TEXTURE_COUNT; ++texture)
             {
                 usize index = NO_RESOURCE;
-                status = owner.AcquireTexture(sources[texture], true, index);
+                // A terrain control image holds records and weights that shaders read at level zero only.
+                const bool shouldBuildMipChain =
+                    isTerrainLayered == false || sources[texture].Bytes != material.TerrainControl.Bytes;
+                status = owner.AcquireTexture(sources[texture], shouldBuildMipChain, index);
                 if (IsAccepted(status) == false)
                 {
                     return status;

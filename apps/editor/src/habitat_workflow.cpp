@@ -1,4 +1,5 @@
 #include "internal/habitat_workflow.h"
+#include "design_tokens.h"
 
 #include "internal/biome_files.h"
 
@@ -39,7 +40,7 @@ constexpr int32 DIALOG_WIDTH = 1160;
 constexpr int32 DIALOG_HEIGHT = 760;
 constexpr int32 INSPECTION_HEIGHT = 140;
 /// Gap around each result in the list, in pixels.
-constexpr int32 REPORT_SPACING = 2;
+constexpr int32 REPORT_SPACING = design::SPACING_EXTRA_SMALL;
 /// Most recipes one project scan loads; a project normally has a few.
 constexpr qsizetype MAX_HABITAT_SOURCES = 64;
 /// Distance in pixels within which a click on the map also selects a site.

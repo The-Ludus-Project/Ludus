@@ -93,7 +93,6 @@ class ReleaseModelTests(unittest.TestCase):
             self.assertFalse((root / "bad").exists())
 
 
-@unittest.skipUnless(shutil.which(CLANG_CXX) and shutil.which("readelf"), f"requires Clang {PINNED_LLVM_MAJOR} and readelf")
 class EnvironmentCreditsTests(unittest.TestCase):
     """LA4: every packager stages pack credits through one function."""
 
@@ -159,6 +158,7 @@ class EnvironmentCreditsTests(unittest.TestCase):
         self.reject("is missing or unreadable")
 
 
+@unittest.skipUnless(shutil.which(CLANG_CXX) and shutil.which("readelf"), f"requires Clang {PINNED_LLVM_MAJOR} and readelf")
 class ArchiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -639,7 +639,8 @@ private:
     QString mSelectedId;
     [[nodiscard]] LUDUS_INLINE bool usesLitMaterials() const noexcept
     {
-        return (Scene_.Lit == true && mShading != PreviewShading::Albedo) || IsPreviewDebugShading(mShading) == true;
+        return (Scene_.Lit == true && (mShading != PreviewShading::Albedo || HasTerrainLayers(Scene_) == true)) ||
+               IsPreviewDebugShading(mShading) == true;
     }
     PreviewShading mShading = PreviewShading::Solid;
     bool mShouldForceRaster = false;

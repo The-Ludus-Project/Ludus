@@ -48,7 +48,12 @@ struct SceneMaterial final
     uint32 EmissionTexture = ~uint32{0};
     /// World-space raster cliff tile width in metres, or zero for ordinary mesh UVs.
     float32 CliffRepeatMetres = 0;
-    float32 NormalScale = 0; ///< Tangent-normal strength in [0,8]; zero without a surface map.
+    /// v22 layered terrain images (content::scene_format::TerrainLayerMapsRecord): scene-local texture indices, all
+    /// set or all ones. Texture then holds a flat base colour for consumers that cannot blend layers.
+    uint32 TerrainColorAtlas = ~uint32{0};
+    uint32 TerrainSurfaceAtlas = ~uint32{0}; ///< Linear normal, roughness and metallic atlas of the same layers.
+    uint32 TerrainControl = ~uint32{0};      ///< Linear control image, already checked by TryReadTerrainControl.
+    float32 NormalScale = 0;                 ///< Tangent-normal strength in [0,8]; zero without a surface map.
     /// Original named material identity; empty for inline and legacy materials.
     SceneMaterialName Name;
     uint32 SourceIdentity = 0;                      ///< Source command index plus one; zero for legacy assets.

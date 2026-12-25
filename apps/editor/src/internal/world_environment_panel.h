@@ -79,6 +79,8 @@ public:
 Q_SIGNALS:
     /// Open the built-in World's looping music settings.
     void AmbienceRequested();
+    /// The author asked for the Ambience Zones dialog.
+    void AmbienceZonesRequested();
     /// Commit the climate (undefined removes it) in one undoable World edit.
     void ApplyRequested(const QJsonValue& climate);
     /// Read the request's terrain, then call GenerateDraft.
@@ -90,6 +92,7 @@ Q_SIGNALS:
 
 private:
     QPushButton* mAmbienceOrNull = nullptr;
+    QPushButton* mAmbienceZonesOrNull = nullptr;
     void buildLayout();
     void rebuildFields();
     void rebuildPresetFields();

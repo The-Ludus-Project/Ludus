@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -68,6 +69,9 @@ public:
     /// Write the outcome, final eye position and sampled path to walk.json in the opened directory. Each path row is
     /// the tick, the eye position in metres and the yaw in radians. The first row is the starting pose.
     [[nodiscard]] bool Publish(foundation::math::Vector3d eyeWorld) noexcept;
+    /// Write another record of the walk beside walk.json. An existing file is an error.
+    [[nodiscard]] bool PublishRecord(std::string_view name,
+                                     foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
 
 private:
     static constexpr foundation::usize MAX_TIMELINE_JUMPS = 8;

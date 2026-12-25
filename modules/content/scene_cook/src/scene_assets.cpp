@@ -1952,6 +1952,24 @@ struct BundleParts final
                 return inoutFailure.FailInvalid("Use a positive cliff repeat in metres or zero for mesh UVs.");
             }
         }
+        if (format::HasTerrainLayerMaps(version) == true)
+        {
+            uint32 layerMaps[format::TERRAIN_LAYER_MAP_COUNT]{};
+            if (inoutReader.ReadIntegers(layerMaps, inoutFailure) == false)
+            {
+                return false;
+            }
+            // Only the World composer writes layered terrain, so a cooked asset bundle never holds one.
+            for (const uint32 layerMap : layerMaps)
+            {
+                if (layerMap != format::NO_TEXTURE)
+                {
+                    return inoutFailure.FailInvalid(
+                        "Layered terrain belongs to a composed World. Import its source scene and add the Terrain in "
+                        "the World Editor.");
+                }
+            }
+        }
         material.Texture = texture[0];
         material.SurfaceTexture = surfaceTexture;
         material.EmissionTexture = emissionTexture;

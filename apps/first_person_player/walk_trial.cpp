@@ -352,6 +352,12 @@ bool WalkTrial::Publish(math::Vector3d eyeWorld) noexcept
     }
     writer.Raw("]}");
     std::span<const uint8> output;
+    return writer.Finish(output) == parsing::ParseStatus::Ok &&
+           PublishRecord("walk.json", {output.data(), output.size()}) == true;
+}
+
+bool WalkTrial::PublishRecord(std::string_view name, BorrowedView<const uint8> bytes) noexcept
+{
     const filesystem::WriteOptions options
     {
         .MaxBytes = bytes.GetSize(),
@@ -359,7 +365,6 @@ bool WalkTrial::Publish(math::Vector3d eyeWorld) noexcept
         .Condition = filesystem::WriteCondition::Missing,
         .Expected = {},
     };
-    return writer.Finish(output) == parsing::ParseStatus::Ok &&
-           mOutput.Publish("walk.json", output, options).Published == true;
+    return mOutput.Publish(name, {bytes.GetDataOrNull(), bytes.GetSize()}, options).Published == true;
 }
 } // namespace ludus::first_person

@@ -27,6 +27,28 @@ namespace renderer = graphics::renderer;
 
 LUDUS_DEFINE_LOG_CATEGORY(LOG_CLIFF, "CliffWorld");
 
+/// Read a window extent from 1 to 4096.
+bool TryParseExtent(std::string_view text, uint32& outExtent) noexcept
+{
+    constexpr uint32 MAXIMUM = 4096;
+    constexpr uint32 RADIX = 10;
+    uint32 value = 0;
+    for (const char digit : text)
+    {
+        if (digit < '0' || digit > '9' || value > MAXIMUM)
+        {
+            return false;
+        }
+        value = value * RADIX + static_cast<uint32>(digit - '0');
+    }
+    if (value == 0 || value > MAXIMUM)
+    {
+        return false;
+    }
+    outExtent = value;
+    return true;
+}
+
 bool Capture(const PlayableSnapshot& snapshot,
              rhi::DeviceHandle device,
              rhi::SurfaceHandle surface,
@@ -89,14 +111,20 @@ bool Capture(const PlayableSnapshot& snapshot,
 
 int main(int argc, char** argv)
 {
+    // <package> --raster-trial <output> [<width> <height>], in window units.
     constexpr int ARGUMENTS = 4;
+    constexpr int SIZED_ARGUMENTS = 6;
     filesystem::Directory directory;
     filesystem::File file;
     Array<uint8> bytes;
-    if (argc != ARGUMENTS || std::string_view(argv[2]) != "--raster-trial" ||
-        directory.Open(argv[1]).Succeeded() == false || directory.OpenRead("world.luplay", file).Succeeded() == false ||
-        file.Size() == 0 || file.Size() > MAX_PLAYABLE_SNAPSHOT_BYTES ||
-        bytes.TryResize(static_cast<usize>(file.Size())) == false)
+    uint32 width = 640;
+    uint32 height = 480;
+    if ((argc != ARGUMENTS && argc != SIZED_ARGUMENTS) ||
+        (argc == SIZED_ARGUMENTS &&
+         (TryParseExtent(argv[4], width) == false || TryParseExtent(argv[5], height) == false)) ||
+        std::string_view(argv[2]) != "--raster-trial" || directory.Open(argv[1]).Succeeded() == false ||
+        directory.OpenRead("world.luplay", file).Succeeded() == false || file.Size() == 0 ||
+        file.Size() > MAX_PLAYABLE_SNAPSHOT_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
     {
         return 1;
     }
@@ -109,10 +137,8 @@ int main(int argc, char** argv)
     }
     platform::WindowManager manager;
     core::UniquePtr<platform::Window> window;
-    constexpr uint32 WIDTH = 640;
-    constexpr uint32 HEIGHT = 480;
     if (manager.Initialize({}) == false ||
-        manager.CreateWindow({ .Name = "Lagazuoi", .Width = WIDTH, .Height = HEIGHT }, window) == false ||
+        manager.CreateWindow({ .Name = "Lagazuoi", .Width = width, .Height = height }, window) == false ||
         window->HandleEvent({}) == false)
     {
         return 3;

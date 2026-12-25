@@ -11,7 +11,7 @@ target_sources(ludus_gameplay_playable_world PUBLIC FILE_SET public_headers TYPE
 # The decoded snapshot exposes renderer atmosphere and lighting descriptions by value.
 target_link_libraries(ludus_gameplay_playable_world
     PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather
-           Ludus::GameplayWorld Ludus::SceneFormat "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+           Ludus::GameplayWorld Ludus::SceneFormat Ludus::ContentAmbience "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
     PRIVATE Ludus::GraphicsRenderer Ludus::Content)
 ludus_apply_project_defaults(ludus_gameplay_playable_world)
 install(TARGETS ludus_gameplay_playable_world EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

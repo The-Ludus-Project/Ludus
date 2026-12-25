@@ -163,6 +163,18 @@ TEST_CASE("Ray scenes reject cliff projection only when consuming materials", "[
     CHECK(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) == rhi::RasterStatus::Ready);
 }
 
+TEST_CASE("Ray scenes reject layered terrain only when consuming materials", "[scene-shader][terrain-layers]")
+{
+    SceneFixture fixture;
+    constexpr StaticArray<uint8, 4> TEXEL{};
+    fixture.Materials[1].TerrainControl.Bytes = TEXEL.GetData();
+    core::UniquePtr<internal::ReferenceJob> job;
+    CHECK(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) ==
+          rhi::RasterStatus::Unsupported);
+    fixture.Scene.SceneData = ::ludus::content::render_graph_format::SCENE_DATA_GEOMETRY;
+    CHECK(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) == rhi::RasterStatus::Ready);
+}
+
 TEST_CASE("Display-only glow is absent from ray surfaces and emitter selection", "[scene-shader]")
 {
     SceneFixture fixture;

@@ -268,7 +268,9 @@ seamless crossfade requires the later scheduling milestone.
 
 Initial pause policy: stop owned gameplay loops, suppress gameplay one-shots,
 continue session music and UI sounds; resume recreates needed loops from current
-state. Single stepping has muted gameplay audio by default. Restart clears
+state. [Ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented)
+instead fade out and hold their voices, so resume continues each loop.
+Single stepping has muted gameplay audio by default. Restart clears
 outboxes/owner mappings and recreates world audio; session music continues unless
 explicitly requested to restart. Browser suspension resets game clock debt and
 follows backend suspend/resume; do not promise sample position continuity without

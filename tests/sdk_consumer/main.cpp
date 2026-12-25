@@ -42,6 +42,7 @@ bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledWorldCells() noexcept;
 bool ExerciseInstalledBiome() noexcept;
+bool ExerciseInstalledAmbience() noexcept;
 bool ExerciseInstalledEnvironmentPack() noexcept;
 bool ExerciseInstalledParsing() noexcept;
 bool ExerciseInstalledConfiguration() noexcept;
@@ -235,6 +236,8 @@ constexpr int VOXEL_FAILURE = 119;
 constexpr int ENVIRONMENT_PACK_FAILURE = 120;
 /// Exit code when the installed World cell reader does not round-trip and compare a manifest.
 constexpr int WORLD_CELLS_FAILURE = 121;
+/// Exit code when the installed ambience targets do not generate, encode or mix a zone.
+constexpr int AMBIENCE_FAILURE = 122;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -385,6 +388,10 @@ int main()
     if (ExerciseInstalledWorldCells() == false)
     {
         return WORLD_CELLS_FAILURE;
+    }
+    if (ExerciseInstalledAmbience() == false)
+    {
+        return AMBIENCE_FAILURE;
     }
     if (ExerciseInstalledBiome() == false)
     {

@@ -49,6 +49,9 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_VERSION = 12;
 /// Adds "weatherStart", the saved weather state (LUWST) that Play starts in, as lowercase hex "bytes" with its
 /// "sha256". It needs a climate. The other members are those of version 12, except that "ambience" may be null.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_WEATHER_START_VERSION = 13;
+/// Adds "ambienceZones", the World's ambience zones and the staged revision of their cues. The other members are those
+/// of version 13, except that "weatherStart" may be null.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION = 14;
 /// Maximum authored fade-in duration for World ambience, in milliseconds.
 inline constexpr foundation::uint32 MAX_AMBIENCE_FADE_MILLISECONDS = 60000;
 /// Shared authored and prepared field for the optional procedural water material.

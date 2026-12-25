@@ -21,6 +21,7 @@
 #include "internal/render_scene.h"
 #include "internal/setup_guidance.h"
 #include "internal/tool_process.h"
+#include "internal/world_ambience_zones.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
@@ -468,7 +469,8 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
     const bool hasClimate = launch.CaptureNextFrameDirectory.isEmpty() == true &&
                             World_->Document().Draft().contains(WORLD_CLIMATE) == true;
     const bool hasHostedAmbience =
-        mIsPlayProgressInViewport == true && World_->Document().Draft().contains(QStringLiteral("ambience")) == true;
+        mIsPlayProgressInViewport == true && (World_->Document().Draft().contains(QStringLiteral("ambience")) == true ||
+                                              World_->Document().Draft().contains(WORLD_AMBIENCE_ZONES) == true);
     if (hasSky == true || hasClimate == true || hasHostedAmbience == true)
     {
         launch.SkyControlDirectory = mPlayProgressOrNull->BeginSessionControls(hasSky, hasClimate);

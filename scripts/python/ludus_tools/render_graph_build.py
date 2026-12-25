@@ -1926,6 +1926,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                         if record['clustered_deferred']:
                             # Preserve the resolve's layout contract if this generation is packaged by newer tools.
                             record['point_shadow_face_refinement'] = True
+                        # The authored lit stages of this generation sample layered terrain materials.
+                        record['terrain_layers'] = True
                         record['canonical'] = deepcopy(record)
                         record['key'] = identity(record['canonical'])
                         recipes.append(record)

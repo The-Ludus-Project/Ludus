@@ -160,12 +160,23 @@ private:
     {
         return Source.Lit == true && Shading != PreviewShading::Albedo;
     }
+    /// Debug view of the selected shading. Albedo of a lit scene with layered terrain needs one: only the lit
+    /// program blends the layers, and the flat material program would show the baked colour instead.
+    [[nodiscard]] LUDUS_INLINE graphics::renderer::MaterialDebugView getDebugView() const noexcept
+    {
+        return Shading == PreviewShading::Albedo && Source.Lit == true && HasTerrainLayers(Source) == true
+                   ? graphics::renderer::MaterialDebugView::BaseColor
+                   : GetMaterialDebugView(Shading);
+    }
+    [[nodiscard]] LUDUS_INLINE bool isDebugView() const noexcept
+    {
+        return getDebugView() != graphics::renderer::MaterialDebugView::None;
+    }
     /// Cooked scenes take the authored-lighting path for Lit and every debug view, so debug
     /// views read the same surface maps, clusters and lights as Lit.
     [[nodiscard]] LUDUS_INLINE bool shouldUseAuthoredLighting() const noexcept
     {
-        return Source.Lit == true &&
-               (IsPreviewRasterComparison(Shading) == true || IsPreviewDebugShading(Shading) == true);
+        return Source.Lit == true && (IsPreviewRasterComparison(Shading) == true || isDebugView() == true);
     }
     /// Unlit authored Worlds draw debug views with the L4 debug program and editor-derived normals.
     [[nodiscard]] LUDUS_INLINE bool shouldUseUnlitDebugView() const noexcept

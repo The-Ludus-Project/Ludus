@@ -17,6 +17,7 @@ ludus_camera_allocation_tests
 ludus_climate_play
 ludus_configuration_cooker_tests
 ludus_containers_alloc_tests
+ludus_content_ambience_tests
 ludus_content_identity_tests
 ludus_content_save_fault_tests
 ludus_content_terrain_tests
@@ -31,6 +32,7 @@ ludus_editor_crash_diagnostics_tests
 ludus_editor_environment_pack_tests
 ludus_editor_geometry_tests
 ludus_editor_problem_report_tests
+ludus_editor_spacing_lint
 ludus_editor_ui_settings_tests
 ludus_editor_world_ambience
 ludus_editor_world_cells
@@ -64,6 +66,7 @@ ludus_foundation_threading_tests
 ludus_foundation_time_tests
 ludus_game_host_protocol_tests
 ludus_game_host_timing_tests
+ludus_gameplay_ambience_tests
 ludus_gameplay_camera_physics_tests
 ludus_gameplay_camera_tests
 ludus_gameplay_sequencer_tests
@@ -101,6 +104,7 @@ ludus_platform_hosted_tests
 ludus_platform_native_keymap_tests
 ludus_platform_pacing_tests
 ludus_player_ambience_tests
+ludus_player_ambience_walk
 ludus_player_cloud_weather_tests
 ludus_player_fluid_surface_tests
 ludus_player_pickup_tests
@@ -108,6 +112,7 @@ ludus_player_render_logic_tests
 ludus_player_sequence_tests
 ludus_player_switch_tests
 ludus_player_walk_trial_tests
+ludus_procedural_ambience_tests
 ludus_procedural_architecture_tests
 ludus_procedural_biome_tests
 ludus_procedural_character_tests

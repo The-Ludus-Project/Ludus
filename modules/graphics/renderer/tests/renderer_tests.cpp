@@ -1160,7 +1160,7 @@ TEST_CASE("Wireframe lit programs draw triangle edges while shadows stay filled"
         }
         REQUIRE(prewarm == rhi::RasterStatus::Ready);
         rr::LitMaterialDescription description;
-        description.DebugView = static_cast<rr::MaterialDebugView>(rr::MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME + 1);
+        description.DebugView = static_cast<rr::MaterialDebugView>(rr::MATERIAL_DEBUG_VIEW_BASE_COLOR + 1);
         rr::MaterialVersion material;
         rr::LightSelection selection;
         CHECK(session.Renderer.CreateLitMaterial(program, description, material, selection) ==

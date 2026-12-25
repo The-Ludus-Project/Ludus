@@ -12,6 +12,7 @@
 #include <ludus/foundation/math/vector.hpp>
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -23,6 +24,7 @@
 #include <ludus/graphics/renderer/materials.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/static_lighting.hpp>
+#include <ludus/graphics/renderer/texture_mip_chain.hpp>
 
 #include <ludus/runtime/resources/scene.h>
 
@@ -190,6 +192,51 @@ QVector<uint32> CollectNondegenerateIndices(const resources::SceneMesh& mesh)
         indices.append(third);
     }
     return indices;
+}
+#endif
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+/// Whether a texture holds the tiles of a layered terrain, which need mips to minify without aliasing.
+[[nodiscard]] bool IsTerrainAtlas(const RenderScene& scene, int32 texture) noexcept
+{
+    for (const PreviewSurface& surface : scene.Surfaces)
+    {
+        if (surface.TerrainControl >= 0 &&
+            (surface.TerrainColorAtlas == texture || surface.TerrainSurfaceAtlas == texture))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Upload an atlas with the levels whose footprints stay inside the tiles' gutters.
+[[nodiscard]] rhi::RasterStatus CreateTerrainAtlas(rhi::DeviceHandle device,
+                                                   const QImage& image,
+                                                   rhi::RasterFormat format,
+                                                   rhi::TextureHandle& outTexture) noexcept
+{
+    const uint32 width = static_cast<uint32>(image.width());
+    const uint32 height = static_cast<uint32>(image.height());
+    renderer::Rgba8MipChain chain;
+    const rhi::RasterStatus status = renderer::BuildRgba8MipChain({image.constBits(),
+                                                                   static_cast<usize>(image.sizeInBytes()),
+                                                                   static_cast<usize>(image.bytesPerLine()),
+                                                                   width,
+                                                                   height,
+                                                                   format},
+                                                                  LUDUS_TERRAIN_LAYER_MAX_LEVEL + 1,
+                                                                  chain);
+    if (status != rhi::RasterStatus::Ready)
+    {
+        return status;
+    }
+    rhi::TextureDescription description{width, height, format};
+    description.MipLevels = chain.LevelCount;
+    return rhi::CreateTexture(
+        device,
+        description,
+        {{chain.Bytes.GetData(), chain.Bytes.GetSize()}, 0, {chain.Mips.GetData(), chain.Mips.GetSize()}},
+        outTexture);
 }
 #endif
 } // namespace
@@ -375,7 +422,7 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
         {
             return false;
         }
-        if (shouldUseAuthoredLighting() == true && IsPreviewDebugShading(Shading) == true)
+        if (shouldUseAuthoredLighting() == true && isDebugView() == true)
         {
             return acceptStage(
                 Renderer.PrewarmLitProgram(
@@ -444,6 +491,12 @@ bool PreviewGpuGeneration::enableReferenceRendering(QString& outError) noexcept
                 QStringLiteral("Cliff projection requires Raster. Set Cliff repeat to zero for reference rendering.");
             return false;
         }
+    }
+    if (HasTerrainLayers(Source) == true)
+    {
+        outError = QStringLiteral("Layered terrain requires Raster. Turn off Layered materials on the Terrain for "
+                                  "reference rendering.");
+        return false;
     }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (shouldUseAuthoredLighting() == false || Shading != PreviewShading::Lit)
@@ -575,19 +628,22 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
             // Surface maps are linear data; colour textures decode sRGB.
             const rhi::RasterFormat format =
                 Source.Textures[i].IsLinear == true ? rhi::RasterFormat::Rgba8Unorm : rhi::RasterFormat::Rgba8Srgb;
+            const bool isTerrainAtlas = IsTerrainAtlas(Source, i);
             const rhi::RasterStatus textureStatus =
-                rhi::CreateTexture(Device,
-                                   {
-                                       .Width = static_cast<uint32>(image.width()),
-                                       .Height = static_cast<uint32>(image.height()),
-                                       .Format = format,
-                                       .RetainCpuContent = IsReference,
-                                   },
-                                   {
-                                       .Bytes = {image.constBits(), static_cast<usize>(image.sizeInBytes())},
-                                       .RowPitch = static_cast<usize>(image.bytesPerLine()),
-                                   },
-                                   Textures[i]);
+                isTerrainAtlas == true
+                    ? CreateTerrainAtlas(Device, image, format, Textures[i])
+                    : rhi::CreateTexture(Device,
+                                         {
+                                             .Width = static_cast<uint32>(image.width()),
+                                             .Height = static_cast<uint32>(image.height()),
+                                             .Format = format,
+                                             .RetainCpuContent = IsReference,
+                                         },
+                                         {
+                                             .Bytes = {image.constBits(), static_cast<usize>(image.sizeInBytes())},
+                                             .RowPitch = static_cast<usize>(image.bytesPerLine()),
+                                         },
+                                         Textures[i]);
             if (IsAccepted(textureStatus) == false)
             {
                 outError = DescribeUploadFailure(
@@ -1141,6 +1197,22 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     {
         material.EmissionMap = resources.Textures[maps.EmissionTexture];
     }
+    if (maps.TerrainControl >= 0)
+    {
+        const QImage& control = resources.Source.Textures[maps.TerrainControl].Pixels;
+        if (content::scene_format::TryReadTerrainControl(
+                {control.constBits(), static_cast<usize>(control.sizeInBytes())},
+                static_cast<uint32>(control.width()),
+                static_cast<uint32>(control.height()),
+                material.TerrainDimensions) == false)
+        {
+            return rhi::RasterStatus::InvalidDescription;
+        }
+        // The layers replace the baked colour, which stays the texture of views that cannot blend them.
+        material.Surface.Texture = resources.Textures[maps.TerrainColorAtlas];
+        material.SurfaceMap = resources.Textures[maps.TerrainSurfaceAtlas];
+        material.TerrainControlMap = resources.Textures[maps.TerrainControl];
+    }
     material.AreAuthoredInputsEnabled = true;
     material.Clusters = &resources.Lighting.Clusters;
     material.Lights = resources.Lighting.Lights.Lights;
@@ -1149,7 +1221,7 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     {
         material.Shadows = resources.Shadows;
     }
-    material.DebugView = GetMaterialDebugView(Shading);
+    material.DebugView = getDebugView();
     if (shouldUseBake == true)
     {
         if (surface.ShouldExcludeFromBake == true)
@@ -1205,7 +1277,7 @@ bool PreviewGpuGeneration::prepareLighting(rhi::SurfaceHandle surface, QString& 
         {
             target = preview_lighting::InputsTarget::Reference;
         }
-        else if (IsPreviewDebugShading(Shading) == true && Shading != PreviewShading::LightCount)
+        else if (isDebugView() == true && Shading != PreviewShading::LightCount)
         {
             target = preview_lighting::InputsTarget::Surfaces;
         }

@@ -88,9 +88,9 @@ def make_scene(directory, distance, split=True, strength=1, offset=0):
     (directory / "scene.gltf").write_text(json.dumps(scene))
 
 
-def capture(command, output):
+def capture(command, output, extent=()):
     output.mkdir()
-    subprocess.run([*command, "--raster-trial", output], cwd=output, timeout=180, check=True)
+    subprocess.run([*command, "--raster-trial", output, *map(str, extent)], cwd=output, timeout=180, check=True)
     report = json.loads((output / "timings.json").read_bytes())
     width, height = report["width"], report["height"]
     frame = (output / "frame.rgba").read_bytes()

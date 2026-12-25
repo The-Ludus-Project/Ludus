@@ -523,6 +523,8 @@ POINT_SHADOW_FACE_PACKAGE_VERSION = 54
 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55
 # Version 56 appends each pass's scene intent and service words, written only when the Scene declares domains.
 SCENE_DOMAIN_PACKAGE_VERSION = 56
+# Version 57 declares that every authored lit stage samples layered terrain materials; it appends nothing.
+TERRAIN_LAYER_PACKAGE_VERSION = 57
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -939,7 +941,12 @@ def _runtime_contents(path, configuration, dropped_exports=()):
     deferred = [recipe for recipe in package['recipes'] if recipe['technique'] in selected_techniques
                 and recipe.get('clustered_deferred', False)]
     can_refine = bool(deferred) and all(recipe.get('point_shadow_face_refinement', False) for recipe in deferred)
-    return {'clustered_deferred': bool(deferred), 'point_shadow_face_refinement': can_refine,
+    lit = [recipe for recipe in package['recipes'] if recipe['technique'] in selected_techniques
+           and 'forward_stages' in recipe]
+    # A later package version also claims per-face point shadows, which a deferred resolve must understand.
+    can_layer_terrain = bool(lit) and all(recipe.get('terrain_layers', False) for recipe in lit) and (
+        can_refine or not deferred)
+    return {'clustered_deferred': bool(deferred), 'point_shadow_face_refinement': can_refine, 'terrain_layers': can_layer_terrain,
             'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'analytic_queries': has_analytic_queries, 'voxel_queries': has_voxel_queries, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
             'cameras': cameras, 'camera_targets': camera_targets, 'artifacts': artifacts,
             'uniform_values': value_count, 'bindings': bindings, 'blocks': blocks, 'fields': fields,
@@ -1158,6 +1165,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.extend(('    result.HasClusteredDeferred = true;', '    result.HasDirectionalNearCascades = true;'))
     if contents.get('point_shadow_face_refinement', False):
         lines.append('    result.HasPointShadowFaceRefinement = true;')
+    if contents.get('terrain_layers', False):
+        lines.append('    result.HasTerrainLayers = true;')
     if contents.get('clustered_forward', False):
         lines.append('    result.HasClusteredForward = true;')
     if contents.get('light_transformer', False):
@@ -1317,7 +1326,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     build.require(not (has_scene_domains and contents.get('clustered_deferred', False)) or
                   contents.get('point_shadow_face_refinement', False), 'Package', 'Scene domains',
                   'the generation predates per-face point shadows; build the graph again')
-    version = (SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
+    version = (TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
+               SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
                SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else
                POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
                DRAW_SELECTION_PACKAGE_VERSION if has_selection else

@@ -93,6 +93,7 @@ inline QByteArray MakeKey(const RenderScene& scene)
         stream << surface.Emission.X << surface.Emission.Y << surface.Emission.Z;
         stream << surface.IsAlphaMasked << surface.AlphaCutoff;
         stream << surface.SurfaceTexture << surface.EmissionTexture << surface.NormalScale << surface.CliffRepeatMetres;
+        stream << surface.TerrainColorAtlas << surface.TerrainSurfaceAtlas << surface.TerrainControl;
     }
     if (scene.AlwaysOnLightIds.isEmpty() == false)
     {

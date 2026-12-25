@@ -1,8 +1,11 @@
 if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_library(ludus_player_ambience STATIC player_ambience.cpp)
+    # The World loop and the ambience zones. The Editor auditions zones through the same adapter as the player.
+    add_library(ludus_player_ambience STATIC player_ambience.cpp ambience_zone_playback.cpp ambience_trace.cpp)
     target_include_directories(ludus_player_ambience PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ludus_player_ambience PUBLIC "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>" Ludus::AudioContent Ludus::FoundationStrings
-        PRIVATE Ludus::FoundationLogging)
+            Ludus::GameplayAmbience Ludus::ContentAmbience
+        PRIVATE Ludus::FoundationLogging Ludus::FoundationMath Ludus::FoundationParsingJson Ludus::FoundationThreading
+            Ludus::FoundationTime Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_player_ambience)
 endif()
 
@@ -26,9 +29,9 @@ target_link_libraries(ludus_player_cloud_weather
     PUBLIC Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
 
-add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp)
+add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp player_ambience_listener.cpp)
 target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather ludus_player_fluid_surface
-    PRIVATE Ludus::SceneFormat Ludus::FoundationFilesystem)
+    Ludus::GameplayAmbience PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
 # Walks a route through the player's controls and reports where it stops.
@@ -124,14 +127,18 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_player_graph_binding_tests COMMAND ludus_player_graph_binding_tests)
     set_tests_properties(ludus_player_graph_binding_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
     if(TARGET ludus_player_ambience)
-        add_executable(ludus_player_ambience_tests tests/player_ambience_tests.cpp)
-        target_include_directories(ludus_player_ambience_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/audio/tests")
+        add_executable(ludus_player_ambience_tests tests/player_ambience_tests.cpp tests/ambience_zone_tests.cpp)
+        target_include_directories(ludus_player_ambience_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/audio/tests"
+            "${PROJECT_SOURCE_DIR}/modules/gameplay/ambience/tests")
         target_link_libraries(ludus_player_ambience_tests PRIVATE ludus_player_ambience ludus_test_files
             Ludus::FoundationThreading Catch2::Catch2WithMain)
         ludus_apply_project_defaults(ludus_player_ambience_tests)
         ludus_enable_test_exceptions(ludus_player_ambience_tests)
-        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests)
-        set_tests_properties(ludus_player_ambience_tests PROPERTIES LABELS "unit;world;audio" TIMEOUT 30)
+        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests "~[ambience-walk]")
+        set_tests_properties(ludus_player_ambience_tests PROPERTIES LABELS "unit;world;audio" TIMEOUT 60)
+        # Sleeps 1 ms on each of 3600 ticks for the decode worker. All cases together took 50 s on a macOS runner.
+        add_test(NAME ludus_player_ambience_walk COMMAND ludus_player_ambience_tests "[ambience-walk]")
+        set_tests_properties(ludus_player_ambience_walk PROPERTIES LABELS "unit;world;audio" TIMEOUT 120)
     endif()
     ludus_require_python("First-person response trace analysis")
     add_test(NAME ludus_first_person_response_analysis
