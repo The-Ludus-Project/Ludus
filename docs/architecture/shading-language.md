@@ -583,9 +583,11 @@ such as the original position in `TryOffsetOrigin` in the body.
 Target tests compare the artifacts and reflection of initialized outputs with
 those of equivalent body assignments. A GPU test compares early failure, success
 and failure after a write with explicit Slang assignments.
-[#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016) covers the
-[Editor display](code-editor.md#lusl-output-initializers), the missing-destination
-diagnostic there and an installed SDK shader.
+[#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016) adds the
+[Editor display](code-editor.md#lusl-output-initializers), the actionable
+missing-destination diagnostic, header refresh on edit, and the installed SDK
+verification (`tests/sdk_consumer/verify_output_initializers.py`). Widespread
+migration of existing renderer and SDK shaders remains outside #4016.
 
 #### Directional argument bindings
 

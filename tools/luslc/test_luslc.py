@@ -1656,5 +1656,231 @@ class DirectionalServiceTests(unittest.TestCase):
         self.assertEqual(self.complete(mix % ("inout uint32 total", ", launch = 1"))[1], [])
 
 
+class OutputInitializerServiceTests(unittest.TestCase):
+    """Hover, signature help, completion, diagnostics and header refresh for output initializers."""
+
+    FIXTURE_HEADER = (
+        "#pragma once\n"
+        "static const uint32 NO_TRIANGLE = 0xffffffff;\n"
+        "struct Ray\n{\n    float32 Range;\n};\n"
+        "struct RayQueryContext\n{\n    uint32 Failures;\n};\n"
+        "/// Accept a candidate sample with a defaulted input, initialized output, plain output and inout state.\n"
+        "bool TryAcceptSample(in float32 scale = 1,\n"
+        "                     out Ray ray = 0,\n"
+        "                     out float32 plain,\n"
+        "                     inout RayQueryContext queries)\n{\n"
+        "    if (scale <= 0)\n    {\n        plain = 0;\n        return false;\n    }\n"
+        "    plain = scale;\n    queries.Failures += 1;\n    return true;\n}\n"
+        "bool TrySelectEmissiveTriangle(in uint32 total,\n"
+        "                               out uint32 triangle = NO_TRIANGLE,\n"
+        "                               out float32 pmf = 0)\n{\n"
+        "    if (total == 0)\n    {\n        return false;\n    }\n"
+        "    triangle = 0;\n    pmf = 1.0 / float32(total);\n    return true;\n}\n"
+        "struct EmitterCandidate\n{\n    uint32 Index;\n};\n"
+        "struct AuthoredProposal\n{\n    uint32 Count;\n"
+        "    bool TrySample(in uint32 seed, inout RayQueryContext queries, out EmitterCandidate drawnCandidate = 0)\n"
+        "    {\n        const uint32 ticket = seed + 1;\n"
+        "        if (ticket >= Count)\n        {\n            return false;\n        }\n"
+        "        EmitterCandidate local = { .Index = ticket };\n"
+        "        drawnCandidate = local;\n        return true;\n    }\n};\n"
+    )
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        self.header = self.root / "sampling_header.luslh"
+        self.header.write_text(self.FIXTURE_HEADER, encoding="utf-8")
+        self.uri = (self.root / "caller.lusl").as_uri()
+        self.version = 0
+
+    def start(self):
+        self.server = LanguageServer(self.root)
+        self.addCleanup(self.stop)
+        capabilities = {"textDocument": {"signatureHelp": {"signatureInformation": {
+            "parameterInformation": {"labelOffsetSupport": True}}}}}
+        self.server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                           "capabilities": capabilities})
+        self.server.notify("initialized", {})
+
+    def stop(self):
+        if self.server.process.poll() is None:
+            self.server.process.kill()
+        self.server.process.wait()
+        for stream in (self.server.process.stdin, self.server.process.stdout, self.server.process.stderr):
+            if stream is not None:
+                stream.close()
+
+    def show(self, text):
+        self.text = text
+        self.version += 1
+        document = {"uri": self.uri, "version": self.version}
+        if self.version == 1:
+            self.server.notify("textDocument/didOpen", {"textDocument": {**document, "languageId": "lusl",
+                                                                         "text": text}})
+        else:
+            self.server.notify("textDocument/didChange", {"textDocument": document, "contentChanges": [{"text": text}]})
+        return self.server.diagnostics()["diagnostics"]
+
+    def position(self, offset):
+        before = self.text[:offset]
+        line = before.split("\n")[-1]
+        return {"line": before.count("\n"), "character": len(line.encode("utf-16-le")) // 2}
+
+    def hover(self, marker):
+        position = self.position(self.text.index(marker))
+        return self.server.request("textDocument/hover", {
+            "textDocument": {"uri": self.uri}, "position": position})["result"]["contents"]["value"]
+
+    def signature(self, text):
+        source, position = split_caret(text)
+        self.show(source)
+        return self.server.request("textDocument/signatureHelp", {
+            "textDocument": {"uri": self.uri}, "position": position,
+            "context": {"triggerKind": 1, "isRetrigger": False}})["result"]
+
+    def test_distinguishes_all_four_parameter_kinds_in_hover_signature_and_completion(self):
+        self.start()
+        source = (
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout RayQueryContext queries)\n{\n'
+            '    float32 scale = 1;\n'
+            '    Ray ray;\n'
+            '    float32 plain;\n'
+            '    return TryAcceptSample(scale = scale, ray => ray, plain => plain, queries <=> queries);\n'
+            '}\n'
+        )
+        self.assertEqual(self.show(source), [])
+
+        # Hover on function call shows every initializer and requirement summary.
+        function_hover = self.hover("TryAcceptSample(")
+        self.assertIn("in float32 scale = 1", function_hover)
+        self.assertIn("out Ray ray = 0", function_hover)
+        self.assertIn("out float32 plain", function_hover)
+        self.assertIn("inout RayQueryContext queries", function_hover)
+        self.assertIn("Optional input. Omit it to use 1.", function_hover)
+        self.assertIn("Required destination. The function initializes ray to zero on entry.", function_hover)
+
+        # Hover on each call label distinguishes defaulted input, initialized output, plain output and inout.
+        self.assertIn("Optional input. Omit it to use 1.", self.hover("scale = scale"))
+        ray_hover = self.hover("ray => ray")
+        self.assertIn("out Ray ray = 0", ray_hover)
+        self.assertIn("Required destination. The function initializes ray to zero on entry.", ray_hover)
+        plain_hover = self.hover("plain => plain")
+        self.assertIn("out float32 plain", plain_hover)
+        self.assertIn("Required destination.", plain_hover)
+        self.assertNotIn("initializes", plain_hover)
+        self.assertIn("Required initialized writable destination.", self.hover("queries <=> queries"))
+
+        # Completion never omits the initialized output, even for an uninitialized local destination.
+        template = source.replace("ray => ray", "r|")
+        caret = template.index("|")
+        self.show(template.replace("|", "", 1))
+        items = self.server.request("textDocument/completion", {
+            "textDocument": {"uri": self.uri}, "position": self.position(caret)})["result"]
+        binding = next(item for item in items if item["label"] == "ray => ray")
+        self.assertEqual(binding["detail"], "out Ray ray = 0")
+        self.assertEqual(binding["documentation"],
+                         "Required destination. The function initializes ray to zero on entry.")
+
+        # Signature help includes initializers, parameter docs, and offsets on every parameter.
+        sig_result = self.signature(source.replace("ray => ray", "ray => " + CARET + "ray"))
+        sig = sig_result["signatures"][sig_result["activeSignature"]]
+        self.assertEqual(sig["label"],
+                         "bool TryAcceptSample(in float32 scale = 1, out Ray ray = 0, "
+                         "out float32 plain, inout RayQueryContext queries)")
+        self.assertEqual(sig["activeParameter"], 1)
+        self.assertEqual(parameter_label(sig, 0), "in float32 scale = 1")
+        self.assertEqual(parameter_label(sig, 1), "out Ray ray = 0")
+        self.assertEqual(parameter_label(sig, 2), "out float32 plain")
+        self.assertEqual(parameter_label(sig, 3), "inout RayQueryContext queries")
+        self.assertIn("Optional input. Omit it to use 1.", sig["parameters"][0]["documentation"])
+        self.assertIn("Required destination. The function initializes ray to zero on entry.",
+                      sig["parameters"][1]["documentation"])
+        self.assertIn("Required destination.", sig["parameters"][2]["documentation"])
+        self.assertIn("Required initialized writable destination.", sig["parameters"][3]["documentation"])
+
+        # Sentinel and method TrySample fixtures also show their initializers in signature help.
+        sentinel_sig = self.signature(
+            '#include "sampling_header.luslh"\n'
+            'bool Use()\n{\n    uint32 triangle;\n    float32 pmf;\n'
+            '    return TrySelectEmissiveTriangle(total = 4, triangle => ' + CARET + 'triangle, pmf => pmf);\n}\n'
+        )
+        active_sentinel = sentinel_sig["signatures"][sentinel_sig["activeSignature"]]
+        self.assertIn("out uint32 triangle = NO_TRIANGLE", active_sentinel["label"])
+        self.assertIn("Required destination. The function initializes triangle to NO_TRIANGLE on entry.",
+                      active_sentinel["parameters"][1]["documentation"])
+
+        method_sig = self.signature(
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout AuthoredProposal proposal, inout RayQueryContext queries)\n{\n'
+            '    EmitterCandidate drawnCandidate;\n'
+            '    return proposal.TrySample(seed = 2, queries <=> queries, drawnCandidate => ' + CARET +
+            'drawnCandidate);\n}\n'
+        )
+        active_method = method_sig["signatures"][method_sig["activeSignature"]]
+        self.assertIn("out EmitterCandidate drawnCandidate = 0", active_method["label"])
+        self.assertIn("Required destination. The function initializes drawnCandidate to zero on entry.",
+                      active_method["parameters"][2]["documentation"])
+
+    def test_missing_destination_diagnostic_active_parameter_header_refresh_and_format(self):
+        self.start()
+        complete = (
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout RayQueryContext queries)\n{\n'
+            '    float32 scale = 1; // keep comment\n'
+            '    Ray ray;\n'
+            '    float32 plain;\n'
+            '    return TryAcceptSample(scale = scale, ray => ray, plain => plain, queries <=> queries);\n'
+            '}\n'
+        )
+        self.assertEqual(self.show(complete), [])
+
+        # Removing the initialized output reports a local actionable diagnostic and active parameter 1.
+        removed = complete.replace("ray => ray, ", "")
+        diagnostics = self.show(removed)
+        self.assertEqual([item["code"] for item in diagnostics], ["LUSL0514"])
+        self.assertIn("needs a destination for parameter 'ray'", diagnostics[0]["message"])
+        self.assertIn("initialized on entry, still required", diagnostics[0]["message"])
+        self.assertIn("add 'ray => value'", diagnostics[0]["message"])
+        sig_missing = self.signature(removed.replace("scale = scale, plain => plain",
+                                                     "scale = scale, " + CARET + ", plain => plain"))
+        self.assertEqual(sig_missing["activeParameter"], 1)
+        self.assertEqual(parameter_label(sig_missing["signatures"][0], 1), "out Ray ray = 0")
+
+        # Restoring it clears the diagnostic.
+        self.assertEqual(self.show(complete), [])
+
+        # Editing the header on disk refreshes signature help and hover with no stale signature.
+        updated_header = self.FIXTURE_HEADER.replace("out Ray ray = 0,", "out Ray ray = { .Range = 3.0 },")
+        self.header.write_text(updated_header, encoding="utf-8")
+        _, caret_position = split_caret(complete.replace("ray => ray", "ray => " + CARET + "ray"))
+        refreshed = self.server.request("textDocument/signatureHelp", {
+            "textDocument": {"uri": self.uri}, "position": caret_position,
+            "context": {"triggerKind": 1, "isRetrigger": False}})["result"]
+        self.assertIn("out Ray ray = { .Range = 3.0 }", refreshed["signatures"][0]["label"])
+        self.assertIn("Required destination. The function initializes ray to { .Range = 3.0 } on entry.",
+                      refreshed["signatures"][0]["parameters"][1]["documentation"])
+        self.assertIn("out Ray ray = { .Range = 3.0 }", self.hover("ray => ray"))
+
+        # Formatting twice preserves comments and is idempotent.
+        messy = (
+            'bool TryAcceptSample(in float32 scale=1, // defaulted input\n'
+            'out Ray ray=0, /* entry value */ out float32 plain, inout RayQueryContext queries)\n'
+            '{\nplain=scale;\nreturn true;\n}\n'
+        )
+        self.show(messy)
+        first_edits = self.server.request("textDocument/formatting", {
+            "textDocument": {"uri": self.uri}, "options": {"tabSize": 4, "insertSpaces": True}})["result"]
+        self.assertEqual(len(first_edits), 1)
+        first_text = first_edits[0]["newText"]
+        self.assertIn("// defaulted input", first_text)
+        self.assertIn("/* entry value */", first_text)
+        self.show(first_text)
+        second_edits = self.server.request("textDocument/formatting", {
+            "textDocument": {"uri": self.uri}, "options": {"tabSize": 4, "insertSpaces": True}})["result"]
+        self.assertEqual(second_edits, [])
+
+
 if __name__ == "__main__":
     main()

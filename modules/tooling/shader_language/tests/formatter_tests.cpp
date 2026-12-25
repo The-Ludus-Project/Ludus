@@ -146,6 +146,14 @@ TEST_CASE("LUSL formatter keeps output initializers", "[shader-language][formatt
                      "bool TryAccept(in Ray candidate, in float32 scale = 1.0, // input\n"
                      "               out Ray outRay = 0, /* fallback */ out uint32 outTriangle = NO_TRIANGLE,\n"
                      "               out Ray outUnit = { .Range = 1.0 })\n{\n    return false;\n}\n");
+    RequireFormatted("bool TryAcceptSample(in float32 scale=1, // defaulted input\n"
+                     "out Ray ray=0, /* entry value */ out float32 plain,\n"
+                     "inout RayQueryContext queries)\n{\n"
+                     "plain=scale; // body write\nreturn true;\n}\n",
+                     "bool TryAcceptSample(in float32 scale = 1, // defaulted input\n"
+                     "                     out Ray ray = 0, /* entry value */ out float32 plain,\n"
+                     "                     inout RayQueryContext queries)\n{\n"
+                     "    plain = scale; // body write\n    return true;\n}\n");
 }
 
 TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatter]")

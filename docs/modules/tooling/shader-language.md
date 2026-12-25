@@ -633,6 +633,29 @@ bool TryFindTriangle(in float32 distance, out uint32 outTriangle = NO_TRIANGLE, 
   [assigned on every path](#flow-rules).
 - **Repeated declarations:** write the initializer on the definition. An
   earlier declaration without a body cannot have one.
+- **Runtime values and publishing together:** move only constant entry values
+  into the signature (such as `NO_TRIANGLE` and `0` in `TrySelectEmissiveTriangle`
+  or `drawnCandidate = 0` in `AuthoredEmitterProposal::TrySample`). Keep
+  runtime computations (such as a drawn `ticket` or an input-derived ray origin)
+  in the body. Because returning `false` never rolls back an earlier write,
+  compute fallible results in locals and assign the outputs together after the
+  last possible failure:
+
+```c
+bool TrySelectEmissiveTriangle(in uint32 total, in uint32 ticket,
+                               out uint32 triangle = NO_TRIANGLE, out float32 pmf = 0)
+{
+    if (total == 0 || ticket >= total)
+    {
+        return false;
+    }
+    uint32 selectedTriangle = ticket;
+    float32 selectedPmf = 1.0 / float32(total);
+    triangle = selectedTriangle;
+    pmf = selectedPmf;
+    return true;
+}
+```
 
 | Rejected | Diagnostic | Repair |
 | --- | --- | --- |

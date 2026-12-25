@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QPalette>
@@ -596,4 +597,129 @@ TEST_CASE("The in-process LUSL service refuses arguments it does not know", "[ed
         CHECK(failed.first().first().toString().contains(QStringLiteral("Retry assistance")) == true);
         CHECK(client.IsReady() == false);
     }
+}
+
+TEST_CASE("LUSL output initializers show required destinations, refresh after header edits and format twice",
+          "[editor][code-editor][lusl][output-initializers]")
+{
+    ForEachTransport([](bool isInProcess) {
+        const QByteArray header = "#pragma once\n"
+                                  "struct Ray\n{\n    float32 Range;\n};\n"
+                                  "struct RayQueryContext\n{\n    uint32 Failures;\n};\n"
+                                  "bool TryAcceptSample(in float32 scale = 1,\n"
+                                  "                     out Ray ray = 0,\n"
+                                  "                     out float32 plain,\n"
+                                  "                     inout RayQueryContext queries)\n{\n"
+                                  "    if (scale <= 0)\n    {\n        plain = 0;\n        return false;\n    }\n"
+                                  "    plain = scale;\n"
+                                  "    queries.Failures += 1;\n"
+                                  "    return true;\n}\n";
+        const QByteArray complete =
+            "#include \"sampling.luslh\"\n"
+            "bool Use(inout RayQueryContext queries)\n{\n"
+            "    float32 scale = 1; // keep\n"
+            "    Ray ray;\n"
+            "    float32 plain;\n"
+            "    return TryAcceptSample(scale = scale, ray => ray, plain => plain, queries <=> queries);\n"
+            "}\n";
+        BindingSession session("// waiting for header\n", isInProcess);
+        const QString headerPath = QDir(session.Root).filePath(QStringLiteral("sampling.luslh"));
+        const auto writeHeader = [&headerPath](const QByteArray& content) {
+            QFile file(headerPath);
+            REQUIRE(file.open(QIODevice::WriteOnly) == true);
+            REQUIRE(file.write(content) == content.size());
+            file.close();
+        };
+        writeHeader(header);
+        session.Editor.selectAll();
+        session.Editor.textCursor().insertText(QString::fromUtf8(complete));
+        session.Document.Synchronize();
+        REQUIRE(session.WaitForTokens(true) == true);
+        REQUIRE(QTest::qWaitFor([&]() { return session.Editor.GetAnalysisDiagnosticCount() == 0; },
+                                REPLY_WAIT_MILLISECONDS));
+
+        QLabel* signatureOrNull = session.Editor.findChild<QLabel*>(QStringLiteral("codeSignatureHelp"));
+        REQUIRE(signatureOrNull != nullptr);
+        const auto requestSignature = [&](int32 caret) {
+            session.PlaceCaret(caret);
+            ludus::editor::tests::SettleFocus(session.Editor);
+            session.Assistance.Request(true);
+            REQUIRE(QTest::qWaitFor([&]() { return signatureOrNull->isVisible() == true; }, REPLY_WAIT_MILLISECONDS));
+            return signatureOrNull->text();
+        };
+
+        // Signature help shows all four parameter kinds and explains the initialized output.
+        const QString signatureHtml = requestSignature(session.Find(QStringLiteral("ray => ray")) + 7);
+        CHECK(signatureHtml.contains(QStringLiteral("in float32 scale = 1")) == true);
+        CHECK(signatureHtml.contains(QStringLiteral("out Ray ray = 0")) == true);
+        CHECK(signatureHtml.contains(QStringLiteral("out float32 plain")) == true);
+        CHECK(signatureHtml.contains(QStringLiteral("inout RayQueryContext queries")) == true);
+        CHECK(signatureHtml.contains(
+                  QStringLiteral("Required destination. The function initializes ray to zero on entry.")) == true);
+
+        // Hover explains the initialized output directly on the argument label.
+        const int32 labelPosition = session.Find(QStringLiteral("ray => ray"));
+        Q_EMIT session.Editor.HoverRequested(labelPosition);
+        REQUIRE(QTest::qWaitFor([&]() { return session.Editor.GetHoverText().isEmpty() == false; },
+                                REPLY_WAIT_MILLISECONDS));
+        CHECK(session.Editor.GetHoverText().contains(QStringLiteral("out Ray ray = 0")) == true);
+        CHECK(session.Editor.GetHoverText().contains(
+                  QStringLiteral("Required destination. The function initializes ray to zero on entry.")) == true);
+
+        // Completion never omits the initialized output even when `ray` is uninitialized.
+        const QByteArray typed = QByteArray(complete).replace("ray => ray", "ra");
+        session.Editor.selectAll();
+        session.Editor.textCursor().insertText(QString::fromUtf8(typed));
+        session.Document.Synchronize();
+        const int32 caret = session.Find(QStringLiteral("ra, plain")) + 2;
+        const QListWidget& popup = session.Complete(caret);
+        QString bindingText;
+        for (int32 row = 0; row < popup.count(); ++row)
+        {
+            if (popup.item(row)->text().startsWith(QStringLiteral("ray => ray")) == true)
+            {
+                bindingText = popup.item(row)->text();
+            }
+        }
+        CHECK(bindingText.contains(QStringLiteral("out Ray ray = 0")) == true);
+        QTest::keyClick(&session.Editor, Qt::Key_Escape);
+
+        // Removing the output destination produces a local actionable diagnostic and highlights `ray`.
+        const QByteArray removed = QByteArray(complete).replace("ray => ray, ", "");
+        session.Editor.selectAll();
+        session.Editor.textCursor().insertText(QString::fromUtf8(removed));
+        session.Document.Synchronize();
+        REQUIRE(QTest::qWaitFor([&]() { return session.Editor.GetAnalysisDiagnosticCount() > 0; },
+                                REPLY_WAIT_MILLISECONDS));
+        const QString diagnosticText =
+            session.Editor.DescribeDiagnosticsAt(session.Find(QStringLiteral("TryAcceptSample(")));
+        CHECK(diagnosticText.contains(QStringLiteral("needs a destination for parameter 'ray'")) == true);
+        CHECK(diagnosticText.contains(QStringLiteral("initialized on entry, still required")) == true);
+        CHECK(diagnosticText.contains(QStringLiteral("add 'ray => value'")) == true);
+
+        // Signature help points at `out Ray ray = 0` in the emptied slot.
+        const QByteArray slot =
+            QByteArray(removed).replace("scale = scale, plain => plain", "scale = scale, , plain => plain");
+        session.Editor.selectAll();
+        session.Editor.textCursor().insertText(QString::fromUtf8(slot));
+        session.Document.Synchronize();
+        const QString missingSignatureHtml = requestSignature(session.Find(QStringLiteral(", , plain")) + 2);
+        CHECK(missingSignatureHtml.contains(QStringLiteral("<b><u>out Ray ray = 0</u></b>")) == true);
+
+        // Restoring the output destination clears the diagnostic.
+        session.Editor.selectAll();
+        session.Editor.textCursor().insertText(QString::fromUtf8(complete));
+        session.Document.Synchronize();
+        REQUIRE(QTest::qWaitFor([&]() { return session.Editor.GetAnalysisDiagnosticCount() == 0; },
+                                REPLY_WAIT_MILLISECONDS));
+
+        // Editing the included header refreshes signature help without changing the call.
+        QByteArray updatedHeader = header;
+        updatedHeader.replace("out Ray ray = 0,", "out Ray ray = { .Range = 2.0 },");
+        writeHeader(updatedHeader);
+        const QString refreshedHtml = requestSignature(session.Find(QStringLiteral("ray => ray")) + 7);
+        CHECK(refreshedHtml.contains(QStringLiteral("out Ray ray = { .Range = 2.0 }")) == true);
+        CHECK(refreshedHtml.contains(QStringLiteral(
+                  "Required destination. The function initializes ray to { .Range = 2.0 } on entry.")) == true);
+    });
 }

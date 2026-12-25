@@ -873,6 +873,13 @@ private:
         return mAnalysis.Document == index || analyze(index) == true;
     }
 
+    /// Analyze document `index`, re-reading included files when it depends on any so header edits
+    /// made on disk cannot leave hover, completion, signature help or semantic tokens stale.
+    [[nodiscard]] bool ensureFreshAnalysis(usize index) noexcept
+    {
+        return (mAnalysis.Document == index && mAnalysis.Files.GetFiles().GetSize() <= 1) || analyze(index) == true;
+    }
+
     void writeRange(parsing::JsonWriter& inoutWriter, std::string_view text, usize first, usize last) noexcept
     {
         const Position start = GetPosition(text, first);
@@ -1047,7 +1054,7 @@ private:
         outDocument = getDocument(parameters);
         Position position;
         if (outDocument == MAX_DOCUMENTS || readPosition(parameters.Get("position"), position) == false ||
-            ensureAnalysis(outDocument) == false || mAnalysis.HasTree == false)
+            ensureFreshAnalysis(outDocument) == false || mAnalysis.HasTree == false)
         {
             return language::NO_NODE;
         }
@@ -1204,6 +1211,131 @@ private:
         return text;
     }
 
+    /// Read the declared initializer text of `parameter` via DescribeParameter, collapsing runs of
+    /// whitespace to a single space. Returns false when the parameter has no initializer.
+    [[nodiscard]] bool getParameterInitializer(uint32 parameter, Array<char>& outInitializer) const noexcept
+    {
+        outInitializer.Clear();
+        language::DeclaredParameter described;
+        if (language::DescribeParameter(mAnalysis.Request,
+                                        mAnalysis.Preprocessed,
+                                        mAnalysis.Tree,
+                                        mAnalysis.Model,
+                                        parameter,
+                                        described) == false ||
+            described.InitializerNode == language::NO_NODE)
+        {
+            return false;
+        }
+        const language::SourceSpan& span = described.Initializer;
+        const std::string_view fileText =
+            span.Location.IsValid() == true ? mAnalysis.Files.GetText(span.Location.FileIndex) : std::string_view{};
+        if (span.IsEditable == true && span.Bytes > 0 && span.Location.ByteOffset <= fileText.size() &&
+            span.Bytes <= fileText.size() - span.Location.ByteOffset)
+        {
+            const std::string_view raw = fileText.substr(span.Location.ByteOffset, span.Bytes);
+            bool isAfterSpace = false;
+            for (const char character : raw)
+            {
+                const bool isSpace = character == ' ' || character == '\t' || character == '\r' || character == '\n';
+                if (isSpace == true)
+                {
+                    isAfterSpace = true;
+                    continue;
+                }
+                if (isAfterSpace == true && outInitializer.IsEmpty() == false && outInitializer.TryAdd(' ') == false)
+                {
+                    return false;
+                }
+                isAfterSpace = false;
+                if (outInitializer.TryAdd(character) == false)
+                {
+                    return false;
+                }
+            }
+            return outInitializer.IsEmpty() == false;
+        }
+        const language::SyntaxNode& node = mAnalysis.Tree.Nodes[described.InitializerNode];
+        for (uint32 token = node.FirstToken; token <= node.LastToken && token < mAnalysis.Preprocessed.Tokens.GetSize();
+             ++token)
+        {
+            const std::string_view spelling = spellToken(token);
+            if (spelling.empty() == true)
+            {
+                continue;
+            }
+            if (outInitializer.IsEmpty() == false && outInitializer.TryAdd(' ') == false)
+            {
+                return false;
+            }
+            if (AppendText(spelling, outInitializer) == false)
+            {
+                return false;
+            }
+        }
+        return outInitializer.IsEmpty() == false;
+    }
+
+    /// Explain whether callers must supply `parameter` and what an initializer means.
+    /// Returns false when `parameter` is a plain required input.
+    [[nodiscard]] bool describeParameterRequirement(uint32 parameter, Line& outRequirement) const noexcept
+    {
+        outRequirement = Line{};
+        language::DeclaredParameter described;
+        if (language::DescribeParameter(mAnalysis.Request,
+                                        mAnalysis.Preprocessed,
+                                        mAnalysis.Tree,
+                                        mAnalysis.Model,
+                                        parameter,
+                                        described) == false)
+        {
+            return false;
+        }
+        Array<char> initializer;
+        const bool hasInitializer = getParameterInitializer(parameter, initializer);
+        if (described.Direction == language::ParameterDirection::Out)
+        {
+            if (hasInitializer == true)
+            {
+                const std::string_view value = GetView(initializer);
+                outRequirement.Append("Required destination. The function initializes ");
+                outRequirement.Append(described.Name);
+                outRequirement.Append(" to ");
+                outRequirement.Append(value == "0" ? "zero" : value);
+                outRequirement.Append(" on entry.");
+            }
+            else
+            {
+                outRequirement.Append("Required destination.");
+            }
+            return true;
+        }
+        if (described.Direction == language::ParameterDirection::Inout)
+        {
+            outRequirement.Append("Required initialized writable destination.");
+            return true;
+        }
+        if (described.IsRequired == false && hasInitializer == true)
+        {
+            outRequirement.Append("Optional input. Omit it to use ");
+            outRequirement.Append(GetView(initializer));
+            outRequirement.Append(".");
+            return true;
+        }
+        return false;
+    }
+
+    /// Append the declared initializer (` = value`) of `parameter` when it has one.
+    void appendParameterInitializer(uint32 parameter, Line& inoutLine) const noexcept
+    {
+        Array<char> initializer;
+        if (getParameterInitializer(parameter, initializer) == true)
+        {
+            inoutLine.Append(" = ");
+            inoutLine.Append(GetView(initializer));
+        }
+    }
+
     /// A one-line description of `symbol`, as hover shows it.
     void describeSymbol(uint32 symbol, Line& inoutLine) const noexcept
     {
@@ -1220,14 +1352,15 @@ private:
                 inoutLine.Append("(");
                 for (uint32 i = 0; i < declared.MemberCount; ++i)
                 {
-                    const language::Symbol& parameter =
-                        mAnalysis.Model.Symbols[mAnalysis.Model.Members[declared.FirstMember + i]];
+                    const uint32 parameterSymbol = mAnalysis.Model.Members[declared.FirstMember + i];
+                    const language::Symbol& parameter = mAnalysis.Model.Symbols[parameterSymbol];
                     const language::TypeNameText type = formatDeclaredType(parameter);
                     inoutLine.Append(i == 0 ? "" : ", ");
                     inoutLine.Append(getDirectionQualifier(parameter.Direction));
                     inoutLine.Append(type.GetView());
                     inoutLine.Append(" ");
                     inoutLine.Append(spellToken(parameter.NameToken));
+                    appendParameterInitializer(parameterSymbol, inoutLine);
                 }
                 inoutLine.Append(")");
                 return;
@@ -1268,6 +1401,10 @@ private:
                 inoutLine.Append(type.GetView());
                 inoutLine.Append(" ");
                 inoutLine.Append(name);
+                if (declared.Kind == language::SymbolKind::Parameter)
+                {
+                    appendParameterInitializer(symbol, inoutLine);
+                }
                 return;
             }
         }
@@ -1339,6 +1476,38 @@ private:
         markdown.Append("```lusl\n");
         markdown.Append(text.GetView());
         markdown.Append("\n```");
+        if (symbol != language::NO_SYMBOL)
+        {
+            const language::Symbol& hovered = mAnalysis.Model.Symbols[symbol];
+            if (hovered.Kind == language::SymbolKind::Parameter)
+            {
+                Line requirement;
+                if (describeParameterRequirement(symbol, requirement) == true)
+                {
+                    markdown.Append("\n\n");
+                    markdown.Append(requirement.GetView());
+                }
+            }
+            else if (hovered.Kind == language::SymbolKind::Function || hovered.Kind == language::SymbolKind::Intrinsic)
+            {
+                bool hasNote = false;
+                for (uint32 i = 0; i < hovered.MemberCount; ++i)
+                {
+                    const uint32 parameterSymbol = mAnalysis.Model.Members[hovered.FirstMember + i];
+                    Array<char> initializer;
+                    Line requirement;
+                    if (getParameterInitializer(parameterSymbol, initializer) == true &&
+                        describeParameterRequirement(parameterSymbol, requirement) == true)
+                    {
+                        markdown.Append(hasNote == false ? "\n\n" : "\n");
+                        hasNote = true;
+                        markdown.Append(spellToken(mAnalysis.Model.Symbols[parameterSymbol].NameToken));
+                        markdown.Append(": ");
+                        markdown.Append(requirement.GetView());
+                    }
+                }
+            }
+        }
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, id);
         writer.Raw("{\"contents\":{\"kind\":\"markdown\",\"value\":");
@@ -1584,7 +1753,7 @@ private:
         writer.Raw("[");
         bool isFirst = true;
         if (document != MAX_DOCUMENTS && readPosition(parameters.Get("position"), position) == true &&
-            ensureAnalysis(document) == true)
+            ensureFreshAnalysis(document) == true)
         {
             const std::string_view text = GetView(mDocuments[document].Text);
             const usize caret = GetOffset(text, position);
@@ -1713,9 +1882,12 @@ private:
             binding.Append(" ");
             binding.Append(suggestion.Name);
             Line detail;
+            Line documentation;
+            bool hasDocumentation = false;
             if (suggestion.Parameter != language::NO_SYMBOL)
             {
                 describeSymbol(suggestion.Parameter, detail);
+                hasDocumentation = describeParameterRequirement(suggestion.Parameter, documentation);
             }
             else
             {
@@ -1733,6 +1905,11 @@ private:
             inoutWriter.Integer(COMPLETION_VARIABLE);
             inoutWriter.Raw(",\"detail\":");
             inoutWriter.String(detail.GetView());
+            if (hasDocumentation == true)
+            {
+                inoutWriter.Raw(",\"documentation\":");
+                inoutWriter.String(documentation.GetView());
+            }
             inoutWriter.Raw(",\"filterText\":");
             inoutWriter.String(suggestion.Name);
             inoutWriter.Raw(",\"sortText\":");
@@ -2063,7 +2240,8 @@ private:
                     AppendText(spellToken(function.NameToken), label) == true && AppendText("(", label) == true;
         for (uint32 i = 0; i < count && isOk == true; ++i)
         {
-            const language::Symbol& parameter = model.Symbols[model.Members[function.FirstMember + i]];
+            const uint32 parameterSymbol = model.Members[function.FirstMember + i];
+            const language::Symbol& parameter = model.Symbols[parameterSymbol];
             const language::TypeNameText parameterType = formatDeclaredType(parameter);
             isOk = (i == 0 || AppendText(", ", label) == true);
             byteStarts[i] = label.GetSize();
@@ -2071,6 +2249,11 @@ private:
             isOk = isOk == true && AppendText(getDirectionQualifier(parameter.Direction), label) == true &&
                    AppendText(parameterType.GetView(), label) == true && AppendText(" ", label) == true &&
                    AppendText(spellToken(parameter.NameToken), label) == true;
+            Array<char> initializer;
+            if (isOk == true && getParameterInitializer(parameterSymbol, initializer) == true)
+            {
+                isOk = AppendText(" = ", label) == true && AppendText(GetView(initializer), label) == true;
+            }
             byteEnds[i] = label.GetSize();
             ends[i] = GetUtf16Length(GetView(label));
         }
@@ -2100,12 +2283,28 @@ private:
             {
                 inoutWriter.String(GetView(label).substr(byteStarts[i], byteEnds[i] - byteStarts[i]));
             }
-            const language::Symbol& parameter = model.Symbols[model.Members[function.FirstMember + i]];
+            const uint32 parameterSymbol = model.Members[function.FirstMember + i];
+            const language::Symbol& parameter = model.Symbols[parameterSymbol];
             const std::string_view parameterDocumentation = documentation.GetParameter(spellToken(parameter.NameToken));
-            if (parameterDocumentation.empty() == false)
+            Line requirement;
+            const bool hasRequirement = describeParameterRequirement(parameterSymbol, requirement);
+            if (parameterDocumentation.empty() == false || hasRequirement == true)
             {
+                Line combined;
+                if (parameterDocumentation.empty() == false)
+                {
+                    combined.Append(parameterDocumentation);
+                }
+                if (hasRequirement == true)
+                {
+                    if (parameterDocumentation.empty() == false)
+                    {
+                        combined.Append("\n");
+                    }
+                    combined.Append(requirement.GetView());
+                }
                 inoutWriter.Raw(",\"documentation\":");
-                inoutWriter.String(parameterDocumentation);
+                inoutWriter.String(combined.GetView());
             }
             inoutWriter.Raw("}");
         }
@@ -2124,8 +2323,32 @@ private:
         const language::SemanticModel& model = mAnalysis.Model;
         CheckedCall checked{ .Node = findCall(site.CalleeOffset), .Resolved = language::NO_SYMBOL };
         const uint32 callee = findToken(site.CalleeOffset);
-        if (checked.Node != language::NO_NODE && checked.Node < model.NodeCallKinds.GetSize() &&
-            model.NodeCallKinds[checked.Node] == language::CallKind::Function)
+        uint32 owner = language::NO_SYMBOL;
+        if (site.IsMethod == true)
+        {
+            if (checked.Node != language::NO_NODE && checked.Node < model.NodeCallKinds.GetSize() &&
+                model.NodeCallKinds[checked.Node] == language::CallKind::Method)
+            {
+                checked.Resolved = getTemplate(model.NodeSymbols[checked.Node]);
+                owner = checked.Resolved != language::NO_SYMBOL ? model.Symbols[checked.Resolved].Parent
+                                                                : language::NO_SYMBOL;
+            }
+            else if (checked.Node != language::NO_NODE)
+            {
+                const uint32 member = mAnalysis.Tree.Nodes[checked.Node].FirstChild;
+                const uint32 receiver =
+                    member != language::NO_NODE ? mAnalysis.Tree.Nodes[member].FirstChild : language::NO_NODE;
+                const uint32 type =
+                    receiver < model.NodeTypes.GetSize() ? model.NodeTypes[receiver] : language::NO_TYPE;
+                owner = type < model.Types.GetSize() ? model.Types[type].Symbol : language::NO_SYMBOL;
+            }
+            if (owner == language::NO_SYMBOL)
+            {
+                return 0;
+            }
+        }
+        else if (checked.Node != language::NO_NODE && checked.Node < model.NodeCallKinds.GetSize() &&
+                 model.NodeCallKinds[checked.Node] == language::CallKind::Function)
         {
             checked.Resolved = getTemplate(model.NodeSymbols[checked.Node]);
         }
@@ -2134,11 +2357,13 @@ private:
         for (uint32 symbol = 0; symbol < model.Symbols.GetSize() && count < MAX_SIGNATURES; ++symbol)
         {
             const language::Symbol& declared = model.Symbols[symbol];
-            // C order: a function is visible after its declaration.
-            const bool isCandidate = declared.Kind == language::SymbolKind::Function &&
-                                     declared.Parent == language::NO_SYMBOL &&
+            // C order: a free function is visible after its declaration; a method belongs to its receiver type.
+            const bool isVisible = site.IsMethod == true
+                                       ? (declared.Parent == owner)
+                                       : (declared.Parent == language::NO_SYMBOL &&
+                                          (callee == language::NO_TOKEN || declared.NameToken < callee));
+            const bool isCandidate = declared.Kind == language::SymbolKind::Function && isVisible == true &&
                                      declared.NameToken != language::NO_TOKEN &&
-                                     (callee == language::NO_TOKEN || declared.NameToken < callee) &&
                                      spellToken(declared.NameToken) == site.Callee && getTemplate(symbol) == symbol;
             if (isCandidate == false)
             {
@@ -2202,8 +2427,7 @@ private:
         }
         const std::string_view text = GetView(mDocuments[document].Text);
         CallSite site;
-        if (FindCallSite(text, GetOffset(text, position), site) == false || site.IsMethod == true ||
-            ensureAnalysis(document) == false)
+        if (FindCallSite(text, GetOffset(text, position), site) == false || ensureFreshAnalysis(document) == false)
         {
             respondNull(message.Id);
             return;
@@ -3028,7 +3252,7 @@ private:
         const usize document = getDocument(message.Parameters);
         Array<SemanticToken> tokens;
         const bool isResolved = document != MAX_DOCUMENTS && mDocuments[document].IsTextCurrent == true &&
-                                ensureAnalysis(document) == true && collectSemanticTokens(tokens) == true;
+                                ensureFreshAnalysis(document) == true && collectSemanticTokens(tokens) == true;
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, message.Id);
         writer.Raw("{\"data\":[");

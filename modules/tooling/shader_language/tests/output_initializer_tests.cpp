@@ -670,3 +670,146 @@ interface Source { bool TryRead(out float32 value); };)");
                                       unchanged) == false);
     CHECK(unchanged.Name == "kept");
 }
+
+TEST_CASE("LUSL output initializers cover emissive sentinel and TrySample fixtures",
+          "[shader-language][output-initializers]")
+{
+    const std::string body = R"(struct EmitterCandidate
+{
+    uint32 EmitterIndex;
+    float32 SelectionPmf;
+};
+struct QueryState
+{
+    bool HasFailed;
+};
+bool TrySelectEmissiveTriangle(in uint32 total, in uint32 ticket, out uint32 triangle = NO_TRIANGLE, out float32 pmf = 0)
+{
+    if (total == 0)
+    {
+        return false;
+    }
+    if (ticket >= total)
+    {
+        triangle = ticket;
+        return false;
+    }
+    uint32 selectedTriangle = ticket;
+    float32 selectedPmf = 1.0 / float32(total);
+    triangle = selectedTriangle;
+    pmf = selectedPmf;
+    return true;
+}
+struct AuthoredProposal
+{
+    uint32 EmitterCount;
+    bool TrySample(in uint32 seed, inout QueryState queries, out EmitterCandidate candidate = 0)
+    {
+        const uint32 ticket = seed + 1;
+        if (queries.HasFailed == true || ticket >= EmitterCount)
+        {
+            queries.HasFailed = true;
+            return false;
+        }
+        EmitterCandidate drawn = 0;
+        drawn.EmitterIndex = ticket;
+        drawn.SelectionPmf = 1.0 / float32(EmitterCount);
+        candidate = drawn;
+        return true;
+    }
+};
+bool Use(in uint32 total, in uint32 ticket, inout AuthoredProposal proposal, inout QueryState queries)
+{
+    uint32 triangle;
+    float32 pmf;
+    bool isSelected = TrySelectEmissiveTriangle(total = total, ticket = ticket, triangle => triangle, pmf => pmf);
+    EmitterCandidate candidate;
+    bool isSampled = proposal.TrySample(seed = ticket, queries <=> queries, candidate => candidate);
+    return isSelected == true && isSampled == true;
+})";
+    const std::string assignedBody = R"(struct EmitterCandidate
+{
+    uint32 EmitterIndex;
+    float32 SelectionPmf;
+};
+struct QueryState
+{
+    bool HasFailed;
+};
+bool TrySelectEmissiveTriangle(in uint32 total, in uint32 ticket, out uint32 triangle, out float32 pmf)
+{
+    triangle = NO_TRIANGLE;
+    pmf = 0;
+    if (total == 0)
+    {
+        return false;
+    }
+    if (ticket >= total)
+    {
+        triangle = ticket;
+        return false;
+    }
+    uint32 selectedTriangle = ticket;
+    float32 selectedPmf = 1.0 / float32(total);
+    triangle = selectedTriangle;
+    pmf = selectedPmf;
+    return true;
+}
+struct AuthoredProposal
+{
+    uint32 EmitterCount;
+    bool TrySample(in uint32 seed, inout QueryState queries, out EmitterCandidate candidate)
+    {
+        candidate = 0;
+        const uint32 ticket = seed + 1;
+        if (queries.HasFailed == true || ticket >= EmitterCount)
+        {
+            queries.HasFailed = true;
+            return false;
+        }
+        EmitterCandidate drawn = 0;
+        drawn.EmitterIndex = ticket;
+        drawn.SelectionPmf = 1.0 / float32(EmitterCount);
+        candidate = drawn;
+        return true;
+    }
+};
+bool Use(in uint32 total, in uint32 ticket, inout AuthoredProposal proposal, inout QueryState queries)
+{
+    uint32 triangle;
+    float32 pmf;
+    bool isSelected = TrySelectEmissiveTriangle(total = total, ticket = ticket, triangle => triangle, pmf => pmf);
+    EmitterCandidate candidate;
+    bool isSampled = proposal.TrySample(seed = ticket, queries <=> queries, candidate => candidate);
+    return isSelected == true && isSampled == true;
+})";
+    const Lowered lowered = Lower(body, ArgumentRule::Directional);
+    const Lowered assigned = Lower(assignedBody, ArgumentRule::Directional);
+    CHECK(RemoveLineDirectives(lowered.Text) == RemoveLineDirectives(assigned.Text));
+    CHECK(lowered.Text.find("ticket = seed + 1u;") != std::string::npos);
+
+    // Removing an initialized output gives an actionable destination diagnostic.
+    const std::string source = MakeSource(body);
+    const std::string omittedTriangle = source.substr(0, source.find(", triangle => triangle, pmf => pmf")) +
+                                        ", pmf => pmf);\n" +
+                                        source.substr(source.find("    EmitterCandidate candidate;"));
+    const CheckedSource missingTriangle(omittedTriangle, MakeOptions());
+    const Diagnostic* triangleErrorOrNull = missingTriangle.FindDiagnosticOrNull(DiagnosticCode::MissingArgument);
+    REQUIRE(triangleErrorOrNull != nullptr);
+    CHECK(std::string(triangleErrorOrNull->Message.GetView()).find("needs a destination for parameter 'triangle'") !=
+          std::string::npos);
+    CHECK(std::string(triangleErrorOrNull->Message.GetView()).find("initialized on entry, still required") !=
+          std::string::npos);
+    CHECK(std::string(triangleErrorOrNull->Message.GetView()).find("add 'triangle => value'") != std::string::npos);
+
+    const std::string omittedCandidate = source.substr(0, source.find(", candidate => candidate")) + ");\n" +
+                                         source.substr(source.find("    return isSelected == true"));
+    const CheckedSource missingCandidate(omittedCandidate, MakeOptions());
+    const Diagnostic* candidateErrorOrNull = missingCandidate.FindDiagnosticOrNull(DiagnosticCode::MissingArgument);
+    REQUIRE(candidateErrorOrNull != nullptr);
+    CHECK(std::string(candidateErrorOrNull->Message.GetView()).find("needs a destination for parameter 'candidate'") !=
+          std::string::npos);
+    CHECK(std::string(candidateErrorOrNull->Message.GetView()).find("initialized on entry, still required") !=
+          std::string::npos);
+    CHECK(std::string(candidateErrorOrNull->Message.GetView()).find("add 'candidate => value'") != std::string::npos);
+}
