@@ -1447,6 +1447,48 @@ extern slang
                                        inout RayQueryContext queries,
                                        in Ray ray,
                                        out SceneInteraction outInteraction);
+    SceneQuery TraceClosestProceduralInteraction(in SceneContext scene,
+                                                 inout RayQueryContext inoutQueries,
+                                                 in Ray ray,
+                                                 in ScenePrimitiveExclusions exclusions,
+                                                 out SceneInteraction outInteraction);
+    SceneQuery TraceClosestProceduralInteraction(in SceneContext scene,
+                                                 inout RayQueryContext inoutQueries,
+                                                 in Ray ray,
+                                                 out SceneInteraction outInteraction);
+    enum class PrimaryVisibilityRoute : uint32
+    {
+        RayOnly = 0,
+        Hybrid = 1,
+    };
+    struct PrimarySensorContract
+    {
+        float32x2 JitterPixel;
+        bool HasThinLens;
+        float32 ShutterOffset;
+    };
+    PrimarySensorContract MakeCenterPinholeSensorContract();
+    bool CanUseVisibilityPrimary(in PrimarySensorContract contract);
+    PrimaryVisibilityRoute SelectPrimaryVisibilityRoute(in PrimaryVisibilityRoute requested,
+                                                        in PrimarySensorContract contract);
+    /// Reconstruct a center-sampled rasterized visibility-buffer first hit as an interface v2 SceneInteraction
+    /// over [ray.MinDistanceWorld, ray.MaxDistanceWorld] (visibility_buffer.slang).
+    SceneQuery LoadVisibilityInteraction(in SceneContext scene,
+                                         in RayLaunch launch,
+                                         inout RayQueryContext inoutQueries,
+                                         in Ray ray,
+                                         out SceneInteraction outInteraction);
+    /// Resolve the first interaction via ray-only or hybrid raster + procedural visibility using one sensor contract
+    /// (visibility_buffer.slang). Hybrid rejects mismatched jitter, lens or shutter contracts with InvalidArgument.
+    SceneQuery ResolveHybridPrimaryInteraction(in SceneContext scene,
+                                               in RayLaunch launch,
+                                               inout RayQueryContext inoutQueries,
+                                               in PrimaryVisibilityRoute route,
+                                               in PrimarySensorContract contract,
+                                               in Ray ray,
+                                               out SceneInteraction outInteraction);
+    uint32x4 GetSceneInteractionTieKey(in SceneInteraction interaction);
+    bool IsSceneInteractionCloser(in SceneInteraction candidate, in SceneInteraction chosen);
     SceneQuery TestRayVisibility(in SceneContext scene,
                                  inout RayQueryContext queries,
                                  in Ray segment,

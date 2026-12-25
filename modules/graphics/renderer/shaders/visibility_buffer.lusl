@@ -156,6 +156,91 @@ extern slang "visibility_bindings.slang"
     Texture2D<float32x4> GraphVisibility;
     Texture2D<float32> GraphVisibilityDepth;
 };
+extern slang
+{
+    enum class ScenePrimitiveKind : uint32
+    {
+        None = 0,
+        Triangle = 1,
+        Sphere = 2,
+        Plane = 3,
+        Voxel = 4,
+    };
+    enum class SceneHitCodec : uint32
+    {
+        None = 0,
+        Triangle = 1,
+        Sphere = 2,
+        Plane = 3,
+        Voxel = 4,
+    };
+    enum class PrimaryVisibilityRoute : uint32
+    {
+        RayOnly = 0,
+        Hybrid = 1,
+    };
+    struct ScenePrimitive
+    {
+        ScenePrimitiveKind Kind;
+        uint32 InstanceIndex;
+        uint32 PrimitiveIndex;
+        uint32x2 Generation;
+    };
+    struct ScenePrimitiveExclusions
+    {
+        ScenePrimitive First;
+        ScenePrimitive Second;
+    };
+    struct SceneInteraction
+    {
+        Ray IncomingRay;
+        ScenePrimitive Primitive;
+        uint32x2 SourceId;
+        uint32 FeatureKey;
+        float32 DistanceWorld;
+        float32x3 PositionWorld;
+        float32x3 PositionErrorWorld;
+        float32x3 GeometricNormalWorld;
+        float32x3 ShadingNormalWorld;
+        float32x4 TangentWorld;
+        float32x2 TexcoordUv;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        uint32 MaterialSlot;
+        SceneMaterialKind MaterialKind;
+        uint32 EmitterIndex;
+        SceneHitCodec Codec;
+        uint32x4 Payload;
+        bool IsFrontFace;
+        bool IsValid;
+    };
+    struct PrimarySensorContract
+    {
+        float32x2 JitterPixel;
+        bool HasThinLens;
+        float32 ShutterOffset;
+    };
+    bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext queries);
+    bool IsSceneRayValid(Ray ray);
+    bool CanUseVisibilityPrimary(PrimarySensorContract contract);
+    bool IsSceneInteractionCloser(SceneInteraction candidate, SceneInteraction chosen);
+    ScenePrimitiveExclusions MakeScenePrimitiveExclusions();
+    SceneInteraction MakeSceneTriangleInteraction(SceneContext scene,
+                                                  uint32 triangleIndex,
+                                                  float32x2 barycentric,
+                                                  Ray incomingRay,
+                                                  float32 distanceWorld,
+                                                  bool isFrontFace);
+    SceneQuery TraceClosestInteraction(SceneContext scene,
+                                       inout RayQueryContext queries,
+                                       Ray ray,
+                                       out SceneInteraction interaction);
+    SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
+                                                 inout RayQueryContext queries,
+                                                 Ray ray,
+                                                 ScenePrimitiveExclusions exclusions,
+                                                 out SceneInteraction interaction);
+};
 
 /// Resolve the stored instance/local primitive to packed ray-scene triangle without traversal.
 /// Identity table is immutable with the scene; material slots and overrides need no G-buffer field.
@@ -283,16 +368,18 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch,
     return hasBest;
 }
 
-/// Load a center-sampled raster first hit and reconstruct its complete surface without a ray query.
-/// Returns MISS for clear pixels, SURFACE for a valid hit, FAILURE for invalid identity/depth/geometry.
-/// Failure latches queries.HasFailed. The query budget is unchanged. Source textures, scene and
-/// launch must share generation, camera and extent; the graph runtime enforces the producer pairing.
-SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
-                                               RayLaunch launch,
-                                               inout RayQueryContext queries,
-                                               out SurfaceHit hit)
+/// Decode the raster visibility buffer at launch.PositionPixel and reconstruct the triangle hit along ray.
+SceneQuery DecodeVisibilityTriangleHit(SceneContext scene,
+                                       RayLaunch launch,
+                                       inout RayQueryContext queries,
+                                       Ray ray,
+                                       out uint32 triangleIndex,
+                                       out float32x2 barycentric,
+                                       out float32 distanceWorld)
 {
-    hit = 0;
+    triangleIndex = SCENE_INVALID_INDEX;
+    barycentric = float32x2(0);
+    distanceWorld = 0;
     if (queries.HasFailed == true || any(launch.ExtentPixel == uint32x2(0)) == true ||
         any(launch.PositionPixel >= launch.ExtentPixel) == true)
     {
@@ -303,14 +390,14 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
     if (bytes.w == 0)
         return SceneQuery::Miss;
     uint32 primitiveIndex = bytes.x | (bytes.y << VISIBILITY_BYTE_BITS) | (bytes.z << VISIBILITY_HALF_BITS);
-    uint32 triangleIndex = FindVisibilityTriangle(scene, bytes.w - 1, primitiveIndex);
+    uint32 resolvedTriangle = FindVisibilityTriangle(scene, bytes.w - 1, primitiveIndex);
     float32 depth = GraphVisibilityDepth.Load(int32x3(int32x2(launch.PositionPixel), 0));
-    if (triangleIndex == SCENE_INVALID_INDEX || IsFiniteBits(depth) == false || depth < 0 || depth > 1)
+    if (resolvedTriangle == SCENE_INVALID_INDEX || IsFiniteBits(depth) == false || depth < 0 || depth > 1)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
-    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    TriangleData triangle = GetTriangle(scene, resolvedTriangle);
     float32x3 edge1World = triangle.Position1World - triangle.Position0World;
     float32x3 edge2World = triangle.Position2World - triangle.Position0World;
     float32x3 normalWorld = cross(edge1World, edge2World);
@@ -324,20 +411,20 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
     // stored triangle. Depth does not: conventional float32 depth places the point centimetres along that ray at tens
     // of metres, and at grazing incidence nearly all of that error lies in the triangle's plane, where it moves the
     // point off the triangle at its edges.
-    const float32x3 directionWorld = launch.CameraRay.DirectionWorld;
+    const float32x3 directionWorld = ray.DirectionWorld;
     const float32 cosine = dot(directionWorld, normalWorld);
-    float32x2 barycentric = float32x2(0);
+    float32x2 localBarycentric = float32x2(0);
+    float32 rayDistance = 0;
     bool isInside = false;
     if (cosine != 0)
     {
-        const float32 rayDistance = dot(triangle.Position0World - launch.CameraRay.OriginWorld, normalWorld) / cosine;
-        const float32x3 offsetWorld =
-            launch.CameraRay.OriginWorld + directionWorld * rayDistance - triangle.Position0World;
-        barycentric =
+        rayDistance = dot(triangle.Position0World - ray.OriginWorld, normalWorld) / cosine;
+        const float32x3 offsetWorld = ray.OriginWorld + directionWorld * rayDistance - triangle.Position0World;
+        localBarycentric =
             float32x2(dot(cross(offsetWorld, edge2World), normalWorld), dot(cross(edge1World, offsetWorld), normalWorld)) /
             denominator;
-        isInside = IsFiniteBits(rayDistance) == true && rayDistance >= 0 && IsFiniteBits(barycentric) == true &&
-            all(barycentric >= float32x2(0)) == true && barycentric.x + barycentric.y <= 1;
+        isInside = IsFiniteBits(rayDistance) == true && rayDistance >= 0 && IsFiniteBits(localBarycentric) == true &&
+            all(localBarycentric >= float32x2(0)) == true && localBarycentric.x + localBarycentric.y <= 1;
     }
     // The raster covered the pixel centre with this triangle, so a ray that misses it, as rasterizer vertex snapping
     // and rounding allow at edges, passes just outside its boundary; the hit is the boundary point nearest the ray.
@@ -345,11 +432,47 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
                                                         position0World = triangle.Position0World,
                                                         position1World = triangle.Position1World,
                                                         position2World = triangle.Position2World,
-                                                        barycentric    => barycentric) == false)
+                                                        barycentric    => localBarycentric) == false)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
+    triangleIndex = resolvedTriangle;
+    barycentric = localBarycentric;
+    distanceWorld = isInside == true
+        ? rayDistance
+        : dot(triangle.Position0World + edge1World * localBarycentric.x + edge2World * localBarycentric.y - ray.OriginWorld,
+              directionWorld);
+    if (IsFiniteBits(distanceWorld) == false || distanceWorld < 0)
+    {
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    return SceneQuery::Surface;
+}
+
+/// Load a center-sampled raster first hit and reconstruct its complete surface without a ray query.
+/// Returns MISS for clear pixels, SURFACE for a valid hit, FAILURE for invalid identity/depth/geometry.
+/// Failure latches queries.HasFailed. The query budget is unchanged. Source textures, scene and
+/// launch must share generation, camera and extent; the graph runtime enforces the producer pairing.
+SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
+                                               RayLaunch launch,
+                                               inout RayQueryContext queries,
+                                               out SurfaceHit hit)
+{
+    hit = 0;
+    uint32 triangleIndex;
+    float32x2 barycentric;
+    float32 distanceWorld;
+    SceneQuery status = DecodeVisibilityTriangleHit(scene         = scene,
+                                                    launch        = launch,
+                                                    queries      <=> queries,
+                                                    ray           = launch.CameraRay,
+                                                    triangleIndex => triangleIndex,
+                                                    barycentric   => barycentric,
+                                                    distanceWorld => distanceWorld);
+    if (status != SceneQuery::Surface)
+        return status;
     hit = GetSurfaceHit(scene, triangleIndex, barycentric);
     hit.IncomingRay = launch.CameraRay;
     hit.DistanceWorld = dot(hit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
@@ -360,5 +483,111 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
         return SceneQuery::Failure;
     }
     return SceneQuery::Surface;
+}
+
+/// Load a center-sampled raster first hit as an interface v2 SceneInteraction over the closed interval
+/// [ray.MinDistanceWorld, ray.MaxDistanceWorld]. DistanceWorld is reconstructed in world metres along ray.
+/// Hits outside the closed interval or with invalid identity/depth/geometry latch StoredRecord.
+SceneQuery LoadVisibilityInteraction(SceneContext scene,
+                                     RayLaunch launch,
+                                     inout RayQueryContext queries,
+                                     Ray ray,
+                                     out SceneInteraction interaction)
+{
+    interaction = 0;
+    if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
+        return SceneQuery::Failure;
+    if (IsSceneRayValid(ray) == false)
+    {
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
+        return SceneQuery::Failure;
+    }
+    uint32 triangleIndex;
+    float32x2 barycentric;
+    float32 distanceWorld;
+    SceneQuery status = DecodeVisibilityTriangleHit(scene         = scene,
+                                                    launch        = launch,
+                                                    queries      <=> queries,
+                                                    ray           = ray,
+                                                    triangleIndex => triangleIndex,
+                                                    barycentric   => barycentric,
+                                                    distanceWorld => distanceWorld);
+    if (status != SceneQuery::Surface)
+        return status;
+    if (distanceWorld < ray.MinDistanceWorld || distanceWorld > ray.MaxDistanceWorld)
+    {
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    interaction = MakeSceneTriangleInteraction(scene, triangleIndex, barycentric, ray, distanceWorld, false);
+    if (interaction.IsValid == false)
+    {
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    interaction.IsFrontFace = dot(interaction.GeometricNormalWorld, -ray.DirectionWorld) > 0;
+    return SceneQuery::Surface;
+}
+
+/// Resolve the first interaction for one sensor sample using either full ray tracing or hybrid raster visibility
+/// plus non-triangle procedural queries. Both routes enforce the same closed ray interval, compare world-metre
+/// distances after reconstruction, and resolve exact ties by stable cross-representation identity.
+/// Hybrid rejects mismatched jitter, thin-lens or shutter contracts with InvalidArgument; use
+/// SelectPrimaryVisibilityRoute when an explicit fallback to RayOnly is desired.
+SceneQuery ResolveHybridPrimaryInteraction(SceneContext scene,
+                                           RayLaunch launch,
+                                           inout RayQueryContext queries,
+                                           PrimaryVisibilityRoute route,
+                                           PrimarySensorContract contract,
+                                           Ray ray,
+                                           out SceneInteraction interaction)
+{
+    interaction = 0;
+    if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
+        return SceneQuery::Failure;
+    if (route == PrimaryVisibilityRoute::RayOnly)
+        return TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, interaction => interaction);
+    if (route != PrimaryVisibilityRoute::Hybrid || CanUseVisibilityPrimary(contract) == false)
+    {
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        return SceneQuery::Failure;
+    }
+    SceneInteraction rasterInteraction;
+    const SceneQuery rasterStatus = LoadVisibilityInteraction(scene       = scene,
+                                                              launch      = launch,
+                                                              queries    <=> queries,
+                                                              ray         = ray,
+                                                              interaction => rasterInteraction);
+    if (rasterStatus == SceneQuery::Failure)
+        return SceneQuery::Failure;
+    Ray proceduralRay = ray;
+    if (rasterStatus == SceneQuery::Surface && rasterInteraction.DistanceWorld < proceduralRay.MaxDistanceWorld)
+        proceduralRay.MaxDistanceWorld = rasterInteraction.DistanceWorld;
+    SceneInteraction proceduralInteraction;
+    const SceneQuery proceduralStatus = TraceClosestProceduralInteraction(scene       = scene,
+                                                                          queries    <=> queries,
+                                                                          ray         = proceduralRay,
+                                                                          exclusions  = MakeScenePrimitiveExclusions(),
+                                                                          interaction => proceduralInteraction);
+    if (proceduralStatus == SceneQuery::Failure)
+        return SceneQuery::Failure;
+    if (rasterStatus == SceneQuery::Surface && proceduralStatus == SceneQuery::Surface)
+    {
+        interaction = IsSceneInteractionCloser(proceduralInteraction, rasterInteraction) == true
+            ? proceduralInteraction
+            : rasterInteraction;
+        return SceneQuery::Surface;
+    }
+    if (proceduralStatus == SceneQuery::Surface)
+    {
+        interaction = proceduralInteraction;
+        return SceneQuery::Surface;
+    }
+    if (rasterStatus == SceneQuery::Surface)
+    {
+        interaction = rasterInteraction;
+        return SceneQuery::Surface;
+    }
+    return SceneQuery::Miss;
 }
 #endif

@@ -71,6 +71,40 @@ SurfaceHit LudusVisibilityBufferZero1()
     value.IsValid = false;
     return value;
 }
+ScenePrimitive LudusVisibilityBufferZero2()
+{
+    ScenePrimitive value;
+    value.Kind = ScenePrimitiveKind(0u);
+    value.InstanceIndex = 0u;
+    value.PrimitiveIndex = 0u;
+    value.Generation = uint2(0u);
+    return value;
+}
+SceneInteraction LudusVisibilityBufferZero3()
+{
+    SceneInteraction value;
+    value.IncomingRay = LudusVisibilityBufferZero0();
+    value.Primitive = LudusVisibilityBufferZero2();
+    value.SourceId = uint2(0u);
+    value.FeatureKey = 0u;
+    value.DistanceWorld = 0.0f;
+    value.PositionWorld = float3(0.0f);
+    value.PositionErrorWorld = float3(0.0f);
+    value.GeometricNormalWorld = float3(0.0f);
+    value.ShadingNormalWorld = float3(0.0f);
+    value.TangentWorld = float4(0.0f);
+    value.TexcoordUv = float2(0.0f);
+    value.MaterialIndex = 0u;
+    value.SourceMaterialIndex = 0u;
+    value.MaterialSlot = 0u;
+    value.MaterialKind = SceneMaterialKind(0u);
+    value.EmitterIndex = 0u;
+    value.Codec = SceneHitCodec(0u);
+    value.Payload = uint4(0u);
+    value.IsFrontFace = false;
+    value.IsValid = false;
+    return value;
+}
 #endif
 #line 123 "visibility_buffer.lusl"
 static const uint VISIBILITY_BYTE_MASK = 255u;
@@ -99,7 +133,7 @@ float4 EncodeVisibility(uint instanceIndex, uint primitiveIndex)
     return float4(bytes) / VISIBILITY_BYTE_SCALE;
 }
 #if defined(LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS)
-#line 162 "visibility_buffer.lusl"
+#line 247 "visibility_buffer.lusl"
 uint FindVisibilityTriangle(SceneContext scene, uint instanceIndex, uint primitiveIndex)
 {
     uint first = 0u;
@@ -117,39 +151,39 @@ uint FindVisibilityTriangle(SceneContext scene, uint instanceIndex, uint primiti
         }
         else
         {
-#line 178 "visibility_buffer.lusl"
+#line 263 "visibility_buffer.lusl"
             count = step;
         }
     }
-#line 180 "visibility_buffer.lusl"
+#line 265 "visibility_buffer.lusl"
     if ((scene.Version != SCENE_INTERFACE_VERSION) || (first >= Counts.x))
     {
-#line 181 "visibility_buffer.lusl"
+#line 266 "visibility_buffer.lusl"
         return SCENE_INVALID_INDEX;
     }
-#line 182 "visibility_buffer.lusl"
+#line 267 "visibility_buffer.lusl"
     uint3 record = asuint(SceneValue(table + first).xyz);
     return ((record.x == instanceIndex) && (record.y == primitiveIndex)) ? record.z : SCENE_INVALID_INDEX;
 }
-#line 190 "visibility_buffer.lusl"
+#line 275 "visibility_buffer.lusl"
 static const float VISIBILITY_COVERAGE_TOLERANCE_PIXELS = 1.0f / 16.0f;
-#line 196 "visibility_buffer.lusl"
+#line 281 "visibility_buffer.lusl"
 void MeasureVisibilityEdgeMiss(RayLaunch launch, float3 startWorld, float3 endWorld, out float outSegment, out float outMissSquared, out float outFootprintSquared)
 {
-#line 203 "visibility_buffer.lusl"
+#line 288 "visibility_buffer.lusl"
     Ray ray = launch.CameraRay;
     float3 edgeWorld = endWorld - startWorld;
     float3 startOffsetWorld = startWorld - ray.OriginWorld;
     float edgeAlongRay = dot(edgeWorld, ray.DirectionWorld);
-#line 209 "visibility_buffer.lusl"
+#line 294 "visibility_buffer.lusl"
     float denominator = dot(edgeWorld, edgeWorld) - (edgeAlongRay * edgeAlongRay);
     outSegment = 0.0f;
     if (denominator > 0.0f)
     {
-#line 212 "visibility_buffer.lusl"
+#line 297 "visibility_buffer.lusl"
         outSegment = saturate(((edgeAlongRay * dot(startOffsetWorld, ray.DirectionWorld)) - dot(edgeWorld, startOffsetWorld)) / denominator);
     }
-#line 215 "visibility_buffer.lusl"
+#line 300 "visibility_buffer.lusl"
     float3 pointWorld = startWorld + (edgeWorld * outSegment);
     float distanceWorld = dot(pointWorld - ray.OriginWorld, ray.DirectionWorld);
     float3 rayPointWorld = ray.OriginWorld + (ray.DirectionWorld * distanceWorld);
@@ -161,22 +195,22 @@ void MeasureVisibilityEdgeMiss(RayLaunch launch, float3 startWorld, float3 endWo
     float3 belowOffsetWorld = (below.OriginWorld + (below.DirectionWorld * distanceWorld)) - rayPointWorld;
     outFootprintSquared = min(dot(rightOffsetWorld, rightOffsetWorld), dot(belowOffsetWorld, belowOffsetWorld));
 }
-#line 228 "visibility_buffer.lusl"
+#line 313 "visibility_buffer.lusl"
 bool IsCloserVisibilityEdge(float missSquared, float footprintSquared, bool hasBest, float bestMissSquared, float bestFootprintSquared)
 {
-#line 234 "visibility_buffer.lusl"
+#line 319 "visibility_buffer.lusl"
     if ((((IsFiniteBits(missSquared) == false) || (IsFiniteBits(footprintSquared) == false)) || (footprintSquared <= 0.0f)) || (missSquared > ((VISIBILITY_COVERAGE_TOLERANCE_PIXELS * VISIBILITY_COVERAGE_TOLERANCE_PIXELS) * footprintSquared)))
     {
         return false;
     }
-#line 237 "visibility_buffer.lusl"
+#line 322 "visibility_buffer.lusl"
     return (hasBest == false) || ((missSquared * bestFootprintSquared) < (bestMissSquared * footprintSquared));
 }
-#line 244 "visibility_buffer.lusl"
+#line 329 "visibility_buffer.lusl"
 [noinline]
 bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 position1World, float3 position2World, out float2 outBarycentric)
 {
-#line 251 "visibility_buffer.lusl"
+#line 336 "visibility_buffer.lusl"
     outBarycentric = float2(0.0f);
     bool hasBest = false;
     float bestMissSquared = 0.0f;
@@ -184,7 +218,7 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 
     float segment;
     float missSquared;
     float footprintSquared;
-#line 259 "visibility_buffer.lusl"
+#line 344 "visibility_buffer.lusl"
     MeasureVisibilityEdgeMiss(launch, position0World, position1World, segment, missSquared, footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
@@ -193,7 +227,7 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 
         bestMissSquared = missSquared;
         bestFootprintSquared = footprintSquared;
     }
-#line 268 "visibility_buffer.lusl"
+#line 353 "visibility_buffer.lusl"
     MeasureVisibilityEdgeMiss(launch, position1World, position2World, segment, missSquared, footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
@@ -202,7 +236,7 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 
         bestMissSquared = missSquared;
         bestFootprintSquared = footprintSquared;
     }
-#line 277 "visibility_buffer.lusl"
+#line 362 "visibility_buffer.lusl"
     MeasureVisibilityEdgeMiss(launch, position2World, position0World, segment, missSquared, footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
@@ -211,33 +245,35 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 
     }
     return hasBest;
 }
-#line 290 "visibility_buffer.lusl"
-SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, out SurfaceHit outHit)
+#line 372 "visibility_buffer.lusl"
+SceneQuery DecodeVisibilityTriangleHit(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, Ray ray, out uint outTriangleIndex, out float2 outBarycentric, out float outDistanceWorld)
 {
-#line 295 "visibility_buffer.lusl"
-    outHit = LudusVisibilityBufferZero1();
+#line 380 "visibility_buffer.lusl"
+    outTriangleIndex = SCENE_INVALID_INDEX;
+    outBarycentric = float2(0.0f);
+    outDistanceWorld = 0.0f;
     if (((inoutQueries.HasFailed == true) || (any(launch.ExtentPixel == uint2(0u)) == true)) || (any(launch.PositionPixel >= launch.ExtentPixel) == true))
     {
-#line 299 "visibility_buffer.lusl"
+#line 386 "visibility_buffer.lusl"
         FailSceneQuery(inoutQueries, 9u);
         return SceneQuery::Failure;
     }
     uint4 bytes = uint4(round(saturate(GraphVisibility.Load(int3(int2(launch.PositionPixel), 0))) * VISIBILITY_BYTE_SCALE));
     if (bytes.w == 0u)
     {
-#line 304 "visibility_buffer.lusl"
+#line 391 "visibility_buffer.lusl"
         return SceneQuery::Miss;
     }
-#line 305 "visibility_buffer.lusl"
+#line 392 "visibility_buffer.lusl"
     uint primitiveIndex = (bytes.x | (bytes.y << VISIBILITY_BYTE_BITS)) | (bytes.z << VISIBILITY_HALF_BITS);
-    uint triangleIndex = FindVisibilityTriangle(scene, bytes.w - 1u, primitiveIndex);
+    uint resolvedTriangle = FindVisibilityTriangle(scene, bytes.w - 1u, primitiveIndex);
     float depth = GraphVisibilityDepth.Load(int3(int2(launch.PositionPixel), 0));
-    if ((((triangleIndex == SCENE_INVALID_INDEX) || (IsFiniteBits(depth) == false)) || (depth < 0.0f)) || (depth > 1.0f))
+    if ((((resolvedTriangle == SCENE_INVALID_INDEX) || (IsFiniteBits(depth) == false)) || (depth < 0.0f)) || (depth > 1.0f))
     {
         FailSceneQuery(inoutQueries, 12u);
         return SceneQuery::Failure;
     }
-    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    TriangleData triangle = GetTriangle(scene, resolvedTriangle);
     float3 edge1World = triangle.Position1World - triangle.Position0World;
     float3 edge2World = triangle.Position2World - triangle.Position0World;
     float3 normalWorld = cross(edge1World, edge2World);
@@ -247,27 +283,54 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene, RayLaunch lau
         FailSceneQuery(inoutQueries, 12u);
         return SceneQuery::Failure;
     }
-#line 327 "visibility_buffer.lusl"
-    float3 directionWorld = launch.CameraRay.DirectionWorld;
+#line 414 "visibility_buffer.lusl"
+    float3 directionWorld = ray.DirectionWorld;
     float cosine = dot(directionWorld, normalWorld);
-    float2 barycentric = float2(0.0f);
+    float2 localBarycentric = float2(0.0f);
+    float rayDistance = 0.0f;
     bool isInside = false;
     if (cosine != 0.0f)
     {
-        float rayDistance = dot(triangle.Position0World - launch.CameraRay.OriginWorld, normalWorld) / cosine;
-        float3 offsetWorld = (launch.CameraRay.OriginWorld + (directionWorld * rayDistance)) - triangle.Position0World;
-#line 336 "visibility_buffer.lusl"
-        barycentric = float2(dot(cross(offsetWorld, edge2World), normalWorld), dot(cross(edge1World, offsetWorld), normalWorld)) / denominator;
-#line 339 "visibility_buffer.lusl"
-        isInside = ((((IsFiniteBits(rayDistance) == true) && (rayDistance >= 0.0f)) && (IsFiniteBits(barycentric) == true)) && (all(barycentric >= float2(0.0f)) == true)) && ((barycentric.x + barycentric.y) <= 1.0f);
+        rayDistance = dot(triangle.Position0World - ray.OriginWorld, normalWorld) / cosine;
+        float3 offsetWorld = (ray.OriginWorld + (directionWorld * rayDistance)) - triangle.Position0World;
+        localBarycentric = float2(dot(cross(offsetWorld, edge2World), normalWorld), dot(cross(edge1World, offsetWorld), normalWorld)) / denominator;
+#line 426 "visibility_buffer.lusl"
+        isInside = ((((IsFiniteBits(rayDistance) == true) && (rayDistance >= 0.0f)) && (IsFiniteBits(localBarycentric) == true)) && (all(localBarycentric >= float2(0.0f)) == true)) && ((localBarycentric.x + localBarycentric.y) <= 1.0f);
     }
-#line 344 "visibility_buffer.lusl"
-    if ((isInside == false) && (TryFindVisibilityEdgePoint(launch, triangle.Position0World, triangle.Position1World, triangle.Position2World, barycentric) == false))
+#line 431 "visibility_buffer.lusl"
+    if ((isInside == false) && (TryFindVisibilityEdgePoint(launch, triangle.Position0World, triangle.Position1World, triangle.Position2World, localBarycentric) == false))
     {
-#line 350 "visibility_buffer.lusl"
+#line 437 "visibility_buffer.lusl"
         FailSceneQuery(inoutQueries, 12u);
         return SceneQuery::Failure;
     }
+    outTriangleIndex = resolvedTriangle;
+    outBarycentric = localBarycentric;
+    outDistanceWorld = (isInside == true) ? rayDistance : dot(((triangle.Position0World + (edge1World * localBarycentric.x)) + (edge2World * localBarycentric.y)) - ray.OriginWorld, directionWorld);
+#line 446 "visibility_buffer.lusl"
+    if ((IsFiniteBits(outDistanceWorld) == false) || (outDistanceWorld < 0.0f))
+    {
+        FailSceneQuery(inoutQueries, 12u);
+        return SceneQuery::Failure;
+    }
+    return SceneQuery::Surface;
+}
+#line 458 "visibility_buffer.lusl"
+SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, out SurfaceHit outHit)
+{
+#line 463 "visibility_buffer.lusl"
+    outHit = LudusVisibilityBufferZero1();
+    uint triangleIndex;
+    float2 barycentric;
+    float distanceWorld;
+    SceneQuery status = DecodeVisibilityTriangleHit(scene, launch, inoutQueries, launch.CameraRay, triangleIndex, barycentric, distanceWorld);
+#line 474 "visibility_buffer.lusl"
+    if (status != SceneQuery::Surface)
+    {
+#line 475 "visibility_buffer.lusl"
+        return status;
+    }
+#line 476 "visibility_buffer.lusl"
     outHit = GetSurfaceHit(scene, triangleIndex, barycentric);
     outHit.IncomingRay = launch.CameraRay;
     outHit.DistanceWorld = dot(outHit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
@@ -278,6 +341,112 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene, RayLaunch lau
         return SceneQuery::Failure;
     }
     return SceneQuery::Surface;
+}
+#line 491 "visibility_buffer.lusl"
+SceneQuery LoadVisibilityInteraction(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, Ray ray, out SceneInteraction outInteraction)
+{
+#line 497 "visibility_buffer.lusl"
+    outInteraction = LudusVisibilityBufferZero3();
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
+    {
+#line 499 "visibility_buffer.lusl"
+        return SceneQuery::Failure;
+    }
+#line 500 "visibility_buffer.lusl"
+    if (IsSceneRayValid(ray) == false)
+    {
+        FailSceneQuery(inoutQueries, 6u);
+        return SceneQuery::Failure;
+    }
+    uint triangleIndex;
+    float2 barycentric;
+    float distanceWorld;
+    SceneQuery status = DecodeVisibilityTriangleHit(scene, launch, inoutQueries, ray, triangleIndex, barycentric, distanceWorld);
+#line 515 "visibility_buffer.lusl"
+    if (status != SceneQuery::Surface)
+    {
+#line 516 "visibility_buffer.lusl"
+        return status;
+    }
+#line 517 "visibility_buffer.lusl"
+    if ((distanceWorld < ray.MinDistanceWorld) || (distanceWorld > ray.MaxDistanceWorld))
+    {
+        FailSceneQuery(inoutQueries, 12u);
+        return SceneQuery::Failure;
+    }
+    outInteraction = MakeSceneTriangleInteraction(scene, triangleIndex, barycentric, ray, distanceWorld, false);
+    if (outInteraction.IsValid == false)
+    {
+        FailSceneQuery(inoutQueries, 12u);
+        return SceneQuery::Failure;
+    }
+    outInteraction.IsFrontFace = dot(outInteraction.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
+    return SceneQuery::Surface;
+}
+#line 537 "visibility_buffer.lusl"
+SceneQuery ResolveHybridPrimaryInteraction(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, PrimaryVisibilityRoute route, PrimarySensorContract contract, Ray ray, out SceneInteraction outInteraction)
+{
+#line 545 "visibility_buffer.lusl"
+    outInteraction = LudusVisibilityBufferZero3();
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
+    {
+#line 547 "visibility_buffer.lusl"
+        return SceneQuery::Failure;
+    }
+#line 548 "visibility_buffer.lusl"
+    if (route == PrimaryVisibilityRoute::RayOnly)
+    {
+#line 549 "visibility_buffer.lusl"
+        return TraceClosestInteraction(scene, inoutQueries, ray, outInteraction);
+    }
+#line 550 "visibility_buffer.lusl"
+    if ((route != PrimaryVisibilityRoute::Hybrid) || (CanUseVisibilityPrimary(contract) == false))
+    {
+        FailSceneQuery(inoutQueries, 9u);
+        return SceneQuery::Failure;
+    }
+    SceneInteraction rasterInteraction;
+    SceneQuery rasterStatus = LoadVisibilityInteraction(scene, launch, inoutQueries, ray, rasterInteraction);
+#line 561 "visibility_buffer.lusl"
+    if (rasterStatus == SceneQuery::Failure)
+    {
+#line 562 "visibility_buffer.lusl"
+        return SceneQuery::Failure;
+    }
+#line 563 "visibility_buffer.lusl"
+    Ray proceduralRay = ray;
+    if ((rasterStatus == SceneQuery::Surface) && (rasterInteraction.DistanceWorld < proceduralRay.MaxDistanceWorld))
+    {
+#line 565 "visibility_buffer.lusl"
+        proceduralRay.MaxDistanceWorld = rasterInteraction.DistanceWorld;
+    }
+#line 566 "visibility_buffer.lusl"
+    SceneInteraction proceduralInteraction;
+    SceneQuery proceduralStatus = TraceClosestProceduralInteraction(scene, inoutQueries, proceduralRay, MakeScenePrimitiveExclusions(), proceduralInteraction);
+#line 572 "visibility_buffer.lusl"
+    if (proceduralStatus == SceneQuery::Failure)
+    {
+#line 573 "visibility_buffer.lusl"
+        return SceneQuery::Failure;
+    }
+#line 574 "visibility_buffer.lusl"
+    if ((rasterStatus == SceneQuery::Surface) && (proceduralStatus == SceneQuery::Surface))
+    {
+        outInteraction = (IsSceneInteractionCloser(proceduralInteraction, rasterInteraction) == true) ? proceduralInteraction : rasterInteraction;
+#line 579 "visibility_buffer.lusl"
+        return SceneQuery::Surface;
+    }
+    if (proceduralStatus == SceneQuery::Surface)
+    {
+        outInteraction = proceduralInteraction;
+        return SceneQuery::Surface;
+    }
+    if (rasterStatus == SceneQuery::Surface)
+    {
+        outInteraction = rasterInteraction;
+        return SceneQuery::Surface;
+    }
+    return SceneQuery::Miss;
 }
 #endif
 // clang-format on

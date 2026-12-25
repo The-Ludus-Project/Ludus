@@ -6434,6 +6434,65 @@ cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
+### Share primary interactions between hybrid visibility and ray-only paths
+
+A visibility-buffer graph (`scene_interface.visibility_buffer: true`) can
+resolve a mesh raster first hit alongside procedural representations (`Analytic`,
+`Voxel`) over one closed camera ray interval and pass the resulting
+`SceneInteraction` to the same authored path estimator as a ray-only control:
+
+- `PrimaryVisibilityRoute` (`RayOnly`, `Hybrid`) and `PrimarySensorContract`
+  (`JitterPixel`, `HasThinLens`, `ShutterOffset`) name the first-hit route and
+  the sensor sample contract. `MakeCenterPinholeSensorContract()` constructs the
+  default center-sampled `(0.5, 0.5)`, pinhole, zero-shutter-offset contract.
+- `CanUseVisibilityPrimary(contract)` checks whether a raster visibility buffer
+  matches the sample. `SelectPrimaryVisibilityRoute(requested, contract)`
+  explicitly chooses `RayOnly` when jitter, thin-lens or shutter contracts do
+  not match, rather than silently reusing mismatched visibility data.
+- `GetSceneInteractionTieKey(interaction)` and
+  `IsSceneInteractionCloser(candidate, chosen)` compare world-metre distances
+  and break exact ties across representations by stable source identity,
+  instance and local feature key.
+- `TraceClosestProceduralInteraction(scene, queries, ray, exclusions, outInteraction)`
+  queries only non-triangle procedural providers (`Analytic`, `Voxel`), avoiding
+  a redundant triangle BVH walk after rasterization. It charges zero surface
+  queries when the view admits no procedural representations.
+- `LoadVisibilityInteraction(scene, launch, queries, ray, outInteraction)`
+  reconstructs the rasterized triangle hit from `GraphVisibility` and
+  `GraphVisibilityDepth` into a v2 `SceneInteraction`, rejecting hits outside
+  the closed interval `[ray.MinDistanceWorld, ray.MaxDistanceWorld]` with
+  `StoredRecord`.
+- `ResolveHybridPrimaryInteraction(scene, launch, queries, route, contract, ray, outInteraction)`
+  selects `TraceClosestInteraction` for `RayOnly`, rejects mismatched contracts
+  on `Hybrid` with `InvalidArgument`, and otherwise resolves raster and
+  procedural hits into the single nearest `SceneInteraction`.
+
+The `shared_primary` fixture (`tests/sdk_consumer/rg2/shared_primary`) runs one
+shared estimator (`main_shaders/shared_path_tracer.slang`) with NEE,
+balance-heuristic MIS and continuation through both `ray_only` and `hybrid`
+graphs (opaque + masked raster producers), across `TriangleBvh`, `TriangleScan`
+and `Analytic`-first provider lists. On Apple M5 Metal (macOS 26.6), all 6,144
+pixels matched (`0` first-hit, continuation, direct-light and radiance
+mismatches; max distance error `1.43e-6 m`; mean linear radiance
+`(0.28724, 0.28604, 0.27552)` on both routes). Steady-state 10-frame render
+cost at 96 × 64 was `2.05 ms` (`RayOnly`) vs `2.58 ms` (`Hybrid`) on run 1
+and `2.61 ms` vs `3.82 ms` on run 2, so ray-only remains the default until
+larger workloads demonstrate a repeatable end-to-end gain.
+
+Limits of this release:
+
+- Only center-sampled `(0.5, 0.5)`, pinhole/orthographic, static-shutter
+  (`ShutterOffset == 0`) samples admit hybrid visibility reuse. Mismatched
+  jitter, lens or shutter contracts must select `RayOnly` or reject with
+  `InvalidArgument`.
+- Full transport visibility (off-camera mirror targets, off-camera shadow
+  casters and all continuation vertices) always uses `TraceClosestInteraction`
+  and `TestInteractionVisibility`; no second direct-light estimate is added
+  because the first hit came from rasterization.
+- Physical Vulkan, D3D12 and WebGPU runs remain gaps in the
+  [GPU coverage ledger](gpu-coverage-ledger.md), owned by
+  [#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706).
+
 ### Trace voxel grids
 
 Use the **Mixed geometry** template to

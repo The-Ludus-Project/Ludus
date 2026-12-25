@@ -230,6 +230,22 @@ if(NOT EMSCRIPTEN)
             NAME rg2_mixed_query_${mixed_query_variant} MANIFEST "${mixed_query_staged}/main.lushader.json"
             RUNTIME_PACKAGE)
     endforeach()
+    # Shared primary interactions between hybrid visibility and ray-only path tracing (issue 3687).
+    set(shared_primary_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/shared_primary")
+    foreach(shared_primary_route IN ITEMS ray_only hybrid)
+        set(shared_primary_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/shared_primary_${shared_primary_route}")
+        file(COPY "${shared_primary_source}/main_shaders/" DESTINATION "${shared_primary_staged}/main_shaders")
+        file(COPY_FILE "${shared_primary_source}/${shared_primary_route}.lurender.json"
+            "${shared_primary_staged}/main.lurender.json" ONLY_IF_DIFFERENT)
+        file(READ "${shared_primary_source}/${shared_primary_route}.lushader.json.in" shared_primary_manifest)
+        string(CONFIGURE "${shared_primary_manifest}" shared_primary_manifest @ONLY)
+        file(CONFIGURE OUTPUT "${shared_primary_staged}/main.lushader.json"
+            CONTENT "${shared_primary_manifest}\n" @ONLY)
+        ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer
+            NAME rg2_shared_primary_${shared_primary_route}
+            MANIFEST "${shared_primary_staged}/main.lushader.json"
+            RUNTIME_PACKAGE)
+    endforeach()
     # Checked diffraction edges (scene_edge_hit.slang) cook against the installed scene helper.
     set(edge_hit_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/edge_hit")
     set(edge_hit_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/edge_hit")
