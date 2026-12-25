@@ -1024,6 +1024,11 @@ crossing is an **unverified** proposal: the report says how many parts the
 network has without its crossings, and only a crossing that is built and tested
 connects them in the game.
 
+![Two plan views of three places beside a ridge and two rivers. Left: a dashed line from the Mill to the Harbour is refused because roads may not cross water, and a solid road joins the Harbour and the Quarry. Right: with bridges and 8 % grades, a road leaves the Mill over a railed crossing, turns back once on the ridge, crosses the second river and reaches a junction that serves the Harbour and the Quarry](../assets/terrain/planned-network.png)
+
+*Plan view of proposed routes, drawn from the solver's lines over a small test
+terrain. The viewport draws the same lines on the ground.*
+
 To change part of a network:
 
 - Select a junction and turn on **Keep when proposing** to lock it in place. A

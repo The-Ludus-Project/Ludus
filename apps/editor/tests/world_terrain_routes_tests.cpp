@@ -134,6 +134,7 @@ constexpr uint32 SOUTH = 3;
     return settings;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the route, then its ends in walking order.
 [[nodiscard]] TerrainPlannedRoute MakeRoute(uint32 id, uint32 fromPlace, uint32 toPlace)
 {
     TerrainPlannedRoute route;
