@@ -148,7 +148,8 @@ struct SceneShaderInputs final
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const AnalyticSurface> AnalyticSurfaces{};
-    /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider.
+    /// Cooked grids and transforms borrowed until Update freezes them. Ray graphs require the Voxel provider unless the
+    /// Scene's domains exclude the Voxel class from every role they trace.
     // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const VoxelInstance> Voxels{};

@@ -36,7 +36,7 @@ inline constexpr foundation::uint32 NO_SCENE_PASS = ~foundation::uint32{0};
 /// Participation of one member in one role.
 struct SceneParticipationRecord final
 {
-    foundation::uint64 SourceId = 0; ///< RenderGraphItem, AnalyticSurface or ScenePendingMember identity.
+    foundation::uint64 SourceId = 0; ///< RenderGraphItem, AnalyticSurface, VoxelInstance or ScenePendingMember id.
     content::render_graph_format::SceneRole Role = content::render_graph_format::SceneRole::Receiver; ///< Queried role.
     content::render_graph_format::SceneClass Class = content::render_graph_format::SceneClass::Opaque; ///< Its class.
     SceneParticipation Status = SceneParticipation::Unknown;                                           ///< Outcome.

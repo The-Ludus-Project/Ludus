@@ -1233,6 +1233,12 @@ TEST_CASE("A World object names every extracted item made from it", "[editor][re
     CHECK(members.FindSourceIds(QStringLiteral("missing")).isEmpty() == true);
     members.Objects[3].Id = GetTerrainWaterObjectId(QStringLiteral("tree"));
     CHECK(members.FindSourceIds(QStringLiteral("tree")) == QVector<uint64>{2, 4});
+    constexpr uint64 GRID_SOURCE_ID = 39;
+    PreviewVoxel grid;
+    grid.Id = QStringLiteral("grid");
+    grid.Instance.SourceId = GRID_SOURCE_ID;
+    members.Voxels.append(grid);
+    CHECK(members.FindSourceIds(QStringLiteral("grid")) == QVector<uint64>{GRID_SOURCE_ID});
 }
 
 #if defined(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)

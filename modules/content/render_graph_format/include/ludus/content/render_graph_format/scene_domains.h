@@ -29,11 +29,12 @@ enum class SceneClass : foundation::uint32
     Masked,      ///< Triangles with an authored coverage function.
     Transparent, ///< Blended triangles.
     Analytic,    ///< Spheres and unbounded planes.
+    Voxel,       ///< Cells of placed voxel grids.
 };
 /// Number of SceneRole values.
 inline constexpr foundation::usize SCENE_ROLE_COUNT = 4;
 /// Number of SceneClass values.
-inline constexpr foundation::usize SCENE_CLASS_COUNT = 4;
+inline constexpr foundation::usize SCENE_CLASS_COUNT = 5;
 /// First of the per-role bits that follow the class bits: declared in an intent word, approximate in a service word.
 inline constexpr foundation::uint32 SCENE_ROLE_FLAG_SHIFT = SCENE_ROLE_COUNT * SCENE_CLASS_COUNT;
 /// First of a service word's unproved bits, one per role.

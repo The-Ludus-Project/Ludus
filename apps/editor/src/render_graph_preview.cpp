@@ -889,7 +889,12 @@ struct RenderGraphPreview::State final
     };
     [[nodiscard]] static RenderGraphWorldMembers MakeMembers(const RenderGraphExtraction& extraction)
     {
-        return { .Objects = extraction.Scene.Objects, .AnalyticSurfaces = extraction.Scene.AnalyticSurfaces };
+        return
+        {
+            .Objects = extraction.Scene.Objects,
+            .AnalyticSurfaces = extraction.Scene.AnalyticSurfaces,
+            .Voxels = extraction.Scene.Voxels,
+        };
     }
     /// Objects of the submitted frame's revision and of the latest Update, which the graph may have refused.
     RenderGraphWorldMembers RenderedMembers;

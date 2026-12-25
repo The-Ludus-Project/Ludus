@@ -72,9 +72,9 @@ class SceneDomainTests(unittest.TestCase):
                              ('SceneClass', list(domains.CLASSES))):
             body = header.split(f'enum class {name} : foundation::uint32')[1].split('};')[0]
             self.assertEqual(values, [line.split(',')[0].strip() for line in body.splitlines() if '///<' in line])
-        self.assertEqual(0x00030011, domains.intent_word(RECEIVERS))
-        self.assertEqual(1 << 18, domains.intent_word({'surface': []}))
-        self.assertEqual(0x00820011, domains.service_word({
+        self.assertEqual(0x00300021, domains.intent_word(RECEIVERS))
+        self.assertEqual(1 << 22, domains.intent_word({'surface': []}))
+        self.assertEqual(0x08200021, domains.service_word({
             'receiver': {'classes': ['Opaque'], 'quality': 'Exact'},
             'blocker': {'classes': ['Opaque'], 'quality': 'Approximate'},
             'boundary': {'classes': [], 'quality': 'Unproved'}}))
@@ -116,6 +116,20 @@ class SceneDomainTests(unittest.TestCase):
     def test_excluding_a_served_class_is_a_conflict(self):
         self.create(profiles=('metal',))
         self.reject({'receiver': ['Opaque'], 'blocker': []}, 'conflicting blocker coverage', 'without shadow maps')
+
+    def test_a_query_provider_serves_its_class(self):
+        self.create('mixed-geometry', profiles=('metal',))
+        served = ['Opaque', 'Analytic', 'Voxel']
+        self.declare({'receiver': served})
+        tracing = next(operation for operation in self.prepare()['passes'] if operation['kind'] == 'RayTracing')
+        self.assertEqual({'classes': served, 'quality': 'Exact'}, tracing['scene_service']['receiver'])
+        self.reject({'receiver': ['Opaque', 'Analytic']}, 'conflicting receiver coverage', 'Voxel',
+                    'remove the Voxel scene query provider')
+
+    def test_a_missing_query_provider_is_named(self):
+        self.create('hybrid-shadows', profiles=('metal',))
+        self.reject({'blocker': ['Opaque', 'Voxel']}, 'missing blocker coverage',
+                    'Add the Voxel scene query provider')
 
     def test_an_unproved_role_accepts_either_declaration(self):
         self.create('hybrid-shadows', profiles=('metal',))

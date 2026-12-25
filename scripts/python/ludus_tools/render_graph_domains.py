@@ -14,7 +14,9 @@ from . import render_graph_ray as ray
 
 # Roles and classes in code order; mirrors render_graph_format::SceneRole and SceneClass (scene_domains.h).
 ROLES = ('receiver', 'blocker', 'surface', 'boundary')
-CLASSES = ('Opaque', 'Masked', 'Transparent', 'Analytic')
+CLASSES = ('Opaque', 'Masked', 'Transparent', 'Analytic', 'Voxel')
+# Classes that a ray technique serves only through the scene query provider of the same name.
+PROVIDER_CLASSES = (ray.ANALYTIC_QUERY_PROVIDER, ray.VOXEL_QUERY_PROVIDER)
 ROLE_MEANINGS = {
     'receiver': 'surfaces the camera sees directly',
     'blocker': 'occluders of shadow and visibility tests',
@@ -94,7 +96,8 @@ def _ray_service(operation, technique):
         if is_custom:
             service['boundary'] = dict(unproved)
         return service
-    exact = {'classes': ['Opaque'] + (['Analytic'] if ray.has_analytic_queries(interface) else []), 'quality': 'Exact'}
+    exact = {'classes': ['Opaque'] + (['Analytic'] if ray.has_analytic_queries(interface) else []) +
+             (['Voxel'] if ray.has_voxel_queries(interface) else []), 'quality': 'Exact'}
     service = {}
     if has_camera_rays:
         service['receiver'] = dict(exact)
@@ -145,8 +148,8 @@ def check(plan, build):
 
 
 def _missing_repair(role, name):
-    if name == 'Analytic':
-        return 'Add the Analytic scene query provider to the ray technique.'
+    if name in PROVIDER_CLASSES:
+        return f'Add the {name} scene query provider to the ray technique.'
     if role == 'receiver':
         return f'Add a raster pass whose Coverage includes {name}.'
     if role == 'blocker' and name == 'Opaque':
@@ -157,8 +160,8 @@ def _missing_repair(role, name):
 
 
 def _conflict_repair(role, name, operation):
-    if name == 'Analytic':
-        return 'remove the Analytic scene query provider'
+    if name in PROVIDER_CLASSES:
+        return f'remove the {name} scene query provider'
     if operation['kind'] == 'RayTracing':
         return ("set the ray technique's visibility queries to 0" if role == 'blocker' else
                 "reduce the ray technique's surface queries" if role == 'surface' else 'remove the pass')

@@ -4316,7 +4316,8 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     const bool hasRayPasses = state.IsUsed[static_cast<usize>(format::Technique::RayTracing)];
-    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Voxels.IsEmpty() == false && hasRayPasses == false)
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Voxels.IsEmpty() == false && hasRayPasses == false &&
+        state.RoleRules.IsReceiverExcluded(format::SceneClass::Voxel) == false)
     {
         unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::VoxelGrids);
     }
@@ -4672,15 +4673,17 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         return Status::Unsupported;
     }
     // A ray through an unserved surface would show the scene behind it, so reject before any dispatch unless the Scene
-    // excludes analytic surfaces from every role the rays use.
+    // excludes the class from every role the rays use.
     const bool isAnalyticExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Analytic);
+    const bool isVoxelExcluded = state.RoleRules.IsRaySceneExcluded(format::SceneClass::Voxel);
     if (sceneInputsOrNull != nullptr && hasRayPasses == true)
     {
         if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false || sceneInputsOrNull->Voxels.IsValid() == false)
         {
             return Status::InvalidDescription;
         }
-        if (sceneInputsOrNull->Voxels.IsEmpty() == false && state.Programs.HasVoxelQueries == false)
+        if (sceneInputsOrNull->Voxels.IsEmpty() == false && state.Programs.HasVoxelQueries == false &&
+            isVoxelExcluded == false)
         {
             state.LastRejection = RenderGraphSceneRejection::VoxelProvider;
             state.Report.SceneDiagnostics.ErrorSourceId = sceneInputsOrNull->Voxels[0].SourceId;
@@ -5039,6 +5042,10 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     if (isAnalyticExcluded == true)
     {
         rayScene.Inputs.AnalyticSurfaces = {};
+    }
+    if (isVoxelExcluded == true)
+    {
+        rayScene.Inputs.Voxels = {};
     }
     state.Step = RenderGraphFailureStage::LightTransformer;
     if (state.Model.Get() != nullptr)

@@ -26,7 +26,7 @@ constexpr StaticArray<RoleText, format::SCENE_ROLE_COUNT> ROLE_TEXTS{
      {"surface", "Surface", "Reflected and continued paths hit the object, on or off camera."},
      {"boundary", "Boundary", "The object's edges diffract light."}}};
 constexpr StaticArray<const char*, format::SCENE_CLASS_COUNT> CLASS_NAMES{
-    {"Opaque", "Masked", "Transparent", "Analytic"}};
+    {"Opaque", "Masked", "Transparent", "Analytic", "Voxel"}};
 
 const RoleText& GetRoleText(format::SceneRole role)
 {
@@ -114,8 +114,8 @@ bool ReadRenderGraphSceneIntent(const QJsonObject& node, uint32& outIntent, QStr
         }
         if (classes.isArray() == false || classes.toArray().size() != knownClasses)
         {
-            outProblem = QStringLiteral("The Scene's %1 role does not list each of Opaque, Masked, Transparent and "
-                                        "Analytic at most once. Choose its classes again.")
+            outProblem = QStringLiteral("The Scene's %1 role does not list each of Opaque, Masked, Transparent, "
+                                        "Analytic and Voxel at most once. Choose its classes again.")
                              .arg(GetSceneRoleName(role));
             return false;
         }

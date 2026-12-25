@@ -6447,7 +6447,8 @@ In C++, load [cooked LUVOX bytes](../modules/content/voxel.md) with
 `VoxelInstance` a nonzero source ID, an invertible object-to-world transform
 and a pointer to the loaded asset. Supply up to 256 instances in
 `SceneShaderInputs::Voxels`. Keep the assets alive through scene submission.
-A ray graph missing the provider rejects this input. Raster passes omit it.
+A ray graph missing the provider rejects this input, unless its Scene
+[excludes the Voxel class](#declare-scene-domains-per-role). Raster passes omit it.
 
 `TraceClosestInteraction` and `TestRayVisibility` use the same closed world
 interval as the CPU's `TryTraceVoxels` and `IsVoxelOccluded`. Both paths
@@ -7507,9 +7508,9 @@ for:
 | Surface | `surface` | A surface that reflected and continued paths hit |
 | Boundary | `boundary` | An edge that diffracts |
 
-Each role takes objects of four classes: `Opaque`, `Masked`, `Transparent` and
-`Analytic` (the World's spheres and planes). A Scene node can state which
-classes it supplies to each role:
+Each role takes objects of five classes: `Opaque`, `Masked`, `Transparent`,
+`Analytic` (the World's spheres and planes) and `Voxel` (its voxel grids). A
+Scene node can state which classes it supplies to each role:
 
 ```json
 {"id": "scene", "kind": "Scene",
@@ -7549,8 +7550,10 @@ service with the declaration before it compiles shaders:
 | Ray pass with a scene interface | Opaque when it traces camera rays | Opaque with visibility queries | Opaque with a surface query beyond the camera ray's | Not established |
 | Ray pass with authored traversal, or without a scene interface | Not established for authored traversal; otherwise Opaque | Not established | Not established | Not established for authored traversal |
 
-A ray technique with the `Analytic` scene query provider serves Analytic
-wherever the table says Opaque.
+A ray technique with the `Analytic` or `Voxel` scene query provider also serves
+that class wherever the table says Opaque. A ray graph without the provider
+accepts a World with such objects only when the Scene excludes the class from
+every role the graph traces.
 
 A build fails with code `SceneDomain` in two cases. Each message names the role,
 the class, the pass when there is one, and both repairs:

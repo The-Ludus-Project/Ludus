@@ -2,10 +2,14 @@
 #include "internal/lifecycle.h"
 #include "reference_raster.h"
 
+#include <ludus/content/voxel/voxel_cook.h>
+#include <ludus/content/voxel/voxel_source.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_participation.hpp>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 #include <ludus/graphics/rhi/device.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -262,12 +266,14 @@ TEST_CASE("Plans without cooked service derive it from their techniques", "[scen
     renderer::RenderGraphPrograms programs;
     programs.HasSceneShaderInterface = true;
     programs.HasAnalyticQueries = true;
+    programs.HasVoxelQueries = true;
     renderer::internal::SceneRoleRules rules;
     rules.Resolve({passes.GetData(), passes.GetSize()}, programs, true);
     const renderer::SceneParticipationRecord blocker = rules.Classify(SceneRole::Blocker, SceneClass::Opaque);
     CHECK(blocker.Status == SceneParticipation::Covered);
     CHECK(blocker.IsApproximate == true);
     CHECK(rules.Classify(SceneRole::Receiver, SceneClass::Analytic).Pass == 1);
+    CHECK(rules.Classify(SceneRole::Receiver, SceneClass::Voxel).Pass == 1);
     CHECK(rules.Classify(SceneRole::Surface, SceneClass::Opaque).Status == SceneParticipation::Unknown);
     passes[1].Traversal = format::RayTraversal::Custom;
     rules.Resolve({passes.GetData(), passes.GetSize()}, programs, false);
@@ -441,4 +447,52 @@ TEST_CASE("Repeated identities and unreadable layouts are reported for every rol
               .IsOutsideView == false);
     CHECK(renderer::internal::GetMemberParticipation(rules, table->Members[1], SceneRole::Blocker, cameras)
               .IsOutsideView == true);
+}
+
+TEST_CASE("Placed voxel grids are members of their own class", "[scene-participation]")
+{
+    namespace voxel = ludus::content::voxel;
+    voxel::VoxelGrid source;
+    REQUIRE(voxel::TryParseVoxelSource(R"({"format":"ludus.voxel-source","version":1,"size":[4,4,4],
+        "cellSizeMetres":0.5,"palette":[{"baseColor":[255,0,0]}],"cells":[[0,0,0,1]]})",
+                                       source)
+                .IsSuccess() == true);
+    Array<uint8> bytes;
+    REQUIRE(voxel::TryCookVoxelGrid(source, bytes).IsSuccess() == true);
+    renderer::VoxelAsset asset;
+    REQUIRE(asset.Load({bytes.GetData(), bytes.GetSize()}).IsSuccess() == true);
+    StaticArray<renderer::VoxelInstance, 2> grids{};
+    grids[0].SourceId = OPAQUE_ID;
+    grids[0].AssetOrNull = &asset;
+    grids[1] = grids[0];
+    grids[1].SourceId = TRANSPARENT_ID;
+    grids[1].ObjectToWorld.Translation.X = OFF_CAMERA_X;
+    renderer::SceneShaderInputs inputs;
+    inputs.Voxels = {grids.GetData(), grids.GetSize()};
+    renderer::internal::SceneMemberTablePtr table;
+    REQUIRE(renderer::internal::TryMakeSceneMembers({}, {}, &inputs, 0, {}, table) == true);
+    REQUIRE(table->Members.GetSize() == grids.GetSize());
+    // Four half-metre cells span two metres on every axis. The transformed bounds round outward.
+    constexpr float32 ROUNDING_METRES = 1e-5F;
+    REQUIRE(table->Members[0].HasBounds == true);
+    const math::Aabb3& bounds = table->Members[0].BoundsWorld;
+    CHECK(bounds.Min.X <= 0);
+    CHECK(bounds.Min.X >= -ROUNDING_METRES);
+    CHECK(bounds.Max.Z >= 2);
+    CHECK(bounds.Max.Z <= 2 + ROUNDING_METRES);
+
+    const ParticipationFixture fixture;
+    const BorrowedView<const renderer::ViewDescription> cameras{fixture.Cameras.GetData(), fixture.Cameras.GetSize()};
+    const renderer::internal::SceneRoleRules undeclared = MakeHybridRules(0);
+    const renderer::SceneParticipationRecord unserved =
+        renderer::internal::GetMemberParticipation(undeclared, table->Members[1], SceneRole::Receiver, cameras);
+    CHECK(unserved.Class == SceneClass::Voxel);
+    CHECK(unserved.Status == SceneParticipation::Unsupported);
+    CHECK(unserved.IsOutsideView == true);
+    CHECK(undeclared.IsRaySceneExcluded(SceneClass::Voxel) == false);
+    const renderer::internal::SceneRoleRules excluded =
+        MakeHybridRules(Declare(SceneRole::Blocker, OPAQUE_MASK) | Declare(SceneRole::Surface, OPAQUE_MASK));
+    CHECK(excluded.IsRaySceneExcluded(SceneClass::Voxel) == true);
+    CHECK(renderer::internal::GetMemberParticipation(excluded, table->Members[0], SceneRole::Blocker, cameras).Status ==
+          SceneParticipation::IntentionallyExcluded);
 }

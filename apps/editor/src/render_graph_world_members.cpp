@@ -25,6 +25,13 @@ QVector<uint64> RenderGraphWorldMembers::FindSourceIds(const QString& objectId) 
             identities.append(surface.SourceId);
         }
     }
+    for (const PreviewVoxel& voxel : Voxels)
+    {
+        if (voxel.Id == objectId)
+        {
+            identities.append(voxel.Instance.SourceId);
+        }
+    }
     return identities;
 }
 } // namespace ludus::editor

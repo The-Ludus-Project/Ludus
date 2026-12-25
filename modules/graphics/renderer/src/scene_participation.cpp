@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 
 namespace ludus::graphics::renderer::internal
 {
@@ -50,6 +51,10 @@ uint32 DeriveRayService(const format::Pass& pass, const RenderGraphPrograms& pro
     if (programs.HasAnalyticQueries == true)
     {
         service |= format::GetSceneClassBit(format::SceneRole::Receiver, format::SceneClass::Analytic);
+    }
+    if (programs.HasVoxelQueries == true)
+    {
+        service |= format::GetSceneClassBit(format::SceneRole::Receiver, format::SceneClass::Voxel);
     }
     return service;
 }
@@ -293,11 +298,14 @@ bool TryMakeSceneMembers(BorrowedView<const RenderGraphMesh> meshes,
     }
     const BorrowedView<const AnalyticSurface> surfaces =
         inputsOrNull != nullptr ? inputsOrNull->AnalyticSurfaces : BorrowedView<const AnalyticSurface>{};
+    const BorrowedView<const VoxelInstance> grids =
+        inputsOrNull != nullptr ? inputsOrNull->Voxels : BorrowedView<const VoxelInstance>{};
     const BorrowedView<const ScenePendingMember> pending =
         inputsOrNull != nullptr ? inputsOrNull->PendingMembers : BorrowedView<const ScenePendingMember>{};
     const usize surfaceCount = surfaces.IsValid() == true ? surfaces.GetSize() : 0;
+    const usize gridCount = grids.IsValid() == true ? grids.GetSize() : 0;
     const usize pendingCount = pending.IsValid() == true ? pending.GetSize() : 0;
-    if (table->Members.TryEnsureCapacity(items.GetSize() + surfaceCount + pendingCount) == false)
+    if (table->Members.TryEnsureCapacity(items.GetSize() + surfaceCount + gridCount + pendingCount) == false)
     {
         return false;
     }
@@ -349,6 +357,28 @@ bool TryMakeSceneMembers(BorrowedView<const RenderGraphMesh> meshes,
         member.HasBounds =
             surface.Kind == AnalyticSurfaceKind::Sphere &&
             math::TryTransformAabb(surface.ShapeToWorld, unitSphere, member.BoundsWorld) == math::MathStatus::Success;
+        if (table->Members.TryAdd(member) == false)
+        {
+            return false;
+        }
+    }
+    for (usize index = 0; index < gridCount; ++index)
+    {
+        const VoxelInstance& grid = grids[index];
+        SceneMember member;
+        member.SourceId = grid.SourceId;
+        member.Class = format::SceneClass::Voxel;
+        if (grid.AssetOrNull != nullptr)
+        {
+            const VoxelCoordinates cells = grid.AssetOrNull->GetSize();
+            const float32 edge = static_cast<float32>(grid.AssetOrNull->GetCellSize());
+            const math::Aabb3 gridBounds{{0, 0, 0},
+                                         {static_cast<float32>(cells[0]) * edge,
+                                          static_cast<float32>(cells[1]) * edge,
+                                          static_cast<float32>(cells[2]) * edge}};
+            member.HasBounds =
+                math::TryTransformAabb(grid.ObjectToWorld, gridBounds, member.BoundsWorld) == math::MathStatus::Success;
+        }
         if (table->Members.TryAdd(member) == false)
         {
             return false;

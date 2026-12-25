@@ -11,6 +11,7 @@
 #include "renderer_composite.h"
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_source.h>
+#include <ludus/graphics/renderer/scene_participation.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
 
 #include <ludus/foundation/base/compiler.h>
@@ -643,6 +644,59 @@ TEST_CASE("A ray graph without the analytic provider rejects a scene with analyt
     CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::VoxelProvider);
     CHECK(report.SceneDiagnostics.ErrorSourceId == grid.SourceId);
     // The accepted scene stays drawable after both rejections.
+    rhi::SubmissionToken completion;
+    CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+}
+
+TEST_CASE("A ray graph without providers accepts the surfaces its Scene excludes", "[render-graph][gpu][mixed-query]")
+{
+    namespace format = ludus::content::render_graph_format;
+    const testing::MixedQueryScene source;
+    RhiGuard session;
+    rhi::SurfaceHandle surface{};
+    const rhi::DeviceHandle device = OpenDevice(surface);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_MIXED_QUERY_TRIANGLES_DIRECTORY, "rg2_mixed_query_triangles.lurgrt"});
+    // Declare the triangles alone in every role the rays use.
+    uint32 service = 0;
+    uint32 intent = 0;
+    for (const format::SceneRole role :
+         {format::SceneRole::Receiver, format::SceneRole::Blocker, format::SceneRole::Surface})
+    {
+        service |= format::GetSceneClassBit(role, format::SceneClass::Opaque);
+        intent |= uint32{1} << (format::SCENE_ROLE_FLAG_SHIFT + static_cast<uint32>(role));
+    }
+    intent |= service;
+    renderer::RenderGraphPlan plan = package->GetPlan();
+    Array<format::Pass> passes;
+    REQUIRE(passes.TryAddRange(plan.Passes) == true);
+    for (format::Pass& pass : passes)
+    {
+        if (format::IsImageTechnique(pass.Program) == false)
+        {
+            pass.SceneIntent = intent;
+            pass.SceneService = service;
+        }
+    }
+    plan.Passes = passes.AsView();
+    renderer::RenderGraph graph;
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(Finish(graph, graph.Initialize(device, plan, programs)) == rhi::RasterStatus::Ready);
+    renderer::SceneShaderInputs inputs = source.Inputs;
+    renderer::VoxelInstance grid;
+    grid.SourceId = 39;
+    inputs.Voxels = {&grid, 1};
+    renderer::RenderGraphReport report;
+    REQUIRE(Submit(graph, source, inputs, 1, report) == rhi::RasterStatus::Ready);
+    StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT> records;
+    for (const uint64 sourceId : {grid.SourceId, source.Surfaces[0].SourceId})
+    {
+        CAPTURE(sourceId);
+        REQUIRE(graph.GetSceneParticipation(renderer::SceneExtraction::Drawing, sourceId, records) == true);
+        CHECK(records[static_cast<usize>(format::SceneRole::Blocker)].Status ==
+              renderer::SceneParticipation::IntentionallyExcluded);
+    }
     rhi::SubmissionToken completion;
     CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
 }
