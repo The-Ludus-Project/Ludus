@@ -230,7 +230,7 @@ private:
 
     [[nodiscard]] static AmbienceStatus readGrid(JsonValue value, AmbienceGrid& outGrid) noexcept
     {
-        std::string_view coverage;
+        const JsonValue coverage = value.Get("coverage");
         const bool isRead =
             hasOnly(value, {"originX", "originZ", "spacingX", "spacingZ", "columns", "rows", "coverage"}) == true &&
             value.Get("originX").Number(outGrid.OriginXWorld) == true &&
@@ -238,30 +238,37 @@ private:
             value.Get("spacingX").Number(outGrid.SpacingXMetres) == true &&
             value.Get("spacingZ").Number(outGrid.SpacingZMetres) == true &&
             readUnsigned(value.Get("columns"), outGrid.Columns) == true &&
-            readUnsigned(value.Get("rows"), outGrid.Rows) == true && value.Get("coverage").String(coverage) == true;
+            readUnsigned(value.Get("rows"), outGrid.Rows) == true && coverage.Array() == true;
         // Bound the grid before its product sizes an allocation.
         if (isRead == false || outGrid.Columns > MAX_AMBIENCE_GRID_SAMPLES || outGrid.Rows > MAX_AMBIENCE_GRID_SAMPLES)
         {
             return AmbienceStatus::Invalid;
         }
-        const usize samples = static_cast<usize>(outGrid.Columns) * outGrid.Rows;
-        if (coverage.size() != samples * HEX_DIGITS_PER_BYTE)
+        if (coverage.Count() != outGrid.Rows)
         {
             return AmbienceStatus::Invalid;
         }
-        if (outGrid.Coverage.TryResize(samples) == false)
+        if (outGrid.Coverage.TryResize(static_cast<usize>(outGrid.Columns) * outGrid.Rows) == false)
         {
             return AmbienceStatus::AllocationFailed;
         }
-        for (usize i = 0; i < samples; ++i)
+        for (usize row = 0; row < outGrid.Rows; ++row)
         {
-            const uint32 high = GetHexValue(coverage[i * HEX_DIGITS_PER_BYTE]);
-            const uint32 low = GetHexValue(coverage[(i * HEX_DIGITS_PER_BYTE) + 1]);
-            if (high >= HEX_DIGITS.size() || low >= HEX_DIGITS.size())
+            std::string_view text;
+            if (coverage.At(row).String(text) == false || text.size() != outGrid.Columns * HEX_DIGITS_PER_BYTE)
             {
                 return AmbienceStatus::Invalid;
             }
-            outGrid.Coverage[i] = static_cast<uint8>((high << HEX_DIGIT_BITS) | low);
+            for (usize column = 0; column < outGrid.Columns; ++column)
+            {
+                const uint32 high = GetHexValue(text[column * HEX_DIGITS_PER_BYTE]);
+                const uint32 low = GetHexValue(text[(column * HEX_DIGITS_PER_BYTE) + 1]);
+                if (high >= HEX_DIGITS.size() || low >= HEX_DIGITS.size())
+                {
+                    return AmbienceStatus::Invalid;
+                }
+                outGrid.Coverage[(row * outGrid.Columns) + column] = static_cast<uint8>((high << HEX_DIGIT_BITS) | low);
+            }
         }
         return AmbienceStatus::Success;
     }
@@ -525,13 +532,24 @@ private:
         writeNumber(",\"spacingZ\":", grid.SpacingZMetres);
         writeInteger(",\"columns\":", grid.Columns);
         writeInteger(",\"rows\":", grid.Rows);
-        mWriter.Raw(",\"coverage\":\"");
-        for (const uint8 coverage : grid.Coverage)
+        // One string for each row stays inside the string limit of every World reader.
+        mWriter.Raw(",\"coverage\":[");
+        for (usize i = 0; i < grid.Coverage.GetSize(); ++i)
         {
+            const usize column = i % grid.Columns;
+            if (column == 0)
+            {
+                mWriter.Raw(i == 0 ? "\"" : ",\"");
+            }
+            const uint8 coverage = grid.Coverage[i];
             mWriter.Raw(HEX_DIGITS.substr(static_cast<usize>(coverage) >> HEX_DIGIT_BITS, 1));
             mWriter.Raw(HEX_DIGITS.substr(coverage & HEX_DIGIT_MASK, 1));
+            if (column + 1 == grid.Columns)
+            {
+                mWriter.Raw("\"");
+            }
         }
-        mWriter.Raw("\"}}");
+        mWriter.Raw("]}}");
     }
 
     void writeZone(const AmbienceZone& zone) noexcept

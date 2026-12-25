@@ -1062,6 +1062,12 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_cells.h src/world_cells.cpp
     src/internal/world_cell_sources.h src/world_cell_sources.cpp
     src/world_ambience.cpp
+    src/internal/world_ambience_zones.h src/world_ambience_zones.cpp
+    src/internal/world_ambience_generation.h src/world_ambience_generation.cpp
+    src/internal/world_ambience_route_plot.h src/world_ambience_route_plot.cpp
+    src/internal/world_ambience_route_panel.h src/world_ambience_route_panel.cpp
+    src/internal/world_ambience_zone_fields.h src/world_ambience_zone_fields.cpp
+    src/internal/world_ambience_zones_dialog.h src/world_ambience_zones_dialog.cpp
     src/internal/world_ambience_dialog.h
     src/world_ambience_dialog.cpp
     src/cooked_world_lighting.cpp
@@ -1243,6 +1249,11 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentWeather
         Ludus::GameplayWeather
         Ludus::ProceduralClimate
+        # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
+        Ludus::ContentAmbience
+        Ludus::GameplayAmbience
+        Ludus::ProceduralAmbience
+        Ludus::ProceduralBiome
         Ludus::FoundationThreading
         ludus_stb_image
         # World documents share the version-2 record constants with their owner (object handles stage 3).
@@ -1252,6 +1263,13 @@ if(NOT EMSCRIPTEN)
     # The cook dialog runs on a worker, which the browser editor lacks.
     target_sources(ludus_editor_application PRIVATE
         src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
+    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Listen plays zones through the player's adapter, which has the native audio backends.
+        target_sources(ludus_editor_application PRIVATE
+            src/internal/world_ambience_audition.h src/world_ambience_audition.cpp)
+        target_link_libraries(ludus_editor_application PRIVATE ludus_player_ambience)
+        target_compile_definitions(ludus_editor_application PRIVATE LUDUS_EDITOR_AMBIENCE_AUDITION=1)
+    endif()
     target_compile_definitions(ludus_editor_application PRIVATE
         "LUDUS_CONFIGURATION_VALIDATOR=\"$<TARGET_FILE:ludus_config>\""
         "LUDUS_CONFIGURATION_VALIDATOR_NAME=\"$<TARGET_FILE_NAME:ludus_config>\"")
@@ -1434,10 +1452,18 @@ if(NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report)
     list(APPEND editor_application_objects ludus_editor_problem_report)
 endif()
+# Finds the biome sources of a project, for Biome Definitions and for ambience zones.
+add_library(ludus_editor_biome_sources STATIC src/internal/biome_sources.h src/biome_sources.cpp)
+target_include_directories(ludus_editor_biome_sources PRIVATE src)
+target_compile_definitions(ludus_editor_biome_sources PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+target_link_libraries(ludus_editor_biome_sources PUBLIC Qt6::Core)
+ludus_apply_project_defaults(ludus_editor_biome_sources)
+target_link_libraries(ludus_editor_application PRIVATE ludus_editor_biome_sources)
 # Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
 if(NOT EMSCRIPTEN)
     ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
-    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
+    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers
+        ludus_editor_biome_sources)
     list(APPEND editor_application_objects ludus_editor_biome)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
@@ -1874,6 +1900,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
+        tests/world_ambience_zones_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_coverage_tests.cpp
@@ -2068,6 +2095,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             Catch2::Catch2)
     ludus_apply_project_defaults(ludus_editor_tests)
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::Platform)
+    if(TARGET ludus_player_ambience)
+        # Walks one prepared World as Play and as an exported app.
+        target_link_libraries(ludus_editor_tests PRIVATE ludus_player_ambience)
+        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_AMBIENCE_AUDITION=1)
+    endif()
     if(LUDUS_EDITOR_WORLD_DEMO)
         # The World Demo sample's editor journeys; with the option OFF the tests compile nothing from apps/world_demo.
         target_sources(ludus_editor_tests PRIVATE

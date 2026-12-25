@@ -506,6 +506,7 @@ private:
     /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
     void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
+    void editAmbienceZones();
     /// Cook the open World's applied edits into cells and offer the repair for groups that are too large.
     void cookWorldCells();
     /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
@@ -797,6 +798,8 @@ private:
     QFormLayout* mMetadataRowsOrNull = nullptr;
     WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     QString Selected_;
+    /// Route last walked in the Ambience Zones dialog.
+    QString mAmbienceRoute;
     WorldSwitchInspector mSwitchInspector;
     QString mSwitchPickOwner;
     void addSwitchInspector(QFormLayout& inoutRows, QComboBox& inoutTarget);

@@ -282,10 +282,34 @@ TEST_CASE("Malformed documents leave the previous zones and name the zone", "[co
         R"({"schema":1,"zones":[{"id":"water","name":"Water","origin":"water","overrides":[],"enabled":true,)"
         R"("silence":false,"cue":"","gain":1,"priority":0,"fadeMilliseconds":2000,"transmission":0,"hours":null,)"
         R"("weather":null,"shape":{"grid":{"originX":0,"originZ":0,"spacingX":1,"spacingZ":1,"columns":2,"rows":2,)"
-        R"("coverage":"00FF00ff"}}}],"generation":null})";
+        R"("coverage":["00FF","00ff"]}}}],"generation":null})";
     CHECK(TryParseAmbienceZones(BAD_COVERAGE, zones, diagnostic) == AmbienceStatus::Invalid);
     CHECK(diagnostic.Zone.GetView() == "water");
     CHECK(diagnostic.Property == AmbienceZoneProperty::Shape);
     CHECK(diagnostic.Repair.Length > 0);
     CHECK(zones.Zones.GetSize() == 3);
+}
+
+TEST_CASE("The largest grid stays inside the string limit of a World document", "[content][ambience]")
+{
+    // The Editor's World reader accepts strings of up to 2048 bytes.
+    constexpr usize WORLD_STRING_BYTES = 2048;
+    AmbienceZones zones;
+    AmbienceZone zone;
+    REQUIRE(zone.Id.TryAssign("water") == StringStatus::Ok);
+    REQUIRE(zone.Name.TryAssign("Water") == StringStatus::Ok);
+    zone.Origin = AmbienceZoneOrigin::Water;
+    zone.Shape = AmbienceShapeKind::Grid;
+    zone.Grid.Columns = MAX_AMBIENCE_GRID_SAMPLES;
+    zone.Grid.Rows = MAX_AMBIENCE_GRID_SAMPLES;
+    REQUIRE(zone.Grid.Coverage.TryResize(usize{MAX_AMBIENCE_GRID_SAMPLES} * MAX_AMBIENCE_GRID_SAMPLES, 128) == true);
+    REQUIRE(zones.Zones.TryAdd(Move(zone)) == true);
+    Array<uint8> bytes;
+    REQUIRE(TryWriteAmbienceZones(zones, AmbienceDocumentKind::Authored, bytes) == AmbienceStatus::Success);
+    parsing::JsonLimits limits{};
+    limits.MaxStringBytes = WORLD_STRING_BYTES;
+    parsing::JsonDocument document;
+    parsing::ParseError error;
+    CHECK(document.Read({reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()}, error, limits) ==
+          parsing::ParseStatus::Ok);
 }

@@ -127,11 +127,9 @@ A second camera cannot spawn a second population. Restore membership and
 progress after suspension and save/load. Projects decide what an encounter
 means to a player.
 
-**Sound.** Regional bindings [WB10](https://github.com/The-Ludus-Project/Ludus/issues/3491) turn weights, shelter and distance to
-water into editable zones. Resolve an explicit listener, priority, overlap
-and fade policy. Inspect contributions while walking from the forest to
-the mill. Use [World audio ownership](audio-authoring.md#world-and-session-integration)
-for voice admission and lifetime. An existing
+**Sound.** Ambience zones [WB10](https://github.com/The-Ludus-Project/Ludus/issues/3491) turn biome weights, distance to
+water and shelter boxes into editable regions with a cue. See
+[Spatial ambience zones](#spatial-ambience-zones-wb10-implemented). An existing
 [session ambience cue](https://github.com/The-Ludus-Project/Ludus/issues/2836)
 can continue independently across Worlds.
 
@@ -140,6 +138,114 @@ the preview calendar, region, tick and overrides. Replay accumulated effects
 such as snow from a compatible state, or label them unavailable. Reset restores
 the previous presentation. Making the preview the starting state is a
 separate undoable edit. A transient storm never recooks the forest.
+
+### Spatial ambience zones (WB10, implemented)
+
+An ambience zone says where one looping cue is heard, how loud, and when. The
+Editor generates zones from a terrain, a prepared World carries them, and the
+player mixes them for one listener. The World's own loop, set with
+[World Ambience](playable-world-workflow.md#add-looping-ambience-to-native-play),
+plays everywhere beside them.
+
+#### Author zones
+
+1. Open **Environment > Ambience Zones…** in a World with terrain. Choose the
+   terrain and a biome recipe (`.biomerecipe.json`), and whether its rivers and
+   lakes are heard. **Generate** makes one zone for each biome that covers
+   ground and one for the water.
+2. Select each zone and choose a cue: a looping stereo music ID from
+   [Audio content](../examples/audio-content.md#composer-workflow). A zone without
+   a cue is listed as a problem and Play leaves it out. Select a problem to reach
+   the zone that needs the repair.
+3. Select a building before opening the dialog and press **Add Shelter**. The
+   shelter is a silent box that quiets the outside. Give it a cue for a room tone.
+4. Walk the route forward and back. Press **OK**, save the World and start Play.
+
+| Field | Effect |
+| --- | --- |
+| Priority | A higher zone covers lower ones. Equal zones share the listener by coverage. |
+| Heard from outside | Share of lower priorities that still passes through this zone. |
+| Fade | Shortest time for a complete change, from 20 ms to 60 s. |
+| Silent | Covers lower priorities without a cue. |
+| Only at some hours | Local solar hours, with a fade centred on each boundary. |
+| Follows the weather | Rain and snow in mm/h of water, or wind in m/s. Swap the two values to fade out instead. |
+
+Changing a field of a generated zone marks that field as yours, and later
+generations keep it. **Use Generated Values** gives the zone back. A generated
+zone that you remove stays removed until you choose **Bring back zones I
+removed**. Generate never changes a zone you added. Every edit from the dialog
+is one undo step.
+
+Generation reads the water of the terrain itself. For any other water, add a box
+zone. The terrain needs a rotation of 0° and positive scale. Biomes that depend
+on climate use the World's climate at the start of Play. A World holds at most
+32 zones and 16 cues.
+
+#### Walk and listen
+
+The route has one point per line and is walked at a fixed speed without audio,
+so equal inputs give equal results. The dialog shows:
+
+- the gain of each cue along the route;
+- the selected listener's position, and for each zone there its coverage, time and
+  weather levels, share and cue gain;
+- each change of the loudest cue, with its distance and length. The length spans
+  the tenth to ninety percent of the change;
+- the most voices held, the cue that waited for a voice, and the largest
+  difference between walking forward and back.
+
+**Listen** plays the zones at the listener through the player's own adapter. It is
+available on Linux and macOS.
+
+#### How zones mix
+
+Shares are powers and a cue's gain is the square root of its share, so a crossfade
+between two unrelated loops keeps its loudness. Zones of one priority never add up
+to more than one full zone, and a higher zone covers those below it. Only **Heard
+from outside** adds lower zones on top, by the share you set. Zones that bind the
+same cue share one voice.
+
+The audio system streams four voices. The World loop uses one and zones share
+three. A louder waiting cue takes the voice of a playing one only when it is
+1.25 times louder, and the change is recorded. A cue that falls silent keeps its
+voice for five seconds, so turning back continues the loop. Pause fades the zones
+out and holds their voices. A World restart starts them again from tick zero.
+
+A cue that cannot be played stays silent and is logged once with its zone. Preparing
+a World refuses a missing or incompatible cue and names the zone and the cue. A
+zone may not play the cue of the World loop, which would sound twice.
+
+The listener is the player's head. The Editor camera, a debug camera and view
+effects do not move it.
+
+#### Compare Play with an exported app
+
+[`--verify-walk`](playable-world-workflow.md#walk-a-route-without-a-participant)
+saves `result/ambience.json` beside `walk.json` in a World with zones. Walk the
+same plan in Editor Play's prepared World and in the app, then compare:
+
+```sh
+python3 scripts/python/compare_ambience.py play/ambience.json app/ambience.json
+```
+
+The first line reports decisions: cue identities, events, accepted gains and voice
+counts. Separate lines report what each audio device did: starvation, ended loops,
+clipping and errors. A discontinuity you hear without a decision difference comes
+from the device or the recording.
+
+#### Status and limits
+
+`Ludus::ContentAmbience` owns the zone document, `Ludus::ProceduralAmbience`
+generation, and `Ludus::GameplayAmbience` the mix and the route. The first-person
+player's frame loop supplies the listener and the elapsed simulation ticks. Zones
+are stored in the World's `ambienceZones` member and in version 13 snapshots.
+
+Tests cover the generated valley, both walking directions, overlap, silence, missing
+cues, pause, restart, voice pressure and equal decisions from a prepared World and
+its packaged copy, all with the offline audio mixer. The windowed player builds on
+macOS only, so walking the windowed app and an exported app with a real device is
+recorded on [WB10](https://github.com/The-Ludus-Project/Ludus/issues/3491) until it
+has run. The Editor does not draw zones in the viewport.
 
 ## Validation and release
 

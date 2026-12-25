@@ -646,16 +646,37 @@ bool PreparePlayableWorld(const QString& root,
         outError = QStringLiteral("Choose a .luplay output file.");
         return false;
     }
-    if (world.Draft().contains("ambience"_L1) == true)
+    const bool hasLoop = world.Draft().contains("ambience"_L1) == true;
+    QJsonObject zones;
+    QStringList zoneWarnings;
+    if (CheckCancellation(cancelOrNull, outError) == false ||
+        StageWorldAmbienceZones(root, destination, world.Draft(), zones, zoneWarnings, outError) == false)
+    {
+        return false;
+    }
+    if (zoneWarnings.isEmpty() == false)
+    {
+        for (const QString& warning : zoneWarnings)
+        {
+            warnings.append(warning);
+        }
+        manifest.insert("warnings"_L1, warnings);
+    }
+    if (hasLoop == true || zones.isEmpty() == false)
     {
         QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
-        if (CheckCancellation(cancelOrNull, outError) == false ||
-            StageWorldAmbience(root, destination, binding, outError) == false)
+        if (hasLoop == true && StageWorldAmbience(root, destination, binding, outError) == false)
         {
             return false;
         }
-        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
-        manifest.insert("ambience"_L1, binding);
+        manifest.insert("version"_L1,
+                        static_cast<int32>(zones.isEmpty() == true ? format::PLAYABLE_WORLD_AMBIENCE_VERSION
+                                                                   : format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION));
+        manifest.insert("ambience"_L1, hasLoop == true ? QJsonValue(binding) : QJsonValue(QJsonValue::Null));
+        if (zones.isEmpty() == false)
+        {
+            manifest.insert("ambienceZones"_L1, zones);
+        }
         if (lighting.isEmpty() == true)
         {
             manifest.insert("sceneBytes"_L1, QJsonValue::Null);

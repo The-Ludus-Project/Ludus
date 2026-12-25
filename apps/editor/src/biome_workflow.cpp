@@ -1,5 +1,7 @@
 #include "internal/biome_workflow.h"
 
+#include "internal/biome_sources.h"
+
 #include <ludus/content/procedural/biome/biome_source.h>
 #include <ludus/foundation/containers/array.hpp>
 
@@ -67,21 +69,6 @@ constexpr std::string_view CATALOG_PATH = "assets/catalog.json";
         return false;
     }
     outBytes = file.readAll();
-    return true;
-}
-
-/// Hidden folders and build output never hold authored biome sources.
-[[nodiscard]] bool IsScannedPath(const QString& relativePath)
-{
-    const QStringList parts = relativePath.split(QLatin1Char('/'));
-    for (qsizetype i = 0; i + 1 < parts.size(); ++i)
-    {
-        if (parts[i].startsWith(QLatin1Char('.')) == true ||
-            (i == 0 && (parts[i] == QStringLiteral("out") || parts[i] == QStringLiteral("build"))))
-        {
-            return false;
-        }
-    }
     return true;
 }
 
@@ -525,25 +512,8 @@ QString BiomeWorkflow::GetStatusText() const
 
 void BiomeWorkflow::scanProject(const QString& projectRoot)
 {
-    QStringList definitions;
-    QStringList palettes;
-    const QDir root(projectRoot);
-    QDirIterator iterator(projectRoot,
-                          {QStringLiteral("*") + ToQString(procedural::BIOME_DEFINITION_SUFFIX),
-                           QStringLiteral("*") + ToQString(procedural::BIOME_PALETTE_SUFFIX)},
-                          QDir::Files,
-                          QDirIterator::Subdirectories);
-    while (iterator.hasNext() == true)
-    {
-        const QString path = iterator.next();
-        if (IsScannedPath(root.relativeFilePath(path)) == false)
-        {
-            continue;
-        }
-        (path.endsWith(ToQString(procedural::BIOME_PALETTE_SUFFIX)) == true ? palettes : definitions).append(path);
-    }
-    definitions.sort();
-    palettes.sort();
+    const QStringList definitions = ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_DEFINITION_SUFFIX)});
+    const QStringList palettes = ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_PALETTE_SUFFIX)});
     for (const QString& path : definitions)
     {
         static_cast<void>(addSource(path, false));

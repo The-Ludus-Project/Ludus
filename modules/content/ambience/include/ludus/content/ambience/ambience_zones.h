@@ -49,6 +49,10 @@ inline constexpr uint32 DEFAULT_AMBIENCE_ZONE_FADE_MILLISECONDS = 2000;
 inline constexpr float64 AMBIENCE_HOURS_PER_DAY = 24;
 /// Local solar hour used when a World has no day and night cycle.
 inline constexpr float64 DEFAULT_AMBIENCE_SOLAR_HOUR = 12;
+/// Hour at which a new time of day response starts.
+inline constexpr float64 DEFAULT_AMBIENCE_START_HOUR = 6;
+/// Hour at which a new time of day response ends.
+inline constexpr float64 DEFAULT_AMBIENCE_END_HOUR = 18;
 /// Largest absolute World coordinate of a zone shape, in metres.
 inline constexpr float64 MAX_AMBIENCE_COORDINATE_METRES = 1.0e7;
 /// Largest precipitation a weather response may name, in millimetres per hour; the weather contract's own limit.
@@ -118,10 +122,11 @@ enum class AmbienceWeatherChannel : uint8
 /// boundary hours always add up to one full zone.
 struct AmbienceHours final
 {
-    bool IsEnabled = false; ///< Whether the zone depends on the time of day.
-    float64 StartHour = 6;  ///< Hour the zone starts, in [0, 24).
-    float64 EndHour = 18;   ///< Hour the zone ends, in [0, 24); before StartHour for a range across midnight.
-    float64 FadeHours = 1;  ///< Width of both boundaries; at most the shorter of the range and the rest of the day.
+    bool IsEnabled = false;                          ///< Whether the zone depends on the time of day.
+    float64 StartHour = DEFAULT_AMBIENCE_START_HOUR; ///< Hour the zone starts, in [0, 24).
+    /// Hour the zone ends, in [0, 24); before StartHour for a range across midnight.
+    float64 EndHour = DEFAULT_AMBIENCE_END_HOUR;
+    float64 FadeHours = 1; ///< Width of both boundaries; at most the shorter of the range and the rest of the day.
 };
 /// @brief Weather range over which a zone fades in, or out when From is greater than To.
 struct AmbienceWeather final

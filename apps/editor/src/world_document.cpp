@@ -4,6 +4,7 @@
 #include "internal/editor_identity.h"
 #include "internal/material_inspection.h"
 #include "internal/world_absorbing_medium.h"
+#include "internal/world_ambience_zones.h"
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
@@ -1143,6 +1144,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
+                                                     QString(WORLD_AMBIENCE_ZONES),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)}
                                        : QStringList{QStringLiteral("version"),
@@ -1155,6 +1157,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QString(WORLD_CLIMATE),
                                                      QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
+                                                     QString(WORLD_AMBIENCE_ZONES),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
@@ -1180,6 +1183,21 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         QStringLiteral("Use a built-in World, a valid ambience music ID, gain from 0 to 1 and a whole "
                                        "fade from 0 to %1 ms.")
                             .arg(content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS));
+        }
+    }
+    // Zones can be large, so an edit of something else does not read them again.
+    if (candidate.contains(WORLD_AMBIENCE_ZONES) == true &&
+        (candidate.value(WORLD_AMBIENCE_ZONES) != Draft_.value(WORLD_AMBIENCE_ZONES) ||
+         candidate.value(QStringLiteral("ambience")) != Draft_.value(QStringLiteral("ambience"))))
+    {
+        QString problem;
+        if (HasBuiltInSchema() == false || candidate.value(WORLD_AMBIENCE_ZONES).isObject() == false)
+        {
+            return Fail(error, QStringLiteral("Ambience zones need a built-in World and a zone document."));
+        }
+        if (ValidateWorldAmbienceZones(candidate, problem) == false)
+        {
+            return Fail(error, problem);
         }
     }
     const QJsonValue bakedLighting = candidate.value(QLatin1StringView(content::scene_format::WORLD_COOKED_LIGHTING));
@@ -2737,6 +2755,19 @@ bool WorldDocument::SetMapAreas(const QJsonValue& member, QString& outError, con
         candidate.insert(WORLD_MAP_AREAS, member);
     }
     return commit(candidate, outError, commandName);
+}
+bool WorldDocument::SetAmbienceZones(const QJsonObject& member, QString& outError)
+{
+    QJsonObject candidate = Draft_;
+    if (member.isEmpty() == true)
+    {
+        candidate.remove(WORLD_AMBIENCE_ZONES);
+    }
+    else
+    {
+        candidate.insert(WORLD_AMBIENCE_ZONES, member);
+    }
+    return commit(candidate, outError, "Edit Ambience Zones");
 }
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
 {
