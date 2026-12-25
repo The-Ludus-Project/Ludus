@@ -208,6 +208,7 @@ struct RenderGraphPackage::State final
     bool CanHaveClusteredForward = false;
     bool CanHaveDirectionalNearCascades = false;
     bool CanRefinePointShadowFaces = false;
+    bool CanSampleTerrainLayers = false;
     bool CanHaveClusteredDeferred = false;
     bool HasExplicitAccumulation = false;
     bool HasExplicitToneMapping = false;
@@ -1192,7 +1193,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
+        (version != format::TERRAIN_LAYER_PACKAGE_VERSION && version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
          version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
          version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
          version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
@@ -1233,6 +1234,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     candidate->CanHaveProgramCompute = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
     candidate->HasProgramNames = version >= format::PROGRAM_NAME_PACKAGE_VERSION;
     candidate->CanRefinePointShadowFaces = version >= format::POINT_SHADOW_FACE_PACKAGE_VERSION;
+    candidate->CanSampleTerrainLayers = version >= format::TERRAIN_LAYER_PACKAGE_VERSION;
     candidate->CanHaveDirectionalNearCascades = version >= format::DIRECTIONAL_NEAR_PACKAGE_VERSION;
     candidate->HasRelativeSizes = version >= format::VIEW_PACKAGE_VERSION;
     candidate->HasSceneData = version >= format::SCENE_PACKAGE_VERSION;
@@ -1930,6 +1932,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
     }
     result.HasPointShadowFaceRefinement =
         result.HasClusteredDeferred == true && state.CanRefinePointShadowFaces == true;
+    result.HasTerrainLayers = state.CanSampleTerrainLayers;
     result.HasDirectionalNearCascades =
         result.HasClusteredDeferred == true && state.CanHaveDirectionalNearCascades == true;
     for (usize pass = 0; pass < state.Header.PassCount; ++pass)

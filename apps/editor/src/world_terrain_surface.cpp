@@ -7,6 +7,7 @@
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 
+#include <ludus/content/scene_format/terrain_layer_layout.h>
 #include <ludus/content/terrain/terrain_materials.h>
 #include <ludus/content/terrain/terrain_noise.h>
 #include <ludus/content/terrain/terrain_rivers.h>
@@ -31,9 +32,6 @@ constexpr float32 RIVER_WIDTH_COEFFICIENT_METRES = 0.05F;
 constexpr int32 TEXELS_PER_CELL = 4;
 constexpr int32 MIN_SURFACE_TEXELS = 16;
 constexpr int32 MAX_SURFACE_TEXELS = 256;
-/// Wavelength and strength of the coherent brightness variation added to every texel.
-constexpr float64 VARIATION_WAVELENGTH_METRES = 3;
-constexpr float32 VARIATION_STRENGTH = 0.12F;
 /// Water depth over which a submerged sample blends fully to riverbed gravel.
 constexpr float32 RIVERBED_DEPTH_METRES = 0.25F;
 /// Width of the snow line's transition, in metres.
@@ -150,24 +148,6 @@ using RuleSet = StaticArray<terrain::TerrainMaterialRule, RULE_COUNT>;
     return {math::DecodeSrgb(colour.X), math::DecodeSrgb(colour.Y), math::DecodeSrgb(colour.Z)};
 }
 
-[[nodiscard]] math::Vector3 GetMaterialLinear(uint16 materialId)
-{
-    switch (materialId)
-    {
-        case GRASS:
-            return DecodeSrgb(GRASS_SRGB);
-        case DIRT:
-            return DecodeSrgb(DIRT_SRGB);
-        case ROCK:
-            return DecodeSrgb(ROCK_SRGB);
-        case MUD:
-            return DecodeSrgb(MUD_SRGB);
-        default:
-            break;
-    }
-    return DecodeSrgb(SNOW_SRGB);
-}
-
 [[nodiscard]] uint8 EncodeByte(float32 linear)
 {
     const float32 encoded = math::EncodeSrgb(math::Clamp(linear, 0.0F, 1.0F));
@@ -237,6 +217,29 @@ SampleBilinear(const QList<math::Vector3>& values, uint32 columns, uint32 rows, 
 }
 } // namespace
 
+math::Vector3 GetTerrainPaletteColor(uint16 materialId)
+{
+    switch (materialId)
+    {
+        case GRASS:
+            return DecodeSrgb(GRASS_SRGB);
+        case DIRT:
+            return DecodeSrgb(DIRT_SRGB);
+        case ROCK:
+            return DecodeSrgb(ROCK_SRGB);
+        case MUD:
+            return DecodeSrgb(MUD_SRGB);
+        default:
+            break;
+    }
+    return DecodeSrgb(SNOW_SRGB);
+}
+
+math::Vector3 GetTerrainRiverbedColor()
+{
+    return DecodeSrgb(RIVERBED_SRGB);
+}
+
 terrain::TerrainRiverParameters MakeTerrainRiverParameters(const terrain::TerrainFieldGrid& grid, float32 sourceShare)
 {
     const float32 areaSquareMetres = static_cast<float32>(grid.Columns - 1) * grid.SpacingXMetres *
@@ -303,12 +306,12 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
                         float32 snowLineMetres,
                         math::RandomKey variationKey,
                         terrain::TerrainNoiseLayout variationLayout,
+                        const TerrainTint& tint,
                         const TerrainRuleSet& source,
                         foundation::uint32 cellsPerPage,
                         const QList<TerrainStroke>& paint,
                         TerrainMaterialLayers& inoutLayers,
-                        QImage& outImage,
-                        math::Vector3& outMeanLinear,
+                        TerrainSurfaceImages& outImages,
                         QString& outError)
 {
     const usize samples = terrain::GetTerrainSampleCount(grid);
@@ -348,8 +351,10 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
     {
         return false;
     }
-    const math::Vector3 riverbed = DecodeSrgb(RIVERBED_SRGB);
+    const math::Vector3 riverbed = GetTerrainRiverbedColor();
     QList<math::Vector3> colours(static_cast<qsizetype>(samples));
+    // Only X is used: the share of each sample that the riverbed covers.
+    QList<math::Vector3> covers(static_cast<qsizetype>(samples));
     for (usize sample = 0; sample < samples; ++sample)
     {
         math::Vector3 colour{};
@@ -357,7 +362,7 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
         {
             for (usize layer = 0; layer < RULE_COUNT; ++layer)
             {
-                colour = colour + GetMaterialLinear(static_cast<uint16>(layer + 1)) *
+                colour = colour + GetTerrainPaletteColor(static_cast<uint16>(layer + 1)) *
                                       inoutLayers.Composed.constData()[layer * samples + sample];
             }
         }
@@ -368,14 +373,16 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
             {
                 const float32 weight = static_cast<float32>(result.Weights.Channels[channel]) /
                                        static_cast<float32>(terrain::TERRAIN_MATERIAL_WEIGHT_ONE);
-                colour = colour + GetMaterialLinear(result.Palette.MaterialIds[channel]) * weight;
+                colour = colour + GetTerrainPaletteColor(result.Palette.MaterialIds[channel]) * weight;
             }
         }
         if (waterOrNull != nullptr && waterOrNull->IsWet[static_cast<qsizetype>(sample)] != 0)
         {
             const float32 depth =
                 waterOrNull->LevelMesh[static_cast<qsizetype>(sample)] - elevation[static_cast<qsizetype>(sample)];
-            colour = colour + (riverbed - colour) * math::SmoothStep01(depth / RIVERBED_DEPTH_METRES);
+            const float32 cover = math::SmoothStep01(depth / RIVERBED_DEPTH_METRES);
+            colour = colour + (riverbed - colour) * cover;
+            covers[static_cast<qsizetype>(sample)].X = cover;
         }
         colours[static_cast<qsizetype>(sample)] = colour;
     }
@@ -386,7 +393,8 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
     const int32 height =
         math::Clamp(static_cast<int32>(cellsZ) * TEXELS_PER_CELL, MIN_SURFACE_TEXELS, MAX_SURFACE_TEXELS);
     QImage image(width, height, QImage::Format_RGBA8888);
-    if (image.isNull() == true)
+    QImage factors(width, height, QImage::Format_RGBA8888);
+    if (image.isNull() == true || factors.isNull() == true)
     {
         outError = QStringLiteral("The terrain surface image could not be allocated. Set Surface to Plain.");
         return false;
@@ -397,6 +405,7 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
     for (int32 row = 0; row < height; ++row)
     {
         uint8* pixels = image.scanLine(row);
+        uint8* factorPixels = factors.scanLine(row);
         const float32 v = (static_cast<float32>(row) + 0.5F) / static_cast<float32>(height);
         for (int32 column = 0; column < width; ++column)
         {
@@ -408,23 +417,38 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
                                                   v * static_cast<float32>(cellsZ));
             const float64 positionX = static_cast<float64>(u) * extentX;
             const float64 positionZ = static_cast<float64>(v) * extentZ;
-            const float32 variation =
-                static_cast<float32>(terrain::SampleTerrainNoise(variationKey,
-                                                                 variationLayout,
-                                                                 0,
-                                                                 positionX / VARIATION_WAVELENGTH_METRES,
-                                                                 positionZ / VARIATION_WAVELENGTH_METRES));
-            colour = colour * (1 + VARIATION_STRENGTH * variation);
+            const float32 variation = static_cast<float32>(
+                terrain::SampleTerrainNoise(variationKey,
+                                            variationLayout,
+                                            0,
+                                            positionX / static_cast<float64>(tint.WavelengthMetres),
+                                            positionZ / static_cast<float64>(tint.WavelengthMetres)));
+            const float32 brightness = 1 + tint.Strength * variation;
+            colour = colour * brightness;
             total = total + colour;
             uint8* texel = pixels + static_cast<usize>(column) * BYTES_PER_TEXEL;
             texel[RED_CHANNEL] = EncodeByte(colour.X);
             texel[GREEN_CHANNEL] = EncodeByte(colour.Y);
             texel[BLUE_CHANNEL] = EncodeByte(colour.Z);
             texel[ALPHA_CHANNEL] = static_cast<uint8>(BYTE_MAXIMUM);
+            const float32 cover = SampleBilinear(covers,
+                                                 grid.Columns,
+                                                 grid.Rows,
+                                                 u * static_cast<float32>(cellsX),
+                                                 v * static_cast<float32>(cellsZ))
+                                      .X;
+            const uint8 factor =
+                static_cast<uint8>(math::Clamp(brightness * LUDUS_TERRAIN_MACRO_NEUTRAL + 0.5F, 0.0F, BYTE_MAXIMUM));
+            uint8* factorTexel = factorPixels + static_cast<usize>(column) * BYTES_PER_TEXEL;
+            factorTexel[RED_CHANNEL] = factor;
+            factorTexel[GREEN_CHANNEL] = factor;
+            factorTexel[BLUE_CHANNEL] = factor;
+            factorTexel[ALPHA_CHANNEL] = static_cast<uint8>((1 - cover) * BYTE_MAXIMUM + 0.5F);
         }
     }
-    outImage = Move(image);
-    outMeanLinear = total * (1 / static_cast<float32>(width * height));
+    outImages.BaseColor = Move(image);
+    outImages.BaseColorMean = total * (1 / static_cast<float32>(width * height));
+    outImages.Tint = Move(factors);
     return true;
 }
 

@@ -13,6 +13,7 @@
 #include "rg2_offscreen.h"
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -3151,6 +3152,261 @@ TEST_CASE("default deferred samples minified material textures at their mean", "
     }
     CAPTURE(differingPixels);
     CHECK(maximumDifference <= MAX_CHANNEL_DIFFERENCE);
+}
+
+TEST_CASE("Layered terrain shades alike through forward and deferred graphs and needs terrain-layer programs",
+          "[renderer][terrain-layers][gpu]")
+{
+    namespace scene_format = ludus::content::scene_format;
+    constexpr usize POLL_ATTEMPTS = 10000;
+    constexpr usize QUAD_VERTEX_COUNT = 4;
+    constexpr usize QUAD_INDEX_COUNT = 6;
+    constexpr usize PROFILE_COUNT = 2;
+    constexpr usize CHANNELS = scene_format::TERRAIN_LAYER_TEXEL_BYTES;
+    constexpr uint32 LAYERS = 2;
+    constexpr usize TILE = LUDUS_TERRAIN_LAYER_TILE_TEXELS;
+    constexpr scene_format::TerrainLayerDimensions DIMENSIONS
+    {
+        .CellsX = 2,
+        .CellsZ = 1,
+        .CellsPerPatch = 1,
+        .LayerCount = LAYERS,
+        .MacroWidth = 1,
+        .MacroHeight = 1,
+    };
+    // The receiver leans, so the second layer blends all three projection planes.
+    math::Vector3 normalWorld;
+    REQUIRE(math::TryNormalize(math::Vector3{.45F, .35F, .8F}, normalWorld) == math::MathStatus::Success);
+
+    Array<uint8> colorAtlas;
+    Array<uint8> surfaceAtlas;
+    Array<uint8> tile;
+    const usize atlasBytes =
+        usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * scene_format::GetTerrainAtlasHeight(LAYERS) * CHANNELS;
+    REQUIRE(colorAtlas.TryResize(atlasBytes) == true);
+    REQUIRE(surfaceAtlas.TryResize(atlasBytes) == true);
+    REQUIRE(tile.TryResize(TILE * TILE * CHANNELS) == true);
+    constexpr usize BLOCK_TEXELS = 64;
+    for (uint32 layer = 0; layer < LAYERS; ++layer)
+    {
+        for (const bool isColor : {true, false})
+        {
+            for (usize texel = 0; texel < TILE * TILE; ++texel)
+            {
+                const bool isLight = ((texel % TILE / BLOCK_TEXELS + texel / TILE / BLOCK_TEXELS) & 1) == 0;
+                const StaticArray<uint8, CHANNELS> color{{static_cast<uint8>(isLight == true ? 200 : 90),
+                                                          static_cast<uint8>(layer == 0 ? 180 : 70),
+                                                          static_cast<uint8>(isLight == true ? 60 : 150),
+                                                          255}};
+                const StaticArray<uint8, CHANNELS> surface{{static_cast<uint8>(isLight == true ? 150 : 110),
+                                                            static_cast<uint8>(layer == 0 ? 120 : 145),
+                                                            static_cast<uint8>(isLight == true ? 120 : 220),
+                                                            0}};
+                for (usize channel = 0; channel < CHANNELS; ++channel)
+                {
+                    tile[texel * CHANNELS + channel] = isColor == true ? color[channel] : surface[channel];
+                }
+            }
+            scene_format::WriteTerrainLayerTile(tile.GetData(),
+                                                layer,
+                                                isColor == true ? colorAtlas.GetData() : surfaceAtlas.GetData());
+        }
+    }
+    const uint32 controlWidth = scene_format::GetTerrainControlWidth(DIMENSIONS);
+    const uint32 controlHeight = scene_format::GetTerrainControlHeight(DIMENSIONS);
+    Array<uint8> control;
+    REQUIRE(control.TryResize(usize{controlWidth} * controlHeight * CHANNELS) == true);
+    const auto texelAt = [&](uint32 column, uint32 row) {
+        return control.GetData() + (usize{row} * controlWidth + column) * CHANNELS;
+    };
+    StaticArray<uint8, LUDUS_TERRAIN_CONTROL_HEADER_TEXELS * CHANNELS> header{};
+    scene_format::WriteTerrainControlHeader(DIMENSIONS, header);
+    for (usize index = 0; index < header.GetSize(); ++index)
+    {
+        control[index] = header[index];
+    }
+    for (uint32 layer = 0; layer < LAYERS; ++layer)
+    {
+        scene_format::TerrainLayerRecord record;
+        record.RepeatSteps = LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE;
+        record.Projection = layer == 0 ? LUDUS_TERRAIN_LAYER_PROJECTION_PLANAR : LUDUS_TERRAIN_LAYER_PROJECTION_CLIFF;
+        record.MeanColorSrgb = {{145, 125, 105}};
+        record.MeanRoughness = 170;
+        scene_format::WriteTerrainLayerRecord(record, layer, texelAt(0, LUDUS_TERRAIN_CONTROL_LAYER_ROW));
+    }
+    // The patches store the two layers in opposite channels.
+    for (uint32 patch = 0; patch < 2; ++patch)
+    {
+        texelAt(patch, LUDUS_TERRAIN_CONTROL_PALETTE_ROW)[patch] = 1;
+        texelAt(patch, LUDUS_TERRAIN_CONTROL_PALETTE_ROW)[1 - patch] = 2;
+        for (uint32 sample = 0; sample < 2; ++sample)
+        {
+            for (uint32 row = 0; row < 2; ++row)
+            {
+                const uint8 weight = static_cast<uint8>(20 + 100 * (patch + sample));
+                uint8* texel = texelAt(patch * 2 + sample, LUDUS_TERRAIN_CONTROL_WEIGHT_ROW + row);
+                texel[patch] = weight;
+                texel[1 - patch] = static_cast<uint8>(scene_format::TERRAIN_LAYER_WEIGHT_ONE - weight);
+            }
+        }
+    }
+    for (usize channel = 0; channel < CHANNELS; ++channel)
+    {
+        texelAt(0, scene_format::GetTerrainMacroRow(DIMENSIONS))[channel] =
+            channel + 1 == CHANNELS ? 255 : LUDUS_TERRAIN_MACRO_NEUTRAL;
+    }
+
+    StaticArray<StaticArray<uint8, PIXEL_BYTES>, PROFILE_COUNT> images{};
+    for (usize profile = 0; profile < PROFILE_COUNT; ++profile)
+    {
+        CAPTURE(profile);
+        GraphGpuFixture fixture;
+        const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(
+            profile == 0
+                ? PackageLocation{LUDUS_RG3_CLUSTERED_FORWARD_DIRECTORY, "rg2_clustered_forward_control.lurgrt"}
+                : PackageLocation{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+        renderer::RenderGraphPrograms programs =
+            package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        REQUIRE(programs.HasTerrainLayers == true);
+        const auto poll = [&](renderer::RenderGraph& inoutGraph, rhi::RasterStatus status) {
+            for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+            {
+                threading::SleepFor(timing::Milliseconds(1));
+                status = inoutGraph.Poll();
+            }
+            return status;
+        };
+        const StaticArray<math::Vector3, QUAD_VERTEX_COUNT> positions{
+            {{-.9F, -.9F, .5F}, {.9F, -.9F, .5F}, {.9F, .9F, .5F}, {-.9F, .9F, .5F}}};
+        const StaticArray<math::Vector3, QUAD_VERTEX_COUNT> normals{
+            {normalWorld, normalWorld, normalWorld, normalWorld}};
+        const StaticArray<math::Vector2, QUAD_VERTEX_COUNT> uvs{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+        const StaticArray<uint32, QUAD_INDEX_COUNT> indices{{0, 1, 2, 0, 2, 3}};
+        fixture.Meshes[0].Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+        fixture.Meshes[0].Geometry.Normals = normals.GetData();
+        fixture.Meshes[0].Geometry.Texcoords = uvs.GetData();
+        const uint32 materialIndex = 0;
+        fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+        fixture.Cameras[0].OrthographicCamera = true;
+        fixture.Cameras[0].CameraForward = {0, 0, -1};
+        const usize atlasPitch = usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * CHANNELS;
+        const uint32 atlasHeight = scene_format::GetTerrainAtlasHeight(LAYERS);
+        StaticArray<renderer::SceneShaderMaterial, 1> materials{};
+        materials[0].Sampler.Filter = rhi::RasterFilter::Linear;
+        materials[0].TerrainColorAtlas = {colorAtlas.GetData(),
+                                          colorAtlas.GetSize(),
+                                          atlasPitch,
+                                          LUDUS_TERRAIN_LAYER_ATLAS_WIDTH,
+                                          atlasHeight,
+                                          rhi::RasterFormat::Rgba8Srgb};
+        materials[0].TerrainSurfaceAtlas = {surfaceAtlas.GetData(),
+                                            surfaceAtlas.GetSize(),
+                                            atlasPitch,
+                                            LUDUS_TERRAIN_LAYER_ATLAS_WIDTH,
+                                            atlasHeight,
+                                            rhi::RasterFormat::Rgba8Unorm};
+        materials[0].TerrainControl = {control.GetData(),
+                                       control.GetSize(),
+                                       usize{controlWidth} * CHANNELS,
+                                       controlWidth,
+                                       controlHeight,
+                                       rhi::RasterFormat::Rgba8Unorm};
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Kind = renderer::LightKind::Directional;
+        light.Direction = {0, 0, -1};
+        light.Intensity = 6;
+        light.ShouldCastRasterShadows = false;
+        renderer::SceneShaderInputs inputs;
+        inputs.Materials = {materials.GetData(), materials.GetSize()};
+        inputs.Lights = {&light, 1};
+        inputs.Environment = {.05F, .06F, .08F};
+        const auto update = [&](renderer::RenderGraph& inoutGraph, uint64 revision) {
+            renderer::RenderGraphReport report;
+            return poll(inoutGraph,
+                        inoutGraph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                          {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                          {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                          revision,
+                                          renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                          report,
+                                          &inputs,
+                                          revision));
+        };
+        REQUIRE(poll(fixture.Graph,
+                     fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(update(fixture.Graph, 1) == rhi::RasterStatus::Ready);
+        rhi::TextureHandle output;
+        rhi::TextureAspect aspect;
+        REQUIRE(fixture.Graph.GetExportAllocation(0, output, aspect) == rhi::RasterStatus::Ready);
+        renderer::Renderer compositor;
+        REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                           shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+        renderer::ViewMapping mapping;
+        REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                             {0, 0, WIDTH, HEIGHT},
+                                             WIDTH,
+                                             HEIGHT,
+                                             mapping) == rhi::RasterStatus::Ready);
+        renderer::Presentation presentation;
+        REQUIRE(compositor.PreparePresentation(output, mapping, presentation) == rhi::RasterStatus::Ready);
+        const auto render = [&]() {
+            REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+            REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+            REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+            const rhi::RasterStatus status = fixture.Graph.ConfirmSubmission(completion);
+            REQUIRE((status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending));
+            REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+        };
+        render();
+        images[profile] = fixture.Pixels;
+
+        // A control image that contradicts its size is refused, and the accepted terrain stays drawable.
+        const uint8 storedCells = control[scene_format::TERRAIN_CONTROL_MAGIC.GetSize()];
+        control[scene_format::TERRAIN_CONTROL_MAGIC.GetSize()] = static_cast<uint8>(storedCells + 1);
+        CHECK(update(fixture.Graph, 2) != rhi::RasterStatus::Ready);
+        CHECK(fixture.Graph.GetDrawableSceneRevision() == 1);
+        render();
+        CHECK(fixture.Pixels == images[profile]);
+        control[scene_format::TERRAIN_CONTROL_MAGIC.GetSize()] = storedCells;
+        CHECK(update(fixture.Graph, 3) == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels == images[profile]);
+
+        // Lit programs cooked before terrain layers would draw another surface, so the graph names the cause instead.
+        programs.HasTerrainLayers = false;
+        renderer::RenderGraph older;
+        REQUIRE(poll(older, older.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+                rhi::RasterStatus::Ready);
+        CHECK(update(older, 1) == rhi::RasterStatus::Unsupported);
+        CHECK(older.GetLastRejection() == renderer::RenderGraphSceneRejection::TerrainLayers);
+    }
+    int32 largest = 0;
+    uint8 lowest = 255;
+    uint8 highest = 0;
+    for (uint32 y = HEIGHT / 4; y < HEIGHT * 3 / 4; ++y)
+    {
+        for (uint32 x = WIDTH / 4; x < WIDTH * 3 / 4; ++x)
+        {
+            for (usize channel = 0; channel + 1 < CHANNELS; ++channel)
+            {
+                const usize byte = GetPixel(x, y) + channel;
+                const int32 difference = int32{images[0][byte]} - int32{images[1][byte]};
+                largest = math::Max(largest, difference < 0 ? -difference : difference);
+                lowest = math::Min(lowest, images[1][byte]);
+                highest = math::Max(highest, images[1][byte]);
+            }
+        }
+    }
+    // The G-buffer stores RGBA16F attributes; two codes is this suite's forward and deferred tolerance.
+    CHECK(largest <= 2);
+    // The comparison covers a varied image.
+    CHECK(highest - lowest > 40);
 }
 
 TEST_CASE("default clustered deferred output feeds a bilinear pass",

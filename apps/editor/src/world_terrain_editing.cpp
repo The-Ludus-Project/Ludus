@@ -10,6 +10,7 @@
 #include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_geography.h"
+#include "internal/world_terrain_layers.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
@@ -95,6 +96,7 @@ public:
           Import(new QPushButton(QStringLiteral("Choose Height Source…"), this)), HeightmapInfo(new QLabel(this)),
           FlipX(new QCheckBox(QStringLiteral("Flip X"), this)), FlipZ(new QCheckBox(QStringLiteral("Flip Z"), this)),
           PaintSurface(new QCheckBox(QStringLiteral("Paint surface materials"), this)),
+          LayeredMaterials(new QCheckBox(QStringLiteral("Layered materials"), this)),
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Water(new WorldTerrainWaterEditor(this)),
           Repair(new QPushButton(this)), Sculpt(new QComboBox(this)), PaintMaterial(new QComboBox(this)),
           PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)), BrushRadius(new QDoubleSpinBox(this)),
@@ -181,6 +183,20 @@ public:
         MaterialInfo->setWordWrap(true);
         MaterialInfo->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         mForm->addRow(MaterialInfo);
+        LayeredMaterials->setObjectName(QStringLiteral("worldTerrainLayeredMaterials"));
+        LayeredMaterials->setToolTip(
+            QStringLiteral("Tile a texture set over each material instead of the baked colour. Raster only."));
+        mForm->addRow(LayeredMaterials);
+        LayerBindings = new QPlainTextEdit(this);
+        LayerBindings->setObjectName(QStringLiteral("worldTerrainLayerBindings"));
+        LayerBindings->setAccessibleName(QStringLiteral("Material layers JSON"));
+        LayerBindings->setToolTip(
+            QStringLiteral("Per material ID: repeatMetres, normalScale, projection (Planar or Cliff) and optional "
+                           "baseColor, normal and roughness texture IDs from the World's preview assets. Omitted "
+                           "textures use built-in tiles."));
+        LayerBindings->setMinimumHeight(fontMetrics().lineSpacing() * RULE_LINES);
+        LayerBindings->setTabChangesFocus(true);
+        mForm->addRow(LayerBindings);
         addField(QStringLiteral("snowLine"), QStringLiteral("Snow line (m)"));
         Rivers->setObjectName(QStringLiteral("worldTerrainRivers"));
         mForm->addRow(Rivers);
@@ -300,6 +316,13 @@ public:
             }
         }
         const QSignalBlocker rulesBlock(Rules);
+        const QSignalBlocker layeredBlock(LayeredMaterials);
+        const QSignalBlocker bindingsBlock(LayerBindings);
+        const QJsonObject layers = recipe.value(TERRAIN_LAYERS_FIELD).toObject();
+        LayeredMaterials->setChecked(recipe.contains(TERRAIN_LAYERS_FIELD));
+        LayerBindings->setPlainText(layers.isEmpty() == true
+                                        ? QString()
+                                        : QString::fromUtf8(QJsonDocument(layers).toJson(QJsonDocument::Indented)));
         const QJsonObject rules = recipe.value(TERRAIN_RULES_FIELD).toObject();
         Rules->setPlainText(rules.isEmpty() == true
                                 ? QString{}
@@ -413,6 +436,8 @@ public:
         const bool canInspect = hasSurface == true && hasRules == true;
         mForm->setRowVisible(Example, hasSurface == true && hasRules == false);
         mForm->setRowVisible(Rules, hasSurface);
+        mForm->setRowVisible(LayeredMaterials, hasSurface);
+        mForm->setRowVisible(LayerBindings, hasSurface == true && LayeredMaterials->isChecked() == true);
         mForm->setRowVisible(MaterialInfo, canInspect);
         mForm->setRowVisible(PickHeight, brush == TerrainBrush::Flatten || canInspect == true);
         PickHeight->setText(brush == TerrainBrush::Flatten ? QStringLiteral("Pick from surface")
@@ -491,6 +516,24 @@ public:
             }
             recipe.insert(TERRAIN_RULES_FIELD, document.object());
         }
+        // Plain terrain has no materials to layer, so its bindings leave with the painted surface.
+        if (PaintSurface->isChecked() == false || LayeredMaterials->isChecked() == false)
+        {
+            recipe.remove(TERRAIN_LAYERS_FIELD);
+        }
+        else
+        {
+            QJsonParseError error;
+            const QJsonDocument document = QJsonDocument::fromJson(LayerBindings->toPlainText().toUtf8(), &error);
+            if (document.isObject() == false)
+            {
+                Status->setText(QStringLiteral("Enter a material layers JSON object. Check byte %1, or turn Layered "
+                                               "materials off and on to restore the built-in tiles.")
+                                    .arg(error.offset));
+                return false;
+            }
+            recipe.insert(TERRAIN_LAYERS_FIELD, document.object());
+        }
         Water->WriteRecipe(recipe);
         SetTerrainRecipeVersion(recipe);
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
@@ -549,6 +592,32 @@ public:
         }
         outRecipe = foundation::Move(recipe);
         return true;
+    }
+
+    /// Fill the rules with a meadow, outcrop and snow profile.
+    void StartRules()
+    {
+        Rules->setPlainText(QStringLiteral(R"({
+  "seed": 42,
+  "rules": [
+    {"name":"Meadow","material":1,"weight":1,"slope":[0,0.45,0.3]},
+    {"name":"Outcrop","material":3,"weight":2,"slope":[0.65,100,0.3],"variation":0.15},
+    {"name":"Sheltered snow","material":5,"weight":3,"altitude":[5,128,1],"facingDegrees":0,"aspect":[0,65,30],"curvature":[-10,0,0.1]}
+  ]
+})"));
+    }
+
+    /// Restore the built-in layers. Layers blend named rules, so a terrain without any also gets the example ones.
+    void StartLayers()
+    {
+        if (Rules->toPlainText().trimmed().isEmpty() == true)
+        {
+            const QSignalBlocker block(Rules);
+            StartRules();
+        }
+        const QSignalBlocker block(LayerBindings);
+        LayerBindings->setPlainText(
+            QString::fromUtf8(QJsonDocument(MakeDefaultTerrainLayers()).toJson(QJsonDocument::Indented)));
     }
 
     void SetHeightSource(const QJsonObject& source, bool hasSampledSource)
@@ -646,6 +715,8 @@ public:
         FlipZ->setEnabled(isPending == false);
         PaintSurface->setEnabled(isPending == false);
         Rules->setEnabled(isPending == false);
+        LayeredMaterials->setEnabled(isPending == false);
+        LayerBindings->setEnabled(isPending == false);
         Example->setEnabled(isPending == false);
         Rivers->setEnabled(isPending == false);
         Water->setEnabled(isPending == false);
@@ -748,6 +819,8 @@ public:
     QCheckBox* FlipX;
     QCheckBox* FlipZ;
     QCheckBox* PaintSurface;
+    QCheckBox* LayeredMaterials;
+    QPlainTextEdit* LayerBindings;
     QPlainTextEdit* Rules;
     QPushButton* Example;
     QLabel* MaterialInfo;
@@ -898,16 +971,17 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->PaintSurface, &QCheckBox::toggled, this, changePresentation);
     connect(panel->Rules, &QPlainTextEdit::textChanged, this, changePresentation);
     connect(panel->Example, &QPushButton::clicked, this, [panel]() {
-        panel->Rules->setPlainText(QStringLiteral(R"({
-  "seed": 42,
-  "rules": [
-    {"name":"Meadow","material":1,"weight":1,"slope":[0,0.45,0.3]},
-    {"name":"Outcrop","material":3,"weight":2,"slope":[0.65,100,0.3],"variation":0.15},
-    {"name":"Sheltered snow","material":5,"weight":3,"altitude":[5,128,1],"facingDegrees":0,"aspect":[0,65,30],"curvature":[-10,0,0.1]}
-  ]
-})"));
+        panel->StartRules();
         panel->Rules->setFocus();
     });
+    connect(panel->LayeredMaterials, &QCheckBox::toggled, this, [panel, changePresentation](bool isChecked) {
+        if (isChecked == true)
+        {
+            panel->StartLayers();
+        }
+        changePresentation();
+    });
+    connect(panel->LayerBindings, &QPlainTextEdit::textChanged, this, changePresentation);
     connect(panel->Rivers, &QCheckBox::toggled, this, [panel, changePresentation]() {
         panel->Water->StopPlacing();
         changePresentation();

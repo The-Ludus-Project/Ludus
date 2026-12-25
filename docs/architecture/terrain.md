@@ -452,16 +452,49 @@ decal does not close a physical hole.
 ### Layered materials in World
 
 The [World raster integration](https://github.com/The-Ludus-Project/Ludus/issues/3581)
-is proposed. The [static adapter](../modules/graphics/terrain.md) demonstrates
-repeating colour and patch weights. A cooked cliff atlas also remains a
-valid imported asset. Neither demonstrates layered shading in a navigable World.
+draws one opt-in layer set per terrain in the standard lit material. The
+[Editor guide](../development/editor-workspace.md) lists its controls. The
+separate [static adapter](../modules/graphics/terrain.md) still blends
+albedo only. Imported meshes and terrains without layers keep their materials.
 
-Resolve the same accepted patch palette, painted weights and material revision
-in Editor, Play and the installed player. Each layer binds a physical repeat
-length, base colour, tangent normal, roughness, optional occlusion and a
-projection policy. Validate the texture set, colour spaces and positive repeat
-length at cook time. Report a missing binding with the material and patch.
-Keep ordinary mesh UV materials compatible.
+A layered material samples three images in the existing base colour, surface
+and emission slots, so it adds no binding, vertex attribute or pass:
+
+- The **colour atlas** (sRGB) and **surface atlas** (linear normal,
+  roughness and metallic) hold one 256-texel tile per layer with a wrapped
+  32-texel gutter. The gutter keeps filtering inside the tile through mip
+  level 5. Coarser footprints fade to the recorded tile mean over three levels.
+- The **control image** holds the layer records, one palette and weight block
+  per patch, and the broad tint. Adjacent patches store their shared samples
+  twice, so a seam blends equal weights even when the same material uses
+  different channels. The shader reads the palette and records without
+  filtering and interpolates weights only inside one patch.
+
+[`terrain_layers.h`](https://github.com/The-Ludus-Project/Ludus/blob/develop/modules/content/scene_format/include/ludus/content/scene_format/terrain_layers.h)
+owns the layout, writers and validation. [LUSCN v22](content-resources.md)
+stores the texture indices. The bundle also keeps the baked colour for
+consumers that cannot blend layers. Reference transport and ray queries
+reject layered terrain with a repair instead of approximating it.
+
+Weights and palettes come from the accepted `TryBuildTerrainPatchPalettes`
+result, so layers never change heights, collision, paint or physical IDs.
+Composition reports a missing or non-square texture with the material, its
+patches and the repair, and the last accepted view stays drawable.
+
+#### Declared limits
+
+These limits were fixed before the first timing run. A miss is recorded as a
+miss and keeps the profile opt-in.
+
+| Quantity | Limit |
+| --- | --- |
+| Texture samples per pixel | 10 with planar layers, 26 when all four layers use the cliff projection |
+| Added raster or compute passes | 0 |
+| Resident layer textures, with mips | 10 MiB per terrain at any admitted area |
+| Largest layer upload for one replacement | 10 MiB |
+| Added raster GPU p95, Apple M5 Metal, 1280 × 960 | 1 ms, with a 16.67 ms frame, as in the [projection trial](../modules/graphics/terrain.md#repeat-the-metal-comparison) |
+| Added raster GPU p95, Intel UHD 620 Vulkan, 1280 × 720 | 5 ms, with a 33.33 ms frame |
+| Same visible footprint at four times the total area | At most 10% more raster p95 |
 
 | Scale | Shading input | Cost control |
 | --- | --- | --- |

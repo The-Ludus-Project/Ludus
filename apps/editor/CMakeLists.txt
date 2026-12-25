@@ -1091,6 +1091,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_water_editor.cpp
     src/internal/world_terrain_waterways.h
     src/world_terrain_waterways.cpp
+    src/internal/world_terrain_layers.h
+    src/world_terrain_layers.cpp
     src/internal/world_terrain_materials.h
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
@@ -1894,6 +1896,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_ambience_picker_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
+        tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_terrain_stroke_tests.cpp
@@ -2154,6 +2157,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_compile_patch_seam_graph(ludus_editor_tests "${editor_forward_source}")
         target_sources(ludus_editor_tests PRIVATE tests/patch_seam_viewport_tests.cpp
             tests/terrain_material_trial.cpp
+            tests/terrain_layers_trial.cpp
             tests/terrain_motion_viewport_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE ludus_graphics_terrain_test_fixtures)
         target_compile_definitions(ludus_editor_tests PRIVATE

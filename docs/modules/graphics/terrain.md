@@ -429,6 +429,27 @@ Every frame p95 met the 60 Hz target. Run 2 exceeded the additional
 raster allowance. Retain UVs by default and remeasure on the intended
 scene and device before enabling this on large surfaces.
 
+### Measure layered terrain
+
+The World raster path blends [layered materials](../../architecture/terrain.md#layered-materials-in-world)
+in the standard lit material, separately from the static adapter above. On
+Linux with a Vulkan desktop session, build the Editor tests and native player
+trial, then choose a fresh output directory:
+
+```bash
+build=out/build/linux-clang-development
+cmake --build "$build" --target ludus_editor_tests ludus_terrain_player_trial
+python3 tests/sdk_consumer/cliff_world/layers_trial.py "$build" out/layers-trial --platform wayland
+```
+
+The trial saves and reopens five Worlds with one steep band, a painted snow
+stroke across a four-patch corner and fixed lighting: baked, all planar, all
+cliff, the default mix, and the default mix on four times the area. It saves
+Lit, Albedo, Normal, Roughness and Depth views from the live viewport, one
+frame through the default project graph, and the player's frame and GPU
+timings at 1280 × 720. `results.json` holds the p95 of 100 frames per run after
+ten warmup frames. The Worlds run interleaved, so a clock change affects each.
+
 ## Limits and status
 
 | Limit | Value |

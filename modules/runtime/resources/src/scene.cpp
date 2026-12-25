@@ -1,6 +1,7 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/math/projection.hpp>
@@ -121,6 +122,51 @@ bool IsNonzero(const math::Vector3& value) noexcept
 bool IsTextureReference(uint32 texture, uint32 textureCount) noexcept
 {
     return texture == format::NO_TEXTURE || texture < textureCount;
+}
+/// Read the LUSCN v22 TerrainLayerMapsRecord that follows a material's cliff repeat and check its three images, so a
+/// shader never reads an absent layer or a weight outside its patch.
+bool ReadTerrainLayerMaps(Reader& inoutReader,
+                          const foundation::Array<SceneTexture>& textures,
+                          SceneMaterial& inoutMaterial) noexcept
+{
+    if (inoutReader.Read(inoutMaterial.TerrainColorAtlas) == false ||
+        inoutReader.Read(inoutMaterial.TerrainSurfaceAtlas) == false ||
+        inoutReader.Read(inoutMaterial.TerrainControl) == false)
+    {
+        return false;
+    }
+    if (inoutMaterial.TerrainColorAtlas == format::NO_TEXTURE &&
+        inoutMaterial.TerrainSurfaceAtlas == format::NO_TEXTURE && inoutMaterial.TerrainControl == format::NO_TEXTURE)
+    {
+        return true;
+    }
+    if (inoutMaterial.TerrainColorAtlas >= textures.GetSize() ||
+        inoutMaterial.TerrainSurfaceAtlas >= textures.GetSize() || inoutMaterial.TerrainControl >= textures.GetSize() ||
+        inoutMaterial.CliffRepeatMetres > 0 ||
+        inoutMaterial.Scattering.Model != format::MaterialModel::MetallicRoughness ||
+        inoutMaterial.IsAlphaMasked == true || inoutMaterial.SurfaceTexture != format::NO_TEXTURE ||
+        inoutMaterial.EmissionTexture != format::NO_TEXTURE)
+    {
+        return false;
+    }
+    const SceneTexture& control = textures[inoutMaterial.TerrainControl];
+    format::TerrainLayerDimensions dimensions;
+    if (format::TryReadTerrainControl({control.Pixels.GetData(), control.Pixels.GetSize()},
+                                      control.Width,
+                                      control.Height,
+                                      dimensions) == false)
+    {
+        return false;
+    }
+    const uint32 atlasHeight = format::GetTerrainAtlasHeight(dimensions.LayerCount);
+    for (const uint32 index : {inoutMaterial.TerrainColorAtlas, inoutMaterial.TerrainSurfaceAtlas})
+    {
+        if (textures[index].Width != LUDUS_TERRAIN_LAYER_ATLAS_WIDTH || textures[index].Height != atlasHeight)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 /// Read a v6 vertex tangent: handedness +1/-1 with a direction not parallel to the
 /// vertex normal, or all zero.
@@ -463,24 +509,33 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
                     return Status::Failed;
                 }
             }
+            if (format::HasTerrainLayerMaps(version) == true &&
+                ReadTerrainLayerMaps(reader, scene.Textures, material) == false)
+            {
+                return Status::Failed;
+            }
             material.HasSourceMaterial = true;
         }
     }
     // Surface maps are linear data; a texture cannot also be sampled as sRGB colour.
     for (const SceneMaterial& material : scene.Materials)
     {
-        if (material.SurfaceTexture != format::NO_TEXTURE)
+        for (const uint32 linear : {material.SurfaceTexture, material.TerrainSurfaceAtlas, material.TerrainControl})
         {
-            scene.Textures[material.SurfaceTexture].IsLinear = true;
+            if (linear != format::NO_TEXTURE)
+            {
+                scene.Textures[linear].IsLinear = true;
+            }
         }
     }
     for (const SceneMaterial& material : scene.Materials)
     {
-        if ((material.Texture != format::NO_TEXTURE && scene.Textures[material.Texture].IsLinear == true) ||
-            (material.EmissionTexture != format::NO_TEXTURE &&
-             scene.Textures[material.EmissionTexture].IsLinear == true))
+        for (const uint32 color : {material.Texture, material.EmissionTexture, material.TerrainColorAtlas})
         {
-            return Status::Failed;
+            if (color != format::NO_TEXTURE && scene.Textures[color].IsLinear == true)
+            {
+                return Status::Failed;
+            }
         }
     }
     usize vertexTotal = 0;

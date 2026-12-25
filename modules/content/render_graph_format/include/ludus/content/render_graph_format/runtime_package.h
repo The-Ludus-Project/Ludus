@@ -211,6 +211,8 @@ inline constexpr foundation::uint32 DRAW_SELECTION_PACKAGE_VERSION = 53;
 inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 54;
 /// First package carrying the spatial antialiasing mode of each pass.
 inline constexpr foundation::uint32 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55;
+/// First package whose authored lit stages sample layered terrain materials.
+inline constexpr foundation::uint32 TERRAIN_LAYER_PACKAGE_VERSION = 56;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

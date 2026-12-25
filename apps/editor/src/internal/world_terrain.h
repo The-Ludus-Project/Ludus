@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/render_scene.h"
+#include "internal/world_terrain_layers.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_waterways.h"
@@ -93,6 +94,10 @@ struct TerrainBuild final
     QImage BaseColor;
     /// Linear mean of BaseColor's RGB, for consumers that sample no texture.
     foundation::math::Vector3 BaseColorMean{1, 1, 1};
+    /// Authored layer bindings. When enabled, ComposeTerrainLayers replaces BaseColor by tiled layers and Tint.
+    TerrainLayerSet Layers;
+    /// Linear broad tint and riverbed cover over the mesh UVs, for ComposeTerrainLayers; null for a Plain surface.
+    QImage Tint;
     /// Water over carved channels, in the terrain's local space; empty without rivers or water.
     PreviewMesh Water;
     /// River lines, shores and exclusions; empty unless Carve rivers applies a waterways payload.
