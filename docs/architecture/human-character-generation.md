@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0, H1, H2 and H5 implemented, H3, H4 and H6–H8 proposed.** Start with one full-body human family. An artist should
+**H0, H1, H2, H3 and H5 implemented, H4 and H6–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,8 +15,8 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2 and [rig a body](#rig-a-body) with H5. Combined body and face cooks and surfaces remain to be built. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Use the separate H0 fixture for proportions. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3 and [rig a body](#rig-a-body) with H5. Combined body and face cooks remain to be built. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -509,21 +509,181 @@ warm. Failed edits preserve the accepted face.
 
 H2 shapes faces on the neutral H0 body. Cooking a shaped body and face
 together is [H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623).
-The mannequin's features are coarse: its eyes, lids and teeth are named
-points, not separate meshes, until H3 and H4 add those surfaces.
+The H2 cook treats the mannequin's eyes, lids and teeth as named points.
+[H3](#h3-surfaces) builds visible surfaces on them.
 
 ### H3 Surfaces
 
-Bind skin colour, local pigment masks, roughness and normal detail to a
-declared UV revision. Specify colour encoding for colour maps and linear
-sampling for masks. Use the [skin material](scene-source-format.md#skin)
-at real scale. Give each eye its own iris assignment and keep tooth and gum
-slots distinct. Resolve choices independently of face shape and game roles.
+An appearance gives an accepted face its skin tone, local skin details, two
+irises, teeth and gums. It fills five material slots: **Skin**, **Eye left**,
+**Eye right**, **Teeth** and **Gums**. Left and right are the person's own.
+Choices never depend on the face shape or on a game role.
 
-Compare fixed-light portraits with a marked asymmetric iris and a detail
-crossing a UV seam. Inspect the saved slot IDs, map digests and orientation.
-Change pigment alone and verify that geometry stays shared. Record the
-render graph and its supported lobes when comparing the portrait fixture.
+![Four views of the generated human in the default graph. Front portrait: hazel right eye, blue left eye and a mole on the left cheek. Eye close-up: an orange fleck below the left pupil. Back of the head: one unbroken birthmark across a texture seam. Front portrait with a darker skin tone and the same shape, eyes and marks.](../assets/characters/generated-human-surfaces.jpg)
+
+#### Choose an appearance
+
+To look at the result, open the [generated human](scene-source-format.md#generated-human)
+World in the Editor. To make another one, write an appearance recipe:
+
+```json
+{
+  "schema": 1,
+  "skin": {"tone": "tone-2", "details": {"flush": 0.6, "freckles": 0.8, "birthmarks": 1}},
+  "eyes": {"left": "blue-marked", "right": "hazel"},
+  "teeth": "natural",
+  "gums": "rose"
+}
+```
+
+Then export the face with it. The recipes are relative to the family
+directory and the output directory must exist:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_export_human
+mkdir -p out/human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_export_human tests/scenes/characters/neutral-human faces/a.json appearances/marked.json out/human
+```
+
+The command prints each slot's choice and the measured seams, and writes:
+
+- `human.gltf` and `human.bin`, with one mesh and one named material per
+  slot, a fixed key, fill and back light and a portrait camera.
+- Five PNG textures: skin colour, roughness and normals, and the two eyes.
+- `appearance.json`, the resolved record. It holds every slot's choice,
+  factors, mesh digest and texture digests, the eye parameters, and the
+  digests of the face, rig inputs and geometry the appearance was bound to.
+- `LICENSE.txt`, copied from the family directory.
+
+In World, choose **Import scene…** and select `human.gltf`. glTF has no skin
+or eye model, so use [Make Skin](../development/editor-workspace.md#make-a-slot-skin)
+on the **Skin** slot and [Make Eye](../development/editor-workspace.md#make-a-slot-an-eye)
+on both eyes, and enter the scattering distances and eye parameters from
+`appearance.json`. After exporting again to the same directory, reimport the
+scene. The original slots
+[keep these overrides](../development/best-effort-scene-import.md#what-world-saves-on-reimport)
+and take the new textures.
+
+Append `--pose poses/jaw-open.json` to export a transient expression with
+the same textures. The pose is not saved in the appearance.
+
+A rejected export prints the cause and the repair, and leaves the output
+directory as it was. For example, without `maps/skin-freckles.pgm` it names
+the **Skin** slot, the map and the file, and offers `skin.details.freckles`
+at 0 until the file is restored.
+
+#### Surface inputs
+
+`surface.json` (revision 1, 4,472 bytes, SHA-256 `df18300f…e8e3e199`) belongs
+to one family, face and topology revision. It declares:
+
+- The skin UV revision `skin-atlas-v1` with the digest of
+  `surface-mesh.json`, and the eye UV revision `eye-front-projection-v1`.
+- Eight texture maps, each with its file, UV revision, encoding, size,
+  channels and SHA-256. Colour maps are `srgb`. Masks, roughness and normals
+  are `linear`. A map with the wrong encoding for its use is rejected.
+- Six skin tones with a linear base colour and a
+  [scattering distance in metres](scene-source-format.md#skin), three
+  details with a mask and a tint, three irises, two tooth and two gum
+  choices, and the shared eye parameters.
+- The tolerances in the table below.
+
+`surface-mesh.json` (84,991 bytes, SHA-256 `b095dcd2…430c7c75`) cuts the H0
+mesh into seven atlas charts and opens the eyes and mouth. Each vertex is an H0
+vertex or feature plus small offsets, so the surface follows every H2 edit
+and expression. The head is mapped at 1.2 mm per texel and the body at
+7.1 mm. No triangle is mirrored or overlaps another.
+
+`generate_surfaces.py` in the same directory builds both files and paints
+the maps from the H0 mesh, using the Python standard library. Build
+`ludus_generate_human_surfaces` after changing the mesh or the script. The
+`ludus_human_surfaces_current` test rejects stale output. All shapes and
+maps are original Ludus work under the repository MIT license.
+
+Two marks make orientation errors visible. The `birthmarks` mask paints a
+mole on the person's left cheek and a patch on the back of the head that
+crosses the seam between two charts. The `blue-marked` iris has an orange fleck on
+the person's left, below the pupil.
+
+| Limit | Value |
+| --- | ---: |
+| `surface.json` | 16 KiB |
+| `surface-mesh.json` | 256 KiB |
+| Appearance recipe | 4 KiB |
+| Vertices, and triangles, per part | 4,096 |
+| Maps | 32 |
+| Map width and height | 1,024 texels |
+| Skin tones | 16 |
+| Skin details | 4 |
+| Irises | 16 |
+| Tooth choices, and gum choices | 8 |
+
+#### Surface checks
+
+The cook validates every map the recipe uses, then the layout, geometry and
+textures. Measured values cover the four fixture faces with the three
+fixture appearances:
+
+| Check | Fixture tolerance | Measured | Report |
+| --- | ---: | ---: | --- |
+| Map supplied, unchanged, on the slot's UV revision and in the right encoding | — | — | Missing map, changed map, wrong UV revision or wrong encoding |
+| Skin texture scale on the neutral family | 0.15–7 m per UV unit | 0.192–6.28 | UV scale |
+| Signed UV area, and overlap between triangles | > 0, none | > 0, none | Mirrored or overlapping UV |
+| Colour step across a UV seam, as a fraction of the encoded range | ≤ 0.01 | 0.0030 | UV seam |
+| Roughness step across a UV seam | ≤ 0.03 | 0.0192 | UV seam |
+| Normal direction step across a UV seam | ≤ 2° | 0.635° | UV seam |
+| Normal alignment of a shaped triangle with its neutral side | > 0 | 0.465 | Inverted surface |
+
+Seams are compared at five points along each of the 139 seam edges. A
+failing detail, whether its map is missing, stale or steps across a seam, is
+repaired by setting its strength to 0. An unknown tone, iris, tooth or gum
+reports a declared choice, and a strength outside its range reports the
+nearest supported value. A skin roughness, normal or iris map has no recipe
+repair, so the report names the file to restore or repaint. After any
+failure the accepted appearance stays readable.
+
+#### What an edit rebuilds
+
+`TryCookHumanAppearance` runs eight stages. A tone or detail edit re-cooks
+the skin colour and the definition. It reuses the geometry, the rig inputs
+and the other four textures. An iris edit re-cooks that eye, and a tooth or
+gum edit only the definition. A face edit rebuilds the geometry and the
+definition and keeps every texture. Reordered recipe members give the same
+bytes, cold or warm. `TryPoseHumanAppearance` builds the meshes of a
+transient expression without publishing them.
+
+The marked portrait has 2,649 vertices and 4,454 triangles, and its cached
+products take 3.02 MB. In an optimized build on an Apple M5 that was busy with
+other work, the cold cook took a median of 366 ms (p95 661 ms) over 41 runs,
+and the change from `marked.json` to `marked-dark.json` 199 ms (p95 470 ms).
+The process peaked at 22 MiB.
+
+#### Renderer profile
+
+The portraits were checked in World's default clustered deferred graph on Metal
+(Apple M5), under the three fixed directional lights of the export: 3.6 lux key,
+1.4 lux fill and 2.4 lux back.
+
+| Slot | Material model in this profile | Map use |
+| --- | --- | --- |
+| Skin | [Skin](renderer-systems.md#raster-skin-diffusion): dielectric specular and diffuse, with the diffuse light spread by the tone's scattering distance | sRGB colour, linear roughness and normals |
+| Eye left, Eye right | [Eye](renderer-systems.md#raster-eye): refracting cornea over a recessed iris | sRGB colour, mapped by the eye's own front projection |
+| Teeth, Gums | Metallic-roughness dielectric | None; colour and roughness factors |
+
+The views cover the front, eyes, three-quarter, back and whole body, the
+darker tone and the open jaw. The eyes, mole and fleck are on their authored
+sides, the birthmark is unbroken across its seam, and no part shows its
+inner side. Hard key-light shadows and faint shadow stripes at the temple
+follow the coarse facets.
+
+Other raster profiles and ray previews shade the skin and eyes with their
+metallic-roughness surface. The CPU and GPU reference captures carry skin
+diffusion, but shade the eye without its cornea.
+
+H3 covers the head and body surface of the H0 mannequin, whose coarse shape
+stays visible. The textures are 512 texels wide, and the skin has no pore
+detail, tear line, tongue or per-region scattering. Hair and lashes are
+[H4](#h4-hair-and-facial-parts).
 
 ### H4 Hair and facial parts
 

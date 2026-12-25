@@ -1,7 +1,9 @@
 # Ludus::RuntimeSequenceCapture: camera-only sequence capture preflight, the one-frame-in-flight
 # image runner with its committed-frame manifest, and the raster producer over RasterViewport
 # (docs/architecture/sequencer-cinematics.md). Native only; no Qt or editor dependency.
-add_library(ludus_runtime_sequence_capture STATIC src/plan.cpp src/runner.cpp src/raster.cpp src/png_encoder.cpp)
+add_library(ludus_runtime_sequence_capture STATIC src/plan.cpp src/runner.cpp src/raster.cpp
+    "$<TARGET_OBJECTS:ludus_png_encoder>")
+target_include_directories(ludus_runtime_sequence_capture PRIVATE "${PROJECT_SOURCE_DIR}/modules/content/png/src")
 add_library(Ludus::RuntimeSequenceCapture ALIAS ludus_runtime_sequence_capture)
 set_target_properties(ludus_runtime_sequence_capture PROPERTIES EXPORT_NAME RuntimeSequenceCapture)
 target_sources(ludus_runtime_sequence_capture PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
@@ -19,7 +21,8 @@ install(TARGETS ludus_runtime_sequence_capture EXPORT LudusTargets ARCHIVE DESTI
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_runtime_sequence_capture_tests tests/plan_tests.cpp tests/runner_tests.cpp)
-    target_include_directories(ludus_runtime_sequence_capture_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(ludus_runtime_sequence_capture_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${PROJECT_SOURCE_DIR}/modules/content/png/src")
     target_link_libraries(ludus_runtime_sequence_capture_tests PRIVATE Ludus::RuntimeSequenceCapture
         Ludus::SequenceContent Ludus::FoundationParsingJson ludus_test_files Catch2::Catch2WithMain)
     target_compile_definitions(ludus_runtime_sequence_capture_tests PRIVATE

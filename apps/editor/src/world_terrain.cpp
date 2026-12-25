@@ -2,6 +2,7 @@
 
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_materials.h"
+#include "internal/world_terrain_routes.h"
 #include "internal/world_terrain_sampled_heights.h"
 
 #include "internal/render_scene.h"
@@ -38,6 +39,7 @@ constexpr int32 SCULPT_TERRAIN_VERSION = 3;
 constexpr int32 PAINTED_TERRAIN_VERSION = 5;
 constexpr int32 RULED_TERRAIN_VERSION = 6;
 constexpr int32 WATERWAYS_TERRAIN_VERSION = 7;
+constexpr int32 ROUTES_TERRAIN_VERSION = 8;
 constexpr QLatin1StringView PAINT_STROKES_FIELD("paintStrokes");
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
@@ -144,6 +146,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(TERRAIN_ROUTES_FIELD) == true)
+    {
+        return ROUTES_TERRAIN_VERSION;
+    }
     if (recipe.contains(TERRAIN_WATERWAYS_FIELD) == true)
     {
         return WATERWAYS_TERRAIN_VERSION;
@@ -348,7 +354,10 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
             (isPaint == true ? inoutPayload.Paint : inoutPayload.Strokes).append(Move(stroke));
         }
     }
+    // The build ignores planned routes; reading them here only refuses a payload the editor cannot show.
+    TerrainRouteSettings routes;
     return ReadTerrainWaterways(recipe, inoutPayload.Waterways, outError) == true &&
+           ReadTerrainRoutes(recipe, routes, outError) == true &&
            ReadTerrainRules(recipe, inoutPayload.Materials, outError);
 }
 
@@ -535,7 +544,8 @@ qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
            static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(TERRAIN_RULES_FIELD)) +
-           static_cast<qsizetype>(recipe.contains(TERRAIN_WATERWAYS_FIELD));
+           static_cast<qsizetype>(recipe.contains(TERRAIN_WATERWAYS_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(TERRAIN_ROUTES_FIELD));
 }
 
 void SetTerrainRecipeVersion(QJsonObject& inoutRecipe)
@@ -942,6 +952,7 @@ bool BuildTerrainParts(const QJsonObject& recipe,
         BuildTerrainWaterMesh(grid, mesh.Positions, mesh.Uvs, water, build.Water);
     }
     build.Mesh = Move(mesh);
+    build.WaterLevels = Move(water);
     build.Grid = grid;
     outBuild = Move(build);
     return true;
@@ -1004,6 +1015,12 @@ bool BuildTerrainMesh(const QJsonObject& recipe,
     outMesh = Move(build.Mesh);
     outGrid = build.Grid;
     return true;
+}
+
+bool BuildTerrainGround(const QJsonObject& recipe, TerrainBuild& outBuild, QString& outError)
+{
+    content::terrain::TerrainWaterwayConflict conflict;
+    return BuildTerrainParts(recipe, false, outBuild, conflict, outError);
 }
 
 bool FindTerrainWaterConflict(const QJsonObject& recipe, content::terrain::TerrainWaterwayConflict& outConflict)

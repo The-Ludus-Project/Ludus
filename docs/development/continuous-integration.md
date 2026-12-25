@@ -565,7 +565,9 @@ validated batch appears within the scan bound, develop is treated as open. If
 GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
 instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
-soon as it reaches `develop`.
+soon as it reaches `develop`. A batch in which only **Ubuntu Clang** failed, because the
+batch was cancelled by hand or a job found no runner, rejected nothing: the gate then
+uses the batch before it.
 
 | Develop | Pull request | Result |
 | --- | --- | --- |
@@ -1059,7 +1061,8 @@ and exactly one failed assertion, the one the compiler failure aborted, runs onc
 in a new process, with a warning annotation. Every other failure is final, including a
 parity failure beside a compiler failure, and a case that fails again fails the job. A new
 native job reaches batches only after promotion, so `ci_scope.py` lists it in
-`PENDING_PROMOTION_JOBS` until `main` defines it; a test reports when to remove it.
+`PENDING_PROMOTION_JOBS` until `main` defines it; a test then warns that the entry can
+go. It does not fail, because promotion alone makes the entry stale.
 The nightly analyzer uses an explicit status
 condition so a sanitizer failure does not suppress its evidence; cancelling the
 workflow still stops it. All required results remain part of the promotion gate.

@@ -1,5 +1,5 @@
 #include "capture_fixture.h"
-#include "internal/png_encoder.h"
+#include "png_encoder.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/array.hpp>
@@ -445,7 +445,7 @@ TEST_CASE("The PNG encoder writes checksummed chunks around stored rows", "[sequ
 {
     constexpr uint32 IEND_CRC = 0xAE426082U;
     constexpr std::string_view IEND = "IEND";
-    CHECK(detail::UpdateCrc32(0, {reinterpret_cast<const uint8*>(IEND.data()), IEND.size()}) == IEND_CRC);
+    CHECK(ludus::content::png::UpdateCrc32(0, {reinterpret_cast<const uint8*>(IEND.data()), IEND.size()}) == IEND_CRC);
 
     constexpr uint32 IMAGE_WIDTH = 2;
     constexpr uint32 IMAGE_HEIGHT = 2;
@@ -454,24 +454,24 @@ TEST_CASE("The PNG encoder writes checksummed chunks around stored rows", "[sequ
         1, 2, 3, 4, 5, 6, 7, 8, 0xEE, 0xEE, 0xEE, 0xEE, 9, 10, 11, 12, 13, 14, 15, 16, 0xEE, 0xEE, 0xEE, 0xEE,
     };
     usize bytes = 0;
-    REQUIRE(detail::TryGetPngBytes(IMAGE_WIDTH, IMAGE_HEIGHT, bytes) == true);
+    REQUIRE(ludus::content::png::TryGetPngBytes(IMAGE_WIDTH, IMAGE_HEIGHT, bytes) == true);
     foundation::Array<uint8> encoded;
     REQUIRE(encoded.TryResize(bytes) == true);
-    CHECK(detail::TryEncodePng({pixels.GetData(), pixels.GetSize()},
-                               ROW_PITCH,
-                               IMAGE_WIDTH,
-                               IMAGE_HEIGHT,
-                               {encoded.GetData(), encoded.GetSize() - 1}) == false);
-    CHECK(detail::TryEncodePng({pixels.GetData(), pixels.GetSize() - 5},
-                               ROW_PITCH,
-                               IMAGE_WIDTH,
-                               IMAGE_HEIGHT,
-                               {encoded.GetData(), encoded.GetSize()}) == false);
-    REQUIRE(detail::TryEncodePng({pixels.GetData(), pixels.GetSize()},
-                                 ROW_PITCH,
-                                 IMAGE_WIDTH,
-                                 IMAGE_HEIGHT,
-                                 {encoded.GetData(), encoded.GetSize()}) == true);
+    CHECK(ludus::content::png::TryEncodePng({pixels.GetData(), pixels.GetSize()},
+                                            ROW_PITCH,
+                                            IMAGE_WIDTH,
+                                            IMAGE_HEIGHT,
+                                            {encoded.GetData(), encoded.GetSize() - 1}) == false);
+    CHECK(ludus::content::png::TryEncodePng({pixels.GetData(), pixels.GetSize() - 5},
+                                            ROW_PITCH,
+                                            IMAGE_WIDTH,
+                                            IMAGE_HEIGHT,
+                                            {encoded.GetData(), encoded.GetSize()}) == false);
+    REQUIRE(ludus::content::png::TryEncodePng({pixels.GetData(), pixels.GetSize()},
+                                              ROW_PITCH,
+                                              IMAGE_WIDTH,
+                                              IMAGE_HEIGHT,
+                                              {encoded.GetData(), encoded.GetSize()}) == true);
     ScratchDirectory directory;
     const std::string path = directory.Join("image.png");
     REQUIRE(test_support::WriteFile(path, {encoded.GetData(), encoded.GetSize()}) == true);

@@ -74,6 +74,11 @@ point before it has a single building.
    water. Explain detours with distance, climb, cut and fill estimates and
    crossing cost. Give the artist spline controls and junction locks.
    Report when the search budget runs out separately from a known conflict.
+   The Terrain panel does this with
+   [planned roads and trails](../development/editor-workspace.md#plan-roads-and-trails)
+   on one terrain, over the kernel described in
+   [roads and trails](../modules/content/terrain.md#roads-and-trails). Every
+   crossing stays an unverified proposal until step 3 builds it.
 2. **Allocate land** [WB06](https://github.com/The-Ludus-Project/Ludus/issues/3487). Reserve public access, street frontage, farm
    plots, setbacks and landmarks before fitting lots. Bind an entrance
    and style to each occupied lot. Hand building envelopes and interiors to
