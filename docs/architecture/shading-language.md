@@ -1813,7 +1813,9 @@ authored configuration and adds the probe and surface-chart packings (`LUDUS_GRA
 `LUDUS_GRAPH_SURFACE_CHART`). The four resolve recipes share `renderer_deferred_lighting.lusl`: with
 `LUDUS_DEFERRED_MESH_LIGHTS` the lit body shades a G-buffer sample with the near directional cascades, sky visibility
 and the Atmosphere (`LUDUS_ATMOSPHERE_SURFACE`), and `LUDUS_DEFERRED_SKIN` adds the skin resolve's
-`DeferredSkinLightingMain`. LUSL allows one stage interface per module, so the lit body's forward vertex and depth
+`DeferredSkinLightingMain`. `LUDUS_DEFERRED_LIGHTING_VIEW` compiles the diagnostic
+[lighting views](../development/render-graph-authoring.md#lighting-views) and is set only in the two `_view` recipes, which
+have no Slang originals of their own. LUSL allows one stage interface per module, so the lit body's forward vertex and depth
 entries are left out of the resolve, which draws a full-screen triangle. The mesh-light and Atmosphere libraries
 (`renderer_mesh_lights.slang`, `renderer_atmosphere_surface.slang` and the cloud, aurora and transport files they
 include) stay Slang. They read the resolve's bindings, `material` and the lit body's `SurfaceSample` and

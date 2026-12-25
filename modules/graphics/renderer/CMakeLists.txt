@@ -87,8 +87,9 @@ if(LUDUS_SLANG_COMPILER)
         renderer_atmosphere_deferred renderer_atmosphere_sky_directions renderer_atmosphere_sky_visibility
         renderer_atmosphere_environment renderer_atmosphere_environment_probe renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
         renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background
-        renderer_antialiasing)
+        renderer_antialiasing renderer_deferred_lighting_view renderer_atmosphere_deferred_view)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
+        LUDUS_RENDERER_LIGHTING_VIEW_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1
         LUDUS_RENDERER_ANTIALIASING_SHADERS=1)
 else()
