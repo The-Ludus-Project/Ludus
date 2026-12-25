@@ -110,6 +110,26 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(health.is_red)
         self.assertEqual(health.failed_jobs, tuple(sorted(FAILED)))
 
+    def test_a_batch_that_only_lost_jobs_or_was_cancelled_by_hand_proves_nothing(self):
+        gate = job("native / Ubuntu Clang", "failure")
+        # Batch 51670749729: cancelling a run by hand also ends its stop job as cancelled.
+        by_hand = [job("native / Development and SDK", "cancelled", 21) | {"runner_name": "GitHub Actions 18"}, gate,
+                   job(batch_ci.STOP_JOB, "cancelled"), job("Promote validated candidate", "cancelled")]
+        # Batch 51655871011: GitHub found no runner for one job and concluded the run as failed.
+        lost = [job("native / macOS native backends and diagnostics", "cancelled", 22), gate,
+                job("Promote validated candidate", "skipped")]
+        failure = job("native / Editor, shader worker and unit tests", "failure")
+        annotation = {"message": f"The job {batch_ci.ACQUISITION_FAILURE} of type hosted even after multiple attempts"}
+        for conclusion, jobs in (("cancelled", by_hand), ("failure", lost), ("failure", lost[:1])):
+            for extra, expected in (([], 5), ([failure], 7)):
+                with self.subTest(conclusion=conclusion, jobs=len(jobs), latest=expected):
+                    client = FakeGitHub()
+                    client.add_batches((7, conclusion, [*jobs, *extra]), (5, "success", validated_jobs((), True)))
+                    client.responses["check-runs/22/annotations?per_page=50"] = [annotation]
+                    health = develop_health.read_health(client)
+                    self.assertEqual(health.run_id, expected)
+                    self.assertEqual(set(health.failed_jobs) - batch_ci.AGGREGATE_JOBS, {entry["name"] for entry in extra})
+
     def test_cancelled_runs_and_failed_captures_prove_nothing(self):
         # Cancelling a run cancels its promotion job; only a run that ended by itself skips it.
         cancelled = {"id": 3, "conclusion": "cancelled"}

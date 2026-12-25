@@ -181,7 +181,24 @@ def reported_execution_timeouts(client, jobs: list[dict]) -> frozenset[str]:
     return frozenset(timeouts)
 
 
-def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset[str] = frozenset()) -> Health | None:
+def unacquired_suites(client, jobs: list[dict]) -> frozenset[str]:
+    """Return the suite jobs that GitHub cancelled because no hosted runner accepted them."""
+    unacquired = set()
+    for job in jobs:
+        if (split_batch_job(job.get("name")) is None or job.get("conclusion") != "cancelled"
+                or job.get("runner_name") or not isinstance(job.get("id"), int)):
+            continue
+        annotations = client.get(f"check-runs/{job['id']}/annotations?per_page=50")
+        if not isinstance(annotations, list):
+            raise HealthError(f"Job {job['id']} returned no annotation listing.")
+        if any(isinstance(annotation, dict) and batch_ci.ACQUISITION_FAILURE in str(annotation.get("message", ""))
+               for annotation in annotations):
+            unacquired.add(job["name"])
+    return frozenset(unacquired)
+
+
+def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset[str] = frozenset(),
+                   unacquired: frozenset[str] = frozenset()) -> Health | None:
     """Return the health a completed batch run establishes, or None if it validated nothing.
 
     A tick that captured nothing skips every suite; a cancelled run, or one whose
@@ -195,6 +212,10 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
     execution timeout as cancelled, which still rejects the candidate. So does a
     failed suite in a batch that ran to its end: one job that found no runner makes
     GitHub conclude that whole run as cancelled.
+
+    A job that found no runner (unacquired) never ran, so it is not a failure. An
+    aggregate gate also fails when a job it reads was cancelled or found no runner. When
+    nothing else failed, the batch rejected nothing and establishes no health.
     """
     if not isinstance(run.get("id"), int):
         return None
@@ -206,11 +227,14 @@ def classify_batch(run: dict, jobs: list[dict], *, execution_timeouts: frozenset
         if not stopped and not execution_timeouts and not rejected:
             return None
         failed = sorted(execution_timeouts | {job["name"] for job in batch_ci.failed_suite_jobs(suites)})
-        return Health(run["id"], str(run.get("html_url", "")), tuple(failed)) if failed else None
+        return (Health(run["id"], str(run.get("html_url", "")), tuple(failed))
+                if set(failed) - batch_ci.AGGREGATE_JOBS else None)
     ran = [job for job in suites if job.get("conclusion") not in {None, "skipped"}]
     if not ran:
         return None
-    failed = sorted({job["name"] for job in ran if job.get("conclusion") in FAILED_CONCLUSIONS})
+    failed = sorted({job["name"] for job in ran if job.get("conclusion") in FAILED_CONCLUSIONS} - unacquired)
+    if (failed or unacquired) and set(failed) <= batch_ci.AGGREGATE_JOBS:
+        return None
     return Health(run["id"], str(run.get("html_url", "")), tuple(failed))
 
 
@@ -218,7 +242,7 @@ def read_batch(client, run: dict) -> Health | None:
     jobs = list_jobs(client, run["id"])
     if run.get("conclusion") == "cancelled":
         return classify_batch(run, jobs, execution_timeouts=reported_execution_timeouts(client, jobs))
-    return classify_batch(run, jobs)
+    return classify_batch(run, jobs, unacquired=unacquired_suites(client, jobs))
 
 
 def validated_batches(client):
