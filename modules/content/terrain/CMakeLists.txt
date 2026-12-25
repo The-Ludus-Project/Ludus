@@ -3,7 +3,8 @@
 # gradient-noise elevation recipe, derived slope/drainage/wetness fields and
 # material rules with bounded patch palettes, the T2 river channel network
 # and carving (terrain_rivers.h), rivers, lakes and shores solved from authored
-# water constraints (terrain_waterways.h), and versioned page cooking into the
+# water constraints (terrain_waterways.h), roads and trails between authored
+# places (terrain_routes.h), and versioned page cooking into the
 # Ludus::TerrainFormat manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
 # native and browser targets. Installed in the SDK, so a consumer cooks and reads the same revision
 # bytes as the Editor (tests/sdk_consumer/terrain_readback_corpus.h).
@@ -17,6 +18,9 @@ add_library(ludus_content_terrain STATIC
     src/terrain_rivers.cpp
     src/terrain_shore.cpp
     src/terrain_waterways.cpp
+    src/terrain_route_search.cpp
+    src/terrain_routes.cpp
+    src/terrain_route_proposal.cpp
     src/terrain_cook.cpp
 )
 add_library(Ludus::ContentTerrain ALIAS ludus_content_terrain)
@@ -30,15 +34,17 @@ target_sources(ludus_content_terrain PUBLIC FILE_SET public_headers TYPE HEADERS
         include/ludus/content/terrain/terrain_materials.h
         include/ludus/content/terrain/terrain_rivers.h
         include/ludus/content/terrain/terrain_waterways.h
+        include/ludus/content/terrain/terrain_routes.h
         include/ludus/content/terrain/terrain_cook.h
 )
 target_link_libraries(ludus_content_terrain
     PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationHash
-    PRIVATE Ludus::TerrainFormat)
+    PRIVATE Ludus::FoundationGeometry Ludus::TerrainFormat)
 ludus_apply_project_defaults(ludus_content_terrain)
 # Keep the canonical decode reproducible and opposite ray edge functions antisymmetric.
-# Keep material membership and rounding independent of fused multiply-add support.
-set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp src/terrain_materials.cpp APPEND PROPERTY COMPILE_OPTIONS
+# Keep material membership, rounding and route ties independent of fused multiply-add support.
+set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp src/terrain_materials.cpp
+    src/terrain_route_search.cpp src/terrain_routes.cpp src/terrain_route_proposal.cpp APPEND PROPERTY COMPILE_OPTIONS
     $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>
     $<$<CXX_COMPILER_ID:MSVC>:/fp:precise>)
 install(TARGETS ludus_content_terrain EXPORT LudusTargets
@@ -63,6 +69,8 @@ if(LUDUS_BUILD_TESTS)
         tests/terrain_materials_tests.cpp
         tests/terrain_rivers_tests.cpp
         tests/terrain_waterways_tests.cpp
+        tests/terrain_routes_tests.cpp
+        tests/terrain_route_reference.cpp
         tests/terrain_cook_tests.cpp
         tests/terrain_drainage_cook_tests.cpp
         tests/terrain_readback_tests.cpp

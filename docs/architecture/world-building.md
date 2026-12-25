@@ -74,6 +74,11 @@ point before it has a single building.
    water. Explain detours with distance, climb, cut and fill estimates and
    crossing cost. Give the artist spline controls and junction locks.
    Report when the search budget runs out separately from a known conflict.
+   The Terrain panel does this with
+   [planned roads and trails](../development/editor-workspace.md#plan-roads-and-trails)
+   on one terrain, over the kernel described in
+   [roads and trails](../modules/content/terrain.md#roads-and-trails). Every
+   crossing stays an unverified proposal until step 3 builds it.
 2. **Allocate land** [WB06](https://github.com/The-Ludus-Project/Ludus/issues/3487). Reserve public access, street frontage, farm
    plots, setbacks and landmarks before fitting lots. Bind an entrance
    and style to each occupied lot. Hand building envelopes and interiors to
@@ -119,8 +124,9 @@ The [regrowth study](https://github.com/The-Ludus-Project/Ludus/issues/2605)
 tests an optional process. Authored age variants work without ecological
 simulation.
 
-**Wildlife.** A species profile [WB08](https://github.com/The-Ludus-Project/Ludus/issues/3489) scores habitat and proposes refuges,
-feeding sites and seasonal corridors with caps and exclusions. Physical
+**Wildlife.** A species profile scores habitat and proposes refuges, feeding
+sites and seasonal corridors with caps and exclusions
+([implemented as WB08](environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented)). Physical
 movement still needs collision checks. The [agent loop](gameplay-foundations.md#real-time-agent-simulation)
 [WB09](https://github.com/The-Ludus-Project/Ludus/issues/3490) schedules activity, tracks identities and handles blocked movement.
 A second camera cannot spawn a second population. Restore membership and

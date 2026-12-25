@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "id": "habitat.valley",
+  "revision": 1,
+  "seed": 7,
+  "sample_stride": 2,
+  "drainage_water": {
+    "minimum_upslope_hectares": 2.0,
+    "minimum_depth_metres": 0.5
+  },
+  "species": [
+    {
+      "id": "deer",
+      "name": "Red deer",
+      "minimum_suitability": 0.5,
+      "suitability": [
+        {
+          "field": "terrain.slope",
+          "units": "slope_degrees",
+          "points": [[0.0, 1.0], [10.0, 1.0], [25.0, 0.0]]
+        },
+        {
+          "field": "water.distance",
+          "units": "metres",
+          "points": [[0.0, 1.0], [400.0, 1.0], [900.0, 0.2]]
+        }
+      ],
+      "biomes": [
+        {
+          "biome": "biome.dry_upland",
+          "suitability": 0.6
+        },
+        {
+          "biome": "biome.temperate_lowland",
+          "suitability": 1.0
+        }
+      ],
+      "maximum_population": 1000,
+      "movement": {
+        "maximum_slope_degrees": 30.0,
+        "can_cross_water": false,
+        "reluctance": 2.0
+      },
+      "sites": [
+        {
+          "id": "meadow",
+          "kind": "feeding",
+          "seasons": ["spring", "summer"],
+          "minimum_suitability": 0.5,
+          "suitability": [
+            {
+              "field": "terrain.elevation",
+              "units": "metres",
+              "points": [[140.0, 0.0], [170.0, 1.0]]
+            }
+          ],
+          "density_per_hectare": 5.0,
+          "spacing_metres": 160.0,
+          "radius_metres": 60.0,
+          "maximum_sites": 2
+        },
+        {
+          "id": "thicket",
+          "kind": "refuge",
+          "minimum_suitability": 0.5,
+          "suitability": [
+            {
+              "field": "terrain.elevation",
+              "units": "metres",
+              "points": [[110.0, 1.0], [140.0, 0.0]]
+            },
+            {
+              "field": "cover.fraction",
+              "units": "percent",
+              "points": [[0.0, 0.5], [60.0, 1.0]]
+            }
+          ],
+          "density_per_hectare": 3.0,
+          "spacing_metres": 160.0,
+          "radius_metres": 60.0,
+          "maximum_sites": 2
+        }
+      ],
+      "corridors": [
+        {
+          "id": "spring_climb",
+          "season": "spring",
+          "from": "thicket",
+          "to": "meadow",
+          "maximum_length_metres": 2000.0
+        }
+      ]
+    },
+    {
+      "id": "goat",
+      "minimum_suitability": 0.5,
+      "suitability": [
+        {
+          "field": "terrain.slope",
+          "units": "slope_degrees",
+          "points": [[10.0, 0.0], [20.0, 1.0], [60.0, 1.0]]
+        }
+      ],
+      "maximum_population": 5,
+      "movement": {
+        "maximum_slope_degrees": 60.0,
+        "can_cross_water": false,
+        "reluctance": 0.0
+      },
+      "sites": [
+        {
+          "id": "crag",
+          "kind": "refuge",
+          "minimum_suitability": 0.5,
+          "density_per_hectare": 10.0,
+          "spacing_metres": 100.0,
+          "radius_metres": 60.0,
+          "maximum_sites": 8
+        }
+      ]
+    }
+  ],
+  "authored_sites": [
+    {
+      "id": "old_oak",
+      "species": "deer",
+      "site": "thicket",
+      "position_metres": [-215.0, 84.0],
+      "capacity": 12
+    }
+  ],
+  "no_spawn": [
+    {
+      "id": "village",
+      "minimum_metres": [-320.0, -160.0],
+      "maximum_metres": [-240.0, 0.0]
+    }
+  ],
+  "barriers": [
+    {
+      "id": "motorway",
+      "species": [
+        "deer"
+      ],
+      "points_metres": [
+        [0.0, -500.0],
+        [0.0, 130.0]
+      ]
+    }
+  ],
+  "removed_sites": [
+    "0000000000000001",
+    "00000000000000ff"
+  ]
+}

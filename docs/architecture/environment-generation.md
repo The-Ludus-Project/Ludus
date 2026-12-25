@@ -276,6 +276,88 @@ sessions tick by tick. `ludus_sdk_climate_player` repeats this against the
 installed SDK. There is no `ludus-cook` command for climates, and moisture does
 not respond to terrain.
 
+### Wildlife habitat and corridors (WB08, implemented)
+
+A habitat recipe describes what each species needs. `Ludus::ProceduralBiome`
+turns it into suitable ground, refuges, feeding sites, population limits and
+seasonal corridors for one terrain. The plan is data to review. It places no
+animals: [WB09](https://github.com/The-Ludus-Project/Ludus/issues/3490) will spawn
+and move them.
+
+In the Editor:
+
+1. Open a World with a terrain, then choose **Tools → Wildlife Habitat…**.
+2. Choose **New…** to create a `*.habitat.json` recipe with one example species,
+   or select a recipe of the project. Edit it under **Recipe source**.
+3. Choose the **Terrain**. Choose a biome recipe under **Biomes** only when a
+   species lists biome preferences. Its definitions must be in the project folder.
+4. Choose **Plan**. On the map, green ground connects to a refuge, orange ground
+   is suitable but cut off, red ground is a no-spawn region and grey ground is
+   unsuitable. Squares are refuges, circles are feeding sites, and a thick outline
+   marks an authored site.
+5. Read **Results** for the reason behind each area, site and corridor. Click the
+   map with **Inspect** to see every factor at a position and the one that limits it.
+6. Select a site and choose **Keep site** or **Remove site**. Choose **Barrier** or
+   **No-spawn** and drag on the map to add one. With the keyboard, move the map
+   cursor with the arrow keys and press Enter to inspect, or to start and end a shape.
+
+Each of these actions edits the recipe as one undoable step and plans again.
+**Save** writes the canonical form. After repainting the terrain, choose **Plan**
+again. A plan that fails names the repair and leaves the last map visible.
+
+- **Recipe (`*.habitat.json`, schema 1).** Each species has suitability curves,
+  optional biome preferences, refuge and feeding rules, movement limits, corridors
+  and a maximum population. Curves use the EG1 form over any EG0 field, plus
+  `water.distance` in metres and `cover.fraction`. Authored sites, no-spawn
+  regions, barriers and removed proposals are separate lists, so planning never
+  changes them.
+- **Score.** The score of a planning node is its smallest factor, so the limiting
+  factor is always known. A site rule adds its own factors to those of the species.
+  An absent site reports the best ground, its score and what the rule needs.
+- **Optional inputs.** Terrain alone is enough. Without water or cover, their
+  factors are listed as ignored. `drainage_water` derives streams and lakes from the
+  terrain's drainage. Nothing produces cover yet; callers can bind it, and
+  [EG3](https://github.com/The-Ludus-Project/Ludus/issues/3461) owns the masks. A
+  terrain without a habitat recipe needs none of these inputs.
+- **Eligibility and reachability.** Eligible ground scores high enough and lies
+  outside no-spawn regions. It is reachable when it connects to a refuge over slopes,
+  water and barriers the species can cross. A barrier changes reachability only.
+  Disconnected areas are listed with the barrier that separates them, if one does.
+- **Sites.** The terrain is divided into cells about one spacing wide. Each cell
+  offers its best node, and the seed breaks ties. The best candidates that keep the
+  spacing become proposals, up to the rule's maximum. A proposal's key comes from the
+  seed, species, rule and cell, so a repaint elsewhere keeps it. An authored site
+  keeps its position and key whatever the ground or seed, and is reported when its
+  ground no longer suits the rule.
+- **Capacity and limits.** A site draws suitable ground within its radius, weighted
+  by score, and multiplies it by the authored density. Each connected area supports
+  the smaller of its refuge and feeding capacity in its worst season; areas without a
+  refuge support none. The species' limit is the sum, at most its authored maximum.
+- **Corridors.** A corridor runs from each site of one rule to the cheapest site of
+  another. It is `open`, `alternate` when a barrier crosses the direct route and
+  another way exists, or `unresolved` with the reason: a missing site, a barrier, the
+  ground or the length limit.
+- **Repeatability.** `TrySurvey` scores a tile, and `TryPlan` joins the tiles in any
+  order into a plan with the same digest as a whole-domain cook. `sample_stride` sets
+  the distance between planning nodes; a plan holds at most 262144.
+- **Limits of the plan.** Routes use the planning nodes and the terrain slope between
+  them. A diagonal step climbs a slope less steeply than a direct one. Scene objects,
+  character size and collision are not considered, so a corridor is a candidate, not
+  a verified path. Example densities are starting values, not field data.
+
+Headless tools use the same code. Paths are relative to ROOT:
+
+```bash
+ludus-cook habitat check ROOT valley.habitat.json
+ludus-cook habitat plan ROOT valley.habitat.json --terrain terrain --biome-recipe highlands.biomerecipe.json dry_upland.biome.json temperate_lowland.biome.json
+ludus-cook habitat inspect ROOT valley.habitat.json --terrain terrain --biome-recipe highlands.biomerecipe.json dry_upland.biome.json temperate_lowland.biome.json --species deer --at 200 0
+```
+
+`--climate` adds a cooked `LUWTH` climate for curves over climate channels.
+`check` prints findings with their repairs. `biome format` also accepts habitat
+recipes. The fixture `modules/content/procedural/biome/tests/data/valley.habitat.json`
+holds two contrasting species.
+
 Coordinated dressing (EG3), override-preserving regeneration of the other stages
 (EG6–EG9) and geographic evidence (EG10) remain proposed below.
 
