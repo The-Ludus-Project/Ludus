@@ -121,9 +121,9 @@ public:
     explicit WorldWorkspace(QWidget* parent = nullptr);
     WorldWorkspace(const ToolingPaths& tooling, QWidget* parent);
     [[nodiscard]] bool ImportScene(const QString& source);
-    /// Dry-run source (a .pbrt, .gltf, .glb, .obj or .luscene.json file, or a reference directory) and show the
-    /// preview panel; ConfirmImportPreview then imports the previewed source.
-    /// environmentFile optionally selects a latitude/longitude image inside that source folder.
+    /// Dry-run source (a .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json file, or a reference directory)
+    /// and show the preview panel; ConfirmImportPreview then imports the previewed source. environmentFile optionally
+    /// selects a latitude/longitude image inside that source folder.
     [[nodiscard]] bool PreviewImportScene(const QString& source, const QString& environmentFile = {});
     /// Import the source shown in the preview panel.
     [[nodiscard]] bool ConfirmImportPreview();
@@ -455,7 +455,8 @@ private:
     void completePlayAfterSave(bool isSaved);
     void Render();
     void RenderInspector();
-    [[nodiscard]] QStringList getStaticColliderTargets() const;
+    /// Selected entities that can receive component as one edit; empty unless a multiple selection can add it.
+    [[nodiscard]] QStringList getComponentTargets(const QString& component) const;
     void initializeTerrainAuthoring();
     void showTerrainAuthoring(const QString& key = {});
     void updateTerrainActions();
@@ -507,6 +508,8 @@ private:
     /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
     void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
+    /// Cook the open World's applied edits into cells and offer the repair for groups that are too large.
+    void cookWorldCells();
     /// Save the Scatter tab's open-room record into the World as one undoable edit; a refusal is shown in the tab,
     /// which then resynchronises from the unchanged World.
     void applyScatterRecord(const QString& message);

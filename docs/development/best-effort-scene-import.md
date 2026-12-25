@@ -1,9 +1,9 @@
-# Best-effort scene import (pbrt-v4, glTF 2.0, OBJ)
+# Best-effort scene import (pbrt-v4, glTF 2.0, OBJ, voxel files)
 
 Status: glTF 2.0/GLB and Wavefront OBJ/MTL front-ends, October 18, 2026, on top
 of the authored-lighting pbrt import of October 13, 2026. Importer ids
-`pbrt-best-effort-v1`, `gltf-best-effort-v1` and `obj-best-effort-v1`; report
-schema `1`. October 30, 2026: exact vertex compaction retains the supplied PBRT
+`pbrt-best-effort-v1`, `gltf-best-effort-v1`, `obj-best-effort-v1` and, from
+December 24, 2026, `voxel-chunk-mesh-v1`; report schema `1`. October 30, 2026: exact vertex compaction retains the supplied PBRT
 Bistro's complete triangle geometry within the encoded bundle budget.
 
 `Ludus::SceneCook` has two pbrt paths. `pbrt-reference-v1` is the frozen,
@@ -14,7 +14,7 @@ represent, fit the result into the LUSCN01 v7 import profile and explain every
 compromise in a versioned JSON report. All of them are native C++; neither the
 cook nor its tests run Python.
 
-The three best-effort front-ends only parse: each builds the same
+The four best-effort front-ends only parse: each builds the same
 format-neutral intermediate representation (SceneIR,
 `modules/content/scene_cook/src/importers/scene_ir.h`) and hands it to one
 shared budget planner, texture cook, bake and report writer. The IR keeps the
@@ -36,11 +36,12 @@ ludus-cook gltf   path/to/scene.gltf out/scene-dir --workers 4  # decodes textur
 A dry run reads geometry (so counts and budgets are real) but decodes no
 images and packs no bundle. The same entry points are public API in
 `ludus/content/scene_cook/best_effort_import.h`: `ImportPbrtBestEffort`,
-`ImportGltfBestEffort`, `ImportObjBestEffort` and the detecting
+`ImportGltfBestEffort`, `ImportObjBestEffort`, `ImportVoxelAsset` and the detecting
 `ImportSceneBestEffort`.
 
-**Format detection** looks at the first 4 KiB, not the extension: the GLB magic
-or a leading `{` selects glTF, an OBJ record keyword (`v`, `vt`, `f`, `mtllib`,
+**Format detection** looks at the first 4 KiB, not the extension: the `VOX `
+magic or a `"ludus.voxel-source"` format value selects a
+[voxel file](#voxel-files), the GLB magic or another leading `{` selects glTF, an OBJ record keyword (`v`, `vt`, `f`, `mtllib`,
 …) selects OBJ, and a capitalised pbrt directive selects pbrt. Only a
 comment-only prefix falls back to the `.pbrt`, `.gltf`/`.glb` or `.obj`
 extension; anything else is reported as unsupported.
@@ -509,6 +510,30 @@ the engine's right-handed, +Y-up convention.
   transparency, which LUSCN cannot store: it cooks opaque (`ALPHA_APPROXIMATED`
   warning). Refractive `illum` models report `TRANSMISSION_DROPPED`.
 
+## Voxel files
+
+The front-end with importer id `voxel-chunk-mesh-v1` reads a MagicaVoxel `.vox`
+file or a [voxel source](../modules/content/voxel.md#write-a-voxel-source)
+(`.luvox.json`) and emits the
+[exposed faces](../modules/content/voxel.md#build-chunk-meshes) of its cells.
+
+| Input | Result |
+| --- | --- |
+| Palette entry with an exposed face | One material, mesh and placement named `Palette <index>` |
+| Base color, roughness, metallic | The metallic-roughness material, with the sRGB color decoded to linear |
+| Emission in nits | Emitted radiance tinted by the base color; a black entry emits white |
+| Cell size | Scale of the placement; the grid's minimum corner is the origin |
+| `.vox` without a cell size | 0.1 m cells (`DEFAULT_MAGICA_VOXEL_CELL_SIZE_MICROMETRES`), reported as `VOXEL_SCALE_ASSUMED` |
+| `.vox` material settings and transparency | Ignored; the palette color alone is kept, reported as `MATERIAL_APPROXIMATED` |
+
+The report adds a `voxels` object: `size`, `cell_size_micrometres`, `chunks`,
+`chunks_with_faces` and `faces`. A malformed file, a file with several models, a
+grid without a filled cell and a grid whose faces exceed the bundle limit fail
+with an error that names the cause and, where there is one, the fix. No face is
+dropped to fit a budget. A palette with more used entries than an import has
+material slots follows the [budget planner](#budget-planner): the entries that
+cover the least area take the closest kept material (`MATERIALS_MERGED`).
+
 ## Texture and environment decoding
 
 | Format | Decoder | Notes |
@@ -944,7 +969,8 @@ report bytes. Paths in the report are relative to the entry directory.
 ## Importing in the Editor
 
 World **Import scene…** (and the Level surface's **Import**) accepts `.pbrt`,
-`.gltf`, `.glb` and `.obj` files, and Ludus's own
+`.gltf`, `.glb` and `.obj` files, [voxel files](#voxel-files) (`.vox` and
+`.luvox.json`), and Ludus's own
 [scene source files](../architecture/scene-source-format.md) (`.luscene.json`),
 including the engine's test scenes (the browser editor also accepts a scene folder
 or `.zip` containing one). glTF and OBJ entries are routed to their best-effort
