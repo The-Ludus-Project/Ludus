@@ -795,6 +795,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 return false;
             }
             components.append(analyticComponent);
+            QByteArray voxelBytes;
+            QJsonObject voxelComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("voxel.component.json"), voxelBytes, error) == false ||
+                Decode(voxelBytes, MAX_SCHEMA_BYTES, voxelComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(voxelComponent);
             QByteArray mediumBytes;
             QJsonObject mediumComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("absorbing_medium.component.json"), mediumBytes, error) == false ||
@@ -1384,6 +1392,17 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             {
                 return false;
             }
+        }
+        if (HasBuiltInSchema() == true && components.contains(GetVoxelComponentId()) == true &&
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
+             components.contains(QStringLiteral("renderable")) == true ||
+             components.contains(terrainComponent) == true || components.contains(apertureComponent) == true ||
+             components.contains(mediumComponent) == true ||
+             components.contains(GetAnalyticSurfaceComponentId()) == true))
+        {
+            return Fail(error,
+                        QStringLiteral(
+                            "A Voxel Grid needs a Transform and its own entity. Use Add World Preset → Voxel Grid."));
         }
         if (HasBuiltInSchema() == true && components.contains(GetAnalyticSurfaceComponentId()) == true &&
             (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||

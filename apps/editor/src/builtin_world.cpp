@@ -587,6 +587,10 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
     return true;
 }
 
+QString GetVoxelComponentId()
+{
+    return QStringLiteral("voxel");
+}
 QString GetAnalyticSurfaceComponentId()
 {
     return QStringLiteral("analyticSurface");
@@ -714,6 +718,23 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
                                        QJsonObject{{QStringLiteral("transform"), MakeFirstPersonTransform(inoutWorld)},
                                                    {component, MakeDefaultValues(inoutWorld, component)}},
                                        "Add First Person Player");
+    }
+    if (preset == QStringLiteral("Voxel Grid"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Use the default World schema to place a Voxel Grid.");
+            return false;
+        }
+        const QString component = GetVoxelComponentId();
+        return inoutWorld.CreateEntity(
+            entropy,
+            outError,
+            preset,
+            outId,
+            QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
+                        {component, MakeDefaultValues(inoutWorld, component)}},
+            "Add Voxel Grid");
     }
     if (preset == QStringLiteral("Analytic Sphere") || preset == QStringLiteral("Analytic Plane"))
     {

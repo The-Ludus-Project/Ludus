@@ -30,7 +30,8 @@ constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEA
      renderer::WorldFeature::AerialPerspective,
      renderer::WorldFeature::Aurora,
      renderer::WorldFeature::CloudLayer,
-     renderer::WorldFeature::AnalyticSurfaces}};
+     renderer::WorldFeature::AnalyticSurfaces,
+     renderer::WorldFeature::VoxelGrids}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {
@@ -62,7 +63,8 @@ TEST_CASE("World features describe themselves and their available scene function
         // Queries reach analytic surfaces when the manifest declares the provider.
         const bool hasSceneFunction = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
                                       FEATURES[i] == renderer::WorldFeature::AerialPerspective ||
-                                      FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces;
+                                      FEATURES[i] == renderer::WorldFeature::AnalyticSurfaces ||
+                                      FEATURES[i] == renderer::WorldFeature::VoxelGrids;
         CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasSceneFunction);
         CHECK(std::string_view(description.Callback).empty() == false);
         CHECK(std::string_view(description.Omission).empty() == false);
@@ -111,8 +113,9 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
     for (const renderer::WorldFeature feature : FEATURES)
     {
         CHECK(renderer::GetWorldFeatureSupport(deferred, feature) ==
-              (feature == renderer::WorldFeature::AnalyticSurfaces ? renderer::WorldFeatureSupport::NotRendered
-                                                                   : renderer::WorldFeatureSupport::Supported));
+              (feature == renderer::WorldFeature::AnalyticSurfaces || feature == renderer::WorldFeature::VoxelGrids
+                   ? renderer::WorldFeatureSupport::NotRendered
+                   : renderer::WorldFeatureSupport::Supported));
     }
     CHECK(renderer::GetWorldFeatureSupport(programs, static_cast<renderer::WorldFeature>(255)) ==
           renderer::WorldFeatureSupport::NotRendered);

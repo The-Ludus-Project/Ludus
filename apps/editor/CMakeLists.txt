@@ -465,6 +465,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/terrain.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/render.preview.json"
@@ -501,7 +502,7 @@ function(ludus_editor_add_default_render_graph target)
         FILES "${restir_template}/library.lurender.json" "${restir_template}/main.lushader.json.in"
               ${restir_template_shaders})
     foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
-            simple_compute_ray_tracing veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
+            simple_compute_ray_tracing mixed_geometry veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         string(REPLACE "_" "-" template_identity "${template_directory}")
         set(visibility_template "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/${template_directory}")
@@ -2277,6 +2278,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_ray_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_ray_tracing
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(mixed_geometry_staged "${CMAKE_CURRENT_BINARY_DIR}/mixed-geometry-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/mixed_geometry" "${mixed_geometry_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_mixed_geometry
+            MANIFEST "${mixed_geometry_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE=\"${editor_mixed_geometry_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.

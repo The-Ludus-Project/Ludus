@@ -10,7 +10,11 @@
 #include "internal/world_document.h"
 #include "viewport_project_graph.h"
 
+#include <QFile>
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/voxel/voxel_cook.h>
+#include <ludus/content/voxel/voxel_source.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/runtime/resources/scene.h>
@@ -382,6 +386,100 @@ TEST_CASE("A graph without the Analytic provider is refused with the missing rol
     const QString unnamed =
         DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported, diagnostics, {});
     CHECK(unnamed.contains(QStringLiteral("source 0000000000000abc")) == true);
+}
+
+TEST_CASE("A cooked grid in the reopened mixed World exposes the nearest cell in the ray view",
+          "[editor][world][voxel-query]")
+{
+    const QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    content::voxel::VoxelGrid grid;
+    REQUIRE(content::voxel::TryParseVoxelSource(R"({"format":"ludus.voxel-source","version":1,
+        "size":[1,1,2],"cellSizeMetres":1,"palette":[{"baseColor":[255,0,0]}],"cells":[[0,0,1,1]]})",
+                                                grid)
+                .IsSuccess() == true);
+    foundation::Array<foundation::uint8> bytes;
+    REQUIRE(content::voxel::TryCookVoxelGrid(grid, bytes).IsSuccess() == true);
+    QFile file(root.filePath(QStringLiteral("grid.luvox")));
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const foundation::int64 length = static_cast<foundation::int64>(bytes.GetSize());
+    REQUIRE(file.write(reinterpret_cast<const char*>(bytes.GetData()), length) == length);
+    file.close();
+    MixedWorld mixed = MakeMixedWorld();
+    const QString id = AddPreset(mixed.World, QStringLiteral("Voxel Grid"));
+    QString error;
+    REQUIRE(EditComponent(mixed.World,
+                          id,
+                          GetVoxelComponentId(),
+                          {{QStringLiteral("asset"), QStringLiteral("grid.luvox")}},
+                          error) == true);
+    REQUIRE(EditComponent(mixed.World,
+                          id,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("x"), -0.5}, {QStringLiteral("y"), -0.5}, {QStringLiteral("z"), 4}},
+                          error) == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(mixed.World.Encode(), error) == true);
+    RenderScene scene;
+    const bool isLoaded = RenderScene::Load(root.path(), reopened, scene, error, false);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    REQUIRE(scene.Voxels.size() == 1);
+    math::Aabb3 bounds;
+    REQUIRE(scene.TryGetBounds(id, bounds) == true);
+    CHECK(bounds.Max.Z == 6);
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    REQUIRE(extraction.ShaderInputs.Voxels.GetSize() == 1);
+    CHECK(extraction.ShaderInputs.Voxels[0].SourceId == ComputeRenderSceneSourceId(id));
+    RenderPreview preview;
+    ShowScene(preview, scene);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetAnalyticSurfacesShown(true);
+    CHECK(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.SphereId);
+    interaction.SetVoxelsShown(true);
+    REQUIRE(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == id);
+    interaction.SetWorld(reopened, id, true);
+    ViewportObjectOverlay overlay;
+    interaction.BuildOverlay(FRAME_PIXEL, overlay);
+    CHECK(overlay.ReadoutText == QStringLiteral("Cell (0, 0, 1) · face +Z · material 1 · 4.000 m"));
+    interaction.SetVoxelsShown(false);
+    CHECK(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.SphereId);
+#ifdef LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE
+    SECTION("The shipped Mixed geometry template presents this saved World")
+    {
+        REQUIRE(preview.Start() == true);
+        if (preview.AdmitOffscreenDevice() == false)
+        {
+            SKIP("[capability-unavailable:compute-storage] No offscreen viewport GPU adapter");
+        }
+        tests::ViewportProjectGraph project;
+        constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
+        const bool hasPresented = project.Present(preview,
+                                                  QStringLiteral(LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE),
+                                                  false,
+                                                  QSize(VIEW_PIXELS, VIEW_PIXELS),
+                                                  TIMEOUT_MILLISECONDS,
+                                                  error);
+        INFO(error.toStdString());
+        REQUIRE(hasPresented == true);
+        renderer::WorldFeatureSupport support;
+        REQUIRE(project.GetWorkspace().GetPreviewOrNull()->GetWorldFeatureSupport(renderer::WorldFeature::VoxelGrids,
+                                                                                  support) == true);
+        CHECK(support == renderer::WorldFeatureSupport::Approximated);
+    }
+#endif
+    SECTION("A path outside the project is refused without replacing the accepted snapshot")
+    {
+        REQUIRE(EditComponent(reopened,
+                              id,
+                              GetVoxelComponentId(),
+                              {{QStringLiteral("asset"), QStringLiteral("../grid.luvox")}},
+                              error) == true);
+        CHECK(RenderScene::Load(root.path(), reopened, scene, error, false) == false);
+        CHECK(scene.Voxels.size() == 1);
+    }
 }
 
 #ifdef LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE

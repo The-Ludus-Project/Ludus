@@ -339,6 +339,7 @@ WorldEntityKind GetWorldEntityKind(const QJsonObject& entity)
         return WorldEntityKind::SceneMesh;
     }
     if (components.contains(QStringLiteral("renderable")) == true ||
+        components.contains(GetVoxelComponentId()) == true ||
         components.contains(GetAnalyticSurfaceComponentId()) == true)
     {
         return WorldEntityKind::Mesh;
