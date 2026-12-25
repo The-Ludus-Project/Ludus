@@ -565,7 +565,9 @@ validated batch appears within the scan bound, develop is treated as open. If
 GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
 instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
-soon as it reaches `develop`.
+soon as it reaches `develop`. A batch in which only **Ubuntu Clang** failed, because the
+batch was cancelled by hand or a job found no runner, rejected nothing: the gate then
+uses the batch before it.
 
 | Develop | Pull request | Result |
 | --- | --- | --- |
