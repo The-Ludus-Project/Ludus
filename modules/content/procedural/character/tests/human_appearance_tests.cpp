@@ -714,7 +714,9 @@ TEST_CASE_METHOD(GeneratedHuman, "UV layout and seam failures name the element a
     CHECK(Trace.GetRecords()[GEOMETRY_STAGE].Outcome == GenerationStageOutcome::Failed);
 
     // Turning the first skin triangle over mirrors its UVs; repeating it covers the same texels twice.
-    const std::string_view layout = View(Layout);
+    // Layout is replaced below, so every view must refer to this copy.
+    const Bytes savedLayout = Copy(View(Layout));
+    const std::string_view layout = View(savedLayout);
     const std::string_view key = "\"triangles\": [\n";
     const usize begin = layout.find(key) + key.size();
     const std::string_view first = layout.substr(begin, layout.find(']', begin) + 1 - begin);
@@ -724,7 +726,6 @@ TEST_CASE_METHOD(GeneratedHuman, "UV layout and seam failures name the element a
     Bytes turned = Replace("[B,A,C]", "A", first.substr(open + 1, comma - open - 1));
     turned = Replace(View(turned), "B", first.substr(comma + 1, second - comma - 1));
     turned = Replace(View(turned), "C", first.substr(second + 1, first.size() - second - 2));
-    const Bytes savedLayout = Copy(layout);
     Surface = Copy(View(original));
     Bytes surface;
     Bytes edited;
