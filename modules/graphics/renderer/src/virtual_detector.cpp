@@ -63,7 +63,7 @@ float32 PackWord(uint32 value) noexcept
 struct DetectorScene final
 {
     const internal::ReferenceSceneData* MeshesOrNull = nullptr;
-    BorrowedView<const AnalyticSurface> Surfaces{};
+    BorrowedView<const AnalyticSurface> Surfaces;
     VirtualDetector Detector{};
     VirtualDetectorSource Source{};
 };
@@ -358,11 +358,13 @@ math::Vector3d GetVirtualDetectorSamplePosition(const VirtualDetector& detector,
     {
         const uint32 index = cellSample - 1;
         const float64 samples = static_cast<float64>(detector.FootprintSamples);
+        const uint32 sampleRow = index / detector.FootprintSamples;
         withinX = (static_cast<float64>(index % detector.FootprintSamples) + 0.5) / samples;
-        withinY = (static_cast<float64>(index / detector.FootprintSamples) + 0.5) / samples;
+        withinY = (static_cast<float64>(sampleRow) + 0.5) / samples;
     }
     const float64 column = static_cast<float64>(cellIndex % detector.Columns);
-    const float64 row = static_cast<float64>(cellIndex / detector.Columns);
+    const uint32 rowIndex = cellIndex / detector.Columns;
+    const float64 row = static_cast<float64>(rowIndex);
     const float64 offsetXWorld =
         ((column + withinX) / static_cast<float64>(detector.Columns) - 0.5) * static_cast<float64>(detector.WidthWorld);
     const float64 offsetYWorld =

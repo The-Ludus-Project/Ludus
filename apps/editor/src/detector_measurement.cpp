@@ -316,7 +316,7 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
 
 QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& outMeasurement)
 {
-    const QString damaged = QStringLiteral("This is not a readable detector measurement file.");
+    QString damaged = QStringLiteral("This is not a readable detector measurement file.");
     if (bytes.size() > MAX_FILE_BYTES)
     {
         return damaged;
@@ -373,7 +373,7 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
                             : renderer::VirtualDetectorGeometry::Reject;
     const QJsonArray cells = root.value(QStringLiteral("cells")).toArray();
     if (renderer::ValidateVirtualDetector(detector) != renderer::VirtualDetectorError::None ||
-        cells.size() != static_cast<qsizetype>(usize{detector.Columns} * detector.Rows))
+        cells.size() != qsizetype{detector.Columns} * qsizetype{detector.Rows})
     {
         return damaged;
     }

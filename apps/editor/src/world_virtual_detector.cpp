@@ -68,6 +68,7 @@ bool ReadWorldVirtualDetector(const QJsonObject& values,
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): width, then height, as in VirtualDetector.
 bool AppendVirtualDetectorOutline(float32 windowWidth,
                                   float32 windowHeight,
                                   const math::Affine3& windowToWorld,

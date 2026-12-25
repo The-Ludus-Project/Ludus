@@ -69,7 +69,7 @@ rhi::RasterStatus GraphBufferReader::Poll(QByteArray& outBytes)
     Reset();
     if (status == rhi::RasterStatus::Ready)
     {
-        outBytes = bytes;
+        outBytes = Move(bytes);
     }
     return status;
 }
