@@ -53,8 +53,12 @@ constexpr float64 PERCENT = 100;
 /// Steps per unit of the values that alternatives show and store: a tenth of a percent, and a tenth of a metre.
 constexpr float64 GRADE_STEPS = 1000;
 constexpr float64 METRE_STEPS = 10;
-/// Drawn length of a dash and of the gap after it, in metres.
-constexpr float32 DASH_METRES = 1.5F;
+/// Shortest dash, and shortest gap after it, in metres.
+constexpr float32 MINIMUM_DASH_METRES = 1.5F;
+/// Dashes and gaps along a whole refused route, so they stay apart whenever the route fits the view.
+constexpr float32 DASHES_AND_GAPS = 20;
+/// Distance between the surface points of a straight line, in metres.
+constexpr float32 LINE_STEP_METRES = 3;
 constexpr float32 PLACE_MARKER_METRES = 1.5F;
 constexpr int32 AREA_SEGMENTS = 32;
 
@@ -683,21 +687,45 @@ public:
         }
     }
 
-    /// Alternate dashes and gaps along a line.
-    static void AppendDashes(const QList<math::Vector3>& lineMesh, QList<QList<math::Vector3>>& outLinesMesh)
+    /// Alternate dashes and gaps along a line. Each dash follows the line's own points.
+    static void
+    AppendDashes(const QList<math::Vector3>& lineMesh, float32 dashMetres, QList<QList<math::Vector3>>& outLinesMesh)
     {
+        QList<math::Vector3> dashMesh = lineMesh.mid(0, 1);
+        bool isDash = true;
+        float32 remaining = dashMetres;
         for (qsizetype point = 1; point < lineMesh.size(); ++point)
         {
             const math::Vector3 startMesh = lineMesh[point - 1];
             const math::Vector3 stepMesh = lineMesh[point] - startMesh;
             const float32 length = math::Sqrt(math::Dot(stepMesh, stepMesh));
-            const int32 dashes = math::Max(1, static_cast<int32>(length / (2 * DASH_METRES)));
-            for (int32 dash = 0; dash < dashes; ++dash)
+            float32 travelled = 0;
+            while (travelled < length)
             {
-                const float32 start = static_cast<float32>(dash) / static_cast<float32>(dashes);
-                const float32 end = (static_cast<float32>(dash) + 0.5F) / static_cast<float32>(dashes);
-                outLinesMesh.append({startMesh + (stepMesh * start), startMesh + (stepMesh * end)});
+                const float32 step = math::Min(remaining, length - travelled);
+                travelled += step;
+                remaining -= step;
+                const math::Vector3 reachedMesh = startMesh + (stepMesh * (travelled / length));
+                if (isDash == true)
+                {
+                    dashMesh.append(reachedMesh);
+                }
+                if (remaining > 0)
+                {
+                    continue;
+                }
+                if (isDash == true)
+                {
+                    outLinesMesh.append(dashMesh);
+                }
+                isDash = isDash == false;
+                dashMesh = {reachedMesh};
+                remaining = dashMetres;
             }
+        }
+        if (isDash == true && dashMesh.size() > 1)
+        {
+            outLinesMesh.append(dashMesh);
         }
     }
 
@@ -706,7 +734,7 @@ public:
     {
         const math::Vector2 stepMetres = toMetres - fromMetres;
         const float32 length = math::Sqrt(math::Dot(stepMetres, stepMetres));
-        const int32 steps = math::Max(1, static_cast<int32>(length / (2 * DASH_METRES)));
+        const int32 steps = math::Max(1, static_cast<int32>(length / LINE_STEP_METRES));
         QList<math::Vector3> lineMesh;
         for (int32 step = 0; step <= steps; ++step)
         {
@@ -744,6 +772,11 @@ private:
     return {};
 }
 
+[[nodiscard]] float32 GetDashMetres(float32 routeMetres)
+{
+    return math::Max(MINIMUM_DASH_METRES, routeMetres / DASHES_AND_GAPS);
+}
+
 /// Solid where the route is accepted, two rails and end ties over a proposed crossing, dashes where it is refused.
 void AppendRouteLines(const RouteProblem& problem,
                       const TerrainPlannedRoute& planned,
@@ -755,8 +788,11 @@ void AppendRouteLines(const RouteProblem& problem,
     const float32 halfWidth = problem.Settings.Classes[static_cast<usize>(planned.Class)].WidthMetres * 0.5F;
     if (route.PointCount == 0)
     {
-        RouteLines::AppendDashes(lines.MakeStraightLine(FindNodePosition(problem, planned.FromPlace),
-                                                        FindNodePosition(problem, planned.ToPlace)),
+        const math::Vector2 fromMetres = FindNodePosition(problem, planned.FromPlace);
+        const math::Vector2 toMetres = FindNodePosition(problem, planned.ToPlace);
+        const math::Vector2 stepMetres = toMetres - fromMetres;
+        RouteLines::AppendDashes(lines.MakeStraightLine(fromMetres, toMetres),
+                                 GetDashMetres(math::Sqrt(math::Dot(stepMetres, stepMetres))),
                                  outReport.LinesMesh);
         return;
     }
@@ -772,7 +808,7 @@ void AppendRouteLines(const RouteProblem& problem,
             }
             else
             {
-                RouteLines::AppendDashes(lineMesh, outReport.LinesMesh);
+                RouteLines::AppendDashes(lineMesh, GetDashMetres(route.LengthMetres), outReport.LinesMesh);
             }
         }
         lineMesh.clear();

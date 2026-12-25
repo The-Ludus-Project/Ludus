@@ -9,6 +9,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
+#include "internal/renderer_workspace.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
@@ -24,10 +25,16 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -36,9 +43,11 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QWindow>
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::editor
@@ -51,6 +60,7 @@ using foundation::float32;
 using foundation::float64;
 using foundation::int32;
 using foundation::uint32;
+using foundation::uint64;
 using foundation::usize;
 
 constexpr int32 WAIT_MILLISECONDS = 30000;
@@ -637,4 +647,258 @@ TEST_CASE("The Terrain panel plans, reroutes and saves a network", "[editor][wor
     CHECK(panelOrNull->isVisible() == true);
     CHECK(workspace.Document().Draft() == applied);
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+namespace
+{
+/// Deadline for a World's first native graph frame, which prepares the project graph's pipelines cold.
+constexpr int32 COLD_GRAPH_WAIT_MILLISECONDS = 120000;
+/// How long the viewport must present nothing new before a frame is read back.
+constexpr int32 QUIET_MILLISECONDS = 500;
+/// Half-width of the pixel square searched for a line around a projected vertex.
+constexpr int32 LINE_SEARCH_PIXELS = 3;
+/// Smallest change of one 8-bit colour channel that counts as a drawn line.
+constexpr int32 LINE_CHANNEL_CHANGE = 24;
+
+template <typename Predicate>
+[[nodiscard]] bool ServiceUntil(RendererWorkspace& inoutRenderer, Predicate predicate, int32 timeoutMilliseconds)
+{
+    QElapsedTimer deadline;
+    deadline.start();
+    while (deadline.elapsed() < timeoutMilliseconds)
+    {
+        inoutRenderer.ServicePreview();
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        if (predicate() == true)
+        {
+            return true;
+        }
+        QTest::qSleep(1);
+    }
+    return predicate();
+}
+
+/// Read the presented viewport, including its overlay, once it stops presenting new frames.
+[[nodiscard]] QImage ReadSettledFrame(RendererWorkspace& inoutRenderer, const PreviewViewport& viewport)
+{
+    uint64 frames = viewport.PresentedFrames();
+    QElapsedTimer quiet;
+    quiet.start();
+    const bool isQuiet = ServiceUntil(
+        inoutRenderer,
+        [&]() {
+            if (viewport.PresentedFrames() != frames)
+            {
+                frames = viewport.PresentedFrames();
+                quiet.start();
+            }
+            return quiet.elapsed() >= QUIET_MILLISECONDS;
+        },
+        COLD_GRAPH_WAIT_MILLISECONDS);
+    REQUIRE(isQuiet == true);
+    for (QWindow* window : QGuiApplication::allWindows())
+    {
+        if (window->objectName() == QStringLiteral("LudusGpuViewport") && window->isExposed() == true)
+        {
+            return static_cast<QQuickWindow*>(window)->grabWindow();
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] bool
+HasLineAt(const QImage& withLines, const QImage& withoutLines, QPoint centrePixel, int32 searchPixels)
+{
+    for (int32 y = -searchPixels; y <= searchPixels; ++y)
+    {
+        for (int32 x = -searchPixels; x <= searchPixels; ++x)
+        {
+            const QPoint pixel = centrePixel + QPoint(x, y);
+            if (withLines.rect().contains(pixel) == false)
+            {
+                continue;
+            }
+            const QColor drawn = withLines.pixelColor(pixel);
+            const QColor plain = withoutLines.pixelColor(pixel);
+            if (qAbs(drawn.red() - plain.red()) >= LINE_CHANNEL_CHANGE ||
+                qAbs(drawn.green() - plain.green()) >= LINE_CHANNEL_CHANGE ||
+                qAbs(drawn.blue() - plain.blue()) >= LINE_CHANNEL_CHANGE)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Compare the viewport with and without its route lines at every projected line vertex, and save the drawn frame
+/// when LUDUS_TERRAIN_TRIAL names a directory.
+void CheckDrawnRoutes(RendererWorkspace& inoutRenderer,
+                      RenderPanel& inoutRender,
+                      const TerrainRouteBuild& build,
+                      const QString& name)
+{
+    ViewportObjectInteraction& interaction = inoutRender.GetViewport().GetObjectInteraction();
+    REQUIRE(interaction.GetTerrainRouteLineCount() > 0);
+    const QImage drawn = ReadSettledFrame(inoutRenderer, inoutRender.GetViewport());
+    REQUIRE(drawn.isNull() == false);
+    interaction.SetTerrainRouteLines({}, {});
+    const QImage plain = ReadSettledFrame(inoutRenderer, inoutRender.GetViewport());
+    REQUIRE(plain.size() == drawn.size());
+    const QString directory = qEnvironmentVariable("LUDUS_TERRAIN_TRIAL");
+    if (directory.isEmpty() == false)
+    {
+        REQUIRE(drawn.save(QDir(directory).filePath(name)) == true);
+    }
+    graphics::renderer::ViewDescription view;
+    QString error;
+    REQUIRE(inoutRender.Preview().DescribeView(static_cast<uint32>(drawn.width()),
+                                               static_cast<uint32>(drawn.height()),
+                                               view,
+                                               error) == true);
+    const auto projectPixel = [&](math::Vector3 pointMesh) -> QPoint {
+        // The terrain has the identity transform, so its mesh space is World space.
+        const math::Vector4 clip = view.WorldToClip * math::Vector4{pointMesh.X, pointMesh.Y, pointMesh.Z, 1};
+        REQUIRE(clip.W > 0);
+        return {static_cast<int32>((0.5F + (0.5F * clip.X / clip.W)) * static_cast<float32>(drawn.width())),
+                static_cast<int32>((0.5F - (0.5F * clip.Y / clip.W)) * static_cast<float32>(drawn.height()))};
+    };
+    for (const TerrainRouteReport& report : build.Reports)
+    {
+        INFO("Entry " << report.Id << ": " << report.State.toStdString());
+        uint32 vertices = 0;
+        uint32 found = 0;
+        for (const QList<math::Vector3>& lineMesh : report.LinesMesh)
+        {
+            for (const math::Vector3& pointMesh : lineMesh)
+            {
+                const QPoint pixel = projectPixel(pointMesh);
+                CHECK(drawn.rect().contains(pixel) == true);
+                ++vertices;
+                found += HasLineAt(drawn, plain, pixel, LINE_SEARCH_PIXELS) == true ? 1 : 0;
+            }
+        }
+        CHECK(vertices > 0);
+        CHECK(found == vertices);
+        if (report.State != QStringLiteral("no route"))
+        {
+            continue;
+        }
+        // The gaps show the ground, so a refused route does not read as an accepted one.
+        REQUIRE(report.LinesMesh.size() > 2);
+        for (qsizetype dash = 1; dash < report.LinesMesh.size(); ++dash)
+        {
+            const math::Vector3 gapMesh = (report.LinesMesh[dash - 1].last() + report.LinesMesh[dash].first()) * 0.5F;
+            CHECK(HasLineAt(drawn, plain, projectPixel(gapMesh), 0) == false);
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("Planned routes draw over the terrain on the native World viewport",
+          "[editor][world][terrain][routes][.terrain-route-trial]")
+{
+#    if defined(Q_OS_WIN)
+    const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
+#    endif
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Requires a native rendered World viewport.");
+    }
+    QTemporaryDir directory;
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("routes.world.json"));
+    WorldDocument document = MakeWorld();
+    tests::SequentialEntropy sequence;
+    const foundation::identity::EntropySource entropy = tests::MakeSequentialEntropySource(sequence);
+    TerrainRouteSettings destinations = MakeDestinations();
+    destinations.Classes[0].Crossing = terrain::TerrainCrossingPolicy::None;
+    QString key;
+    QString sun;
+    QString error;
+    // Keep the terrain below the snow, so the ground shows its slopes.
+    QJsonObject plain = MakeRecipe(document);
+    plain.insert(QStringLiteral("snowLine"), 60);
+    REQUIRE(EditWorldTerrain(document, entropy, {}, WithRoutes(plain, destinations), key, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Directional Light"), sun, error) == true);
+    QJsonObject components = document.Entity(sun).value(QStringLiteral("components")).toObject();
+    QJsonObject light = components.value(QStringLiteral("light")).toObject();
+    light.insert(QStringLiteral("intensity"), 4);
+    components.insert(QStringLiteral("light"), light);
+    REQUIRE(document.Edit(sun, components, QStringLiteral("Sun"), error) == true);
+    {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        const QByteArray bytes = document.Encode();
+        REQUIRE(file.write(bytes) == bytes.size());
+    }
+
+    RendererWorkspace renderer({});
+    WorldWorkspace world;
+    world.UseProjectGraph(renderer);
+    renderer.SetPreviewSource(&world.GetRenderPreview());
+    renderer.EnableWorldRendering();
+    renderer.SetProject(root, 1);
+    world.SetProject(root, 1);
+    world.resize(1600, 1000);
+    world.show();
+    world.raise();
+    REQUIRE(world.Open(path) == true);
+    RenderPanel* renderOrNull = world.findChild<RenderPanel*>();
+    REQUIRE(renderOrNull != nullptr);
+    PreviewViewport& viewport = renderOrNull->GetViewport();
+    // The native viewport paints only an exposed window.
+    INFO("The World window must stay on screen and uncovered.");
+    REQUIRE(QTest::qWaitForWindowExposed(&world) == true);
+    REQUIRE(world.SelectEntity(key) == true);
+    viewport.GetEditTerrainAction().trigger();
+    QPushButton* commitOrNull = world.findChild<QPushButton*>(QStringLiteral("worldTerrainCommit"));
+    QPushButton* frameOrNull = world.findChild<QPushButton*>(QStringLiteral("worldTerrainFrame"));
+    QPushButton* proposeOrNull = world.findChild<QPushButton*>(QStringLiteral("worldTerrainRoutePropose"));
+    QComboBox* crossingOrNull = world.findChild<QComboBox*>(QStringLiteral("worldTerrainRouteCrossing"));
+    QListWidget* listOrNull = world.findChild<QListWidget*>(QStringLiteral("worldTerrainRouteList"));
+    const QLabel* reportOrNull = world.findChild<QLabel*>(QStringLiteral("worldTerrainRouteReport"));
+    REQUIRE(commitOrNull != nullptr);
+    REQUIRE(frameOrNull != nullptr);
+    REQUIRE(proposeOrNull != nullptr);
+    REQUIRE(crossingOrNull != nullptr);
+    REQUIRE(listOrNull != nullptr);
+    REQUIRE(reportOrNull != nullptr);
+    const auto proposeNetwork = [&]() -> void {
+        const auto hasReport = [&]() -> bool {
+            return commitOrNull->isEnabled() == true &&
+                   (reportOrNull->text().startsWith(QStringLiteral("Places:")) == true ||
+                    reportOrNull->text().startsWith(QStringLiteral("There are no routes")) == true);
+        };
+        REQUIRE(ServiceUntil(renderer, hasReport, COLD_GRAPH_WAIT_MILLISECONDS) == true);
+        proposeOrNull->click();
+        REQUIRE(ServiceUntil(renderer, hasReport, COLD_GRAPH_WAIT_MILLISECONDS) == true);
+        listOrNull->setCurrentRow(-1);
+    };
+    REQUIRE(ServiceUntil(
+                renderer,
+                [&]() { return commitOrNull->isEnabled() == true && viewport.PresentedFrames() > 0; },
+                COLD_GRAPH_WAIT_MILLISECONDS) == true);
+    frameOrNull->click();
+    // The Move handles draw over the lines.
+    viewport.GetObjectInteraction().SetTool(ViewportObjectInteraction::Tool::Select);
+
+    // One route is refused while roads may not cross water, and draws dashed.
+    proposeNetwork();
+    CheckDrawnRoutes(renderer,
+                     *renderOrNull,
+                     Solve(WithRoutes(plain, Propose(WithRoutes(plain, destinations)))),
+                     QStringLiteral("routes-refused.png"));
+
+    // Bridges connect every place, and draw as two rails.
+    destinations = Propose(WithRoutes(plain, destinations));
+    destinations.Classes[0].Crossing = terrain::TerrainCrossingPolicy::Bridge;
+    crossingOrNull->setCurrentIndex(static_cast<int32>(terrain::TerrainCrossingPolicy::Bridge));
+    proposeNetwork();
+    CheckDrawnRoutes(renderer,
+                     *renderOrNull,
+                     Solve(WithRoutes(plain, Propose(WithRoutes(plain, destinations)))),
+                     QStringLiteral("routes-bridged.png"));
+}
+#endif
 } // namespace ludus::editor

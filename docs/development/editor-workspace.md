@@ -1024,10 +1024,14 @@ crossing is an **unverified** proposal: the report says how many parts the
 network has without its crossings, and only a crossing that is built and tested
 connects them in the game.
 
-![Two plan views of three places beside a ridge and two rivers. Left: a dashed line from the Mill to the Harbour is refused because roads may not cross water, and a solid road joins the Harbour and the Quarry. Right: with bridges and 8 % grades, a road leaves the Mill over a railed crossing, turns back once on the ridge, crosses the second river and reaches a junction that serves the Harbour and the Quarry](../assets/terrain/planned-network.png)
+![A terrain with a ridge and two rivers in the World viewport. A dashed line crosses it from west to east, and a solid line joins two places on the east side](../assets/terrain/routes-refused.png)
 
-*Plan view of proposed routes, drawn from the solver's lines over a small test
-terrain. The viewport draws the same lines on the ground.*
+*Roads may not cross water here, so the road to the far bank is refused.*
+
+![The same terrain with bridges allowed. One solid route crosses both rivers between double rails and ends at a junction that serves both eastern places](../assets/terrain/routes-bridged.png)
+
+*With bridges allowed, one network connects all three places over two unverified
+crossings.*
 
 To change part of a network:
 

@@ -936,6 +936,21 @@ An independent reference in `modules/content/terrain/tests` sweeps all states of
 64 small grids to a fixed point. It agrees with the search on whether a route
 exists and on its cost.
 
+The hidden `[.terrain-route-trial]` case plans a refused and a bridged network
+in the Terrain panel on the native World viewport. It reads the presented
+frames with and without the route lines. Every projected line vertex must
+change, and the gaps of a dashed route must show the ground. Keep its window on
+screen and uncovered; it writes both frames to `LUDUS_TERRAIN_TRIAL`. It passed
+on 2026-12-24 on an Apple GPU with Metal; other backends have not run it.
+
+```sh
+build=$PWD/out/build/macos-clang-debug
+output=$PWD/out/route-trial
+mkdir -p "$output"
+cmake --build "$build" --target ludus_editor_tests luslc
+LUDUS_LUSLC="$build/tools/luslc/luslc" LUDUS_TERRAIN_TRIAL="$output" "$build/apps/editor/ludus_editor_tests" "[.terrain-route-trial]"
+```
+
 ## Limits and status
 
 | Limit | Value |
