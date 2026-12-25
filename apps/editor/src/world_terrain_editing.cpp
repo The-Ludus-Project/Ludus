@@ -199,8 +199,8 @@ public:
         LayerBindings->setAccessibleName(QStringLiteral("Material layers JSON"));
         LayerBindings->setToolTip(
             QStringLiteral("Per material ID: repeatMetres, normalScale, projection (Planar or Cliff) and optional "
-                           "baseColor, normal and roughness texture IDs from the World's preview assets. Omitted "
-                           "textures use built-in tiles."));
+                           "baseColor, normal and roughness PNG paths in the project, such as "
+                           "assets/rock-color.png. Omitted textures use built-in tiles."));
         LayerBindings->setMinimumHeight(fontMetrics().lineSpacing() * RULE_LINES);
         LayerBindings->setTabChangesFocus(true);
         mForm->addRow(LayerBindings);

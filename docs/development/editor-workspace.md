@@ -975,7 +975,8 @@ with one built-in tile per material:
   "layers": [
     {"material": 1, "repeatMetres": 2, "projection": "Planar"},
     {"material": 3, "repeatMetres": 4, "normalScale": 1, "projection": "Cliff",
-     "baseColor": "rock-color", "normal": "rock-normal", "roughness": "rock-roughness"}
+     "baseColor": "assets/rock-color.png", "normal": "assets/rock-normal.png",
+     "roughness": "assets/rock-roughness.png"}
   ]
 }
 ```
@@ -986,7 +987,7 @@ with one built-in tile per material:
 | `repeatMetres` | Width one tile covers, 0.25–64 m |
 | `normalScale` | Normal strength, 0–3. Zero keeps the terrain's own normal. |
 | `projection` | `Planar` projects from above. `Cliff` projects on three axes, so steep faces do not stretch, for up to 26 texture samples per pixel instead of 10. |
-| `baseColor`, `normal`, `roughness` | Texture IDs from the project's `authoring/render.preview.json`. Images must be square and are resampled to 256 × 256. Green points up in normal maps. Roughness reads red. |
+| `baseColor`, `normal`, `roughness` | PNG paths inside the project. Images must be square, at most 2048 pixels per side and 4 MiB, and are resampled to 256 × 256. Green points up in normal maps. Roughness reads red. |
 | `tintStrength`, `tintWavelengthMetres` | Broad brightness variation, 0–0.9, over 1–256 m |
 
 Material weights, brushes and paint work as before. Layers change only the

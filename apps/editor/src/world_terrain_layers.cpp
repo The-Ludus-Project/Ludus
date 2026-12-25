@@ -3,6 +3,7 @@
 
 #include "internal/world_terrain_layers.h"
 
+#include "internal/render_scene_limits.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_surface.h"
 
@@ -53,7 +54,8 @@ constexpr float64 MIN_TINT_WAVELENGTH_METRES = 1;
 constexpr float64 MAX_TINT_WAVELENGTH_METRES = 256;
 /// Tint wavelength of a new payload: several tiles wide, so it breaks up their repetition.
 constexpr float64 STARTING_TINT_WAVELENGTH_METRES = 12;
-constexpr qsizetype MAX_TEXTURE_ID_LENGTH = 128;
+constexpr qsizetype MAX_TEXTURE_PATH_LENGTH = 128;
+constexpr usize BYTES_PER_MEBIBYTE = usize{1024} * 1024;
 
 constexpr QLatin1StringView PLANAR_PROJECTION("Planar");
 constexpr QLatin1StringView CLIFF_PROJECTION("Cliff");
@@ -330,7 +332,7 @@ enum class TexelEncoding : uint8
 }
 
 /// Resolve one named map. An empty ID is the built-in tile's map, which leaves outImage null.
-[[nodiscard]] bool FindMap(const QString& textureId,
+[[nodiscard]] bool FindMap(const QString& texturePath,
                            const QString& mapName,
                            uint32 layer,
                            const TerrainMaterialLayers& materials,
@@ -338,7 +340,7 @@ enum class TexelEncoding : uint8
                            QImage& outImage,
                            QString& outError)
 {
-    if (textureId.isEmpty() == true)
+    if (texturePath.isEmpty() == true)
     {
         return true;
     }
@@ -349,7 +351,7 @@ enum class TexelEncoding : uint8
                               .arg(DescribePatches(materials, materialId));
     for (const PreviewTexture& texture : textures)
     {
-        if (texture.Id != textureId)
+        if (texture.Id != texturePath)
         {
             continue;
         }
@@ -357,7 +359,7 @@ enum class TexelEncoding : uint8
         {
             outError = QStringLiteral("%1 needs a square %2 texture. “%3” is %4 × %5 pixels. Resize it, or clear the "
                                       "binding to use the built-in tile.")
-                           .arg(owner, mapName, textureId)
+                           .arg(owner, mapName, texturePath)
                            .arg(texture.Pixels.width())
                            .arg(texture.Pixels.height());
             return false;
@@ -365,9 +367,12 @@ enum class TexelEncoding : uint8
         outImage = texture.Pixels;
         return true;
     }
-    outError = QStringLiteral("%1 has no %2 texture “%3”. Add it to the textures of authoring/render.preview.json, or "
-                              "clear the binding to use the built-in tile.")
-                   .arg(owner, mapName, textureId);
+    outError =
+        QStringLiteral("%1 has no readable %2 texture “%3”. Put a square PNG of at most %4 pixels per side and %5 "
+                       "MiB at that path in the project, or clear the binding to use the built-in tile.")
+            .arg(owner, mapName, texturePath)
+            .arg(MAX_PREVIEW_TEXTURE_EXTENT)
+            .arg(MAX_PREVIEW_TEXTURE_FILE_BYTES / BYTES_PER_MEBIBYTE);
     return false;
 }
 
@@ -445,15 +450,15 @@ ReadBounded(QJsonObject& inoutObject, QLatin1StringView key, float64 minimum, fl
     return true;
 }
 
-[[nodiscard]] bool ReadTextureId(QJsonObject& inoutObject, QLatin1StringView key, QString& outId)
+[[nodiscard]] bool ReadTexturePath(QJsonObject& inoutObject, QLatin1StringView key, QString& outPath)
 {
     if (inoutObject.contains(key) == false)
     {
         return true;
     }
     const QJsonValue value = inoutObject.take(key);
-    outId = value.toString();
-    return value.isString() == true && outId.size() <= MAX_TEXTURE_ID_LENGTH;
+    outPath = value.toString();
+    return value.isString() == true && outPath.size() <= MAX_TEXTURE_PATH_LENGTH;
 }
 
 [[nodiscard]] TerrainLayerSet MakeStartingLayers()
@@ -503,11 +508,13 @@ ReadBounded(QJsonObject& inoutObject, QLatin1StringView key, float64 minimum, fl
         }
         binding.IsCliff = projection == CLIFF_PROJECTION;
     }
-    if (ReadTextureId(object, "baseColor"_L1, binding.BaseColor) == false ||
-        ReadTextureId(object, "normal"_L1, binding.Normal) == false ||
-        ReadTextureId(object, "roughness"_L1, binding.Roughness) == false)
+    if (ReadTexturePath(object, "baseColor"_L1, binding.BaseColor) == false ||
+        ReadTexturePath(object, "normal"_L1, binding.Normal) == false ||
+        ReadTexturePath(object, "roughness"_L1, binding.Roughness) == false)
     {
-        outError = QStringLiteral("In materialLayers name %1's textures by their World asset ID.").arg(name);
+        outError = QStringLiteral("In materialLayers name %1's textures by their PNG path in the project, for "
+                                  "example assets/rock-color.png.")
+                       .arg(name);
         return false;
     }
     if (object.isEmpty() == false)
@@ -726,5 +733,20 @@ bool ComposeTerrainLayers(const TerrainLayerSet& layers,
     }
     outImages = Move(images);
     return true;
+}
+QStringList GetTerrainLayerTexturePaths(const TerrainLayerSet& layers)
+{
+    QStringList paths;
+    for (const TerrainLayerBinding& binding : layers.Bindings)
+    {
+        for (const QString& path : {binding.BaseColor, binding.Normal, binding.Roughness})
+        {
+            if (path.isEmpty() == false && paths.contains(path) == false)
+            {
+                paths.append(path);
+            }
+        }
+    }
+    return paths;
 }
 } // namespace ludus::editor

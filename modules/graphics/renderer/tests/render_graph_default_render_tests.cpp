@@ -3374,7 +3374,15 @@ TEST_CASE("Layered terrain shades alike through forward and deferred graphs and 
         render();
         CHECK(fixture.Pixels == images[profile]);
         control[scene_format::TERRAIN_CONTROL_MAGIC.GetSize()] = storedCells;
-        CHECK(update(fixture.Graph, 3) == rhi::RasterStatus::Ready);
+        // So is a layer set whose surface atlas has not arrived.
+        const rhi::TextureCpuContent surfaceMaps = materials[0].TerrainSurfaceAtlas;
+        materials[0].TerrainSurfaceAtlas = {};
+        CHECK(update(fixture.Graph, 3) != rhi::RasterStatus::Ready);
+        CHECK(fixture.Graph.GetDrawableSceneRevision() == 1);
+        render();
+        CHECK(fixture.Pixels == images[profile]);
+        materials[0].TerrainSurfaceAtlas = surfaceMaps;
+        CHECK(update(fixture.Graph, 4) == rhi::RasterStatus::Ready);
         render();
         CHECK(fixture.Pixels == images[profile]);
 

@@ -160,8 +160,6 @@ constexpr usize MAX_PREVIEW_MESH_INDICES = 12288;
 constexpr usize TRIANGLE_INDEX_COUNT = 3;
 /// Components of a preview mesh position (X, Y and Z).
 constexpr usize POSITION_COMPONENT_COUNT = 3;
-/// Largest width or height of a PNG preview texture, in pixels.
-constexpr int MAX_PREVIEW_TEXTURE_EXTENT = 2048;
 /// Unitless scale on the farthest scene-bound corner distance, so geometry on the bound is not
 /// clipped by rounding at a finite far plane.
 constexpr float32 FINITE_FAR_MARGIN = 1.01F;
@@ -495,6 +493,49 @@ bool Read(const QString& root,
     return (file.error() == QFileDevice::NoError && outBytes.size() == file.size() &&
             outBytes.size() <= maximumBytes) ||
            Fail(outError, QStringLiteral("Preview file changed or could not be read: %1").arg(relative));
+}
+
+/// Decode a bounded PNG as RGBA8.
+/// @param outImage Written only on success.
+bool DecodePng(QByteArray& inoutBytes, const QString& id, QImage& outImage, QString& outError)
+{
+    QBuffer buffer(&inoutBytes);
+    (void)buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, QByteArrayLiteral("png"));
+    const QSize size = reader.size();
+    if (size.isValid() == false || size.width() > MAX_PREVIEW_TEXTURE_EXTENT ||
+        size.height() > MAX_PREVIEW_TEXTURE_EXTENT)
+    {
+        return Fail(outError, QStringLiteral("%1: PNG preview must be 1–2048 pixels per axis.").arg(id));
+    }
+    const QImage image = reader.read().convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull() || image.size() != size)
+    {
+        return Fail(outError, QStringLiteral("%1: PNG could not be decoded.").arg(id));
+    }
+    outImage = image;
+    return true;
+}
+
+/// Decode the readable files a layered terrain binds. ComposeTerrainLayers reports an absent one with its material and
+/// patches. The identity covers every file, so replacing or restoring one refreshes the World.
+QList<PreviewTexture>
+ReadTerrainLayerTextures(const QString& root, const TerrainLayerSet& layers, QByteArray& inoutIdentity)
+{
+    QList<PreviewTexture> textures;
+    for (const QString& path : GetTerrainLayerTexturePaths(layers))
+    {
+        QByteArray bytes;
+        QString error;
+        QImage image;
+        const bool isRead = Read(root, path, bytes, error, static_cast<int64>(MAX_PREVIEW_TEXTURE_FILE_BYTES));
+        inoutIdentity += 'L' + path.toUtf8() + '\0' + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        if (isRead == true && DecodePng(bytes, path, image, error) == true)
+        {
+            textures.append({path, image});
+        }
+    }
+    return textures;
 }
 
 void ReadBrowserGraphChoices(const QJsonValue& value, const QString& root, RenderScene& inoutScene)
@@ -1481,19 +1522,10 @@ bool RenderScene::Load(const QString& root,
             assetsIdentity += id.toUtf8() + '\0' + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
             if (texture)
             {
-                QBuffer buffer(&bytes);
-                (void)buffer.open(QIODevice::ReadOnly);
-                QImageReader reader(&buffer, QByteArrayLiteral("png"));
-                const auto size = reader.size();
-                if (size.isValid() == false || size.width() > MAX_PREVIEW_TEXTURE_EXTENT ||
-                    size.height() > MAX_PREVIEW_TEXTURE_EXTENT)
+                QImage image;
+                if (DecodePng(bytes, id, image, outError) == false)
                 {
-                    return Fail(outError, QStringLiteral("%1: PNG preview must be 1–2048 pixels per axis.").arg(id));
-                }
-                auto image = reader.read().convertToFormat(QImage::Format_RGBA8888);
-                if (image.isNull() || image.size() != size)
-                {
-                    return Fail(outError, QStringLiteral("%1: PNG could not be decoded.").arg(id));
+                    return false;
                 }
                 candidate.Textures.append({id, image});
             }
@@ -1838,7 +1870,7 @@ bool RenderScene::Load(const QString& root,
                             if (ComposeTerrainLayers(build.Layers,
                                                      candidate.TerrainMaterials[id],
                                                      build.Tint,
-                                                     candidate.Textures,
+                                                     ReadTerrainLayerTextures(canonical, build.Layers, assetsIdentity),
                                                      layers,
                                                      outError) == false)
                             {

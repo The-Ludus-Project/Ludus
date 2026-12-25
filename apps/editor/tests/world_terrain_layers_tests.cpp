@@ -1,5 +1,6 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/render_panel.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
@@ -16,10 +17,16 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <QByteArray>
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
+#include <QString>
 #include <QTemporaryDir>
 
 #include <catch2/catch_approx.hpp>
@@ -225,7 +232,7 @@ TEST_CASE("A missing terrain texture names its material and patches and keeps th
     INFO(error.toStdString());
     CHECK(error.contains("Rock (material 3, patch"_L1) == true);
     CHECK(error.contains(u"base colour texture “rock-color”"_s) == true);
-    CHECK(error.contains("render.preview.json"_L1) == true);
+    CHECK(error.contains("square PNG"_L1) == true);
     CHECK(images.ColorAtlas == accepted);
 
     QImage rock(64, 32, QImage::Format_RGBA8888);
@@ -312,5 +319,162 @@ TEST_CASE("A layered terrain World keeps its layer images through save, reopen a
     REQUIRE(cooked.Pixels.GetSize() == static_cast<usize>(control.sizeInBytes()));
     CHECK(QByteArray(reinterpret_cast<const char*>(cooked.Pixels.GetData()), control.sizeInBytes()) ==
           QByteArray(reinterpret_cast<const char*>(control.constBits()), control.sizeInBytes()));
+}
+
+TEST_CASE("Incomplete terrain layer replacements keep the accepted World view until they are complete",
+          "[editor][world][terrain][terrain-layers]")
+{
+    // Thanks to Stephane Etienne, "Large Scale Terrain Rendering in Call of Duty", SIGGRAPH 2023, for the seam between
+    // patches that store a material in different local channels. Every Ludus layer is resident, so the whole
+    // replacement publishes at once instead of per patch.
+    const QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    REQUIRE(QDir(root).mkpath(QStringLiteral("assets")) == true);
+    const QString rockPath = QDir(root).filePath(QStringLiteral("assets/rock-color.png"));
+    QImage rock(64, 64, QImage::Format_RGBA8888);
+    rock.fill(QColor(150, 60, 40));
+    REQUIRE(rock.save(rockPath) == true);
+    QString error;
+    WorldDocument world;
+    LoadWorld(world);
+    tests::SequentialEntropy state;
+    const identity::EntropySource entropy = tests::MakeSequentialEntropySource(state);
+
+    // The outcrop rule writes a physical ID, so paint can be checked against it.
+    QJsonObject unpainted =
+        EditLayer(MakeLayeredRecipe(world), terrain_palette::ROCK, {{"baseColor"_L1, "assets/rock-color.png"_L1}});
+    QJsonObject rules = unpainted.value(TERRAIN_RULES_FIELD).toObject();
+    QJsonArray ruleEntries = rules.value("rules"_L1).toArray();
+    QJsonObject outcrop = ruleEntries.at(1).toObject();
+    outcrop.insert("physicalId"_L1, 7);
+    ruleEntries.replace(1, outcrop);
+    rules.insert("rules"_L1, ruleEntries);
+    unpainted.insert(TERRAIN_RULES_FIELD, rules);
+    // Dirt sits between grass and rock in a patch palette, so painted patches move rock to another channel.
+    const auto paint = [&](QJsonObject recipe, float32 radius) {
+        QJsonArray points;
+        points.append(QJsonArray{0, 0});
+        REQUIRE(AppendTerrainStroke(recipe, points, radius, TerrainBrush::Paint, 1, error, terrain_palette::DIRT) ==
+                true);
+        return recipe;
+    };
+    const QJsonObject painted = paint(unpainted, 3);
+    const QJsonObject repainted = paint(unpainted, 7);
+    QString ground;
+    const auto edit = [&](const QJsonObject& recipe) {
+        const bool isEdited = EditWorldTerrain(world, entropy, ground, recipe, ground, error);
+        INFO(error.toStdString());
+        REQUIRE(isEdited == true);
+    };
+    const auto cook = [&](const WorldDocument& document) {
+        RenderScene scene;
+        const bool isLoaded = RenderScene::Load(root, document, scene, error);
+        INFO(error.toStdString());
+        REQUIRE(isLoaded == true);
+        REQUIRE(HasTerrainLayers(scene) == true);
+        return scene;
+    };
+    const auto isSameTerrain = [](const RenderScene& first, const RenderScene& second) {
+        bool isSame = first.Textures.size() == second.Textures.size();
+        for (qsizetype i = 0; i < first.Textures.size() && isSame == true; ++i)
+        {
+            isSame = first.Textures[i].Pixels == second.Textures[i].Pixels;
+        }
+        return isSame;
+    };
+
+    // Paint survives undo, redo, save and reopen, and moves neither heights nor physical IDs.
+    edit(unpainted);
+    const RenderScene before = cook(world);
+    edit(painted);
+    const RenderScene accepted = cook(world);
+    REQUIRE(isSameTerrain(before, accepted) == false);
+    REQUIRE(before.Meshes.size() == accepted.Meshes.size());
+    for (qsizetype i = 0; i < before.Meshes.size(); ++i)
+    {
+        CHECK(before.Meshes[i].Positions == accepted.Meshes[i].Positions);
+    }
+    const TerrainMaterialLayers& materials = accepted.TerrainMaterials[ground];
+    CHECK(materials.PhysicalIds.contains(7) == true);
+    CHECK(before.TerrainMaterials[ground].PhysicalIds == materials.PhysicalIds);
+    REQUIRE(world.Undo() == true);
+    CHECK(isSameTerrain(cook(world), before) == true);
+    REQUIRE(world.Redo() == true);
+    WorldDocument reopened;
+    LoadWorld(reopened);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    CHECK(isSameTerrain(cook(reopened), accepted) == true);
+
+    // Neighbouring patches hold one material in different local channels.
+    const QImage& control =
+        accepted.Textures[accepted.Surfaces[accepted.Objects.first().Surface].TerrainControl].Pixels;
+    format::TerrainLayerDimensions dimensions;
+    REQUIRE(format::TryReadTerrainControl({control.constBits(), static_cast<usize>(control.sizeInBytes())},
+                                          static_cast<uint32>(control.width()),
+                                          static_cast<uint32>(control.height()),
+                                          dimensions) == true);
+    const qsizetype patchesX = dimensions.CellsX / dimensions.CellsPerPatch;
+    bool hasReorderedSeam = false;
+    for (qsizetype patch = 0; patch + 1 < materials.Palettes.size(); ++patch)
+    {
+        if ((patch + 1) % patchesX == 0)
+        {
+            continue;
+        }
+        const uint8* left = GetPixel(control, static_cast<int32>(patch), LUDUS_TERRAIN_CONTROL_PALETTE_ROW);
+        const uint8* right = left + 4;
+        for (int32 channel = 0; channel < LUDUS_TERRAIN_LAYER_CHANNELS; ++channel)
+        {
+            for (int32 other = 0; other < LUDUS_TERRAIN_LAYER_CHANNELS; ++other)
+            {
+                hasReorderedSeam = hasReorderedSeam == true ||
+                                   (channel != other && left[channel] != 0 && left[channel] == right[other]);
+            }
+        }
+    }
+    CHECK(hasReorderedSeam == true);
+
+    constexpr int32 LOAD_TIMEOUT_MILLISECONDS = 60000;
+    RenderPanel panel;
+    panel.SetWorld(root, &world);
+    panel.Stop();
+    QSignalSpy loaded(&panel, &RenderPanel::Loaded);
+    REQUIRE(panel.Refresh(false) == true);
+    REQUIRE(loaded.wait(LOAD_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(loaded.last()[0].toBool() == true);
+    CHECK(isSameTerrain(panel.Preview().Scene(), accepted) == true);
+    const QByteArray acceptedIdentity = panel.Preview().Scene().Identity;
+
+    // Hold back the rock texture while the paint changes: neither the new weights nor the built-in rock appears.
+    REQUIRE(QFile::remove(rockPath) == true);
+    edit(repainted);
+    panel.WorldChanged();
+    REQUIRE(loaded.wait(LOAD_TIMEOUT_MILLISECONDS) == true);
+    CHECK(loaded.last()[0].toBool() == false);
+    CHECK(panel.Preview().Scene().Identity == acceptedIdentity);
+    CHECK(isSameTerrain(panel.Preview().Scene(), accepted) == true);
+    INFO(panel.GetLoadError().toStdString());
+    CHECK(panel.GetLoadError().contains("Rock (material 3, patch"_L1) == true);
+    CHECK(panel.GetLoadError().contains("assets/rock-color.png"_L1) == true);
+    CHECK(panel.GetLoadError().contains("square PNG"_L1) == true);
+
+    // Correct the binding. The load of the previous paint is already running when the newer paint arrives, and its
+    // late result is dropped.
+    REQUIRE(rock.save(rockPath) == true);
+    edit(painted);
+    const qsizetype deliveries = loaded.size();
+    panel.WorldChanged();
+    REQUIRE(panel.Refresh(false) == true);
+    edit(repainted);
+    panel.WorldChanged();
+    REQUIRE(loaded.wait(LOAD_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(loaded.last()[0].toBool() == true);
+    CHECK(loaded.size() == deliveries + 1);
+    CHECK(panel.GetLoadError().isEmpty() == true);
+    // The published seam is the clean cook of the newest World, with no page left from an earlier revision.
+    const RenderScene clean = cook(world);
+    CHECK(isSameTerrain(panel.Preview().Scene(), clean) == true);
+    CHECK(isSameTerrain(clean, accepted) == false);
 }
 } // namespace ludus::editor

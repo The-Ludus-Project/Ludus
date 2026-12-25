@@ -15,6 +15,7 @@
 #include "internal/world_terrain_stroke.h"
 #include "terrain_trial_fixture.h"
 
+#include <ludus/content/scene_format/terrain_layer_layout.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/rhi/rhi.h>
@@ -47,6 +48,30 @@ namespace rhi = ludus::graphics::rhi;
 constexpr PreviewStartView BAND_VIEW{ .EyeWorld = {-9, 9, 4}, .TargetWorld = {1, 3, 0}, .VerticalFov = 0.7F };
 constexpr int32 PRESENT_TIMEOUT_MILLISECONDS = 60000;
 constexpr uint64 PRESENTED_FRAMES = 4;
+
+struct SweepView final
+{
+    const char* Name;
+    PreviewStartView View;
+};
+/// Views of the painted corner that four patches share, 6 m to 120 m away and along the ground.
+constexpr SweepView SWEEP_VIEWS[] = {
+    {"near", { .EyeWorld = {-9, 6, 5}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.9F }},
+    {"middle", { .EyeWorld = {-24, 20, 20}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.7F }},
+    {"far", { .EyeWorld = {-70, 60, 76}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.5F }},
+    {"grazing", { .EyeWorld = {-30, 3, 8}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.5F }},
+};
+
+/// Bytes of an RGBA8 atlas with the levels that the material reads.
+qint64 GetChainBytes(const QImage& image)
+{
+    qint64 bytes = 0;
+    for (int32 level = 0; level <= LUDUS_TERRAIN_LAYER_MAX_LEVEL; ++level)
+    {
+        bytes += static_cast<qint64>(image.width() >> level) * (image.height() >> level) * 4;
+    }
+    return bytes;
+}
 
 /// The same steep band and undulation on any number of cells, one metre apart and centred at the origin.
 QJsonObject MakeHeights(int32 cells)
@@ -183,6 +208,7 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         {"layers", 32, "Default"},
         {"layers-wide", 64, "Default"},
     };
+    QJsonObject residency;
     for (const TrialWorld& trial : TRIALS)
     {
         const QString name = QString::fromLatin1(trial.Name);
@@ -230,13 +256,42 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         rhi::DeviceHandle device;
         rhi::SurfaceHandle surface;
         CreateTrialDevice(device, surface);
-        CaptureTerrain(scene, BAND_VIEW, directory.filePath(name + QStringLiteral("-graph.png")), device, surface);
+        rhi::StorageUsage usage;
+        CaptureTerrain(scene,
+                       BAND_VIEW,
+                       directory.filePath(name + QStringLiteral("-graph.png")),
+                       device,
+                       surface,
+                       &usage);
         rhi::Shutdown();
+        QJsonObject resident{{"deviceBytes"_L1, static_cast<qint64>(usage.ResourceBytes)}};
+        for (const PreviewSurface& layered : scene.Surfaces)
+        {
+            if (layered.TerrainControl < 0)
+            {
+                continue;
+            }
+            resident.insert("controlBytes"_L1,
+                            static_cast<qint64>(scene.Textures[layered.TerrainControl].Pixels.sizeInBytes()));
+            resident.insert("colorAtlasBytes"_L1, GetChainBytes(scene.Textures[layered.TerrainColorAtlas].Pixels));
+            resident.insert("surfaceAtlasBytes"_L1, GetChainBytes(scene.Textures[layered.TerrainSurfaceAtlas].Pixels));
+        }
+        residency.insert(name, resident);
         const QString platform = QGuiApplication::platformName();
         if (platform == "xcb"_L1 || platform.startsWith("wayland"_L1) == true)
         {
             CaptureViewport(scene, directory, name);
+            // Near to far across the painted seam, then along the ground, with the light and exposure unchanged.
+            for (const SweepView& sweep : SWEEP_VIEWS)
+            {
+                if (name == "layers-wide"_L1)
+                {
+                    scene.StartView = sweep.View;
+                    CaptureViewport(scene, directory, name + QLatin1Char('-') + QLatin1StringView(sweep.Name));
+                }
+            }
         }
         rhi::Shutdown();
     }
+    WriteFile(directory.filePath(QStringLiteral("residency.json")), QJsonDocument(residency).toJson());
 }

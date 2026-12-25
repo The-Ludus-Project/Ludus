@@ -218,6 +218,8 @@ struct Face final
     math::Vector3d Normal{0.36, 0.8, -0.48};
     math::Vector3d Center{};
     float64 HalfWidth = 2;
+    /// Metres that a pixel covers along Up, relative to Right. A grazing view stretches the footprint this way.
+    float64 Stretch = 1;
     bool IsUvMirrored = false;
 };
 
@@ -622,7 +624,7 @@ public:
     void Capture(const Terrain& terrain, const Face& face, rr::MaterialDebugView view, Array<uint8>& outImage)
     {
         constexpr usize VERTICES = 4;
-        const float64 halfHeight = face.HalfWidth * HEIGHT / WIDTH;
+        const float64 halfHeight = face.HalfWidth * face.Stretch * HEIGHT / WIDTH;
         StaticArray<math::Vector3, VERTICES> positions{};
         StaticArray<math::Vector3, VERTICES> normals{};
         StaticArray<math::Vector2, VERTICES> uvs{};
@@ -689,7 +691,7 @@ public:
     /// Captures base colour, normal and roughness and compares every pixel with the oracle.
     void Check(const Terrain& terrain, const Face& face)
     {
-        const float64 halfHeight = face.HalfWidth * HEIGHT / WIDTH;
+        const float64 halfHeight = face.HalfWidth * face.Stretch * HEIGHT / WIDTH;
         const math::Vector3d normal = Normalized(face.Normal);
         for (const rr::MaterialDebugView view :
              {rr::MaterialDebugView::BaseColor, rr::MaterialDebugView::NormalWorld, rr::MaterialDebugView::Roughness})
@@ -710,7 +712,7 @@ public:
                                                    normal,
                                                    face.IsUvMirrored == true ? 1 - u : u,
                                                    v,
-                                                   2 * face.HalfWidth / WIDTH);
+                                                   2 * face.HalfWidth * math::Max(face.Stretch, 1.0) / WIDTH);
                 math::Vector3d display{expected.Roughness, expected.Roughness, expected.Roughness};
                 if (view == rr::MaterialDebugView::BaseColor)
                 {
@@ -949,6 +951,104 @@ TEST_CASE("Layered terrain keeps its texture through an origin rebase", "[render
     terrain.OriginWorld = {};
     scene.Capture(terrain, moved, rr::MaterialDebugView::BaseColor, after);
     CHECK(GetLargestDifference(before, after) > CODE_TOLERANCE);
+}
+
+TEST_CASE("Layered terrain keeps a broad colour feature from close to distant and grazing views",
+          "[renderer][gpu][terrain-layers]")
+{
+    // The baseline of the near-to-far check: a macro tint over high-contrast tiles. Two materials share the ground, a
+    // darker reddish band crosses the patch edge, and the tiles average to grey. Each view shows the whole terrain, so
+    // only the tiles' size on screen changes. The band and its surroundings must keep one scene-linear colour.
+    TerrainScene scene;
+    Terrain terrain;
+    terrain.Tiles[0] = MakeTile(1, 1, 1, false, true);
+    terrain.Tiles[1] = MakeTile(2, 1.5, 1, false, true);
+    terrain.Tiles[2] = MakeTile(3, 1, 1, false, true);
+    terrain.Tiles[3] = MakeTile(4, 1, 1, false, true);
+    constexpr usize CHECK_TEXELS = 16;
+    for (Tile& tile : terrain.Tiles)
+    {
+        for (usize texel = 0; texel < TILE * TILE; ++texel)
+        {
+            const bool isLight = ((texel % TILE / CHECK_TEXELS + texel / TILE / CHECK_TEXELS) & 1) == 0;
+            for (usize channel = 0; channel < RGB; ++channel)
+            {
+                tile.Color[texel * CHANNELS + channel] = isLight == true ? 230 : 25;
+            }
+        }
+        const float64 mean = (DecodeSrgb(230 / BYTE) + DecodeSrgb(25 / BYTE)) / 2;
+        tile.Mean.Values[0] = mean;
+        tile.Mean.Values[1] = mean;
+        tile.Mean.Values[2] = mean;
+    }
+    BuildControl(terrain, PALETTES);
+    // Macro texels 3 and 4 meet at the patch edge.
+    constexpr uint8 GROUND_TINT[CHANNELS]{110, 128, 90, 255};
+    constexpr uint8 BAND_TINT[CHANNELS]{120, 64, 48, 255};
+    for (uint32 row = 0; row < DIMENSIONS.MacroHeight; ++row)
+    {
+        for (uint32 column = 0; column < DIMENSIONS.MacroWidth; ++column)
+        {
+            const bool isBand = column >= 2 && column <= 5;
+            for (usize channel = 0; channel < CHANNELS; ++channel)
+            {
+                terrain.Control[GetControlOffset(column, format::GetTerrainMacroRow(DIMENSIONS) + row) + channel] =
+                    isBand == true ? BAND_TINT[channel] : GROUND_TINT[channel];
+            }
+        }
+    }
+    scene.Upload(terrain);
+
+    // Mean scene-linear colour of the pixels between two horizontal terrain coordinates.
+    const auto measure = [&](const Array<uint8>& image, float64 begin, float64 end) {
+        math::Vector3d sum{};
+        float64 count = 0;
+        for (usize pixel = 0; pixel < usize{WIDTH} * HEIGHT; ++pixel)
+        {
+            const float64 u = (static_cast<float64>(pixel % WIDTH) + 0.5) / WIDTH;
+            if (u < begin || u >= end)
+            {
+                continue;
+            }
+            sum = sum + math::Vector3d{DecodeSrgb(image[pixel * CHANNELS] / BYTE),
+                                       DecodeSrgb(image[pixel * CHANNELS + 1] / BYTE),
+                                       DecodeSrgb(image[pixel * CHANNELS + 2] / BYTE)};
+            count += 1;
+        }
+        return sum * (1 / count);
+    };
+    const float64 tileMean = (DecodeSrgb(230 / BYTE) + DecodeSrgb(25 / BYTE)) / 2;
+    const auto expect = [&](const uint8(&tint)[CHANNELS]) {
+        return math::Vector3d{static_cast<float64>(tint[0]),
+                              static_cast<float64>(tint[1]),
+                              static_cast<float64>(tint[2])} *
+               (tileMean / LUDUS_TERRAIN_MACRO_NEUTRAL);
+    };
+    // Two percent of full scale: 8-bit output, checks cut by the view's edge and the four-texel tiles of level six.
+    constexpr float64 COLOR_TOLERANCE = 0.02;
+    constexpr float64 GRAZING_STRETCH = 12;
+    for (const float64 stretch : {1.0, GRAZING_STRETCH})
+    {
+        for (const float64 halfWidth : {4.0, 16.0, 64.0, 256.0, 1024.0, 4096.0})
+        {
+            CAPTURE(stretch, halfWidth);
+            Face face;
+            face.HalfWidth = halfWidth;
+            face.Stretch = stretch;
+            Array<uint8> image;
+            scene.Capture(terrain, face, rr::MaterialDebugView::BaseColor, image);
+            // The band is flat between the centres of texels 2 and 5, across the patch edge at one half.
+            for (const bool isBand : {true, false})
+            {
+                CAPTURE(isBand);
+                const math::Vector3d actual = isBand == true ? measure(image, 0.32, 0.68) : measure(image, 0, 0.18);
+                const math::Vector3d expected = isBand == true ? expect(BAND_TINT) : expect(GROUND_TINT);
+                CHECK(math::Abs(actual.X - expected.X) <= COLOR_TOLERANCE);
+                CHECK(math::Abs(actual.Y - expected.Y) <= COLOR_TOLERANCE);
+                CHECK(math::Abs(actual.Z - expected.Z) <= COLOR_TOLERANCE);
+            }
+        }
+    }
 }
 
 TEST_CASE("Layered terrain rejects incomplete or incompatible materials", "[renderer][gpu][terrain-layers]")

@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 // Layered surface of World terrain: the authored texture bindings of each palette material and the three images that
 // the World raster material samples. content::scene_format's terrain_layers.h owns the image layout. The contract is
@@ -28,14 +29,14 @@ inline constexpr foundation::usize TERRAIN_LAYER_MATERIAL_COUNT = terrain_palett
 inline constexpr foundation::float32 DEFAULT_TERRAIN_TINT_STRENGTH = 0.12F;
 inline constexpr foundation::float32 DEFAULT_TERRAIN_TINT_WAVELENGTH_METRES = 3;
 
-/// Tiled maps and mapping of one palette material. An empty texture ID selects the built-in tile's map.
+/// Tiled maps and mapping of one palette material. An empty texture path selects the built-in tile's map.
 struct TerrainLayerBinding final
 {
-    /// World texture asset with sRGB colour.
+    /// Project path of a square PNG with sRGB colour.
     QString BaseColor;
-    /// World texture asset with a tangent normal in RG. Green points to the top of the image.
+    /// Project path of a square PNG with a tangent normal in RG. Green points to the top of the image.
     QString Normal;
-    /// World texture asset whose red channel holds perceptual roughness.
+    /// Project path of a square PNG whose red channel holds perceptual roughness.
     QString Roughness;
     /// Width in metres that one tile covers.
     foundation::float32 RepeatMetres = 0;
@@ -76,12 +77,15 @@ struct TerrainLayerImages final
                                      TerrainLayerSet& outLayers,
                                      QString& outError);
 
+/// Project paths the bindings name, each once.
+[[nodiscard]] QStringList GetTerrainLayerTexturePaths(const TerrainLayerSet& layers);
+
 /// Compose the images a layered terrain material samples from accepted patch weights.
 /// @param layers Enabled layer set.
 /// @param materials Accepted palettes and painted weights of the same recipe.
 /// @param tint Linear broad tint over the terrain's UVs: RGB with LUDUS_TERRAIN_MACRO_NEUTRAL as one, and the
 /// layers' share over the riverbed in alpha.
-/// @param textures World texture assets the bindings name.
+/// @param textures Decoded files, with the bound project path as each Id. A path missing here is an error.
 /// @param outImages Written only on success, so a caller keeps its last accepted images.
 /// @param outError Names the material, the patches that use it, the missing binding and the repair.
 [[nodiscard]] bool ComposeTerrainLayers(const TerrainLayerSet& layers,

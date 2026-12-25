@@ -47,11 +47,13 @@ inline void CreateTrialDevice(graphics::rhi::DeviceHandle& outDevice, graphics::
 }
 
 /// Draw a terrain World from one camera through the Editor viewport's default graph and save the image.
+/// @param outUsageOrNull Receives the device's storage use while the finished frame is still resident.
 inline void CaptureTerrain(RenderScene& inoutScene,
                            const PreviewStartView& camera,
                            const QString& path,
                            graphics::rhi::DeviceHandle device,
-                           graphics::rhi::SurfaceHandle surface)
+                           graphics::rhi::SurfaceHandle surface,
+                           graphics::rhi::StorageUsage* outUsageOrNull = nullptr)
 {
     ViewportRasterSource source;
     source.PackagePath = GetDefaultRenderGraphRuntime();
@@ -79,5 +81,9 @@ inline void CaptureTerrain(RenderScene& inoutScene,
     INFO(capture.GetError().toStdString());
     REQUIRE(capture.GetPhase() == ViewportRasterPhase::Complete);
     REQUIRE(capture.GetImage().save(path) == true);
+    if (outUsageOrNull != nullptr)
+    {
+        REQUIRE(graphics::rhi::GetStorageUsage(device, *outUsageOrNull) == graphics::rhi::RasterStatus::Ready);
+    }
 }
 } // namespace ludus::editor::tests
