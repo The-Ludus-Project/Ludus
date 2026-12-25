@@ -43,6 +43,7 @@ struct VoxelCellCoordinate final
     uint32 Y = 0; ///< Cell coordinate along Y.
     uint32 Z = 0; ///< Cell coordinate along Z.
 
+    /// Whether every coordinate matches.
     [[nodiscard]] constexpr bool operator==(const VoxelCellCoordinate&) const noexcept = default;
 };
 
@@ -53,6 +54,7 @@ struct VoxelBlockCoordinate final
     uint32 Y = 0; ///< Block coordinate along Y.
     uint32 Z = 0; ///< Block coordinate along Z.
 
+    /// Whether every coordinate matches.
     [[nodiscard]] constexpr bool operator==(const VoxelBlockCoordinate&) const noexcept = default;
 };
 
@@ -96,6 +98,7 @@ struct VoxelCellChange final
     uint16 PreviousMaterial = 0; ///< Material before the edit (0 for empty).
     uint16 NewMaterial = 0;      ///< Material after the edit (0 for empty).
 
+    /// Whether coordinates and both material indices match.
     [[nodiscard]] constexpr bool operator==(const VoxelCellChange&) const noexcept = default;
 };
 

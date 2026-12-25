@@ -50,21 +50,19 @@ constexpr usize BLOCK_EDGE = voxel_format::BLOCK_EDGE_CELLS;
 }
 
 [[nodiscard]] bool TryAppendCellAndSeamChunks(const VoxelChunkCoordinate& counts,
-                                              uint32 x,
-                                              uint32 y,
-                                              uint32 z,
+                                              const VoxelCellCoordinate& cell,
                                               foundation::Array<VoxelChunkCoordinate>& inoutChunks) noexcept
 {
-    const uint32 chunkX = x / static_cast<uint32>(CHUNK_EDGE);
-    const uint32 chunkY = y / static_cast<uint32>(CHUNK_EDGE);
-    const uint32 chunkZ = z / static_cast<uint32>(CHUNK_EDGE);
+    const uint32 chunkX = cell.X / static_cast<uint32>(CHUNK_EDGE);
+    const uint32 chunkY = cell.Y / static_cast<uint32>(CHUNK_EDGE);
+    const uint32 chunkZ = cell.Z / static_cast<uint32>(CHUNK_EDGE);
     if (TryAppendChunk(counts, chunkX, chunkY, chunkZ, inoutChunks) == false)
     {
         return false;
     }
-    const uint32 localX = x % static_cast<uint32>(CHUNK_EDGE);
-    const uint32 localY = y % static_cast<uint32>(CHUNK_EDGE);
-    const uint32 localZ = z % static_cast<uint32>(CHUNK_EDGE);
+    const uint32 localX = cell.X % static_cast<uint32>(CHUNK_EDGE);
+    const uint32 localY = cell.Y % static_cast<uint32>(CHUNK_EDGE);
+    const uint32 localZ = cell.Z % static_cast<uint32>(CHUNK_EDGE);
     const uint32 lastLocal = static_cast<uint32>(CHUNK_EDGE) - 1;
     if (localX == 0 && chunkX > 0 && TryAppendChunk(counts, chunkX - 1, chunkY, chunkZ, inoutChunks) == false)
     {
@@ -356,7 +354,9 @@ VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
         {
             return detail::MakeFailure(VoxelStatus::OutOfRange, "patch", VOXEL_UNKNOWN_OFFSET, index);
         }
-        if (TryAppendCellAndSeamChunks(counts, change.X, change.Y, change.Z, chunks) == false)
+        if (TryAppendCellAndSeamChunks(counts,
+                                       VoxelCellCoordinate{ .X = change.X, .Y = change.Y, .Z = change.Z },
+                                       chunks) == false)
         {
             return detail::MakeFailure(VoxelStatus::AllocationFailed, "chunks");
         }

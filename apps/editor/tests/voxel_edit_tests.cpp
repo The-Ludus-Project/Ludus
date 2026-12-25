@@ -21,6 +21,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/graphics/rhi/device.h>
 
 #include <QComboBox>
@@ -36,7 +37,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <vector>
 
 namespace ludus::editor::tests
 {
@@ -128,14 +128,17 @@ bool HasRasterAdapter()
     return status == rhi::DeviceStatus::Ready;
 }
 
-float64 ComputePercentile95(std::vector<float64>& inoutValues)
+float64 ComputePercentile95(Array<float64>& inoutValues)
 {
-    if (inoutValues.empty() == true)
+    if (inoutValues.IsEmpty() == true)
     {
         return 0.0;
     }
-    std::sort(inoutValues.begin(), inoutValues.end());
-    const usize index = std::min(inoutValues.size() - 1, static_cast<usize>((inoutValues.size() * 95 + 99) / 100) - 1);
+    foundation::Sort(inoutValues.GetData(), inoutValues.GetSize(), [](float64 left, float64 right) noexcept {
+        return left < right;
+    });
+    const usize index =
+        std::min(inoutValues.GetSize() - 1, static_cast<usize>((inoutValues.GetSize() * 95 + 99) / 100) - 1);
     return inoutValues[index];
 }
 } // namespace
@@ -457,10 +460,10 @@ TEST_CASE("Measure edit-to-visible p95 on Voxel Courtyard", "[.voxel-edit-trial]
     }
     REQUIRE(hasTarget == true);
 
-    std::vector<float64> editToVisibleMs;
-    std::vector<float64> cpuRebuildMs;
-    editToVisibleMs.reserve(TRIAL_COUNT);
-    cpuRebuildMs.reserve(TRIAL_COUNT);
+    Array<float64> editToVisibleMs;
+    Array<float64> cpuRebuildMs;
+    REQUIRE(editToVisibleMs.TryEnsureCapacity(TRIAL_COUNT) == true);
+    REQUIRE(cpuRebuildMs.TryEnsureCapacity(TRIAL_COUNT) == true);
     usize maxRebuilt = 0;
     for (int32 trial = 0; trial < TRIAL_COUNT; ++trial)
     {
@@ -479,7 +482,7 @@ TEST_CASE("Measure edit-to-visible p95 on Voxel Courtyard", "[.voxel-edit-trial]
         const bool isApplied = panelOrNull->ApplyEdit(request, error, true);
         INFO(error.toStdString());
         REQUIRE(isApplied == true);
-        cpuRebuildMs.push_back(static_cast<float64>(cpuTimer.nsecsElapsed()) / 1.0e6);
+        REQUIRE(cpuRebuildMs.TryAdd(static_cast<float64>(cpuTimer.nsecsElapsed()) / 1.0e6) == true);
         maxRebuilt = std::max(maxRebuilt, panelOrNull->GetSession().GetLastReport().RebuiltChunkCount);
         const bool isPresented = waitForPresented(previousPresented);
         INFO(trial);
@@ -491,15 +494,13 @@ TEST_CASE("Measure edit-to-visible p95 on Voxel Courtyard", "[.voxel-edit-trial]
         INFO(graphOrNull->GetDisplayStatus().toStdString());
         INFO(graphOrNull->GetPresentedRevision());
         REQUIRE(isPresented == true);
-        editToVisibleMs.push_back(static_cast<float64>(totalTimer.nsecsElapsed()) / 1.0e6);
+        REQUIRE(editToVisibleMs.TryAdd(static_cast<float64>(totalTimer.nsecsElapsed()) / 1.0e6) == true);
     }
     REQUIRE(panelOrNull->GetSession().VerifyPublishedCacheMatchesCleanCook(error) == true);
     const float64 editP95 = ComputePercentile95(editToVisibleMs);
     const float64 cpuP95 = ComputePercentile95(cpuRebuildMs);
-    std::sort(editToVisibleMs.begin(), editToVisibleMs.end());
-    std::sort(cpuRebuildMs.begin(), cpuRebuildMs.end());
-    const float64 editMedian = editToVisibleMs[editToVisibleMs.size() / 2];
-    const float64 cpuMedian = cpuRebuildMs[cpuRebuildMs.size() / 2];
+    const float64 editMedian = editToVisibleMs[editToVisibleMs.GetSize() / 2];
+    const float64 cpuMedian = cpuRebuildMs[cpuRebuildMs.GetSize() / 2];
     WARN("Voxel Courtyard (128x48x128, 192 chunks) edit-to-visible median: "
          << editMedian << " ms, p95: " << editP95 << " ms | CPU rebuild median: " << cpuMedian << " ms, p95: " << cpuP95
          << " ms | max rebuilt chunks: " << maxRebuilt);
