@@ -353,7 +353,7 @@ enum class PrimaryVisibilityRoute : uint32
 struct PrimarySensorContract
 {
     float32x2 JitterPixel; ///< Subpixel offset in [0, 1); raster visibility is sampled at (0.5, 0.5).
-    bool HasThinLens;      ///< True when the sample uses a finite-aperture lens instead of a pinhole/orthographic view.
+    bool HasThinLens; ///< True when the sample uses a finite-aperture lens instead of a pinhole/orthographic view.
     float32 ShutterOffset; ///< Offset in shutter time from the instant the raster visibility pass drew.
 };
 /// Default center-sampled, pinhole, static-shutter contract matching raster visibility passes.
