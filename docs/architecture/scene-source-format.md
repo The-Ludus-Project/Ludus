@@ -197,6 +197,25 @@ view** to return.
 texture digests in this World. The mannequin and its maps are original Ludus
 work under the MIT license in `art/LICENSE.txt`.
 
+### Generated human with hair
+
+Open `tests/scenes/characters/generated-human-hair/ludus.project.json` in the
+Editor, then open `authoring/generated-human-hair.world.json` in
+**World → Open World…**. It adds the cropped hair, brows, lashes and short
+beard of the [hair library](human-character-generation.md#fit-hair) to the
+[generated human](#generated-human). The added slots are **Hair**, **Brows**,
+**Lashes** and **Facial hair**. Each is a [hair card](#hair-card) with its
+strands along V.
+
+At the start view, check that the beard frames the mouth, that both brows
+sit on the brow ridge and that the lashes start at the upper lids. Then
+choose **View → Left** and **View → Back** and zoom to the head: the hair
+must cover the crown and end above the neck.
+
+`art/appearance.json` records the styles, fit revisions, limits and measured
+fits. The cards and strand maps are original Ludus work under the MIT license
+in `art/LICENSE.txt`.
+
 ### Eyeball comparison
 
 Open `tests/scenes/materials/eyeball-comparison/ludus.project.json` in the Editor,
