@@ -212,8 +212,10 @@ int main()
     usize sampleIndex = 0;
     for (usize pass = 0; pass < 2; ++pass)
     {
-        for (float32 offset = 0.0f; offset <= uniqueList.GetScrollMaximum(); offset += VIEWPORT_HEIGHT)
+        const usize stepCount = static_cast<usize>(uniqueList.GetScrollMaximum() / VIEWPORT_HEIGHT) + 1;
+        for (usize step = 0; step < stepCount; ++step)
         {
+            const float32 offset = static_cast<float32>(step) * VIEWPORT_HEIGHT;
             const timing::Timestamp start = timing::Now();
             uniqueList.SetScrollOffset(offset);
             if (uniqueList.Update(timestamp) != Status::Ok)

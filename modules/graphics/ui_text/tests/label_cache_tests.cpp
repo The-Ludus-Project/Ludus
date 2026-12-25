@@ -450,11 +450,11 @@ TEST_CASE("LabelCache shares atlas glyphs across virtualized repeated vs unique 
     ui::ListRow uniqueRows[TOTAL_ROWS];
     for (usize index = 0; index < TOTAL_ROWS; ++index)
     {
-        repeatedRows[index].Id = static_cast<ui::WidgetId>(100 + index);
+        repeatedRows[index].Id = ui::WidgetId{100} + index;
         repeatedRows[index].Height = ROW_HEIGHT;
         repeatedRows[index].TemplateKey = 1;
         repeatedRows[index].ContentRevision = 1 + (index % 4);
-        uniqueRows[index].Id = static_cast<ui::WidgetId>(100 + index);
+        uniqueRows[index].Id = ui::WidgetId{100} + index;
         uniqueRows[index].Height = ROW_HEIGHT;
         uniqueRows[index].TemplateKey = 1;
         uniqueRows[index].ContentRevision = 1 + index;
@@ -482,7 +482,7 @@ TEST_CASE("LabelCache shares atlas glyphs across virtualized repeated vs unique 
         // Clear previous visible labels before binding the recycled slot pool.
         for (usize index = 0; index < TOTAL_ROWS; ++index)
         {
-            static_cast<void>(inoutCache.RemoveLabel(static_cast<ui::WidgetId>(100 + index)));
+            static_cast<void>(inoutCache.RemoveLabel(ui::WidgetId{100} + index));
         }
         ui_text::LabelUpdate update;
         for (const ui::VisibleSlot& slot : inoutList.GetVisibleSlots())
@@ -496,8 +496,10 @@ TEST_CASE("LabelCache shares atlas glyphs across virtualized repeated vs unique 
     int64 timestamp = 0;
     for (usize pass = 0; pass < 2; ++pass)
     {
-        for (float32 offset = 0.0f; offset <= repeatedList.GetScrollMaximum(); offset += VIEWPORT_HEIGHT)
+        const usize stepCount = static_cast<usize>(repeatedList.GetScrollMaximum() / VIEWPORT_HEIGHT) + 1;
+        for (usize step = 0; step < stepCount; ++step)
         {
+            const float32 offset = static_cast<float32>(step) * VIEWPORT_HEIGHT;
             repeatedList.SetScrollOffset(offset);
             uniqueList.SetScrollOffset(offset);
             REQUIRE(repeatedList.Update(timestamp) == ui::Status::Ok);

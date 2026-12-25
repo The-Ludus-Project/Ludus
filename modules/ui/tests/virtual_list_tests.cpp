@@ -21,23 +21,37 @@ constexpr int64 TRANSITION_200_MS = 200 * MILLISECOND_NS;
     return {text.data(), text.size()};
 }
 
-[[nodiscard]] ListRow MakeRow(WidgetId id, float32 height, uint64 templateKey = 0, uint64 contentRevision = 1) noexcept
+struct RowSpec final
+{
+    WidgetId Id = 0;
+    float32 Height = 0;
+    uint64 TemplateKey = 0;
+    uint64 ContentRevision = 1;
+};
+
+struct ViewportSize final
+{
+    float32 Width = 400.0f;
+    float32 Height = 240.0f;
+};
+
+[[nodiscard]] ListRow MakeRow(RowSpec spec) noexcept
 {
     ListRow row;
-    row.Id = id;
-    row.Height = height;
-    row.TemplateKey = templateKey;
-    row.ContentRevision = contentRevision;
+    row.Id = spec.Id;
+    row.Height = spec.Height;
+    row.TemplateKey = spec.TemplateKey;
+    row.ContentRevision = spec.ContentRevision;
     row.IsEnabled = true;
     row.IsFocusable = true;
     return row;
 }
 
-[[nodiscard]] VirtualListOptions MakeDefaultOptions(float32 width = 400.0f, float32 height = 240.0f) noexcept
+[[nodiscard]] VirtualListOptions MakeDefaultOptions(ViewportSize size = {}) noexcept
 {
     VirtualListOptions options;
-    options.ViewportWidth = width;
-    options.ViewportHeight = height;
+    options.ViewportWidth = size.Width;
+    options.ViewportHeight = size.Height;
     options.OverscanPixels = 0.0f;
     options.RowGap = 4.0f;
     options.FontRevision = 1;
@@ -71,7 +85,7 @@ TEST_CASE("VirtualList validates initialization, items, options and preserves st
     REQUIRE(list.TryInitialize({4, 4, 2, 4}) == Status::Ok);
     REQUIRE(list.TryInitialize({4, 4, 2, 4}) == Status::InvalidState);
 
-    const ListRow validRows[] = {MakeRow(10, 32.0f), MakeRow(20, 48.0f)};
+    const ListRow validRows[] = {MakeRow({10, 32.0f}), MakeRow({20, 48.0f})};
     const ListSection validSections[] = {
         { .Id = 100, .FirstRow = 0, .RowCount = 1, .Label = MakeText("Top") },
         { .Id = 200, .FirstRow = 1, .RowCount = 1, .Label = MakeText("Bottom") },
@@ -83,9 +97,9 @@ TEST_CASE("VirtualList validates initialization, items, options and preserves st
     REQUIRE(list.Update(0) == Status::Ok);
 
     // Duplicate row IDs, zero ID, nonfinite height, and overlapping sections must fail atomically.
-    const ListRow duplicateRows[] = {MakeRow(10, 32.0f), MakeRow(10, 32.0f)};
+    const ListRow duplicateRows[] = {MakeRow({10, 32.0f}), MakeRow({10, 32.0f})};
     REQUIRE(list.TrySetItems(duplicateRows, {}) == Status::DuplicateId);
-    const ListRow nanRows[] = {MakeRow(10, std::numeric_limits<float32>::quiet_NaN())};
+    const ListRow nanRows[] = {MakeRow({10, std::numeric_limits<float32>::quiet_NaN()})};
     REQUIRE(list.TrySetItems(nanRows, {}) == Status::InvalidDescription);
     const ListSection overlappingSections[] = {
         { .Id = 100, .FirstRow = 0, .RowCount = 2, .Label = MakeText("All") },
@@ -93,11 +107,11 @@ TEST_CASE("VirtualList validates initialization, items, options and preserves st
     };
     REQUIRE(list.TrySetItems(validRows, overlappingSections) == Status::InvalidDescription);
     const ListRow tooManyRows[] = {
-        MakeRow(1, 20.0f),
-        MakeRow(2, 20.0f),
-        MakeRow(3, 20.0f),
-        MakeRow(4, 20.0f),
-        MakeRow(5, 20.0f),
+        MakeRow({1, 20.0f}),
+        MakeRow({2, 20.0f}),
+        MakeRow({3, 20.0f}),
+        MakeRow({4, 20.0f}),
+        MakeRow({5, 20.0f}),
     };
     REQUIRE(list.TrySetItems(tooManyRows, {}) == Status::CapacityExceeded);
 
@@ -119,7 +133,7 @@ TEST_CASE("VirtualList virtualizes large variable-height menu and integrates wit
     for (usize index = 0; index < TOTAL_ROWS; ++index)
     {
         const float32 variableHeight = 28.0f + static_cast<float32>((index % 5) * 10);
-        rows[index] = MakeRow(static_cast<WidgetId>(1000 + index), variableHeight, 1, 1);
+        rows[index] = MakeRow({static_cast<WidgetId>(1000 + index), variableHeight, 1, 1});
     }
     ListSection sections[SECTION_COUNT];
     const std::string_view labels[SECTION_COUNT] = {
@@ -145,13 +159,13 @@ TEST_CASE("VirtualList virtualizes large variable-height menu and integrates wit
 
     VirtualList list;
     REQUIRE(list.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, 16}) == Status::Ok);
-    REQUIRE(list.TrySetOptions(MakeDefaultOptions(480.0f, 300.0f)) == Status::Ok);
+    REQUIRE(list.TrySetOptions(MakeDefaultOptions({480.0f, 300.0f})) == Status::Ok);
     REQUIRE(list.TrySetItems(rows, sections) == Status::Ok);
     REQUIRE(list.Update(0) == Status::Ok);
 
     // Only visible viewport slots are materialized, never all 1024 rows.
     const std::span<const VisibleSlot> initialSlots = list.GetVisibleSlots();
-    REQUIRE(initialSlots.size() > 0);
+    REQUIRE(initialSlots.empty() == false);
     REQUIRE(initialSlots.size() < 16);
     CHECK(initialSlots.front().RowId == 1000);
     CHECK(initialSlots.front().SectionId == 5000);
@@ -208,8 +222,8 @@ TEST_CASE("VirtualList shares repeated template layouts only when inputs match (
 {
     constexpr uint64 TEMPLATE_KEY = 42;
     const ListRow rows[] = {
-        MakeRow(101, 44.0f, TEMPLATE_KEY, 1),
-        MakeRow(102, 44.0f, TEMPLATE_KEY, 1),
+        MakeRow({101, 44.0f, TEMPLATE_KEY, 1}),
+        MakeRow({102, 44.0f, TEMPLATE_KEY, 1}),
     };
 
     VirtualList selective;
@@ -217,7 +231,7 @@ TEST_CASE("VirtualList shares repeated template layouts only when inputs match (
     REQUIRE(selective.TryInitialize({2, 4, 0, 8}) == Status::Ok);
     REQUIRE(fullResolve.TryInitialize({2, 4, 0, 8}) == Status::Ok);
 
-    VirtualListOptions selectiveOptions = MakeDefaultOptions(300.0f, 200.0f);
+    VirtualListOptions selectiveOptions = MakeDefaultOptions({300.0f, 200.0f});
     selectiveOptions.IsSelectiveCacheEnabled = true;
     VirtualListOptions fullOptions = selectiveOptions;
     fullOptions.IsSelectiveCacheEnabled = false;
@@ -281,7 +295,7 @@ TEST_CASE("VirtualList delayed redraw lands cleanly and never leaks recycled row
     ListRow rows[ROW_COUNT];
     for (usize index = 0; index < ROW_COUNT; ++index)
     {
-        rows[index] = MakeRow(static_cast<WidgetId>(300 + index), 40.0f, 1, 1);
+        rows[index] = MakeRow({static_cast<WidgetId>(300 + index), 40.0f, 1, 1});
     }
 
     VirtualList regular;
@@ -289,7 +303,7 @@ TEST_CASE("VirtualList delayed redraw lands cleanly and never leaks recycled row
     REQUIRE(regular.TryInitialize({ROW_COUNT, 10, 0, 4}) == Status::Ok);
     REQUIRE(delayed.TryInitialize({ROW_COUNT, 10, 0, 4}) == Status::Ok);
 
-    VirtualListOptions options = MakeDefaultOptions(360.0f, 160.0f);
+    VirtualListOptions options = MakeDefaultOptions({360.0f, 160.0f});
     options.TransitionDurationNanoseconds = TRANSITION_200_MS;
     REQUIRE(regular.TrySetOptions(options) == Status::Ok);
     REQUIRE(delayed.TrySetOptions(options) == Status::Ok);
@@ -357,12 +371,12 @@ TEST_CASE("VirtualList traces wheel conversion, clamping, burst, pause and rever
     ListRow rows[ROW_COUNT];
     for (usize index = 0; index < ROW_COUNT; ++index)
     {
-        rows[index] = MakeRow(static_cast<WidgetId>(1 + index), 40.0f);
+        rows[index] = MakeRow({static_cast<WidgetId>(1 + index), 40.0f});
     }
 
     VirtualList list;
     REQUIRE(list.TryInitialize({ROW_COUNT, 12, 0, 0}) == Status::Ok);
-    REQUIRE(list.TrySetOptions(MakeDefaultOptions(320.0f, 256.0f)) == Status::Ok);
+    REQUIRE(list.TrySetOptions(MakeDefaultOptions({320.0f, 256.0f})) == Status::Ok);
     REQUIRE(list.TrySetItems(rows, {}) == Status::Ok);
 
     // Verify documented browser conversion: pixel=1, line=16, page=viewportHeight (256).
@@ -406,7 +420,7 @@ TEST_CASE("VirtualList opt-in section slowdown and overview preserve identity an
     ListRow rows[ROW_COUNT];
     for (usize index = 0; index < ROW_COUNT; ++index)
     {
-        rows[index] = MakeRow(static_cast<WidgetId>(10 + index), 40.0f);
+        rows[index] = MakeRow({static_cast<WidgetId>(10 + index), 40.0f});
     }
     const ListSection sections[] = {
         { .Id = 1, .FirstRow = 0, .RowCount = 25, .Label = MakeText("General") },
@@ -420,7 +434,7 @@ TEST_CASE("VirtualList opt-in section slowdown and overview preserve identity an
     REQUIRE(baseline.TryInitialize({ROW_COUNT, 12, 4, 0}) == Status::Ok);
     REQUIRE(slowdown.TryInitialize({ROW_COUNT, 12, 4, 0}) == Status::Ok);
 
-    VirtualListOptions baseOptions = MakeDefaultOptions(400.0f, 240.0f);
+    VirtualListOptions baseOptions = MakeDefaultOptions({400.0f, 240.0f});
     baseOptions.RowGap = 0.0f;
     VirtualListOptions slowOptions = baseOptions;
     slowOptions.Slowdown = BoundarySlowdownMode::OptInSectionSlowdown;
@@ -478,16 +492,16 @@ TEST_CASE("VirtualList repeated vs unique cache bounds stay enforced under scrol
     ListRow uniqueRows[ROW_COUNT];
     for (usize index = 0; index < ROW_COUNT; ++index)
     {
-        repeatedRows[index] = MakeRow(static_cast<WidgetId>(1 + index), 32.0f, 1, 1 + (index % 4));
-        uniqueRows[index] = MakeRow(static_cast<WidgetId>(1 + index), 32.0f, 1, 1 + index);
+        repeatedRows[index] = MakeRow({static_cast<WidgetId>(1 + index), 32.0f, 1, 1 + (index % 4)});
+        uniqueRows[index] = MakeRow({static_cast<WidgetId>(1 + index), 32.0f, 1, 1 + index});
     }
 
     VirtualList repeated;
     VirtualList unique;
     REQUIRE(repeated.TryInitialize({ROW_COUNT, 12, 0, CACHE_CAP}) == Status::Ok);
     REQUIRE(unique.TryInitialize({ROW_COUNT, 12, 0, CACHE_CAP}) == Status::Ok);
-    REQUIRE(repeated.TrySetOptions(MakeDefaultOptions(360.0f, 240.0f)) == Status::Ok);
-    REQUIRE(unique.TrySetOptions(MakeDefaultOptions(360.0f, 240.0f)) == Status::Ok);
+    REQUIRE(repeated.TrySetOptions(MakeDefaultOptions({360.0f, 240.0f})) == Status::Ok);
+    REQUIRE(unique.TrySetOptions(MakeDefaultOptions({360.0f, 240.0f})) == Status::Ok);
     REQUIRE(repeated.TrySetItems(repeatedRows, {}) == Status::Ok);
     REQUIRE(unique.TrySetItems(uniqueRows, {}) == Status::Ok);
     REQUIRE(repeated.TrySetFocusedRow(5) == true);
@@ -497,8 +511,10 @@ TEST_CASE("VirtualList repeated vs unique cache bounds stay enforced under scrol
     int64 timestamp = 0;
     for (usize pass = 0; pass < 2; ++pass)
     {
-        for (float32 offset = 0.0f; offset <= repeated.GetScrollMaximum(); offset += 240.0f)
+        const usize stepCount = static_cast<usize>(repeated.GetScrollMaximum() / 240.0f) + 1;
+        for (usize step = 0; step < stepCount; ++step)
         {
+            const float32 offset = static_cast<float32>(step) * 240.0f;
             repeated.SetScrollOffset(offset);
             unique.SetScrollOffset(offset);
             REQUIRE(repeated.Update(timestamp) == Status::Ok);
