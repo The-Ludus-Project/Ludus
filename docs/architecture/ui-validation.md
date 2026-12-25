@@ -733,3 +733,82 @@ provides isolated trial files and an optional HSLuv measurement tool.
 Participant observations and a live comparison of the two methods remain
 open. See [#1221](https://github.com/The-Ludus-Project/Ludus/issues/1221)
 for the latest results on each platform.
+
+## U4 virtualized lists and update scaling
+
+Scope: the [U4 contract](ui.md#u4-virtualized-lists-and-update-scaling) for
+issue [#1222](https://github.com/The-Ludus-Project/Ludus/issues/1222).
+
+### Host CPU and memory benchmark
+
+Measured on Apple silicon macOS arm64, Clang 23.1.3, C++23, Development
+(`RelWithDebInfo`, `-O2`, assertions and warnings-as-errors enabled), running
+`modules/ui/tests/virtual_list_benchmark.cpp` over the same 1,024-row
+variable-height menu (8 named sections, 480 × 360 logical viewport, 4 px row gap,
+100 warmup iterations, 2,000 samples). Host timings do not establish target
+hardware or GPU frame-rate budgets.
+
+| Workload | Median | p95 | Notes |
+| --- | ---: | ---: | --- |
+| Full 1,024-row `Context` + 4 events | 53.54 us | 1510.88 us | `Element[1024]` input alone is 122,880 B (before `Context` double-buffering) |
+| Virtualized 1,024-row `VirtualList` + `Context` + 4 events | 1.54 us | 1.83 us | 32-slot pool, 32-entry shared cache; 16,436 hits, 4 misses, 0 evictions, 4 evaluations |
+| No-op `VirtualList::Update` | 0.04 us | 0.04 us | Skipped when data/layout are clean and no animation is active |
+| Unique 1,024-row scroll replay (2 full passes) | 1.25 us | 1.38 us | 270 hits, 2,038 misses, 2,006 evictions, 2,038 evaluations; cache stayed at 32/32 |
+
+Separate retained-memory breakdown reported by `VirtualList::GetMemoryReport()`
+for the 1,024-row menu:
+
+| Category | Repeated workload | Unique workload |
+| --- | ---: | ---: |
+| Shared template-layout cache (`MaxSharedCacheEntries = 32`) | 1,792 B (4/32 entries) | 1,792 B (32/32 entries) |
+| Per-row state (descriptors, section IDs, `float64` Fenwick tree, ID hash table) | 73,736 B | 73,736 B |
+| Recycled visible slot pool & double-buffered transitions (`MaxVisibleSlots = 32`) | 10,240 B | 10,240 B |
+| Section metadata & copied labels (`MaxSections = 8`) | 1,728 B | 1,728 B |
+| **Total retained** | **87,496 B** | **87,496 B** |
+
+Under the wheel conversion trace (`viewportHeightCss = 360`), `120` px, `7.5`
+lines (`7.5 × 16 = 120` px) and `1.0` page (`360` px) mapped exactly to
+`0 -> 120`, `120 -> 240` and `240 -> 600` logical pixels without clamping.
+
+Earlier in the same session, an initial run of the same benchmark before the
+`RowHeightUpdate` refactor reported `39.62 us` median / `134.46 us` p95 for the
+full 1,024-row `Context` baseline and `1.58 us` median / `1.88 us` p95 for the
+virtualized path; the second run's 1,510.88 us full-resolve p95 reflects host
+scheduling jitter on the larger array, whereas the virtualized path stayed
+within 1.83–1.88 us.
+
+### Automated checks
+
+All five targeted macOS CTest suites passed (2026-12-25):
+
+- `ludus_ui_tests`: 22 cases / 595 assertions — validates atomic item/section
+  failure rollback, variable-height Fenwick anchoring across edits above the
+  current section/focused row, `Context` integration and `Context::GetRevision()`,
+  selective cache sharing vs full resolve (matching vs mismatched widths, font
+  and content revision invalidation, single parent width change), delayed redraws
+  spanning transition endpoints and recycled slots, reduced-motion instant
+  landing, wheel delta conversion/clamping/burst/pause/reversal, opt-in section
+  slowdown and bypass speed, opt-in compact overview identity preservation, and
+  repeated-vs-unique cache bounds.
+- `ludus_ui_allocation_tests`: zero `new`/`delete` calls across 500 hot-path
+  `VirtualList` iterations and retryable `OutOfMemory` recovery at all 12
+  initialization allocations.
+- `ludus_ui_cocoa_accessibility_tests`: passed.
+- `ludus_ui_render_tests`: passed.
+- `ludus_ui_text_tests`: includes the Noto Sans repeated-vs-unique
+  `LabelCache` test over a 96-row virtualized menu with a 12-slot pool; confirmed
+  `repeatedCache.GetAtlas().GlyphCount()` and `OccupiedTexels()` stay strictly
+  below the unique workload across two full scroll replays while preserving
+  focus on the original action ID.
+
+### Remaining items and dropped scope
+
+- **Real-device input and player sessions.** Live trackpad/mouse-wheel device
+  traces on browser and native hosts, and human participant trials comparing
+  baseline vs opt-in section boundary slowdown and compact overview, have not
+  been executed in this headless change. Both opt-in behaviors therefore remain
+  `Off` by default.
+- **Spoken section cue (dropped).** Per the repository policy in `AGENTS.md`
+  ("Screen-reader evidence is not required"), the TOCHI 19(2) spoken-cue
+  section-index trial wording in `#1222` is treated as dropped rather than a
+  coverage gap.

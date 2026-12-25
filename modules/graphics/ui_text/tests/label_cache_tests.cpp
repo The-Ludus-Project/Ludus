@@ -11,6 +11,7 @@
 #include <ludus/graphics/ui_text/ui_text.hpp>
 #include <ludus/text/font_system.h>
 #include <ludus/ui/context.h>
+#include <ludus/ui/virtual_list.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -408,4 +409,117 @@ TEST_CASE("LabelCache rejects invalid sources and stale layouts without changing
     CHECK(cache.SetLabel(MakeSource(LABELLED, stale), update) == Status::InvalidHandle);
     CHECK(update.Labels == 99);
     CHECK(cache.GetLabels().empty() == true);
+}
+
+TEST_CASE("LabelCache shares atlas glyphs across virtualized repeated vs unique menus (Calder & Linton)",
+          "[ui][u4][ui_text][text]")
+{
+    constexpr usize TOTAL_ROWS = 96;
+    constexpr usize MAX_SLOTS = 12;
+    constexpr float32 ROW_HEIGHT = 28.0f;
+    constexpr float32 VIEWPORT_WIDTH = 360.0f;
+    constexpr float32 VIEWPORT_HEIGHT = 224.0f;
+
+    Fonts fonts;
+    const cpu::FontId font = fonts.Load(cpu::test::LatinFont());
+    const std::string_view repeatedWords[4] = {"Audio", "Video", "Input", "Apply"};
+    const std::string_view uniqueWords[24] = {
+        "Alpha01", "Bravo02", "Chart03", "Delta04", "Epoch05", "Flora06", "Glyph07", "Harbor8",
+        "Index09", "Joule10", "Karma11", "Lumen12", "Morse13", "Nexus14", "Orbit15", "Prism16",
+        "Quartz7", "Relay18", "Sigma19", "Torus20", "Umber21", "Vapor22", "Wedge23", "Xenon24",
+    };
+
+    ui_text::LabelCache repeatedCache;
+    ui_text::LabelCache uniqueCache;
+    REQUIRE(repeatedCache.Initialize(fonts.GetSystem()) == Status::Ready);
+    REQUIRE(uniqueCache.Initialize(fonts.GetSystem()) == Status::Ready);
+
+    ui::VirtualList repeatedList;
+    ui::VirtualList uniqueList;
+    REQUIRE(repeatedList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, 0, 16}) == ui::Status::Ok);
+    REQUIRE(uniqueList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, 0, 16}) == ui::Status::Ok);
+
+    ui::VirtualListOptions options;
+    options.ViewportWidth = VIEWPORT_WIDTH;
+    options.ViewportHeight = VIEWPORT_HEIGHT;
+    options.RowGap = 0.0f;
+    REQUIRE(repeatedList.TrySetOptions(options) == ui::Status::Ok);
+    REQUIRE(uniqueList.TrySetOptions(options) == ui::Status::Ok);
+
+    ui::ListRow repeatedRows[TOTAL_ROWS];
+    ui::ListRow uniqueRows[TOTAL_ROWS];
+    for (usize index = 0; index < TOTAL_ROWS; ++index)
+    {
+        repeatedRows[index].Id = static_cast<ui::WidgetId>(100 + index);
+        repeatedRows[index].Height = ROW_HEIGHT;
+        repeatedRows[index].TemplateKey = 1;
+        repeatedRows[index].ContentRevision = 1 + (index % 4);
+        uniqueRows[index].Id = static_cast<ui::WidgetId>(100 + index);
+        uniqueRows[index].Height = ROW_HEIGHT;
+        uniqueRows[index].TemplateKey = 1;
+        uniqueRows[index].ContentRevision = 1 + index;
+    }
+    REQUIRE(repeatedList.TrySetItems(repeatedRows, {}) == ui::Status::Ok);
+    REQUIRE(uniqueList.TrySetItems(uniqueRows, {}) == ui::Status::Ok);
+    REQUIRE(repeatedList.TrySetFocusedRow(102) == true);
+    REQUIRE(uniqueList.TrySetFocusedRow(102) == true);
+
+    cpu::LayoutId repeatedLayouts[4];
+    for (usize index = 0; index < 4; ++index)
+    {
+        repeatedLayouts[index] = fonts.Shape(font, repeatedWords[index], LABEL_PIXELS);
+    }
+    cpu::LayoutId uniqueLayouts[24];
+    for (usize index = 0; index < 24; ++index)
+    {
+        uniqueLayouts[index] = fonts.Shape(font, uniqueWords[index], LABEL_PIXELS);
+    }
+
+    auto syncLabels = [](ui::VirtualList& inoutList,
+                         ui_text::LabelCache& inoutCache,
+                         std::span<const cpu::LayoutId> layouts,
+                         usize cycle) {
+        // Clear previous visible labels before binding the recycled slot pool.
+        for (usize index = 0; index < TOTAL_ROWS; ++index)
+        {
+            static_cast<void>(inoutCache.RemoveLabel(static_cast<ui::WidgetId>(100 + index)));
+        }
+        ui_text::LabelUpdate update;
+        for (const ui::VisibleSlot& slot : inoutList.GetVisibleSlots())
+        {
+            const cpu::LayoutId layout = layouts[slot.RowIndex % cycle];
+            REQUIRE(inoutCache.SetLabel(MakeSource(slot.RowId, layout), update) == Status::Ready);
+        }
+    };
+
+    // Cold render + two scroll replays + return to starting rows.
+    int64 timestamp = 0;
+    for (usize pass = 0; pass < 2; ++pass)
+    {
+        for (float32 offset = 0.0f; offset <= repeatedList.GetScrollMaximum(); offset += VIEWPORT_HEIGHT)
+        {
+            repeatedList.SetScrollOffset(offset);
+            uniqueList.SetScrollOffset(offset);
+            REQUIRE(repeatedList.Update(timestamp) == ui::Status::Ok);
+            REQUIRE(uniqueList.Update(timestamp) == ui::Status::Ok);
+            syncLabels(repeatedList, repeatedCache, repeatedLayouts, 4);
+            syncLabels(uniqueList, uniqueCache, uniqueLayouts, 24);
+            timestamp += 16000000;
+        }
+    }
+    repeatedList.SetScrollOffset(0.0f);
+    uniqueList.SetScrollOffset(0.0f);
+    REQUIRE(repeatedList.Update(timestamp) == ui::Status::Ok);
+    REQUIRE(uniqueList.Update(timestamp) == ui::Status::Ok);
+    syncLabels(repeatedList, repeatedCache, repeatedLayouts, 4);
+    syncLabels(uniqueList, uniqueCache, uniqueLayouts, 24);
+
+    CHECK(repeatedCache.GetLabels().size() == repeatedList.GetVisibleSlots().size());
+    CHECK(uniqueCache.GetLabels().size() == uniqueList.GetVisibleSlots().size());
+    CHECK(repeatedCache.GetLabels().size() <= ui_text::LabelCache::MAX_LABELS);
+    CHECK(uniqueCache.GetLabels().size() <= ui_text::LabelCache::MAX_LABELS);
+    CHECK(repeatedCache.GetAtlas().GlyphCount() < uniqueCache.GetAtlas().GlyphCount());
+    CHECK(repeatedCache.GetAtlas().OccupiedTexels() < uniqueCache.GetAtlas().OccupiedTexels());
+    CHECK(repeatedList.GetFocusedRow() == 102);
+    CHECK(uniqueList.GetFocusedRow() == 102);
 }
