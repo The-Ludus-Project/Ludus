@@ -6,6 +6,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/content/ambience/ambience_zones.h>
 #include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -121,6 +122,15 @@ struct PlayerAmbienceBinding final
     foundation::uint32 FadeMilliseconds = 0; ///< Linear fade from silence on first presentation.
 };
 
+/// The World's ambience zones and where their cues are staged.
+struct PlayerAmbienceZones final
+{
+    content::ambience::AmbienceZones Zones; ///< Zones that are heard; empty without spatial ambience.
+    std::string_view Revision; ///< Lowercase digest naming the adjacent staged content directory of every zone cue.
+    /// Local solar hour of the zones when the World runs no day and night cycle, in [0, 24).
+    foundation::float64 StartSolarHour = content::ambience::DEFAULT_AMBIENCE_SOLAR_HOUR;
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -130,6 +140,7 @@ struct PlayableSnapshot final
     graphics::renderer::AtmosphereDescription Atmosphere; ///< Sky and clouds the World authors.
     PlayerEarthSettings Earth;                            ///< Earth observer and celestial lights.
     PlayerAmbienceBinding Ambience;                       ///< One World-owned loop, independent of the scene geometry.
+    PlayerAmbienceZones AmbienceZones;                    ///< Spatial ambience mixed at the player's head.
     foundation::Array<PlayerSpawn> Spawns;                ///< Spawn points in manifest order.
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
     foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.

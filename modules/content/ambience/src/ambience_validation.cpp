@@ -148,14 +148,14 @@ private:
             return AmbienceStatus::Success;
         }
         const bool isWind = weather.Channel == AmbienceWeatherChannel::Wind;
-        const float64 maximum = isWind == true ? MAX_AMBIENCE_WIND_SPEED : 1.0;
+        const float64 maximum = isWind == true ? MAX_AMBIENCE_WIND_SPEED : MAX_AMBIENCE_PRECIPITATION;
         if (IsWithin(weather.From, 0, maximum) == false || IsWithin(weather.To, 0, maximum) == false ||
             weather.From == weather.To)
         {
             return fail(AmbienceZoneProperty::Weather,
                         "has a weather range that cannot be used.",
                         isWind == true ? "Choose two different wind speeds from 0 to 100 m/s."
-                                       : "Choose two different precipitation values from 0 to 1.");
+                                       : "Choose two different precipitation rates from 0 to 500 mm/h.");
         }
         return AmbienceStatus::Success;
     }

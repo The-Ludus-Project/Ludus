@@ -1,4 +1,7 @@
+#include "ambience_trace.h"
+#include "ambience_zone_playback.h"
 #include "input_trial.h"
+#include "player_ambience_listener.h"
 #include "player_capture.h"
 #include "player_device.h"
 #include "player_graph_selection.h"
@@ -194,6 +197,7 @@ void NameCapturedWorld(rhi::HostedGraphicsCapture& inoutCapture, const PlayerWor
 
 constexpr std::string_view WALK_OPTION = "--verify-walk";
 WalkTrial gWalk;
+AmbienceTrace gAmbienceTrace;
 
 /// Press the player's own keys, so the walk also checks the input map.
 void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::RelativePointerMotion& outMotion) noexcept
@@ -239,6 +243,25 @@ void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::Relativ
                     eyeWorld.Y,
                     eyeWorld.Z);
     return false;
+}
+
+/// Save what the walk was given to hear beside its path. A World without zones has nothing to save.
+[[nodiscard]] bool FinishAmbience(PlayerWorld& inoutWorld) noexcept
+{
+    const AmbienceZonePlayback* zonesOrNull = inoutWorld.Ambience.GetZonesOrNull();
+    const audio::AudioSystem* systemOrNull = inoutWorld.Ambience.GetSystemOrNull();
+    if (zonesOrNull == nullptr || systemOrNull == nullptr)
+    {
+        return true;
+    }
+    Array<uint8> bytes;
+    if (gAmbienceTrace.TryWrite(*zonesOrNull, *systemOrNull, bytes) == false ||
+        gWalk.PublishRecord("ambience.json", bytes.AsView()) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "No ambience record saved. Start again with an empty writable directory.");
+        return false;
+    }
+    return true;
 }
 
 constexpr uint32 SWITCH_FIXTURE_END = 12;
@@ -731,7 +754,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 DriveWalk(gWalk.Sample(pose), controls, motion);
                 if (gWalk.GetOutcome() != WalkOutcome::Walking)
                 {
-                    return FinishWalk(world.EyeWorld);
+                    const bool hasReached = FinishWalk(world.EyeWorld);
+                    return FinishAmbience(world) == true && hasReached == true;
                 }
             }
         }
@@ -938,6 +962,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     candidate->RenderLogic.SetText(&renderText);
                     candidate->Simulation.SetPaused(isPaused);
                     inoutActive = Move(candidate);
+                    gAmbienceTrace = {}; // The record covers the World that the walk ends in.
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
                     simulationSeconds = 0;
                     stagedUtcDays = inoutActive->SkyClock.GetUtcDays(simulationSeconds);
@@ -1154,7 +1179,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
-        if (world.Snapshot.Ambience.Cue.empty() == false && gShouldStop == 0)
+        if (world.HasAmbience() == true && gShouldStop == 0)
         {
             if (native.System != platform::WindowSystem::Hosted)
             {
@@ -1168,7 +1193,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 hasVisibleFrame = channel.Open(gSkyControlDirectory).Succeeded() == true &&
                                   channel.OpenRead(sky_control::VISIBLE_FILE, receipt).Succeeded() == true;
             }
-            world.Ambience.Service(world.Snapshot.Ambience, hasVisibleFrame);
+            const bool isWalk = gWalk.IsEnabled() == true;
+            world.Ambience.Service(
+            {
+                .Binding = world.Snapshot.Ambience,
+                .ZonesOrNull = &world.Snapshot.AmbienceZones,
+                .Listener = MakeAmbienceListener(world.Simulation,
+                                                 world.EyeWorld,
+                                                 ComputeAmbienceHour(world.Snapshot, stagedUtcDays)),
+                .Tick = world.Simulation.GetTick(),
+                .IsVisible = hasVisibleFrame,
+                .IsPaused = isPaused,
+                .ShouldWaitForCues = isWalk,
+            });
+            AmbienceZonePlayback* zonesOrNull = world.Ambience.GetZonesOrNull();
+            if (isWalk == true && zonesOrNull != nullptr &&
+                gAmbienceTrace.Record(*zonesOrNull, world.EyeWorld) == false)
+            {
+                LUDUS_LOG_ERROR(LOG_PLAYER, "No memory to record the ambience. Shorten the walk and start it again.");
+                return false;
+            }
         }
         skyControl.Publish(time::NowTicks(),
                            {

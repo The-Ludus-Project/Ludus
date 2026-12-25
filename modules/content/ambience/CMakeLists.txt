@@ -19,7 +19,8 @@ target_link_libraries(ludus_content_ambience
         Ludus::FoundationParsingJson
         Ludus::FoundationStrings
         Ludus::Content
-        Ludus::SceneFormat)
+        Ludus::SceneFormat
+        Ludus::WeatherFormat)
 ludus_apply_project_defaults(ludus_content_ambience)
 # Coverage and response values enter the deterministic mix; keep them equal on every host.
 target_compile_options(ludus_content_ambience PRIVATE

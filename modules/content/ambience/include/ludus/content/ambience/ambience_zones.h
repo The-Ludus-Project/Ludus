@@ -8,6 +8,7 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/weather_format/weather_format.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -50,6 +51,11 @@ inline constexpr float64 AMBIENCE_HOURS_PER_DAY = 24;
 inline constexpr float64 DEFAULT_AMBIENCE_SOLAR_HOUR = 12;
 /// Largest absolute World coordinate of a zone shape, in metres.
 inline constexpr float64 MAX_AMBIENCE_COORDINATE_METRES = 1.0e7;
+/// Largest precipitation a weather response may name, in millimetres per hour; the weather contract's own limit.
+inline constexpr float64 MAX_AMBIENCE_PRECIPITATION = static_cast<float64>(weather_format::MAX_PRECIPITATION_CODE) /
+                                                      weather_format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
+/// Precipitation at which a new rain response is complete, in millimetres per hour: moderate rain.
+inline constexpr float64 DEFAULT_AMBIENCE_PRECIPITATION = 4;
 /// Largest wind speed a weather response may name, in metres per second.
 inline constexpr float64 MAX_AMBIENCE_WIND_SPEED = 100;
 /// Largest fade distance around a box, in metres.
@@ -102,7 +108,7 @@ enum class AmbienceShapeKind : uint8
 /// @brief Weather value that changes a zone's level.
 enum class AmbienceWeatherChannel : uint8
 {
-    Precipitation, ///< "precipitation": rain and snow intensity in [0, 1].
+    Precipitation, ///< "precipitation": rain and snow as liquid water, in millimetres per hour.
     Wind,          ///< "wind": wind speed in metres per second.
 };
 
@@ -123,7 +129,7 @@ struct AmbienceWeather final
     bool IsEnabled = false;                                                 ///< Whether the zone depends on weather.
     AmbienceWeatherChannel Channel = AmbienceWeatherChannel::Precipitation; ///< Value that is read.
     float64 From = 0;                                                       ///< Value at which the zone is silent.
-    float64 To = 1;                                                         ///< Value at which the zone is complete.
+    float64 To = DEFAULT_AMBIENCE_PRECIPITATION;                            ///< Value at which the zone is complete.
 };
 /// @brief Axis-aligned World box. Coverage is complete inside and fades to zero over FadeMetres outside.
 struct AmbienceBox final
@@ -204,7 +210,7 @@ struct AmbienceZones final
 struct AmbienceConditions final
 {
     float64 SolarHour = DEFAULT_AMBIENCE_SOLAR_HOUR; ///< Local solar hour in [0, 24).
-    float64 Precipitation = 0;                       ///< Rain and snow intensity in [0, 1].
+    float64 Precipitation = 0;                       ///< Rain and snow in millimetres of liquid water per hour.
     float64 WindSpeed = 0;                           ///< Wind speed in metres per second.
 };
 

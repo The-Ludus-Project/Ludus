@@ -133,6 +133,29 @@ bool ReadAmbience(JsonValue value, PlayerAmbienceBinding& outBinding) noexcept
     return true;
 }
 
+bool ReadAmbienceZones(JsonValue value, std::string_view worldCue, PlayerAmbienceZones& outZones) noexcept
+{
+    content::ambience::AmbienceDiagnostic diagnostic;
+    if (value.Fields({"revision", "solarHour", "document"}) == false || IsDigestText(value.Get("revision")) == false ||
+        value.Get("revision").String(outZones.Revision) == false ||
+        value.Get("solarHour").Number(outZones.StartSolarHour) == false || outZones.StartSolarHour < 0 ||
+        outZones.StartSolarHour >= content::ambience::AMBIENCE_HOURS_PER_DAY ||
+        content::ambience::TryReadAmbienceZones(value.Get("document"), outZones.Zones, diagnostic) !=
+            content::ambience::AmbienceStatus::Success)
+    {
+        return false;
+    }
+    for (const content::ambience::AmbienceZone& zone : outZones.Zones.Zones)
+    {
+        // The World loop and a zone would play the same recording twice.
+        if (zone.Cue.Length > 0 && zone.Cue.View() == worldCue)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool HasValidArtifacts(JsonValue artifacts) noexcept
 {
     if (artifacts.Array() == false || artifacts.Count() > format::MAX_CLOSURE_RESOURCES)
@@ -864,7 +887,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
          version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
          version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION &&
-         version != format::PLAYABLE_WORLD_AMBIENCE_VERSION))
+         version != format::PLAYABLE_WORLD_AMBIENCE_VERSION &&
+         version != format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION))
     {
         return;
     }
@@ -879,7 +903,9 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     }
     const bool hasDayNightFormat = version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || isDayNightEnabled == true;
     const JsonValue sceneBytes = root.Get("sceneBytes");
-    const bool hasAmbience = version == format::PLAYABLE_WORLD_AMBIENCE_VERSION;
+    const bool hasZones = version == format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
+    const bool hasAmbience = version == format::PLAYABLE_WORLD_AMBIENCE_VERSION || hasZones == true;
+    const JsonValue worldLoop = root.Get("ambience");
     const bool hasLightingFormat =
         version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
         (hasAmbience == true && sceneBytes.Null() == false) ||
@@ -957,7 +983,10 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                                                                     "atmosphere",
                                                                                     "climate"}));
     if (hasManifestFields == false ||
-        (hasAmbience == true && ReadAmbience(root.Get("ambience"), candidate.Ambience) == false))
+        (hasAmbience == true && (hasZones == false || worldLoop.Null() == false) &&
+         ReadAmbience(worldLoop, candidate.Ambience) == false) ||
+        (hasZones == true &&
+         ReadAmbienceZones(root.Get("ambienceZones"), candidate.Ambience.Cue, candidate.AmbienceZones) == false))
     {
         return;
     }

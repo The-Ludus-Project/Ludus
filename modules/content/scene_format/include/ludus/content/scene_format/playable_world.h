@@ -46,6 +46,8 @@ inline constexpr foundation::float64 DEFAULT_PLAYABLE_DAY_SECONDS = 60;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_SWITCH_VERSION = 11;
 /// Adds one stereo music loop and its snapshot-relative AudioContent revision.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_VERSION = 12;
+/// Adds the World's ambience zones and the staged revision of their cues. The World loop becomes optional.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION = 13;
 /// Maximum authored fade-in duration for World ambience, in milliseconds.
 inline constexpr foundation::uint32 MAX_AMBIENCE_FADE_MILLISECONDS = 60000;
 /// Shared authored and prepared field for the optional procedural water material.
