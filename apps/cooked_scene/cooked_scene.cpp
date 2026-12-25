@@ -67,6 +67,9 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
         material.ColorTexture = GetTexture(scene, source.Texture);
         material.SurfaceTexture = GetTexture(scene, source.SurfaceTexture);
         material.EmissionTexture = GetTexture(scene, source.EmissionTexture);
+        material.TerrainColorAtlas = GetTexture(scene, source.TerrainColorAtlas);
+        material.TerrainSurfaceAtlas = GetTexture(scene, source.TerrainSurfaceAtlas);
+        material.TerrainControl = GetTexture(scene, source.TerrainControl);
         if (Materials.TryAdd(material) == false)
         {
             return false;

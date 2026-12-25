@@ -211,6 +211,7 @@ install(FILES
     shaders/renderer_light_transformer_decoder.luslh
     shaders/renderer_light_transformer_decoder.lusl
     shaders/renderer_light_transformer_encoded_queries.lusl
+    "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format/terrain_layer_layout.luslh"
     "${PROJECT_SOURCE_DIR}/modules/foundation/geometry/include/ludus/foundation/geometry/detail/point_search_layout.luslh"
     "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_layout.luslh"
     "${PROJECT_SOURCE_DIR}/modules/content/render_graph_format/include/ludus/content/render_graph_format/detail/light_transformer_encoder_layout.luslh"
@@ -684,7 +685,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
     set_source_files_properties(tests/wave_scene_graph_tests.cpp PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_scene_cold_gpu_timeout_seconds}")
-    add_executable(ludus_renderer_render_tests tests/render_tests.cpp tests/denoising_tests.cpp tests/gpu_preview_tests.cpp tests/ray_opacity_tests.cpp tests/visibility_tests.cpp tests/reference_compute_tests.cpp tests/reference_light_sampling_benchmark.cpp tests/gpu_random_tests.cpp tests/projected_solid_angle_parity_tests.cpp tests/power_cdf_parity_tests.cpp tests/ris_projected_solid_angle_weight_tests.cpp tests/reference_light_sampling_parity_tests.cpp tests/polygonal_light_sampling_parity_tests.cpp tests/slice_sampling_luminaire_estimator_tests.cpp tests/metropolis_parity_tests.cpp tests/steinberg_physical_optics_parity_tests.cpp tests/wave_polarization_parity_tests.cpp tests/restir_selection_tests.cpp tests/pairwise_reuse_tests.cpp tests/guided_fg_parity_tests.cpp tests/authored_tests.cpp tests/render_graph_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_precision_render_tests.cpp tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp tests/render_graph_reload_render_tests.cpp tests/render_graph_pool_render_tests.cpp tests/render_graph_ordered_render_tests.cpp tests/render_graph_merge_render_tests.cpp tests/selection_outline_render_tests.cpp
+    add_executable(ludus_renderer_render_tests tests/render_tests.cpp tests/denoising_tests.cpp tests/gpu_preview_tests.cpp tests/ray_opacity_tests.cpp tests/visibility_tests.cpp tests/reference_compute_tests.cpp tests/reference_light_sampling_benchmark.cpp tests/gpu_random_tests.cpp tests/projected_solid_angle_parity_tests.cpp tests/power_cdf_parity_tests.cpp tests/ris_projected_solid_angle_weight_tests.cpp tests/reference_light_sampling_parity_tests.cpp tests/polygonal_light_sampling_parity_tests.cpp tests/slice_sampling_luminaire_estimator_tests.cpp tests/metropolis_parity_tests.cpp tests/steinberg_physical_optics_parity_tests.cpp tests/wave_polarization_parity_tests.cpp tests/restir_selection_tests.cpp tests/pairwise_reuse_tests.cpp tests/guided_fg_parity_tests.cpp tests/authored_tests.cpp tests/terrain_layers_render_tests.cpp tests/terrain_layers_oracle.cpp tests/render_graph_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_precision_render_tests.cpp tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp tests/render_graph_reload_render_tests.cpp tests/render_graph_pool_render_tests.cpp tests/render_graph_ordered_render_tests.cpp tests/render_graph_merge_render_tests.cpp tests/selection_outline_render_tests.cpp
         tests/render_graph_depth_separation_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
     target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/raster_clear_coat_tests.cpp)
@@ -967,7 +968,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # their usual time, and the group timed out there after 86 s in the batch before (batches 48503043844 and
     # 48402807006), so it runs as its own test, as it does in the DXIL suite.
     set(renderer_pixel_exclusions
-        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]~[deferred-shadow-parity]")
+        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]~[deferred-shadow-parity]~[terrain-layers]")
     add_test(NAME ludus_renderer_pixels COMMAND ludus_renderer_render_tests
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     # The cloud-layer frame cases took about 55 s of the render-graph group on hosted macOS, which used 118.4 s and then
@@ -1052,9 +1053,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_test(NAME ludus_renderer_skin_parity COMMAND ludus_renderer_render_tests "[skin-parity]" --durations yes)
     add_test(NAME ludus_renderer_deferred_shadow_parity COMMAND ludus_renderer_render_tests "[deferred-shadow-parity]"
         --durations yes)
+    # Layered terrain compares every pixel of about 150 images with a CPU oracle, outside the shared raster deadline.
+    add_test(NAME ludus_renderer_terrain_layer_pixels COMMAND ludus_renderer_render_tests "[terrain-layers]"
+        --durations yes)
     set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
         ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
-        ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity
+        ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity ludus_renderer_terrain_layer_pixels
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
         # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
@@ -1072,7 +1076,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
             ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
             ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity
-            ludus_renderer_physical_optics_parity
+            ludus_renderer_physical_optics_parity ludus_renderer_terrain_layer_pixels
             APPEND PROPERTY LABELS macos)
     endif()
 endif()

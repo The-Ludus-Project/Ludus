@@ -2378,6 +2378,13 @@ Runtime package version 55 appends one `SpatialAntialiasing` word per pass and i
 only when a pass filters. It implies every earlier capability, so repackaging a generation
 that predates version 54's per-face point shadows is rejected with a rebuild request.
 
+Runtime package version 57 declares that the package's lit stages sample
+[layered terrain](terrain.md#layered-materials-in-world). It has the version 56
+layout and is written when the graph's authored lit shaders reflect that support.
+A graph from an earlier package, or one whose ray passes read scene materials,
+rejects a World with layered terrain as `RenderGraphSceneRejection::TerrainLayers`
+and keeps the shown frame. Worlds without layers still draw with earlier packages.
+
 A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation
 covers all inputs before route selection. Only the selected input creates a

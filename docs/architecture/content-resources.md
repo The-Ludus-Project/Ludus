@@ -591,6 +591,16 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v22 appends three little-endian `uint32` texture indices to every material
+after its cliff width: the colour atlas, surface atlas and control image of a
+[layered terrain](terrain.md#layered-materials-in-world). All three are
+`NO_TEXTURE` for an ordinary material. A layered material is opaque
+metallic-roughness without a surface map, emission map or cliff width, and its
+base texture keeps the baked colour. The decoder rejects a partial set, a wrong
+atlas extent, a control image that names an absent layer or whose weights do not
+sum to one, and colour use of a linear image. World assembly selects v22 only for
+a World with layered terrain, so other Worlds keep their version and bytes.
+
 LUSCN v21 ends with a list of analytic surfaces, after the environment pixels:
 a `uint32` count of at most 256, then one 64-byte `AnalyticSurfaceRecord` each. A
 record holds the source identity, `ANALYTIC_SPHERE` or `ANALYTIC_PLANE`, a material

@@ -168,6 +168,12 @@ QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
         return QStringLiteral("Cliff projection requires Raster. Switch to Raster or set Cliff repeat to zero "
                               "on the World material. The shown frame is kept.");
     }
+    if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
+        materials[diagnostics.ErrorMaterial].TerrainControl.Bytes != nullptr)
+    {
+        return QStringLiteral("Layered terrain requires Raster. Switch to Raster, or turn off Layered materials on "
+                              "the Terrain to draw its baked surface. The shown frame is kept.");
+    }
     QString budget;
     switch (diagnostics.ExceededBudget)
     {
@@ -276,6 +282,9 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
                 .arg(report.SceneDiagnostics.ErrorSourceId);
         case renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider:
             return DescribeAnalyticSurfaceFailure(report.SceneDiagnostics, sourceName);
+        case renderer::RenderGraphSceneRejection::TerrainLayers:
+            return QStringLiteral("The graph's shaders cannot draw layered terrain. Rebuild the graph, use Raster, or "
+                                  "turn off Layered materials on the Terrain to draw its baked surface.");
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "
                                   "would seal their cut-out holes. Remove the depth-only prepass from the graph "

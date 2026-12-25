@@ -106,6 +106,10 @@ inline constexpr uint32 VERSION_20 = 20;
 inline constexpr usize CLIFF_REPEAT_BYTES = sizeof(float32);
 /// Version 21 appends analytic spheres and unbounded planes (AnalyticSurfaceTableRecord) after the lighting trailer.
 inline constexpr uint32 VERSION_21 = 21;
+/// Version 22 appends a TerrainLayerMapsRecord after each material's cliff repeat.
+inline constexpr uint32 VERSION_22 = 22;
+/// Texture indices in a TerrainLayerMapsRecord.
+inline constexpr usize TERRAIN_LAYER_MAP_COUNT = 3;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -230,7 +234,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_21.
+    uint32 Version;       ///< VERSION_1 through VERSION_22.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -246,6 +250,16 @@ struct TextureRecord final
     uint32 Width;     ///< 1..MAX_TEXTURE_DIMENSION.
     uint32 Height;    ///< 1..MAX_TEXTURE_DIMENSION.
     uint32 ByteCount; ///< Width * Height * TEXEL_BYTES.
+};
+/// Version 22 texture indices of a layered terrain material (terrain_layers.h), after its cliff repeat. All three are
+/// NO_TEXTURE for an ordinary material. Otherwise all three name textures, the material is opaque
+/// MetallicRoughness without surface map, emission map or cliff repeat, and Texture keeps a base colour in the
+/// mesh's own coordinates for consumers that cannot blend layers.
+struct TerrainLayerMapsRecord final
+{
+    uint32 ColorAtlas;   ///< sRGB layer base colours, GetTerrainAtlasHeight rows of LUDUS_TERRAIN_LAYER_ATLAS_WIDTH.
+    uint32 SurfaceAtlas; ///< Linear RG tangent normal, B roughness and A metallic in the same slots.
+    uint32 Control;      ///< Linear control image that TryReadTerrainControl accepts.
 };
 /// Version 1 material.
 struct MaterialRecordV1 final
@@ -544,6 +558,9 @@ static_assert(sizeof(LightRecord) == 64 && offsetof(LightRecord, IntensityRgb) =
               offsetof(LightRecord, PositionWorld) == 28 && offsetof(LightRecord, DirectionWorld) == 40 &&
               offsetof(LightRecord, Range) == 52);
 static_assert(sizeof(AnalyticSurfaceTableRecord) == sizeof(uint32));
+static_assert(offsetof(TerrainLayerMapsRecord, SurfaceAtlas) == sizeof(uint32) &&
+              offsetof(TerrainLayerMapsRecord, Control) == 2 * sizeof(uint32) &&
+              sizeof(TerrainLayerMapsRecord) == TERRAIN_LAYER_MAP_COUNT * sizeof(uint32));
 static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
               offsetof(AnalyticSurfaceRecord, Linear) == sizeof(uint64) + 2 * sizeof(uint32) &&
               offsetof(AnalyticSurfaceRecord, Translation) ==
@@ -555,7 +572,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_21;
+    return version >= VERSION_1 && version <= VERSION_22;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -585,6 +602,11 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 [[nodiscard]] constexpr bool HasSurfaceMaps(uint32 version) noexcept
 {
     return version >= VERSION_6;
+}
+/// True when each material stores its layered terrain images (TerrainLayerMapsRecord).
+[[nodiscard]] constexpr bool HasTerrainLayerMaps(uint32 version) noexcept
+{
+    return version >= VERSION_22;
 }
 /// True when the bundle ends with analytic surfaces (AnalyticSurfaceTableRecord).
 [[nodiscard]] constexpr bool HasAnalyticSurfaces(uint32 version) noexcept

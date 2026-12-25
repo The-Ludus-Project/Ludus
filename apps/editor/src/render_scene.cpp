@@ -12,6 +12,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_layers.h"
 #include "internal/world_visibility.h"
 #include "internal/world_weather_start.h"
 
@@ -83,7 +84,8 @@ bool AddPreviewSurface(RenderScene& inoutScene, const PreviewSurface& surface, i
     {
         const PreviewSurface& existing = inoutScene.Surfaces[i];
         if (existing.Texture == surface.Texture && existing.Tint == surface.Tint &&
-            existing.FlatTint == surface.FlatTint && existing.Roughness == surface.Roughness)
+            existing.FlatTint == surface.FlatTint && existing.Roughness == surface.Roughness &&
+            existing.TerrainControl == surface.TerrainControl)
         {
             outIndex = i;
             return true;
@@ -159,8 +161,6 @@ constexpr usize MAX_PREVIEW_MESH_INDICES = 12288;
 constexpr usize TRIANGLE_INDEX_COUNT = 3;
 /// Components of a preview mesh position (X, Y and Z).
 constexpr usize POSITION_COMPONENT_COUNT = 3;
-/// Largest width or height of a PNG preview texture, in pixels.
-constexpr int MAX_PREVIEW_TEXTURE_EXTENT = 2048;
 /// Unitless scale on the farthest scene-bound corner distance, so geometry on the bound is not
 /// clipped by rounding at a finite far plane.
 constexpr float32 FINITE_FAR_MARGIN = 1.01F;
@@ -494,6 +494,49 @@ bool Read(const QString& root,
     return (file.error() == QFileDevice::NoError && outBytes.size() == file.size() &&
             outBytes.size() <= maximumBytes) ||
            Fail(outError, QStringLiteral("Preview file changed or could not be read: %1").arg(relative));
+}
+
+/// Decode a bounded PNG as RGBA8.
+/// @param outImage Written only on success.
+bool DecodePng(QByteArray& inoutBytes, const QString& id, QImage& outImage, QString& outError)
+{
+    QBuffer buffer(&inoutBytes);
+    (void)buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, QByteArrayLiteral("png"));
+    const QSize size = reader.size();
+    if (size.isValid() == false || size.width() > MAX_PREVIEW_TEXTURE_EXTENT ||
+        size.height() > MAX_PREVIEW_TEXTURE_EXTENT)
+    {
+        return Fail(outError, QStringLiteral("%1: PNG preview must be 1–2048 pixels per axis.").arg(id));
+    }
+    const QImage image = reader.read().convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull() || image.size() != size)
+    {
+        return Fail(outError, QStringLiteral("%1: PNG could not be decoded.").arg(id));
+    }
+    outImage = image;
+    return true;
+}
+
+/// Decode the readable files a layered terrain binds. ComposeTerrainLayers reports an absent one with its material and
+/// patches. The identity covers every file, so replacing or restoring one refreshes the World.
+QList<PreviewTexture>
+ReadTerrainLayerTextures(const QString& root, const TerrainLayerSet& layers, QByteArray& inoutIdentity)
+{
+    QList<PreviewTexture> textures;
+    for (const QString& path : GetTerrainLayerTexturePaths(layers))
+    {
+        QByteArray bytes;
+        QString error;
+        QImage image;
+        const bool isRead = Read(root, path, bytes, error, static_cast<int64>(MAX_PREVIEW_TEXTURE_FILE_BYTES));
+        inoutIdentity += 'L' + path.toUtf8() + '\0' + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        if (isRead == true && DecodePng(bytes, path, image, error) == true)
+        {
+            textures.append({path, image});
+        }
+    }
+    return textures;
 }
 
 void ReadBrowserGraphChoices(const QJsonValue& value, const QString& root, RenderScene& inoutScene)
@@ -1486,19 +1529,10 @@ bool RenderScene::Load(const QString& root,
             assetsIdentity += id.toUtf8() + '\0' + QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
             if (texture)
             {
-                QBuffer buffer(&bytes);
-                (void)buffer.open(QIODevice::ReadOnly);
-                QImageReader reader(&buffer, QByteArrayLiteral("png"));
-                const auto size = reader.size();
-                if (size.isValid() == false || size.width() > MAX_PREVIEW_TEXTURE_EXTENT ||
-                    size.height() > MAX_PREVIEW_TEXTURE_EXTENT)
+                QImage image;
+                if (DecodePng(bytes, id, image, outError) == false)
                 {
-                    return Fail(outError, QStringLiteral("%1: PNG preview must be 1–2048 pixels per axis.").arg(id));
-                }
-                auto image = reader.read().convertToFormat(QImage::Format_RGBA8888);
-                if (image.isNull() || image.size() != size)
-                {
-                    return Fail(outError, QStringLiteral("%1: PNG could not be decoded.").arg(id));
+                    return false;
                 }
                 candidate.Textures.append({id, image});
             }
@@ -1837,6 +1871,28 @@ bool RenderScene::Load(const QString& root,
                         surface.Texture = terrainTexture;
                         surface.FlatTint = {build.BaseColorMean.X, build.BaseColorMean.Y, build.BaseColorMean.Z, 1};
                         surface.Roughness = TERRAIN_SURFACE_ROUGHNESS;
+                        if (build.Layers.IsEnabled == true)
+                        {
+                            TerrainLayerImages layers;
+                            if (ComposeTerrainLayers(build.Layers,
+                                                     candidate.TerrainMaterials[id],
+                                                     build.Tint,
+                                                     ReadTerrainLayerTextures(canonical, build.Layers, assetsIdentity),
+                                                     layers,
+                                                     outError) == false)
+                            {
+                                return Fail(outError, name + QStringLiteral(": ") + outError);
+                            }
+                            surface.TerrainColorAtlas = static_cast<int32>(candidate.Textures.size());
+                            candidate.Textures.append(
+                                {id + QStringLiteral("#layer-colours"), foundation::Move(layers.ColorAtlas)});
+                            surface.TerrainSurfaceAtlas = static_cast<int32>(candidate.Textures.size());
+                            candidate.Textures.append(
+                                {id + QStringLiteral("#layer-surfaces"), foundation::Move(layers.SurfaceAtlas), true});
+                            surface.TerrainControl = static_cast<int32>(candidate.Textures.size());
+                            candidate.Textures.append(
+                                {id + QStringLiteral("#layer-control"), foundation::Move(layers.Control), true});
+                        }
                         if (AddPreviewSurface(candidate, surface, terrainSurface, outError) == false)
                         {
                             return Fail(outError, name + QStringLiteral(": ") + outError);
@@ -2803,6 +2859,10 @@ void WriteSourceMaterialExtension(QDataStream& inoutStream, const resources::Sce
     {
         inoutStream << material.CliffRepeatMetres;
     }
+    if (content::scene_format::HasTerrainLayerMaps(version) == true)
+    {
+        inoutStream << material.TerrainColorAtlas << material.TerrainSurfaceAtlas << material.TerrainControl;
+    }
 }
 } // namespace
 
@@ -2882,7 +2942,19 @@ bool ComposeWorldScene(const RenderScene& authored,
                             (authored.Objects.isEmpty() == true ? 0 : static_cast<usize>(authored.Meshes.size()));
     const usize materialCount = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
                                 static_cast<usize>(authored.AnalyticSurfaces.size());
-    const usize textureCount = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size());
+    // Layered terrain images follow the objects' base textures, three per layered object.
+    QList<int32> layerTextures;
+    for (const PreviewObject& object : authored.Objects)
+    {
+        if (object.Surface >= 0 && object.Surface < authored.Surfaces.size() &&
+            authored.Surfaces[object.Surface].TerrainControl >= 0)
+        {
+            const PreviewSurface& surface = authored.Surfaces[object.Surface];
+            layerTextures.append({surface.TerrainColorAtlas, surface.TerrainSurfaceAtlas, surface.TerrainControl});
+        }
+    }
+    const usize textureCount = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size()) +
+                               static_cast<usize>(layerTextures.size());
     const usize objectCount = imported.Objects.GetSize() + static_cast<usize>(authored.Objects.size());
     const format::BundleLimits& limits = format::ASSEMBLED_IMPORT_LIMITS;
     if (meshCount > limits.Meshes || materialCount > limits.Materials || textureCount > limits.Textures ||
@@ -2912,10 +2984,18 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             version = math::Max(version, format::VERSION_18);
         }
+        if (material.TerrainControl != format::NO_TEXTURE)
+        {
+            version = math::Max(version, format::VERSION_22);
+        }
     }
     if (authored.AnalyticSurfaces.isEmpty() == false)
     {
-        version = format::VERSION_21;
+        version = math::Max(version, format::VERSION_21);
+    }
+    if (layerTextures.isEmpty() == false)
+    {
+        version = math::Max(version, format::VERSION_22);
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -2970,6 +3050,16 @@ bool ComposeWorldScene(const RenderScene& authored,
             stream.writeRawData(reinterpret_cast<const char*>(image.constScanLine(y)), rowBytes);
         }
     }
+    for (const int32 index : layerTextures)
+    {
+        const QImage& image = authored.Textures[index].Pixels;
+        LUDUS_REQUIRE(image.format() == QImage::Format_RGBA8888 &&
+                      image.bytesPerLine() ==
+                          static_cast<qsizetype>(image.width()) * static_cast<qsizetype>(format::TEXEL_BYTES));
+        stream << static_cast<uint32>(image.width()) << static_cast<uint32>(image.height())
+               << static_cast<uint32>(image.sizeInBytes());
+        stream.writeRawData(reinterpret_cast<const char*>(image.constBits()), static_cast<int32>(image.sizeInBytes()));
+    }
     for (const resources::SceneMaterial& material : imported.Materials)
     {
         stream << material.Texture << uint32{material.Repeat ? 1U : 0U} << material.Metallic << material.Roughness
@@ -2985,6 +3075,8 @@ bool ComposeWorldScene(const RenderScene& authored,
                << material.EmissionTexture << material.NormalScale;
         WriteSourceMaterialExtension(stream, material, version);
     }
+    uint32 nextLayerTexture =
+        static_cast<uint32>(imported.Textures.GetSize()) + static_cast<uint32>(authored.Objects.size());
     for (int32 i = 0; i < authored.Objects.size(); ++i)
     {
         // Authored surfaces keep their roughness, such as generated terrain and water; others use the default.
@@ -3003,6 +3095,13 @@ bool ComposeWorldScene(const RenderScene& authored,
         if (object.IsGeneratedAperture == true)
         {
             material.Scattering.Model = format::MaterialModel::Diffuse;
+        }
+        if (object.Surface >= 0 && object.Surface < authored.Surfaces.size() &&
+            authored.Surfaces[object.Surface].TerrainControl >= 0)
+        {
+            material.TerrainColorAtlas = nextLayerTexture++;
+            material.TerrainSurfaceAtlas = nextLayerTexture++;
+            material.TerrainControl = nextLayerTexture++;
         }
         WriteSourceMaterialExtension(stream, material, version);
     }
@@ -3181,6 +3280,18 @@ bool ComposeWorldScene(const RenderScene& authored,
     return true;
 }
 } // namespace
+bool HasTerrainLayers(const RenderScene& scene) noexcept
+{
+    for (const PreviewSurface& surface : scene.Surfaces)
+    {
+        if (surface.TerrainControl >= 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool RenderScene::Merge(const RenderScene& authored,
                         const QByteArray& cooked,
                         const QJsonObject& level,
@@ -3330,6 +3441,12 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
             source.EmissionTexture == format::NO_TEXTURE ? -1 : static_cast<int32>(source.EmissionTexture);
         surface.NormalScale = source.NormalScale;
         surface.CliffRepeatMetres = source.CliffRepeatMetres;
+        if (source.TerrainControl != format::NO_TEXTURE)
+        {
+            surface.TerrainColorAtlas = static_cast<int32>(source.TerrainColorAtlas);
+            surface.TerrainSurfaceAtlas = static_cast<int32>(source.TerrainSurfaceAtlas);
+            surface.TerrainControl = static_cast<int32>(source.TerrainControl);
+        }
         if (surface.EmissionTexture >= 0)
         {
             surface.EmissionMapMean = textureMeans[surface.EmissionTexture];
