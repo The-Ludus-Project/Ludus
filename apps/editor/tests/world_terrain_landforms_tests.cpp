@@ -569,13 +569,13 @@ TEST_CASE("Controls insert, extend and move with the branches joined to them", "
     CHECK(InsertTerrainLandformControl(settings.Guides[BASIN], {-5, 6}) == 4);
 
     // The branch starts on the range's control, so both move.
-    const TerrainLandformControl shared = FindTerrainLandformControl(settings, {-2.2F, -6}, 1, BRANCH);
+    const TerrainLandformControl shared = FindTerrainLandformControl(settings, 1, {-2.2F, -6}, BRANCH);
     CHECK(shared.Guide == BRANCH);
     CHECK(shared.Point == 0);
     MoveTerrainLandformControl(settings, shared, {-3, -8});
     CHECK(settings.Guides[BRANCH].PointsMesh[0] == math::Vector2{-3, -8});
     CHECK(settings.Guides[RANGE].PointsMesh[3] == math::Vector2{-3, -8});
-    CHECK(FindTerrainLandformControl(settings, {-20, 0}, 1, RANGE).IsValid() == false);
+    CHECK(FindTerrainLandformControl(settings, 1, {-20, 0}, RANGE).IsValid() == false);
 }
 
 TEST_CASE("The Terrain panel lays, repairs and moves guides that reopen unchanged",

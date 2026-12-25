@@ -782,8 +782,8 @@ bool ProposeTerrainLandformRepair(const QJsonObject& recipe,
 }
 
 TerrainLandformControl FindTerrainLandformControl(const TerrainLandformSettings& settings,
-                                                  math::Vector2 positionMesh,
                                                   float32 reachMetres,
+                                                  math::Vector2 positionMesh,
                                                   qsizetype preferredGuide)
 {
     TerrainLandformControl nearest;

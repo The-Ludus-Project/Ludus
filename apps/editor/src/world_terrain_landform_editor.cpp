@@ -178,6 +178,7 @@ QString FormatMetres(float32 value)
     return QString::number(static_cast<float64>(value), 'f', LIST_DECIMALS);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the size, then the limit it is clamped to.
 float32 RoundNewSize(float32 metres, float32 maximum)
 {
     const float64 steps = math::Floor(static_cast<float64>(metres / NEW_SIZE_STEP_METRES) + 0.5);
@@ -586,8 +587,8 @@ bool WorldTerrainLandformEditor::BeginDrag(math::Vector2 positionMesh)
 {
     CancelDrag();
     mDragged = FindTerrainLandformControl(mSettings,
-                                          positionMesh,
                                           GetControlRadius() / CONTROL_RADIUS_SHARE,
+                                          positionMesh,
                                           mGuides->currentRow());
     if (mDragged.IsValid() == false)
     {
@@ -743,6 +744,7 @@ void WorldTerrainLandformEditor::discardDrawing()
     Q_EMIT OutlinesChanged();
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guide row, then the entry row inside it.
 void WorldTerrainLandformEditor::rebuildGuides(qsizetype guide, qsizetype entry)
 {
     {

@@ -107,8 +107,8 @@ struct TerrainLandformControl final
 
 /// The nearest control within a reach; the preferred guide wins a tie, such as a shared branch point.
 [[nodiscard]] TerrainLandformControl FindTerrainLandformControl(const TerrainLandformSettings& settings,
-                                                                foundation::math::Vector2 positionMesh,
                                                                 foundation::float32 reachMetres,
+                                                                foundation::math::Vector2 positionMesh,
                                                                 qsizetype preferredGuide);
 
 /// Move a control, together with every control of another guide at the same position, so joined branches stay joined.

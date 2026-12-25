@@ -30,8 +30,10 @@ template <typename ElementType, usize Count>
 
 [[nodiscard]] math::Vector2 GetPosition(const TerrainFieldGrid& grid, math::Vector2 origin, usize sample)
 {
-    return {origin.X + static_cast<float32>(sample % grid.Columns) * grid.SpacingXMetres,
-            origin.Y + static_cast<float32>(sample / grid.Columns) * grid.SpacingZMetres};
+    const usize column = sample % grid.Columns;
+    const usize row = sample / grid.Columns;
+    return {origin.X + static_cast<float32>(column) * grid.SpacingXMetres,
+            origin.Y + static_cast<float32>(row) * grid.SpacingZMetres};
 }
 
 /// An uneven ground, so an exact copy cannot be confused with a flat default.
@@ -293,7 +295,7 @@ TEST_CASE("Tiles of one field agree on their shared samples", "[content][terrain
     const Array<float32> ground = MakeGround(GRID, ORIGIN);
     const TerrainLandforms whole = Apply(GRID, ORIGIN, ground, View(guides));
     constexpr TerrainFieldGrid TILE{ .Columns = 33, .Rows = 33, .SpacingXMetres = 1, .SpacingZMetres = 1 };
-    for (uint32 tile = 0; tile < 2; ++tile)
+    for (usize tile = 0; tile < 2; ++tile)
     {
         const math::Vector2 origin{ORIGIN.X + static_cast<float32>(tile * (TILE.Columns - 1)), ORIGIN.Y};
         const Array<float32> tileGround = MakeGround(TILE, origin);

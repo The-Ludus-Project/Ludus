@@ -484,7 +484,7 @@ public:
         }
         for (usize item = 0; item < guide.Locks.GetSize(); ++item)
         {
-            addLock(guide, index, item);
+            addLock(index, guide, item);
         }
     }
 
@@ -515,7 +515,7 @@ public:
     }
 
 private:
-    void addLock(const TerrainLandformGuide& guide, uint32 index, usize item) noexcept
+    void addLock(uint32 index, const TerrainLandformGuide& guide, usize item) noexcept
     {
         const TerrainLandformLock& lock = guide.Locks[item];
         const float32 weight = ComputeFalloffWeight(math::Distance(lock.PositionMetres, mPosition),
@@ -662,9 +662,10 @@ TerrainLandformStatus TryApplyTerrainLandforms(const TerrainFieldGrid& grid,
     }
     for (usize sample = 0; sample < samples; ++sample)
     {
-        const math::Vector2 position =
-            originMetres + math::Vector2{static_cast<float32>(sample % grid.Columns) * grid.SpacingXMetres,
-                                         static_cast<float32>(sample / grid.Columns) * grid.SpacingZMetres};
+        const usize column = sample % grid.Columns;
+        const usize row = sample / grid.Columns;
+        const math::Vector2 position = originMetres + math::Vector2{static_cast<float32>(column) * grid.SpacingXMetres,
+                                                                    static_cast<float32>(row) * grid.SpacingZMetres};
         SampleEvaluator evaluator(position);
         for (usize index = 0; index < guides.GetSize(); ++index)
         {
