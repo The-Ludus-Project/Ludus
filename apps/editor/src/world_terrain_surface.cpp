@@ -443,7 +443,8 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
             factorTexel[RED_CHANNEL] = factor;
             factorTexel[GREEN_CHANNEL] = factor;
             factorTexel[BLUE_CHANNEL] = factor;
-            factorTexel[ALPHA_CHANNEL] = static_cast<uint8>(math::Floor((1 - cover) * BYTE_MAXIMUM + 0.5F));
+            factorTexel[ALPHA_CHANNEL] =
+                static_cast<uint8>(math::Floor(static_cast<float64>((1 - cover) * BYTE_MAXIMUM) + 0.5));
         }
     }
     outImages.BaseColor = Move(image);

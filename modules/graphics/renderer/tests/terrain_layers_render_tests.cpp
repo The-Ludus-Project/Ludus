@@ -979,7 +979,7 @@ TEST_CASE("Layered terrain keeps a broad colour feature from close to distant an
     constexpr usize CHECK_TEXELS = 16;
     for (Tile& tile : terrain.Tiles)
     {
-        for (usize texel = 0; texel < TILE * TILE; ++texel)
+        for (usize texel = 0; texel < TILE_BYTES / CHANNELS; ++texel)
         {
             const bool isLight = ((texel % TILE / CHECK_TEXELS + texel / TILE / CHECK_TEXELS) & 1) == 0;
             for (usize channel = 0; channel < RGB; ++channel)

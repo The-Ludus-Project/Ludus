@@ -96,9 +96,15 @@ struct LayerTile final
     float32 MeanRoughness = 1;
 };
 
+/// Nearest whole step of a value that is not negative.
+[[nodiscard]] uint32 RoundToStep(float32 value)
+{
+    return static_cast<uint32>(math::Floor(static_cast<float64>(value) + 0.5));
+}
+
 [[nodiscard]] uint8 EncodeUnorm(float32 value)
 {
-    return static_cast<uint8>(math::Floor(math::Clamp(value, 0.0F, 1.0F) * BYTE_MAXIMUM + 0.5F));
+    return static_cast<uint8>(RoundToStep(math::Clamp(value, 0.0F, 1.0F) * BYTE_MAXIMUM));
 }
 
 [[nodiscard]] uint8 EncodeColor(float32 linear)
@@ -543,9 +549,9 @@ void WriteLayers(const TerrainLayerSet& layers, const QList<LayerTile>& tiles, T
         format::WriteTerrainLayerTile(reinterpret_cast<const uint8*>(tile.Surface.constData()), layer, surface);
         format::TerrainLayerRecord record;
         record.RepeatSteps =
-            static_cast<uint16>(math::Floor(binding.RepeatMetres * LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE + 0.5F));
+            static_cast<uint16>(RoundToStep(binding.RepeatMetres * LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE));
         record.NormalScaleSteps =
-            static_cast<uint8>(math::Floor(binding.NormalScale * LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS + 0.5F));
+            static_cast<uint8>(RoundToStep(binding.NormalScale * LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS));
         record.Projection =
             binding.IsCliff == true ? LUDUS_TERRAIN_LAYER_PROJECTION_CLIFF : LUDUS_TERRAIN_LAYER_PROJECTION_PLANAR;
         record.MeanColorSrgb = {EncodeColor(tile.MeanColorLinear.X),
