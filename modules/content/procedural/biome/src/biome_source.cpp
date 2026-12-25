@@ -2,6 +2,7 @@
 // writer emits the canonical schema shared by the Editor and ludus-cook.
 #include <ludus/content/procedural/biome/biome_source.h>
 
+#include "internal/biome_curve_json.h"
 #include "internal/biome_domain.h"
 #include "internal/biome_json.h"
 #include "internal/biome_order.h"
@@ -18,9 +19,6 @@ namespace ludus::content::procedural
 namespace
 {
 using namespace biome_json;
-
-/// Elements of a schema-2 curve point: [value, suitability].
-constexpr usize POINT_ELEMENTS = 2;
 
 [[nodiscard]] BiomeStatus ReadChannel(JsonValue value,
                                       const PathBuffer& path,
@@ -48,9 +46,6 @@ constexpr usize POINT_ELEMENTS = 2;
     return BiomeStatus::Success;
 }
 
-constexpr std::string_view UNIT_NAMES = "metres, rise_over_run, slope_degrees, radians_clockwise_from_north, "
-                                        "degrees_clockwise_from_north, inverse_metres, unit_fraction, percent, "
-                                        "sample_count, degrees_celsius, millimetres_per_hour, metres_per_second";
 constexpr std::string_view KIND_NAMES = "material, species, rock_variant, seasonal_appearance";
 constexpr std::string_view SEASON_NAMES = "spring, summer, autumn, winter";
 
@@ -78,33 +73,7 @@ constexpr std::string_view SEASON_NAMES = "spring, summer, autumn, winter";
     {
         return status;
     }
-    const PathBuffer pointsPath = MakePath(path, "points");
-    const JsonValue points = value.Get("points");
-    if (points.Array() == false)
-    {
-        return inoutFailure.Malformed(pointsPath, "Expected an array of [value, suitability] pairs.");
-    }
-    if (points.Count() > MAX_BIOME_CURVE_POINTS)
-    {
-        return inoutFailure.Capacity(pointsPath, MAX_BIOME_CURVE_POINTS);
-    }
-    for (usize i = 0; i < points.Count(); ++i)
-    {
-        const JsonValue pair = points.At(i);
-        const PathBuffer pointPath = MakePath(pointsPath, i);
-        BiomeCurvePoint point{};
-        if (pair.Array() == false || pair.Count() != POINT_ELEMENTS ||
-            ReadNumber(pair.At(0), pointPath, 0, inoutFailure, point.Value) != BiomeStatus::Success ||
-            ReadNumber(pair.At(1), pointPath, 0, inoutFailure, point.Suitability) != BiomeStatus::Success)
-        {
-            return inoutFailure.Malformed(pointPath, "Expected [value, suitability] with two finite numbers.");
-        }
-        if (outCurve.Points.TryAdd(point) == false)
-        {
-            return inoutFailure.Capacity(pointsPath, MAX_BIOME_CURVE_POINTS);
-        }
-    }
-    return BiomeStatus::Success;
+    return ReadCurvePoints(value.Get("points"), MakePath(path, "points"), inoutFailure, outCurve);
 }
 
 [[nodiscard]] BiomeStatus
@@ -567,16 +536,7 @@ void WriteDefinition(const BiomeDefinition& definition, CanonicalWriter& inoutWr
         inoutWriter.Key(MEMBER_DEPTH, "units", false);
         inoutWriter.Text(GetBiomeCurveUnitsName(curve.Units));
         inoutWriter.Key(MEMBER_DEPTH, "points", false);
-        inoutWriter.Raw("[");
-        for (usize point = 0; point < curve.Points.GetSize(); ++point)
-        {
-            inoutWriter.Raw(point == 0 ? "[" : ", [");
-            inoutWriter.Number(curve.Points[point].Value);
-            inoutWriter.Raw(", ");
-            inoutWriter.Number(curve.Points[point].Suitability);
-            inoutWriter.Raw("]");
-        }
-        inoutWriter.Raw("]");
+        WriteCurvePoints(curve, inoutWriter);
         inoutWriter.Indent(ENTRY_DEPTH);
         inoutWriter.Raw("}");
     }

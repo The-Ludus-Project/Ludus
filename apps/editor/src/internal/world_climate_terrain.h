@@ -9,7 +9,7 @@
 #include <QList>
 #include <QString>
 
-// The World terrain that shapes a generated climate, read as EG0 environment fields
+// The World terrain that shapes a generated climate or a habitat plan, read as EG0 environment fields
 // (docs/architecture/environment-generation.md#seasonal-climates-eg5-implemented).
 namespace ludus::editor
 {
@@ -27,21 +27,21 @@ struct WorldTerrainPlacement final
     foundation::math::Vector3d Scale{1, 1, 1}; ///< Positive entity scale.
 };
 /// Read where a terrain lies. A rotated or mirrored terrain is refused.
-/// @param alternative What an author can do instead, ending a repair sentence, such as "choose No terrain".
 /// @param outPlacement Replaced only on success.
 /// @param outError On failure, names the terrain and the repair.
 [[nodiscard]] bool TryReadTerrainPlacement(const WorldDocument& world,
                                            const QString& key,
-                                           const QString& alternative,
                                            WorldTerrainPlacement& outPlacement,
                                            QString& outError);
 
 /// Build the EG0 height and exposure fields of a terrain entity in World metres.
 /// @param key Terrain entity key; empty gives fields without terrain.
+/// @param shouldComputeDrainage Whether the fields also hold drainage and wetness.
 /// @param outFields Replaced only on success.
 /// @param outError On failure, names the terrain and the repair.
 [[nodiscard]] bool TryBuildClimateTerrainFields(const WorldDocument& world,
                                                 const QString& key,
+                                                bool shouldComputeDrainage,
                                                 content::procedural::EnvironmentFieldSet& outFields,
                                                 QString& outError);
 } // namespace ludus::editor

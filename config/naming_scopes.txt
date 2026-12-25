@@ -99,6 +99,17 @@ apps/editor/src/world_climate_generator.cpp
 apps/editor/src/internal/world_climate_terrain.h
 apps/editor/src/world_climate_terrain.cpp
 apps/editor/tests/world_climate_generation_tests.cpp
+apps/editor/src/internal/biome_files.h
+apps/editor/src/biome_files.cpp
+apps/editor/src/internal/habitat_planning.h
+apps/editor/src/habitat_planning.cpp
+apps/editor/src/internal/habitat_report.h
+apps/editor/src/habitat_report.cpp
+apps/editor/src/internal/habitat_map_view.h
+apps/editor/src/habitat_map_view.cpp
+apps/editor/src/internal/habitat_workflow.h
+apps/editor/src/habitat_workflow.cpp
+apps/editor/tests/habitat_workflow_tests.cpp
 apps/editor/src/internal/timing_view.h
 apps/editor/src/timing_view.cpp
 apps/editor/src/internal/timing_panel.h

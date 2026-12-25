@@ -1,6 +1,6 @@
 #include "internal/biome_workflow.h"
 
-#include "internal/biome_sources.h"
+#include "internal/biome_files.h"
 
 #include <ludus/content/procedural/biome/biome_source.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -8,7 +8,6 @@
 #include <QAbstractButton>
 #include <QDir>
 #include <QDirIterator>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -17,7 +16,6 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
@@ -45,32 +43,6 @@ constexpr qsizetype MAX_PALETTE_SOURCES = 64;
 constexpr qsizetype SHOWN_DIGEST_DIGITS = 16;
 /// The project's asset catalog, relative to its root.
 constexpr std::string_view CATALOG_PATH = "assets/catalog.json";
-
-[[nodiscard]] QString ToQString(std::string_view text)
-{
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
-}
-
-[[nodiscard]] QByteArray ToByteArray(const Array<uint8>& bytes)
-{
-    return QByteArray(reinterpret_cast<const char*>(bytes.GetData()), static_cast<qsizetype>(bytes.GetSize()));
-}
-
-[[nodiscard]] std::string_view ToView(const QByteArray& bytes)
-{
-    return std::string_view(bytes.constData(), static_cast<usize>(bytes.size()));
-}
-
-[[nodiscard]] bool TryReadFileBytes(const QString& path, qint64 cap, QByteArray& outBytes)
-{
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly) == false || file.size() > cap)
-    {
-        return false;
-    }
-    outBytes = file.readAll();
-    return true;
-}
 
 /// Read every definition source in order. Unreadable ones become read-failure findings when outFailuresOrNull is set.
 [[nodiscard]] bool ReadDefinitions(const QList<BiomeWorkflow::Source>& sources,
@@ -476,21 +448,11 @@ bool BiomeWorkflow::SaveSelectedSource()
                 .arg(file, ToQString(report.Failure.Property.GetView()), ToQString(report.Failure.Message.View())));
         return false;
     }
-    QByteArray onDisk;
-    if (TryReadFileBytes(source.Path, static_cast<qint64>(procedural::MAX_BIOME_SOURCE_BYTES), onDisk) == false ||
-        onDisk != source.SavedBytes)
-    {
-        setStatus(QStringLiteral("%1 changed on disk since it was loaded and was not saved. Copy your edits, reopen "
-                                 "this dialog to load the file, and apply them again.")
-                      .arg(file));
-        return false;
-    }
     const QByteArray canonical = ToByteArray(bytes);
-    QSaveFile output(source.Path);
-    if (output.open(QIODevice::WriteOnly) == false || output.write(canonical) != canonical.size() ||
-        output.commit() == false)
+    QString error;
+    if (TrySaveSource(source.Path, source.SavedBytes, canonical, error) == false)
     {
-        setStatus(QStringLiteral("%1 could not be written: %2").arg(file, output.errorString()));
+        setStatus(error);
         return false;
     }
     source.SavedBytes = canonical;
@@ -512,8 +474,8 @@ QString BiomeWorkflow::GetStatusText() const
 
 void BiomeWorkflow::scanProject(const QString& projectRoot)
 {
-    const QStringList definitions = ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_DEFINITION_SUFFIX)});
-    const QStringList palettes = ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_PALETTE_SUFFIX)});
+    const QStringList definitions = ListProjectSources(projectRoot, procedural::BIOME_DEFINITION_SUFFIX);
+    const QStringList palettes = ListProjectSources(projectRoot, procedural::BIOME_PALETTE_SUFFIX);
     for (const QString& path : definitions)
     {
         static_cast<void>(addSource(path, false));

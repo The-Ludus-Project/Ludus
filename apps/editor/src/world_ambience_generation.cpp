@@ -1,6 +1,6 @@
 #include "internal/world_ambience_generation.h"
 
-#include "internal/biome_sources.h"
+#include "internal/biome_files.h"
 #include "internal/world_climate.h"
 #include "internal/world_climate_terrain.h"
 #include "internal/world_document.h"
@@ -14,7 +14,6 @@
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <QDir>
-#include <QFile>
 #include <QJsonValue>
 
 namespace ludus::editor
@@ -29,11 +28,6 @@ using procedural::EnvironmentFieldChannel;
 
 const QString OUT_OF_MEMORY =
     QStringLiteral("Not enough memory to generate ambience zones. Close other documents and try again.");
-
-[[nodiscard]] QString ToQString(std::string_view text)
-{
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
-}
 
 bool Fail(QString& outError, const QString& message)
 {
@@ -81,7 +75,7 @@ bool TryReadTerrain(const WorldDocument& world, const QString& key, TerrainSampl
         return Fail(outError, QStringLiteral("Choose a terrain. Add one in the World first if the list is empty."));
     }
     WorldTerrainPlacement placement;
-    if (TryReadTerrainPlacement(world, key, QStringLiteral("choose another terrain"), placement, outError) == false)
+    if (TryReadTerrainPlacement(world, key, placement, outError) == false)
     {
         return false;
     }
@@ -119,19 +113,7 @@ bool TryReadTerrain(const WorldDocument& world, const QString& key, TerrainSampl
 
 bool TryReadSource(const QString& path, QByteArray& outBytes)
 {
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly) == false ||
-        file.size() > static_cast<qint64>(procedural::MAX_BIOME_SOURCE_BYTES))
-    {
-        return false;
-    }
-    outBytes = file.readAll();
-    return true;
-}
-
-[[nodiscard]] std::string_view ToView(const QByteArray& bytes)
-{
-    return {bytes.constData(), static_cast<usize>(bytes.size())};
+    return TryReadFileBytes(path, static_cast<qint64>(procedural::MAX_BIOME_SOURCE_BYTES), outBytes);
 }
 
 /// The recipe's classifier over every definition of the project.
@@ -160,7 +142,7 @@ bool TryLoadClassifier(const QString& projectRoot,
                              ToQString(report.Failure.Message.View()),
                              ToQString(report.Failure.Property.GetView())));
     }
-    const QStringList paths = ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_DEFINITION_SUFFIX)});
+    const QStringList paths = ListProjectSources(projectRoot, procedural::BIOME_DEFINITION_SUFFIX);
     for (const QString& path : paths)
     {
         procedural::BiomeDefinition definition;
@@ -282,8 +264,12 @@ bool TryClassify(const WorldDocument& world,
 QStringList ListWorldBiomeRecipes(const QString& projectRoot)
 {
     QStringList recipes;
+    if (projectRoot.isEmpty() == true)
+    {
+        return recipes;
+    }
     const QDir root(projectRoot);
-    for (const QString& path : ListBiomeSources(projectRoot, {ToQString(procedural::BIOME_RECIPE_SUFFIX)}))
+    for (const QString& path : ListProjectSources(projectRoot, procedural::BIOME_RECIPE_SUFFIX))
     {
         recipes.append(root.relativeFilePath(path));
     }
