@@ -343,6 +343,42 @@ struct SceneHitRecord
     uint32x4 Identity;
     uint32x4 Payload;
 };
+/// Which first-hit route resolves a camera sample's primary interaction.
+enum class PrimaryVisibilityRoute : uint32
+{
+    RayOnly = 0,
+    Hybrid = 1,
+};
+/// Sensor sample contract governing whether a center-sampled pinhole raster visibility buffer can be reused.
+struct PrimarySensorContract
+{
+    float32x2 JitterPixel; ///< Subpixel offset in [0, 1); raster visibility is sampled at (0.5, 0.5).
+    bool HasThinLens; ///< True when the sample uses a finite-aperture lens instead of a pinhole/orthographic view.
+    float32 ShutterOffset; ///< Offset in shutter time from the instant the raster visibility pass drew.
+};
+/// Default center-sampled, pinhole, static-shutter contract matching raster visibility passes.
+PrimarySensorContract MakeCenterPinholeSensorContract()
+{
+    PrimarySensorContract contract = void;
+    contract.JitterPixel = float32x2(0.5);
+    contract.HasThinLens = false;
+    contract.ShutterOffset = 0;
+    return contract;
+}
+/// True when contract matches a center-sampled, pinhole/orthographic, zero-shutter-offset raster visibility pass.
+bool CanUseVisibilityPrimary(PrimarySensorContract contract)
+{
+    return all(contract.JitterPixel == float32x2(0.5)) == true &&
+        contract.HasThinLens == false &&
+        contract.ShutterOffset == 0;
+}
+/// Choose an explicit supported first-hit route: Hybrid only when requested and admitted by contract, else RayOnly.
+PrimaryVisibilityRoute SelectPrimaryVisibilityRoute(PrimaryVisibilityRoute requested, PrimarySensorContract contract)
+{
+    return (requested == PrimaryVisibilityRoute::Hybrid && CanUseVisibilityPrimary(contract) == true)
+        ? PrimaryVisibilityRoute::Hybrid
+        : PrimaryVisibilityRoute::RayOnly;
+}
 
 // Analytic spheres and unbounded planes, and their provider.
 extern slang "scene_analytic.slang"
@@ -750,6 +786,49 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
         hit.HasExceededStack = true;
 }
 #endif
+/// Stable tie key of a reconstructed interaction, comparable across representations:
+/// source identity high/low words, owning instance, and stable local feature key.
+uint32x4 GetSceneInteractionTieKey(SceneInteraction interaction)
+{
+    return uint32x4(interaction.SourceId.y,
+                    interaction.SourceId.x,
+                    interaction.Primitive.InstanceIndex,
+                    interaction.FeatureKey);
+}
+/// True when candidate replaces chosen: strictly closer in world metres, or earlier in the stable
+/// cross-representation tie order at the exact same distance.
+bool IsSceneInteractionCloser(SceneInteraction candidate, SceneInteraction chosen)
+{
+    if (chosen.IsValid == false || chosen.Primitive.Kind == ScenePrimitiveKind::None ||
+        candidate.DistanceWorld < chosen.DistanceWorld)
+        return true;
+    return candidate.DistanceWorld == chosen.DistanceWorld &&
+        IsSceneTieKeyBefore(GetSceneInteractionTieKey(candidate), GetSceneInteractionTieKey(chosen)) == true;
+}
+// Visit only non-triangle (procedural) providers: analytic spheres/planes and cooked voxel grids.
+SceneProviderHit
+    TraceSceneProceduralProviders(SceneContext scene, Ray ray, bool isVisibility, SceneProviderExclusions exclusions)
+{
+    SceneProviderHit result = 0;
+#if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
+    ReduceSceneAnalytics(scene = scene, ray = ray, isVisibility = isVisibility, excluded = exclusions.Analytics, hit <=> result);
+#endif
+#if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
+    if ((scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0)
+    {
+        uint32 directory = GetVoxelDirectory(scene);
+        uint32x2 header = asuint(SceneValue(directory).xy);
+        for (uint32 i = 0; i < header.x; ++i)
+        {
+            if (isVisibility == true && result.Kind != ScenePrimitiveKind::None)
+                break;
+            TraceVoxelGrid(scene = scene, grid = GetSceneVoxelGrid(directory, i), instance = header.y + i,
+                           ray   = ray, excluded = exclusions, hit <=> result);
+        }
+    }
+#endif
+    return result;
+}
 // Visit the kernel's providers in the package's order and keep the nearest answer, or stop at the first blocker of a
 // visibility query. Each later provider only searches up to the hit kept so far.
 SceneProviderHit
@@ -1130,6 +1209,66 @@ SceneQuery
     TraceClosestInteraction(SceneContext scene, inout RayQueryContext queries, Ray ray, out SceneInteraction interaction)
 {
     return TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, exclusions = MakeScenePrimitiveExclusions(), interaction => interaction);
+}
+/// Trace only non-triangle (procedural) providers over [ray.MinDistanceWorld, ray.MaxDistanceWorld], skipping the
+/// excluded primitives. Returns Miss with zero surface query cost when the view admits no procedural representation;
+/// otherwise validates the ray and exclusions, charges one surface query, and returns Surface, Miss or Failure.
+SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
+                                             inout RayQueryContext queries,
+                                             Ray ray,
+                                             ScenePrimitiveExclusions exclusions,
+                                             out SceneInteraction interaction)
+{
+    interaction = 0;
+    if (queries.HasFailed == true || IsSceneQueryViewServed(scene = scene, queries <=> queries) == false)
+        return SceneQuery::Failure;
+    if (IsSceneRayValid(ray) == false)
+    {
+        FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_RAY);
+        return SceneQuery::Failure;
+    }
+    if ((scene.Representations & (SCENE_REPRESENTATION_ANALYTIC | SCENE_REPRESENTATION_VOXEL)) == 0)
+        return SceneQuery::Miss;
+    if (queries.SurfaceQueries >= queries.MaximumSurfaceQueries)
+    {
+        FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_SURFACE_BUDGET);
+        return SceneQuery::Failure;
+    }
+    SceneProviderExclusions excluded;
+    if (TryResolveSceneExclusions(scene = scene, queries <=> queries, exclusions = exclusions, resolved => excluded) == false)
+        return SceneQuery::Failure;
+    queries.SurfaceQueries += 1;
+    SceneProviderHit hit = TraceSceneProceduralProviders(scene, ray, false, excluded);
+    if (hit.HasExceededStack == true)
+    {
+        FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
+        return SceneQuery::Failure;
+    }
+    if (hit.Kind == ScenePrimitiveKind::None)
+        return SceneQuery::Miss;
+    if (hit.Kind == ScenePrimitiveKind::Voxel)
+        interaction = MakeVoxelInteraction(scene, hit.Index, hit.VoxelPayload, ray, hit.DistanceWorld, false);
+    else
+        interaction = MakeSceneAnalyticInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
+    if (interaction.IsValid == false)
+    {
+        FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_SCENE_DATA);
+        return SceneQuery::Failure;
+    }
+    interaction.IsFrontFace = dot(interaction.GeometricNormalWorld, -ray.DirectionWorld) > 0;
+    return SceneQuery::Surface;
+}
+/// TraceClosestProceduralInteraction without exclusions.
+SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
+                                             inout RayQueryContext queries,
+                                             Ray ray,
+                                             out SceneInteraction interaction)
+{
+    return TraceClosestProceduralInteraction(scene       = scene,
+                                             queries    <=> queries,
+                                             ray         = ray,
+                                             exclusions  = MakeScenePrimitiveExclusions(),
+                                             interaction => interaction);
 }
 /// Test opaque visibility over the closed segment [segment.MinDistanceWorld, segment.MaxDistanceWorld]. Any certified
 /// blocker, an accepted hit of an admitted representation that is not excluded, returns Surface; a clear segment

@@ -198,6 +198,12 @@ Vulkan Native, D3D12 and WebGPU qualification
 ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), SDF providers
 and boundary references remain open.
 
+Shared primary interaction resolution between hybrid raster visibility and
+ray-only path tracing ships in `scene_query.slang` and `visibility_buffer.slang`
+([issue 3687](https://github.com/The-Ludus-Project/Ludus/issues/3687)); usage,
+contract validation and measured Apple M5 Metal parity/cost results are in
+[Share primary interactions between hybrid visibility and ray-only paths](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths).
+
 ## Surface and material values
 
 The following are logical records. Generate physical C++/Slang layouts from one
