@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <ludus/audio/content/loader.h>
+#include <ludus/audio/content/music_director.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -309,4 +310,181 @@ TEST_CASE("Rational musical boundaries use absolute beats and preserve output on
                                                      UINT64_MAX,
                                                      frame));
     REQUIRE(frame == EXPECTED);
+}
+
+TEST_CASE("MusicScore rejects invalid bounds, duplicates, curves and stream overflow", "[audio][music]")
+{
+    audio::content::MusicScore score;
+    content::Diagnostic diagnostic;
+    const auto expectRejected = [&](std::string_view json) {
+        const audio::content::MusicScore previous = score;
+        REQUIRE(audio::content::ReadMusicScore(json, score, diagnostic) != content::Status::Ok);
+        REQUIRE(score.Id.View() == previous.Id.View());
+    };
+    const std::string_view valid = R"({
+        "version": 2, "id": "music/valid", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}, {"id": "b", "section": "s2"}],
+        "sections": [
+            {"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [1, 1]]}]},
+            {"id": "s2", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/b", "gain_curve": [[0, 1], [1, 1]]}]}
+        ],
+        "transitions": [{"from": "s1", "to": "s2", "quantize": "beat", "fade_frames": 0}],
+        "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })";
+    REQUIRE(audio::content::ReadMusicScore(valid, score, diagnostic) == content::Status::Ok);
+    REQUIRE(score.Id.View() == "music/valid");
+
+    // Non-power-of-two meter denominator.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 3, "unit": 6},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}],
+        "sections": [{"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [1, 1]]}]}],
+        "transitions": [], "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })");
+    // Self-transition from a section to itself.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}],
+        "sections": [{"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [1, 1]]}]}],
+        "transitions": [{"from": "s1", "to": "s1", "quantize": "beat", "fade_frames": 0}],
+        "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })");
+    // Non-monotonic intensity curve.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}],
+        "sections": [{"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [0.5, 0.5], [0.5, 1], [1, 1]]}]}],
+        "transitions": [], "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })");
+    // Non-zero max_stingers with empty stingers table.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}],
+        "sections": [{"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [1, 1]]}]}],
+        "transitions": [], "layer_ramp_frames": 64, "max_stingers": 1, "stingers": []
+    })");
+    // Five simultaneous streams across a transition edge exceeds STREAM_CAPACITY.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}, {"id": "b", "section": "s2"}],
+        "sections": [
+            {"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [
+                {"source": "source/a", "gain_curve": [[0, 1], [1, 1]]},
+                {"source": "source/a", "gain_curve": [[0, 1], [1, 1]]},
+                {"source": "source/a", "gain_curve": [[0, 1], [1, 1]]}]},
+            {"id": "s2", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [
+                {"source": "source/b", "gain_curve": [[0, 1], [1, 1]]},
+                {"source": "source/b", "gain_curve": [[0, 1], [1, 1]]}]}
+        ],
+        "transitions": [{"from": "s1", "to": "s2", "quantize": "beat", "fade_frames": 0}],
+        "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })");
+    // Duplicate section IDs.
+    expectRejected(R"({
+        "version": 2, "id": "music/bad", "bus": "music", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "a", "states": [{"id": "a", "section": "s1"}],
+        "sections": [
+            {"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/a", "gain_curve": [[0, 0], [1, 1]]}]},
+            {"id": "s1", "loop_begin_frame": 0, "loop_end_frame": 100, "layers": [{"source": "source/b", "gain_curve": [[0, 0], [1, 1]]}]}
+        ],
+        "transitions": [], "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })");
+}
+
+TEST_CASE("MusicDirector rejects conflicting plans, invalid cues and cancels cleanly", "[audio][music][concurrency]")
+{
+    Directory directory;
+    content::Catalog catalog;
+    content::Resource sourceA;
+    content::Resource sourceB;
+    content::Resource sourceC;
+    content::Resource scoreResource;
+    REQUIRE(sourceA.Id.Set("source/a"));
+    REQUIRE(sourceA.Path.Set("a.wav"));
+    REQUIRE(sourceB.Id.Set("source/b"));
+    REQUIRE(sourceB.Path.Set("b.wav"));
+    REQUIRE(sourceC.Id.Set("source/c"));
+    REQUIRE(sourceC.Path.Set("c.wav"));
+    REQUIRE(scoreResource.Id.Set("music/three"));
+    REQUIRE(scoreResource.Path.Set("three.json"));
+    scoreResource.Type = content::Kind::Music;
+    REQUIRE(catalog.Put(sourceA) == content::Status::Ok);
+    REQUIRE(catalog.Put(sourceB) == content::Status::Ok);
+    REQUIRE(catalog.Put(sourceC) == content::Status::Ok);
+    REQUIRE(catalog.Put(scoreResource) == content::Status::Ok);
+    content::Bytes bytes;
+    REQUIRE(catalog.Write(bytes) == content::Status::Ok);
+    REQUIRE(content::SaveFile(directory.Path, "catalog.json", bytes.Data(), nullptr) == content::Status::Ok);
+    const std::string_view scoreJson = R"({
+        "version": 2, "id": "music/three", "bus": "master", "priority": 6, "gain": 1,
+        "tempo": {"numerator": 120, "denominator": 1}, "meter": {"beats": 4, "unit": 4},
+        "initial_state": "alpha",
+        "states": [
+            {"id": "alpha", "section": "sec-a"},
+            {"id": "beta", "section": "sec-b"},
+            {"id": "gamma", "section": "sec-c"}
+        ],
+        "sections": [
+            {"id": "sec-a", "loop_begin_frame": 0, "loop_end_frame": 48000, "layers": [{"source": "source/a", "gain_curve": [[0, 1], [1, 1]]}]},
+            {"id": "sec-b", "loop_begin_frame": 0, "loop_end_frame": 48000, "layers": [{"source": "source/b", "gain_curve": [[0, 0.5], [1, 1]]}]},
+            {"id": "sec-c", "loop_begin_frame": 0, "loop_end_frame": 48000, "layers": [{"source": "source/c", "gain_curve": [[0, 0.25], [1, 1]]}]}
+        ],
+        "transitions": [
+            {"from": "sec-a", "to": "sec-b", "quantize": "beat", "fade_frames": 0},
+            {"from": "sec-a", "to": "sec-c", "quantize": "beat", "fade_frames": 0}
+        ],
+        "layer_ramp_frames": 64, "max_stingers": 0, "stingers": []
+    })";
+    REQUIRE(content::SaveFile(directory.Path,
+                              "three.json",
+                              {reinterpret_cast<const uint8*>(scoreJson.data()), scoreJson.size()},
+                              nullptr) == content::Status::Ok);
+    const Array<uint8> wav = audio::test::MakeSineWav(48000, 2, 48000);
+    REQUIRE(content::SaveFile(directory.Path, "a.wav", wav, nullptr) == content::Status::Ok);
+    REQUIRE(content::SaveFile(directory.Path, "b.wav", wav, nullptr) == content::Status::Ok);
+    REQUIRE(content::SaveFile(directory.Path, "c.wav", wav, nullptr) == content::Status::Ok);
+
+    audio::AudioSystem system;
+    REQUIRE(system.Initialize({}) == audio::Status::Ok);
+    audio::content::Loader loader(system);
+    audio::content::Lease lease;
+    REQUIRE(loader.Begin(directory.Path, "music/three") == content::Status::Pending);
+    REQUIRE(Poll(loader, lease) == content::Status::Ok);
+
+    audio::content::MusicDirector director(system, loader);
+    REQUIRE(director.CancelTransition() == audio::Status::NotReady);
+    REQUIRE(director.Start(lease, 0.5F) == audio::Status::Ok);
+    float32 output[1024]{};
+    REQUIRE(system.RenderOffline(output, audio::ChannelLayout::Stereo, audio::BufferLayout::Interleaved, 512) ==
+            audio::Status::Ok);
+    REQUIRE(director.Service() == audio::Status::Ok);
+
+    // Unknown state is rejected without disturbing current transport.
+    REQUIRE(director.SelectState("missing", { .RequestedFrame = 24000 }) == audio::Status::InvalidArgument);
+    REQUIRE(director.GetTransport().HasPlan == false);
+
+    // Queue transition to beta, then verify conflicting transition to gamma and intensity change return NotReady.
+    REQUIRE(director.SelectState("beta", { .RequestedFrame = 23999 }) == audio::Status::Ok);
+    REQUIRE(director.GetTransport().HasPlan == true);
+    REQUIRE(director.GetTransport().PendingSection.View() == "sec-b");
+    REQUIRE(director.SelectState("gamma", { .RequestedFrame = 23999 }) == audio::Status::NotReady);
+    REQUIRE(director.GetTransport().PendingSection.View() == "sec-b");
+    REQUIRE(director.SetIntensity(1.0F, { .RequestedFrame = 23999 }) == audio::Status::NotReady);
+
+    // Selecting the active state cancels the pending plan; gamma can then be scheduled cleanly.
+    REQUIRE(director.SelectState("alpha", { .RequestedFrame = 23999 }) == audio::Status::Ok);
+    REQUIRE(director.GetTransport().HasPlan == false);
+    REQUIRE(director.SelectState("gamma", { .RequestedFrame = 23999 }) == audio::Status::Ok);
+    REQUIRE(director.GetTransport().PendingSection.View() == "sec-c");
+    REQUIRE(director.CancelTransition() == audio::Status::Ok);
+    REQUIRE(director.GetTransport().HasPlan == false);
+    REQUIRE(director.SetIntensity(0.8F, { .RequestedFrame = 23999 }) == audio::Status::Ok);
+    REQUIRE(director.GetTransport().ActiveSection.View() == "sec-a");
 }

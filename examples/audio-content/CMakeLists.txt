@@ -27,3 +27,11 @@ add_test(NAME generate_transition_music COMMAND Python3::Interpreter "${CMAKE_CU
 set_tests_properties(generate_transition_music PROPERTIES FIXTURES_SETUP transition_music)
 add_test(NAME audio_transition_timing COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/verify_transition_capture.py" "$<TARGET_FILE:audio_transition_timing>" "${CMAKE_CURRENT_BINARY_DIR}/transition-content" "${CMAKE_CURRENT_BINARY_DIR}/transition-replacement.wav")
 set_tests_properties(audio_transition_timing PROPERTIES FIXTURES_REQUIRED transition_music)
+
+add_executable(audio_shared_clock_layering shared_clock_layering.cpp)
+target_link_libraries(audio_shared_clock_layering PRIVATE Ludus::AudioContent Ludus::FoundationMath)
+ludus_apply_app_policy(audio_shared_clock_layering)
+add_test(NAME generate_layering_music COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/generate_layering_fixture.py" "${CMAKE_CURRENT_BINARY_DIR}/layering-content")
+set_tests_properties(generate_layering_music PROPERTIES FIXTURES_SETUP layering_music)
+add_test(NAME audio_shared_clock_layering COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/verify_layering_capture.py" "$<TARGET_FILE:audio_shared_clock_layering>" "${CMAKE_CURRENT_BINARY_DIR}/layering-content" "${CMAKE_CURRENT_BINARY_DIR}/layering-evidence")
+set_tests_properties(audio_shared_clock_layering PROPERTIES FIXTURES_REQUIRED layering_music)
