@@ -1096,6 +1096,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_analysis.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/internal/world_voxel_panel.h
+    src/world_voxel_panel.cpp
+    src/internal/voxel_edit_session.h
+    src/voxel_edit_session.cpp
     src/internal/world_terrain_geography.h
     src/world_terrain_geography.cpp
     src/internal/world_terrain_stroke.h
@@ -1247,6 +1251,7 @@ target_link_libraries(ludus_editor_application
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
+        Ludus::ContentVoxel
         Ludus::GraphicsRenderer
         # Explore as Player uses the same walking controller as the built-in player.
         Ludus::GameplayTraversal
@@ -2172,7 +2177,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
             tests/world_depth_separation_tests.cpp
-            tests/voxel_world_tests.cpp)
+            tests/voxel_world_tests.cpp
+            tests/voxel_edit_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with

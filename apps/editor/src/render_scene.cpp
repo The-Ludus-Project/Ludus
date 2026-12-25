@@ -3,6 +3,7 @@
 #include "internal/editor_camera_controller.h"
 #include "internal/qt_numeric_stream.h"
 #include "internal/render_scene_limits.h"
+#include "internal/voxel_edit_session.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
@@ -19,6 +20,8 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/voxel/voxel_cook.h>
+#include <ludus/content/voxel/voxel_edit.h>
 #include <ludus/content/voxel_format/luvox.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
@@ -229,6 +232,10 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
     }
     for (PreviewObject& object : inoutScene.Objects)
     {
+        if (object.IsVoxelChunkMesh == true && object.Surface >= 0 && retainedIndices[object.Surface] < 0)
+        {
+            object.Tint = inoutScene.Surfaces[object.Surface].Tint;
+        }
         object.Surface = object.Surface >= 0 ? retainedIndices[object.Surface] : -1;
     }
     inoutScene.Surfaces = foundation::Move(retained);
@@ -279,6 +286,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
             if (source.Id == object.Id)
             {
                 object.Coverage = source.Coverage;
+                object.IsVoxelChunkMesh = source.IsVoxelChunkMesh;
                 break;
             }
         }
@@ -786,6 +794,8 @@ bool LoadVoxel(const QString& root,
                const QString& path,
                const math::TransformTRS& placement,
                const QString& id,
+               const QString& name,
+               bool shouldAttachSurfaces,
                RenderScene& inoutScene,
                QByteArray& inoutAssetsIdentity,
                QString& outError)
@@ -801,19 +811,28 @@ bool LoadVoxel(const QString& root,
     {
         return false;
     }
+    const BorrowedView<const uint8> byteView(reinterpret_cast<const uint8*>(bytes.constData()),
+                                             static_cast<usize>(bytes.size()));
     SharedPtr<rr::VoxelAsset> asset;
     if (TryMakeShared<rr::VoxelAsset>(GetSystemAllocationDomain(), asset) != OwnershipStatus::Ok)
     {
         return Fail(outError, QStringLiteral("Free memory and reopen the voxel asset %1.").arg(path));
     }
-    const content::voxel::VoxelResult result =
-        asset->Load({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())});
+    const content::voxel::VoxelResult result = asset->Load(byteView);
     if (result.IsSuccess() == false)
     {
         return Fail(
             outError,
             QStringLiteral("Cannot decode %1 (%2). Select a valid cooked LUVOX file or cook the source again.")
                 .arg(path, QString::fromUtf8(result.Field.data(), static_cast<qsizetype>(result.Field.size()))));
+    }
+    content::voxel::VoxelGrid grid;
+    content::voxel::VoxelChunkMeshCache cache;
+    const content::voxel::VoxelResult decoded = content::voxel::TryDecodeVoxelAsset(byteView, grid);
+    if (decoded.IsSuccess() == false || cache.TryBuild(grid).IsSuccess() == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("Cannot build chunk meshes for %1. Select a valid cooked LUVOX file.").arg(path));
     }
     PreviewVoxel voxel;
     voxel.Id = id;
@@ -826,6 +845,17 @@ bool LoadVoxel(const QString& root,
         rr::TryGetVoxelNormalMatrix(voxel.Instance, normal) == false)
     {
         return Fail(outError, QStringLiteral("Use finite, nonzero scales for the Voxel Grid transform."));
+    }
+    if (AppendVoxelChunkMeshesToScene(id,
+                                      name,
+                                      grid,
+                                      cache,
+                                      voxel.Instance.ObjectToWorld,
+                                      inoutScene,
+                                      outError,
+                                      shouldAttachSurfaces) == false)
+    {
+        return false;
     }
     inoutScene.Voxels.append(voxel);
     inoutAssetsIdentity += QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
@@ -1738,9 +1768,36 @@ bool RenderScene::Load(const QString& root,
         }
         if (hasVoxel == true)
         {
-            if (LoadVoxel(canonical, voxelPath, trs, id, candidate, assetsIdentity, outError) == false)
+            if (LoadVoxel(canonical,
+                          voxelPath,
+                          trs,
+                          id,
+                          name,
+                          shouldComposeLighting,
+                          candidate,
+                          assetsIdentity,
+                          outError) == false)
             {
                 return Fail(outError, name + QStringLiteral(": ") + outError);
+            }
+            math::Aabb3 voxelBounds;
+            if (candidate.TryGetBounds(id, voxelBounds) == true)
+            {
+                if (bounds == false)
+                {
+                    low = voxelBounds.Min;
+                    high = voxelBounds.Max;
+                    bounds = true;
+                }
+                else
+                {
+                    low = {math::Min(low.X, voxelBounds.Min.X),
+                           math::Min(low.Y, voxelBounds.Min.Y),
+                           math::Min(low.Z, voxelBounds.Min.Z)};
+                    high = {math::Max(high.X, voxelBounds.Max.X),
+                            math::Max(high.Y, voxelBounds.Max.Y),
+                            math::Max(high.Z, voxelBounds.Max.Z)};
+                }
             }
             assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
         }
@@ -2953,7 +3010,11 @@ bool ComposeWorldScene(const RenderScene& authored,
             auto* pixels = image.scanLine(y);
             for (int32 x = 0; x < image.width(); ++x)
             {
-                const float32 tint[3]{object.Tint.X, object.Tint.Y, object.Tint.Z};
+                const math::Vector4 resolvedTint =
+                    object.IsVoxelChunkMesh == true && object.Surface >= 0 && object.Surface < authored.Surfaces.size()
+                        ? authored.Surfaces[object.Surface].Tint
+                        : object.Tint;
+                const float32 tint[COLOR_CHANNELS]{resolvedTint.X, resolvedTint.Y, resolvedTint.Z};
                 for (int32 channel = 0; channel < 3; ++channel)
                 {
                     const auto linear = math::DecodeSrgb(static_cast<float32>(pixels[x * 4 + channel]) / 255.0F);
@@ -2989,11 +3050,16 @@ bool ComposeWorldScene(const RenderScene& authored,
     {
         // Authored surfaces keep their roughness, such as generated terrain and water; others use the default.
         const PreviewObject& object = authored.Objects[i];
-        const float32 roughness = object.Surface >= 0 && object.Surface < authored.Surfaces.size()
-                                      ? authored.Surfaces[object.Surface].Roughness
-                                      : float32{.5F};
-        stream << static_cast<uint32>(imported.Textures.GetSize() + static_cast<usize>(i)) << uint32{0} << float32{0}
-               << roughness << float32{0} << float32{0} << float32{0} << uint32{0};
+        const bool hasSurface = object.Surface >= 0 && object.Surface < authored.Surfaces.size();
+        const float32 roughness = hasSurface == true ? authored.Surfaces[object.Surface].Roughness : float32{.5F};
+        const float32 metallic = hasSurface == true && object.IsVoxelChunkMesh == true
+                                     ? authored.Surfaces[object.Surface].Metallic
+                                     : float32{0};
+        const math::Vector3 emission = hasSurface == true && object.IsVoxelChunkMesh == true
+                                           ? authored.Surfaces[object.Surface].Emission
+                                           : math::Vector3{};
+        stream << static_cast<uint32>(imported.Textures.GetSize() + static_cast<usize>(i)) << uint32{0} << metallic
+               << roughness << emission.X << emission.Y << emission.Z << uint32{0};
         WriteLittleEndianUint64(stream, 0);
         stream << float32{0} << format::ALPHA_OPAQUE << float32{0} << format::NO_TEXTURE << format::NO_TEXTURE
                << float32{0};
@@ -3088,7 +3154,8 @@ bool ComposeWorldScene(const RenderScene& authored,
             stream << column.X << column.Y << column.Z;
         }
         stream << object.Transform.Translation.X << object.Transform.Translation.Y << object.Transform.Translation.Z;
-        WriteLittleEndianUint64(stream, ComputeSourceId(object.Id));
+        const QString sourceKey = object.IsVoxelChunkMesh == true ? authored.Meshes[object.Mesh].Id : object.Id;
+        WriteLittleEndianUint64(stream, ComputeSourceId(sourceKey));
         objects.append(
             QJsonObject{{QStringLiteral("id"), object.Id},
                         {QStringLiteral("name"), object.Name},

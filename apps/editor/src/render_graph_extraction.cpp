@@ -25,7 +25,8 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                                RenderGraphExtraction& outExtraction,
                                QString& outError,
                                const QSharedPointer<const WorldSurfaceBake>& surfaceBake,
-                               RenderGraphMaterialSource materialSource)
+                               RenderGraphMaterialSource materialSource,
+                               bool shouldOmitVoxelChunkMeshes)
 {
     if (revision == 0 || (scene.Identity.isEmpty() == true && scene.Objects.isEmpty() == true))
     {
@@ -169,6 +170,10 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     for (qsizetype i = 0; i < extraction.Scene.Objects.size(); ++i)
     {
         const PreviewObject& object = extraction.Scene.Objects.at(i);
+        if (shouldOmitVoxelChunkMeshes == true && object.IsVoxelChunkMesh == true)
+        {
+            continue;
+        }
         if (object.Mesh < 0 || object.Mesh >= extraction.Scene.Meshes.size())
         {
             outError = QStringLiteral("World object %1 names a missing mesh.").arg(object.Id);

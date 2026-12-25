@@ -22,6 +22,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/theme_fonts.h"
 #include "internal/viewport_debug_text.h"
+#include "internal/voxel_edit_session.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_earth_location.h"
 #include "internal/world_earth_time_field.h"
@@ -31,6 +32,11 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 #include "internal/world_renderable.h"
+#include "internal/world_voxel_panel.h"
+#include <ludus/content/voxel_format/limits.h>
+#include <ludus/content/voxel_format/luvox.h>
+#include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/transform.hpp>
 
 #include "internal/controller.h"
 #include "internal/edit_history.h"
@@ -2013,6 +2019,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                        "binding require the native editor."));
 #endif
     initializeTerrainAuthoring();
+    initializeVoxelAuthoring();
     bindViewportInteraction();
     DraftTimer_.setSingleShot(true);
     DraftTimer_.setInterval(180);
@@ -2030,6 +2037,10 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     DraftTimer_.stop();
     DraftPreview_ = false;
     mIsApplyQueued = false;
+    if (mVoxelPanelOrNull != nullptr)
+    {
+        mVoxelPanelOrNull->Close();
+    }
     StopPreview();
     Render_->Preview().RestoreNavigation({});
     Scene_->RestoreNavigation({});
@@ -5561,6 +5572,13 @@ void WorldWorkspace::RenderInspector()
         QWidget* group = &section->GetFields();
         auto* rows = new QFormLayout(group);
         ConfigureInspectorForm(*rows);
+        if (Document_.HasBuiltInSchema() == true && cid == GetVoxelComponentId())
+        {
+            QPushButton* editVoxels = new QPushButton(QStringLiteral("Edit Voxels…"), group);
+            editVoxels->setObjectName(QStringLiteral("worldEditVoxels"));
+            rows->addRow(editVoxels);
+            connect(editVoxels, &QPushButton::clicked, this, [this, key = Selected_]() { showVoxelAuthoring(key); });
+        }
         if (isImportedRenderable == true)
         {
             addImportedRenderableRows(*section, *rows, meshSlot);
@@ -7694,6 +7712,15 @@ bool WorldWorkspace::Save()
 #if defined(Q_OS_WASM)
     mUnpublishedBrowserSave.clear();
 #endif
+    if (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsDirty() == true)
+    {
+        QString voxelError;
+        if (mVoxelPanelOrNull->SaveAsset(voxelError) == false)
+        {
+            Changed(voxelError);
+            return false;
+        }
+    }
     Unsaved_ = false;
     Document_.AcknowledgeSave();
     RecoveryFailed_ = false;
@@ -8269,8 +8296,191 @@ bool WorldWorkspace::addSun(const WorldSunPlacement& sun)
                            "available."));
     return true;
 }
+bool WorldWorkspace::Dirty() const noexcept
+{
+    return Pending_ || Unsaved_ || Document_.Dirty() ||
+           (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsDirty() == true);
+}
+bool WorldWorkspace::CanUndo() const noexcept
+{
+    const bool hasVoxelUndo = mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsOpen() == true &&
+                              mVoxelPanelOrNull->CanUndo() == true &&
+                              mDocumentCursorAtVoxelEdit == Document_.GetHistory().GetCursor();
+    return Pending_ == false && SceneBusy() == false && (hasVoxelUndo == true || Document_.CanUndo() == true);
+}
+bool WorldWorkspace::CanRedo() const noexcept
+{
+    const bool hasVoxelRedo = mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsOpen() == true &&
+                              mVoxelPanelOrNull->CanRedo() == true &&
+                              mDocumentCursorAtVoxelEdit == Document_.GetHistory().GetCursor();
+    return Pending_ == false && SceneBusy() == false && (hasVoxelRedo == true || Document_.CanRedo() == true);
+}
+void WorldWorkspace::initializeVoxelAuthoring()
+{
+    WorldVoxelPanel* panel = new WorldVoxelPanel(Split_);
+    mVoxelPanelOrNull = panel;
+    Split_->setCollapsible(Split_->indexOf(panel), false);
+    connect(panel, &WorldVoxelPanel::SessionChanged, this, [this]() {
+        mDocumentCursorAtVoxelEdit = Document_.GetHistory().GetCursor();
+        Q_EMIT DocumentChanged();
+    });
+    connect(panel, &WorldVoxelPanel::PreviewSyncRequested, this, &WorldWorkspace::syncVoxelPanelToPreview);
+    connect(panel, &WorldVoxelPanel::SaveRequested, this, [this]() { static_cast<void>(Save()); });
+    connect(panel, &WorldVoxelPanel::ImportRequested, this, [this]() {
+        if (mVoxelPanelOrNull == nullptr || Root_.isEmpty() == true)
+        {
+            return;
+        }
+        const QString source =
+            QFileDialog::getOpenFileName(this,
+                                         QStringLiteral("Import voxel source"),
+                                         Root_,
+                                         QStringLiteral("Voxel files (*.vox *.luvox.json *.json);;All files (*)"));
+        if (source.isEmpty() == true)
+        {
+            return;
+        }
+        const QString destination = mVoxelPanelOrNull->GetSession().GetAbsolutePath().isEmpty() == false
+                                        ? mVoxelPanelOrNull->GetSession().GetAbsolutePath()
+                                        : QFileDialog::getSaveFileName(this,
+                                                                       QStringLiteral("Save cooked LUVOX asset"),
+                                                                       Root_,
+                                                                       QStringLiteral("LUVOX (*.luvox)"));
+        if (destination.isEmpty() == true)
+        {
+            return;
+        }
+        QString error;
+        constexpr foundation::uint32 DEFAULT_IMPORT_CELL_SIZE_MICROMETRES =
+            content::voxel_format::CELL_SIZE_UNITS_PER_METRE / 10; // ludus-style: magic-number 0.1 m default
+        if (VoxelEditSession::ImportSourceToAsset(source, destination, DEFAULT_IMPORT_CELL_SIZE_MICROMETRES, error) ==
+            false)
+        {
+            mVoxelPanelOrNull->ShowError(error);
+            Changed(error);
+            return;
+        }
+        const QString key = mVoxelPanelOrNull->GetSession().GetEntityKey();
+        if (key.isEmpty() == false && OpenVoxelEditor(key, error) == false)
+        {
+            mVoxelPanelOrNull->ShowError(error);
+            Changed(error);
+        }
+    });
+}
+bool WorldWorkspace::OpenVoxelEditor(const QString& key, QString& outError)
+{
+    if (mVoxelPanelOrNull == nullptr || Document_.Loaded() == false || Root_.isEmpty() == true)
+    {
+        outError = QStringLiteral("Open a project World with a Voxel Grid entity before editing voxels.");
+        return false;
+    }
+    const QJsonObject entity = Document_.Entity(key);
+    const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    const QJsonObject voxel = components.value(GetVoxelComponentId()).toObject();
+    if (voxel.isEmpty() == true)
+    {
+        outError = QStringLiteral("Select an entity with a Voxel Grid component before editing voxels.");
+        return false;
+    }
+    const QString relativePath = voxel.value(QStringLiteral("asset")).toString();
+    if (relativePath.isEmpty() == true)
+    {
+        outError = QStringLiteral("Set a project-relative .luvox path on the Voxel Grid component first.");
+        return false;
+    }
+    const QString absolutePath = QDir(Root_).filePath(relativePath);
+    if (Inside(absolutePath, true) == false)
+    {
+        outError = QStringLiteral("Voxel asset %1 must exist inside the project directory.").arg(relativePath);
+        return false;
+    }
+    foundation::math::Affine3 objectToWorld{};
+    const QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+    if (transform.isEmpty() == false)
+    {
+        foundation::math::TransformTRS trs;
+        trs.Translation = {static_cast<foundation::float32>(transform.value(QStringLiteral("x")).toDouble()),
+                           static_cast<foundation::float32>(transform.value(QStringLiteral("y")).toDouble()),
+                           static_cast<foundation::float32>(transform.value(QStringLiteral("z")).toDouble())};
+        trs.Scale = {static_cast<foundation::float32>(transform.value(QStringLiteral("sx")).toDouble(1.0)),
+                     static_cast<foundation::float32>(transform.value(QStringLiteral("sy")).toDouble(1.0)),
+                     static_cast<foundation::float32>(transform.value(QStringLiteral("sz")).toDouble(1.0))};
+        foundation::math::Quaternion rx;
+        foundation::math::Quaternion ry;
+        foundation::math::Quaternion rz;
+        static_cast<void>(
+            foundation::math::TryFromAxisAngle({1, 0, 0},
+                                               foundation::math::DegreesToRadians(static_cast<foundation::float32>(
+                                                   transform.value(QStringLiteral("rx")).toDouble())),
+                                               rx));
+        static_cast<void>(
+            foundation::math::TryFromAxisAngle({0, 1, 0},
+                                               foundation::math::DegreesToRadians(static_cast<foundation::float32>(
+                                                   transform.value(QStringLiteral("ry")).toDouble())),
+                                               ry));
+        static_cast<void>(
+            foundation::math::TryFromAxisAngle({0, 0, 1},
+                                               foundation::math::DegreesToRadians(static_cast<foundation::float32>(
+                                                   transform.value(QStringLiteral("rz")).toDouble())),
+                                               rz));
+        trs.Rotation = rz * ry * rx;
+        constexpr foundation::float32 TOLERANCE = 1.0e-4F;
+        if (foundation::math::TryToAffine3(trs, TOLERANCE, objectToWorld) != foundation::math::MathStatus::Success)
+        {
+            outError = QStringLiteral("Use finite, nonzero scales on the Voxel Grid Transform.");
+            return false;
+        }
+    }
+    const QString name = entity.value(QStringLiteral("name")).toString();
+    if (mVoxelPanelOrNull->Open(key, name, relativePath, absolutePath, objectToWorld, outError) == false)
+    {
+        return false;
+    }
+    mDocumentCursorAtVoxelEdit = Document_.GetHistory().GetCursor();
+    syncVoxelPanelToPreview();
+    return true;
+}
+void WorldWorkspace::showVoxelAuthoring(const QString& key)
+{
+    QString error;
+    if (OpenVoxelEditor(key, error) == false)
+    {
+        Changed(error);
+    }
+}
+void WorldWorkspace::syncVoxelPanelToPreview()
+{
+    if (mVoxelPanelOrNull == nullptr || mVoxelPanelOrNull->IsOpen() == false)
+    {
+        return;
+    }
+    QString error;
+    RenderPreview& preview = GetRenderPreview();
+    if (mVoxelPanelOrNull->SyncToPreview(preview, error) == false)
+    {
+        Changed(error);
+        return;
+    }
+    Changed(mVoxelPanelOrNull->GetStatusText());
+}
 void WorldWorkspace::Undo()
 {
+    if (Pending_ == false && SceneBusy() == false && mVoxelPanelOrNull != nullptr &&
+        mVoxelPanelOrNull->IsOpen() == true && mVoxelPanelOrNull->CanUndo() == true &&
+        mDocumentCursorAtVoxelEdit == Document_.GetHistory().GetCursor())
+    {
+        QString error;
+        if (mVoxelPanelOrNull->UndoEdit(error, true) == true)
+        {
+            Changed(mVoxelPanelOrNull->GetStatusText());
+        }
+        else
+        {
+            Changed(error);
+        }
+        return;
+    }
     const char* nameOrNull = Document_.GetHistory().GetUndoNameOrNull();
     if (Pending_ == false && SceneBusy() == false && Document_.Undo())
     {
@@ -8282,6 +8492,21 @@ void WorldWorkspace::Undo()
 }
 void WorldWorkspace::Redo()
 {
+    if (Pending_ == false && SceneBusy() == false && mVoxelPanelOrNull != nullptr &&
+        mVoxelPanelOrNull->IsOpen() == true && mVoxelPanelOrNull->CanRedo() == true &&
+        mDocumentCursorAtVoxelEdit == Document_.GetHistory().GetCursor())
+    {
+        QString error;
+        if (mVoxelPanelOrNull->RedoEdit(error, true) == true)
+        {
+            Changed(mVoxelPanelOrNull->GetStatusText());
+        }
+        else
+        {
+            Changed(error);
+        }
+        return;
+    }
     const char* nameOrNull = Document_.GetHistory().GetRedoNameOrNull();
     if (Pending_ == false && SceneBusy() == false && Document_.Redo())
     {

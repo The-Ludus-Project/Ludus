@@ -443,7 +443,8 @@ TEST_CASE("A cooked grid in the reopened mixed World exposes the nearest cell in
     interaction.SetWorld(reopened, id, true);
     ViewportObjectOverlay overlay;
     interaction.BuildOverlay(FRAME_PIXEL, overlay);
-    CHECK(overlay.ReadoutText == QStringLiteral("Cell (0, 0, 1) · face +Z · material 1 · 4.000 m"));
+    CHECK(overlay.ReadoutText ==
+          QStringLiteral("Cell (0, 0, 1) · block (0, 0, 0) · chunk (0, 0, 0) · face +Z · material 1 · 4.000 m"));
     interaction.SetVoxelsShown(false);
     CHECK(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.SphereId);
 #ifdef LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE
