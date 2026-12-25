@@ -47,13 +47,13 @@ inline void CreateTrialDevice(graphics::rhi::DeviceHandle& outDevice, graphics::
 }
 
 /// Draw a terrain World from one camera through the Editor viewport's default graph and save the image.
-/// @param outUsageOrNull Receives the device's storage use while the finished frame is still resident.
+/// @param outResourceBytesOrNull Receives the most logical resource bytes in use at once during this capture.
 inline void CaptureTerrain(RenderScene& inoutScene,
                            const PreviewStartView& camera,
                            const QString& path,
                            graphics::rhi::DeviceHandle device,
                            graphics::rhi::SurfaceHandle surface,
-                           graphics::rhi::StorageUsage* outUsageOrNull = nullptr)
+                           foundation::uint64* outResourceBytesOrNull = nullptr)
 {
     ViewportRasterSource source;
     source.PackagePath = GetDefaultRenderGraphRuntime();
@@ -74,16 +74,24 @@ inline void CaptureTerrain(RenderScene& inoutScene,
     REQUIRE(capture.Begin(inoutScene, view, error) == true);
     QElapsedTimer timer;
     timer.start();
+    // The device's own peak covers the whole process, so sample the current use between steps.
+    foundation::uint64 resourceBytes = 0;
     while (capture.Service() == ViewportRasterPhase::Rendering && timer.elapsed() < 60000)
     {
+        graphics::rhi::StorageUsage usage;
+        if (graphics::rhi::GetStorageUsage(device, usage) == graphics::rhi::RasterStatus::Ready &&
+            usage.ResourceBytes > resourceBytes)
+        {
+            resourceBytes = usage.ResourceBytes;
+        }
         QThread::usleep(250);
     }
     INFO(capture.GetError().toStdString());
     REQUIRE(capture.GetPhase() == ViewportRasterPhase::Complete);
     REQUIRE(capture.GetImage().save(path) == true);
-    if (outUsageOrNull != nullptr)
+    if (outResourceBytesOrNull != nullptr)
     {
-        REQUIRE(graphics::rhi::GetStorageUsage(device, *outUsageOrNull) == graphics::rhi::RasterStatus::Ready);
+        *outResourceBytesOrNull = resourceBytes;
     }
 }
 } // namespace ludus::editor::tests

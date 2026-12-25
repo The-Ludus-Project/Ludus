@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from verify import capture
+from verify import capture, compare
 
 WORLDS = ("baked", "planar", "cliff", "layers", "layers-wide")
 EXTENT = (1280, 720)
@@ -18,6 +18,8 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--platform", default=os.environ.get("QT_QPA_PLATFORM", "offscreen"),
                         help="xcb or wayland also captures the live viewport")
+    parser.add_argument("--packaged-player", type=Path,
+                        help="cliff_player built from this directory against an installed SDK")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True)
@@ -34,6 +36,10 @@ def main():
             if frames.setdefault(world, frame) != frame:
                 raise RuntimeError(f"{world} drew different pixels in run {run}")
             results.append(dict(run=run, world=world, **report))
+            if run == 0 and args.packaged_player is not None:
+                packaged, _ = capture([args.packaged_player.resolve(), output / world], output / f"packaged-{world}",
+                                      EXTENT)
+                print(f"packaged player {world}: peak channel difference {compare(frame, packaged)}")
             print(f"run {run} {world:12} frame {report['frameMs']:.3f} ms  raster {report['rasterMs']:.3f} ms")
     if len({tuple(result["passes"]) for result in results}) != 1:
         raise RuntimeError("A World added or removed a raster pass")

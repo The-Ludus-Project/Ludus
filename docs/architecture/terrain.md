@@ -481,6 +481,14 @@ result, so layers never change heights, collision, paint or physical IDs.
 Composition reports a missing or non-square texture with the material, its
 patches and the repair, and the last accepted view stays drawable.
 
+Every layer is resident, so a replacement publishes as one unit. A binding that
+is missing or a paint revision that arrives late never reaches a single patch.
+The check of adjacent patches that store one material in different channels
+follows the seam cases in Stephane Etienne, *Large Scale Terrain Rendering in
+Call of Duty*, SIGGRAPH 2023, slides 28 and 31, as cited in the
+[integration issue](https://github.com/The-Ludus-Project/Ludus/issues/3581).
+Ludus does not use that renderer's streaming or per-patch fallback.
+
 #### Declared limits
 
 These limits were fixed before the first timing run. A miss is recorded as a
@@ -845,8 +853,8 @@ Limits of this measurement:
 - The inspection revision is not a physical revision. Committed collision
   and the packaged runtime check are also T5.
 - Paint is a separate layer that leaves every height page unchanged. Its
-  near-to-far colour check needs the terrain texture palette in World. That
-  work is [layered terrain materials](https://github.com/The-Ludus-Project/Ludus/issues/3581).
+  near-to-far colour check is part of the
+  [layered terrain results](../modules/graphics/terrain.md#layered-terrain-results).
 
 ## Performance and delivery gates
 

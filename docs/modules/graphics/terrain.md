@@ -443,12 +443,73 @@ python3 tests/sdk_consumer/cliff_world/layers_trial.py "$build" out/layers-trial
 ```
 
 The trial saves and reopens five Worlds with one steep band, a painted snow
-stroke across a four-patch corner and fixed lighting: baked, all planar, all
-cliff, the default mix, and the default mix on four times the area. It saves
-Lit, Albedo, Normal, Roughness and Depth views from the live viewport, one
-frame through the default project graph, and the player's frame and GPU
-timings at 1280 × 720. `results.json` holds the p95 of 100 frames per run after
+stroke across a patch edge and fixed lighting: baked, all planar, all cliff,
+the default mix, and the default mix on four times the area. It saves Lit,
+Albedo, Normal, Roughness and Depth views from the live viewport, one frame
+through the default project graph, and the player's frame and GPU timings at
+1280 × 720. The widest World also saves near, middle, far and grazing views of
+the stroke. `residency.json` holds the layer texture and peak device bytes. `results.json` holds the p95 of 100 frames per run after
 ten warmup frames. The Worlds run interleaved, so a clock change affects each.
+
+To compare the packaged player, build it against an installed SDK and add
+`--packaged-player`. Each packaged frame must match the native player within one
+code:
+
+```bash
+cmake -S tests/sdk_consumer/cliff_world -B out/layers-player -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/linux-clang-development"
+cmake --build out/layers-player
+```
+
+#### Layered terrain results
+
+**Keep layered terrain opt-in.** It draws correctly on an Intel UHD Graphics 620
+with Vulkan, but costs more than the
+[declared limits](../../architecture/terrain.md#declared-limits) allow there.
+The runs below used a Wayland desktop session on Ubuntu 26.04.1 that also had
+other work running. The other backends are
+[still to be qualified](https://github.com/The-Ludus-Project/Ludus/issues/4145).
+
+Images:
+
+- Planar rock stretches down the steep band. The cliff projection removes the
+  stretching and leaves the gentle ground unchanged.
+- The painted stroke keeps its shape and colour across the patch edge from near
+  to far and at a grazing angle.
+- The packaged player matched the native player exactly in all five Worlds.
+- With a high-contrast tile and a broad tint band across a patch edge, the mean
+  linear base colour stayed within 0.02 of the expected value while the ground
+  shrank from 8 m to 8 km across the view, face on and stretched 12 times. The
+  tint and tile baseline therefore stays, and the average-centred and
+  feature-weighted blends were not needed.
+
+GPU p95 at 1280 × 720 follows, in milliseconds. Each cell is the median of three
+interleaved runs, for three separate trials:
+
+| World | Frame | Raster sum | Added raster | Limit |
+| --- | --- | --- | --- | --- |
+| Baked | 37.7 / 43.0 / 40.9 | 36.2 / 40.5 / 38.7 | – | 33.33 frame |
+| Planar | 44.0 / 51.2 / 50.7 | 42.5 / 48.1 / 48.2 | 6.3 / 7.6 / 9.5 | 5 added |
+| Cliff | 45.7 / 53.3 / 53.3 | 44.5 / 50.3 / 50.6 | 8.3 / 9.8 / 11.9 | 5 added |
+| Default mix | 44.7 / 52.0 / 52.1 | 43.1 / 49.1 / 49.3 | 6.9 / 8.5 / 10.6 | 5 added |
+
+Both time limits are **missed**. The baked World already exceeds the frame limit
+on this adapter. The cost has [its own follow-up](https://github.com/The-Ludus-Project/Ludus/issues/4146).
+
+The other limits hold:
+
+| Quantity | Measured | Limit |
+| --- | --- | --- |
+| Raster passes | 3 in every World | 0 added |
+| Raster p95 at four times the area, same view | +8.3% / +9.1% / +8.4% | +10% |
+| Layer textures with mips, 24 × 24 m | 8.4 MiB | 10 MiB |
+| Layer textures with mips, 48 × 48 m | 8.5 MiB | 10 MiB |
+| Peak device bytes over the baked World | 8.3 MiB, 8.7 MiB at four times the area | 10 MiB |
+
+A replacement uploads all layer textures again, so its upload equals their size.
+The Normal view shows surfaces that face an axis washed out, because its colours
+pass through the display tone curve.
 
 ## Limits and status
 

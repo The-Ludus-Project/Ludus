@@ -46,6 +46,7 @@ namespace rhi = ludus::graphics::rhi;
 
 /// Faces the steep band across the middle and stays inside the smaller terrain.
 constexpr PreviewStartView BAND_VIEW{ .EyeWorld = {-9, 9, 4}, .TargetWorld = {1, 3, 0}, .VerticalFov = 0.7F };
+constexpr float64 SUN_INTENSITY = 10;
 constexpr int32 PRESENT_TIMEOUT_MILLISECONDS = 60000;
 constexpr uint64 PRESENTED_FRAMES = 4;
 
@@ -54,12 +55,12 @@ struct SweepView final
     const char* Name;
     PreviewStartView View;
 };
-/// Views of the painted corner that four patches share, 6 m to 120 m away and along the ground.
+/// Views of the painted patch edge, 6 m to 120 m away and along the ground.
 constexpr SweepView SWEEP_VIEWS[] = {
-    {"near", { .EyeWorld = {-9, 6, 5}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.9F }},
-    {"middle", { .EyeWorld = {-24, 20, 20}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.7F }},
-    {"far", { .EyeWorld = {-70, 60, 76}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.5F }},
-    {"grazing", { .EyeWorld = {-30, 3, 8}, .TargetWorld = {-6, 0.5F, 0}, .VerticalFov = 0.5F }},
+    {"near", { .EyeWorld = {-9, 6, 5}, .TargetWorld = {-6, 0.5, 0}, .VerticalFov = 0.9F }},
+    {"middle", { .EyeWorld = {-24, 20, 20}, .TargetWorld = {-6, 0.5, 0}, .VerticalFov = 0.7F }},
+    {"far", { .EyeWorld = {-70, 60, 76}, .TargetWorld = {-6, 0.5, 0}, .VerticalFov = 0.5F }},
+    {"grazing", { .EyeWorld = {-30, 3, 8}, .TargetWorld = {-6, 0.5, 0}, .VerticalFov = 0.5F }},
 };
 
 /// Bytes of an RGBA8 atlas with the levels that the material reads.
@@ -90,7 +91,7 @@ QJsonObject MakeHeights(int32 cells)
         }
         rows.append(row);
     }
-    return {{"spacingMetres"_L1, 1}, {"quantumMetres"_L1, 1.0 / 64}, {"cellsPerPage"_L1, 8}, {"rows"_L1, rows}};
+    return {{"spacingMetres"_L1, 1}, {"quantumMetres"_L1, 1.0 / 64}, {"cellsPerPage"_L1, 12}, {"rows"_L1, rows}};
 }
 
 struct TrialWorld final
@@ -132,7 +133,7 @@ QJsonObject MakeRecipe(const WorldDocument& world, const TrialWorld& trial)
         recipe.insert(TERRAIN_LAYERS_FIELD, layers);
     }
     SetTerrainRecipeVersion(recipe);
-    // Snow crosses the corner that four patches share.
+    // Snow crosses the edge that two patches share at Z = 0.
     QString error;
     QJsonArray points;
     points.append(QJsonArray{-6, -4});
@@ -201,12 +202,14 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
     QByteArray schema;
     QString error;
     REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    // Sampled heights stop at 64 samples per axis, and pages at four per axis, so the wide terrain has
+    // 48 cells in pages of 12: four times the area.
     constexpr TrialWorld TRIALS[] = {
-        {"baked", 32, ""},
-        {"planar", 32, "Planar"},
-        {"cliff", 32, "Cliff"},
-        {"layers", 32, "Default"},
-        {"layers-wide", 64, "Default"},
+        {"baked", 24, ""},
+        {"planar", 24, "Planar"},
+        {"cliff", 24, "Cliff"},
+        {"layers", 24, "Default"},
+        {"layers-wide", 48, "Default"},
     };
     QJsonObject residency;
     for (const TrialWorld& trial : TRIALS)
@@ -233,6 +236,13 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         transform.insert("ry"_L1, -68);
         components.insert("transform"_L1, transform);
         REQUIRE(world.Edit(player, components, world.Entity(player).value("name"_L1).toString(), error) == true);
+        // The default sun washes the ground out. This one keeps the lit colours in the middle of the range.
+        components = world.Entity(sun).value("components"_L1).toObject();
+        QJsonObject light = components.value("light"_L1).toObject();
+        REQUIRE(light.contains("intensity"_L1) == true);
+        light.insert("intensity"_L1, SUN_INTENSITY);
+        components.insert("light"_L1, light);
+        REQUIRE(world.Edit(sun, components, world.Entity(sun).value("name"_L1).toString(), error) == true);
         const QString relative = name + QStringLiteral(".world.json");
         WriteFile(directory.filePath(relative), world.Encode());
         WorldDocument saved;
@@ -256,15 +266,15 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         rhi::DeviceHandle device;
         rhi::SurfaceHandle surface;
         CreateTrialDevice(device, surface);
-        rhi::StorageUsage usage;
+        uint64 resourceBytes = 0;
         CaptureTerrain(scene,
                        BAND_VIEW,
                        directory.filePath(name + QStringLiteral("-graph.png")),
                        device,
                        surface,
-                       &usage);
+                       &resourceBytes);
         rhi::Shutdown();
-        QJsonObject resident{{"deviceBytes"_L1, static_cast<qint64>(usage.ResourceBytes)}};
+        QJsonObject resident{{"peakResourceBytes"_L1, static_cast<qint64>(resourceBytes)}};
         for (const PreviewSurface& layered : scene.Surfaces)
         {
             if (layered.TerrainControl < 0)
