@@ -56,9 +56,7 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 # until promotion a batch can fail a step that a branch dispatch runs only in the successor; either
 # job is then accepted, and the failed step decides which one proves the fix. Remove an entry once
 # main defines the successor.
-PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {
-    ("native", "Development and SDK"): "Vulkan pixels with validation layers",
-}
+PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {}
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled", "startup_failure"})
