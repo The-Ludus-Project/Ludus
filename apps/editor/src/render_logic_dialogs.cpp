@@ -145,6 +145,7 @@ void FillScopes(QComboBox& inoutBox)
 }
 
 /// Parse a bounded decimal of a scalar type.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the typed text, then the scalar type.
 [[nodiscard]] bool ReadNumber(const QString& text, const QString& type, QJsonValue& outValue)
 {
     bool isNumber = false;
@@ -211,10 +212,10 @@ void ReadTargets(const QComboBox& box, const RenderScriptContext& context, Rende
 }
 } // namespace
 
-RenderVariableDialog::RenderVariableDialog(RenderLogicActions& inoutActions,
-                                           const RenderVariable& variable,
-                                           bool isEditing,
-                                           QWidget* parentOrNull)
+RenderLogicVariableDialog::RenderLogicVariableDialog(RenderLogicActions& inoutActions,
+                                                     const RenderVariable& variable,
+                                                     bool isEditing,
+                                                     QWidget* parentOrNull)
     : QDialog(parentOrNull), mActions(inoutActions), mVariable(variable), mIsEditing(isEditing), mForm(new QFormLayout),
       mName(new QLineEdit(this)), mNamespace(new QLineEdit(this)), mSource(new QComboBox(this)),
       mField(new QComboBox(this)), mCarry(new QComboBox(this)),
@@ -356,11 +357,11 @@ RenderVariableDialog::RenderVariableDialog(RenderLogicActions& inoutActions,
     layout->addStretch();
     static_cast<void>(
         AddButtons(*this, *layout, isEditing == true ? QStringLiteral("Apply") : QStringLiteral("Add Variable")));
-    connect(mSource, &QComboBox::currentIndexChanged, this, &RenderVariableDialog::refreshSource);
-    connect(mField, &QComboBox::currentIndexChanged, this, &RenderVariableDialog::refreshSource);
-    connect(mCarry, &QComboBox::currentIndexChanged, this, &RenderVariableDialog::refreshSource);
-    connect(mType, &QComboBox::currentIndexChanged, this, &RenderVariableDialog::refreshSummary);
-    connect(mScope, &QComboBox::currentIndexChanged, this, &RenderVariableDialog::refreshSummary);
+    connect(mSource, &QComboBox::currentIndexChanged, this, &RenderLogicVariableDialog::refreshSource);
+    connect(mField, &QComboBox::currentIndexChanged, this, &RenderLogicVariableDialog::refreshSource);
+    connect(mCarry, &QComboBox::currentIndexChanged, this, &RenderLogicVariableDialog::refreshSource);
+    connect(mType, &QComboBox::currentIndexChanged, this, &RenderLogicVariableDialog::refreshSummary);
+    connect(mScope, &QComboBox::currentIndexChanged, this, &RenderLogicVariableDialog::refreshSummary);
     resize(DIALOG_WIDTH, sizeHint().height());
     const QString name = mName->text();
     const QString defaultText = mDefault->text();
@@ -374,13 +375,13 @@ RenderVariableDialog::RenderVariableDialog(RenderLogicActions& inoutActions,
     mName->setFocus();
 }
 
-void RenderVariableDialog::FocusName()
+void RenderLogicVariableDialog::FocusName()
 {
     mName->setFocus();
     mName->selectAll();
 }
 
-void RenderVariableDialog::refreshSource()
+void RenderLogicVariableDialog::refreshSource()
 {
     const QString source = mSource->currentData().toString();
     mForm->setRowVisible(mField, source == FROM_FIELD);
@@ -434,7 +435,7 @@ void RenderVariableDialog::refreshSource()
     refreshSummary();
 }
 
-void RenderVariableDialog::refreshSummary()
+void RenderLogicVariableDialog::refreshSummary()
 {
     ShowText(*mError, {});
     const QJsonValue type = mVariable.Type.isString() == true ? QJsonValue(mType->currentText()) : mVariable.Type;
@@ -458,7 +459,7 @@ void RenderVariableDialog::refreshSummary()
         mVariable.Writer.isEmpty() == false ? QStringLiteral("Empty: unset until its writer runs") : QString());
 }
 
-bool RenderVariableDialog::read(RenderVariable& outVariable, QString& outError) const
+bool RenderLogicVariableDialog::read(RenderVariable& outVariable, QString& outError) const
 {
     outVariable = mVariable;
     outVariable.Name = mName->text().trimmed();
@@ -525,7 +526,7 @@ bool RenderVariableDialog::read(RenderVariable& outVariable, QString& outError) 
     return true;
 }
 
-void RenderVariableDialog::accept()
+void RenderLogicVariableDialog::accept()
 {
     RenderVariable variable;
     QString error;
@@ -551,7 +552,7 @@ void RenderVariableDialog::accept()
             mActions.Commit(candidate, mIsEditing == true ? "Edit Variable" : "Add Variable", variable.Id, error) ==
                 true)
         {
-            mVariable = variable;
+            mVariable = Move(variable);
             QDialog::accept();
             return;
         }

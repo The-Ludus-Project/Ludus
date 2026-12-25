@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QInputMethodEvent>
 #include <QLabel>
@@ -177,6 +178,10 @@ struct LogicWorkspaceFixture final
     {
         QMimeData data;
         data.setData(format, id.toUtf8());
+        // Qt delivers a drop to the widget that accepted the drag when it entered.
+        QDragEnterEvent enter(position, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&inoutViewport, &enter);
+        CHECK(enter.isAccepted() == true);
         QDropEvent drop(QPointF(position), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&inoutViewport, &drop);
         CHECK(drop.isAccepted() == true);
@@ -275,7 +280,8 @@ TEST_CASE("Variables are named, connected, disconnected and removed from the key
     });
     QTest::keyClick(&variables, Qt::Key_Delete);
     CHECK(fixture.GetVariables().size() == 1);
-    CHECK(fixture.GetEvents().first().Bindings.isEmpty() == true);
+    // Without a variable the event is a plain graph script, so Scripts lists it.
+    CHECK(fixture.GetEvents().isEmpty() == true);
     fixture.Workspace.Undo();
     CHECK(fixture.GetVariables().size() == 2);
     CHECK(fixture.GetEvents().first().Bindings.size() == 1);

@@ -287,6 +287,7 @@ QString DescribeRenderLogicConnection(const QByteArray& source, const RenderEven
 QByteArray RenumberRenderLogicSource(const QByteArray& source,
                                      // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): in the order they change.
                                      const QStringList& inputsBefore,
+                                     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): inputs, then outputs.
                                      const QStringList& inputsAfter,
                                      const QStringList& outputsBefore,
                                      const QStringList& outputsAfter)

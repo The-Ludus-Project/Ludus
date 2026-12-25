@@ -451,7 +451,7 @@ public:
             return true;
         }
         const float32 value = request.Operation == DRAW    ? Decode(request.Inputs, 1) + 1.0F
-                              : request.Operation == METER ? Decode(request.Inputs) * 2.0F
+                              : request.Operation == METER ? Decode(request.Inputs) * 2.0F + Extra
                                                            : 1.0F;
         ValueWriter writer(outOutputs);
         outStatus = writer.Transfer(value) == true ? Succeed() : Fail(Outcome::Failed, "Invalid output.");
@@ -462,6 +462,8 @@ public:
 
     StaticArray<uint32, 3> Calls{};
     uint64 Failing = 0;
+    /// Added to the meter, so two samples can differ.
+    float32 Extra = 0;
 };
 
 void RunRender(Session& inoutSession)
@@ -618,33 +620,30 @@ TEST_CASE("A host input runs its consumers and each value names its origin")
 
 TEST_CASE("One accumulating render completes once per sample")
 {
-    const Tables tables;
-    StaticExecutor executor(REGISTRY);
+    const LiveTables tables;
+    LiveExecutor executor;
     Session session;
     REQUIRE(session.Reopen() == false);
     REQUIRE(session.Activate(tables.GetPlan(), executor) == SessionStatus::Idle);
     REQUIRE(session.Advance() == SessionStatus::Idle);
     REQUIRE(session.Reopen() == false);
-    REQUIRE(session.RequestFrame() == true);
-    REQUIRE(session.Advance() == SessionStatus::Idle);
-    REQUIRE(session.RequestRender() == true);
-    REQUIRE(session.Advance() == SessionStatus::Idle);
-    REQUIRE(session.RequestFinish() == true);
-    REQUIRE(session.Reopen() == false);
-    REQUIRE(session.Advance() == SessionStatus::Idle);
-    const uint64 half = session.GetSlotRecord(HALF).Version;
-    const uint64 level = session.GetSlotRecord(LEVEL).Version;
-    REQUIRE(half == 1);
+    RunRender(session);
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 22.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 1);
+    const uint64 image = session.GetSlotRecord(IMAGE).Version;
 
-    // Without another sample the completion is stale.
-    REQUIRE(session.RequestFinish() == true);
-    REQUIRE(session.Advance() == SessionStatus::Idle);
-    REQUIRE(session.GetSlotRecord(HALF).Version == half);
+    // The same sample cannot complete twice.
+    executor.Extra = 5.0F;
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 22.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 1);
+    // A further sample can, without drawing again.
     REQUIRE(session.Reopen() == true);
-    REQUIRE(session.RequestFinish() == true);
-    REQUIRE(session.Advance() == SessionStatus::Idle);
-    REQUIRE(session.GetSlotRecord(HALF).Version == half + 1);
-    REQUIRE(session.GetSlotRecord(LEVEL).Version == level);
+    RunFinish(session, METER_ONLY);
+    REQUIRE(Decode(session.GetValue(MEASURED)) == 27.0F);
+    REQUIRE(session.GetSlotRecord(MEASURED).Version == 2);
+    REQUIRE(session.GetSlotRecord(IMAGE).Version == image);
 }
 
 TEST_CASE("A World switch keeps only the slots it names")

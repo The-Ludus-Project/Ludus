@@ -66,7 +66,7 @@ bool RenderCallbackGeneration::read(const QJsonObject& document)
     {
         return false;
     }
-    for (const QJsonValue& value : document.value(QStringLiteral("slots")).toArray())
+    for (const QJsonValueConstRef value : document.value(QStringLiteral("slots")).toArray())
     {
         const QJsonObject row = value.toObject();
         mVariables.append(
@@ -77,7 +77,7 @@ bool RenderCallbackGeneration::read(const QJsonObject& document)
             .Line = row.value(QStringLiteral("line")).toInt(),
         });
     }
-    for (const QJsonValue& value : document.value(QStringLiteral("operations")).toArray())
+    for (const QJsonValueConstRef value : document.value(QStringLiteral("operations")).toArray())
     {
         const QJsonObject row = value.toObject();
         mOperations.append(
@@ -88,7 +88,7 @@ bool RenderCallbackGeneration::read(const QJsonObject& document)
             .IsNative = row.value(QStringLiteral("native")).toBool(),
         });
     }
-    for (const QJsonValue& value : document.value(QStringLiteral("references")).toArray())
+    for (const QJsonValueConstRef value : document.value(QStringLiteral("references")).toArray())
     {
         const QJsonObject row = value.toObject();
         mReferences.append(

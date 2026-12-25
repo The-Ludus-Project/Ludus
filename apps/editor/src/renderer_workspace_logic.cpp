@@ -145,6 +145,7 @@ QString RendererWorkspace::CreateVariableFromField(QWidget& inoutSurface,
     return {};
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): what was dropped, then where.
 void RendererWorkspace::UseVariableOnNode(const QString& variable, const QString& node)
 {
     const QString producer = getScriptProducer(node);

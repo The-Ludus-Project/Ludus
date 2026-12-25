@@ -1168,8 +1168,21 @@ void RenderLogicSession::finishStage()
     if (finished == Stage::Render)
     {
         mIsRenderFinished = false;
+        // A value from before the first render is dated by the render that first used it.
+        for (Slot& slot : mLive->Slots)
+        {
+            slot.Source = slot.Source.Frame == 0 && slot.Reason.isEmpty() == false ? mRender : slot.Source;
+        }
         for (Operation& operation : mLive->Operations)
         {
+            if (operation.Report.Runs != 0 && operation.Report.Source.Frame == 0)
+            {
+                operation.Report.Source = mRender;
+                for (RenderLogicEntry& entry : operation.Report.Log)
+                {
+                    entry.Source = mRender;
+                }
+            }
             if (operation.HasRunSinceRender == false && operation.Report.Runs != 0 && operation.Trigger != COMPLETION)
             {
                 ++operation.Report.Reused;

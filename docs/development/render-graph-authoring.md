@@ -9009,8 +9009,10 @@ ordinary project Luau in `scripts/render/`. **New Luau Callback** writes a typed
 stub. **Edit Code** opens either in **Scripts**. Inputs are numbered in ID order,
 current values first, then previous ones. When a connection changes, the Editor
 renumbers `event.Inputs[N]` and the write calls. A line that used a removed input
-stops with an error that names it. Undo restores the earlier text. Watch and Log
-are left out of shipping builds.
+stops with an error that names it. Undo restores the earlier text. An event that
+loses its last variable keeps its code: one with a graph port moves to
+**Scripts**, and any other asks you to connect a variable or remove it. Watch
+and Log are left out of shipping builds.
 
 **Choose when an event runs.** A new event runs **When inputs change** or right
 after its producer. **Edit…** adds watched sources: a World field, a change of

@@ -155,6 +155,7 @@ TEST_CASE("Variables and events keep their grants and bindings coherent", "[edit
 TEST_CASE("Editing variables keeps an unreadable or unknown sidecar as it is", "[editor][render-logic]")
 {
     DocumentFixture fixture;
+    fixture.Draft.Scripts.IsPresent = true;
     fixture.Draft.Scripts.Metadata = "not json";
     CHECK(AddRenderVariable(fixture.Draft.Scripts, MakeVariable(QStringLiteral("Base")), fixture.Error) == false);
     CHECK(fixture.Error.isEmpty() == false);
@@ -168,9 +169,9 @@ TEST_CASE("Repairs settle the problems the project tools name", "[editor][render
     fixture.Add(MakeEvent(QStringLiteral("adapt"), QStringLiteral("BeforeRender")),
                 {{QStringLiteral("Meter"), RenderVariableAccess::Read}});
     const QJsonObject problem{{QStringLiteral("action"), QStringLiteral("UsePrevious")},
-                              {QStringLiteral("kind"), QStringLiteral("event")},
-                              {QStringLiteral("subject"), QStringLiteral("adapt")},
-                              {QStringLiteral("related"), QStringLiteral("Meter")}};
+                              {QStringLiteral("kind"), QStringLiteral("variable")},
+                              {QStringLiteral("subject"), QStringLiteral("Meter")},
+                              {QStringLiteral("related"), QStringLiteral("adapt")}};
     CHECK(DescribeRenderLogicRepair(fixture.Draft.Scripts, problem).contains(QStringLiteral("Meter")) == true);
     REQUIRE(RepairRenderLogic(fixture.Draft.Scripts, problem, fixture.Error) == true);
     CHECK(fixture.GetEvent(QStringLiteral("adapt")).GetVariables(RenderVariableAccess::Previous) ==
@@ -183,7 +184,7 @@ TEST_CASE("Repairs settle the problems the project tools name", "[editor][render
     CHECK(fixture.Draft.Scripts.Metadata == before);
 }
 
-TEST_CASE("A ready-made event names its operation until its body is edited", "[editor][render-logic]")
+TEST_CASE("A ready-made event names its operation until its header line is removed", "[editor][render-logic]")
 {
     RenderEvent event = MakeEvent(QStringLiteral("ratio"));
     event.Bindings = {{QStringLiteral("B"), RenderVariableAccess::Read},
@@ -197,7 +198,8 @@ TEST_CASE("A ready-made event names its operation until its body is edited", "[e
     CHECK(divide.contains("local value = event.Inputs[2]") == true);
     CHECK(divide.contains("local divisor = event.Inputs[1]") == true);
     CHECK(ReadRenderLogicOperation(divide) == QStringLiteral("Divide"));
-    CHECK(ReadRenderLogicOperation(QByteArray(divide).append("-- tuned\n")).isEmpty() == true);
+    CHECK(ReadRenderLogicOperation(QByteArray(divide).append("-- tuned\n")) == QStringLiteral("Divide"));
+    CHECK(ReadRenderLogicOperation(QByteArray(divide).replace("-- ludus-operation: Divide\n", "")).isEmpty() == true);
     CHECK(MakeRenderLogicSource(QStringLiteral("Divide"), event, {QStringLiteral("B")}, {QStringLiteral("Float32")})
               .isEmpty() == true);
     CHECK(MakeRenderLogicSource(QStringLiteral("Unknown"), event, {}, {}).isEmpty() == true);

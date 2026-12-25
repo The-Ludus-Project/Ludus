@@ -117,6 +117,8 @@ def _attachment(item, index, claimed, version):
     endpoints.identifier(item["id"], scripts.FILE_NAME, field + ".id", render_graph, claimed=claimed)
     if item.get("purpose", scripts.PURPOSES[0]) not in scripts.PURPOSES:
         scripts._reject(field + ".purpose", "unknown purpose", "Choose Required or Development.")
+    if not item["ports"] and "cadence" in item and not item.get("bindings"):
+        scripts._reject(field + ".bindings", "the event uses no variable", "Connect a variable to it, or remove the event.")
     if item["ports"] or not item.get("bindings"):
         endpoints.validate_ports(item["ports"], scripts.FILE_NAME, field + ".ports", render_graph)
     if item["ports"] and ("cadence" in item or "watch" in item):

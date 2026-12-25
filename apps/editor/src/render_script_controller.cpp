@@ -175,6 +175,10 @@ void RenderScriptController::RestartTarget()
     mValues.clear();
     mCanRestartWorker = true;
     mCanRestartLogic = true;
+    for (const uint64 request : mReads.keys())
+    {
+        mPreview.CancelResults(request);
+    }
     mReads.clear();
     mLogicResults.clear();
     mLogicBatch = 0;

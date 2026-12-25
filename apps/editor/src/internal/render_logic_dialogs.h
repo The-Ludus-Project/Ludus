@@ -26,16 +26,16 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 /// Declares or changes one variable. The scope choice says how many values exist and when they reset.
-class RenderVariableDialog final : public QDialog
+class RenderLogicVariableDialog final : public QDialog
 {
     Q_OBJECT
 public:
     /// inoutActions must outlive the dialog.
     /// @param variable Preset of a new variable, or the edited one.
-    RenderVariableDialog(RenderLogicActions& inoutActions,
-                         const RenderVariable& variable,
-                         bool isEditing,
-                         QWidget* parentOrNull);
+    RenderLogicVariableDialog(RenderLogicActions& inoutActions,
+                              const RenderVariable& variable,
+                              bool isEditing,
+                              QWidget* parentOrNull);
 
     void FocusName();
     /// ID of the accepted variable.

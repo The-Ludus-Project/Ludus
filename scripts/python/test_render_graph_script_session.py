@@ -192,6 +192,14 @@ class ScriptSessionTests(unittest.TestCase):
         variables["light"]["default"] = 3.0
         self.assertNotEqual(self.describe()["logic"]["digest"], before)
 
+    def test_an_event_without_variables_names_its_repair(self):
+        _, rows = self.bind_logic()
+        rows["log"]["bindings"] = []
+        result = self.describe()
+        row = next(row for row in result["attachments"] if row["id"] == "log")
+        self.assertIn("uses no variable", row["problem"]["message"])
+        self.assertIn("Connect a variable", row["problem"]["message"])
+
     def test_logic_problems_name_their_repair(self):
         variables, rows = self.bind_logic()
         variables["light"]["scope"] = variables["gain"]["scope"] = "View"

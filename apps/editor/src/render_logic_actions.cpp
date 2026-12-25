@@ -128,7 +128,7 @@ void RenderLogicActions::AddVariable(QWidget& inoutSurface, const RenderVariable
         Q_EMIT Failed(mScripts.DescribeAddProblem());
         return;
     }
-    RenderVariableDialog dialog(*this, preset, false, inoutSurface.window());
+    RenderLogicVariableDialog dialog(*this, preset, false, inoutSurface.window());
     if (dialog.exec() == QDialog::Accepted)
     {
         Q_EMIT SelectionRequested(dialog.GetVariable(), false);
@@ -149,7 +149,7 @@ void RenderLogicActions::EditVariable(QWidget& inoutSurface, const QString& id, 
                           .arg(variable.Owner, variable.Name));
         return;
     }
-    RenderVariableDialog dialog(*this, variable, true, inoutSurface.window());
+    RenderLogicVariableDialog dialog(*this, variable, true, inoutSurface.window());
     if (shouldRename == true)
     {
         dialog.FocusName();

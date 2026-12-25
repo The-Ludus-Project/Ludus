@@ -410,6 +410,13 @@ bool RenderLogicTables::readOperation(const QJsonObject& row)
     isValid = AppendNumbers(row.value(PREVIOUS), mSlotReferences) == true && isValid == true;
     plan.PreviousCount = static_cast<uint32>(mSlotReferences.size()) - plan.FirstSlot - plan.InputCount;
     isValid = AppendNumbers(row.value(OUTPUTS), mSlotReferences) == true && isValid == true;
+    // Written graph inputs follow the variables, in the order of their channels.
+    for (const QJsonValueConstRef value : row.value(QStringLiteral("writes")).toArray())
+    {
+        uint32 slot = 0;
+        isValid = ReadNumber(value.toObject().value(QStringLiteral("slot")), slot) == true && isValid == true;
+        mSlotReferences.append(slot);
+    }
     plan.OutputCount =
         static_cast<uint32>(mSlotReferences.size()) - plan.FirstSlot - plan.InputCount - plan.PreviousCount;
     if (isValid == false || ReadTrigger(row.value(QStringLiteral("trigger")).toString(), schedule.When) == false)

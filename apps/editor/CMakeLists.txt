@@ -787,6 +787,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_variables.h src/render_graph_variables.cpp
     src/internal/render_logic_catalog.h src/render_logic_catalog.cpp
     src/internal/render_logic_sources.h src/render_logic_sources.cpp
+    src/internal/render_logic_tables.h src/render_logic_tables.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_scene_domains.h src/render_graph_scene_domains.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
@@ -813,6 +814,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
     Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings Ludus::RenderGraphFormat
+    Ludus::RenderCallbacks
     # LUSL shader contexts read Buffer records with the LUSL front end.
     PRIVATE ludus_editor_file_write Ludus::ShaderLanguage)
 
@@ -891,7 +893,6 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/graph_bindings.h src/graph_bindings.cpp
     src/internal/graph_bindings_document.h src/graph_bindings_document.cpp
     src/internal/render_logic_session.h src/render_logic_session.cpp
-    src/internal/render_logic_tables.h src/render_logic_tables.cpp
     src/internal/render_script_session.h src/render_script_session.cpp
     src/internal/render_script_actions.h src/render_script_actions.cpp
     src/internal/render_script_controller.h src/render_script_controller.cpp
