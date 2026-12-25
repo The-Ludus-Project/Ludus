@@ -22,7 +22,7 @@ enum class WorldFeature : foundation::uint8
     Aurora,
     /// The bounded cloud layer and its lighting contribution in the native clustered deferred atmosphere.
     CloudLayer,
-    /// Analytic spheres and unbounded planes of the World.
+    /// Analytic spheres, unbounded planes and half-planes of the World.
     AnalyticSurfaces,
     VoxelGrids, ///< Cooked grids drawn by v2 queries.
 };
@@ -113,7 +113,7 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Function = "TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)",
         .Callback = "Add \"Analytic\" to scene_interface.scene_query_providers in the shader manifest and trace with "
                     "interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too.",
-        .Omission = "The World's analytic spheres and planes are not drawn.",
+        .Omission = "The World's analytic spheres, planes and half-planes are not drawn.",
         .Approximation = "Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes "
                          "of the same graph omit them.",
     };

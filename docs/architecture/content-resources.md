@@ -600,6 +600,10 @@ identity, an unknown kind, a missing material and a transform without an inverse
 Scene bounds omit planes. See
 [Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes).
 
+LUSCN v22 has the same layout and admits `ANALYTIC_HALF_PLANE` as a third kind. World
+assembly selects it only when an enabled Analytic Surface is a half-plane, and a v21
+file with that kind is rejected. Scene bounds omit half-planes too.
+
 LUSCN v20 appends one little-endian binary32 tile width in metres to every
 material after any program or spectrum. World assembly selects v20 only
 when a slot requests [cliff projection](../modules/graphics/terrain.md#trial-cliff-projection-on-scene-meshes).

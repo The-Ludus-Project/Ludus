@@ -1,5 +1,6 @@
 #include "internal/render_graph_preview.h"
 #include "internal/gpu_fault_message.h"
+#include "internal/graph_buffer_reader.h"
 #include "internal/graph_pixel_reader.h"
 #include "internal/graph_preview_size.h"
 #include "internal/light_transformer_preview_setup.h"
@@ -161,6 +162,11 @@ QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
     if (diagnostics.AnalyticError != renderer::AnalyticSurfaceError::None)
     {
         return DescribeAnalyticSurfaceFailure(diagnostics, sourceName) + QStringLiteral(" The shown frame is kept.");
+    }
+    if (diagnostics.DetectorError != renderer::VirtualDetectorError::None)
+    {
+        return QStringLiteral("Virtual Detector: %1 The shown frame is kept.")
+            .arg(QString::fromUtf8(renderer::DescribeVirtualDetectorError(diagnostics.DetectorError)));
     }
     if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
         materials[diagnostics.ErrorMaterial].CliffRepeatMetres > 0)
@@ -840,6 +846,7 @@ struct RenderGraphPreview::State final
     /// A new generation waits for this revision, so its first frame already uses the live pass values.
     uint64 AwaitedValueRevision = 0;
     RenderGraphResultReader Results;
+    GraphBufferReader DetectorCells;
     RenderGraphCompletedRender Completed;
     RenderGraphCompletedRender Presented;
     GraphPixelReader Pixels;
@@ -1988,6 +1995,47 @@ void RenderGraphPreview::CancelResults(uint64 request)
     mState->Results.Cancel(request);
 }
 
+RenderGraphDetectorRequest RenderGraphPreview::RequestDetector(const QByteArray& sceneIdentity, QString& outProblem)
+{
+    State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    if (state.IsAttached == false || activeOrNull == nullptr || state.Completed.Serial == 0 ||
+        state.Extraction.Scene.Identity != sceneIdentity || state.Extraction.Revision != state.Completed.Revision ||
+        state.DetectorCells.IsBusy() == true)
+    {
+        return RenderGraphDetectorRequest::Waiting;
+    }
+    // Detector records are one buffer of the most cells a detector has; decoding checks each record's revision.
+    constexpr usize DETECTOR_BYTES = usize{LUDUS_DETECTOR_MAX_CELLS} * LUDUS_DETECTOR_CELL_BYTES;
+    static_assert(DETECTOR_BYTES <= GraphBufferReader::MAX_SLICES * GraphBufferReader::SLICE_BYTES);
+    for (const RenderGraphTarget& target : state.Active.Catalogue.Targets)
+    {
+        rhi::BufferHandle buffer;
+        usize byteCount = 0;
+        if (target.IsBuffer == false ||
+            activeOrNull->GetPersistentBuffer(target.Resource, buffer, byteCount) != rhi::RasterStatus::Ready ||
+            byteCount != DETECTOR_BYTES)
+        {
+            continue;
+        }
+        const rhi::RasterStatus status = state.DetectorCells.Request(state.Device, buffer, DETECTOR_BYTES);
+        if (status == rhi::RasterStatus::Pending)
+        {
+            return RenderGraphDetectorRequest::Ordered;
+        }
+        if (status == rhi::RasterStatus::CapacityExceeded || status == rhi::RasterStatus::NotReady)
+        {
+            return RenderGraphDetectorRequest::Waiting;
+        }
+        outProblem = QStringLiteral("this device cannot copy the detector's cells (%1). Use the CPU reference.")
+                         .arg(DescribeRasterStatus(status));
+        return RenderGraphDetectorRequest::Unavailable;
+    }
+    outProblem = QStringLiteral("the drawing graph has no virtual detector buffer. Create the Virtual detector graph "
+                                "and build it to compare.");
+    return RenderGraphDetectorRequest::Unavailable;
+}
+
 void RenderGraphPreview::serviceResults()
 {
     RenderGraphResultValues values;
@@ -1995,11 +2043,20 @@ void RenderGraphPreview::serviceResults()
     {
         Q_EMIT ResultsRead(values);
     }
+    if (mState->DetectorCells.IsBusy() == true)
+    {
+        QByteArray records;
+        if (mState->DetectorCells.Poll(records) != rhi::RasterStatus::Pending)
+        {
+            Q_EMIT DetectorRead(records);
+        }
+    }
 }
 
 void RenderGraphPreview::dropResults()
 {
     mState->Results.Reset();
+    mState->DetectorCells.Reset();
     mState->Completed = {};
     Q_EMIT ResultsDropped();
 }
@@ -2188,6 +2245,7 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
     return state.ShouldRetireTarget == true || state.HasFrameInFlight() == true || state.Inspector.IsBusy() == true ||
            state.Pixels.IsBusy() == true || state.Display.HasPendingSelectionOutline() == true ||
            state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
+           state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
             (state.HasPendingPreparation == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));

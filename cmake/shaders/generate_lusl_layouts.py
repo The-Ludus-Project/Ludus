@@ -12,6 +12,7 @@ RENDER_GRAPH_HEADERS = Path('modules/content/render_graph_format/include/ludus/c
 OWNERS = (
     (Path('modules/content/scene_format/include/ludus/content/scene_format/material_program.h'), ()),
     (RENDERER_HEADERS / 'scene_query_layout.h', ()),
+    (RENDERER_HEADERS / 'virtual_detector_layout.h', ()),
     (RENDERER_SHADERS / 'ltc_table_layout.h', ()),
     (RENDERER_SHADERS / 'geometry_sampling_layout.h', ()),
     (RENDERER_SHADERS / 'metropolis_layout.h', ()),

@@ -122,8 +122,9 @@ enum class SceneAnalyticSurfaceKind : uint32
 {
     Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.
     Plane = content::scene_format::ANALYTIC_PLANE,   ///< Unbounded local plane z = 0; its +Z side is the front.
+    HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE, ///< The half x >= 0 of that plane (LUSCN v22).
 };
-/// Exact sphere or unbounded plane (LUSCN v21). It has no mesh, and a plane has no bounds.
+/// Exact sphere, unbounded plane or half-plane (LUSCN v21 and v22). It has no mesh, and planes have no bounds.
 struct SceneAnalyticSurface final
 {
     uint64 SourceId = 0; ///< Stable nonzero identity unique among AnalyticSurfaces and Objects.

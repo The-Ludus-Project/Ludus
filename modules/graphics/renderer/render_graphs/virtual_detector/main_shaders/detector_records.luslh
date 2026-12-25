@@ -1,0 +1,16 @@
+#pragma once
+// The Buffer records of this template: the engine's SceneDetectorSample and SceneDetectorCell (scene_detector.slang) as
+// stored words. virtual_detector_layout.h owns the layout, and the Editor reads the cells back in it.
+
+struct DetectorSampleRecord
+{
+    uint32x4 Fields;
+    uint32x4 Header;
+};
+
+struct DetectorCellRecord
+{
+    uint32x4 Field;
+    uint32x4 PositionWorld;
+    uint32x4 Diffracted;
+};

@@ -165,7 +165,9 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
         rr::AnalyticSurface surface;
         surface.SourceId = source.SourceId;
         surface.Kind = source.Kind == resources::SceneAnalyticSurfaceKind::Plane ? rr::AnalyticSurfaceKind::Plane
-                                                                                 : rr::AnalyticSurfaceKind::Sphere;
+                       : source.Kind == resources::SceneAnalyticSurfaceKind::HalfPlane
+                           ? rr::AnalyticSurfaceKind::HalfPlane
+                           : rr::AnalyticSurfaceKind::Sphere;
         surface.ShapeToWorld = source.Transform;
         surface.MaterialIndex = source.Material;
         if (AnalyticSurfaces.TryAdd(surface) == false)

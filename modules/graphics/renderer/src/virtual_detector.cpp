@@ -1,0 +1,615 @@
+#include "internal/virtual_detector.h"
+#include "internal/render_graph_ray_scene.h"
+
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
+
+#include <bit>
+#include <cmath>
+
+// The CPU reference and the scene words of the virtual detector. Each sample's field is the geometric-optics term of
+// the straight path plus the field that each half-plane's edge diffracts once, by Kouyoumjian and Pathak's uniform
+// coefficient (wave_edge_diffraction.cpp cites the papers and states the absorbing boundary condition). The half-plane
+// that blocks the straight path and the edge that diffracts share one pair of angles (UtdEdgeField::AngleDifference),
+// so the total is continuous where the straight path is about to be blocked.
+namespace ludus::graphics::renderer
+{
+using namespace foundation;
+namespace
+{
+using Status = rhi::RasterStatus;
+/// Largest deviation from one of an axis' squared length, and from zero of the axes' dot product: binary32 rounding of
+/// a normalized frame with room for one transformation.
+constexpr float32 FRAME_TOLERANCE = 1e-5F;
+constexpr uint32 IDENTITY_HIGH_SHIFT = 32;
+/// Distance in metres at which a segment towards a directional light ends (SCENE_ANALYTIC_UNBOUNDED_DISTANCE).
+constexpr float64 UNBOUNDED_DISTANCE_WORLD = 1e12;
+math::Vector3d ToDouble(math::Vector3 value) noexcept
+{
+    return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+}
+math::Vector3d Normalize(math::Vector3d value) noexcept
+{
+    return value * (1 / std::sqrt(math::Dot(value, value)));
+}
+bool IsCoordinateValid(math::Vector3 value) noexcept
+{
+    return math::IsFinite(value) == true && math::Abs(value.X) <= MAX_VIRTUAL_DETECTOR_COORDINATE &&
+           math::Abs(value.Y) <= MAX_VIRTUAL_DETECTOR_COORDINATE &&
+           math::Abs(value.Z) <= MAX_VIRTUAL_DETECTOR_COORDINATE;
+}
+bool IsUnit(math::Vector3 axis) noexcept
+{
+    return math::IsFinite(axis) == true && math::Abs(math::Dot(axis, axis) - 1) <= FRAME_TOLERANCE;
+}
+bool IsWindowLengthValid(float32 lengthWorld) noexcept
+{
+    return lengthWorld > 0 && lengthWorld <= MAX_VIRTUAL_DETECTOR_COORDINATE;
+}
+float64 MeasureCoordinateScale(math::Vector3d positionWorld) noexcept
+{
+    return math::Max(math::Abs(positionWorld.X), math::Max(math::Abs(positionWorld.Y), math::Abs(positionWorld.Z)));
+}
+float64 MeasurePower(WaveField field) noexcept
+{
+    return field.Real * field.Real + field.Imaginary * field.Imaginary;
+}
+float32 PackWord(uint32 value) noexcept
+{
+    return std::bit_cast<float32>(value);
+}
+/// A frozen scene with its detector and source, and the analytic surfaces split by whether they diffract.
+struct DetectorScene final
+{
+    const internal::ReferenceSceneData* MeshesOrNull = nullptr;
+    BorrowedView<const AnalyticSurface> Surfaces{};
+    VirtualDetector Detector{};
+    VirtualDetectorSource Source{};
+};
+struct DetectorSample final
+{
+    VirtualDetectorStatus Status = VirtualDetectorStatus::Measured;
+    WaveField Field{};
+    WaveField DiffractedField{};
+    bool IsDirectVisible = false;
+    bool HasBlockedPath = false;
+};
+/// A path between two points, or with IsUnbounded from BeginWorld along the unit DirectionWorld.
+struct DetectorSegment final
+{
+    math::Vector3d BeginWorld{};
+    math::Vector3d EndWorld{};
+    math::Vector3d DirectionWorld{};
+    float64 DistanceWorld = 0;
+    float64 MarginWorld = 0;
+};
+DetectorSegment MakeSegment(math::Vector3d beginWorld, math::Vector3d endWorld, float64 marginWorld) noexcept
+{
+    const math::Vector3d deltaWorld = endWorld - beginWorld;
+    const float64 distanceWorld = std::sqrt(math::Dot(deltaWorld, deltaWorld));
+    return
+    {
+        .BeginWorld = beginWorld,
+        .EndWorld = endWorld,
+        .DirectionWorld = distanceWorld > 0 ? deltaWorld * (1 / distanceWorld) : math::Vector3d{0, 0, 1},
+        .DistanceWorld = distanceWorld,
+        .MarginWorld = marginWorld,
+    };
+}
+/// Position of a point source, or the propagation direction of a plane wave, normalized in binary64.
+math::Vector3d GetSourceVector(const VirtualDetectorSource& source) noexcept
+{
+    const math::Vector3d valueWorld = ToDouble(source.PositionOrDirectionWorld);
+    return source.IsPlaneWave == true ? Normalize(valueWorld) : valueWorld;
+}
+/// The path from a point back to the source.
+DetectorSegment
+MakeSourceSegment(const VirtualDetectorSource& source, math::Vector3d beginWorld, float64 marginWorld) noexcept
+{
+    const math::Vector3d sourceWorld = GetSourceVector(source);
+    return MakeSegment(beginWorld,
+                       source.IsPlaneWave == true ? beginWorld - sourceWorld * UNBOUNDED_DISTANCE_WORLD : sourceWorld,
+                       marginWorld);
+}
+/// Whether an analytic surface crosses the segment: a half-plane other than surface `excluded`, or with areHalfPlanes
+/// false any other shape.
+bool IsBlockedByAnalytic(const DetectorScene& scene,
+                         const DetectorSegment& segment,
+                         bool areHalfPlanes,
+                         usize excluded) noexcept
+{
+    const float64 endWorld = segment.DistanceWorld - segment.MarginWorld;
+    for (usize index = 0; index < scene.Surfaces.GetSize() && endWorld > segment.MarginWorld; ++index)
+    {
+        if (index == excluded || (scene.Surfaces[index].Kind == AnalyticSurfaceKind::HalfPlane) != areHalfPlanes)
+        {
+            continue;
+        }
+        AnalyticSurfaceHit unusedHit;
+        if (TryTraceAnalyticSurfaces({&scene.Surfaces[index], 1},
+                                     segment.BeginWorld,
+                                     segment.DirectionWorld,
+                                     segment.MarginWorld,
+                                     endWorld,
+                                     unusedHit) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+/// Whether geometry without a diffraction model blocks the segment.
+Status TestGeometry(const DetectorScene& scene, const DetectorSegment& segment, bool& outIsBlocked) noexcept
+{
+    if (IsBlockedByAnalytic(scene, segment, false, scene.Surfaces.GetSize()) == true)
+    {
+        outIsBlocked = true;
+        return Status::Ready;
+    }
+    bool isClear = false;
+    const Status status = internal::IsWaveSegmentClear(*scene.MeshesOrNull,
+                                                       segment.BeginWorld,
+                                                       segment.EndWorld,
+                                                       segment.MarginWorld,
+                                                       segment.MarginWorld,
+                                                       {},
+                                                       isClear);
+    outIsBlocked = isClear == false;
+    return status;
+}
+DetectorSample MakeUnresolved(VirtualDetectorStatus status) noexcept
+{
+    DetectorSample sample;
+    sample.Status = status;
+    return sample;
+}
+/// scene_detector.slang MeasureSceneDetectorPoint in binary64, without its bound on binary32 phases.
+DetectorSample MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld) noexcept
+{
+    const VirtualDetectorSource& source = scene.Source;
+    const math::Vector3d sourceWorld = GetSourceVector(source);
+    const float64 wavelengthWorld = static_cast<float64>(scene.Detector.WavelengthWorld);
+    const bool isBlockOnly = scene.Detector.Geometry == VirtualDetectorGeometry::BlockOnly;
+    const float64 scaleWorld = math::Max(MeasureCoordinateScale(receiverWorld),
+                                         source.IsPlaneWave == true ? 0 : MeasureCoordinateScale(sourceWorld));
+    DetectorSample result;
+    result.IsDirectVisible = true;
+    for (usize index = 0; index < scene.Surfaces.GetSize(); ++index)
+    {
+        if (scene.Surfaces[index].Kind != AnalyticSurfaceKind::HalfPlane)
+        {
+            continue;
+        }
+        const internal::UtdEdge edge = internal::MakeHalfPlaneEdge(scene.Surfaces[index]);
+        const internal::UtdEdgeField field =
+            source.IsPlaneWave == true
+                ? internal::EvaluateUtdPlaneWaveEdgeField(edge, {sourceWorld}, receiverWorld, wavelengthWorld)
+                : internal::EvaluateUtdEdgeField(edge, sourceWorld, receiverWorld, wavelengthWorld);
+        if (field.IsDiffracting == false)
+        {
+            return MakeUnresolved(VirtualDetectorStatus::EdgePlane);
+        }
+        if (source.IsPlaneWave == false && field.DistanceWavenumber < LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER)
+        {
+            return MakeUnresolved(VirtualDetectorStatus::NearEdge);
+        }
+        result.IsDirectVisible = result.IsDirectVisible == true && math::Abs(field.AngleDifference) <= math::kPi;
+        const float64 marginWorld =
+            LUDUS_DETECTOR_SEGMENT_MARGIN * math::Max(scaleWorld, MeasureCoordinateScale(field.PointWorld));
+        const DetectorSegment sourceLeg = MakeSourceSegment(source, field.PointWorld, marginWorld);
+        const DetectorSegment receiverLeg = MakeSegment(field.PointWorld, receiverWorld, marginWorld);
+        if (IsBlockedByAnalytic(scene, sourceLeg, true, index) == true ||
+            IsBlockedByAnalytic(scene, receiverLeg, true, index) == true)
+        {
+            return MakeUnresolved(VirtualDetectorStatus::MultipleDiffraction);
+        }
+        bool isBlocked = false;
+        Status status = TestGeometry(scene, sourceLeg, isBlocked);
+        if (status == Status::Ready && isBlocked == false)
+        {
+            status = TestGeometry(scene, receiverLeg, isBlocked);
+        }
+        if (status != Status::Ready)
+        {
+            return MakeUnresolved(VirtualDetectorStatus::QueryFailure);
+        }
+        if (isBlocked == true)
+        {
+            if (isBlockOnly == false)
+            {
+                return MakeUnresolved(VirtualDetectorStatus::UnmodelledGeometry);
+            }
+            result.HasBlockedPath = true;
+            continue;
+        }
+        result.DiffractedField.Real += field.Field.Real;
+        result.DiffractedField.Imaginary += field.Field.Imaginary;
+    }
+    if (result.IsDirectVisible == true)
+    {
+        bool isBlocked = false;
+        const Status status =
+            TestGeometry(scene,
+                         MakeSourceSegment(source, receiverWorld, LUDUS_DETECTOR_SEGMENT_MARGIN * scaleWorld),
+                         isBlocked);
+        if (status != Status::Ready)
+        {
+            return MakeUnresolved(VirtualDetectorStatus::QueryFailure);
+        }
+        if (isBlocked == true)
+        {
+            if (isBlockOnly == false)
+            {
+                return MakeUnresolved(VirtualDetectorStatus::UnmodelledGeometry);
+            }
+            result.HasBlockedPath = true;
+            result.IsDirectVisible = false;
+        }
+    }
+    result.Field = result.DiffractedField;
+    result.Field.Real += result.IsDirectVisible == true ? 1 : 0;
+    return result;
+}
+VirtualDetectorCell MeasureCell(const DetectorScene& scene, uint32 cellIndex) noexcept
+{
+    VirtualDetectorCell cell;
+    cell.PositionWorld = GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, 0);
+    cell.Status = scene.Source.Status;
+    if (cell.Status != VirtualDetectorStatus::Measured)
+    {
+        return cell;
+    }
+    const uint32 samples = GetVirtualDetectorCellSamples(scene.Detector);
+    DetectorSample center;
+    float64 power = 0;
+    bool hasBlockedPath = false;
+    for (uint32 index = 0; index < samples; ++index)
+    {
+        const DetectorSample sample =
+            MeasurePoint(scene, GetVirtualDetectorSamplePosition(scene.Detector, cellIndex, index));
+        if (sample.Status != VirtualDetectorStatus::Measured)
+        {
+            cell.Status = sample.Status;
+            return cell;
+        }
+        hasBlockedPath = hasBlockedPath == true || sample.HasBlockedPath == true;
+        if (index == 0)
+        {
+            center = sample;
+        }
+        else
+        {
+            power += MeasurePower(sample.Field);
+        }
+    }
+    cell.Field = center.Field;
+    cell.DiffractedField = center.DiffractedField;
+    cell.RelativePower = samples > 1 ? power / static_cast<float64>(samples - 1) : MeasurePower(center.Field);
+    cell.IsDirectVisible = center.IsDirectVisible;
+    cell.HasBlockedPath = hasBlockedPath;
+    return cell;
+}
+uint32 ReadWord(BorrowedView<const uint8> bytes, usize word) noexcept
+{
+    constexpr uint32 BITS_PER_BYTE = 8;
+    uint32 value = 0;
+    for (usize byte = 0; byte < sizeof(uint32); ++byte)
+    {
+        value |= static_cast<uint32>(bytes[word * sizeof(uint32) + byte])
+                 << (static_cast<uint32>(byte) * BITS_PER_BYTE);
+    }
+    return value;
+}
+float64 ReadFloat(BorrowedView<const uint8> bytes, usize word) noexcept
+{
+    return static_cast<float64>(std::bit_cast<float32>(ReadWord(bytes, word)));
+}
+} // namespace
+VirtualDetectorError ValidateVirtualDetector(const VirtualDetector& detector) noexcept
+{
+    if (detector.SourceId == 0)
+    {
+        return VirtualDetectorError::Identity;
+    }
+    if (IsCoordinateValid(detector.CenterWorld) == false || IsUnit(detector.AxisXWorld) == false ||
+        IsUnit(detector.AxisYWorld) == false ||
+        math::Abs(math::Dot(detector.AxisXWorld, detector.AxisYWorld)) > FRAME_TOLERANCE)
+    {
+        return VirtualDetectorError::Frame;
+    }
+    if (IsWindowLengthValid(detector.WidthWorld) == false || IsWindowLengthValid(detector.HeightWorld) == false)
+    {
+        return VirtualDetectorError::Window;
+    }
+    const uint64 cells = uint64{detector.Columns} * detector.Rows;
+    if (cells == 0 || cells > MAX_VIRTUAL_DETECTOR_CELLS)
+    {
+        return VirtualDetectorError::Cells;
+    }
+    if (detector.FootprintSamples == 0 || detector.FootprintSamples > MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES ||
+        (detector.Geometry != VirtualDetectorGeometry::Reject &&
+         detector.Geometry != VirtualDetectorGeometry::BlockOnly))
+    {
+        return VirtualDetectorError::Footprint;
+    }
+    if (cells * GetVirtualDetectorCellSamples(detector) > MAX_VIRTUAL_DETECTOR_SAMPLES)
+    {
+        return VirtualDetectorError::Samples;
+    }
+    if (math::IsFinite(detector.WavelengthWorld) == false || detector.WavelengthWorld <= 0)
+    {
+        return VirtualDetectorError::Wavelength;
+    }
+    return VirtualDetectorError::None;
+}
+uint32 GetVirtualDetectorCellSamples(const VirtualDetector& detector) noexcept
+{
+    return detector.FootprintSamples > 1 ? 1 + detector.FootprintSamples * detector.FootprintSamples : 1;
+}
+math::Vector3d GetVirtualDetectorSamplePosition(const VirtualDetector& detector,
+                                                // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): cell, sample.
+                                                uint32 cellIndex,
+                                                uint32 cellSample) noexcept
+{
+    float64 withinX = 0.5;
+    float64 withinY = 0.5;
+    if (cellSample > 0)
+    {
+        const uint32 index = cellSample - 1;
+        const float64 samples = static_cast<float64>(detector.FootprintSamples);
+        withinX = (static_cast<float64>(index % detector.FootprintSamples) + 0.5) / samples;
+        withinY = (static_cast<float64>(index / detector.FootprintSamples) + 0.5) / samples;
+    }
+    const float64 column = static_cast<float64>(cellIndex % detector.Columns);
+    const float64 row = static_cast<float64>(cellIndex / detector.Columns);
+    const float64 offsetXWorld =
+        ((column + withinX) / static_cast<float64>(detector.Columns) - 0.5) * static_cast<float64>(detector.WidthWorld);
+    const float64 offsetYWorld =
+        ((row + withinY) / static_cast<float64>(detector.Rows) - 0.5) * static_cast<float64>(detector.HeightWorld);
+    return ToDouble(detector.CenterWorld) + ToDouble(detector.AxisXWorld) * offsetXWorld +
+           ToDouble(detector.AxisYWorld) * offsetYWorld;
+}
+VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inputs) noexcept
+{
+    VirtualDetectorSource source;
+    const DirectLight* selectedOrNull = nullptr;
+    for (const DirectLight& light : inputs.Lights)
+    {
+        if ((light.Intensity > 0) == false || (light.Color.X <= 0 && light.Color.Y <= 0 && light.Color.Z <= 0) == true)
+        {
+            continue;
+        }
+        if (selectedOrNull != nullptr)
+        {
+            source.Status = VirtualDetectorStatus::SourceCount;
+            return source;
+        }
+        selectedOrNull = &light;
+    }
+    if (selectedOrNull == nullptr)
+    {
+        return source;
+    }
+    const DirectLight& light = *selectedOrNull;
+    if (light.Kind != LightKind::Point && light.Kind != LightKind::Directional)
+    {
+        source.Status = VirtualDetectorStatus::SourceKind;
+        return source;
+    }
+    if (light.AngularRadiusRadians != 0 || light.CoherenceWidthMeters != 0)
+    {
+        source.Status = VirtualDetectorStatus::SourceExtent;
+        return source;
+    }
+    if (inputs.Voxels.IsEmpty() == false)
+    {
+        source.Status = VirtualDetectorStatus::VoxelGeometry;
+        return source;
+    }
+    usize halfPlanes = 0;
+    for (const AnalyticSurface& surface : inputs.AnalyticSurfaces)
+    {
+        halfPlanes += surface.Kind == AnalyticSurfaceKind::HalfPlane ? 1 : 0;
+    }
+    if (halfPlanes > MAX_VIRTUAL_DETECTOR_EDGES)
+    {
+        source.Status = VirtualDetectorStatus::EdgeCapacity;
+        return source;
+    }
+    source.IsPlaneWave = light.Kind == LightKind::Directional;
+    source.PositionOrDirectionWorld = light.Position;
+    if (source.IsPlaneWave == true &&
+        math::TryNormalize(light.Direction, source.PositionOrDirectionWorld) != math::MathStatus::Success)
+    {
+        source = {};
+        source.Status = VirtualDetectorStatus::SourceKind;
+        return source;
+    }
+    source.Status = VirtualDetectorStatus::Measured;
+    source.LightId = light.SourceId;
+    return source;
+}
+Status MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
+                              usize byteBudget,
+                              BorrowedView<VirtualDetectorCell> outCells) noexcept
+{
+    if (scene.Inputs.DetectorOrNull == nullptr ||
+        ValidateVirtualDetector(*scene.Inputs.DetectorOrNull) != VirtualDetectorError::None ||
+        outCells.IsValid() == false ||
+        outCells.GetSize() != usize{scene.Inputs.DetectorOrNull->Columns} * scene.Inputs.DetectorOrNull->Rows)
+    {
+        return Status::InvalidDescription;
+    }
+    // The detector has no camera, so this freezes the scene and builds its hierarchy without preparing a view.
+    core::UniquePtr<internal::ReferenceJob> job;
+    Status status = internal::FreezeMaterialGraphRayScene(scene, {}, byteBudget, job);
+    if (status == Status::Ready)
+    {
+        status = internal::BuildReferenceBvh(job->Scene);
+    }
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    const DetectorScene frozen =
+    {
+        .MeshesOrNull = &job->Scene,
+        .Surfaces = scene.Inputs.AnalyticSurfaces,
+        .Detector = *scene.Inputs.DetectorOrNull,
+        .Source = ResolveVirtualDetectorSource(scene.Inputs),
+    };
+    for (usize index = 0; index < outCells.GetSize(); ++index)
+    {
+        outCells[index] = MeasureCell(frozen, static_cast<uint32>(index));
+    }
+    return Status::Ready;
+}
+bool TryDecodeVirtualDetectorRecord(BorrowedView<const uint8> bytes, VirtualDetectorRecord& outRecord) noexcept
+{
+    if (bytes.IsValid() == false || bytes.GetSize() != LUDUS_DETECTOR_CELL_BYTES)
+    {
+        return false;
+    }
+    // Float offsets of the record's three uint4 words (virtual_detector_layout.h).
+    constexpr usize LANES = 4;
+    constexpr usize POWER_LANE = 2;
+    constexpr usize HEADER_LANE = 3;
+    constexpr usize POSITION = LANES;
+    constexpr usize DIFFRACTED = 2 * LANES;
+    const uint32 header = ReadWord(bytes, HEADER_LANE);
+    const uint32 status = (header >> LUDUS_DETECTOR_HEADER_STATUS_SHIFT) & LUDUS_DETECTOR_HEADER_STATUS_MASK;
+    if (header == 0)
+    {
+        outRecord = {};
+        return true;
+    }
+    if ((header & LUDUS_DETECTOR_HEADER_REVISION_MASK) != LUDUS_DETECTOR_RECORD_REVISION ||
+        status >= LUDUS_DETECTOR_STATUS_COUNT)
+    {
+        return false;
+    }
+    VirtualDetectorRecord record;
+    record.Cell.Status = static_cast<VirtualDetectorStatus>(status);
+    record.Cell.Field = {ReadFloat(bytes, 0), ReadFloat(bytes, 1)};
+    record.Cell.RelativePower = ReadFloat(bytes, POWER_LANE);
+    record.Cell.PositionWorld = {ReadFloat(bytes, POSITION),
+                                 ReadFloat(bytes, POSITION + 1),
+                                 ReadFloat(bytes, POSITION + 2)};
+    record.Cell.DiffractedField = {ReadFloat(bytes, DIFFRACTED), ReadFloat(bytes, DIFFRACTED + 1)};
+    record.Cell.IsDirectVisible = (header & LUDUS_DETECTOR_HEADER_DIRECT) != 0;
+    record.Cell.HasBlockedPath = (header & LUDUS_DETECTOR_HEADER_BLOCKED) != 0;
+    const uint32 extent = ReadWord(bytes, POSITION + HEADER_LANE);
+    record.Columns = extent & LUDUS_DETECTOR_EXTENT_MASK;
+    record.Rows = extent >> LUDUS_DETECTOR_EXTENT_ROWS_SHIFT;
+    record.SourceGeneration = uint64{ReadWord(bytes, DIFFRACTED + 2)} |
+                              (uint64{ReadWord(bytes, DIFFRACTED + HEADER_LANE)} << IDENTITY_HIGH_SHIFT);
+    outRecord = record;
+    return true;
+}
+const char* DescribeVirtualDetectorStatus(VirtualDetectorStatus status) noexcept
+{
+    switch (status)
+    {
+        case VirtualDetectorStatus::Unwritten:
+            return "No pass wrote this cell. Render a graph that measures the detector.";
+        case VirtualDetectorStatus::Measured:
+            return "Measured.";
+        case VirtualDetectorStatus::SourceCount:
+            return "The detector measures one coherent source. Keep exactly one light with a positive intensity.";
+        case VirtualDetectorStatus::SourceKind:
+            return "The light is not a point or directional light. Change its kind.";
+        case VirtualDetectorStatus::SourceExtent:
+            return "The light is partially coherent. Set its angular radius and coherence width to zero.";
+        case VirtualDetectorStatus::EdgeCapacity:
+            return "The scene has more than four half-planes. Remove half-planes.";
+        case VirtualDetectorStatus::VoxelGeometry:
+            return "The detector does not test voxel grids. Remove them from the measured scene.";
+        case VirtualDetectorStatus::UnmodelledGeometry:
+            return "A mesh, sphere or plane without a diffraction model blocks a path. Move it out of the paths, or "
+                   "let "
+                   "unmodelled geometry block them.";
+        case VirtualDetectorStatus::MultipleDiffraction:
+            return "Another half-plane blocks an edge's path, so the field needs two edges in a row. Move the "
+                   "half-planes apart or measure one at a time.";
+        case VirtualDetectorStatus::EdgePlane:
+            return "The light or this sample lies on a half-plane or its edge line. Move it off the half-plane.";
+        case VirtualDetectorStatus::NearEdge:
+            return "The point light or this sample is too few wavelengths from an edge. Move it away or shorten the "
+                   "wavelength.";
+        case VirtualDetectorStatus::PhasePrecision:
+            return "GPU precision cannot resolve this phase. Use the CPU reference, a longer wavelength or a smaller "
+                   "angle from the shadow boundary.";
+        case VirtualDetectorStatus::QueryFailure:
+            return "A visibility query failed. Read the graph's failure report.";
+    }
+    return "Unknown detector status. Rebuild the graph with this SDK.";
+}
+const char* DescribeVirtualDetectorError(VirtualDetectorError error) noexcept
+{
+    switch (error)
+    {
+        case VirtualDetectorError::None:
+            return "The detector is valid.";
+        case VirtualDetectorError::Identity:
+            return "The detector has no source identity.";
+        case VirtualDetectorError::Frame:
+            return "The detector's axes must be perpendicular unit vectors and its centre within 1,000 km of the "
+                   "origin.";
+        case VirtualDetectorError::Window:
+            return "The detector's width and height must be positive and at most 1,000 km.";
+        case VirtualDetectorError::Cells:
+            return "The detector needs at least one cell and at most 16,384. Lower its columns or rows.";
+        case VirtualDetectorError::Footprint:
+            return "The detector's footprint takes one to four samples per axis.";
+        case VirtualDetectorError::Samples:
+            return "The detector needs more than 65,536 samples. Lower its columns, rows or footprint samples.";
+        case VirtualDetectorError::Wavelength:
+            return "The detector's wavelength must be positive.";
+    }
+    return "Unknown detector error.";
+}
+} // namespace ludus::graphics::renderer
+namespace ludus::graphics::renderer::internal
+{
+VirtualDetectorWords PackVirtualDetector(const VirtualDetector& detector, const VirtualDetectorSource& source) noexcept
+{
+    const math::Vector3 center = detector.CenterWorld;
+    const math::Vector3 axisX = detector.AxisXWorld;
+    const math::Vector3 axisY = detector.AxisYWorld;
+    const math::Vector3 light = source.PositionOrDirectionWorld;
+    uint32 options = 0;
+    options |= detector.Geometry == VirtualDetectorGeometry::BlockOnly ? LUDUS_DETECTOR_OPTION_BLOCK_ONLY : 0U;
+    options |= source.IsPlaneWave == true ? LUDUS_DETECTOR_OPTION_PLANE_WAVE : 0U;
+    if (source.Status != VirtualDetectorStatus::Measured)
+    {
+        options |= static_cast<uint32>(source.Status) << LUDUS_DETECTOR_OPTION_STATUS_SHIFT;
+    }
+    VirtualDetectorWords words{};
+    words[0] = {center.X, center.Y, center.Z, detector.WavelengthWorld};
+    words[LUDUS_DETECTOR_AXIS_X_WORD] = {axisX.X, axisX.Y, axisX.Z, detector.WidthWorld};
+    words[LUDUS_DETECTOR_AXIS_Y_WORD] = {axisY.X, axisY.Y, axisY.Z, detector.HeightWorld};
+    words[LUDUS_DETECTOR_GRID_WORD] = {PackWord(detector.Columns),
+                                       PackWord(detector.Rows),
+                                       PackWord(detector.FootprintSamples),
+                                       PackWord(options)};
+    words[LUDUS_DETECTOR_IDENTITY_WORD] = {PackWord(static_cast<uint32>(detector.SourceId)),
+                                           PackWord(static_cast<uint32>(detector.SourceId >> IDENTITY_HIGH_SHIFT)),
+                                           PackWord(static_cast<uint32>(source.LightId)),
+                                           PackWord(static_cast<uint32>(source.LightId >> IDENTITY_HIGH_SHIFT))};
+    words[LUDUS_DETECTOR_SOURCE_WORD] = {light.X, light.Y, light.Z, 0};
+    return words;
+}
+UtdEdge MakeHalfPlaneEdge(const AnalyticSurface& surface) noexcept
+{
+    const math::Vector3d tangentWorld = Normalize(ToDouble(surface.ShapeToWorld.Columns[1]));
+    const math::Vector3d faceWorld = ToDouble(surface.ShapeToWorld.Columns[0]);
+    UtdEdge edge;
+    edge.BeginWorld = ToDouble(surface.ShapeToWorld.Translation);
+    edge.EndWorld = edge.BeginWorld + tangentWorld;
+    edge.FaceDirectionsWorld[0] = Normalize(faceWorld - tangentWorld * math::Dot(faceWorld, tangentWorld));
+    edge.FaceCount = 1;
+    edge.IsUnbounded = true;
+    return edge;
+}
+} // namespace ludus::graphics::renderer::internal

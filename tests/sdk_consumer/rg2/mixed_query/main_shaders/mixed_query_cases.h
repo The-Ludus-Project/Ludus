@@ -1,5 +1,5 @@
 #pragma once
-// Mixed mesh, analytic sphere and unbounded plane fixture (issue 3684), shared by its Slang programs and by
+// Mixed mesh, analytic sphere, unbounded plane and half-plane fixture (issue 3684), shared by its Slang programs and by
 // render_graph_mixed_query_tests.cpp. mixed_query_scene.h builds the scene; +Z is up and the path cameras look along
 // +Y.
 //
@@ -8,6 +8,7 @@
 //   sphere     radius 1 around (0, 2, 1)
 //   ellipsoid  mirrored: semi-axes 1, 0.75, 0.5 around (3, 2, 0.5), local X reversed
 //   occluder   radius 2 around (0, -20, 6): behind every camera, between the directional light and the origin
+//   half       half-plane x = 20 above its edge z = 2, front -X, source HALF: outside every camera's view
 //   mask       alpha-masked mesh in y = -2: a covered triangle around x = -2 and a hole triangle around x = 2.5
 //   ties       two mesh quads in y = 8, coincident with back: one with a higher source than back, one with a lower
 //   lamp       emissive quad z = 6 above the sphere
@@ -43,7 +44,13 @@
 #define MIXED_QUERY_CASE_RECORD_KIND 28      // a sphere record that names a plane
 #define MIXED_QUERY_CASE_ADAPTER 29          // the v1 adapter refuses an analytic interaction
 #define MIXED_QUERY_CASE_V1_CLOSEST 30       // v1 TraceClosest refuses the mixed view
-#define MIXED_QUERY_CASE_COUNT 31
+#define MIXED_QUERY_CASE_HALF 31             // closest: the half-plane on its covered side
+#define MIXED_QUERY_CASE_HALF_BEHIND 32      // closest: the same point from behind, back face
+#define MIXED_QUERY_CASE_HALF_PAST_EDGE 33   // closest: the same direction on the open side of the edge
+#define MIXED_QUERY_CASE_HALF_BLOCKED 34     // visibility: the half-plane blocks
+#define MIXED_QUERY_CASE_HALF_OPEN 35        // visibility: past its edge
+#define MIXED_QUERY_CASE_RECORD_HALF 36      // a half-plane record decodes to the same interaction
+#define MIXED_QUERY_CASE_COUNT 37
 
 // In the Voxel configuration these slots probe a transformed grid at a chunk boundary.
 #define MIXED_VOXEL_AXIS 0
@@ -72,6 +79,7 @@
 #define MIXED_QUERY_SOURCE_TIE_HIGH 36
 #define MIXED_QUERY_SOURCE_LAMP 37
 #define MIXED_QUERY_SOURCE_FLOOR_COPY 38
+#define MIXED_QUERY_SOURCE_HALF 39
 
 // Path samples: one work item per camera ray of a GRID_X by GRID_Y grid.
 #define MIXED_PATH_GRID_X 64

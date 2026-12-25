@@ -132,6 +132,14 @@ enum class RenderGraphPreviewLoad : foundation::uint8
     Failed,          ///< Staging failed on the device; the drawing generation is unchanged.
 };
 
+/// Outcome of RenderGraphPreview::RequestDetector.
+enum class RenderGraphDetectorRequest : foundation::uint8
+{
+    Ordered,     ///< DetectorRead follows, unless the preview drops its results first.
+    Waiting,     ///< The drawing graph has not completed the requested scene, or copies are busy. Ask again later.
+    Unavailable, ///< The drawing graph measures no detector, or its buffer cannot be copied.
+};
+
 /// Live replacement of one named pass's authored inputs, for render scripts.
 struct RenderGraphPassValue final
 {
@@ -260,6 +268,11 @@ public:
     [[nodiscard]] bool RequestResults(foundation::uint64 request, const QJsonArray& ports, QString& outProblem);
     /// Drop one outstanding copy; ResultsRead is never emitted for it.
     void CancelResults(foundation::uint64 request);
+    /// Order a copy of the virtual detector cells that the drawing graph measured for one scene. Call while handling
+    /// ResultsReadable.
+    /// @param sceneIdentity RenderScene::Identity that the completed frame must have drawn.
+    /// @param outProblem Cause and repair when Unavailable; otherwise unchanged.
+    [[nodiscard]] RenderGraphDetectorRequest RequestDetector(const QByteArray& sceneIdentity, QString& outProblem);
     /// Queue the owning viewport's drawable size (physical pixels before rendering scale).
     /// Applied between output consumers; zero suspends new submissions and keeps the image.
     void SetReferenceSize(const QSize& size);
@@ -514,6 +527,8 @@ Q_SIGNALS:
     void ResultsReadable(const ludus::editor::RenderGraphCompletedRender& completed);
     /// A copy ordered with RequestResults finished or failed.
     void ResultsRead(const ludus::editor::RenderGraphResultValues& values);
+    /// The cells ordered with RequestDetector, as LUDUS_DETECTOR_MAX_CELLS records; empty when the copy failed.
+    void DetectorRead(const QByteArray& records);
     /// Every outstanding copy was dropped with its device or target.
     void ResultsDropped();
     void PreparingSubmission();

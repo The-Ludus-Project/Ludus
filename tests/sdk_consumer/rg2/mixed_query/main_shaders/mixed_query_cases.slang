@@ -139,6 +139,28 @@ float3 RunMixedQueryCases(SceneContext scene,
             hasFirstQuery = true;
             operation = MixedQueryOperation::DecodeRecord;
             break;
+        case MIXED_QUERY_CASE_HALF:
+            ray = MakeCaseRay(float3(15, 2, 3), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_HALF_BEHIND:
+            ray = MakeCaseRay(float3(25, 2, 3), float3(-1, 0, 0), 0, 10);
+            break;
+        case MIXED_QUERY_CASE_HALF_PAST_EDGE:
+            ray = MakeCaseRay(float3(15, 2, 1), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            break;
+        case MIXED_QUERY_CASE_HALF_BLOCKED:
+            ray = MakeCaseRay(float3(15, 2, 2.0625), float3(1, 0, 0), 0, 10);
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_HALF_OPEN:
+            ray = MakeCaseRay(float3(15, 2, 1.9375), float3(1, 0, 0), 0, 10);
+            operation = MixedQueryOperation::Visibility;
+            break;
+        case MIXED_QUERY_CASE_RECORD_HALF:
+            firstRay = MakeCaseRay(float3(15, 2, 3), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            hasFirstQuery = true;
+            operation = MixedQueryOperation::DecodeRecord;
+            break;
         case MIXED_QUERY_CASE_V1_CLOSEST:
             operation = MixedQueryOperation::V1Closest;
             break;

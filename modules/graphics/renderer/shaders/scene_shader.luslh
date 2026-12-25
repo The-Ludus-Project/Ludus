@@ -1380,6 +1380,7 @@ extern slang
         Sphere = 2,
         Voxel = 4,
         Plane = 3,
+        HalfPlane = 5,
     };
     enum class SceneHitCodec : uint32
     {
@@ -1388,6 +1389,7 @@ extern slang
         Sphere = 2,
         Voxel = 4,
         Plane = 3,
+        HalfPlane = 5,
     };
     struct ScenePrimitive
     {
@@ -1495,13 +1497,14 @@ extern slang
                                     in uint32 slot,
                                     in Ray incomingRay,
                                     out SceneInteraction outInteraction);
-    /// Analytic spheres and unbounded planes (scene_analytic.slang), served by the "Analytic" scene query provider.
+    /// Analytic spheres, unbounded planes and half-planes (scene_analytic.slang), served by the "Analytic" scene query provider.
     static const uint32 SCENE_REPRESENTATION_ANALYTIC;
     static const uint32 SCENE_REPRESENTATION_VOXEL;
     enum class SceneAnalyticKind : uint32
     {
         Sphere = 2,
         Plane = 3,
+        HalfPlane = 5,
     };
     struct SceneAnalyticSurface
     {
@@ -1518,4 +1521,116 @@ extern slang
     };
     uint32 GetAnalyticSurfaceCount(in SceneContext scene);
     SceneAnalyticSurface GetAnalyticSurface(in SceneContext scene, in uint32 index);
+    /// The virtual detector (scene_detector.slang) and the unbounded edges it measures. The guide "Measure a field on a
+    /// virtual detector" in render-graph-authoring.md owns the model and its limits.
+    /// The edge line of an opaque half-plane (wave_utd_edge.slang): a point, unit tangent and unit direction into the
+    /// half-plane.
+    struct UtdUnboundedEdge
+    {
+        float32x3 PointWorld;
+        float32x3 TangentWorld;
+        float32x3 FaceDirectionWorld;
+    };
+    /// That edge's field relative to the unobstructed source, and whether the straight path misses the half-plane.
+    struct UtdUnboundedEdgeField
+    {
+        float32x2 Field;
+        float32x3 PointWorld;
+        float32 DistanceWavenumber;
+        float32 PathPhase;
+        bool IsDirectVisible;
+        bool IsValid;
+    };
+    /// The field that an unbounded absorbing edge diffracts from a point source or a plane wave.
+    UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(in UtdUnboundedEdge edge,
+                                                        in float32x3 sourceWorld,
+                                                        in float32x3 propagationWorld,
+                                                        in bool isPlaneWave,
+                                                        in float32x3 receiverWorld,
+                                                        in float32 wavelengthWorld);
+    /// Whether a detector sample or cell holds a field, or why not. Every value above Measured is unresolved.
+    enum class SceneDetectorStatus : uint32
+    {
+        Unwritten = 0,
+        Measured = 1,
+        SourceCount = 2,
+        SourceKind = 3,
+        SourceExtent = 4,
+        EdgeCapacity = 5,
+        VoxelGeometry = 6,
+        UnmodelledGeometry = 7,
+        MultipleDiffraction = 8,
+        EdgePlane = 9,
+        NearEdge = 10,
+        PhasePrecision = 11,
+        QueryFailure = 12,
+    };
+    /// The scene's virtual detector. Lengths are in metres; the axes are unit vectors.
+    struct SceneDetector
+    {
+        float32x3 CenterWorld;
+        float32x3 AxisXWorld;
+        float32x3 AxisYWorld;
+        float32x2 SizeWorld;
+        uint32x2 Cells;
+        uint32 FootprintSamples;
+        float32 WavelengthWorld;
+        uint32x2 SourceId;
+        uint32x2 LightId;
+        float32x3 LightWorld;
+        bool IsPlaneWave;
+        bool IsBlockOnly;
+        SceneDetectorStatus Status;
+    };
+    /// One field sample: the field and its diffracted part, then the header.
+    struct SceneDetectorSample
+    {
+        float32x4 Fields;
+        uint32x4 Header;
+    };
+    /// One cell record (virtual_detector_layout.h): field, power and header; position and grid; diffracted field.
+    struct SceneDetectorCell
+    {
+        uint32x4 Field;
+        uint32x4 PositionWorld;
+        uint32x4 Diffracted;
+    };
+    /// Running sum of one cell. Begin from zero and add every sample in order.
+    struct SceneDetectorCellSum
+    {
+        float32x4 CenterFields;
+        float32 Power;
+        uint32 PowerSamples;
+        uint32 Samples;
+        uint32 Flags;
+        SceneDetectorStatus Status;
+    };
+    /// The scene's detector; false for a scene without one.
+    bool TryGetSceneDetector(in SceneContext scene, out SceneDetector outDetector);
+    uint32 GetSceneDetectorCellCount(in SceneDetector detector);
+    uint32 GetSceneDetectorCellSampleCount(in SceneDetector detector);
+    /// World position of one sample of a cell. Sample 0 is the cell's centre.
+    float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
+    /// The field at a point: the straight path plus one diffraction at each half-plane's unbounded edge.
+    SceneDetectorSample MeasureSceneDetectorPoint(in SceneContext scene,
+                                                  inout RayQueryContext queries,
+                                                  in SceneDetector detector,
+                                                  in float32x3 receiverWorld);
+    /// Measure sample sampleIndex. Launch a buffer-only pass of LUDUS_DETECTOR_MAX_SAMPLES (65536) work items.
+    SceneDetectorSample MeasureSceneDetectorSample(in SceneContext scene,
+                                                   inout RayQueryContext queries,
+                                                   in uint32 sampleIndex);
+    void AddSceneDetectorSample(inout SceneDetectorCellSum inoutSum, in SceneDetectorSample sample);
+    /// The cell's record. One unresolved sample leaves the cell unresolved, with zero field and power.
+    SceneDetectorCell FinishSceneDetectorCell(in SceneContext scene,
+                                              in SceneDetector detector,
+                                              in uint32 cellIndex,
+                                              in SceneDetectorCellSum sum);
+    /// Status of a sample or cell header. Zeroed memory reads as Unwritten.
+    SceneDetectorStatus GetSceneDetectorStatus(in uint32 header);
+    /// Where a ray meets the detector's window. The window is passive: only a graph that draws it tests it.
+    bool TryIntersectSceneDetector(in SceneDetector detector,
+                                   in Ray ray,
+                                   out float32 outDistanceWorld,
+                                   out uint32 outCellIndex);
 };

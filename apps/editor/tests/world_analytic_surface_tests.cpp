@@ -245,7 +245,7 @@ TEST_CASE("An Analytic Surface needs an entity of its own and an authored range"
     const QByteArray applied = world.Encode();
     QString error;
     CHECK(EditComponent(world, cubeId, GetAnalyticSurfaceComponentId(), surface, error) == false);
-    CHECK(error.contains(QStringLiteral("Analytic Sphere or Analytic Plane")) == true);
+    CHECK(error.contains(QStringLiteral("Analytic Sphere, Analytic Plane or Analytic Half-Plane")) == true);
     CHECK(
         EditComponent(world, sphereId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("roughness"), 0.01}}, error) ==
         false);

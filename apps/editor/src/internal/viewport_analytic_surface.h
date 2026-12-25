@@ -44,12 +44,13 @@ struct AnalyticSurfacePick final
 /// identity as 16 hexadecimal digits.
 [[nodiscard]] QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick);
 /// Append the selection outline: three great circles of a sphere, or a plane's square of one Transform unit to each
-/// side and its front normal. The square marks the placement; the plane itself has no edge.
+/// side and its front normal. The square marks the placement; the plane itself has no edge. A half-plane's outline
+/// starts at its edge, which runs three units to each side because it has no end.
 /// @return False when storage runs out.
 [[nodiscard]] bool AppendAnalyticSurfaceOutline(graphics::renderer::AnalyticSurfaceKind kind,
                                                 const foundation::math::Affine3& shapeToWorld,
                                                 const foundation::math::Matrix4& worldToClip,
                                                 foundation::Array<SilhouetteSegment>& inoutSegments);
-/// Bounds of that outline square, which framing a selected plane uses.
+/// Bounds of a plane's outline square, which framing a selected plane or half-plane uses.
 [[nodiscard]] foundation::math::Aabb3 ComputePlaneOutlineBounds(const foundation::math::Affine3& shapeToWorld) noexcept;
 } // namespace ludus::editor

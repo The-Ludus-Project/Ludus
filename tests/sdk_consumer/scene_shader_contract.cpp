@@ -8,6 +8,7 @@
 #include "rg2_scene_query_v2.h"
 #include "rg2_scene_ray.h"
 #include "rg2_scene_ray_package.h"
+#include "rg2_virtual_detector.h"
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 
@@ -15,6 +16,7 @@
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
 #include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/renderer/virtual_detector.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/render.h>
 
@@ -78,6 +80,45 @@ bool HaveAnalyticProviders(const renderer::RenderGraphPrograms& withoutProvider)
            scan.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute && withoutProvider.HasAnalyticQueries == false &&
            getSupport(bvh) == renderer::WorldFeatureSupport::Approximated &&
            getSupport(withoutProvider) == renderer::WorldFeatureSupport::NotRendered;
+}
+
+/// Measure one-quarter power on a half-plane's shadow boundary through the installed CPU reference, and find the
+/// detector pass in the installed template's package.
+bool CanMeasureVirtualDetector() noexcept
+{
+    constexpr uint32 COLUMNS = 3;
+    constexpr usize SCENE_BYTES = usize{16} * 1024 * 1024;
+    constexpr float64 QUARTER_TOLERANCE = 1e-6;
+    renderer::AnalyticSurface edge;
+    edge.SourceId = 1;
+    edge.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+    renderer::DirectLight light;
+    light.SourceId = 2;
+    light.Kind = renderer::LightKind::Directional;
+    light.Intensity = 1;
+    light.Direction = {0, 0, -1};
+    renderer::VirtualDetector detector;
+    detector.SourceId = 3;
+    detector.CenterWorld = {0, 0, -1};
+    detector.Columns = COLUMNS;
+    detector.WavelengthWorld = 0.005F;
+    renderer::RenderGraphSceneDescription scene;
+    scene.Inputs.Lights = {&light, 1};
+    scene.Inputs.AnalyticSurfaces = {&edge, 1};
+    scene.Inputs.DetectorOrNull = &detector;
+    scene.HasMaterialInterface = true;
+    renderer::VirtualDetectorCell cells[COLUMNS];
+    if (renderer::MeasureVirtualDetector(scene, SCENE_BYTES, {cells, COLUMNS}) != rhi::RasterStatus::Ready)
+    {
+        return false;
+    }
+    const float64 error = cells[1].RelativePower - 0.25;
+    const renderer::RenderGraphPrograms programs =
+        ludus::render_graph_packages::rg2_virtual_detector::MakePrograms({}, {});
+    return cells[1].Status == renderer::VirtualDetectorStatus::Measured && error < QUARTER_TOLERANCE &&
+           error > -QUARTER_TOLERANCE && cells[0].IsDirectVisible == true && cells[2].IsDirectVisible == false &&
+           programs.HasAnalyticQueries == true && programs.HasPersistentRayBuffers == true &&
+           programs.RayCompute.Artifact.Stage == rhi::ShaderStage::Compute;
 }
 
 /// Select the nearer of a ball and an unbounded floor through the installed CPU intersection.
@@ -158,7 +199,7 @@ int main()
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
                    HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
-                   isEdgeVisibilityValid == true
+                   CanMeasureVirtualDetector() == true && isEdgeVisibilityValid == true
                ? 0
                : 1;
 }

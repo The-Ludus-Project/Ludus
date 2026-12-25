@@ -382,7 +382,10 @@ private:
                                foundation::float32* outSlopeDegreesOrNull,
                                ReceiverPlaneHit* outReceiverOrNull,
                                foundation::float64* outDistanceOrNull = nullptr);
-    /// Append the outline of the selected analytic surface at its candidate placement during a drag.
+    /// Append mOutlineSegments as pixel lines, up to the overlay's capacity.
+    void appendOutlineSegments(ViewportObjectOverlay& inoutOverlay);
+    /// Append the outline of the selected analytic surface or virtual detector at its candidate placement during a
+    /// drag.
     void appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay);
     AnalyticSurfacePick mAnalyticSurfacePick;
     /// Scene the pick was made in: an edit moves the surface, so its measurements then no longer hold.

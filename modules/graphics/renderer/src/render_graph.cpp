@@ -5039,6 +5039,13 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         rayScene.AtmosphereSkyTable = state.WorldTables.GetSkyTable();
         rayScene.AerialPerspectiveTable = state.WorldTables.GetAerialPerspectiveTable();
     }
+    // A detector measures the whole scene. Without a class that has members its field would be another scene's, so it
+    // stays unmeasured and its records Unwritten.
+    if ((isAnalyticExcluded == true && rayScene.Inputs.AnalyticSurfaces.IsEmpty() == false) ||
+        (isVoxelExcluded == true && rayScene.Inputs.Voxels.IsEmpty() == false))
+    {
+        rayScene.Inputs.DetectorOrNull = nullptr;
+    }
     if (isAnalyticExcluded == true)
     {
         rayScene.Inputs.AnalyticSurfaces = {};

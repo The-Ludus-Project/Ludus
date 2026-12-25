@@ -56,6 +56,8 @@ struct RecordScene final
     foundation::BorrowedView<const RenderGraphItem> Items;
     const SceneShaderInputs* Inputs;
     foundation::uint64 Revision;
+    /// Camera of the frame, or null for the default orthographic one.
+    const ViewDescription* CameraOrNull = nullptr;
 };
 
 /// Shuts the RHI down on both sides of a run, so an earlier failure cannot leak its device into this one.
@@ -183,6 +185,10 @@ public:
     {
         foundation::StaticArray<ViewDescription, 1> cameras{};
         cameras[0].OrthographicCamera = true;
+        if (scene.CameraOrNull != nullptr)
+        {
+            cameras[0] = *scene.CameraOrNull;
+        }
         RenderGraphReport report;
         finishGraph(mGraph.Update(scene.Meshes,
                                   scene.Items,

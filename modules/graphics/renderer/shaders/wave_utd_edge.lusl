@@ -375,6 +375,115 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float32x3 sourceWorld, float32x3
 {
     return EvaluateUtdIncidentEdgeField(edge, sourceWorld, float32x3(0), false, receiverWorld, wavelengthWorld);
 }
+/// The straight edge without ends of an opaque half-plane (CPU twin UtdEdge::IsUnbounded): the line through PointWorld
+/// along the unit TangentWorld, with one thin face from it towards the unit FaceDirectionWorld, perpendicular to it.
+struct UtdUnboundedEdge
+{
+    float32x3 PointWorld;
+    float32x3 TangentWorld;
+    float32x3 FaceDirectionWorld;
+};
+/// An unbounded edge's diffracted field with the shadow state of the straight connection, both from one pair of angles.
+struct UtdUnboundedEdgeField
+{
+    /// Diffracted field relative to the unobstructed field at the receiver (UtdEdgeField.Field).
+    float32x2 Field;
+    /// Diffraction point on the edge line.
+    float32x3 PointWorld;
+    /// Kouyoumjian and Pathak's kL, in which the coefficient is asymptotic for a point source.
+    float32 DistanceWavenumber;
+    /// k times the length of the diffracted path minus the direct one, in radians.
+    float32 PathPhase;
+    /// The half-plane does not cross the straight connection. On the shadow boundary this changes together with the
+    /// sign of Field, so the direct field plus Field is continuous there.
+    bool IsDirectVisible;
+    /// Both ends lie off the half-plane and its edge line, and the field is finite.
+    bool IsValid;
+};
+/// Evaluate `edge` for a point source at sourceWorld, or with isPlaneWave for a unit plane wave along the unit
+/// propagationWorld, as an absorbing half-plane: EvaluateUtdIncidentEdgeField without its endpoint test. No segment
+/// stands in for the edge, so nothing depends on a chosen length.
+UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge,
+                                                    float32x3 sourceWorld,
+                                                    float32x3 propagationWorld,
+                                                    bool isPlaneWave,
+                                                    float32x3 receiverWorld,
+                                                    float32 wavelengthWorld)
+{
+    UtdUnboundedEdgeField result = 0;
+    float32x3 tangent = edge.TangentWorld;
+    float32x3 receiverOffsetWorld = receiverWorld - edge.PointWorld;
+    float32 receiverAlongWorld = dot(receiverOffsetWorld, tangent);
+    float32x3 receiverRadialWorld = receiverOffsetWorld - tangent * receiverAlongWorld;
+    float32 receiverRadiusWorld = length(receiverRadialWorld);
+    float32x3 sourceOffsetWorld = sourceWorld - edge.PointWorld;
+    float32 sourceAlongWorld = dot(sourceOffsetWorld, tangent);
+    float32 propagationAlong = dot(propagationWorld, tangent);
+    // A plane wave arrives from against its propagation; its radial length is sin(beta0) rather than a distance.
+    float32x3 sourceRadial =
+        isPlaneWave == true ? tangent * propagationAlong - propagationWorld : sourceOffsetWorld - tangent * sourceAlongWorld;
+    float32 sourceRadius = length(sourceRadial);
+    if ((sourceRadius > 0) == false || (receiverRadiusWorld > 0) == false || (wavelengthWorld > 0) == false)
+        return result;
+    float32x3 sourceDirection = sourceRadial / sourceRadius;
+    float32x3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
+    float32 pointAlongWorld;
+    float32 distanceParameterWorld;
+    float32 pathScaleWorld;
+    float32 spreading;
+    if (isPlaneWave == true)
+    {
+        pointAlongWorld = receiverAlongWorld - receiverRadiusWorld * propagationAlong / sourceRadius;
+        distanceParameterWorld = receiverRadiusWorld * sourceRadius;
+        pathScaleWorld = distanceParameterWorld * 0.5;
+        spreading = 1;
+    }
+    else
+    {
+        float32 radiusSumWorld = sourceRadius + receiverRadiusWorld;
+        float32 alongWorld = receiverAlongWorld - sourceAlongWorld;
+        pointAlongWorld = sourceAlongWorld + alongWorld * sourceRadius / radiusSumWorld;
+        // The path unfolded about the edge is straight, so s + s' needs no separate legs and L = rho rho' / (s + s').
+        float32 pathWorld = sqrt(radiusSumWorld * radiusSumWorld + alongWorld * alongWorld);
+        float32 directWorld = length(receiverWorld - sourceWorld);
+        distanceParameterWorld = sourceRadius * receiverRadiusWorld / pathWorld;
+        pathScaleWorld = sourceRadius * receiverRadiusWorld / (pathWorld + directWorld);
+        spreading = directWorld / pathWorld;
+    }
+    float32 sourceAngle = MeasureWaveAngleAbout(tangent, edge.FaceDirectionWorld, sourceDirection);
+    float32 receiverAngle = MeasureWaveAngleAbout(tangent, edge.FaceDirectionWorld, receiverDirection);
+    if (sourceAngle <= 0 || sourceAngle >= 2 * PI || receiverAngle <= 0 || receiverAngle >= 2 * PI)
+        return result;
+    float32x3 directionSum = sourceDirection + receiverDirection;
+    float32 pathDifferenceWorld = pathScaleWorld * dot(directionSum, directionSum);
+    UtdEdge halfPlane = 0;
+    halfPlane.BeginWorld = edge.PointWorld;
+    halfPlane.FaceDirectionsWorld[0] = edge.FaceDirectionWorld;
+    halfPlane.FaceCount = 1;
+    float32x2 unusedSlope;
+    float32x2 unusedReflectionSlope;
+    UtdEdgeField diffracted = ComposeUtdEdgeField(edge                   = halfPlane,
+                                                  tangent                = tangent,
+                                                  sourceDirection        = sourceDirection,
+                                                  receiverDirection      = receiverDirection,
+                                                  pointAlongWorld        = pointAlongWorld,
+                                                  distanceParameterWorld = distanceParameterWorld,
+                                                  pathDifferenceWorld    = pathDifferenceWorld,
+                                                  spreading              = spreading,
+                                                  wavelengthWorld        = wavelengthWorld,
+                                                  isSlopeWanted          = false,
+                                                  isConducting           = false,
+                                                  angleSlope             => unusedSlope,
+                                                  reflectionSlope        => unusedReflectionSlope);
+    float32 wavenumber = 2 * PI / wavelengthWorld;
+    result.Field = diffracted.Field;
+    result.PointWorld = diffracted.PointWorld;
+    result.DistanceWavenumber = wavenumber * distanceParameterWorld;
+    result.PathPhase = wavenumber * pathDifferenceWorld;
+    result.IsDirectVisible = abs(receiverAngle - sourceAngle) <= PI;
+    result.IsValid = diffracted.IsDiffracting;
+    return result;
+}
 /// The edge from beginWorld to endWorld of a triangle mesh, with one face per triangle that has the edge (CPU twin
 /// TryMakeUtdEdge in wave_edge_diffraction.h). Each opposite corner is that triangle's third corner, the one not on the
 /// edge; its offset from the edge line becomes the face's unit in-face direction. Pass faceCount 1 for a boundary edge

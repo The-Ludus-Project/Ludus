@@ -1,0 +1,490 @@
+#include "virtual_detector_layout.luslh"
+#include "scene_query_layout.luslh"
+#include "foundation_math.luslh"
+extern slang
+{
+    struct SceneContext
+    {
+        uint32 Version;
+        uint32x2 Generation;
+        uint32 Representations;
+    };
+    struct RayQueryContext
+    {
+        uint32 SurfaceQueries;
+        uint32 VisibilityQueries;
+        uint32 LineQueries;
+        uint32 MaximumSurfaceQueries;
+        uint32 MaximumVisibilityQueries;
+        uint32 MaximumLineQueries;
+        bool HasFailed;
+        uint32x2 RandomSeed;
+        uint32 RandomPixel;
+        uint32 RandomSampleIndex;
+        uint32 NextRandomDimension;
+        uint32 FailureReason;
+    };
+    struct Ray
+    {
+        float32x3 OriginWorld;
+        float32 MinDistanceWorld;
+        float32x3 DirectionWorld;
+        float32 MaxDistanceWorld;
+    };
+    enum class SceneQuery : uint32
+    {
+        Miss = 0,
+        Surface = 1,
+        Failure = 2,
+    };
+    enum class SceneMaterialKind : uint32
+    {
+        Assigned = 0,
+        Default = 1,
+        Error = 2,
+    };
+    enum class SceneAnalyticKind : uint32
+    {
+        Sphere = LUDUS_SCENE_PRIMITIVE_KIND_SPHERE,
+        Plane = LUDUS_SCENE_PRIMITIVE_KIND_PLANE,
+        HalfPlane = LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE,
+    };
+    struct SceneAnalyticSurface
+    {
+        SceneAnalyticKind Kind;
+        uint32 InstanceIndex;
+        uint32x2 SourceId;
+        float32x3 OriginWorld;
+        float32x3x3 WorldToLocal;
+        float32x3x3 LocalToWorld;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        SceneMaterialKind MaterialKind;
+        bool IsValid;
+    };
+    struct ScenePrimitiveExclusions;
+    struct UtdUnboundedEdge
+    {
+        float32x3 PointWorld;
+        float32x3 TangentWorld;
+        float32x3 FaceDirectionWorld;
+    };
+    struct UtdUnboundedEdgeField
+    {
+        float32x2 Field;
+        float32x3 PointWorld;
+        float32 DistanceWavenumber;
+        float32 PathPhase;
+        bool IsDirectVisible;
+        bool IsValid;
+    };
+    static const uint32 SCENE_INTERFACE_VERSION;
+    static const uint32 SCENE_INVALID_INDEX;
+    static const uint32 SCENE_REPRESENTATION_ANALYTIC;
+    static const float32 SCENE_ANALYTIC_UNBOUNDED_DISTANCE;
+    float32x4 SceneValue(uint32 index);
+    uint32 GetVoxelDirectory(SceneContext scene);
+    uint32 GetAnalyticSurfaceCount(SceneContext scene);
+    SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index);
+    bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
+                                  Ray ray,
+                                  float32 maximumDistanceWorld,
+                                  out float32 distanceWorld,
+                                  out float32x3 positionLocal);
+    ScenePrimitiveExclusions MakeScenePrimitiveExclusions();
+    SceneQuery TestRayVisibility(SceneContext scene,
+                                 inout RayQueryContext queries,
+                                 Ray segment,
+                                 ScenePrimitiveExclusions exclusions);
+    UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge,
+                                                        float32x3 sourceWorld,
+                                                        float32x3 propagationWorld,
+                                                        bool isPlaneWave,
+                                                        float32x3 receiverWorld,
+                                                        float32 wavelengthWorld);
+};
+
+#pragma once
+extern slang "virtual_detector_layout.h"
+{
+};
+// The virtual detector: a passive window in the scene whose cells hold the complex field of one coherent source behind
+// absorbing half-planes, relative to the field that the unobstructed source would give there. scene_shader.slang
+// includes this file. The host resolves the source and the grid (virtual_detector.cpp), whose CPU oracle evaluates the
+// same samples in binary64. No camera enters a measurement, so moving the view changes no sample or value.
+// docs/development/render-graph-authoring.md, "Measure a field on a virtual detector", owns the model and its limits.
+//
+// The edge fields are Kouyoumjian and Pathak's, through EvaluateUtdUnboundedEdgeField (wave_utd_edge.slang);
+// wave_edge_diffraction.cpp cites the sources.
+
+/// Why a sample or cell holds no field, or that it does. Values are the LUDUS_DETECTOR_STATUS_* tags.
+enum class SceneDetectorStatus : uint32
+{
+    Unwritten = LUDUS_DETECTOR_STATUS_UNWRITTEN, ///< No pass wrote the record.
+    Measured = LUDUS_DETECTOR_STATUS_MEASURED, ///< The record holds a field.
+    SourceCount = LUDUS_DETECTOR_STATUS_SOURCE_COUNT, ///< The scene does not have exactly one lit light.
+    SourceKind = LUDUS_DETECTOR_STATUS_SOURCE_KIND, ///< The light is neither a point nor a directional light.
+    SourceExtent = LUDUS_DETECTOR_STATUS_SOURCE_EXTENT, ///< The light's disk or coherence width is not zero.
+    EdgeCapacity = LUDUS_DETECTOR_STATUS_EDGE_CAPACITY, ///< More half-planes than LUDUS_DETECTOR_MAX_EDGES.
+    VoxelGeometry = LUDUS_DETECTOR_STATUS_VOXEL_GEOMETRY, ///< The scene has a voxel grid, which no path tests.
+    UnmodelledGeometry = LUDUS_DETECTOR_STATUS_UNMODELLED_GEOMETRY, ///< Other geometry blocks a path.
+    MultipleDiffraction = LUDUS_DETECTOR_STATUS_MULTIPLE_DIFFRACTION, ///< Another half-plane blocks an edge path.
+    EdgePlane = LUDUS_DETECTOR_STATUS_EDGE_PLANE, ///< The source or the sample lies on a half-plane or its edge line.
+    NearEdge = LUDUS_DETECTOR_STATUS_NEAR_EDGE, ///< kL is below LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER.
+    PhasePrecision = LUDUS_DETECTOR_STATUS_PHASE_PRECISION, ///< Binary32 cannot resolve an edge path's phase.
+    QueryFailure = LUDUS_DETECTOR_STATUS_QUERY_FAILURE, ///< A visibility query failed.
+};
+/// The scene's detector (graphics::renderer::VirtualDetector). Lengths are in metres.
+struct SceneDetector
+{
+    float32x3 CenterWorld;
+    float32x3 AxisXWorld; ///< Unit axis of increasing columns.
+    float32x3 AxisYWorld; ///< Unit axis of increasing rows, perpendicular to AxisXWorld.
+    float32x2 SizeWorld; ///< Width along AxisXWorld and height along AxisYWorld.
+    uint32x2 Cells; ///< Columns and rows.
+    uint32 FootprintSamples; ///< Midpoint samples per axis of a cell; one samples its centre only.
+    float32 WavelengthWorld;
+    uint32x2 SourceId;
+    uint32x2 LightId; ///< Identity of the coherent source, zero without a supported one.
+    float32x3 LightWorld; ///< Position of a point light, or a directional light's unit propagation direction.
+    bool IsPlaneWave;
+    bool IsBlockOnly; ///< Geometry without a diffraction model blocks a path instead of leaving it unresolved.
+    SceneDetectorStatus Status; ///< Measured, or why every cell of this scene is unresolved.
+};
+/// One field sample, LUDUS_DETECTOR_SAMPLE_BYTES bytes: field and diffracted field, then the header.
+struct SceneDetectorSample
+{
+    float32x4 Fields;
+    uint32x4 Header;
+};
+/// One cell, LUDUS_DETECTOR_CELL_BYTES bytes; virtual_detector_layout.h owns the layout.
+struct SceneDetectorCell
+{
+    uint32x4 Field;
+    uint32x4 PositionWorld;
+    uint32x4 Diffracted;
+};
+/// The scene's detector. Returns false, leaving outDetector zero, for a scene without one.
+bool TryGetSceneDetector(SceneContext scene, out SceneDetector detector)
+{
+    detector = 0;
+    if (scene.Version != SCENE_INTERFACE_VERSION)
+        return false;
+    uint32 directory = GetVoxelDirectory(scene);
+    uint32 offset = asuint(SceneValue(directory).z);
+    if (offset == 0)
+        return false;
+    uint32 base = directory + offset;
+    float32x4 center = SceneValue(base);
+    float32x4 axisX = SceneValue(base + LUDUS_DETECTOR_AXIS_X_WORD);
+    float32x4 axisY = SceneValue(base + LUDUS_DETECTOR_AXIS_Y_WORD);
+    uint32x4 grid = asuint(SceneValue(base + LUDUS_DETECTOR_GRID_WORD));
+    uint32x4 identity = asuint(SceneValue(base + LUDUS_DETECTOR_IDENTITY_WORD));
+    detector.CenterWorld = center.xyz;
+    detector.WavelengthWorld = center.w;
+    detector.AxisXWorld = axisX.xyz;
+    detector.AxisYWorld = axisY.xyz;
+    detector.SizeWorld = float32x2(axisX.w, axisY.w);
+    detector.Cells = grid.xy;
+    detector.FootprintSamples = grid.z;
+    detector.IsBlockOnly = (grid.w & LUDUS_DETECTOR_OPTION_BLOCK_ONLY) != 0;
+    detector.IsPlaneWave = (grid.w & LUDUS_DETECTOR_OPTION_PLANE_WAVE) != 0;
+    uint32 status = (grid.w >> LUDUS_DETECTOR_OPTION_STATUS_SHIFT) & LUDUS_DETECTOR_OPTION_STATUS_MASK;
+    detector.Status = status == 0 ? SceneDetectorStatus::Measured : SceneDetectorStatus(status);
+    detector.SourceId = identity.xy;
+    detector.LightId = identity.zw;
+    detector.LightWorld = SceneValue(base + LUDUS_DETECTOR_SOURCE_WORD).xyz;
+    return true;
+}
+/// Cells of the detector. Cell index row * Cells.x + column starts at the corner opposite to both axes.
+uint32 GetSceneDetectorCellCount(SceneDetector detector)
+{
+    return detector.Cells.x * detector.Cells.y;
+}
+/// Field samples of one cell: its centre first, then its footprint's midpoints when there are several per axis.
+uint32 GetSceneDetectorCellSampleCount(SceneDetector detector)
+{
+    return detector.FootprintSamples > 1 ? 1 + detector.FootprintSamples * detector.FootprintSamples : 1;
+}
+/// World position of one sample of a cell, in metres.
+float32x3 GetSceneDetectorSamplePosition(SceneDetector detector, uint32 cellIndex, uint32 cellSample)
+{
+    float32x2 cell = float32x2(float32(cellIndex % detector.Cells.x), float32(cellIndex / detector.Cells.x));
+    float32x2 within = float32x2(0.5);
+    if (cellSample > 0)
+    {
+        uint32 index = cellSample - 1;
+        float32x2 step = float32x2(float32(index % detector.FootprintSamples), float32(index / detector.FootprintSamples));
+        within = (step + 0.5) / float32(detector.FootprintSamples);
+    }
+    float32x2 offsetWorld =
+        ((cell + within) / float32x2(float32(detector.Cells.x), float32(detector.Cells.y)) - 0.5) * detector.SizeWorld;
+    return detector.CenterWorld + detector.AxisXWorld * offsetWorld.x + detector.AxisYWorld * offsetWorld.y;
+}
+/// Largest magnitude of a position's coordinates.
+float32 MeasureCoordinateScale(float32x3 positionWorld)
+{
+    float32x3 magnitude = abs(positionWorld);
+    return max(magnitude.x, max(magnitude.y, magnitude.z));
+}
+/// The ray along a path between two points, shortened at both ends by marginWorld.
+Ray MakeSceneDetectorSegment(float32x3 beginWorld, float32x3 endWorld, float32 marginWorld)
+{
+    Ray segment = 0;
+    float32x3 deltaWorld = endWorld - beginWorld;
+    float32 distanceWorld = length(deltaWorld);
+    segment.OriginWorld = beginWorld;
+    segment.DirectionWorld = distanceWorld > 0 ? deltaWorld / distanceWorld : float32x3(0, 0, 1);
+    segment.MinDistanceWorld = marginWorld;
+    segment.MaxDistanceWorld = max(distanceWorld - marginWorld, marginWorld);
+    return segment;
+}
+/// The ray from a point back towards the scene's coherent source.
+Ray MakeSceneDetectorSourceSegment(SceneDetector detector, float32x3 beginWorld, float32 marginWorld)
+{
+    if (detector.IsPlaneWave == false)
+        return MakeSceneDetectorSegment(beginWorld, detector.LightWorld, marginWorld);
+    Ray segment = 0;
+    segment.OriginWorld = beginWorld;
+    segment.DirectionWorld = -detector.LightWorld;
+    segment.MinDistanceWorld = marginWorld;
+    segment.MaxDistanceWorld = SCENE_ANALYTIC_UNBOUNDED_DISTANCE;
+    return segment;
+}
+/// Whether geometry without a diffraction model blocks the segment: a mesh, a sphere or a plane. The half-planes are
+/// left out; the caller tests them as the screens they are. Spends one visibility query.
+SceneQuery TestSceneDetectorGeometry(SceneContext scene, inout RayQueryContext queries, Ray segment)
+{
+    uint32 count = GetAnalyticSurfaceCount(scene);
+    for (uint32 index = 0; index < count; ++index)
+    {
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        float32 distanceWorld;
+        float32x3 positionLocal;
+        if (surface.Kind != SceneAnalyticKind::HalfPlane &&
+            IntersectAnalyticSurface(surface = surface, ray = segment, maximumDistanceWorld = segment.MaxDistanceWorld, distanceWorld => distanceWorld, positionLocal => positionLocal) == true)
+            return SceneQuery::Surface;
+    }
+    SceneContext meshes = scene;
+    meshes.Representations = scene.Representations & (0xffffffff ^ SCENE_REPRESENTATION_ANALYTIC);
+    return TestRayVisibility(scene = meshes, queries <=> queries, segment = segment, exclusions = MakeScenePrimitiveExclusions());
+}
+/// Whether a half-plane other than surface `excluded` crosses the segment.
+bool IsSceneDetectorSegmentScreened(SceneContext scene, Ray segment, uint32 excluded)
+{
+    uint32 count = GetAnalyticSurfaceCount(scene);
+    for (uint32 index = 0; index < count; ++index)
+    {
+        if (index == excluded)
+            continue;
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        float32 distanceWorld;
+        float32x3 positionLocal;
+        if (surface.Kind == SceneAnalyticKind::HalfPlane &&
+            IntersectAnalyticSurface(surface = surface, ray = segment, maximumDistanceWorld = segment.MaxDistanceWorld, distanceWorld => distanceWorld, positionLocal => positionLocal) == true)
+            return true;
+    }
+    return false;
+}
+/// The unbounded edge of an analytic half-plane: its local Y axis, with the face towards local +X.
+UtdUnboundedEdge MakeSceneHalfPlaneEdge(SceneAnalyticSurface surface)
+{
+    UtdUnboundedEdge edge = 0;
+    edge.PointWorld = surface.OriginWorld;
+    edge.TangentWorld = normalize(surface.LocalToWorld * float32x3(0, 1, 0));
+    float32x3 faceWorld = surface.LocalToWorld * float32x3(1, 0, 0);
+    edge.FaceDirectionWorld = normalize(faceWorld - edge.TangentWorld * dot(faceWorld, edge.TangentWorld));
+    return edge;
+}
+/// Bound in radians on the binary32 rounding of an edge path's phase k Delta = kL |u + u'|^2 / 2 or less: each unit
+/// direction carries the rounding of coordinates of size coordinateScaleWorld seen from distances of at least L.
+float32 BoundSceneDetectorPhaseError(UtdUnboundedEdgeField edge, float32 coordinateScaleWorld, float32 wavelengthWorld)
+{
+    float32 distanceParameterWorld = edge.DistanceWavenumber * wavelengthWorld / (2 * PI);
+    float32 directionError =
+        LUDUS_DETECTOR_DIRECTION_ROUNDOFFS * LUDUS_DETECTOR_UNIT_ROUNDOFF * (coordinateScaleWorld / distanceParameterWorld + 1);
+    return 2 * sqrt(edge.DistanceWavenumber * edge.PathPhase) * directionError +
+        LUDUS_DETECTOR_PATH_ROUNDOFFS * LUDUS_DETECTOR_UNIT_ROUNDOFF * edge.PathPhase;
+}
+uint32 PackSceneDetectorHeader(SceneDetectorStatus status, uint32 flags)
+{
+    return LUDUS_DETECTOR_RECORD_REVISION | (uint32(status) << LUDUS_DETECTOR_HEADER_STATUS_SHIFT) | flags;
+}
+/// Status of a sample or cell header. Another record revision, as in zeroed memory, reads as Unwritten.
+SceneDetectorStatus GetSceneDetectorStatus(uint32 header)
+{
+    return (header & LUDUS_DETECTOR_HEADER_REVISION_MASK) == LUDUS_DETECTOR_RECORD_REVISION
+        ? SceneDetectorStatus((header >> LUDUS_DETECTOR_HEADER_STATUS_SHIFT) & LUDUS_DETECTOR_HEADER_STATUS_MASK)
+        : SceneDetectorStatus::Unwritten;
+}
+SceneDetectorSample MakeUnresolvedSceneDetectorSample(SceneDetectorStatus status)
+{
+    SceneDetectorSample result = 0;
+    result.Header.x = PackSceneDetectorHeader(status, 0);
+    return result;
+}
+/// The field at receiverWorld of the scene's one coherent source: the straight path, one when no half-plane crosses
+/// it, plus the field that each half-plane's unbounded edge diffracts once. The same half-planes decide the straight
+/// path and both legs of every edge path. Spends at most LUDUS_DETECTOR_VISIBILITY_QUERIES visibility queries. A
+/// sample that the model does not cover returns its reason and no field.
+SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene,
+                                              inout RayQueryContext queries,
+                                              SceneDetector detector,
+                                              float32x3 receiverWorld)
+{
+    if (detector.Status != SceneDetectorStatus::Measured)
+        return MakeUnresolvedSceneDetectorSample(detector.Status);
+    float32 coordinateScaleWorld =
+        max(MeasureCoordinateScale(receiverWorld), detector.IsPlaneWave == true ? 0 : MeasureCoordinateScale(detector.LightWorld));
+    float32x2 diffracted = float32x2(0);
+    bool isDirectVisible = true;
+    uint32 flags = 0;
+    uint32 count = GetAnalyticSurfaceCount(scene);
+    for (uint32 index = 0; index < count; ++index)
+    {
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        if (surface.Kind != SceneAnalyticKind::HalfPlane)
+            continue;
+        UtdUnboundedEdgeField edge = EvaluateUtdUnboundedEdgeField(MakeSceneHalfPlaneEdge(surface),
+                                                                   detector.LightWorld,
+                                                                   detector.LightWorld,
+                                                                   detector.IsPlaneWave,
+                                                                   receiverWorld,
+                                                                   detector.WavelengthWorld);
+        if (edge.IsValid == false)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::EdgePlane);
+        if (detector.IsPlaneWave == false && edge.DistanceWavenumber < LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::NearEdge);
+        float32 edgeScaleWorld = max(coordinateScaleWorld, MeasureCoordinateScale(edge.PointWorld));
+        if (BoundSceneDetectorPhaseError(edge, edgeScaleWorld, detector.WavelengthWorld) >
+            LUDUS_DETECTOR_MAXIMUM_PHASE_ERROR_RADIANS)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::PhasePrecision);
+        isDirectVisible = isDirectVisible == true && edge.IsDirectVisible == true;
+        float32 marginWorld = LUDUS_DETECTOR_SEGMENT_MARGIN * edgeScaleWorld;
+        Ray sourceLeg = MakeSceneDetectorSourceSegment(detector, edge.PointWorld, marginWorld);
+        Ray receiverLeg = MakeSceneDetectorSegment(edge.PointWorld, receiverWorld, marginWorld);
+        if (IsSceneDetectorSegmentScreened(scene, sourceLeg, index) == true ||
+            IsSceneDetectorSegmentScreened(scene, receiverLeg, index) == true)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::MultipleDiffraction);
+        SceneQuery blocked = TestSceneDetectorGeometry(scene = scene, queries <=> queries, segment = sourceLeg);
+        if (blocked == SceneQuery::Miss)
+            blocked = TestSceneDetectorGeometry(scene = scene, queries <=> queries, segment = receiverLeg);
+        if (blocked == SceneQuery::Failure)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::QueryFailure);
+        if (blocked == SceneQuery::Miss)
+        {
+            diffracted += edge.Field;
+        }
+        else
+        {
+            if (detector.IsBlockOnly == false)
+                return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::UnmodelledGeometry);
+            flags |= LUDUS_DETECTOR_HEADER_BLOCKED;
+        }
+    }
+    if (isDirectVisible == true)
+    {
+        Ray direct = MakeSceneDetectorSourceSegment(detector, receiverWorld, LUDUS_DETECTOR_SEGMENT_MARGIN * coordinateScaleWorld);
+        SceneQuery blocked = TestSceneDetectorGeometry(scene = scene, queries <=> queries, segment = direct);
+        if (blocked == SceneQuery::Failure)
+            return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::QueryFailure);
+        if (blocked == SceneQuery::Surface)
+        {
+            if (detector.IsBlockOnly == false)
+                return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::UnmodelledGeometry);
+            isDirectVisible = false;
+            flags |= LUDUS_DETECTOR_HEADER_BLOCKED;
+        }
+    }
+    SceneDetectorSample result = 0;
+    if (isDirectVisible == true)
+        flags |= LUDUS_DETECTOR_HEADER_DIRECT;
+    result.Fields = float32x4(diffracted + float32x2(isDirectVisible == true ? 1 : 0, 0), diffracted);
+    result.Header.x = PackSceneDetectorHeader(SceneDetectorStatus::Measured, flags);
+    return result;
+}
+/// Measure sample sampleIndex of the detector, where sampleIndex / GetSceneDetectorCellSampleCount is its cell. Launch
+/// a buffer-only scene pass of LUDUS_DETECTOR_MAX_SAMPLES work items and store each result at its index; the engine
+/// keeps no record. Returns a zero (Unwritten) sample past the last one and for a scene without a detector.
+SceneDetectorSample MeasureSceneDetectorSample(SceneContext scene, inout RayQueryContext queries, uint32 sampleIndex)
+{
+    SceneDetector detector;
+    SceneDetectorSample result = 0;
+    if (TryGetSceneDetector(scene = scene, detector => detector) == false)
+        return result;
+    uint32 cellSamples = GetSceneDetectorCellSampleCount(detector);
+    uint32 cellIndex = sampleIndex / cellSamples;
+    if (cellIndex >= GetSceneDetectorCellCount(detector))
+        return result;
+    float32x3 receiverWorld = GetSceneDetectorSamplePosition(detector, cellIndex, sampleIndex % cellSamples);
+    return MeasureSceneDetectorPoint(scene = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld);
+}
+/// Running sum of one cell's samples: begin from zero, add every sample in order, then call FinishSceneDetectorCell.
+struct SceneDetectorCellSum
+{
+    float32x4 CenterFields;
+    float32 Power;
+    uint32 PowerSamples;
+    uint32 Samples;
+    uint32 Flags;
+    SceneDetectorStatus Status; ///< The first sample's status that is not Measured.
+};
+void AddSceneDetectorSample(inout SceneDetectorCellSum sum, SceneDetectorSample sample)
+{
+    SceneDetectorStatus status = GetSceneDetectorStatus(sample.Header.x);
+    if (sum.Samples == 0 || sum.Status == SceneDetectorStatus::Measured)
+        sum.Status = status;
+    if (sum.Samples == 0)
+    {
+        sum.CenterFields = sample.Fields;
+        sum.Flags = sample.Header.x & LUDUS_DETECTOR_HEADER_DIRECT;
+    }
+    else
+    {
+        sum.Power += dot(sample.Fields.xy, sample.Fields.xy);
+        ++sum.PowerSamples;
+    }
+    sum.Flags |= sample.Header.x & LUDUS_DETECTOR_HEADER_BLOCKED;
+    ++sum.Samples;
+}
+/// The cell's record: the centre's fields and the mean |field|^2 over its footprint, or over the centre when that is
+/// its only sample. One unresolved sample leaves the whole cell unresolved, with zero fields and power.
+SceneDetectorCell FinishSceneDetectorCell(SceneContext scene, SceneDetector detector, uint32 cellIndex, SceneDetectorCellSum sum)
+{
+    SceneDetectorCell cell = 0;
+    float32x3 positionWorld = GetSceneDetectorSamplePosition(detector, cellIndex, 0);
+    cell.PositionWorld = uint32x4(asuint(positionWorld), detector.Cells.x | (detector.Cells.y << LUDUS_DETECTOR_EXTENT_ROWS_SHIFT));
+    cell.Diffracted.zw = scene.Generation;
+    if (sum.Status != SceneDetectorStatus::Measured)
+    {
+        cell.Field.w = PackSceneDetectorHeader(sum.Status, 0);
+        return cell;
+    }
+    float32 power = sum.PowerSamples > 0 ? sum.Power / float32(sum.PowerSamples) : dot(sum.CenterFields.xy, sum.CenterFields.xy);
+    cell.Field = uint32x4(asuint(sum.CenterFields.xy), asuint(power), PackSceneDetectorHeader(sum.Status, sum.Flags));
+    cell.Diffracted.xy = asuint(sum.CenterFields.zw);
+    return cell;
+}
+/// Where a ray meets the detector's window, from either side: the cell index and the distance in metres. The window is
+/// passive, so only a graph that draws it tests it. Returns false for a miss or a ray in the window's plane.
+bool TryIntersectSceneDetector(SceneDetector detector, Ray ray, out float32 distanceWorld, out uint32 cellIndex)
+{
+    distanceWorld = 0;
+    cellIndex = 0;
+    float32x3 normalWorld = cross(detector.AxisXWorld, detector.AxisYWorld);
+    float32 facing = dot(ray.DirectionWorld, normalWorld);
+    if (facing == 0)
+        return false;
+    float32 alongWorld = dot(detector.CenterWorld - ray.OriginWorld, normalWorld) / facing;
+    if ((alongWorld >= ray.MinDistanceWorld && alongWorld <= ray.MaxDistanceWorld) == false)
+        return false;
+    float32x3 offsetWorld = ray.OriginWorld + ray.DirectionWorld * alongWorld - detector.CenterWorld;
+    float32x2 window =
+        float32x2(dot(offsetWorld, detector.AxisXWorld), dot(offsetWorld, detector.AxisYWorld)) / detector.SizeWorld + 0.5;
+    if ((window.x >= 0 && window.x < 1 && window.y >= 0 && window.y < 1) == false)
+        return false;
+    uint32x2 cell = min(uint32x2(window * float32x2(float32(detector.Cells.x), float32(detector.Cells.y))), detector.Cells - uint32x2(1));
+    distanceWorld = alongWorld;
+    cellIndex = cell.y * detector.Cells.x + cell.x;
+    return true;
+}

@@ -6480,14 +6480,15 @@ larger magnitude per path and 0.5% of the CPU mean across paths.
 
 ### Trace analytic spheres and planes
 
-An analytic surface is an exact sphere or an unbounded plane. It has no mesh,
-so a silhouette has no facets and a plane has no edge. Scene query interface v2
+An analytic surface is an exact sphere, an unbounded plane or a half-plane. It has
+no mesh, so a silhouette has no facets, a plane has no edge and a half-plane has
+exactly one, without ends. Scene query interface v2
 finds analytic surfaces and triangles through the same calls
 ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684)). A tracer
 written for v2 needs no change to see them.
 
-**In the editor.** Choose **Add World Preset → Analytic Sphere** or **Analytic
-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
+**In the editor.** Choose **Add World Preset → Analytic Sphere**, **Analytic
+Plane** or **Analytic Half-Plane**, then follow [Place analytic surfaces](editor-workspace.md#place-analytic-surfaces).
 
 **In the package.** List the providers that the kernel's v2 queries use:
 
@@ -6523,11 +6524,12 @@ either surface may win from pixel to pixel. Move one of them slightly.
 | --- | --- |
 | Sphere | The local unit sphere. The transform's scale is the radius, and an uneven scale gives an ellipsoid. The outside is the front. |
 | Plane | Local z = 0, unbounded. The local +Z side is the front. |
+| Half-plane | The part of the plane with local x ≥ 0, including its edge. The edge is the local Y axis and is unbounded. |
 | Mirrored transform | Keeps the same front side. |
 | Ray parallel to a plane | Misses, also when the ray lies in the plane. |
 | Ray inside a sphere | Hits the far side, as a back face. |
-| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane. |
-| Bounds | A plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has a plane. |
+| Texture coordinates | Longitude and colatitude in [0, 1] on a sphere; local x and y on a plane or half-plane. |
+| Bounds | A plane or half-plane is outside the BVH and the scene's finite bounds. A shadow ray toward a directional light or the environment therefore searches 10<sup>12</sup> m when the scene has one. |
 | Self-intersection | `SpawnInteractionRay` offsets the origin by the hit's position error. Excluding a sphere also removes its far side, so leave it in the query for a ray that travels inside it. |
 
 Read a surface directly with `GetAnalyticSurfaceCount` and `GetAnalyticSurface`.
@@ -6564,6 +6566,125 @@ The `mixed_query` fixture (`tests/sdk_consumer/rg2/mixed_query`) builds one path
 tracer with next-event estimation and BSDF continuation against the BVH, the scan
 and both provider orders. An independent binary64 CPU oracle replays every query
 and every path vertex, and compares raw linear radiance.
+
+### Measure a field on a virtual detector
+
+A **virtual detector** is a passive rectangle in the scene. Each of its cells stores
+the complex field of one coherent light behind opaque half-planes, and the field's
+relative power. It is a measurement, separate from the picture: no camera, exposure
+or colour enters it ([issue 3689](https://github.com/The-Ludus-Project/Ludus/issues/3689)).
+
+**In the editor.** Follow
+[Measure a field on a virtual detector](editor-workspace.md#measure-a-field-on-a-virtual-detector)
+to set up a knife edge and read the result. The **Virtual detector — field behind
+half-planes** graph template (`virtual-detector`) measures on the GPU, and the
+Detector tab compares its cells with the CPU reference.
+
+**In C++.** Point `SceneShaderInputs::DetectorOrNull` at a `VirtualDetector`
+(`ludus/graphics/renderer/virtual_detector.hpp`). It sets the window's centre, two
+unit axes, size in metres, columns and rows, footprint samples and wavelength.
+`MeasureVirtualDetector` is the binary64 CPU reference.
+
+**In a shader.** `scene_shader.luslh` declares the same measurement for any ray graph
+whose providers include `Analytic`:
+
+| Function | Purpose |
+| --- | --- |
+| `TryGetSceneDetector(scene, out detector)` | The scene's detector; false without one |
+| `GetSceneDetectorCellCount`, `GetSceneDetectorCellSampleCount`, `GetSceneDetectorSamplePosition` | The sampling: cells, samples per cell and a sample's world position |
+| `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
+| `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
+| `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
+| `TryIntersectSceneDetector(detector, ray, out distanceWorld, out cellIndex)` | Find the cell under an inspection ray, for display |
+
+#### What a cell holds
+
+| Value | Meaning | Unit |
+| --- | --- | --- |
+| Field | Total field at the cell's centre, divided by the field that the unobstructed light would give there. Phase follows exp(−ikr), with k = 2π/λ | 1 |
+| Diffracted field | The edges' part of that field. The rest is the direct field, one or zero | 1 |
+| Relative power | Mean \|field\|² over the cell's footprint | 1 |
+| Position | World position of the cell's centre | m |
+| Status | **Measured**, or the reason that the cell is unresolved | |
+
+One footprint sample measures the power at the centre: a point sample. N footprint
+samples average N × N midpoints of the cell's area, which approaches the integrated
+relative power divided by that area as N grows. The complex field always belongs to
+the centre, because averaging a field over a cell would cancel its phase.
+
+The field at a sample is
+
+```text
+u = V + sum over half-planes h of u_h        relative power = |u|^2
+```
+
+`V` is one when no half-plane crosses the straight path and zero otherwise. `u_h` is
+the [UTD edge field](#utd-edge-diffraction-connections) of half-plane `h`, evaluated
+on its unbounded edge line. The same half-planes decide the straight path and both
+legs of every diffracted path. The terms add as complex numbers before squaring, so
+the field stays continuous where the straight path disappears.
+
+The half-planes are **absorbing**: `u_h` is the mean of the soft and hard perfect
+conductors' fields, in which the reflected terms cancel. On the shadow boundary of
+one half-plane a plane wave leaves one half of the field, so the relative power is
+one quarter.
+
+#### Unresolved cells
+
+A cell outside the model stores its reason and zero values. The template draws it
+magenta. Nothing replaces it with an RGB estimate.
+
+| Reason | Repair |
+| --- | --- |
+| Not exactly one lit light | Keep one light with a positive intensity |
+| The light is a spotlight, or has an angular radius or coherence width | Use a Point Light, or a Directional Light with both set to zero |
+| More than 4 half-planes | Remove or disable half-planes |
+| A voxel grid in the scene | Disable it: no path tests voxels |
+| A mesh, sphere or plane meets a path | Move it, or set **Other geometry** to **Block Only** (`VirtualDetectorGeometry::BlockOnly`). The path is then blocked without an edge field of its own, and the cell is marked |
+| Another half-plane blocks one leg | Separate the half-planes: the field needs diffraction by two edges in a row |
+| The light or the cell lies in a half-plane or on its edge | Move the detector or the light |
+| The light or the cell is too few wavelengths from an edge (kL < 10, point lights) | Move away from the edge or use a shorter wavelength |
+| Single-precision phase (GPU only) | Read the CPU value, move the scene closer to the origin or use a longer wavelength |
+
+A mesh blocks a path wherever it is, including outside the detector's outline and the
+inspection camera's view.
+
+#### Virtual detector limits
+
+- Half-planes are absorbing and thin. Conducting screens, wedges and reflected
+  fields are not measured.
+- Each path diffracts once, at half-planes only. Mesh edges block or reject; they
+  add no field. [Wave tracing](#utd-edge-diffraction-connections) diffracts at
+  finite mesh edges, with its adjacency and endpoint tests.
+- One detector and one coherent light per scene, at most 16,384 cells and 65,536
+  samples. The light's colour, intensity and range do not change relative values.
+  Emissive surfaces and the environment are not measured.
+- Do not add relative power to camera radiance. They have different units.
+- A detector is an editing and research tool. It is not cooked into games.
+
+#### Evidence for the virtual detector
+
+The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
+fields and powers with references that share no code with the renderer:
+
+- Sommerfeld's exact plane-wave solution, at four orientations of the edge, on both
+  sides of the shadow boundary, with one-quarter power on it.
+- Macdonald's exact point-source solution, within 0.012/(kL) of the field, where L
+  is the UTD distance parameter.
+- The Fresnel–Kirchhoff field of finite screens and of a slit. A screen's field
+  approaches the unbounded half-plane's as the screen grows.
+- The finite-edge operator that wave tracing uses, for a long mesh edge on the same
+  line.
+
+The GPU cases (`render_graph_virtual_detector_tests.cpp`) compare every cell of the
+installed template with the CPU reference, and repeat the measurement from another
+inspection camera, which must reproduce every record bit for bit. The
+[coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+The model follows Kouyoumjian and Pathak,
+[A Uniform Geometrical Theory of Diffraction for an Edge in a Perfectly Conducting Surface](https://doi.org/10.1109/PROC.1974.9651)
+(1974). [Analytic validation of the UTD operator](#analytic-validation-of-the-utd-operator)
+lists the sources of the exact solutions.
 
 ### Reuse engine shader functions
 
@@ -6780,7 +6901,7 @@ program limit is too small, the picker offers **Increase and apply**, showing th
 current and required counts. Approval raises `budgets.programs` to the required
 count together with the template; **Cancel** preserves the draft. Undo/Redo restores
 both changes, and **Save** publishes them together. Programs times target profiles
-beyond the supported 1024 target artifacts cannot be approved; that error names the
+beyond the supported 1536 target artifacts cannot be approved; that error names the
 counts and the canvas actions **Remove Unused Shaders** and **Delete Subgraph and Library**,
 or suggests reducing target profiles in the shader manifest. Other capacity failures
 still report the required repair.
@@ -7509,7 +7630,7 @@ for:
 | Boundary | `boundary` | An edge that diffracts |
 
 Each role takes objects of five classes: `Opaque`, `Masked`, `Transparent`,
-`Analytic` (the World's spheres and planes) and `Voxel` (its voxel grids). A
+`Analytic` (the World's spheres, planes and half-planes) and `Voxel` (its voxel grids). A
 Scene node can state which classes it supplies to each role:
 
 ```json
@@ -11808,7 +11929,7 @@ when that authored budget admits them; editor shader creation grows it as needed
 The configuration budget is at most 8. Target artifacts (registered programs
 multiplied by target profiles) and target pipelines (raster recipes multiplied by
 target profiles) follow from the manifest itself, so they have no authored budget:
-only the supported ceilings of 1024 target artifacts and 64 target pipelines bound
+only the supported ceilings of 1536 target artifacts and 64 target pipelines bound
 them, and the error names the counts to reduce. Source and package byte/file limits
 also apply. Manifests written by older tools may still carry `budgets.artifacts` and
 `budgets.pipelines`; the builder accepts and ignores them, and the editor removes them

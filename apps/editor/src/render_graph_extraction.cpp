@@ -300,6 +300,11 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     {
         extraction.Voxels.append(voxel.Instance);
     }
+    if (extraction.Scene.Detector.IsPresent() == true)
+    {
+        extraction.Detectors.append(extraction.Scene.Detector.Detector);
+        extraction.ShaderInputs.DetectorOrNull = extraction.Detectors.constData();
+    }
     extraction.ShaderInputs.Voxels = {extraction.Voxels.constData(), static_cast<usize>(extraction.Voxels.size())};
     extraction.ShaderInputs.AnalyticSurfaces = {extraction.AnalyticSurfaces.constData(),
                                                 static_cast<usize>(extraction.AnalyticSurfaces.size())};

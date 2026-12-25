@@ -3,6 +3,7 @@
 #include "internal/render_graph_ray_scene.h"
 #include "internal/scene_material_validation.h"
 #include "internal/scene_memory.h"
+#include "internal/virtual_detector.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -173,16 +174,20 @@ float32 PackIndex(uint32 value) noexcept
 
 // Store the inverse rows in cell units. The ray parameter stays in world metres under nonuniform scale.
 // Surface indices address ordinary materials, but no voxel enters the mesh light proposal table.
-Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
-                        usize wordCount,
-                        usize& inoutSurfaceIndex,
-                        ReferenceJob& inoutJob) noexcept
+// The detector's words follow the grids; its source is resolved from the caller's lights, whichever scene data the
+// pass selects.
+Status AppendVoxelDirectory(const RenderGraphSceneDescription& input,
+                            const VirtualDetectorSource& detectorSource,
+                            usize wordCount,
+                            usize& inoutSurfaceIndex,
+                            ReferenceJob& inoutJob) noexcept
 {
     const BorrowedView<const VoxelInstance> grids = input.Inputs.Voxels;
-    if (grids.IsEmpty() == true)
+    if (wordCount == 0)
     {
         return Status::Ready;
     }
+    const VirtualDetector* detectorOrNull = input.Inputs.DetectorOrNull;
     Array<math::Vector4>& words = inoutJob.VoxelWords;
     if (words.TryResize(wordCount) == false)
     {
@@ -250,6 +255,14 @@ Status AppendVoxelGrids(const RenderGraphSceneDescription& input,
             instance.Surface = &surface;
             instance.SourceId = grid.SourceId;
             instance.FirstTriangle = inoutJob.Scene.Triangles.GetSize();
+        }
+    }
+    if (detectorOrNull != nullptr)
+    {
+        words[0].Z = PackIndex(static_cast<uint32>(offset));
+        for (const math::Vector4& word : PackVirtualDetector(*detectorOrNull, detectorSource))
+        {
+            words[offset++] = word;
         }
     }
     return Status::Ready;
@@ -379,8 +392,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     constexpr usize MAX_SLOTS = content::render_graph_format::MAX_ITEMS;
     if (outJob.Get() != nullptr || input.Meshes.IsValid() == false || input.Items.IsValid() == false ||
         input.Inputs.Materials.IsValid() == false || input.Inputs.Lights.IsValid() == false ||
-        input.Inputs.Luminaires.IsValid() == false || input.Inputs.AnalyticSurfaces.IsValid() == false ||
-        input.Inputs.EnvironmentPixels.IsValid() == false ||
+        source.Inputs.Lights.IsValid() == false || input.Inputs.Luminaires.IsValid() == false ||
+        input.Inputs.AnalyticSurfaces.IsValid() == false || input.Inputs.EnvironmentPixels.IsValid() == false ||
         uint64(input.Inputs.EnvironmentWidth) * input.Inputs.EnvironmentHeight !=
             input.Inputs.EnvironmentPixels.GetSize() ||
         ((input.Inputs.EnvironmentWidth == 0) != (input.Inputs.EnvironmentHeight == 0)) ||
@@ -393,6 +406,15 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         input.Inputs.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
     {
         return Status::InvalidDescription;
+    }
+    if (input.Inputs.DetectorOrNull != nullptr)
+    {
+        diagnostics.DetectorError = ValidateVirtualDetector(*input.Inputs.DetectorOrNull);
+        if (diagnostics.DetectorError != VirtualDetectorError::None)
+        {
+            diagnostics.ErrorSourceId = input.Inputs.DetectorOrNull->SourceId;
+            return Status::InvalidDescription;
+        }
     }
     if (input.Inputs.AnalyticSurfaces.GetSize() > MAX_ANALYTIC_SURFACES)
     {
@@ -409,8 +431,11 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return Status::CapacityExceeded;
     }
-    usize voxelWords =
-        input.Inputs.Voxels.IsEmpty() == true ? 0 : 1 + input.Inputs.Voxels.GetSize() * LUDUS_VOXEL_GRID_WORDS;
+    // The detector's words follow the grids of the voxel directory, whose first word is needed to find them.
+    const usize detectorWords = input.Inputs.DetectorOrNull != nullptr ? usize{LUDUS_DETECTOR_SCENE_WORDS} : 0;
+    usize voxelWords = input.Inputs.Voxels.IsEmpty() == true && detectorWords == 0
+                           ? 0
+                           : 1 + input.Inputs.Voxels.GetSize() * LUDUS_VOXEL_GRID_WORDS + detectorWords;
     for (const VoxelInstance& grid : input.Inputs.Voxels)
     {
         if (grid.AssetOrNull == nullptr)
@@ -939,7 +964,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return status;
     }
-    status = AppendVoxelGrids(input, voxelWords, surfaceIndex, *candidate);
+    status =
+        AppendVoxelDirectory(input, ResolveVirtualDetectorSource(source.Inputs), voxelWords, surfaceIndex, *candidate);
     if (status != Status::Ready)
     {
         return status;
