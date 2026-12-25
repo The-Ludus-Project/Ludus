@@ -78,6 +78,9 @@ bool BuildTables(PreparedWorldContent& inoutContent) noexcept
         material.ColorTexture = GetTexture(scene, source.Texture);
         material.SurfaceTexture = GetTexture(scene, source.SurfaceTexture);
         material.EmissionTexture = GetTexture(scene, source.EmissionTexture);
+        material.TerrainColorAtlas = GetTexture(scene, source.TerrainColorAtlas);
+        material.TerrainSurfaceAtlas = GetTexture(scene, source.TerrainSurfaceAtlas);
+        material.TerrainControl = GetTexture(scene, source.TerrainControl);
         if (inoutContent.Materials.TryAdd(material) == false)
         {
             return false;

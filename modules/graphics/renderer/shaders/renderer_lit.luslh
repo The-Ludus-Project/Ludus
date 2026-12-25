@@ -23,6 +23,7 @@
 #include "foundation_math.luslh"
 #include "probe_volume_layout.luslh"
 #include "renderer_environment_layout.luslh"
+#include "terrain_layer_layout.luslh"
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
 // The mesh-light and sky visibility constants; the Slang libraries of the resolve read them from this module.
 #    include "deferred_layout.luslh"
@@ -225,7 +226,9 @@ struct Parameters
     // X, Y: primary and base-colour-tinted secondary highlight weights.
     // For an eye the mutually exclusive payload uses HairStrand = (-index, iris, limbus, depth)
     // and HairHighlights.x = wetness. Opaque projected rock uses XYZ for World origin and
-    // positive W for inverse repeat metres. All other materials leave W zero.
+    // positive W for inverse repeat metres. A layered terrain uses XYZ for World origin and W = -1, with
+    // HairStrand.yzw = (grid cells X, grid cells Z, cells per patch), SkinScattering.xyz = (inverse control width,
+    // inverse control height, inverse atlas height) and UvTransform.xy = macro tint size. All other materials leave W zero.
     float32x4 HairHighlights;
     // XYZ: a skin material's linear RGB scattering distance in metres. W: its one-based skin profile slot
     // (DEFERRED_MAX_SKIN_PROFILES), or zero for every other material.
@@ -1297,6 +1300,25 @@ struct CliffSample
     float32 Metallic;
 };
 
+// Whiteout blends of a tangent normal sampled on the plane facing each axis, for the face `sign` selects.
+float32x3 ProjectNormalX(in float32x3 normalWorld, in float32 sign, in float32x3 normalTangent)
+{
+    return float32x3(normalWorld.x * normalTangent.z, normalWorld.y + normalTangent.y,
+                     normalWorld.z - sign * normalTangent.x);
+}
+
+float32x3 ProjectNormalY(in float32x3 normalWorld, in float32 sign, in float32x3 normalTangent)
+{
+    return float32x3(normalWorld.x + sign * normalTangent.x, normalWorld.y * normalTangent.z,
+                     normalWorld.z - normalTangent.y);
+}
+
+float32x3 ProjectNormalZ(in float32x3 normalWorld, in float32 sign, in float32x3 normalTangent)
+{
+    return float32x3(normalWorld.x + sign * normalTangent.x, normalWorld.y + normalTangent.y,
+                     normalWorld.z * normalTangent.z);
+}
+
 CliffSample SampleCliffPlane(in float32x2 uv)
 {
     float32x4 texel = material.Options.y < 0 ? surfaceTexture.Sample(colorSampler, uv)
@@ -1328,12 +1350,9 @@ void SampleCliff(in Varying input, inout float32x3 normalWorld, out float32x4 co
     CliffSample x = SampleCliffPlane(float32x2(-signX * point.z, point.y));
     CliffSample y = SampleCliffPlane(float32x2(signY * point.x, -point.z));
     CliffSample z = SampleCliffPlane(float32x2(signZ * point.x, point.y));
-    float32x3 xWorld = float32x3(inputNormalWorld.x * x.NormalTangent.z,
-                                 inputNormalWorld.y + x.NormalTangent.y, inputNormalWorld.z - signX * x.NormalTangent.x);
-    float32x3 yWorld = float32x3(inputNormalWorld.x + signY * y.NormalTangent.x,
-                                 inputNormalWorld.y * y.NormalTangent.z, inputNormalWorld.z - y.NormalTangent.y);
-    float32x3 zWorld = float32x3(inputNormalWorld.x + signZ * z.NormalTangent.x,
-                                 inputNormalWorld.y + z.NormalTangent.y, inputNormalWorld.z * z.NormalTangent.z);
+    float32x3 xWorld = ProjectNormalX(inputNormalWorld, signX, x.NormalTangent);
+    float32x3 yWorld = ProjectNormalY(inputNormalWorld, signY, y.NormalTangent);
+    float32x3 zWorld = ProjectNormalZ(inputNormalWorld, signZ, z.NormalTangent);
     float32x3 blendedWorld = xWorld * weights.x + yWorld * weights.y + zWorld * weights.z;
     normalWorld = dot(blendedWorld, blendedWorld) > 0 ? NormalizeOrZero(blendedWorld) : inputNormalWorld;
     color = (x.Color * weights.x + y.Color * weights.y + z.Color * weights.z) * material.Tint;
@@ -1343,6 +1362,209 @@ void SampleCliff(in Varying input, inout float32x3 normalWorld, out float32x4 co
     }
     roughness = dot(weights, float32x3(x.Roughness, y.Roughness, z.Roughness));
     metallic = dot(weights, float32x3(x.Metallic, y.Metallic, z.Metallic));
+}
+
+// Layered terrain. The colour slot holds the layers' base-colour tiles, the surface slot their packed surface tiles and
+// the emission slot the control image (terrain_layer_layout.h): layer records, patch palettes, weights and macro tint.
+// docs/architecture/terrain.md ("Layered materials in World") records the blend and its references.
+// A projection whose normalized normal^4 weight is below this share contributes nothing, so most slopes read one or two
+// planes. Subtracting the share keeps the remaining weights continuous where a plane enters.
+static const float32 TERRAIN_PROJECTION_CUTOFF = 0.01;
+static const float32 TERRAIN_BYTE = 255.0;
+// Smallest squared pixel footprint in square metres the level selection distinguishes.
+static const float32 TERRAIN_MIN_FOOTPRINT_SQUARED = 1.0e-20;
+
+struct TerrainLayer
+{
+    // Slot of the layer in both atlases.
+    uint32 Slot;
+    uint32 Projection;
+    float32 InverseRepeatMetres;
+    float32 NormalScale;
+    float32x3 MeanColor;
+    float32 MeanRoughness;
+    float32 MeanMetallic;
+};
+
+struct TerrainTexels
+{
+    float32x3 Color;
+    float32x3 NormalWorld;
+    float32 Roughness;
+    float32 Metallic;
+};
+
+float32x4 LoadTerrainControl(in uint32 column, in uint32 row)
+{
+    return emissionTexture.Load(int32x3(int32(column), int32(row), 0));
+}
+
+float32x3 DecodeTerrainColor(in float32x3 encoded)
+{
+    return float32x3(DecodeSrgb(encoded.x), DecodeSrgb(encoded.y), DecodeSrgb(encoded.z));
+}
+
+TerrainLayer LoadTerrainLayer(in uint32 slot)
+{
+    uint32 column = slot * LUDUS_TERRAIN_CONTROL_LAYER_TEXELS;
+    float32x4 mapping = LoadTerrainControl(column, LUDUS_TERRAIN_CONTROL_LAYER_ROW) * TERRAIN_BYTE;
+    float32x4 mean = LoadTerrainControl(column + 1, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
+    TerrainLayer layer = 0;
+    layer.Slot = slot;
+    layer.Projection = uint32(mapping.w + 0.5);
+    layer.InverseRepeatMetres = float32(LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE) /
+        max(round(mapping.x) + round(mapping.y) * 256.0, 1.0);
+    layer.NormalScale = mapping.z / float32(LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS);
+    layer.MeanColor = DecodeTerrainColor(mean.rgb);
+    layer.MeanRoughness = mean.a;
+    layer.MeanMetallic = LoadTerrainControl(column + 2, LUDUS_TERRAIN_CONTROL_LAYER_ROW).x;
+    return layer;
+}
+
+// One tile read at world coordinates in metres on a projection plane, with that plane's coordinate derivatives. The
+// level comes from the derivatives, never from the wrapped tile coordinate, so a repeat edge selects no coarse level.
+// Past the last level the gutter covers, the tile fades to its stored mean and is then not read at all.
+CliffSample SampleTerrainTile(in TerrainLayer layer, in float32x2 positionPlane, in float32x2 derivativeX,
+                              in float32x2 derivativeY)
+{
+    float32 footprint = max(dot(derivativeX, derivativeX), dot(derivativeY, derivativeY));
+    float32 level = material.Options.y >= 0
+        ? material.Options.y
+        : 0.5 * log2(max(footprint, TERRAIN_MIN_FOOTPRINT_SQUARED)) +
+        log2(float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS) * layer.InverseRepeatMetres);
+    float32 fade = saturate((level - float32(LUDUS_TERRAIN_LAYER_MAX_LEVEL)) / float32(LUDUS_TERRAIN_LAYER_FADE_LEVELS));
+    CliffSample result = 0;
+    result.Color = float32x4(layer.MeanColor, 1);
+    result.NormalTangent = float32x3(0, 0, 1);
+    result.Roughness = layer.MeanRoughness;
+    result.Metallic = layer.MeanMetallic;
+    if (fade < 1)
+    {
+        float32x2 slotTexel = float32x2(float32(layer.Slot % LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS),
+                                        float32(layer.Slot / LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS)) *
+            float32(LUDUS_TERRAIN_LAYER_SLOT_TEXELS);
+        float32x2 positionTexel = slotTexel + float32(LUDUS_TERRAIN_LAYER_GUTTER_TEXELS) +
+            frac(positionPlane * layer.InverseRepeatMetres) * float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS);
+        float32x2 uv = positionTexel *
+            float32x2(1.0 / float32(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH), material.SkinScattering.z);
+        float32 readLevel = clamp(level, 0.0, float32(LUDUS_TERRAIN_LAYER_MAX_LEVEL));
+        SurfaceParameters parameters =
+            DecodeSurfaceParameters(surfaceTexture.SampleLevel(colorSampler, uv, readLevel), 1, 1, layer.NormalScale);
+        result.Color = lerp(colorTexture.SampleLevel(colorSampler, uv, readLevel), result.Color, fade);
+        result.NormalTangent = lerp(parameters.NormalTangent, result.NormalTangent, fade);
+        result.Roughness = lerp(parameters.Roughness, result.Roughness, fade);
+        result.Metallic = lerp(parameters.Metallic, result.Metallic, fade);
+    }
+    return result;
+}
+
+void AccumulateTerrainTile(in CliffSample tile, in float32x3 normalWorld, in float32 weight,
+                           inout TerrainTexels accumulated)
+{
+    accumulated.Color += tile.Color.rgb * weight;
+    accumulated.NormalWorld += normalWorld * weight;
+    accumulated.Roughness += tile.Roughness * weight;
+    accumulated.Metallic += tile.Metallic * weight;
+}
+
+// Bilinear read inside one control region. The half-texel clamp keeps neighbouring regions out of the footprint.
+float32x4 SampleTerrainControl(in float32x2 originTexel, in float32x2 positionTexel, in float32x2 sizeTexel)
+{
+    float32x2 clampedTexel = clamp(positionTexel, float32x2(0.5), sizeTexel - 0.5);
+    return emissionTexture.SampleLevel(colorSampler, (originTexel + clampedTexel) * material.SkinScattering.xy, 0);
+}
+
+void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in float32x3 derivativeYWorld,
+                         inout float32x3 normalWorld, out float32x4 color, out float32 roughness, out float32 metallic)
+{
+    float32x3 inputNormalWorld = normalWorld;
+    float32x2 cells = material.HairStrand.yz;
+    float32 cellsPerPatch = material.HairStrand.w;
+    float32x2 patches = floor(cells / cellsPerPatch + 0.5);
+    float32x2 positionGrid = saturate(input.TexcoordUv) * cells;
+    float32x2 patch = min(floor(positionGrid / cellsPerPatch), patches - 1);
+    float32 samplesPerPatch = cellsPerPatch + 1;
+    // Texel centres hold grid samples, and both patches of an edge store its samples.
+    float32x4 weights = SampleTerrainControl(
+        float32x2(0, float32(LUDUS_TERRAIN_CONTROL_WEIGHT_ROW)) + patch * samplesPerPatch,
+        positionGrid - patch * cellsPerPatch + 0.5,
+        float32x2(samplesPerPatch));
+    float32 weightTotal = weights.x + weights.y + weights.z + weights.w;
+    float32x4 palette =
+        LoadTerrainControl(uint32(patch.y * patches.x + patch.x + 0.5), LUDUS_TERRAIN_CONTROL_PALETTE_ROW) * TERRAIN_BYTE;
+
+    float32x3 square = inputNormalWorld * inputNormalWorld;
+    float32x3 cliffWeights = square * square;
+    float32 cliffTotal = cliffWeights.x + cliffWeights.y + cliffWeights.z;
+    cliffWeights = cliffTotal > 0 ? cliffWeights / cliffTotal : float32x3(0, 1, 0);
+    cliffWeights = max(cliffWeights - TERRAIN_PROJECTION_CUTOFF, float32x3(0));
+    cliffWeights /= cliffWeights.x + cliffWeights.y + cliffWeights.z;
+    float32x3 position = input.PositionWorld + material.HairHighlights.xyz;
+    float32 signX = inputNormalWorld.x < 0 ? -1.0 : 1.0;
+    float32 signY = inputNormalWorld.y < 0 ? -1.0 : 1.0;
+    float32 signZ = inputNormalWorld.z < 0 ? -1.0 : 1.0;
+
+    TerrainTexels blended = 0;
+    for (uint32 channel = 0; channel < LUDUS_TERRAIN_LAYER_CHANNELS; ++channel)
+    {
+        float32 weight = weights[channel] / max(weightTotal, 1.0 / TERRAIN_BYTE);
+        uint32 entry = uint32(palette[channel] + 0.5);
+        if (weight <= 0 || entry == 0)
+        {
+            continue;
+        }
+        TerrainLayer layer = LoadTerrainLayer(entry - 1);
+        float32x3 planeWeights =
+            (layer.Projection == LUDUS_TERRAIN_LAYER_PROJECTION_CLIFF ? cliffWeights : float32x3(0, 1, 0)) * weight;
+        // The planes and their signs match SampleCliff: (-Z,Y), (X,-Z) and (X,Y) on positive faces.
+        if (planeWeights.x > 0)
+        {
+            CliffSample tile = SampleTerrainTile(layer,
+                                                 float32x2(-signX * position.z, position.y),
+                                                 derivativeXWorld.zy,
+                                                 derivativeYWorld.zy);
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalX(inputNormalWorld, signX, tile.NormalTangent),
+                                  weight       = planeWeights.x,
+                                  accumulated <=> blended);
+        }
+        if (planeWeights.y > 0)
+        {
+            CliffSample tile = SampleTerrainTile(layer,
+                                                 float32x2(signY * position.x, -position.z),
+                                                 derivativeXWorld.xz,
+                                                 derivativeYWorld.xz);
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalY(inputNormalWorld, signY, tile.NormalTangent),
+                                  weight       = planeWeights.y,
+                                  accumulated <=> blended);
+        }
+        if (planeWeights.z > 0)
+        {
+            CliffSample tile = SampleTerrainTile(layer,
+                                                 float32x2(signZ * position.x, position.y),
+                                                 derivativeXWorld.xy,
+                                                 derivativeYWorld.xy);
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalZ(inputNormalWorld, signZ, tile.NormalTangent),
+                                  weight       = planeWeights.z,
+                                  accumulated <=> blended);
+        }
+    }
+
+    // The macro tint varies over the whole terrain; its alpha is the layers' share over the terrain's bed colour.
+    float32x2 macroSize = material.UvTransform.xy;
+    float32x4 macro = SampleTerrainControl(
+        float32x2(0, float32(LUDUS_TERRAIN_CONTROL_WEIGHT_ROW) + patches.y * samplesPerPatch),
+        saturate(input.TexcoordUv) * macroSize,
+        macroSize);
+    float32x3 layered = blended.Color * macro.rgb * (TERRAIN_BYTE / float32(LUDUS_TERRAIN_MACRO_NEUTRAL));
+    float32x4 bed = LoadTerrainControl(LUDUS_TERRAIN_CONTROL_BED_TEXEL, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
+    float32x3 blendedNormal = lerp(inputNormalWorld, blended.NormalWorld, macro.a);
+    normalWorld = dot(blendedNormal, blendedNormal) > 0 ? NormalizeOrZero(blendedNormal) : inputNormalWorld;
+    color = float32x4(saturate(lerp(DecodeTerrainColor(bed.rgb), layered, macro.a)) * material.Tint.rgb, 1);
+    roughness = max(lerp(bed.a, blended.Roughness, macro.a), 0.045);
+    metallic = blended.Metallic * macro.a;
 }
 #    endif
 SurfaceSample SampleMaterial(in Varying input)
@@ -1366,7 +1588,17 @@ SurfaceSample SampleMaterial(in Varying input)
     float32 metallic = material.Pbr.x;
     float32 roughness = material.Pbr.y;
 #    if LUDUS_AUTHORED_INPUTS != 0 && LUDUS_SURFACE_FIDELITY != 0
-    if (material.HairHighlights.w > 0)
+    if (material.HairHighlights.w < 0)
+    {
+        SampleTerrainLayers(input            = input,
+                            derivativeXWorld = positionDerivativeXWorld,
+                            derivativeYWorld = positionDerivativeYWorld,
+                            normalWorld     <=> normalWorld,
+                            color            => baseColor,
+                            roughness        => roughness,
+                            metallic         => metallic);
+    }
+    else if (material.HairHighlights.w > 0)
     {
         SampleCliff(input        = input,
                     normalWorld <=> normalWorld,
@@ -2052,6 +2284,12 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         }
 #if LUDUS_DEBUG_VIEW != 0
         int32 debugView = int32(material.Options.w + 0.5);
+        if (debugView == int32(MATERIAL_DEBUG_VIEW_BASE_COLOR))
+        {
+            // Already linear, so only the presentation's tone curve is undone.
+            return float32x4(
+                InvertPbrNeutral(min(max(baseColor.rgb, float32x3(0)), float32x3(DEBUG_DISPLAY_LINEAR_LIMIT))), 1);
+        }
         if (debugView != int32(MATERIAL_DEBUG_VIEW_NONE))
         {
             return float32x4(EncodeDebugDisplay(

@@ -149,10 +149,16 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         material.ColorTexture = getTexture(source.Texture);
         material.SurfaceTexture = getTexture(source.SurfaceTexture);
         material.EmissionTexture = getTexture(source.EmissionTexture);
+        material.TerrainColorAtlas = getTexture(source.TerrainColorAtlas);
+        material.TerrainSurfaceAtlas = getTexture(source.TerrainSurfaceAtlas);
+        material.TerrainControl = getTexture(source.TerrainControl);
         material.HasError = source.HasUnresolvedMaterial == true || source.Tint.W != 1 ||
                             source.Texture >= extraction.Scene.Textures.size() ||
                             source.SurfaceTexture >= extraction.Scene.Textures.size() ||
-                            source.EmissionTexture >= extraction.Scene.Textures.size();
+                            source.EmissionTexture >= extraction.Scene.Textures.size() ||
+                            source.TerrainColorAtlas >= extraction.Scene.Textures.size() ||
+                            source.TerrainSurfaceAtlas >= extraction.Scene.Textures.size() ||
+                            source.TerrainControl >= extraction.Scene.Textures.size();
         extraction.Materials.append(material);
     }
     uint32 untexturedMaterial = renderer::DEFAULT_SCENE_MATERIAL;

@@ -1,9 +1,10 @@
 #include "internal/render_graph_scene_domains_editor.h"
+#include "design_tokens.h"
 
+#include "internal/flow_layout.h"
 #include "internal/render_graph_scene_domains.h"
 
 #include <QCheckBox>
-#include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -16,11 +17,7 @@ using namespace foundation;
 namespace format = content::render_graph_format;
 namespace
 {
-constexpr int32 CLASSES_PER_ROW = 2;
-constexpr int32 ROWS_PER_ROLE = 1 + (static_cast<int32>(format::SCENE_CLASS_COUNT) + 1) / CLASSES_PER_ROW;
 constexpr int32 CLASS_INDENT = 12;
-/// Gap between columns that still fits the narrowest Properties dock.
-constexpr int32 COLUMN_SPACING = 4;
 
 QString DescribeIntent(uint32 intent)
 {
@@ -60,16 +57,9 @@ RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
     setProperty("renderGraphField", QString::fromLatin1(RENDER_GRAPH_SCENE_DOMAINS_FIELD));
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    QGridLayout* grid = new QGridLayout;
-    grid->setHorizontalSpacing(COLUMN_SPACING);
-    grid->setColumnMinimumWidth(0, CLASS_INDENT);
-    grid->setColumnStretch(1, 1);
-    grid->setColumnStretch(2, 1);
-    layout->addLayout(grid);
     for (usize roleIndex = 0; roleIndex < format::SCENE_ROLE_COUNT; ++roleIndex)
     {
         const format::SceneRole role = static_cast<format::SceneRole>(roleIndex);
-        const int32 firstRow = static_cast<int32>(roleIndex) * ROWS_PER_ROLE;
         QCheckBox* declared = new QCheckBox(GetSceneRoleName(role), this);
         declared->setObjectName(QStringLiteral("renderGraphSceneRole_") + GetSceneRoleField(role));
         declared->setToolTip(DescribeSceneRole(role) +
@@ -77,8 +67,13 @@ RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
         connect(declared, &QCheckBox::clicked, this, [this, role](bool isDeclared) {
             edit(DeclareSceneRole(mIntent, role, isDeclared));
         });
-        grid->addWidget(declared, firstRow, 0, 1, 1 + CLASSES_PER_ROW);
+        layout->addWidget(declared);
         mRoles[roleIndex] = declared;
+        // The classes wrap: how many fit a row in the narrowest Properties dock depends on the platform's font.
+        FlowLayout* classes = new FlowLayout(nullptr, design::SPACING_EXTRA_SMALL);
+        classes->SetKeepsNaturalWidths(true);
+        classes->setContentsMargins(CLASS_INDENT, 0, 0, 0);
+        layout->addLayout(classes);
         for (usize classIndex = 0; classIndex < format::SCENE_CLASS_COUNT; ++classIndex)
         {
             const format::SceneClass sceneClass = static_cast<format::SceneClass>(classIndex);
@@ -97,9 +92,7 @@ RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
                                                     "diffract light at them. Include them as Blocker to keep their "
                                                     "shadows."));
             }
-            grid->addWidget(included,
-                            firstRow + 1 + static_cast<int32>(classIndex) / CLASSES_PER_ROW,
-                            1 + static_cast<int32>(classIndex) % CLASSES_PER_ROW);
+            classes->addWidget(included);
             mClasses[roleIndex][classIndex] = included;
         }
     }

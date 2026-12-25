@@ -115,6 +115,9 @@ SceneShaderMaterial SelectSceneMaterial(const SceneShaderMaterial& source, uint3
         material.IsAlphaMasked = false;
         material.CliffRepeatMetres = 0;
         material.CliffOriginWorld = {};
+        material.TerrainControl = {};
+        material.TerrainColorAtlas = {};
+        material.TerrainSurfaceAtlas = {};
     }
     return material;
 }
@@ -558,7 +561,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         const SceneShaderMaterial material = SelectSceneMaterial(input.Inputs.Materials[i], input.SceneData);
         // Projection is available only on the authored raster path. Never freeze a UV approximation.
-        if (material.CliffRepeatMetres != 0)
+        if (material.CliffRepeatMetres != 0 || material.TerrainControl.Bytes != nullptr)
         {
             diagnostics.ErrorBindings = 1;
             diagnostics.ErrorMaterial = static_cast<uint32>(i);

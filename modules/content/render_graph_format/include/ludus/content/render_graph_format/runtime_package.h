@@ -218,6 +218,8 @@ inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 54;
 inline constexpr foundation::uint32 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55;
 /// First package carrying the scene intent and service words of each pass.
 inline constexpr foundation::uint32 SCENE_DOMAIN_PACKAGE_VERSION = 56;
+/// First package whose authored lit stages sample layered terrain materials.
+inline constexpr foundation::uint32 TERRAIN_LAYER_PACKAGE_VERSION = 57;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

@@ -33,6 +33,8 @@ public:
     /// The World's project-relative path as the editor prepared it; empty for a snapshot without one.
     [[nodiscard]] std::string_view GetSource() const noexcept;
     [[nodiscard]] bool HasAnimatedAtmosphere() const noexcept;
+    /// Whether the World has a loop or zones to play.
+    [[nodiscard]] bool HasAmbience() const noexcept;
     [[nodiscard]] bool SampleEarthSky(foundation::float64 utcDays) noexcept;
     [[nodiscard]] bool BuildView(const graphics::rhi::FrameTarget& target,
                                  foundation::float64 elapsed,

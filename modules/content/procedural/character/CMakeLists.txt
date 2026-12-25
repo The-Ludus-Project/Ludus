@@ -9,13 +9,17 @@ add_library(ludus_procedural_character STATIC
     src/human_face_evaluation.cpp
     src/human_face_model.cpp
     src/human_family.cpp
+    src/human_hair.cpp
+    src/human_hair_fit.cpp
+    src/human_hair_model.cpp
     src/human_mesh.cpp
     src/human_motion.cpp
     src/human_motion_evaluation.cpp
     src/human_rig.cpp
     src/human_rig_bytes.cpp
     src/human_rig_evaluation.cpp
-    src/human_rig_model.cpp)
+    src/human_rig_model.cpp
+    src/human_slot_mesh.cpp)
 add_library(Ludus::ProceduralCharacter ALIAS ludus_procedural_character)
 set_target_properties(ludus_procedural_character PROPERTIES EXPORT_NAME ProceduralCharacter)
 target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
@@ -24,6 +28,7 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/human_body.h
         include/ludus/content/procedural/character/human_face.h
         include/ludus/content/procedural/character/human_family.h
+        include/ludus/content/procedural/character/human_hair.h
         include/ludus/content/procedural/character/human_motion.h
         include/ludus/content/procedural/character/human_rig.h)
 target_link_libraries(ludus_procedural_character
@@ -40,7 +45,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(ludus_inspect_human PRIVATE Ludus::ProceduralCharacter Ludus::FoundationLogging)
     ludus_apply_project_defaults(ludus_inspect_human)
     # Cooks an appearance and writes the glTF, textures and record that World imports.
-    add_executable(ludus_export_human src/export_human.cpp src/human_export.cpp "$<TARGET_OBJECTS:ludus_png_encoder>")
+    add_executable(ludus_export_human src/export_files.cpp src/export_hair.cpp src/export_human.cpp src/human_export.cpp
+        "$<TARGET_OBJECTS:ludus_png_encoder>")
     target_include_directories(ludus_export_human PRIVATE "${PROJECT_SOURCE_DIR}/modules/content/png/src")
     target_link_libraries(ludus_export_human PRIVATE Ludus::ProceduralCharacter Ludus::FoundationLogging
         Ludus::FoundationParsingJson)
@@ -60,14 +66,36 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         COMMAND "${Python3_EXECUTABLE}" -B "${ludus_human_surface_generator}" --check)
     set_tests_properties(ludus_human_surfaces_current PROPERTIES
         LABELS "unit;content;procedural;generated-source" TIMEOUT 120)
+    # The H4 hair library, its parts and strand maps are generated from the H3 surface; stale output fails here.
+    set(ludus_human_hair_generator "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_hair.py")
+    add_custom_target(ludus_generate_human_hair
+        COMMAND "${Python3_EXECUTABLE}" -B "${ludus_human_hair_generator}"
+        COMMENT "Regenerating the neutral human's hair library"
+        VERBATIM)
+    add_test(NAME ludus_human_hair_current
+        COMMAND "${Python3_EXECUTABLE}" -B "${ludus_human_hair_generator}" --check)
+    set_tests_properties(ludus_human_hair_current PROPERTIES
+        LABELS "unit;content;procedural;generated-source" TIMEOUT 120)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_procedural_character_tests tests/human_appearance_tests.cpp tests/human_body_tests.cpp tests/human_face_tests.cpp tests/human_family_tests.cpp tests/human_motion_tests.cpp tests/human_rig_tests.cpp)
+    add_executable(ludus_procedural_character_tests tests/human_appearance_tests.cpp tests/human_body_tests.cpp tests/human_face_tests.cpp tests/human_family_tests.cpp tests/human_hair_tests.cpp tests/human_motion_tests.cpp tests/human_rig_tests.cpp)
     target_link_libraries(ludus_procedural_character_tests PRIVATE Ludus::ProceduralCharacter Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_procedural_character_tests)
     ludus_enable_test_exceptions(ludus_procedural_character_tests)
-    add_test(NAME ludus_procedural_character_tests COMMAND ludus_procedural_character_tests
+    # The hair cases measure thousands of cards per cook, so they run under their own deadline.
+    add_test(NAME ludus_procedural_character_tests COMMAND ludus_procedural_character_tests "~[hair]"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
-    set_tests_properties(ludus_procedural_character_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120)
+    add_test(NAME ludus_human_hair_tests COMMAND ludus_procedural_character_tests "[hair]"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
+    set_tests_properties(ludus_procedural_character_tests PROPERTIES
+        LABELS "unit;content;procedural" TIMEOUT 120)
+    # ASan and UBSan run the hair cases about 10 times slower: 13 s became 131-213 s on a laptop
+    # whose development run takes almost twice as long as the pull request runner's (7 s).
+    set(human_hair_timeout_seconds 120)
+    if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(human_hair_timeout_seconds 300)
+    endif()
+    set_tests_properties(ludus_human_hair_tests PROPERTIES
+        LABELS "unit;content;procedural" TIMEOUT ${human_hair_timeout_seconds})
     # The H5 rig, skin and motion documents are generated from the neutral mesh.
     add_custom_target(ludus_generate_human_rig
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_rig.py"

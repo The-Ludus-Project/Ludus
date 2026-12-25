@@ -458,6 +458,18 @@ void ViewportObjectInteraction::SetTerrainWaterLines(const QString& key, const Q
     mTerrainWaterLinesMesh = lines;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetTerrainLandformLines(const QString& key,
+                                                        const QList<QList<math::Vector3>>& linesMesh)
+{
+    const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
+    if (mTerrainLandformKey == key && mTerrainLandformLinesMesh == lines)
+    {
+        return;
+    }
+    mTerrainLandformKey = key;
+    mTerrainLandformLinesMesh = lines;
+    Q_EMIT Changed();
+}
 void ViewportObjectInteraction::SetTerrainRouteLines(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
 {
     const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
@@ -569,6 +581,14 @@ void ViewportObjectInteraction::SetTerrainBrush(const QString& key,
     mShouldPickTerrainHeight = shouldPickHeight;
     mCanSculptTerrain = canSculpt;
     Q_EMIT Changed();
+}
+void ViewportObjectInteraction::SetTerrainPointDragging(bool isDraggingPoint)
+{
+    if (mIsDraggingTerrainPoint != isDraggingPoint)
+    {
+        Cancel();
+        mIsDraggingTerrainPoint = isDraggingPoint;
+    }
 }
 void ViewportObjectInteraction::SetTool(Tool tool)
 {
@@ -1114,6 +1134,15 @@ bool ViewportObjectInteraction::updateTerrainBrush(QPointF positionPixel, const 
 bool ViewportObjectInteraction::appendTerrainStrokePoint()
 {
     const QJsonArray point{static_cast<float64>(mTerrainBrushHitMesh.X), static_cast<float64>(mTerrainBrushHitMesh.Z)};
+    if (mIsDraggingTerrainPoint == true && mTerrainStroke.isEmpty() == false)
+    {
+        if (mTerrainStroke.last().toArray() == point)
+        {
+            return false;
+        }
+        mTerrainStroke = {mTerrainStroke.first(), point};
+        return true;
+    }
     if (mTerrainStroke.isEmpty() == false)
     {
         const QJsonArray previous = mTerrainStroke.last().toArray();
@@ -2163,7 +2192,8 @@ bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
         const bool hasHit = updateTerrainBrush(positionPixel, mTerrainStrokeFramePixel);
         if (hasHit == false)
         {
-            mHasTerrainStrokeGap = true;
+            // A dragged point waits at its last place on the terrain; a stroke cannot skip ground.
+            mHasTerrainStrokeGap = mIsDraggingTerrainPoint == false;
         }
         else if (mHasTerrainStrokeGap == false && mHasTerrainStrokeOverflowed == false &&
                  appendTerrainStrokePoint() == true)
@@ -2484,6 +2514,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     appendClimateOutlines(outOverlay);
     appendTerrainLines(mTerrainCookedPagesKey, mTerrainCookedPageLinesMesh, outOverlay);
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
+    appendTerrainLines(mTerrainLandformKey, mTerrainLandformLinesMesh, outOverlay);
     appendTerrainLines(mTerrainRouteKey, mTerrainRouteLinesMesh, outOverlay);
     appendTerrainBrush(outOverlay);
     appendProbeVolume(outOverlay);

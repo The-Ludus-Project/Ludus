@@ -70,6 +70,8 @@ static const LightingLayoutValue MATERIAL_DEBUG_VIEW_LIGHT_COUNT = 6;
 static const LightingLayoutValue MATERIAL_DEBUG_VIEW_WIREFRAME = 7;
 /// Filled triangle debug view with visible edges marked by barycentric coordinates.
 static const LightingLayoutValue MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME = 8;
+/// Linear base colour after textures, tint and vertex colour, before lighting.
+static const LightingLayoutValue MATERIAL_DEBUG_VIEW_BASE_COLOR = 9;
 /// Display-sRGB 8-bit red of wireframe edges on surfaces facing the camera.
 static const LightingLayoutValue MATERIAL_DEBUG_WIREFRAME_RED = 219;
 /// Display-sRGB 8-bit green of wireframe edges on surfaces facing the camera.

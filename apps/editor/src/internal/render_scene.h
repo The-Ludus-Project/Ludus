@@ -100,6 +100,11 @@ struct PreviewSurface final
     /// Tangent-normal strength of SurfaceTexture; zero without a normal map.
     foundation::float32 NormalScale = 0;
     foundation::float32 CliffRepeatMetres = 0;
+    /// Layered terrain images (content/scene_format/terrain_layers.h), all set or all -1. Texture then keeps the baked
+    /// colour for views that cannot blend layers.
+    foundation::int32 TerrainColorAtlas = -1;
+    foundation::int32 TerrainSurfaceAtlas = -1; ///< Linear normal, roughness and metallic atlas.
+    foundation::int32 TerrainControl = -1;      ///< Linear layer records, palettes, weights and broad tint.
     /// Linear mean RGB of EmissionTexture (one without a map): scales the area-light proxy
     /// of a texture-modulated emitter, which emits that mean on average.
     foundation::math::Vector3 EmissionMapMean{1, 1, 1};
@@ -412,6 +417,8 @@ struct RenderScene final
     [[nodiscard]] bool
     View(const PreviewViewOptions& options, graphics::renderer::ViewDescription& outView, QString& outError) const;
 };
+/// Whether a surface blends terrain layers, which only the lit material programs can draw.
+[[nodiscard]] bool HasTerrainLayers(const RenderScene& scene) noexcept;
 /// The stable nonzero source identity RenderScene::Load gives the light, luminaire or object of World entity key
 /// entityKey (WorldDocument::GetEntityKey).
 [[nodiscard]] foundation::uint64 ComputeRenderSceneSourceId(const QString& entityKey);

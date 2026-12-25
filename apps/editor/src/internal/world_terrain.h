@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/render_scene.h"
+#include "internal/world_terrain_layers.h"
 #include "internal/world_terrain_materials.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_waterways.h"
@@ -93,6 +94,10 @@ struct TerrainBuild final
     QImage BaseColor;
     /// Linear mean of BaseColor's RGB, for consumers that sample no texture.
     foundation::math::Vector3 BaseColorMean{1, 1, 1};
+    /// Authored layer bindings. When enabled, ComposeTerrainLayers replaces BaseColor by tiled layers and Tint.
+    TerrainLayerSet Layers;
+    /// Linear broad tint and riverbed cover over the mesh UVs, for ComposeTerrainLayers; null for a Plain surface.
+    QImage Tint;
     /// Water over carved channels, in the terrain's local space; empty without rivers or water.
     PreviewMesh Water;
     /// River lines, shores and exclusions; empty unless Carve rivers applies a waterways payload.
@@ -105,9 +110,10 @@ struct TerrainBuild final
 
 /// Generate the terrain mesh, its baked surface and its river water from one versioned recipe.
 ///
-/// Rivers are carved into the generated or imported base before sculpt strokes, as the generation pipeline orders
-/// them. A waterways payload is solved after the strokes instead, so its water always fits the sculpted ground. Slope,
-/// drainage, wetness and the surface materials are derived from the final surface. Failure preserves outBuild.
+/// Landform guides shape the generated or imported base first. Rivers are carved into it before sculpt strokes, as
+/// the generation pipeline orders them. A waterways payload is solved after the strokes instead, so its water always
+/// fits the sculpted ground. Slope, drainage, wetness and the surface materials are derived from the final surface.
+/// Failure preserves outBuild.
 [[nodiscard]] bool BuildTerrain(const QJsonObject& recipe, TerrainBuild& outBuild, QString& outError);
 
 /// Reuse compatible visual pages of a previous build. Failure preserves the entire build.
@@ -123,6 +129,21 @@ struct TerrainBuild final
                                     PreviewMesh& outMesh,
                                     content::terrain::TerrainFieldGrid& outGrid,
                                     QString& outError);
+
+/// Heights of a terrain between the steps of its build, for cross-sections. Every list is row-major in one sample
+/// order.
+struct TerrainStages final
+{
+    /// Final positions, after rivers, sculpt strokes and authored water.
+    QList<foundation::math::Vector3> PositionsMesh;
+    /// Generated or imported heights below the landform guides.
+    QList<foundation::float32> SourceMetres;
+    /// Heights with the landform guides, before rivers and strokes.
+    QList<foundation::float32> GuidedMetres;
+};
+
+/// Build a terrain's heights and keep the steps between them. Failure preserves outStages.
+[[nodiscard]] bool BuildTerrainStages(const QJsonObject& recipe, TerrainStages& outStages, QString& outError);
 
 /// Generate the mesh, its sample grid and its water levels, without the baked surface or the water mesh. Failure
 /// preserves outBuild.

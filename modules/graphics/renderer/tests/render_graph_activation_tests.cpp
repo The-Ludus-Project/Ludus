@@ -2546,6 +2546,7 @@ TEST_CASE("deferred runtime roles are complete per target and require the mesh-l
             const renderer::RenderGraphPrograms programs = package->GetPrograms({}, {});
             CHECK(programs.HasDirectionalNearCascades == (version >= format::DIRECTIONAL_NEAR_PACKAGE_VERSION));
             CHECK(programs.HasPointShadowFaceRefinement == false);
+            CHECK(programs.HasTerrainLayers == (version >= format::TERRAIN_LAYER_PACKAGE_VERSION));
             // Version 30 packages draw every material through the masked G-buffer fragment.
             const bool hasOpaqueGBuffer = version >= format::OPAQUE_GBUFFER_PACKAGE_VERSION;
             CHECK(programs.DeferredOpaqueGBufferFragment.Artifact.Wgsl.empty() == (hasOpaqueGBuffer == false));

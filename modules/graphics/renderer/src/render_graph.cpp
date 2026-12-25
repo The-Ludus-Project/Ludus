@@ -4716,6 +4716,28 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         outReport = state.Report;
         return Status::Unsupported;
     }
+    // Neither an older lit program nor a ray scene can blend terrain layers, so reject instead of drawing another
+    // surface. Passes that read no materials are unaffected.
+    bool isTerrainRejected = state.HasForwardProfile() == true && state.Programs.HasTerrainLayers == false;
+    for (usize pass = 0; pass < state.Header.PassCount; ++pass)
+    {
+        isTerrainRejected =
+            isTerrainRejected == true || (state.Passes[pass].Program == format::Technique::RayTracing &&
+                                          (state.Passes[pass].SceneData & format::SCENE_DATA_MATERIALS) != 0);
+    }
+    if (sceneInputsOrNull != nullptr && isTerrainRejected == true)
+    {
+        for (usize index = 0; index < sceneInputsOrNull->Materials.GetSize(); ++index)
+        {
+            if (sceneInputsOrNull->Materials[index].TerrainControl.Bytes != nullptr)
+            {
+                state.LastRejection = RenderGraphSceneRejection::TerrainLayers;
+                state.Report.SceneDiagnostics.ErrorMaterial = static_cast<uint32>(index);
+                outReport = state.Report;
+                return Status::Unsupported;
+            }
+        }
+    }
     State::Scene* allocationOrNull = new (std::nothrow) State::Scene;
     core::UniquePtr<State::Scene> candidate{allocationOrNull};
     if (candidate.Get() == nullptr)

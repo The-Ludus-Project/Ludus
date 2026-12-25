@@ -123,7 +123,7 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
         LUDUS_LOG_ERROR(LOG_WORLD, "Cannot read the cooked World {}. Prepare the World again.", path);
         return false;
     }
-    if (Snapshot.Ambience.Cue.empty() == false)
+    if (HasAmbience() == true)
     {
         Ambience.SetSnapshotPath(path);
     }
@@ -160,6 +160,11 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
                     "Spawn {} is missing. Choose an existing First Person Player and prepare the World again.",
                     spawnKey);
     return false;
+}
+
+bool PlayerWorld::HasAmbience() const noexcept
+{
+    return Snapshot.Ambience.Cue.empty() == false || Snapshot.AmbienceZones.Zones.Zones.IsEmpty() == false;
 }
 
 std::string_view PlayerWorld::GetIdentity() const noexcept

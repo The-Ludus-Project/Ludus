@@ -253,6 +253,9 @@ struct RenderGraphPrograms final
     /// Set only when the deferred resolve reads the refined face index from the punctual caster table.
     /// Older packages keep uniform point shadow slots, even when there is spare atlas space.
     bool HasPointShadowFaceRefinement = false;
+    /// Set only when the authored lit stages sample layered terrain materials. Older packages leave this false, and
+    /// Update then rejects such a material instead of drawing its control image as an emission map.
+    bool HasTerrainLayers = false;
 };
 /// How much of a World feature a graph with these programs draws. The clustered deferred resolve composes every
 /// feature (Supported). Otherwise a ray kernel draws a feature as the documented approximation (Approximated) exactly
@@ -683,6 +686,9 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// RenderGraphReport::SceneDiagnostics names the first field in ErrorSourceId with
     /// BoundedFieldError::MissingProvider.
     FieldProvider,
+    /// The scene has a layered terrain material that this graph cannot sample: it traces rays, or its lit programs
+    /// were built before layered terrain. RenderGraphReport::SceneDiagnostics.ErrorMaterial names the material.
+    TerrainLayers,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize

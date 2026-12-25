@@ -2,6 +2,7 @@
 
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 
 #include <ludus/foundation/base/types.h>
 
@@ -276,6 +277,9 @@ enum class MaterialDebugView : ludus::foundation::uint8
     /// Draw light edges over dark, depth-writing faces. Use solid fill and supply (0,0), (1,0), (0,1)
     /// per triangle in MeshDescription::BakeTexcoords in place of a lighting chart.
     OpaqueWireframe = MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME,
+    /// Linear base colour after textures, layered terrain blending, tint and vertex colour, without lighting. The
+    /// presentation shows it with only its sRGB encoding, up to 0.995 linear.
+    BaseColor = MATERIAL_DEBUG_VIEW_BASE_COLOR,
 };
 /// Immutable unlit base schema plus the L4 metallic/roughness lighting terms.
 struct LitMaterialDescription final
@@ -365,8 +369,17 @@ struct LitMaterialDescription final
     /// replaces UV selection and transform for colour and surface. Emission maps are unsupported.
     ludus::foundation::float32 CliffRepeatMetres = 0;
     /// Persistent coordinate of the current World origin in metres. Update on rebase to anchor the
-    /// projected texture. Keep this offset small by reducing it modulo CliffRepeatMetres.
+    /// projected texture. Keep this offset small by reducing it modulo CliffRepeatMetres, or for a layered
+    /// terrain modulo a common multiple of its layers' repeats.
     ludus::foundation::math::Vector3 CliffOriginWorld{};
+    /// Ready linear Rgba8Unorm control image of a layered terrain (terrain_layers.h). Null draws an ordinary material.
+    /// Surface.Texture then holds the sRGB layer atlas and SurfaceMap the linear one, both sized by
+    /// GetTerrainAtlasHeight. Requires an authored program, linear filtering and an opaque metallic-roughness
+    /// material without emission map, cliff repeat or UV transform. CliffOriginWorld anchors the tiles.
+    /// Borrowed under the same texture lifetime rules as SurfaceMap.
+    rhi::TextureHandle TerrainControlMap{};
+    /// Dimensions encoded in TerrainControlMap, which must have exactly the extent they declare.
+    content::scene_format::TerrainLayerDimensions TerrainDimensions{};
 };
 /// Decoded linear surface-map parameters, with a unit positive-hemisphere tangent normal.
 struct SurfaceParameters final

@@ -231,6 +231,12 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                             "Procedural Water requires Engine Raster on an HDR-capable Metal or Vulkan device. "
                             "To play without it, turn off Procedural Water on the Fluid Surface.");
         }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::TerrainLayers)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has layered terrain that the graph's shaders cannot draw. Rebuild the graph in "
+                            "the Editor, or turn off Layered materials on the Terrain, then prepare Play again.");
+        }
         if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::AnalyticSurfaceProvider)
         {
             LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
