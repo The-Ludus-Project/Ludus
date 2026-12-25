@@ -334,6 +334,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/python/batch_ci.py prune-caches
 
+  follow-up:
+    name: Request batch follow-ups
+    # A batch started with GITHUB_TOKEN triggers no workflow_run event, so the runner
+    # retry, outcome report, batch starter and develop health never hear of its result:
+    # batch 51655871011 lost only a job without a runner and was not retried. The
+    # requested workflow waits for this run to complete, then starts them.
+    needs: [snapshot, native, sdk, wiki, wiki-macos-intel, browser, threading-windows, windows, recovery]
+    if: always() && github.actor == 'github-actions[bot]' && needs.snapshot.outputs.should_run == 'true'
+    # A failed request leaves the batch's own result intact.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the follow-up of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run batch-follow-up.yml --repo "$GITHUB_REPOSITORY" --ref main -f batch_run_id="$GITHUB_RUN_ID"
+
   unvalidated:
     name: Mark run as not validated
     needs: snapshot

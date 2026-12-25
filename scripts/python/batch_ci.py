@@ -54,6 +54,9 @@ PROMOTION_JOB = "Promote validated candidate"
 # The capture job; a newer tick without suite jobs captured nothing.
 CAPTURE_JOB = "Capture develop candidate"
 BATCH_WORKFLOW = "batch-ci.yml"
+# Publication and cache pruning may still run when a batch requests its follow-ups. Below
+# the follow-up job's 60-minute limit, so it reports instead of timing out.
+FOLLOW_UP_LIMIT_SECONDS = 50 * 60
 MAX_JOB_PAGES = 5
 # GitHub cancels a job that no hosted runner accepts and annotates it with this.
 # Retry such jobs a bounded number of times: an outage must not hold the single
@@ -824,6 +827,40 @@ def retry_and_start_held_batch(client: GitHub, run_id: int) -> tuple[bool, list[
     return needs_attention or held_needs_attention, [*lines, *held_lines]
 
 
+def request_follow_ups(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep,
+                       interval_seconds: float = WATCH_INTERVAL_SECONDS,
+                       limit_seconds: float = FOLLOW_UP_LIMIT_SECONDS) -> list[str]:
+    """Wait for a batch that a workflow started, then dispatch the workflows that follow it.
+
+    GitHub sends no workflow_run event for a run started with GITHUB_TOKEN: all 197 batches
+    that a person or the schedule started between 2026-11-22 and 2026-12-24 were reported,
+    and neither of the two that a workflow started. The runner retry covers every
+    attempt of a run in its own loop, so only the first attempt requests it.
+    """
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    run = wait_for_run(client, run_id, clock=clock, sleep=sleep, deadline=clock() + timedelta(seconds=limit_seconds),
+                       interval_seconds=interval_seconds)
+    if run is None:
+        raise BatchError(f"Batch {run_id} did not complete within the follow-up time limit.")
+    if run.get("path") != f".github/workflows/{BATCH_WORKFLOW}" or run.get("head_branch") != "main":
+        raise BatchError(f"Run {run_id} is not a batch run on main.")
+    attempt = run["run_attempt"]
+    inputs = {"batch_run_id": str(run_id)}
+    follow_ups = [("batch-outcome.yml", {**inputs, "batch_run_attempt": str(attempt)}), ("develop-health.yml", inputs)]
+    if attempt == 1 and run.get("conclusion") != "success":
+        follow_ups.append(("batch-runner-retry.yml", inputs))
+    follow_ups.append(("batch-start.yml", inputs))
+    failures = []
+    for workflow, values in follow_ups:
+        try:
+            client.request(f"actions/workflows/{workflow}/dispatches", "POST", {"ref": "main", "inputs": values})
+        except BatchError as error:
+            failures.append(f"{workflow}: {error}")
+    if failures:
+        raise BatchError(f"Batch {run_id} is missing follow-ups. " + " ".join(failures))
+    return [workflow for workflow, _ in follow_ups]
+
+
 def describe_retry(needs_attention: bool, lines: list[str]) -> str:
     title = "### Runner retry needs attention" if needs_attention else "### Runner retry"
     return "\n".join([title, "", *(f"- {line}" for line in lines)]) + "\n"
@@ -848,7 +885,7 @@ def scheduled_retry_check() -> int | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners"))
+    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners", "follow-up"))
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--base", default="")
     parser.add_argument("--candidate", default="")
@@ -888,6 +925,11 @@ def main() -> int:
                     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
                         stream.write(summary)
                 return 1
+        elif arguments.command == "follow-up":
+            run_id = int(os.environ["BATCH_RUN_ID"])
+            started = request_follow_ups(client, run_id)
+            summary = f"### Batch {run_id} follow-ups\n\n" + "\n".join(f"- {name}" for name in started) + "\n"
+            print(summary, end="")
         elif arguments.command == "prune-caches":
             deleted, failures = prune_caches(client, os.environ["GITHUB_REF"])
             summary = describe_pruning(deleted, failures)

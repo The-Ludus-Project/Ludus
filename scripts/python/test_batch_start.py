@@ -219,7 +219,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("\n  push:\n    branches: [develop]\n", triggers)
         self.assertIn(f"    workflows: [{coordinator.splitlines()[0].removeprefix('name: ')}]\n"
                       "    types: [completed]\n    branches: [main]\n", triggers)
-        self.assertNotRegex(triggers, r"(?m)^  (pull_request|pull_request_target|workflow_dispatch|schedule):")
+        self.assertNotRegex(triggers, r"(?m)^  (pull_request|pull_request_target|schedule):")
         self.assertIn("concurrency:\n  group: batch-start\n  cancel-in-progress: false\n", jobs)
         # The coordinator skips every job while batches are disabled, which would look
         # like a completed run to answer with another.
@@ -227,7 +227,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("    permissions:\n      contents: read\n      actions: write\n      checks: read\n"
                       "      pull-requests: read\n    steps:", jobs)
         self.assertNotIn("secrets.", workflow)
-        self.assertIn("COMPLETED_RUN_ID: ${{ github.event.workflow_run.id }}\n"
+        self.assertIn("COMPLETED_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}\n"
                       "        run: python3 scripts/python/batch_start.py\n", jobs)
         # Listing polls fit the job limit.
         self.assertLess(batch_start.APPEARANCE_INTERVAL_SECONDS * batch_start.MAX_APPEARANCE_POLLS, 5 * 60 / 2)

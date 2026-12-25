@@ -18,6 +18,13 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
+  # batch-follow-up.yml dispatches this for a batch that a workflow started.
+  workflow_dispatch:
+    inputs:
+      batch_run_id:
+        description: The completed batch run whose lost jobs to retry.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -31,7 +38,10 @@ jobs:
     name: Retry jobs that found no runner
     # One retry job per batch run: its own loop covers every attempt, so the
     # completion of a re-run attempt never starts a second retry job.
-    if: github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success'
+    # batch-follow-up.yml applies the same condition before it dispatches this.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -46,5 +56,5 @@ jobs:
       - name: Re-run jobs GitHub cancelled before a runner accepted them
         env:
           GH_TOKEN: ${{ github.token }}
-          BATCH_RUN_ID: ${{ github.event.workflow_run.id }}
+          BATCH_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}
         run: python3 scripts/python/batch_ci.py retry-runners

@@ -1536,6 +1536,102 @@ class HeldBatchTests(unittest.TestCase):
         self.assertLess(batch_ci.RETRY_LIMIT_SECONDS + batch_ci.HELD_BATCH_LIMIT_SECONDS, 360 * 60)
 
 
+class FollowUpTests(unittest.TestCase):
+    """GitHub sends no workflow_run event for a batch that a workflow started."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    @staticmethod
+    def follow(*runs, refused=()):
+        remaining = [{"run_attempt": 1, "path": ".github/workflows/batch-ci.yml", "head_branch": "main", **run}
+                     for run in runs]
+        dispatched = {}
+        waits = []
+
+        def request(path, method="GET", payload=None):
+            if method == "GET":
+                return remaining.pop(0) if len(remaining) > 1 else remaining[0]
+            workflow = path.split("/")[2]
+            if workflow in refused:
+                raise batch_ci.BatchError("refused")
+            dispatched[workflow] = payload
+            return {}
+
+        client = mock.Mock()
+        client.request.side_effect = request
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        clock = mock.Mock(side_effect=lambda: now + timedelta(seconds=sum(waits)))
+        try:
+            batch_ci.request_follow_ups(client, 30, clock=clock, sleep=waits.append)
+        except batch_ci.BatchError as error:
+            return dispatched, waits, str(error)
+        return dispatched, waits, ""
+
+    def test_a_failed_batch_gets_every_follow_up_only_after_it_completes(self):
+        dispatched, waits, error = self.follow({"status": "in_progress"}, {"status": "completed", "conclusion": "failure"})
+        self.assertEqual(error, "")
+        self.assertEqual(waits, [batch_ci.WATCH_INTERVAL_SECONDS])
+        run = {"batch_run_id": "30"}
+        self.assertEqual({name: payload["inputs"] for name, payload in dispatched.items()}, {
+            "batch-outcome.yml": {**run, "batch_run_attempt": "1"}, "develop-health.yml": run,
+            "batch-runner-retry.yml": run, "batch-start.yml": run})
+        self.assertEqual({payload["ref"] for payload in dispatched.values()}, {"main"})
+
+    def test_a_promoted_batch_or_a_retried_attempt_starts_no_runner_retry(self):
+        for run in ({"conclusion": "success"}, {"conclusion": "failure", "run_attempt": 2}):
+            with self.subTest(run=run):
+                dispatched, _, error = self.follow({"status": "completed", **run})
+                self.assertEqual(error, "")
+                self.assertEqual(set(dispatched), {"batch-outcome.yml", "develop-health.yml", "batch-start.yml"})
+
+    def test_one_refused_follow_up_does_not_stop_the_others(self):
+        dispatched, _, error = self.follow({"status": "completed", "conclusion": "failure"},
+                                           refused=("develop-health.yml",))
+        self.assertEqual(set(dispatched), {"batch-outcome.yml", "batch-runner-retry.yml", "batch-start.yml"})
+        self.assertIn("develop-health.yml", error)
+
+    def test_an_unfinished_or_foreign_run_starts_nothing(self):
+        for run in ({"status": "in_progress"}, {"status": "completed", "path": ".github/workflows/ci.yml"},
+                    {"status": "completed", "head_branch": "develop"}):
+            with self.subTest(run=run):
+                dispatched, _, error = self.follow(run)
+                self.assertEqual(dispatched, {})
+                self.assertIn("30", error)
+
+    def test_every_batch_listener_accepts_the_dispatch(self):
+        workflows = self.ROOT / ".github/workflows"
+        coordinator = (workflows / "batch-ci.yml").read_text()
+        name = re.search(r"(?m)^name: (.*)$", coordinator).group(1)
+        listeners = {path.name for path in workflows.glob("*.yml") if f"    workflows: [{name}]\n" in path.read_text()}
+        dispatched, _, _ = self.follow({"status": "completed", "conclusion": "failure"})
+        # A new listener must be added to request_follow_ups(), or it misses these batches.
+        self.assertEqual(set(dispatched), listeners)
+        for listener in listeners:
+            with self.subTest(workflow=listener):
+                workflow = (workflows / listener).read_text()
+                for name_, payload in dispatched[listener]["inputs"].items():
+                    self.assertIn(f"\n      {name_}:\n        description: ", workflow)
+                    self.assertIn(f"${{{{ inputs.{name_} || github.event.workflow_run.", workflow)
+
+    def test_the_coordinator_requests_follow_ups_only_when_a_workflow_started_it(self):
+        coordinator = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
+        job = split_jobs(coordinator)["follow-up"]
+        self.assertIn("    if: always() && github.actor == 'github-actions[bot]' && "
+                      "needs.snapshot.outputs.should_run == 'true'\n", job)
+        self.assertIn("    continue-on-error: true\n", job)
+        self.assertEqual(read_permissions(job, "    "), {"actions": "write"})
+        self.assertNotIn("actions/checkout", job)
+        for suite in batch_ci.VALIDATION_JOBS:
+            self.assertRegex(job, rf"needs: \[.*\b{suite}\b")
+        workflow = (self.ROOT / ".github/workflows/batch-follow-up.yml").read_text()
+        relay = split_jobs(workflow)["follow-up"]
+        self.assertIn("    if: github.ref == 'refs/heads/main'\n", relay)
+        self.assertEqual(read_permissions(relay, "    "), {"contents": "read", "actions": "write"})
+        self.assertNotIn("secrets.", workflow)
+        limit_minutes = int(re.search(r"timeout-minutes: (\d+)", relay).group(1))
+        self.assertLess(batch_ci.FOLLOW_UP_LIMIT_SECONDS, limit_minutes * 60)
+
+
 class RunnerRetryWorkflowTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[2]
 
@@ -1544,8 +1640,9 @@ class RunnerRetryWorkflowTests(unittest.TestCase):
         coordinator = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
         name = re.search(r"(?m)^name: (.*)$", coordinator).group(1)
         self.assertIn(f"    workflows: [{name}]\n    types: [completed]\n    branches: [main]\n", workflow)
-        self.assertIn("    if: github.event.workflow_run.run_attempt == 1 && "
-                      "github.event.workflow_run.conclusion != 'success'\n", workflow)
+        self.assertIn("    if: >-\n      github.event_name == 'workflow_dispatch' ||\n"
+                      "      (github.event.workflow_run.run_attempt == 1 && "
+                      "github.event.workflow_run.conclusion != 'success')\n", workflow)
         self.assertIn("    timeout-minutes: 360\n", workflow)
         self.assertLess(batch_ci.RETRY_LIMIT_SECONDS, 360 * 60)
         self.assertEqual(read_permissions(workflow, ""), {"contents": "read"})

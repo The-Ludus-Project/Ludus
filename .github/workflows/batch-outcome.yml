@@ -1,5 +1,5 @@
 name: Batch outcome reports
-run-name: Batch ${{ github.event.workflow_run.id }} · attempt ${{ github.event.workflow_run.run_attempt }}
+run-name: Batch ${{ inputs.batch_run_id || github.event.workflow_run.id }} · attempt ${{ inputs.batch_run_attempt || github.event.workflow_run.run_attempt }}
 
 # A completed event also arrives for cancelled attempts. Nothing in this
 # workflow is a dependency of the coordinator or runs candidate code.
@@ -9,6 +9,17 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
+  # batch-follow-up.yml dispatches this for a batch that a workflow started.
+  workflow_dispatch:
+    inputs:
+      batch_run_id:
+        description: The completed batch run to report.
+        required: true
+        type: string
+      batch_run_attempt:
+        description: The attempt of that run to report.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -26,7 +37,7 @@ jobs:
       - name: Read the completed coordinator attempt
         env:
           GH_TOKEN: ${{ github.token }}
-          BATCH_RUN_ID: ${{ github.event.workflow_run.id }}
-          BATCH_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BATCH_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}
+          BATCH_RUN_ATTEMPT: ${{ inputs.batch_run_attempt || github.event.workflow_run.run_attempt }}
         run: |
           python3 scripts/python/batch_outcome.py "$BATCH_RUN_ID" "$BATCH_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"

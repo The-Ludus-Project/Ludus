@@ -16,6 +16,13 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
+  # batch-follow-up.yml dispatches this for a batch that a workflow started.
+  workflow_dispatch:
+    inputs:
+      batch_run_id:
+        description: The batch run that just completed.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -45,5 +52,5 @@ jobs:
       - name: Request a batch when develop needs one and none is waiting
         env:
           GH_TOKEN: ${{ github.token }}
-          COMPLETED_RUN_ID: ${{ github.event.workflow_run.id }}
+          COMPLETED_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}
         run: python3 scripts/python/batch_start.py

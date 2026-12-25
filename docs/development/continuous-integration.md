@@ -299,6 +299,22 @@ trigger works as soon as this workflow is on `develop`; the completion trigger u
 `main`'s definition, so it starts after promotion. It adds no pull-request check, but
 batches run for more hours of the day and share the hosted runners with pull requests.
 
+### Follow a batch that a workflow started
+
+The outcome report, the [runner retry](#retry-jobs-that-found-no-runner), the
+[batch starter](#start-the-next-batch) and the [develop health](#develop-health)
+re-evaluation listen for a completed batch with `workflow_run`. GitHub sends that event
+for a batch that a person or the schedule started, but not for one started with
+`GITHUB_TOKEN`, as the batch starter does. Batch 51655871011 passed 48 jobs, lost only
+the macOS native job to a missing runner, and was neither retried nor reported.
+
+A batch that a workflow started therefore requests `batch-follow-up.yml` in its last job.
+That workflow waits for the batch to complete, then dispatches the same four workflows
+with the run ID. A workflow that listens for completed batches must also accept
+`batch_run_id` and appear in `request_follow_ups()` in `scripts/python/batch_ci.py`;
+`test_batch_ci.py` checks both. Like every coordinator edit, this starts once it reaches
+`main`. Until then, re-run the lost jobs of such a batch by hand.
+
 ### Read the batch outcome report
 
 From the coordinator's **Summary**, follow **Batch outcome reports** and open
@@ -543,7 +559,9 @@ validated batch appears within the scan bound, develop is treated as open. If
 GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
 instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
-soon as it reaches `develop`.
+soon as it reaches `develop`. A batch in which only **Ubuntu Clang** failed, because the
+batch was cancelled by hand or a job found no runner, rejected nothing: the gate then
+uses the batch before it.
 
 | Develop | Pull request | Result |
 | --- | --- | --- |

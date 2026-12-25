@@ -10,7 +10,13 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
+  # A person dispatches this without a run; batch-follow-up.yml names the batch.
   workflow_dispatch:
+    inputs:
+      batch_run_id:
+        description: The batch run that just completed; leave empty to re-check every open pull request.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -37,5 +43,5 @@ jobs:
       - name: Re-run each gate when develop's health may have changed
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_RUN_ID: ${{ inputs.batch_run_id || github.event.workflow_run.id }}
         run: python3 scripts/python/develop_health.py reevaluate
