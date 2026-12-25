@@ -18,6 +18,13 @@ on:
     workflows: [Batched integration and promotion]
     types: [completed]
     branches: [main]
+  # Batches that GITHUB_TOKEN started raise no completion event; their last job dispatches this.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Batch run to act on.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -31,7 +38,11 @@ jobs:
     name: Retry jobs that found no runner
     # One retry job per batch run: its own loop covers every attempt, so the
     # completion of a re-run attempt never starts a second retry job.
-    if: github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success'
+    # A dispatch comes from attempt 1 only, before the run has a conclusion; the script
+    # waits for the run and retries nothing if no job lost its runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -46,5 +57,5 @@ jobs:
       - name: Re-run jobs GitHub cancelled before a runner accepted them
         env:
           GH_TOKEN: ${{ github.token }}
-          BATCH_RUN_ID: ${{ github.event.workflow_run.id }}
+          BATCH_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: python3 scripts/python/batch_ci.py retry-runners

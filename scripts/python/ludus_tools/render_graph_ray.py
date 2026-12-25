@@ -216,7 +216,8 @@ DEFAULT_KERNEL_LINKING = 'Merged'
 # docs/development/render-graph-authoring.md#trace-analytic-spheres-and-planes.
 TRIANGLE_QUERY_PROVIDERS = ('TriangleBvh', 'TriangleScan')
 ANALYTIC_QUERY_PROVIDER = 'Analytic'
-SCENE_QUERY_PROVIDERS = (*TRIANGLE_QUERY_PROVIDERS, ANALYTIC_QUERY_PROVIDER)
+VOXEL_QUERY_PROVIDER = 'Voxel'
+SCENE_QUERY_PROVIDERS = (*TRIANGLE_QUERY_PROVIDERS, ANALYTIC_QUERY_PROVIDER, VOXEL_QUERY_PROVIDER)
 DEFAULT_SCENE_QUERY_PROVIDERS = ('TriangleBvh',)
 # Suffix of a per-program kernel's identity; the program's Pass::RayProgram index follows it.
 PROGRAM_COMPUTE_SUFFIX = 'Program'
@@ -250,13 +251,15 @@ def links_per_program(technique):
 
 
 def validate_query_providers(providers, build):
-    """Require one triangle provider and at most one Analytic provider, each named once."""
+    """Require one triangle provider and optional Analytic and Voxel providers, each named once."""
     build.bounded_list(providers, len(SCENE_QUERY_PROVIDERS), 'scene_query_providers')
     for provider in providers:
         build.enum(provider, SCENE_QUERY_PROVIDERS, 'scene_query_providers')
     build.require(len(set(providers)) == len(providers), 'Schema', 'scene_query_providers', 'name each provider once')
     build.require(sum(provider in TRIANGLE_QUERY_PROVIDERS for provider in providers) == 1, 'Schema',
                   'scene_query_providers', 'name exactly one triangle provider: TriangleBvh or TriangleScan')
+    build.require(VOXEL_QUERY_PROVIDER not in providers or providers[-1] == VOXEL_QUERY_PROVIDER, 'Schema',
+                  'scene_query_providers', 'place Voxel after the triangle and optional analytic providers')
 
 
 def has_analytic_queries(interface):
@@ -264,10 +267,16 @@ def has_analytic_queries(interface):
     return ANALYTIC_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
 
 
+def has_voxel_queries(interface):
+    return VOXEL_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
+
+
 def query_provider_defines(interface):
     """Macros scene_query.slang reads to link the declared providers; none for the default, keeping wrapper bytes."""
     providers = interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
     names = (['TRIANGLE_SCAN'] if 'TriangleScan' in providers else [])
+    if has_voxel_queries(interface):
+        names.append('VOXEL_PROVIDER')
     if has_analytic_queries(interface):
         names.append('ANALYTIC_PROVIDER')
         if providers[0] == ANALYTIC_QUERY_PROVIDER:
@@ -1110,7 +1119,8 @@ float3 EvaluateGraphRay(uint pixel)
     wrapper = wrapper.replace('MAX_VISIBILITY_QUERIES', str(interface['visibility_queries']))
     # A kernel always asks for every representation it serves; a scene without analytic surfaces binds an empty list.
     wrapper = wrapper.replace('LUDUS_GRAPH_REPRESENTATIONS', 'SCENE_REPRESENTATION_TRIANGLES' + (
-        ' | SCENE_REPRESENTATION_ANALYTIC' if has_analytic_queries(interface) else ''), 1)
+        ' | SCENE_REPRESENTATION_ANALYTIC' if has_analytic_queries(interface) else '') + (
+        ' | SCENE_REPRESENTATION_VOXEL' if has_voxel_queries(interface) else ''), 1)
     # An absent or zero line budget keeps the zero-initialized maximum and omits the assignment, so
     # packages without line queries keep their wrapper bytes.
     line_queries = interface.get('line_queries', 0)

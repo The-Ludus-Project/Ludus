@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "default": "harbor",
+  "themes": {
+    "harbor": {
+      "surface": [18, 29, 42], "normal": [40, 68, 88], "focused": [2, 91, 100],
+      "disabled": [62, 70, 79], "text": [255, 255, 255], "ring": [255, 222, 128]
+    },
+    "contrast": {
+      "surface": [0, 0, 0], "normal": [0, 0, 0], "focused": [0, 24, 60],
+      "disabled": [38, 38, 38], "text": [255, 255, 255], "ring": [255, 255, 0]
+    }
+  },
+  "source": {
+    "panel": "Display settings", "prompt": "Appearance",
+    "high": "High contrast", "reset": "Default",
+    "apply": "Use"
+  },
+  "translations": {
+    "de": {
+      "panel": "Anzeige", "prompt": "Darstellung der Bedienelemente",
+      "high": "Hoher Kontrast", "reset": "Standard",
+      "apply": "Wählen"
+    }
+  },
+  "nodes": [
+    {"id": 1, "parent": 0, "role": "group", "label": "panel", "asset": "", "bounds": [0, 0, 1280, 320], "minimum": 0, "gap": 20, "enabled": true, "focused": null},
+    {"id": 2, "parent": 1, "role": "text", "label": "prompt", "asset": "", "bounds": [0, 0, 100, 32], "minimum": 0, "gap": 0, "enabled": true, "focused": null},
+    {"id": 3, "parent": 1, "role": "group", "label": "high", "asset": "", "bounds": [0, 0, 128, 80], "minimum": 0, "gap": 0, "enabled": true, "focused": null},
+    {"id": 101, "parent": 3, "role": "button", "label": "apply", "asset": "contrast", "bounds": [0, 28, 128, 44], "minimum": 128, "gap": 0, "enabled": true, "focused": null},
+    {"id": 4, "parent": 1, "role": "group", "label": "reset", "asset": "", "bounds": [0, 0, 128, 80], "minimum": 0, "gap": 0, "enabled": true, "focused": null},
+    {"id": 102, "parent": 4, "role": "button", "label": "apply", "asset": "reset", "bounds": [0, 28, 128, 44], "minimum": 128, "gap": 0, "enabled": true, "focused": [61, 57, 118]}
+  ]
+}

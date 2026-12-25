@@ -1,6 +1,7 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/renderer/voxel_query.hpp>
 
 #include "../shaders/renderer_gpu_preview_layout.h"
 #include "internal/dynamic_diffuse.h"
@@ -4246,6 +4247,10 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         }
     }
     const bool hasRayPasses = state.IsUsed[static_cast<usize>(format::Technique::RayTracing)];
+    if (sceneInputsOrNull != nullptr && sceneInputsOrNull->Voxels.IsEmpty() == false && hasRayPasses == false)
+    {
+        unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::VoxelGrids);
+    }
     if (sceneInputsOrNull != nullptr && sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && hasRayPasses == false)
     {
         unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::AnalyticSurfaces);
@@ -4562,9 +4567,16 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     // A ray through an unserved surface would show the scene behind it, so reject before any dispatch.
     if (sceneInputsOrNull != nullptr && hasRayPasses == true)
     {
-        if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false)
+        if (sceneInputsOrNull->AnalyticSurfaces.IsValid() == false || sceneInputsOrNull->Voxels.IsValid() == false)
         {
             return Status::InvalidDescription;
+        }
+        if (sceneInputsOrNull->Voxels.IsEmpty() == false && state.Programs.HasVoxelQueries == false)
+        {
+            state.LastRejection = RenderGraphSceneRejection::VoxelProvider;
+            state.Report.SceneDiagnostics.ErrorSourceId = sceneInputsOrNull->Voxels[0].SourceId;
+            outReport = state.Report;
+            return Status::Unsupported;
         }
         if (sceneInputsOrNull->AnalyticSurfaces.IsEmpty() == false && state.Programs.HasAnalyticQueries == false)
         {

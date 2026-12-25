@@ -28,6 +28,7 @@
 #    include "internal/environment_pack_workflow.h"
 #    include "internal/localization_workflow.h"
 #    include "internal/problem_report_dialog.h"
+#    include "internal/ui_workflow.h"
 #endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
@@ -1076,6 +1077,9 @@ void MainWindow::BuildMenus()
         OpenLocalizationWorkflow(*this,
                                  QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
                                  Controller_->Tooling().PythonPath);
+    });
+    toolsMenu->addAction(QStringLiteral("UI Settings…"), this, [this]() {
+        OpenUiWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());

@@ -21,8 +21,10 @@ namespace ludus::graphics::renderer::testing
 struct MixedQueryOracleHit final
 {
     foundation::uint32 Kind = LUDUS_SCENE_PRIMITIVE_KIND_NONE; ///< NONE for a miss.
-    foundation::uint32 Index = 0;                              ///< Packed triangle or analytic surface.
+    foundation::uint32 Index = 0;                              ///< Packed triangle, analytic surface or linear cell.
     foundation::uint64 SourceId = 0;
+    foundation::uint32 GridIndex = 0;
+    foundation::uint32 PaletteIndex = 0;
     foundation::float64 DistanceWorld = 0;
     foundation::math::Vector3d PositionWorld{};
     foundation::math::Vector3d NormalWorld{}; ///< Unit front-side geometric normal.
