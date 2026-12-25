@@ -44,6 +44,7 @@
 #include <QThread>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -324,9 +325,16 @@ struct HumanSlotView final
     bool HasUniformColor = true;
     /// SHA-256 of the RGB bytes of the sRGB colour texture; empty without one.
     QString Color;
+    /// SHA-256 of the RGBA bytes of the sRGB colour texture; empty without one.
+    QString Strands;
     /// SHA-256 of the packed linear normal and roughness map; empty without one.
     QString Surface;
+    bool IsAlphaMasked = false;
+    float32 AlphaCutoff = 0;
 };
+
+/// The strand maps run from root to tip along increasing V, a quarter turn from the tangent.
+constexpr float32 STRAND_DIRECTION_DEGREES = 90;
 
 QString DigestTexture(const ludus::resources::SceneTexture& texture, bool shouldKeepAlpha)
 {
@@ -361,7 +369,10 @@ QHash<QString, HumanSlotView> DescribeHumanSlots(const RenderScene& scene)
             .Maximum = {},
             .FirstColor = {},
             .Color = {},
+            .Strands = {},
             .Surface = {},
+            .IsAlphaMasked = materialOrNull->IsAlphaMasked,
+            .AlphaCutoff = materialOrNull->AlphaCutoff,
         };
         // An imported object's mesh indexes the cooked definition; the preview mesh carries no geometry.
         const ludus::resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(object.Mesh)];
@@ -383,6 +394,7 @@ QHash<QString, HumanSlotView> DescribeHumanSlots(const RenderScene& scene)
             const ludus::resources::SceneTexture& texture = scene.Definition->Textures[materialOrNull->Texture];
             CHECK(texture.IsLinear == false);
             view.Color = DigestTexture(texture, false);
+            view.Strands = DigestTexture(texture, true);
             const auto decode = [&texture](usize channel) {
                 constexpr float32 BYTE_RANGE = 255;
                 return math::DecodeSrgb(static_cast<float32>(texture.Pixels[channel]) / BYTE_RANGE);
@@ -405,11 +417,61 @@ QHash<QString, HumanSlotView> DescribeHumanSlots(const RenderScene& scene)
     return slots;
 }
 
+/// The hair regions a record exports: every one that is not explicitly excluded.
+QList<QJsonObject> ListHairRegions(const QJsonObject& record)
+{
+    QList<QJsonObject> regions;
+    for (const QJsonValue value :
+         record.value(QStringLiteral("hair")).toObject().value(QStringLiteral("regions")).toArray())
+    {
+        const QJsonObject region = value.toObject();
+        if (region.value(QStringLiteral("excluded")).toBool() == false)
+        {
+            regions.append(region);
+        }
+    }
+    return regions;
+}
+
+/// Check that World draws each hair part with its recorded strands, dye, mask and strand direction.
+void CheckHairSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObject& record)
+{
+    namespace format = ludus::content::scene_format;
+    const QJsonObject hair = record.value(QStringLiteral("hair")).toObject();
+    const HumanSlotView skin = slots.value(QStringLiteral("Skin"));
+    for (const QJsonObject& region : ListHairRegions(record))
+    {
+        const QString name = region.value(QStringLiteral("slot")).toString();
+        INFO(name.toStdString());
+        REQUIRE(slots.contains(name) == true);
+        const HumanSlotView view = slots.value(name);
+        CHECK(view.MaterialName == name);
+        REQUIRE(view.Scattering.Model == format::MaterialModel::HairCard);
+        CHECK(format::GetHairCardParameters(view.Scattering).StrandDirectionDegrees == STRAND_DIRECTION_DEGREES);
+        CHECK(view.IsAlphaMasked == true);
+        CHECK(view.AlphaCutoff == static_cast<float32>(hair.value(QStringLiteral("alphaCutoff")).toDouble()));
+        CHECK(view.Strands == hair.value(QStringLiteral("strandsSha256")).toString());
+        const QJsonArray dye = region.value(QStringLiteral("baseColor")).toArray();
+        CHECK(view.Reflectance.X == static_cast<float32>(dye.at(0).toDouble()));
+        CHECK(view.Reflectance.Y == static_cast<float32>(dye.at(1).toDouble()));
+        CHECK(view.Reflectance.Z == static_cast<float32>(dye.at(2).toDouble()));
+        CHECK(view.Roughness == static_cast<float32>(region.value(QStringLiteral("roughness")).toDouble()));
+        // Each part stays on the head: above the shoulders and within its outline limit of the skin's bounds.
+        constexpr float32 NECK_METRES = 1.4F;
+        const float32 reach = static_cast<float32>(
+            region.value(QStringLiteral("limits")).toObject().value(QStringLiteral("silhouetteMetres")).toDouble());
+        CHECK(view.Minimum.Y > NECK_METRES);
+        CHECK(view.Maximum.Y < skin.Maximum.Y + reach);
+        CHECK(view.Maximum.Z < skin.Maximum.Z + reach);
+    }
+}
+
 void CheckHumanSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObject& record)
 {
     namespace format = ludus::content::scene_format;
     const QJsonArray recorded = record.value(QStringLiteral("slots")).toArray();
-    REQUIRE(slots.size() == recorded.size());
+    REQUIRE(slots.size() == recorded.size() + ListHairRegions(record).size());
+    CheckHairSlots(slots, record);
     for (const QJsonValue value : recorded)
     {
         const QJsonObject slot = value.toObject();
@@ -486,15 +548,17 @@ void CheckHumanSlots(const QHash<QString, HumanSlotView>& slots, const QJsonObje
 }
 } // namespace
 
-TEST_CASE("The generated human keeps its slots and texture digests after save and reload", "[editor][world][human]")
+TEST_CASE("Generated humans keep their slots and texture digests after save and reload", "[editor][world][human]")
 {
+    const QString name = GENERATE(QStringLiteral("generated-human"), QStringLiteral("generated-human-hair"));
+    INFO(name.toStdString());
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
     // The Editor refuses a World behind a symbolic link, which the macOS temporary directory is.
     const QDir project(QFileInfo(directory.path()).canonicalFilePath());
-    const QString source = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/generated-human");
+    const QString source = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/") + name;
     REQUIRE(tests::CopyTree(source, project.absolutePath()) == true);
-    const QString world = QStringLiteral("authoring/generated-human.world.json");
+    const QString world = QStringLiteral("authoring/") + name + QStringLiteral(".world.json");
     const QJsonObject record =
         QJsonDocument::fromJson(tests::ReadTestFile(project.filePath(QStringLiteral("art/appearance.json")))).object();
     QHash<QString, HumanSlotView> authored;
@@ -519,13 +583,13 @@ TEST_CASE("The generated human keeps its slots and texture digests after save an
     OpenFixtureWorld(project, world, reopened);
     const QHash<QString, HumanSlotView> reloaded = DescribeHumanSlots(reopened.GetRenderPreview().Scene());
     CheckHumanSlots(reloaded, record);
-    for (const QString& name : authored.keys())
+    for (const QString& slot : authored.keys())
     {
-        INFO(name.toStdString());
-        CHECK(reloaded.value(name).Color == authored.value(name).Color);
-        CHECK(reloaded.value(name).Surface == authored.value(name).Surface);
-        CHECK(reloaded.value(name).Minimum == authored.value(name).Minimum);
-        CHECK(reloaded.value(name).Maximum == authored.value(name).Maximum);
+        INFO(slot.toStdString());
+        CHECK(reloaded.value(slot).Strands == authored.value(slot).Strands);
+        CHECK(reloaded.value(slot).Surface == authored.value(slot).Surface);
+        CHECK(reloaded.value(slot).Minimum == authored.value(slot).Minimum);
+        CHECK(reloaded.value(slot).Maximum == authored.value(slot).Maximum);
     }
 }
 
@@ -539,7 +603,7 @@ void WaitForWorld(const WorldWorkspace& workspace)
             true);
 }
 
-/// Select a slot by its name and choose its Make Skin or Make Eye action.
+/// Select a slot by its name and choose its Make Skin, Make Eye or Make Hair Card action.
 void AssignMaterialModel(const QString& slot, WorldWorkspace& inoutWorkspace, const QString& action)
 {
     INFO(slot.toStdString());
@@ -570,9 +634,10 @@ void TypeField(const QString& key, float64 value, WorldWorkspace& inoutWorkspace
 
 // Rebuild the committed World from an export:
 //   ludus_export_human tests/scenes/characters/neutral-human faces/a.json appearances/marked.json <project>/art
-// then run this case with LUDUS_HUMAN_PROJECT=<project>, a directory that holds only that export and the fixture's
-// ludus.project.json. It imports the export, then uses Make Skin and Make Eye as the guide describes. Commit authoring,
-// assets without .scene-writer.lock, and from art the record and the license.
+// adding --hair hairstyles/cropped-beard.json for generated-human-hair. Then run this case with
+// LUDUS_HUMAN_PROJECT=<project>, a directory that holds only that export and the fixture's ludus.project.json. It
+// imports the export, then uses Make Skin, Make Eye and Make Hair Card as the guide describes. Commit authoring, assets
+// without .scene-writer.lock, and from art the record and the license.
 TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-fixture]")
 {
     const QDir project(qEnvironmentVariable("LUDUS_HUMAN_PROJECT"));
@@ -582,11 +647,16 @@ TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-f
     }
     const QDir source(project.filePath(QStringLiteral("art")));
     REQUIRE(project.mkpath(QStringLiteral("authoring")) == true);
+    const QJsonObject record =
+        QJsonDocument::fromJson(tests::ReadTestFile(source.filePath(QStringLiteral("appearance.json")))).object();
+    const QString levelName = record.contains(QStringLiteral("hair")) == true
+                                  ? QStringLiteral("authoring/generated-human-hair.lulevel")
+                                  : QStringLiteral("authoring/generated-human.lulevel");
     // The import names its source relative to the project, so that the committed fixture holds no machine path.
-    const QString level = project.filePath(QStringLiteral("authoring/generated-human.lulevel"));
+    const QString level = project.filePath(levelName);
     QString error;
     const bool isImported = tests::PrepareImportedLevel(project.absolutePath(),
-                                                        QStringLiteral("authoring/generated-human.lulevel"),
+                                                        levelName,
                                                         source.absolutePath(),
                                                         error,
                                                         "human.gltf",
@@ -600,9 +670,6 @@ TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-f
     // Opening a level converts it to the World beside it.
     REQUIRE(workspace.Open(level) == true);
     WaitForWorld(workspace);
-
-    const QJsonObject record =
-        QJsonDocument::fromJson(tests::ReadTestFile(source.filePath(QStringLiteral("appearance.json")))).object();
     const QJsonObject skin = record.value(QStringLiteral("slots")).toArray().at(0).toObject();
     const QJsonArray distance = skin.value(QStringLiteral("scatteringDistanceMetres")).toArray();
     AssignMaterialModel(QStringLiteral("Skin"), workspace, QStringLiteral("worldAssignSkin"));
@@ -633,6 +700,17 @@ TEST_CASE("Supplied human export becomes a portrait World", "[.generated-human-f
                   workspace);
         TypeField(QStringLiteral("scene/eye/iris_depth"), eye.value(QStringLiteral("irisDepth")).toDouble(), workspace);
         TypeField(QStringLiteral("scene/eye/wetness"), eye.value(QStringLiteral("wetness")).toDouble(), workspace);
+        REQUIRE(workspace.Apply() == true);
+        WaitForWorld(workspace);
+    }
+    for (const QJsonObject& region : ListHairRegions(record))
+    {
+        AssignMaterialModel(region.value(QStringLiteral("slot")).toString(),
+                            workspace,
+                            QStringLiteral("worldAssignHairCard"));
+        TypeField(QStringLiteral("scene/hair_card/strand_direction_degrees"),
+                  static_cast<float64>(STRAND_DIRECTION_DEGREES),
+                  workspace);
         REQUIRE(workspace.Apply() == true);
         WaitForWorld(workspace);
     }
