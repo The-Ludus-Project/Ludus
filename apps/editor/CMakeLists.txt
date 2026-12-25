@@ -1103,6 +1103,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_water_editor.cpp
     src/internal/world_terrain_waterways.h
     src/world_terrain_waterways.cpp
+    src/internal/world_terrain_repair.h
+    src/internal/world_terrain_landforms.h
+    src/world_terrain_landforms.cpp
+    src/internal/world_terrain_landform_editor.h
+    src/world_terrain_landform_editor.cpp
     src/internal/world_terrain_materials.h
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
@@ -1922,6 +1927,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_stroke_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
+        tests/world_terrain_landforms_tests.cpp
         tests/world_aperture_tests.cpp
         tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
