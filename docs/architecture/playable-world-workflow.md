@@ -629,6 +629,8 @@ an adjacent `ambience-<revision>` directory with a two-entry catalog, music defi
 source. Keep that directory beside the snapshot when copying it to the standalone player.
 World Release includes it under app resources. The player streams from that copy, so it can
 run without the original project. Older snapshots and Worlds without a binding stay silent.
+Version 14 snapshots add [ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented),
+which play different cues in different places beside this loop.
 
 To check playback on a Mac, use a disposable project with an empty content directory.
 Generate the original two-second stereo tone with
@@ -1582,6 +1584,10 @@ final eye position and sampled path:
 | `stalled` | Over 1.5 seconds, the average displacement stayed under a quarter of the requested speed. |
 | `timed-out` | One step kept moving for 30 seconds without arriving. |
 | `missed` | A fixed input timeline ended away from its destination. |
+
+In a World with ambience zones, the walk also saves `result/ambience.json` with the cues,
+events, gains and voice counts it accepted. See
+[Compare Play with an exported app](world-building.md#compare-play-with-an-exported-app).
 
 A stall is reported and never worked around, because a blocked route is the
 result the check looks for. The rule is the one in

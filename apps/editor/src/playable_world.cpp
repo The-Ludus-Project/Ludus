@@ -679,34 +679,50 @@ bool PreparePlayableWorld(const QString& root,
         return false;
     }
     QJsonValue weatherStart;
-    if (EncodeWeatherStart(world, relativeWorld, weatherStart, outError) == false)
+    QJsonObject zones;
+    QStringList zoneWarnings;
+    if (EncodeWeatherStart(world, relativeWorld, weatherStart, outError) == false ||
+        CheckCancellation(cancelOrNull, outError) == false ||
+        StageWorldAmbienceZones(root, destination, world.Draft(), zones, zoneWarnings, outError) == false)
     {
         return false;
     }
+    if (zoneWarnings.isEmpty() == false)
+    {
+        for (const QString& warning : zoneWarnings)
+        {
+            warnings.append(warning);
+        }
+        manifest.insert("warnings"_L1, warnings);
+    }
     const bool hasAmbience = world.Draft().contains("ambience"_L1);
     const bool hasWeatherStart = weatherStart.isUndefined() == false;
-    if (hasAmbience == true)
+    const bool hasZones = zones.isEmpty() == false;
+    // Each version holds the members of the one before it, null when this World does not use them.
+    if (hasAmbience == true || hasWeatherStart == true || hasZones == true)
     {
-        QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
-        if (CheckCancellation(cancelOrNull, outError) == false ||
-            StageWorldAmbience(root, destination, binding, outError) == false)
+        QJsonValue ambience(QJsonValue::Null);
+        if (hasAmbience == true)
         {
-            return false;
+            QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
+            if (StageWorldAmbience(root, destination, binding, outError) == false)
+            {
+                return false;
+            }
+            ambience = binding;
         }
         manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
-        manifest.insert("ambience"_L1, binding);
-    }
-    if (hasWeatherStart == true)
-    {
-        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_WEATHER_START_VERSION));
-        manifest.insert("weatherStart"_L1, weatherStart);
-        if (hasAmbience == false)
+        manifest.insert("ambience"_L1, ambience);
+        if (hasWeatherStart == true || hasZones == true)
         {
-            manifest.insert("ambience"_L1, QJsonValue::Null);
+            manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_WEATHER_START_VERSION));
+            manifest.insert("weatherStart"_L1, hasWeatherStart == true ? weatherStart : QJsonValue(QJsonValue::Null));
         }
-    }
-    if (hasAmbience == true || hasWeatherStart == true)
-    {
+        if (hasZones == true)
+        {
+            manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION));
+            manifest.insert("ambienceZones"_L1, zones);
+        }
         if (lighting.isEmpty() == true)
         {
             manifest.insert("sceneBytes"_L1, QJsonValue::Null);

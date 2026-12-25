@@ -3,7 +3,9 @@
 #include "internal/world_climate_generation.h"
 
 #include <ludus/content/procedural/environment/environment_fields.h>
+#include <ludus/foundation/math/vector.hpp>
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -15,6 +17,22 @@ class WorldDocument;
 
 /// Terrain entities of the World, in document order.
 [[nodiscard]] QList<WorldClimateTerrain> ListClimateTerrains(const WorldDocument& world);
+
+/// A terrain entity that lies on the World axes.
+struct WorldTerrainPlacement final
+{
+    QString Name;                              ///< Entity name.
+    QJsonObject Recipe;                        ///< Terrain component.
+    foundation::math::Vector3d OriginWorld{};  ///< Entity position.
+    foundation::math::Vector3d Scale{1, 1, 1}; ///< Positive entity scale.
+};
+/// Read where a terrain lies. A rotated or mirrored terrain is refused.
+/// @param outPlacement Replaced only on success.
+/// @param outError On failure, names the terrain and the repair.
+[[nodiscard]] bool TryReadTerrainPlacement(const WorldDocument& world,
+                                           const QString& key,
+                                           WorldTerrainPlacement& outPlacement,
+                                           QString& outError);
 
 /// Build the EG0 height and exposure fields of a terrain entity in World metres.
 /// @param key Terrain entity key; empty gives fields without terrain.
