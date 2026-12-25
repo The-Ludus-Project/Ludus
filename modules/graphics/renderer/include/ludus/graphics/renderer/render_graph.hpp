@@ -231,6 +231,9 @@ struct RenderGraphPrograms final
     /// v2 queries of RayCompute intersect SceneShaderInputs::AnalyticSurfaces. Update rejects a scene with analytic
     /// surfaces when a graph that traces rays leaves this false. Requires HasSceneShaderInterface.
     bool HasAnalyticQueries = false;
+    /// The linked "Analytic" provider intersects half-planes. Packages cooked before half-planes leave this false, and
+    /// Update then rejects one with AnalyticSurfaceError::StaleProvider instead of tracing it as another shape.
+    bool HasHalfPlaneQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
     /// RayCompute offsets its dispatch by the ray uniform's tile region (runtime package version 28 and later,
@@ -674,7 +677,8 @@ enum class RenderGraphSceneRejection : foundation::uint8
     UniformSets,
     /// The extraction exceeds the RGBA8 identity range. Update reports the requested count in VisibilityItemCount.
     VisibilityCapacity,
-    /// The scene has analytic surfaces, and this graph traces rays without the "Analytic" scene query provider.
+    /// The scene has analytic surfaces, and this graph traces rays without the "Analytic" scene query provider, or with
+    /// one built before half-planes while the scene has a half-plane (AnalyticSurfaceError::StaleProvider).
     /// RenderGraphReport::SceneDiagnostics names the first surface in ErrorSourceId with
     /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
     AnalyticSurfaceProvider,

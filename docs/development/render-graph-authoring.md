@@ -6548,6 +6548,9 @@ repairs: add `"Analytic"` to `scene_query_providers` and build again, or turn of
 ray passes draws the rest of the World and lists the surfaces under
 [features it does not render](#find-what-a-graph-does-not-render).
 
+A graph built before half-planes would trace one as another shape. It refuses a
+World with a half-plane, and the message asks you to build the graph again.
+
 Limits of this release:
 
 - Only v2 queries see analytic surfaces. A v1 query, such as `TraceClosest` or a

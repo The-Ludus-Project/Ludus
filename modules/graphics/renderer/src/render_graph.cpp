@@ -4699,6 +4699,20 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
+        if (state.Programs.HasHalfPlaneQueries == false && isAnalyticExcluded == false)
+        {
+            for (const AnalyticSurface& surface : sceneInputsOrNull->AnalyticSurfaces)
+            {
+                if (surface.Kind == AnalyticSurfaceKind::HalfPlane)
+                {
+                    state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
+                    state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::StaleProvider;
+                    state.Report.SceneDiagnostics.ErrorSourceId = surface.SourceId;
+                    outReport = state.Report;
+                    return Status::Unsupported;
+                }
+            }
+        }
     }
     // Neither an older lit program nor a ray scene can blend terrain layers, so reject instead of drawing another
     // surface. Passes that read no materials are unaffected.

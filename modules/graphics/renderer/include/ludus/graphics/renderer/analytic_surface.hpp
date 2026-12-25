@@ -52,6 +52,9 @@ enum class AnalyticSurfaceError : foundation::uint8
     /// The graph traces rays but its package does not declare the "Analytic" scene query provider, so its closest-hit
     /// and visibility queries would pass through the surface.
     MissingProvider,
+    /// The graph's "Analytic" provider was built before half-planes, so its queries would trace this one as another
+    /// shape. Build the graph again.
+    StaleProvider,
 };
 /// The nearest intersection of a ray with analytic surfaces, computed on the CPU in binary64.
 struct AnalyticSurfaceHit final

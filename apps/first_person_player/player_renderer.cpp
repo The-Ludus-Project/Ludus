@@ -242,7 +242,7 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
             LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
                             "The World has analytic spheres or planes that the graph's closest-hit and visibility "
                             "queries cannot intersect. Add \"Analytic\" to scene_interface.scene_query_providers in "
-                            "its shader manifest, or disable those entities.");
+                            "its shader manifest and build the graph again, or disable those entities.");
         }
         return updated;
     }

@@ -662,6 +662,34 @@ TEST_CASE("A ray graph without the analytic provider rejects a scene with analyt
     CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
 }
 
+TEST_CASE("A provider built before half-planes rejects them instead of tracing another shape",
+          "[render-graph][gpu][mixed-query]")
+{
+    const testing::MixedQueryScene source;
+    RhiGuard session;
+    rhi::SurfaceHandle surface{};
+    const rhi::DeviceHandle device = OpenDevice(surface);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_MIXED_QUERY_SCAN_DIRECTORY, "rg2_mixed_query_scan.lurgrt"});
+    renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasHalfPlaneQueries == true);
+    programs.HasHalfPlaneQueries = false;
+    renderer::RenderGraph graph;
+    REQUIRE(Finish(graph, graph.Initialize(device, package->GetPlan(), programs)) == rhi::RasterStatus::Ready);
+    renderer::AnalyticSurface shape = source.Surfaces[0];
+    renderer::SceneShaderInputs inputs = source.Inputs;
+    inputs.AnalyticSurfaces = {&shape, 1};
+    shape.Kind = renderer::AnalyticSurfaceKind::Plane;
+    renderer::RenderGraphReport report;
+    REQUIRE(Submit(graph, source, inputs, 1, report) == rhi::RasterStatus::Ready);
+    shape.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+    CHECK(Submit(graph, source, inputs, 2, report) == rhi::RasterStatus::Unsupported);
+    CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::AnalyticSurfaceProvider);
+    CHECK(report.SceneDiagnostics.AnalyticError == renderer::AnalyticSurfaceError::StaleProvider);
+    CHECK(report.SceneDiagnostics.ErrorSourceId == shape.SourceId);
+}
+
 TEST_CASE("A ray graph without providers accepts the surfaces its Scene excludes", "[render-graph][gpu][mixed-query]")
 {
     namespace format = ludus::content::render_graph_format;

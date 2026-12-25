@@ -1442,9 +1442,12 @@ class RayCompilerAcceptance(unittest.TestCase):
                 parsed = parse_runtime((root / 'graph.lurgrt').read_bytes())
                 self.assertEqual(has_analytic,
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_ANALYTIC_QUERIES != 0)
+                self.assertEqual(has_analytic,
+                                 parsed['scene_resources'] & execution.SCENE_RESOURCE_HALF_PLANE_QUERIES != 0)
                 execution.emit_runtime(str(package), root / 'graph.h', name='Graph', configuration='Default')
                 header = (root / 'graph.h').read_text()
                 self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in header)
+                self.assertEqual(has_analytic, 'result.HasHalfPlaneQueries = true;' in header)
                 self.assertEqual('Voxel' in providers, 'result.HasVoxelQueries = true;' in header)
                 self.assertEqual('Voxel' in providers,
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_VOXEL_QUERIES != 0)

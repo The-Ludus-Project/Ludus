@@ -137,6 +137,10 @@ QString DescribeAnalyticSurfaceFailure(const renderer::SceneShaderDiagnostics& d
                                   "scene_interface.scene_query_providers in the graph's shader manifest and build "
                                   "again, or turn off Enabled on %1.")
                 .arg(name);
+        case renderer::AnalyticSurfaceError::StaleProvider:
+            return QStringLiteral("The graph was built before half-planes, so its rays would meet another shape at the "
+                                  "half-plane %1. Build the graph again, or turn off Enabled on %1.")
+                .arg(name);
         case renderer::AnalyticSurfaceError::Capacity:
             return QStringLiteral("The World has more than %1 analytic surfaces. Disable or remove some of them.")
                 .arg(renderer::MAX_ANALYTIC_SURFACES);
