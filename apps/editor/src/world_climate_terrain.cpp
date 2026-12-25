@@ -1,4 +1,4 @@
-// Reads a World terrain entity as the EG0 height and exposure fields of climate generation.
+// Reads a World terrain entity as the EG0 height, exposure and drainage fields of climate and habitat generation.
 #include "internal/world_climate_terrain.h"
 
 #include "internal/render_scene.h"
@@ -54,6 +54,7 @@ QList<WorldClimateTerrain> ListClimateTerrains(const WorldDocument& world)
 
 bool TryBuildClimateTerrainFields(const WorldDocument& world,
                                   const QString& key,
+                                  bool shouldComputeDrainage,
                                   procedural::EnvironmentFieldSet& outFields,
                                   QString& outError)
 {
@@ -67,9 +68,7 @@ bool TryBuildClimateTerrainFields(const WorldDocument& world,
     const QJsonObject components = entity.value(COMPONENTS).toObject();
     if (components.contains(GetTerrainComponentId()) == false)
     {
-        return Fail(outError,
-                    QStringLiteral("The terrain chosen for this climate is no longer in the World. Choose another "
-                                   "terrain, or No terrain."));
+        return Fail(outError, QStringLiteral("The chosen terrain is no longer in the World. Choose another terrain."));
     }
     const QJsonObject transform = components.value(TRANSFORM_COMPONENT).toObject();
     for (const QLatin1StringView axis : {"rx"_L1, "ry"_L1, "rz"_L1})
@@ -80,7 +79,7 @@ bool TryBuildClimateTerrainFields(const WorldDocument& world,
             return Fail(
                 outError,
                 QStringLiteral("Terrain “%1” is rotated, so its height and exposure cannot be read on the World "
-                               "axes. Set its rotation to 0°, or choose No terrain.")
+                               "axes. Set its rotation to 0°.")
                     .arg(name));
         }
     }
@@ -91,10 +90,9 @@ bool TryBuildClimateTerrainFields(const WorldDocument& world,
     };
     if (scale.X <= 0 || scale.Y <= 0 || scale.Z <= 0)
     {
-        return Fail(outError,
-                    QStringLiteral("Terrain “%1” has a zero or negative scale. Give every axis a positive scale, or "
-                                   "choose No terrain.")
-                        .arg(name));
+        return Fail(
+            outError,
+            QStringLiteral("Terrain “%1” has a zero or negative scale. Give every axis a positive scale.").arg(name));
     }
     PreviewMesh mesh;
     content::terrain::TerrainFieldGrid grid{};
@@ -125,7 +123,7 @@ bool TryBuildClimateTerrainFields(const WorldDocument& world,
     source.WorldOriginZMetres =
         transform.value("z"_L1).toDouble() + (static_cast<float64>(mesh.Positions.first().Z) * scale.Z);
     source.ElevationMetres = elevations.AsView();
-    source.ShouldComputeDrainage = false;
+    source.ShouldComputeDrainage = shouldComputeDrainage;
     const bool isNamed = source.SourceName.TryAssign("world.terrain") == foundation::StringStatus::Ok;
     LUDUS_ASSERT(isNamed == true);
     static_cast<void>(isNamed);
@@ -134,8 +132,8 @@ bool TryBuildClimateTerrainFields(const WorldDocument& world,
         procedural::EnvironmentFieldStatus::Success)
     {
         return Fail(outError,
-                    QStringLiteral("The height and exposure of terrain “%1” cannot be read. Check its size and scale, "
-                                   "or choose No terrain.")
+                    QStringLiteral("The height and exposure of terrain “%1” cannot be read. Check its size and "
+                                   "scale.")
                         .arg(name));
     }
     outFields = foundation::Move(fields);

@@ -3242,9 +3242,9 @@ void WorldWorkspace::generateClimate(const WorldClimateRequest& request)
 {
     content::procedural::EnvironmentFieldSet fields;
     QString error;
-    if (TryBuildClimateTerrainFields(Document_, request.Terrain.Key, fields, error) == false)
+    if (TryBuildClimateTerrainFields(Document_, request.Terrain.Key, false, fields, error) == false)
     {
-        mEnvironmentPanel->ShowStatus(error);
+        mEnvironmentPanel->ShowStatus(QStringLiteral("%1 To generate without it, choose No terrain.").arg(error));
         return;
     }
     mEnvironmentPanel->GenerateDraft(request, fields);

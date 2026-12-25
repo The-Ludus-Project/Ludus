@@ -60,6 +60,20 @@ MAX_JOB_PAGES = 5
 # promotion slot indefinitely. The delay gives hosted capacity time to recover.
 ACQUISITION_FAILURE = "was not acquired by Runner"
 MAX_ACQUISITION_RETRIES = 2
+RETRY_WORKFLOW = "batch-runner-retry.yml"
+# The workflows that act on a completed batch, with the inputs each takes when dispatched.
+# A workflow with a workflow_run trigger on the coordinator belongs here too.
+FOLLOW_UP_WORKFLOWS = {
+    "batch-outcome.yml": ("run_id", "run_attempt"),
+    RETRY_WORKFLOW: ("run_id",),
+    "develop-health.yml": ("run_id", "run_attempt"),
+    "batch-start.yml": ("run_id", "run_attempt"),
+}
+# The batch's last job dispatches them, so the run completes moments later. Its own
+# failure says nothing about the candidate.
+FOLLOW_UP_JOB = "Start the follow-up workflows"
+FOLLOW_UP_INTERVAL_SECONDS = 10
+FOLLOW_UP_WAIT_SECONDS = 4 * 60
 RETRY_DELAY_SECONDS = 5 * 60
 # A scheduled tick that starts this soon after a batch lost jobs for lack of a runner
 # captures nothing, so the retry can finish that candidate. Longer than the delay
@@ -597,7 +611,8 @@ def retry_candidates(client: GitHub, jobs: list[dict],
     if any(job.get("name") == STOP_JOB and job.get("conclusion") not in {None, "skipped"} for job in jobs):
         return [], "The batch was stopped after a suite failed; the candidate is already rejected."
     failed = sorted(job.get("name", "?") for job in jobs
-                    if job.get("conclusion") in STOP_CONCLUSIONS and job.get("name") not in AGGREGATE_JOBS)
+                    if job.get("conclusion") in STOP_CONCLUSIONS
+                    and job.get("name") not in AGGREGATE_JOBS | {FOLLOW_UP_JOB})
     if failed:
         return [], "Jobs failed for reasons other than runner capacity: " + ", ".join(failed) + "."
     unacquired = [job for job in jobs if is_unacquired(client, job, known)]
@@ -824,6 +839,45 @@ def retry_and_start_held_batch(client: GitHub, run_id: int) -> tuple[bool, list[
     return needs_attention or held_needs_attention, [*lines, *held_lines]
 
 
+def start_follow_ups(client: GitHub, run_id: int, attempt: int) -> tuple[list[str], list[str]]:
+    """Dispatch every workflow that acts on a completed batch; return the started and failed ones.
+
+    GitHub raises no workflow_run event for a run that GITHUB_TOKEN started, so nothing
+    else starts them for such a batch. The retry's own loop covers later attempts.
+    """
+    # Thanks to GitHub, "GITHUB_TOKEN", When GITHUB_TOKEN triggers workflow runs:
+    # only workflow_dispatch and repository_dispatch events create further runs.
+    # https://docs.github.com/en/actions/concepts/security/github_token
+    started: list[str] = []
+    failures: list[str] = []
+    values = {"run_id": str(int(run_id)), "run_attempt": str(int(attempt))}
+    for workflow, names in FOLLOW_UP_WORKFLOWS.items():
+        if workflow == RETRY_WORKFLOW and attempt != 1:
+            continue
+        try:
+            client.request(f"actions/workflows/{workflow}/dispatches", "POST",
+                           {"ref": "main", "inputs": {name: values[name] for name in names}})
+            started.append(workflow)
+        except BatchError as error:
+            failures.append(f"{workflow}: {error}")
+    return started, failures
+
+
+def await_attempt(client: GitHub, run_id: int, attempt: int, *, clock=None, sleep=time.sleep) -> None:
+    """Wait until this attempt of the batch has completed; its last job starts the caller."""
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    deadline = clock() + timedelta(seconds=FOLLOW_UP_WAIT_SECONDS)
+    while clock() < deadline:
+        run = client.request(f"actions/runs/{int(run_id)}")
+        current = run.get("run_attempt") if isinstance(run, dict) else None
+        if not isinstance(current, int):
+            raise BatchError(f"Run {run_id} returned no metadata.")
+        if current > attempt or (current == attempt and run.get("status") == "completed"):
+            return
+        sleep(FOLLOW_UP_INTERVAL_SECONDS)
+    raise BatchError(f"Batch {run_id} attempt {attempt} did not complete within the waiting limit.")
+
+
 def describe_retry(needs_attention: bool, lines: list[str]) -> str:
     title = "### Runner retry needs attention" if needs_attention else "### Runner retry"
     return "\n".join([title, "", *(f"- {line}" for line in lines)]) + "\n"
@@ -848,7 +902,8 @@ def scheduled_retry_check() -> int | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners"))
+    parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners",
+                                            "start-follow-ups", "await-attempt"))
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--base", default="")
     parser.add_argument("--candidate", default="")
@@ -888,6 +943,17 @@ def main() -> int:
                     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
                         stream.write(summary)
                 return 1
+        elif arguments.command == "start-follow-ups":
+            started, failures = start_follow_ups(client, int(os.environ["GITHUB_RUN_ID"]),
+                                                 int(os.environ["GITHUB_RUN_ATTEMPT"]))
+            summary = "### Follow-up workflows\n\n" + "".join(
+                [*(f"- Started {name}\n" for name in started), *(f"- Not started: {line}\n" for line in failures)])
+            print(summary, end="")
+            if failures:
+                raise BatchError("some follow-up workflows did not start; dispatch them on main by hand.")
+        elif arguments.command == "await-attempt":
+            await_attempt(client, int(os.environ["BATCH_RUN_ID"]), int(os.environ["BATCH_RUN_ATTEMPT"]))
+            return 0
         elif arguments.command == "prune-caches":
             deleted, failures = prune_caches(client, os.environ["GITHUB_REF"])
             summary = describe_pruning(deleted, failures)

@@ -131,6 +131,15 @@ public:
     {
         return mTerrainWaterKey.isEmpty() == true ? 0 : static_cast<foundation::usize>(mTerrainWaterLinesMesh.size());
     }
+    /// Draw planned roads and trails over the preview object with this key.
+    /// @param key Preview object of the terrain; empty removes the overlay.
+    /// @param linesMesh Polylines in the terrain's local space.
+    void SetTerrainRouteLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Number of planned-route polylines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainRouteLineCount() const noexcept
+    {
+        return mTerrainRouteKey.isEmpty() == true ? 0 : static_cast<foundation::usize>(mTerrainRouteLinesMesh.size());
+    }
     /// Number of page-border polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainCookedPageLineCount() const noexcept
     {
@@ -416,6 +425,8 @@ private:
     QList<QList<foundation::math::Vector3>> mTerrainCookedPageLinesMesh;
     QString mTerrainWaterKey;
     QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
+    QString mTerrainRouteKey;
+    QList<QList<foundation::math::Vector3>> mTerrainRouteLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
     foundation::float32 mTerrainBaseElevation = 0;
     foundation::float32 mTerrainDragExtent = 0;

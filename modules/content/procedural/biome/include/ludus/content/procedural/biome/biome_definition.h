@@ -283,7 +283,7 @@ enum class BiomePropertyKind : uint8
     SlotDensity,           ///< One slot's density limit (Item).
     Season,                ///< One seasonal variant (Item).
     SeasonSlot,            ///< One seasonal variant's slot reference (Item).
-    Recipe,                ///< A classification recipe property; the diagnostic's Property names it.
+    Recipe,                ///< A property of a classification or habitat recipe; the diagnostic's Property names it.
     PaletteId,             ///< BiomePalette::Id.
     PaletteRevision,       ///< BiomePalette::Revision.
     Binding,               ///< One binding (Element), or a missing binding of (Biome, Slot).

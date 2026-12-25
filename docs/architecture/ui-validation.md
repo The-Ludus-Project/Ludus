@@ -641,3 +641,95 @@ timing dependencies. Screen-reader sessions are not required; the in-process
 AppKit checks cover the semantic tree. Physical-controller runs are tracked in
 [#3254](https://github.com/The-Ludus-Project/Ludus/issues/3254) and player
 sessions in [#3253](https://github.com/The-Ludus-Project/Ludus/issues/3253).
+
+## U3 settings panel
+
+The [authoring guide](ui.md#u3-authoring-and-live-settings) walks through the
+same source used by the Editor and installed consumer. The native reference
+run used macOS arm64, Clang 23.1.3, Development, Qt Widgets and an offscreen
+Qt platform. The CPU raster probes compare opaque sRGB bytes exactly, away
+from glyphs and outlines. They do not qualify a GPU adapter.
+
+The three Ui test executables passed, including the AppKit projection and
+allocation checks. The document cases bind a cooked French catalog, reject
+unknown bindings, invalid syntax and missing locale data, and check capture
+after replacement. The Editor settings test passed through the Qt dialog.
+It cancelled a pending local swatch, repaired the shared focused swatch in
+one undoable edit, checked the normal green fill and kept a malformed edit
+off disk. The standard native consumer also opened the installed JSON.
+
+In a fresh external Ludus-Sandbox checkout the optional
+settings target consumed the installed example. Its CTest passed with a
+temporary document and profile. The keyboard journey checked fresh default,
+enable and republish, restart and reset, then another default launch.
+Set `LUDUS_SETTINGS_CAPTURE` to a writable PNG path before running the
+example test to retain the expanded 2× portrait frame.
+
+| Check | Observed result |
+| --- | --- |
+| Save, reopen, reload | Changed text and glyph key, shared normal and local focused RGB survived. Group membership and actions 101 and 102 remained distinct. |
+| Stationary pointer on 101 | Moving the owner gave a consumed release with action 0. Covering the owner with the other button gave a consumed release with action 101. Both fresh clicks selected 102. |
+| Measured fit | At the short row threshold the expanded prompt stacked. A width-only breakpoint would keep the row. Both sweep directions across the translated threshold kept both commands reachable in order. The preferred gap returned at 3440 px. |
+| Safe area and DPI | Portrait 390 × 844 with logical origin (12, 24), 1× and 2×, left the outer pixel untouched and rendered the saved normal fill (0, 110, 0). |
+| Rejected candidate | Broken hierarchy, duplicate identity, wrong message association, a 120 px parent and a 480 px local minimum preserved the last inspectable layout and keyboard action. Correcting the candidate cleared the error. |
+
+The settings test also expands both German group headings. On macOS the
+original headings left both controls at their 128 px minimum. The longer
+headings required 180 and 165 px. The measured row threshold rose from 541
+to 630 px. The test checks each rendered label and its padding independently
+of the layout. Expect different widths with a different host font.
+
+To reproduce on Ubuntu 24.04, use the
+[Sandbox settings workflow](https://github.com/Alegruz/Ludus-Sandbox/blob/codex/1221-settings/docs/UI.md#run-the-installed-example-on-ubuntu).
+Check its pinned Ludus revision before comparing runs. The workflow builds
+and relocates the Development SDK, then runs the same settings preset with
+Qt Widgets offscreen. Compare the action IDs and resolved colors. Compare
+the measured thresholds against the local font, without assuming that a
+control always stays at its minimum.
+
+### Swatch decision
+
+Keep the RGB editor while testing a lightness control. The numerical test
+uses [Alexei Boronine's HSLuv chroma boundary](https://www.hsluv.org/math/)
+with the Python reference package 5.0.4. At saturation 100 and lightness
+40, move hue from 0 to 127.715 degrees. Round encoded channels to the
+nearest byte before computing [relative luminance and contrast](https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio).
+Compare with a scripted RGB adjustment along the same green boundary,
+starting at full green, halving and then reducing the green channel. Require
+lightness within one unit of 40, white text at least 4.5 and the harbor
+focus outline at least 3 against the opaque fill.
+
+| Candidate | Absolute lightness error | White text | Focus outline |
+| --- | ---: | ---: | ---: |
+| RGB (0, 255, 0) | 47.736 | 1.37 | 1.05 |
+| RGB (0, 128, 0) | 6.228 | 5.14 | 3.92 |
+| RGB (0, 112, 0) | 0.553 | 6.33 | 4.83 |
+| HSLuv rounded to (0, 110, 0) | 0.166 | 6.50 | 4.96 |
+
+These are three preselected RGB candidates and one computed HSLuv candidate.
+They measure no human effort. The numerical benefit warrants testing the
+control with authors before adding a new picker dependency. Opening or
+cancelling the RGB picker must not write the source.
+
+For a luminance-only simulation, replace each linear channel by the
+relative luminance of its fill. The normal harbor fill and local reset
+focus fill differ by less than 0.2 lightness units (27.54 versus 27.37).
+Both pass white text contrast (10.20 and 10.27). A three-pixel outline
+indicates focus and a dashed border indicates disabled state. A simulation
+cannot tell us how a player identifies these states.
+
+### Remaining observations
+
+Use the same fixture for first use on a second qualified native SDK target.
+Ask a new contributor to name the minimum edit, predict the inherited and
+local fills and stretched edges, repair the parent and minimum conflicts
+independently and verify both actions. Compare a plain contrast number with
+the in-context warning and pending repair. Record time, attempts, wrong edits,
+setup help and state identification with and without the outline. Ask about
+lost swatch alternatives before deciding whether persistent side-by-side
+previews are warranted. The
+[observation sheet](https://github.com/Alegruz/Ludus-Sandbox/blob/codex/1221-settings/docs/SETTINGS_TRIAL.md)
+provides isolated trial files and an optional HSLuv measurement tool.
+Participant observations and a live comparison of the two methods remain
+open. See [#1221](https://github.com/The-Ludus-Project/Ludus/issues/1221)
+for the latest results on each platform.

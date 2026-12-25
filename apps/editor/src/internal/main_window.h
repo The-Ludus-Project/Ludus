@@ -353,6 +353,8 @@ private:
     void renderDocumentTitles();
     void renderGraphCommands();
     void showOptions();
+    /// Open Tools > Wildlife Habitat over the terrains of the open World. Native builds only.
+    void openWildlifeHabitat();
     void renderGraphErrors();
     void collapseResolvedGraphErrors();
     /// Show and raise the Error List for newly reported errors or warnings, without taking

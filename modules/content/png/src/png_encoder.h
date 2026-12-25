@@ -4,7 +4,7 @@
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 
-namespace ludus::runtime::sequence_capture::detail
+namespace ludus::content::png
 {
 /// Bytes of one encoded RGBA8 PNG: signature, IHDR, one IDAT holding a zlib stream of
 /// stored (uncompressed) deflate blocks, and IEND.
@@ -26,4 +26,4 @@ TryGetPngBytes(foundation::uint32 width, foundation::uint32 height, foundation::
 /// CRC-32 (ISO 3309, as PNG chunks use) of bytes, continuing from crc (start with zero).
 [[nodiscard]] foundation::uint32 UpdateCrc32(foundation::uint32 crc,
                                              foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
-} // namespace ludus::runtime::sequence_capture::detail
+} // namespace ludus::content::png
