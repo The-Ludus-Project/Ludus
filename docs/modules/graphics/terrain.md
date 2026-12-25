@@ -510,10 +510,22 @@ difference. Neither changes a pixel in the baked, planar, cliff and default mix 
 - A layer reads its stored mean only while it fades, and the shader stops once it has
   visited all the weight. The material pass fell by about 1.1–1.6 ms.
 
-The remaining cost is in the material pass. Two further candidates were measured and
-rejected. One shared read site for all three projection planes gained nothing.
-Dropping planes below a 10% share instead of 1% saved under 1 ms on cliff, changed
-the image and still missed the limit.
+The remaining cost is per pixel in the material pass: the ground is one layer of
+large triangles, so there is no hidden shading to remove. Further candidates were
+measured in the same Worlds and not adopted:
+
+| Candidate | Result |
+| --- | --- |
+| One shared read site for all three projection planes | No gain |
+| Drop planes below a 10% share instead of 1% | Under 1 ms on cliff, still over the limit |
+| Read the nearest mip instead of blending two | 0.5–0.9 ms on cliff, still over the limit |
+| The last two together | Added raster 4.5 / 4.2 / 5.2 ms on cliff and 4.0 / 3.6 / 4.7 ms on the default mix |
+
+The combined candidate meets the limit at the median, but it lowers quality. In a
+still cliff frame 0.9% of pixels changed by more than 8 of 255 codes, at most 26.
+Nearest-mip reads can also show bands where the level changes, which was not judged
+in motion. Adopting it, or accepting the present cost for integrated GPUs, is a
+[maintainer decision](https://github.com/The-Ludus-Project/Ludus/issues/4146).
 
 The other limits hold:
 
