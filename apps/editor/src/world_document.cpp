@@ -814,6 +814,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 {QStringLiteral("required"), false},
                 {QStringLiteral("properties"), QJsonArray{}},
             });
+            components.append(QJsonObject{
+                {QStringLiteral("id"), GetAlwaysLoadedComponentId()},
+                {QStringLiteral("label"), QStringLiteral("Always Loaded")},
+                {QStringLiteral("help"),
+                 QStringLiteral("Keep this entity loaded everywhere instead of placing it in the World's cells. Use it "
+                                "for landmarks and for entities that distant ones require.")},
+                {QStringLiteral("required"), false},
+                {QStringLiteral("properties"), QJsonArray{}},
+            });
             namespace format = content::scene_format;
             const auto fluidNumber = [](const QString& id,
                                         const QString& label,

@@ -56,10 +56,10 @@ void OpenEditorDocument(QWidget* owner,
                                                    QString& outDescriptor,
                                                    QString& outProblem);
 #if defined(Q_OS_WASM)
-/// Pick a scene and report its entry path (.pbrt, .gltf, .glb, .obj or .luscene.json; lifetime-guarded).
-/// isFolder opens a whole scene folder in place, read-only (OpenBrowserFolder); otherwise one .zip, or an
-/// entry file with its companion files, is copied into the session within BROWSER_FILE_BUDGET_BYTES.
-/// Refused selections write nothing.
+/// Pick a scene and report its entry path (.pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json;
+/// lifetime-guarded). isFolder opens a whole scene folder in place, read-only (OpenBrowserFolder); otherwise one .zip,
+/// or an entry file with its companion files, is copied into the session within BROWSER_FILE_BUDGET_BYTES. Refused
+/// selections write nothing.
 void OpenBrowserSceneImport(QWidget* owner, bool isFolder, const std::function<void(const QString&)>& loaded);
 /// Open a folder from disk in place, without copying it into the session (browser_host_folder.cpp).
 /// Where the browser has showDirectoryPicker (Chrome, Edge), a Project folder is read-write: files are read on

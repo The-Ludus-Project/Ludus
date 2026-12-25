@@ -305,6 +305,8 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
+                                  // Play loads the whole World, so every entity is already always loaded.
+                                  GetAlwaysLoadedComponentId(),
                                   GetWorldAtmosphereComponentId()};
     const bool shouldShipLighting =
         world.Draft().value(QLatin1StringView(content::scene_format::WORLD_COOKED_LIGHTING)).toBool();
