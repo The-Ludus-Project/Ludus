@@ -2546,6 +2546,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    # Pull requests run the spacing lint too: batch 51732549471 was the first run to see two typed distances. It
+    # takes 0.3 s, so the shards keep it as well; filtering it out would reshuffle their random order.
+    add_test(NAME ludus_editor_spacing_lint COMMAND ludus_editor_tests "[spacing]")
+    set_tests_properties(ludus_editor_spacing_lint PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")

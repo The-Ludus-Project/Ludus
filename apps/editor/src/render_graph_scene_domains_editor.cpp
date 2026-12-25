@@ -1,4 +1,5 @@
 #include "internal/render_graph_scene_domains_editor.h"
+#include "design_tokens.h"
 
 #include "internal/render_graph_scene_domains.h"
 
@@ -20,7 +21,7 @@ constexpr int32 CLASSES_PER_ROW = 2;
 constexpr int32 ROWS_PER_ROLE = 1 + (static_cast<int32>(format::SCENE_CLASS_COUNT) + 1) / CLASSES_PER_ROW;
 constexpr int32 CLASS_INDENT = 12;
 /// Gap between columns that still fits the narrowest Properties dock.
-constexpr int32 COLUMN_SPACING = 4;
+constexpr int32 COLUMN_SPACING = design::SPACING_EXTRA_SMALL;
 
 QString DescribeIntent(uint32 intent)
 {
