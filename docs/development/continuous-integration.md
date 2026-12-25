@@ -1059,7 +1059,8 @@ and exactly one failed assertion, the one the compiler failure aborted, runs onc
 in a new process, with a warning annotation. Every other failure is final, including a
 parity failure beside a compiler failure, and a case that fails again fails the job. A new
 native job reaches batches only after promotion, so `ci_scope.py` lists it in
-`PENDING_PROMOTION_JOBS` until `main` defines it; a test reports when to remove it.
+`PENDING_PROMOTION_JOBS` until `main` defines it; a test then warns that the entry can
+go. It does not fail, because promotion alone makes the entry stale.
 The nightly analyzer uses an explicit status
 condition so a sanitizer failure does not suppress its evidence; cancelling the
 workflow still stops it. All required results remain part of the promotion gate.
