@@ -5,7 +5,6 @@
 #include <ludus/audio/content/music_director.h>
 
 #include <cstdio>
-#include <cstring>
 #include <ctime>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -73,8 +72,8 @@ bool WriteFloatFile(const char* path, const Array<float32>& samples)
 bool CaptureRun(std::string_view root,
                 const char* label,
                 float32 targetIntensity,
-                uint32 blockFrames,
                 Array<float32>& outSamples,
+                uint32 blockFrames,
                 RunTrace& outTrace)
 {
     outTrace = {};
@@ -349,8 +348,8 @@ int main(int argumentCount, char** arguments)
         Array<float32> highSamples;
         RunTrace lowTrace;
         RunTrace highTrace;
-        if (CaptureRun(arguments[1], "low", 0.0F, blockFrames, lowSamples, lowTrace) == false ||
-            CaptureRun(arguments[1], "high", 1.0F, blockFrames, highSamples, highTrace) == false)
+        if (CaptureRun(arguments[1], "low", 0.0F, lowSamples, blockFrames, lowTrace) == false ||
+            CaptureRun(arguments[1], "high", 1.0F, highSamples, blockFrames, highTrace) == false)
         {
             return 1;
         }
@@ -360,12 +359,14 @@ int main(int argumentCount, char** arguments)
             std::fprintf(stderr, "Run frames differed for block=%u\n", blockFrames);
             return 1;
         }
-        if (std::memcmp(lowSamples.GetData(),
-                        highSamples.GetData(),
-                        sizeof(float32) * INTENSITY_FRAME * CHANNEL_COUNT) != 0)
+        const usize preIntensitySamples = static_cast<usize>(INTENSITY_FRAME) * CHANNEL_COUNT;
+        for (usize i = 0; i < preIntensitySamples; ++i)
         {
-            std::fprintf(stderr, "Pre-intensity PCM differed for block=%u\n", blockFrames);
-            return 1;
+            if (lowSamples[i] != highSamples[i])
+            {
+                std::fprintf(stderr, "Pre-intensity PCM differed at sample %zu for block=%u\n", i, blockFrames);
+                return 1;
+            }
         }
         std::printf("block=%u low_transition=%llu high_transition=%llu stinger=%llu low_pos=%u high_pos=%u "
                     "low_neg=%u high_neg=%u held=%llu/%llu\n",

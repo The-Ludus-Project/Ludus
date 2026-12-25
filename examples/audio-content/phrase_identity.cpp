@@ -122,7 +122,7 @@ bool RunCadence(std::string_view root, uint32 cadenceFrames, Array<float32>& out
     // Fixture-owned presentation markers for loop start, loop repeat, and incoming phrase.
     uint32 emittedCount = 0;
     PresentationMarker emitted[MAX_MARKERS]{};
-    const auto recordMarker = [&](std::string_view section, uint64 sourceFrame, int32 polarity) {
+    const auto recordMarker = [&](uint64 sourceFrame, std::string_view section, int32 polarity) {
         if (emittedCount >= MAX_MARKERS)
         {
             return;
@@ -137,8 +137,8 @@ bool RunCadence(std::string_view root, uint32 cadenceFrames, Array<float32>& out
         ++emittedCount;
     };
 
-    recordMarker("explore", EXPLORE_ACCENT_OFFSET, 1);
-    recordMarker("explore", static_cast<uint64>(BAR_FRAMES) + EXPLORE_ACCENT_OFFSET, 1);
+    recordMarker(EXPLORE_ACCENT_OFFSET, "explore", 1);
+    recordMarker(static_cast<uint64>(BAR_FRAMES) + EXPLORE_ACCENT_OFFSET, "explore", 1);
 
     while (position < CAPTURE_FRAMES)
     {
@@ -181,7 +181,7 @@ bool RunCadence(std::string_view root, uint32 cadenceFrames, Array<float32>& out
                 }
                 isTransitionObserved = true;
                 appliedFrame = info.StartFrame;
-                recordMarker("arrive", appliedFrame + ARRIVE_ACCENT_OFFSET, -1);
+                recordMarker(appliedFrame + ARRIVE_ACCENT_OFFSET, "arrive", -1);
             }
         }
         nanosleep(&REFILL_INTERVAL, nullptr);
