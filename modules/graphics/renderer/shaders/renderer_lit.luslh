@@ -1381,9 +1381,10 @@ struct TerrainLayer
     uint32 Projection;
     float32 InverseRepeatMetres;
     float32 NormalScale;
-    float32x3 MeanColor;
-    float32 MeanRoughness;
-    float32 MeanMetallic;
+    // log2 of the tile texels per metre, which turns a footprint in log2 metres into a level.
+    float32 LevelBias;
+    // First texel of the tile, inside its gutter.
+    float32x2 TileTexel;
 };
 
 struct TerrainTexels
@@ -1408,52 +1409,58 @@ TerrainLayer LoadTerrainLayer(in uint32 slot)
 {
     uint32 column = slot * LUDUS_TERRAIN_CONTROL_LAYER_TEXELS;
     float32x4 mapping = LoadTerrainControl(column, LUDUS_TERRAIN_CONTROL_LAYER_ROW) * TERRAIN_BYTE;
-    float32x4 mean = LoadTerrainControl(column + 1, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
     TerrainLayer layer = 0;
     layer.Slot = slot;
     layer.Projection = uint32(mapping.w + 0.5);
     layer.InverseRepeatMetres = float32(LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE) /
         max(round(mapping.x) + round(mapping.y) * 256.0, 1.0);
     layer.NormalScale = mapping.z / float32(LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS);
-    layer.MeanColor = DecodeTerrainColor(mean.rgb);
-    layer.MeanRoughness = mean.a;
-    layer.MeanMetallic = LoadTerrainControl(column + 2, LUDUS_TERRAIN_CONTROL_LAYER_ROW).x;
+    layer.LevelBias = log2(float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS) * layer.InverseRepeatMetres);
+    layer.TileTexel = float32x2(float32(slot % LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS),
+                                float32(slot / LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS)) *
+        float32(LUDUS_TERRAIN_LAYER_SLOT_TEXELS) + float32(LUDUS_TERRAIN_LAYER_GUTTER_TEXELS);
     return layer;
 }
 
-// One tile read at world coordinates in metres on a projection plane, with that plane's coordinate derivatives. The
-// level comes from the derivatives, never from the wrapped tile coordinate, so a repeat edge selects no coarse level.
-// Past the last level the gutter covers, the tile fades to its stored mean and is then not read at all.
-CliffSample SampleTerrainTile(in TerrainLayer layer, in float32x2 positionPlane, in float32x2 derivativeX,
-                              in float32x2 derivativeY)
+// log2 of the pixel footprint in metres on a projection plane, from that plane's coordinate derivatives. The level comes
+// from the derivatives, never from the wrapped tile coordinate, so a repeat edge selects no coarse level.
+float32 ComputeTerrainFootprint(in float32x2 derivativeX, in float32x2 derivativeY)
 {
     float32 footprint = max(dot(derivativeX, derivativeX), dot(derivativeY, derivativeY));
-    float32 level = material.Options.y >= 0
-        ? material.Options.y
-        : 0.5 * log2(max(footprint, TERRAIN_MIN_FOOTPRINT_SQUARED)) +
-        log2(float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS) * layer.InverseRepeatMetres);
+    return 0.5 * log2(max(footprint, TERRAIN_MIN_FOOTPRINT_SQUARED));
+}
+
+// One tile read at world coordinates in metres on a projection plane with a footprint in log2 metres.
+// Past the last level the gutter covers, the tile fades to its stored mean and is then not read at all.
+CliffSample SampleTerrainTile(in TerrainLayer layer, in float32x2 positionPlane, in float32 footprint)
+{
+    float32 level = material.Options.y >= 0 ? material.Options.y : footprint + layer.LevelBias;
     float32 fade = saturate((level - float32(LUDUS_TERRAIN_LAYER_MAX_LEVEL)) / float32(LUDUS_TERRAIN_LAYER_FADE_LEVELS));
     CliffSample result = 0;
-    result.Color = float32x4(layer.MeanColor, 1);
-    result.NormalTangent = float32x3(0, 0, 1);
-    result.Roughness = layer.MeanRoughness;
-    result.Metallic = layer.MeanMetallic;
     if (fade < 1)
     {
-        float32x2 slotTexel = float32x2(float32(layer.Slot % LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS),
-                                        float32(layer.Slot / LUDUS_TERRAIN_LAYER_ATLAS_COLUMNS)) *
-            float32(LUDUS_TERRAIN_LAYER_SLOT_TEXELS);
-        float32x2 positionTexel = slotTexel + float32(LUDUS_TERRAIN_LAYER_GUTTER_TEXELS) +
-            frac(positionPlane * layer.InverseRepeatMetres) * float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS);
+        float32x2 positionTexel =
+            layer.TileTexel + frac(positionPlane * layer.InverseRepeatMetres) * float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS);
         float32x2 uv = positionTexel *
             float32x2(1.0 / float32(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH), material.SkinScattering.z);
         float32 readLevel = clamp(level, 0.0, float32(LUDUS_TERRAIN_LAYER_MAX_LEVEL));
         SurfaceParameters parameters =
             DecodeSurfaceParameters(surfaceTexture.SampleLevel(colorSampler, uv, readLevel), 1, 1, layer.NormalScale);
-        result.Color = lerp(colorTexture.SampleLevel(colorSampler, uv, readLevel), result.Color, fade);
-        result.NormalTangent = lerp(parameters.NormalTangent, result.NormalTangent, fade);
-        result.Roughness = lerp(parameters.Roughness, result.Roughness, fade);
-        result.Metallic = lerp(parameters.Metallic, result.Metallic, fade);
+        result.Color = colorTexture.SampleLevel(colorSampler, uv, readLevel);
+        result.NormalTangent = parameters.NormalTangent;
+        result.Roughness = parameters.Roughness;
+        result.Metallic = parameters.Metallic;
+    }
+    // Only a fading tile needs its stored mean, so the reads and the decoding stay out of the near surface.
+    if (fade > 0)
+    {
+        uint32 column = layer.Slot * LUDUS_TERRAIN_CONTROL_LAYER_TEXELS;
+        float32x4 mean = LoadTerrainControl(column + 1, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
+        float32 meanMetallic = LoadTerrainControl(column + 2, LUDUS_TERRAIN_CONTROL_LAYER_ROW).x;
+        result.Color = lerp(result.Color, float32x4(DecodeTerrainColor(mean.rgb), 1), fade);
+        result.NormalTangent = lerp(result.NormalTangent, float32x3(0, 0, 1), fade);
+        result.Roughness = lerp(result.Roughness, mean.a, fade);
+        result.Metallic = lerp(result.Metallic, meanMetallic, fade);
     }
     return result;
 }
@@ -1493,6 +1500,14 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
     float32x4 palette =
         LoadTerrainControl(uint32(patch.y * patches.x + patch.x + 0.5), LUDUS_TERRAIN_CONTROL_PALETTE_ROW) * TERRAIN_BYTE;
 
+    // The macro tint varies over the whole terrain; its alpha is the layers' share over the terrain's bed colour.
+    // Issue this read with the weights and palette, before any dependent read has to wait.
+    float32x2 macroSize = material.UvTransform.xy;
+    float32x4 macro = SampleTerrainControl(
+        float32x2(0, float32(LUDUS_TERRAIN_CONTROL_WEIGHT_ROW) + patches.y * samplesPerPatch),
+        saturate(input.TexcoordUv) * macroSize,
+        macroSize);
+
     float32x3 square = inputNormalWorld * inputNormalWorld;
     float32x3 cliffWeights = square * square;
     float32 cliffTotal = cliffWeights.x + cliffWeights.y + cliffWeights.z;
@@ -1504,9 +1519,17 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
     float32 signY = inputNormalWorld.y < 0 ? -1.0 : 1.0;
     float32 signZ = inputNormalWorld.z < 0 ? -1.0 : 1.0;
 
+    // The planes face X, Y and Z.
+    float32x3 footprints = float32x3(ComputeTerrainFootprint(derivativeXWorld.zy, derivativeYWorld.zy),
+                                     ComputeTerrainFootprint(derivativeXWorld.xz, derivativeYWorld.xz),
+                                     ComputeTerrainFootprint(derivativeXWorld.xy, derivativeYWorld.xy));
+
     TerrainTexels blended = 0;
-    for (uint32 channel = 0; channel < LUDUS_TERRAIN_LAYER_CHANNELS; ++channel)
+    // The visited weights add up in the order of weightTotal, so they equal it exactly once only zeros remain.
+    float32 visitedWeight = 0;
+    for (uint32 channel = 0; channel < LUDUS_TERRAIN_LAYER_CHANNELS && visitedWeight < weightTotal; ++channel)
     {
+        visitedWeight += weights[channel];
         float32 weight = weights[channel] / max(weightTotal, 1.0 / TERRAIN_BYTE);
         uint32 entry = uint32(palette[channel] + 0.5);
         if (weight <= 0 || entry == 0)
@@ -1520,9 +1543,7 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
         if (planeWeights.x > 0)
         {
             CliffSample tile = SampleTerrainTile(layer,
-                                                 float32x2(-signX * position.z, position.y),
-                                                 derivativeXWorld.zy,
-                                                 derivativeYWorld.zy);
+                                                 float32x2(-signX * position.z, position.y), footprints.x);
             AccumulateTerrainTile(tile         = tile,
                                   normalWorld  = ProjectNormalX(inputNormalWorld, signX, tile.NormalTangent),
                                   weight       = planeWeights.x,
@@ -1531,9 +1552,7 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
         if (planeWeights.y > 0)
         {
             CliffSample tile = SampleTerrainTile(layer,
-                                                 float32x2(signY * position.x, -position.z),
-                                                 derivativeXWorld.xz,
-                                                 derivativeYWorld.xz);
+                                                 float32x2(signY * position.x, -position.z), footprints.y);
             AccumulateTerrainTile(tile         = tile,
                                   normalWorld  = ProjectNormalY(inputNormalWorld, signY, tile.NormalTangent),
                                   weight       = planeWeights.y,
@@ -1542,9 +1561,7 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
         if (planeWeights.z > 0)
         {
             CliffSample tile = SampleTerrainTile(layer,
-                                                 float32x2(signZ * position.x, position.y),
-                                                 derivativeXWorld.xy,
-                                                 derivativeYWorld.xy);
+                                                 float32x2(signZ * position.x, position.y), footprints.z);
             AccumulateTerrainTile(tile         = tile,
                                   normalWorld  = ProjectNormalZ(inputNormalWorld, signZ, tile.NormalTangent),
                                   weight       = planeWeights.z,
@@ -1552,18 +1569,19 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
         }
     }
 
-    // The macro tint varies over the whole terrain; its alpha is the layers' share over the terrain's bed colour.
-    float32x2 macroSize = material.UvTransform.xy;
-    float32x4 macro = SampleTerrainControl(
-        float32x2(0, float32(LUDUS_TERRAIN_CONTROL_WEIGHT_ROW) + patches.y * samplesPerPatch),
-        saturate(input.TexcoordUv) * macroSize,
-        macroSize);
     float32x3 layered = blended.Color * macro.rgb * (TERRAIN_BYTE / float32(LUDUS_TERRAIN_MACRO_NEUTRAL));
-    float32x4 bed = LoadTerrainControl(LUDUS_TERRAIN_CONTROL_BED_TEXEL, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
     float32x3 blendedNormal = lerp(inputNormalWorld, blended.NormalWorld, macro.a);
     normalWorld = dot(blendedNormal, blendedNormal) > 0 ? NormalizeOrZero(blendedNormal) : inputNormalWorld;
-    color = float32x4(saturate(lerp(DecodeTerrainColor(bed.rgb), layered, macro.a)) * material.Tint.rgb, 1);
-    roughness = max(lerp(bed.a, blended.Roughness, macro.a), 0.045);
+    color = float32x4(layered, 1);
+    roughness = blended.Roughness;
+    if (macro.a < 1)
+    {
+        float32x4 bed = LoadTerrainControl(LUDUS_TERRAIN_CONTROL_BED_TEXEL, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
+        color.rgb = lerp(DecodeTerrainColor(bed.rgb), layered, macro.a);
+        roughness = lerp(bed.a, roughness, macro.a);
+    }
+    color.rgb = saturate(color.rgb) * material.Tint.rgb;
+    roughness = max(roughness, 0.045);
     metallic = blended.Metallic * macro.a;
 }
 #    endif
