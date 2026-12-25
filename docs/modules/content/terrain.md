@@ -754,6 +754,62 @@ samples of the finer axis; wider profiles are clamped and counted.
 Carving can move a watershed. Rerun `TryComputeTerrainDrainage` on the carved
 surface before deriving slope, wetness or materials from it.
 
+## Landform guides
+
+`TryApplyTerrainLandforms` in `terrain_landforms.h` adds the relief of authored
+guides to a complete height field. It writes a new field and never changes the
+source, so imported elevations stay available below the guides.
+
+| Kind | Geometry | Effect |
+| --- | --- | --- |
+| Ridge | Open path, 2 through 32 controls | Raises the ground |
+| Valley | Open path, 2 through 32 controls | Lowers the ground |
+| Basin | Closed outline, 3 through 32 controls | Lowers the ground inside it |
+| Plateau | Closed outline, 3 through 32 controls | Raises the ground inside it |
+
+A guide has its full relief within half its width of the path, or inside its
+outline and within half its width around it. Beyond that the relief fades to zero
+over the falloff. Variation takes away up to its share of the relief, in a
+pattern addressed by position and seed, so moving a control does not shift it.
+
+Guides combine by these rules, whatever their order:
+
+- Of the guides that raise the ground at a sample, the largest relief counts.
+  Branches therefore join their range at one height instead of adding up.
+- The same holds for the guides that lower it.
+- The raising and lowering reliefs add.
+
+A **lock** protects a place such as a saddle. Inside its radius the summed relief
+of all guides is exactly the locked value. It blends back to the guides over the
+falloff of the guide that owns the lock. A lock fixes the relief above the source,
+so sculpting applied after the guides still changes the final ground there.
+
+Each sample depends only on its position, its source height and the guides:
+
+- A sample outside every footprint keeps its exact source height.
+- Moving a guide changes only samples of its old and new footprints.
+- Tiles that share a border sample at the same position agree on it.
+
+Drainage is not local in this way. Solve
+[rivers and lakes](#rivers-lakes-and-shores) again on the whole domain after a
+guide moves. `EvaluateTerrainLandforms` reports the guides and the lock that act
+at one position, including the one that decides most of the relief.
+
+Guides that contradict each other return `Conflict` with the guide to change, and
+leave every output unchanged. `FindTerrainLandformConflict` runs the same check
+without a grid:
+
+| Conflict | Resolve it by |
+| --- | --- |
+| `OutlineCrossesItself` | Reversing the controls between the two crossing segments |
+| `RidgeCrossesValley` | Locking a pass at the crossing, or moving one path. Paths that only end at each other are fine |
+| `LockOffGuide` | Leading the guide back through the lock, or removing the lock |
+| `LocksDisagree` | Giving overlapping locks one relief, or moving them apart |
+
+The Editor keeps guides in the terrain recipe and applies them to the generated
+or imported base, before rivers and sculpt strokes. See
+[lay out landforms](../../development/editor-workspace.md#lay-out-landforms).
+
 ## Rivers, lakes and shores
 
 `TrySolveTerrainWaterways` in `terrain_waterways.h` solves the water of one complete drainage domain from
@@ -847,6 +903,9 @@ first-person player itself builds only on macOS and has not run this World.
 | Cells per patch edge | 1 through 256 |
 | Halo samples | 0 through 4 |
 | River profile reach | 16 samples from the channel centre |
+| Landform guides per terrain | 32 |
+| Controls and locks per landform guide | 32 and 8 |
+| Landform relief, width, falloff and lock radius | At most 128 m each |
 | Outlets, lakes and crossings per solve | 8, 16 and 16 |
 | Carving passes per solve | 1 through 16 |
 | Bank exclusion reach | 256 rows |
@@ -859,7 +918,7 @@ first-person player itself builds only on macOS and has not run this World.
 
 The tiled codec, queries and mesh export, elevation recipe, slope, aspect,
 curvature, local relief, reference exposure, drainage,
-wetness, rules and palettes, river networks and carving, waterway solves, and versioned page
+wetness, rules and palettes, landform guides, river networks and carving, waterway solves, and versioned page
 cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
 levels and blended material textures remain future pipeline work.
@@ -897,6 +956,13 @@ these kernels to carve rivers and bake its terrain surface; see
   TVCG 32(7), pp. 6593–6609 ([arXiv:2409.17346](https://arxiv.org/abs/2409.17346)).
   A bounded pointwise error can still change critical points and their
   connections; the shallow-saddle fixture measures this for the height codec.
+- Jean-David Génevaux, Éric Galin, Eric Guérin, Adrien Peytavie and Bedřich
+  Beneš, *Terrain Generation Using Procedural Models Based on Hydrology*, ACM
+  Transactions on Graphics 32(4), article 143, 2013
+  ([doi:10.1145/2461912.2461996](https://doi.org/10.1145/2461912.2461996)).
+  Landform primitives with a falloff around their skeletons; Ludus adds their
+  relief to an existing field by the larger-relief rule and does not use the
+  paper's construction tree or river classification.
 - Ken Perlin, *Implementing Improved Perlin Noise*, GPU Gems 1, chapter 5.
   Smooth fade and balanced gradients.
 - Ken Perlin, *Improving Noise*, SIGGRAPH '02 (ACM Transactions on Graphics

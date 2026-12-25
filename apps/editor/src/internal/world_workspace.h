@@ -482,7 +482,14 @@ private:
     void applyTerrainInteraction();
     /// Cook the ready terrain view for Show cooked pages, update the panel summary and the page-border overlay.
     void updateTerrainCookedPages();
-    void repairTerrainWater();
+    /// Confirm the offered change that resolves a conflict of the draft's guides or water, then edit the draft.
+    void repairTerrainDraft();
+    /// Report what the ready view changed and give the guide tools its ground.
+    void updateTerrainLandforms();
+    /// Draw the draft's landform guides, the gesture in progress and the inspected section over the ready terrain.
+    void showTerrainLandforms();
+    /// Cut the section at the inspected point again from the ready terrain.
+    void inspectTerrainLandforms(foundation::math::Vector3 positionMesh);
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.

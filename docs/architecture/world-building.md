@@ -51,6 +51,9 @@ width, relief in metres, falloff, seed and protected intervals. Derive a
 height contribution over a bounded footprint. Preserve the original DEM
 or generated base and subsequent sculpt strokes. Moving a guide invalidates
 both footprints and any affected drainage domain. The
+[landform kernel](../modules/content/terrain.md#landform-guides) and the
+[Terrain panel's guide tools](../development/editor-workspace.md#lay-out-landforms)
+implement this for the bounded World terrain. The
 [silhouette trial](https://github.com/The-Ludus-Project/Ludus/issues/1958)
 owns the separate camera-aligned stroke.
 

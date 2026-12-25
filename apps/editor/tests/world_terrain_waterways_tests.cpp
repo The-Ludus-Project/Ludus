@@ -465,7 +465,7 @@ TEST_CASE("Each repair resolves the conflict it names", "[editor][world][terrain
     terrain::TerrainWaterwayConflict conflict;
     REQUIRE(FindTerrainWaterConflict(recipe, conflict) == true);
     CHECK(conflict.Kind == expected);
-    TerrainWaterRepair repair;
+    TerrainRepair repair;
     REQUIRE(ProposeTerrainWaterRepair(recipe, conflict, repair) == true);
     CHECK(repair.Action.startsWith(action) == true);
     CHECK(repair.Consequence.isEmpty() == false);

@@ -126,6 +126,15 @@ public:
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space.
     void SetTerrainWaterLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Draw a terrain's landform guides over the preview object with this key.
+    /// @param key Preview object of the terrain; empty removes the overlay.
+    /// @param linesMesh Polylines in the terrain's local space (BuildTerrainLandformLines).
+    void SetTerrainLandformLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Number of landform-guide polylines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainLandformLineCount() const noexcept
+    {
+        return static_cast<foundation::usize>(mTerrainLandformLinesMesh.size());
+    }
     /// Number of authored-water polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainWaterLineCount() const noexcept
     {
@@ -147,6 +156,10 @@ public:
                          bool shouldPickHeight,
                          bool shouldShowSlope,
                          bool canSculpt);
+    /// Make the brush drag one point instead of painting a stroke. TerrainStrokeChanged and TerrainStrokeFinished then
+    /// carry the press point and, once the pointer moved, its latest point on the terrain. Call it before
+    /// SetTerrainBrush; a change cancels the gesture.
+    void SetTerrainPointDragging(bool isDraggingPoint);
     void SetTool(Tool tool);
     /// Project and pick eligible authored lights by stable identity while assigning a World rule.
     void SetLightPickTargets(const QHash<foundation::uint64, QString>& targets);
@@ -394,6 +407,7 @@ private:
     bool mShouldPickTerrainHeight = false;
     bool mShouldShowTerrainSlope = false;
     bool mCanSculptTerrain = false;
+    bool mIsDraggingTerrainPoint = false;
     bool mHasTerrainStrokeGap = false;
     bool mHasTerrainStrokeOverflowed = false;
     QRectF mTerrainStrokeFramePixel;
@@ -412,6 +426,8 @@ private:
     QList<ClimateOutline> mMapAreaOutlines;
     QString mTerrainCookedPagesKey;
     QList<QList<foundation::math::Vector3>> mTerrainCookedPageLinesMesh;
+    QString mTerrainLandformKey;
+    QList<QList<foundation::math::Vector3>> mTerrainLandformLinesMesh;
     QString mTerrainWaterKey;
     QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
