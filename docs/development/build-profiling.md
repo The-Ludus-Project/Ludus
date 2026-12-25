@@ -109,7 +109,7 @@ measured and normalized values:
 | [40639240762](https://github.com/The-Ludus-Project/Ludus/actions/runs/40639240762) (reference) | 242.8 s | 1.00 | 242.8 s |
 | [40735340923](https://github.com/The-Ludus-Project/Ludus/actions/runs/40735340923) | 490.5 s | 2.09 | 234.3 s |
 
-The aggregate budget is now in reference-run seconds. It was recalibrated from
+The aggregate budget became reference-run seconds. It was recalibrated from
 440 s to 290 s, about 20% above the highest normalized run, following the
 existing headroom policy. Per-header limits are unchanged and are compared
 after the same normalization; the largest normalized project header in these
@@ -120,7 +120,7 @@ Limitations:
 - A different libstdc++ (a new runner image) or reference compiler changes the
   reference headers' cost. Their paths then disappear from the report or the
   factor shifts, so re-baseline `runner_speed_reference` from a CI profile and
-  recalibrate the aggregate in the same change.
+  recalibrate the per-compilation budget in the same change.
 - ClangBuildAnalyzer lists only its 50 most expensive headers with the repository
   configuration, and cheaper reference headers can still drop out as project
   headers grow (run 41110487152 lost `<string_view>` with the former top-ten
@@ -132,6 +132,26 @@ Limitations:
   two-job concurrency unchanged.
 - Normalized totals still varied by about 7% across these runs. Treat a single
   run near the limit as a prompt to profile, not as proof of a regression.
+
+## Budget the average compilation
+
+Since 2026-12-25 the graph-wide limit in `config/build_budget.json` is
+`frontend_ms_per_compilation`: normalized frontend parsing divided by the number of
+compilations. It replaces `total_frontend_seconds`, which grew with every added
+source file. In December the total rose by 60% while the cost of a compilation
+rose by 6%:
+
+| Batch | Compilations | Total, normalized | Per compilation |
+| --- | ---: | ---: | ---: |
+| 46701580536 (2026-12-01) | 866 | 293.3 s | 339 ms |
+| 49160860494 (2026-12-13) | 1047 | 372.4 s | 356 ms |
+| 51549028567 (2026-12-24) | 1176 | 420.2 s | 357 ms |
+| 51759136919 (2026-12-25) | 1301 | 467.8 s | 360 ms |
+
+The limit is 400 ms, about 11% above the last measurement. When it fails, each file
+got more expensive to parse: compare the **Expensive headers** list with an earlier
+report and look for a header whose include count or average grew. The report still
+prints the total. Sections below that calibrate an aggregate limit are history.
 
 ## Baseline
 
