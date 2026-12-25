@@ -53,22 +53,49 @@ MakeTerrainRiverParameters(const content::terrain::TerrainFieldGrid& grid, found
                                       TerrainWaterLevels& outWater,
                                       QString& outError);
 
+/// Linear base colour of a built-in palette material.
+/// @param materialId A terrain_palette ID.
+[[nodiscard]] foundation::math::Vector3 GetTerrainPaletteColor(foundation::uint16 materialId);
+
+/// Linear base colour of the ground under water.
+[[nodiscard]] foundation::math::Vector3 GetTerrainRiverbedColor();
+
+/// Coherent brightness variation of a terrain surface.
+struct TerrainTint final
+{
+    foundation::float32 Strength = 0;
+    foundation::float32 WavelengthMetres = 1;
+};
+
+/// Surface images of one terrain, whose rows run along +Z over the mesh UVs.
+struct TerrainSurfaceImages final
+{
+    /// RGBA8 sRGB base colour.
+    QImage BaseColor;
+    /// Linear mean of BaseColor's RGB.
+    foundation::math::Vector3 BaseColorMean{};
+    /// Linear RGBA8 factors for tiled layers: the brightness variation in RGB, with LUDUS_TERRAIN_MACRO_NEUTRAL as
+    /// one, and the share of ground that no riverbed covers in alpha.
+    QImage Tint;
+};
+
 /// Bake a terrain's sRGB base colour from slope, wetness, elevation and water over its mesh UVs.
 ///
 /// Grass, dirt, rock, mud and snow follow the terrain material rules; samples under water blend to riverbed
 /// gravel. Each texel adds a small coherent brightness variation so large areas of one material do not read flat.
+/// The variation and riverbed cover are also stored apart from the materials, for a layered surface.
 /// @param grid The terrain's sample grid.
 /// @param positionsMesh The final terrain positions, row-major over the grid.
 /// @param waterOrNull Water from CarveTerrainRivers, or null without rivers.
 /// @param snowLineMetres Local elevation above which snow settles on gentle slopes.
 /// @param variationKey Random key of the surface variation domain.
 /// @param variationLayout Noise layout of the variation; the terrain recipe's, so a saved World keeps its surface.
+/// @param tint Strength and wavelength of the variation.
 /// @param source Optional named material rules, replacing the legacy snow line profile.
 /// @param cellsPerPage Shared patch and height page size.
 /// @param inoutLayers Previous visual pages for incremental refresh. Use a private candidate until success.
 /// @param paint Validated paint strokes in authored order, evaluated after generated weights.
-/// @param outImage RGBA8 sRGB pixels whose rows run along +Z; written only on success.
-/// @param outMeanLinear Linear mean of the baked RGB; written only on success.
+/// @param outImages Written only on success.
 /// @param outError The cause and the next step on failure.
 [[nodiscard]] bool BakeTerrainSurface(const content::terrain::TerrainFieldGrid& grid,
                                       const QList<foundation::math::Vector3>& positionsMesh,
@@ -76,12 +103,12 @@ MakeTerrainRiverParameters(const content::terrain::TerrainFieldGrid& grid, found
                                       foundation::float32 snowLineMetres,
                                       foundation::math::RandomKey variationKey,
                                       content::terrain::TerrainNoiseLayout variationLayout,
+                                      const TerrainTint& tint,
                                       const TerrainRuleSet& source,
                                       foundation::uint32 cellsPerPage,
                                       const QList<TerrainStroke>& paint,
                                       TerrainMaterialLayers& inoutLayers,
-                                      QImage& outImage,
-                                      foundation::math::Vector3& outMeanLinear,
+                                      TerrainSurfaceImages& outImages,
                                       QString& outError);
 
 /// Build the water surface over every grid cell with a wet corner that still lies below its water level.

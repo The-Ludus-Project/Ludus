@@ -4,6 +4,8 @@
      "script": "terrain-readback-browser-test.mjs", "results": "terrain-readback"},
     {"title": "Draw the installed T2 static terrain adapter on WebGPU, WebGL 2 and Auto without WebGPU against the CPU ray-cast and palette-ramp oracles",
      "script": "terrain-static-browser-test.mjs", "results": "terrain-static"},
+    {"title": "Compare installed layered terrain base colour, normals and roughness with the CPU oracle on WebGPU",
+     "script": "terrain-layers-browser-test.mjs", "results": "terrain-layers"},
     {"title": "Test installed portable raster pixels, API selection and failures",
      "script": "raster-browser-test.mjs", "results": "raster"},
     {"title": "Check addressed-random GPU parity on WebGPU against the Wasm CPU reference",

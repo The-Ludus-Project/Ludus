@@ -48,7 +48,12 @@ struct SceneMaterial final
     uint32 EmissionTexture = ~uint32{0};
     /// World-space raster cliff tile width in metres, or zero for ordinary mesh UVs.
     float32 CliffRepeatMetres = 0;
-    float32 NormalScale = 0; ///< Tangent-normal strength in [0,8]; zero without a surface map.
+    /// v22 layered terrain images (content::scene_format::TerrainLayerMapsRecord): scene-local texture indices, all
+    /// set or all ones. Texture then holds a flat base colour for consumers that cannot blend layers.
+    uint32 TerrainColorAtlas = ~uint32{0};
+    uint32 TerrainSurfaceAtlas = ~uint32{0}; ///< Linear normal, roughness and metallic atlas of the same layers.
+    uint32 TerrainControl = ~uint32{0};      ///< Linear control image, already checked by TryReadTerrainControl.
+    float32 NormalScale = 0;                 ///< Tangent-normal strength in [0,8]; zero without a surface map.
     /// Original named material identity; empty for inline and legacy materials.
     SceneMaterialName Name;
     uint32 SourceIdentity = 0;                      ///< Source command index plus one; zero for legacy assets.
@@ -122,9 +127,9 @@ enum class SceneAnalyticSurfaceKind : uint32
 {
     Sphere = content::scene_format::ANALYTIC_SPHERE, ///< Unit sphere around the local origin; its outside is the front.
     Plane = content::scene_format::ANALYTIC_PLANE,   ///< Unbounded local plane z = 0; its +Z side is the front.
-    HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE, ///< The half x >= 0 of that plane (LUSCN v22).
+    HalfPlane = content::scene_format::ANALYTIC_HALF_PLANE, ///< The half x >= 0 of that plane (LUSCN v23).
 };
-/// Exact sphere, unbounded plane or half-plane (LUSCN v21 and v22). It has no mesh, and planes have no bounds.
+/// Exact sphere, unbounded plane or half-plane (LUSCN v21 and later). It has no mesh, and planes have no bounds.
 struct SceneAnalyticSurface final
 {
     uint64 SourceId = 0; ///< Stable nonzero identity unique among AnalyticSurfaces and Objects.

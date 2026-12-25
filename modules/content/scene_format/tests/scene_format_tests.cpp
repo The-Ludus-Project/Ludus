@@ -4,6 +4,7 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 
 #include <ludus/foundation/base/types.h>
 
@@ -12,6 +13,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 namespace format = ludus::content::scene_format;
+using ludus::foundation::uint32;
+using ludus::foundation::uint8;
+using ludus::foundation::usize;
 
 TEST_CASE("LUSCN record layouts match the wire format", "[scene_format]")
 {
@@ -415,14 +419,17 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_20) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_21) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_22) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_22 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_23) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_23 + 1) == false);
+    CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);
+    CHECK(format::HasTerrainLayerMaps(format::VERSION_22) == true);
     CHECK(format::HasAnalyticSurfaces(format::VERSION_20) == false);
     CHECK(format::HasAnalyticSurfaces(format::VERSION_21) == true);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_20, format::ANALYTIC_PLANE) == false);
     CHECK(format::IsAnalyticSurfaceKind(format::VERSION_21, format::ANALYTIC_PLANE) == true);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_21, format::ANALYTIC_HALF_PLANE) == false);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE) == true);
-    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE + 1) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE + 1) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_17, format::EMISSION_DISPLAY_ONLY, 0, true) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 0, true) == true);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 1, true) == false);
@@ -729,4 +736,130 @@ TEST_CASE("Only rough conductor lobes name a measured index spectrum", "[scene_f
     scattering.Model = MaterialModel::Conductor;
     scattering.IndexSpectrum = static_cast<ConductorSpectrum>(format::LUDUS_CONDUCTOR_SPECTRUM_MEASURED_COUNT + 1);
     CHECK(format::IsMaterialScatteringValid(scattering) == false);
+}
+
+namespace
+{
+constexpr format::TerrainLayerDimensions TERRAIN_DIMENSIONS
+{
+    .CellsX = 4,
+    .CellsZ = 2,
+    .CellsPerPatch = 2,
+    .LayerCount = 2,
+    .MacroWidth = 3,
+    .MacroHeight = 2,
+};
+constexpr usize TERRAIN_CONTROL_BYTES = usize{format::GetTerrainControlWidth(TERRAIN_DIMENSIONS)} *
+                                        format::GetTerrainControlHeight(TERRAIN_DIMENSIONS) *
+                                        format::TERRAIN_LAYER_TEXEL_BYTES;
+using TerrainControl = ludus::foundation::StaticArray<uint8, TERRAIN_CONTROL_BYTES>;
+
+constexpr usize GetTerrainControlOffset(uint32 column, uint32 row)
+{
+    return (usize{row} * format::GetTerrainControlWidth(TERRAIN_DIMENSIONS) + column) *
+           format::TERRAIN_LAYER_TEXEL_BYTES;
+}
+
+/// Two patches: the first blends both layers, the second stores the second layer alone in its first channel.
+TerrainControl MakeTerrainControl()
+{
+    TerrainControl control{};
+    ludus::foundation::StaticArray<uint8, LUDUS_TERRAIN_CONTROL_HEADER_TEXELS * format::TERRAIN_LAYER_TEXEL_BYTES>
+        header{};
+    format::WriteTerrainControlHeader(TERRAIN_DIMENSIONS, header);
+    for (usize index = 0; index < header.GetSize(); ++index)
+    {
+        control[index] = header[index];
+    }
+    for (uint32 layer = 0; layer < TERRAIN_DIMENSIONS.LayerCount; ++layer)
+    {
+        control[GetTerrainControlOffset(layer * LUDUS_TERRAIN_CONTROL_LAYER_TEXELS, LUDUS_TERRAIN_CONTROL_LAYER_ROW)] =
+            128;
+    }
+    const usize palette = GetTerrainControlOffset(0, LUDUS_TERRAIN_CONTROL_PALETTE_ROW);
+    control[palette] = 1;
+    control[palette + 1] = 2;
+    control[palette + format::TERRAIN_LAYER_TEXEL_BYTES] = 2;
+    for (uint32 row = 0; row < format::GetTerrainWeightHeight(TERRAIN_DIMENSIONS); ++row)
+    {
+        for (uint32 column = 0; column < format::GetTerrainWeightWidth(TERRAIN_DIMENSIONS); ++column)
+        {
+            const usize weights = GetTerrainControlOffset(column, LUDUS_TERRAIN_CONTROL_WEIGHT_ROW + row);
+            const bool isFirstPatch = column <= TERRAIN_DIMENSIONS.CellsPerPatch;
+            control[weights] = isFirstPatch == true ? 100 : 255;
+            control[weights + 1] = isFirstPatch == true ? 155 : 0;
+        }
+    }
+    return control;
+}
+
+bool TryReadTerrain(const TerrainControl& control, format::TerrainLayerDimensions& outDimensions)
+{
+    return format::TryReadTerrainControl({control.GetData(), control.GetSize()},
+                                         format::GetTerrainControlWidth(TERRAIN_DIMENSIONS),
+                                         format::GetTerrainControlHeight(TERRAIN_DIMENSIONS),
+                                         outDimensions);
+}
+} // namespace
+
+TEST_CASE("A terrain control image declares its exact extent", "[scene_format][terrain]")
+{
+    CHECK(format::GetTerrainWeightWidth(TERRAIN_DIMENSIONS) == 6);
+    CHECK(format::GetTerrainWeightHeight(TERRAIN_DIMENSIONS) == 3);
+    CHECK(format::GetTerrainPatchCount(TERRAIN_DIMENSIONS) == 2);
+    CHECK(format::GetTerrainControlWidth(TERRAIN_DIMENSIONS) == LUDUS_TERRAIN_CONTROL_MIN_WIDTH);
+    CHECK(format::GetTerrainMacroRow(TERRAIN_DIMENSIONS) == LUDUS_TERRAIN_CONTROL_WEIGHT_ROW + 3);
+    CHECK(format::GetTerrainAtlasHeight(4) == LUDUS_TERRAIN_LAYER_SLOT_TEXELS);
+    CHECK(format::GetTerrainAtlasHeight(5) == 2 * LUDUS_TERRAIN_LAYER_SLOT_TEXELS);
+
+    const TerrainControl control = MakeTerrainControl();
+    format::TerrainLayerDimensions dimensions;
+    REQUIRE(TryReadTerrain(control, dimensions) == true);
+    CHECK(dimensions.CellsX == TERRAIN_DIMENSIONS.CellsX);
+    CHECK(dimensions.CellsZ == TERRAIN_DIMENSIONS.CellsZ);
+    CHECK(dimensions.CellsPerPatch == TERRAIN_DIMENSIONS.CellsPerPatch);
+    CHECK(dimensions.LayerCount == TERRAIN_DIMENSIONS.LayerCount);
+    CHECK(dimensions.MacroWidth == TERRAIN_DIMENSIONS.MacroWidth);
+    CHECK(dimensions.MacroHeight == TERRAIN_DIMENSIONS.MacroHeight);
+
+    dimensions = {};
+    CHECK(format::TryReadTerrainControl({control.GetData(), control.GetSize()},
+                                        format::GetTerrainControlWidth(TERRAIN_DIMENSIONS) + 1,
+                                        format::GetTerrainControlHeight(TERRAIN_DIMENSIONS),
+                                        dimensions) == false);
+    CHECK(format::TryReadTerrainControl({control.GetData(), control.GetSize() - 1},
+                                        format::GetTerrainControlWidth(TERRAIN_DIMENSIONS),
+                                        format::GetTerrainControlHeight(TERRAIN_DIMENSIONS),
+                                        dimensions) == false);
+    CHECK(dimensions.CellsX == 0);
+}
+
+TEST_CASE("A terrain control image rejects records a shader could not resolve", "[scene_format][terrain]")
+{
+    const usize layer = GetTerrainControlOffset(0, LUDUS_TERRAIN_CONTROL_LAYER_ROW);
+    const usize palette = GetTerrainControlOffset(0, LUDUS_TERRAIN_CONTROL_PALETTE_ROW);
+    const usize weights = GetTerrainControlOffset(0, LUDUS_TERRAIN_CONTROL_WEIGHT_ROW);
+    struct Mutation final
+    {
+        const char* Name = "";
+        usize Offset = 0;
+        uint8 Value = 0;
+    };
+    for (const Mutation& mutation : {Mutation{"magic", 0, 0},
+                                     Mutation{"version", 3, 2},
+                                     Mutation{"undivided cells", 4, 5},
+                                     Mutation{"no layers", 10, 0},
+                                     Mutation{"zero repeat", layer, 0},
+                                     Mutation{"unknown projection", layer + 3, 2},
+                                     Mutation{"palette past the layers", palette, 3},
+                                     Mutation{"weight on an unused channel", palette + 1, 0},
+                                     Mutation{"weights that do not sum to one", weights, 99}})
+    {
+        INFO(mutation.Name);
+        TerrainControl control = MakeTerrainControl();
+        control[mutation.Offset] = mutation.Value;
+        format::TerrainLayerDimensions dimensions;
+        CHECK(TryReadTerrain(control, dimensions) == false);
+        CHECK(dimensions.CellsX == 0);
+    }
 }

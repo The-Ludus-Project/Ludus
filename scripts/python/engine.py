@@ -3278,8 +3278,8 @@ def measure_runner_speed(
 
 
 def command_check_build_budget(args: argparse.Namespace) -> int:
-    """Fail if a project header's average per-include parse time, or total frontend
-    parse time, exceeds the committed budget in config/build_budget.json. Consumes
+    """Fail if a project header's average per-include parse time, or the average frontend
+    time per compilation, exceeds the committed budget in config/build_budget.json. Consumes
     the reports produced by `profile-build`; run that first (or pass --profile to
     run it here). See docs/decisions/0005-build-time-budgets.md."""
     root = repo_root()
@@ -3300,7 +3300,7 @@ def command_check_build_budget(args: argparse.Namespace) -> int:
     default_avg = int(budget.get("default_header_avg_ms", 0))
     overrides = {str(k): int(v) for k, v in dict(budget.get("header_overrides_avg_ms", {})).items()}
     ignored = {str(p) for p in list(budget.get("ignore_headers", []))}
-    total_frontend_budget_s = float(budget.get("total_frontend_seconds", 0))
+    compilation_budget_ms = float(budget.get("frontend_ms_per_compilation", 0))
 
     analysis_text = analysis_path.read_text(encoding="utf-8")
     headers = parse_expensive_headers(analysis_text)
@@ -3338,20 +3338,26 @@ def command_check_build_budget(args: argparse.Namespace) -> int:
                 f"({avg_ms} ms measured) exceeds budget {limit} ms"
             )
 
-    # Total frontend parse budget from the ClangBuildAnalyzer time summary.
-    frontend_match = re.search(r"Parsing \(frontend\):\s*([\d.]+)\s*s", analysis_text)
-    if frontend_match and total_frontend_budget_s > 0:
+    # Average per compilation, not the total: the total grows with every added source file (ADR 0005).
+    if compilation_budget_ms > 0:
+        compilation_match = re.search(r"Compilation \((\d+) times\)", analysis_text)
+        frontend_match = re.search(r"Parsing \(frontend\):\s*([\d.]+)\s*s", analysis_text)
+        if compilation_match is None or frontend_match is None or int(compilation_match.group(1)) == 0:
+            raise EngineError(f"no compilation count and frontend time in {analysis_path}; profile the build again")
+        compilations = int(compilation_match.group(1))
         frontend_s = float(frontend_match.group(1))
-        normalized_s = frontend_s / factor
-        status = "OK" if normalized_s <= total_frontend_budget_s else "OVER"
+        measured_ms = frontend_s * 1000 / compilations
+        normalized_ms = measured_ms / factor
+        status = "OK" if normalized_ms <= compilation_budget_ms else "OVER"
         print(
-            f"  [{status}] total frontend parsing: {frontend_s:.1f} s, {normalized_s:.1f} s normalized "
-            f"(budget {total_frontend_budget_s:.0f} s)"
+            f"  [{status}] frontend parsing per compilation: {measured_ms:.0f} ms, {normalized_ms:.0f} ms normalized "
+            f"(budget {compilation_budget_ms:.0f} ms); total {frontend_s:.1f} s, {frontend_s / factor:.1f} s normalized "
+            f"over {compilations} compilations"
         )
-        if normalized_s > total_frontend_budget_s:
+        if normalized_ms > compilation_budget_ms:
             breaches.append(
-                f"total frontend parsing {normalized_s:.1f} s normalized ({frontend_s:.1f} s measured) "
-                f"exceeds budget {total_frontend_budget_s:.0f} s"
+                f"frontend parsing per compilation {normalized_ms:.0f} ms normalized ({measured_ms:.0f} ms measured) "
+                f"exceeds budget {compilation_budget_ms:.0f} ms"
             )
 
     print("")

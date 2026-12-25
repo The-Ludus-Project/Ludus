@@ -41,7 +41,7 @@
 /// Version 19 appends a ConductorSpectrumRecord after the extension of every material whose model has a
 /// rough conductor lobe (HasConductorSpectrumRecord), and only there.
 /// Version 21 ends with an AnalyticSurfaceTableRecord and its AnalyticSurfaceRecords, after the environment payload.
-/// Version 22 admits half-planes there.
+/// Version 23 admits half-planes there.
 /// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
@@ -107,8 +107,12 @@ inline constexpr uint32 VERSION_20 = 20;
 inline constexpr usize CLIFF_REPEAT_BYTES = sizeof(float32);
 /// Version 21 appends analytic spheres and unbounded planes (AnalyticSurfaceTableRecord) after the lighting trailer.
 inline constexpr uint32 VERSION_21 = 21;
-/// Version 22 admits analytic half-planes (ANALYTIC_HALF_PLANE) using the version 21 trailer.
+/// Version 22 appends a TerrainLayerMapsRecord after each material's cliff repeat.
 inline constexpr uint32 VERSION_22 = 22;
+/// Texture indices in a TerrainLayerMapsRecord.
+inline constexpr usize TERRAIN_LAYER_MAP_COUNT = 3;
+/// Version 23 admits analytic half-planes (ANALYTIC_HALF_PLANE) in the version 21 trailer.
+inline constexpr uint32 VERSION_23 = 23;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -233,7 +237,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_22.
+    uint32 Version;       ///< VERSION_1 through VERSION_23.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -249,6 +253,16 @@ struct TextureRecord final
     uint32 Width;     ///< 1..MAX_TEXTURE_DIMENSION.
     uint32 Height;    ///< 1..MAX_TEXTURE_DIMENSION.
     uint32 ByteCount; ///< Width * Height * TEXEL_BYTES.
+};
+/// Version 22 texture indices of a layered terrain material (terrain_layers.h), after its cliff repeat. All three are
+/// NO_TEXTURE for an ordinary material. Otherwise all three name textures, the material is opaque
+/// MetallicRoughness without surface map, emission map or cliff repeat, and Texture keeps a base colour in the
+/// mesh's own coordinates for consumers that cannot blend layers.
+struct TerrainLayerMapsRecord final
+{
+    uint32 ColorAtlas;   ///< sRGB layer base colours, GetTerrainAtlasHeight rows of LUDUS_TERRAIN_LAYER_ATLAS_WIDTH.
+    uint32 SurfaceAtlas; ///< Linear RG tangent normal, B roughness and A metallic in the same slots.
+    uint32 Control;      ///< Linear control image that TryReadTerrainControl accepts.
 };
 /// Version 1 material.
 struct MaterialRecordV1 final
@@ -420,7 +434,7 @@ inline constexpr usize OBJECT_TRANSFORM_COMPONENTS = 12;
 inline constexpr uint32 ANALYTIC_SPHERE = 2;
 /// AnalyticSurfaceRecord::Kind of the unbounded local plane z = 0; its +Z side is the front.
 inline constexpr uint32 ANALYTIC_PLANE = 3;
-/// AnalyticSurfaceRecord::Kind of the half x >= 0 of that plane, whose one edge is the local Y axis. Version 22.
+/// AnalyticSurfaceRecord::Kind of the half x >= 0 of that plane, whose one edge is the local Y axis. Version 23.
 inline constexpr uint32 ANALYTIC_HALF_PLANE = 5;
 /// Number of float32 components in AnalyticSurfaceRecord::Linear, three columns of three.
 inline constexpr usize ANALYTIC_LINEAR_COMPONENTS = 9;
@@ -435,7 +449,7 @@ struct AnalyticSurfaceTableRecord final
 struct AnalyticSurfaceRecord final
 {
     uint64 SourceId; ///< Stable nonzero identity unique among analytic surfaces and placed objects.
-    uint32 Kind;     ///< ANALYTIC_SPHERE, ANALYTIC_PLANE or, from version 22, ANALYTIC_HALF_PLANE.
+    uint32 Kind;     ///< ANALYTIC_SPHERE, ANALYTIC_PLANE or, from version 23, ANALYTIC_HALF_PLANE.
     uint32 Material; ///< Index into the materials.
     /// Invertible local-to-world linear columns; a sphere's radius is its scale.
     float32 Linear[ANALYTIC_LINEAR_COMPONENTS];
@@ -549,6 +563,9 @@ static_assert(sizeof(LightRecord) == 64 && offsetof(LightRecord, IntensityRgb) =
               offsetof(LightRecord, PositionWorld) == 28 && offsetof(LightRecord, DirectionWorld) == 40 &&
               offsetof(LightRecord, Range) == 52);
 static_assert(sizeof(AnalyticSurfaceTableRecord) == sizeof(uint32));
+static_assert(offsetof(TerrainLayerMapsRecord, SurfaceAtlas) == sizeof(uint32) &&
+              offsetof(TerrainLayerMapsRecord, Control) == 2 * sizeof(uint32) &&
+              sizeof(TerrainLayerMapsRecord) == TERRAIN_LAYER_MAP_COUNT * sizeof(uint32));
 static_assert(offsetof(AnalyticSurfaceRecord, Kind) == sizeof(uint64) &&
               offsetof(AnalyticSurfaceRecord, Linear) == sizeof(uint64) + 2 * sizeof(uint32) &&
               offsetof(AnalyticSurfaceRecord, Translation) ==
@@ -560,7 +577,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_22;
+    return version >= VERSION_1 && version <= VERSION_23;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -591,6 +608,11 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 {
     return version >= VERSION_6;
 }
+/// True when each material stores its layered terrain images (TerrainLayerMapsRecord).
+[[nodiscard]] constexpr bool HasTerrainLayerMaps(uint32 version) noexcept
+{
+    return version >= VERSION_22;
+}
 /// True when the bundle ends with analytic surfaces (AnalyticSurfaceTableRecord).
 [[nodiscard]] constexpr bool HasAnalyticSurfaces(uint32 version) noexcept
 {
@@ -600,7 +622,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 [[nodiscard]] constexpr bool IsAnalyticSurfaceKind(uint32 version, uint32 kind) noexcept
 {
     return (HasAnalyticSurfaces(version) == true && (kind == ANALYTIC_SPHERE || kind == ANALYTIC_PLANE)) ||
-           (version >= VERSION_22 && kind == ANALYTIC_HALF_PLANE);
+           (version >= VERSION_23 && kind == ANALYTIC_HALF_PLANE);
 }
 /// Decode and assembly ceilings for a supported version. Versions 5-11 admit
 /// combined World bundles. A single-source best-effort cook uses IMPORT_LIMITS.

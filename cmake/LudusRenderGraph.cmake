@@ -11,7 +11,7 @@ function(_ludus_render_graph_helper_files out)
         recipes.json renderer_environment_layout.h probe_volume_layout.h renderer_gpu_preview_layout.h native_metal_ray.slang
         renderer_clear_coat_trial.lusl renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
-        renderer_atmosphere_layout.luslh
+        renderer_atmosphere_layout.luslh terrain_layer_layout.luslh
         renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h conductor_spectrum.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_query.slang scene_analytic.slang emitter_chord.slang scene_edge_hit.slang scene_edge_visibility.slang scene_detector.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh foundation_math.luslh scene_shader.luslh scene_payload.luslh scene_triangle_queries.luslh renderer_deferred_fullscreen.luslh
         triangle_loop_queries.luslh compute_bvh_queries.luslh query_providers.json

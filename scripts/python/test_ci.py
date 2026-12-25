@@ -1283,13 +1283,19 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
     """The budget gate compares timings at the reference run's speed (ADR 0005)."""
 
     PRESET = "linux-clang-development"
+    # Batch 51759136919: compilations, frontend seconds and reference header averages on a slow runner.
+    COMPILATIONS = 1301
+    FRONTEND_SECONDS = 644.5
+    SLOW_HEADERS = (148, 54, 40, 34)
+    BASELINE_HEADERS = (111, 40, 25, 26)
 
     @staticmethod
-    def analysis(root: Path, frontend_s: float, standard: tuple[int | None, ...], header_ms: int) -> str:
-        # Include counts and frontend totals from CI runs 40639240762 and 40735340923; a None
-        # average leaves that header out, as when it falls out of the top-ten list.
+    def analysis(root: Path, frontend_s: float, standard: tuple[int | None, ...], header_ms: int,
+                 compilations: int = COMPILATIONS) -> str:
+        # Include counts from CI run 40639240762; a None average leaves that header out, as when it
+        # falls out of the list.
         string_ms, span_ms, view_ms, array_ms = standard
-        lines = ["**** Time summary:", "Compilation (576 times):", f"  Parsing (frontend):          {frontend_s:.1f} s",
+        lines = ["**** Time summary:", f"Compilation ({compilations} times):", f"  Parsing (frontend):          {frontend_s:.1f} s",
                  "", "**** Expensive headers:"]
         for name, count, avg_ms in (("string", 348, string_ms), ("span", 424, span_ms), ("array", 425, array_ms),
                                     ("string_view", 455, view_ms)):
@@ -1301,7 +1307,12 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         lines += ["", "**** Done", ""]
         return "\n".join(lines)
 
-    def check(self, frontend_s: float, standard: tuple[int | None, ...], header_ms: int = 600) -> str:
+    @staticmethod
+    def compilation_budget() -> int:
+        return engine.load_build_budget(engine.repo_root())["frontend_ms_per_compilation"]
+
+    def check(self, frontend_s: float, standard: tuple[int | None, ...], header_ms: int = 600,
+              compilations: int = COMPILATIONS) -> str:
         committed = engine.load_build_budget(engine.repo_root())
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1310,30 +1321,37 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
             profile = root / "out/profile"
             profile.mkdir(parents=True)
             (profile / f"{self.PRESET}-analysis.txt").write_text(
-                self.analysis(root, frontend_s, standard, header_ms), encoding="utf-8")
+                self.analysis(root, frontend_s, standard, header_ms, compilations), encoding="utf-8")
             (profile / f"{self.PRESET}-profile.json").write_text("{}\n", encoding="utf-8")
             output = io.StringIO()
             with patch.object(engine, "repo_root", return_value=root), contextlib.redirect_stdout(output):
                 try:
                     engine.command_check_build_budget(engine.argparse.Namespace(preset=None, profile=False))
-                except engine.EngineError:
-                    return "FAILED\n" + output.getvalue()
+                except engine.EngineError as error:
+                    return f"FAILED\n{output.getvalue()}{error}"
             return "PASSED\n" + output.getvalue()
 
     def test_a_slow_runner_passes_the_unchanged_graph(self):
-        # Run 40735340923 measured 490.5 s on a runner about 2.1x slower than the baseline.
-        result = self.check(490.5, (217, 90, 53, 60))
+        result = self.check(self.FRONTEND_SECONDS, self.SLOW_HEADERS)
         self.assertTrue(result.startswith("PASSED"), result)
-        self.assertIn("budgets compare timings divided by 2.0", result)
-        self.assertRegex(result, r"\[OK\] total frontend parsing: 490\.5 s, 23\d\.\d s normalized")
+        self.assertIn("budgets compare timings divided by 1.37", result)
+        self.assertRegex(result, r"\[OK\] frontend parsing per compilation: 495 ms, 36\d ms normalized")
+        self.assertRegex(result, r"total 644\.5 s, 47\d\.\d s normalized over 1301 compilations")
 
-    def test_growth_at_baseline_speed_still_fails(self):
-        budget_seconds = engine.load_build_budget(engine.repo_root())["total_frontend_seconds"]
-        measured_seconds = budget_seconds * 1.04
-        result = self.check(measured_seconds, (111, 40, 25, 26))
+    def test_more_files_at_the_same_cost_pass_and_costlier_files_fail(self):
+        budget_ms = self.compilation_budget()
+        for compilations in (self.COMPILATIONS, 3 * self.COMPILATIONS):
+            affordable = self.check(budget_ms * 0.96 * compilations / 1000, self.BASELINE_HEADERS, 600, compilations)
+            self.assertTrue(affordable.startswith("PASSED"), affordable)
+            costly = self.check(budget_ms * 1.04 * compilations / 1000, self.BASELINE_HEADERS, 600, compilations)
+            self.assertTrue(costly.startswith("FAILED"), costly)
+            self.assertIn("[OVER] frontend parsing per compilation:", costly)
+            self.assertIn(f"measured) exceeds budget {budget_ms} ms", costly)
+
+    def test_a_report_without_a_compilation_count_fails(self):
+        result = self.check(self.FRONTEND_SECONDS, self.SLOW_HEADERS, 600, 0)
         self.assertTrue(result.startswith("FAILED"), result)
-        self.assertIn(f"[OVER] total frontend parsing: {measured_seconds:.1f} s", result)
-        self.assertIn(f"measured) exceeds budget {budget_seconds} s", result)
+        self.assertIn("no compilation count and frontend time", result)
 
     def test_a_heavy_header_fails_after_normalization(self):
         result = self.check(240.0, (111, 40, 25, 26), header_ms=2400)
@@ -1341,13 +1359,15 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         self.assertIn("[OVER] modules/graphics/renderer/include/ludus/graphics/renderer/environment.hpp", result)
 
     def test_a_slow_runner_passes_when_a_cheap_reference_header_drops_out(self):
-        # Run 41110487152: 505.3 s on a runner about 2.05x slower; <string_view> fell out of the top ten.
-        result = self.check(505.3, (213, 89, None, 60))
+        # As in run 41110487152, where <string_view> fell out of the listed headers.
+        string_ms, span_ms, _view_ms, array_ms = self.SLOW_HEADERS
+        result = self.check(self.FRONTEND_SECONDS, (string_ms, span_ms, None, array_ms))
         self.assertTrue(result.startswith("PASSED"), result)
-        self.assertIn("3 reference headers parsed 2.0", result)
-        self.assertRegex(result, r"\[OK\] total frontend parsing: 505\.3 s, 24\d\.\d s normalized")
+        self.assertIn("3 reference headers parsed 1.3", result)
+        self.assertIn("[OK] frontend parsing per compilation: 495 ms", result)
 
     def test_missing_or_implausible_reference_uses_raw_timings(self):
+        measured_seconds = self.compilation_budget() * 1.04 * self.COMPILATIONS / 1000
         reference = engine.load_build_budget(engine.repo_root())["runner_speed_reference"]
         headers = engine.parse_expensive_headers(
             self.analysis(Path("/work"), 240.0, (111, 40, 25, 26), 300))
@@ -1367,7 +1387,7 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         factor, note = engine.measure_runner_speed(implausible, reference)
         self.assertIsNone(factor)
         self.assertIn("outside", note)
-        result = self.check(490.5, (999, 400, 250, 260))
+        result = self.check(measured_seconds, (999, 400, 250, 260))
         self.assertTrue(result.startswith("FAILED"), result)
         self.assertIn("comparing raw timings", result)
 

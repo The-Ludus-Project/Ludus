@@ -80,6 +80,15 @@ struct SceneShaderMaterial final
     /// Persistent coordinate of the current World origin in metres. Update on rebase to anchor the
     /// projected texture. Keep this offset small by reducing it modulo CliffRepeatMetres.
     ludus::foundation::math::Vector3 CliffOriginWorld{};
+    /// Optional layered terrain control image (terrain_layers.h), linear Rgba8Unorm with tightly packed rows. When
+    /// present, the authored raster path blends the two layer atlases below, tinted by BaseColor, and ignores
+    /// ColorTexture, SurfaceTexture, Metallic, Roughness, NormalScale and the UV transform. Requires an opaque
+    /// metallic-roughness material without emission map or cliff repeat. Ray scenes reject it; a graph built before
+    /// layered terrain rejects it with RenderGraphSceneRejection::TerrainLayers. CliffOriginWorld anchors the tiles.
+    /// All three are copied on update.
+    rhi::TextureCpuContent TerrainControl{};
+    rhi::TextureCpuContent TerrainColorAtlas{};   ///< sRGB layer base colours; same slots as TerrainSurfaceAtlas.
+    rhi::TextureCpuContent TerrainSurfaceAtlas{}; ///< Linear RG normal, B roughness and A metallic per layer.
 };
 /// One ready irradiance chart for the triangle order of a render-graph placement.
 struct SceneSurfaceChart final

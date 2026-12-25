@@ -1,4 +1,5 @@
 """RG3 mapped diagnostics, draft equivalence, migration and runtime generation regressions."""
+from copy import deepcopy
 import contextlib
 import importlib.util
 import io
@@ -432,6 +433,8 @@ def parse_runtime(data):
         result['draw_selections'] = take(passes)
     if version >= execution.SPATIAL_ANTIALIASING_PACKAGE_VERSION:
         result['antialiasing'] = take(passes)
+    if version >= execution.SCENE_DOMAIN_PACKAGE_VERSION:
+        result['scene_domains'] = [take(2) for _ in range(passes)]
     assert offset == len(data)
     return result
 
@@ -515,6 +518,32 @@ class RuntimePackageTests(BuildFixture):
                 if supported:
                     self.assertGreater(parsed['version'], execution.DRAW_SELECTION_PACKAGE_VERSION)
                     self.assertEqual((0,) * len(parsed['passes']), parsed['draw_selections'])
+
+    def test_only_lit_stages_that_sample_terrain_layers_claim_them(self):
+        package = Path(self.run_build()['package'])
+        generation = build.verify_package(package)
+        header = self.root / 'Graph.h'
+        destination = self.root / 'graph.lurgrt'
+        # A lit generation cooked before layered terrain, one cooked after it, and one whose deferred resolve predates
+        # the per-face point shadows that a later package version also claims.
+        for updates, expected in (({}, False), ({'terrain_layers': True}, True),
+                                  ({'terrain_layers': True, 'clustered_deferred': True}, False),
+                                  ({'terrain_layers': True, 'clustered_deferred': True,
+                                    'point_shadow_face_refinement': True}, True)):
+            with self.subTest(updates=updates):
+                changed = deepcopy(generation)
+                for recipe in changed['recipes']:
+                    recipe.update({'forward_stages': {}, **updates})
+                with patch.object(build, 'verify_package', return_value=changed):
+                    execution.emit_runtime(package, header, name='Graph')
+                    execution.cook_runtime(package, destination)
+                self.assertEqual(expected, 'result.HasTerrainLayers = true;' in header.read_text())
+                parsed = parse_runtime(destination.read_bytes())
+                self.assertEqual(expected, parsed['version'] == execution.TERRAIN_LAYER_PACKAGE_VERSION)
+                if expected:
+                    # The version implies every earlier table, so each pass still states its filter.
+                    self.assertEqual((0,) * len(parsed['passes']), parsed['antialiasing'])
+                    self.assertEqual([(0, 0)] * len(parsed['passes']), parsed['scene_domains'])
 
     def test_hdr_runtime_package_preserves_stage_program_ids(self):
         document = graph._root_asset('offscreen')

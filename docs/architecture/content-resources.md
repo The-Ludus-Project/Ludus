@@ -591,6 +591,21 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v23 keeps the v22 layout and admits `ANALYTIC_HALF_PLANE` as a third kind of
+analytic surface. World assembly selects it only
+when an enabled Analytic Surface is a half-plane. An earlier version with that kind is
+rejected. Scene bounds omit half-planes too.
+
+LUSCN v22 appends three little-endian `uint32` texture indices to every material
+after its cliff width: the colour atlas, surface atlas and control image of a
+[layered terrain](terrain.md#layered-materials-in-world). All three are
+`NO_TEXTURE` for an ordinary material. A layered material is opaque
+metallic-roughness without a surface map, emission map or cliff width, and its
+base texture keeps the baked colour. The decoder rejects a partial set, a wrong
+atlas extent, a control image that names an absent layer or whose weights do not
+sum to one, and colour use of a linear image. World assembly selects v22 only for
+a World with layered terrain, so other Worlds keep their version and bytes.
+
 LUSCN v21 ends with a list of analytic surfaces, after the environment pixels:
 a `uint32` count of at most 256, then one 64-byte `AnalyticSurfaceRecord` each. A
 record holds the source identity, `ANALYTIC_SPHERE` or `ANALYTIC_PLANE`, a material
@@ -599,10 +614,6 @@ World has an enabled Analytic Surface. The decoder rejects a zero or repeated
 identity, an unknown kind, a missing material and a transform without an inverse.
 Scene bounds omit planes. See
 [Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes).
-
-LUSCN v22 has the same layout and admits `ANALYTIC_HALF_PLANE` as a third kind. World
-assembly selects it only when an enabled Analytic Surface is a half-plane, and a v21
-file with that kind is rejected. Scene bounds omit half-planes too.
 
 LUSCN v20 appends one little-endian binary32 tile width in metres to every
 material after any program or spectrum. World assembly selects v20 only

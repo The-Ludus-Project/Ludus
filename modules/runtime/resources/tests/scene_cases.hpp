@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/terrain_layers.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -487,6 +488,49 @@ TEST_CASE("Cooked v5 carries material alpha masks and admits the import profile'
 }
 namespace
 {
+/// Layered terrain images appended after the surface-map fixture's two textures (version 22).
+struct TerrainFixture final
+{
+    uint32 ColorAtlas = 2;
+    uint32 SurfaceAtlas = 3;
+    uint32 Control = 4;
+    uint32 AtlasHeight = sceneFormat::GetTerrainAtlasHeight(1);
+    uint8 WeightTotal = sceneFormat::TERRAIN_LAYER_WEIGHT_ONE;
+};
+constexpr uint32 TERRAIN_FIXTURE_TEXTURES = 3;
+constexpr sceneFormat::TerrainLayerDimensions TERRAIN_FIXTURE_DIMENSIONS
+{
+    .CellsX = 1,
+    .CellsZ = 1,
+    .CellsPerPatch = 1,
+    .LayerCount = 1,
+    .MacroWidth = 1,
+    .MacroHeight = 1,
+};
+/// One planar layer that covers the single patch.
+Array<uint8> MakeTerrainFixtureControl(const TerrainFixture& fixture)
+{
+    const usize rowBytes =
+        usize{sceneFormat::GetTerrainControlWidth(TERRAIN_FIXTURE_DIMENSIONS)} * sceneFormat::TERRAIN_LAYER_TEXEL_BYTES;
+    Array<uint8> control;
+    REQUIRE(control.TryResize(rowBytes * sceneFormat::GetTerrainControlHeight(TERRAIN_FIXTURE_DIMENSIONS)) == true);
+    std::memset(control.GetData(), 0, control.GetSize());
+    ludus::foundation::StaticArray<uint8, LUDUS_TERRAIN_CONTROL_HEADER_TEXELS * sceneFormat::TERRAIN_LAYER_TEXEL_BYTES>
+        header{};
+    sceneFormat::WriteTerrainControlHeader(TERRAIN_FIXTURE_DIMENSIONS, header);
+    std::memcpy(control.GetData(), header.GetData(), header.GetSize());
+    sceneFormat::WriteTerrainLayerRecord({}, 0, control.GetData() + LUDUS_TERRAIN_CONTROL_LAYER_ROW * rowBytes);
+    control[LUDUS_TERRAIN_CONTROL_PALETTE_ROW * rowBytes] = 1;
+    for (uint32 row = 0; row < sceneFormat::GetTerrainWeightHeight(TERRAIN_FIXTURE_DIMENSIONS); ++row)
+    {
+        for (uint32 column = 0; column < sceneFormat::GetTerrainWeightWidth(TERRAIN_FIXTURE_DIMENSIONS); ++column)
+        {
+            control[(LUDUS_TERRAIN_CONTROL_WEIGHT_ROW + row) * rowBytes +
+                    column * sceneFormat::TERRAIN_LAYER_TEXEL_BYTES] = fixture.WeightTotal;
+        }
+    }
+    return control;
+}
 /// Version 6 material map terms and one vertex tangent of the surface-map fixture.
 struct SurfaceFixture final
 {
@@ -500,6 +544,8 @@ struct SurfaceFixture final
     uint32 Version = sceneFormat::VERSION_6;
     uint32 Address = sceneFormat::ADDRESS_REPEAT;
     float32 CliffRepeatMetres = 0;
+    const TerrainFixture* TerrainOrNull = nullptr;
+    bool HasEmptyAnalyticTrailer = true; ///< Version 22 on: end with zero analytic surfaces.
 };
 /// Two 1x1 textures, one material using them and one tangent-framed triangle (version 6).
 Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
@@ -521,7 +567,8 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     REQUIRE(bytes.TryResize(sceneFormat::MAGIC.size()) == true);
     std::memcpy(bytes.GetData(), sceneFormat::MAGIC.data(), sceneFormat::MAGIC.size());
     offset = sceneFormat::MAGIC.size();
-    for (uint32 value : {fixture.Version, 1U, 1U, 2U, 1U})
+    const uint32 textureCount = fixture.TerrainOrNull == nullptr ? 2 : 2 + TERRAIN_FIXTURE_TEXTURES;
+    for (uint32 value : {fixture.Version, 1U, 1U, textureCount, 1U})
     {
         writeInteger(value);
     }
@@ -535,6 +582,27 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
         writeInteger(1);
         writeInteger(sceneFormat::TEXEL_BYTES);
         writeInteger(texel);
+    }
+    if (fixture.TerrainOrNull != nullptr)
+    {
+        const auto writeTexture = [&](uint32 width, uint32 height, const Array<uint8>& texels) {
+            writeInteger(width);
+            writeInteger(height);
+            writeInteger(static_cast<uint32>(texels.GetSize()));
+            REQUIRE(bytes.TryResize(offset + texels.GetSize()) == true);
+            std::memcpy(bytes.GetData() + offset, texels.GetData(), texels.GetSize());
+            offset += texels.GetSize();
+        };
+        const uint32 atlasHeight = fixture.TerrainOrNull->AtlasHeight;
+        Array<uint8> atlas;
+        REQUIRE(atlas.TryResize(usize{sceneFormat::TERRAIN_LAYER_ATLAS_WIDTH} * atlasHeight *
+                                sceneFormat::TEXEL_BYTES) == true);
+        std::memset(atlas.GetData(), 0, atlas.GetSize());
+        writeTexture(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH, atlasHeight, atlas);
+        writeTexture(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH, atlasHeight, atlas);
+        writeTexture(sceneFormat::GetTerrainControlWidth(TERRAIN_FIXTURE_DIMENSIONS),
+                     sceneFormat::GetTerrainControlHeight(TERRAIN_FIXTURE_DIMENSIONS),
+                     MakeTerrainFixtureControl(*fixture.TerrainOrNull));
     }
     writeInteger(fixture.Texture);
     writeInteger(fixture.Address);
@@ -579,6 +647,13 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
         writeNumber(scattering.CoatingThickness);
         writeNumber(fixture.CliffRepeatMetres);
     }
+    if (fixture.Version >= sceneFormat::VERSION_22)
+    {
+        const TerrainFixture* terrainOrNull = fixture.TerrainOrNull;
+        writeInteger(terrainOrNull == nullptr ? sceneFormat::NO_TEXTURE : terrainOrNull->ColorAtlas);
+        writeInteger(terrainOrNull == nullptr ? sceneFormat::NO_TEXTURE : terrainOrNull->SurfaceAtlas);
+        writeInteger(terrainOrNull == nullptr ? sceneFormat::NO_TEXTURE : terrainOrNull->Control);
+    }
     writeInteger(3);
     writeInteger(3);
     for (usize vertex = 0; vertex < 3; ++vertex)
@@ -618,6 +693,10 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     {
         writeNumber(value);
     }
+    if (fixture.Version >= sceneFormat::VERSION_22 && fixture.HasEmptyAnalyticTrailer == true)
+    {
+        writeInteger(0);
+    }
     return bytes;
 }
 } // namespace
@@ -654,6 +733,72 @@ TEST_CASE("Cooked cliff projection rejects invalid slots without replacing a dec
     }
     REQUIRE(decode() == r::Status::Failed);
     CHECK(scene.Materials[0].CliffRepeatMetres == 8);
+}
+
+TEST_CASE("Cooked v22 carries layered terrain images and rejects any a shader could not resolve",
+          "[resources][scene][terrain]")
+{
+    TerrainFixture terrain;
+    SurfaceFixture fixture;
+    fixture.Version = sceneFormat::VERSION_22;
+    fixture.SurfaceTexture = sceneFormat::NO_TEXTURE;
+    fixture.EmissionTexture = sceneFormat::NO_TEXTURE;
+    fixture.NormalScale = 0;
+    r::SceneDefinition scene;
+    const auto decode = [&]() {
+        const Array<uint8> bytes = MakeSurfaceFixture(fixture);
+        return r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene);
+    };
+    // An ordinary material of the same version keeps its own maps.
+    REQUIRE(decode() == r::Status::Ok);
+    CHECK(scene.Materials[0].TerrainColorAtlas == sceneFormat::NO_TEXTURE);
+    CHECK(scene.Materials[0].TerrainControl == sceneFormat::NO_TEXTURE);
+
+    fixture.TerrainOrNull = &terrain;
+    REQUIRE(decode() == r::Status::Ok);
+    const r::SceneMaterial& material = scene.Materials[0];
+    CHECK(material.Texture == 0);
+    CHECK(material.TerrainColorAtlas == 2);
+    CHECK(material.TerrainSurfaceAtlas == 3);
+    REQUIRE(material.TerrainControl == 4);
+    CHECK(scene.Textures[2].IsLinear == false);
+    CHECK(scene.Textures[3].IsLinear == true);
+    CHECK(scene.Textures[4].IsLinear == true);
+
+    SECTION("missing control")
+    {
+        terrain.Control = sceneFormat::NO_TEXTURE;
+    }
+    SECTION("texture past the table")
+    {
+        terrain.SurfaceAtlas = 2 + TERRAIN_FIXTURE_TEXTURES;
+    }
+    SECTION("one atlas as colour and linear data")
+    {
+        terrain.SurfaceAtlas = terrain.ColorAtlas;
+    }
+    SECTION("atlas without a slot for the layer")
+    {
+        terrain.AtlasHeight = 1;
+    }
+    SECTION("weights that do not sum to one")
+    {
+        terrain.WeightTotal = 1;
+    }
+    SECTION("emission map")
+    {
+        fixture.EmissionTexture = 0;
+    }
+    SECTION("surface map")
+    {
+        fixture.SurfaceTexture = 1;
+    }
+    SECTION("cliff repeat")
+    {
+        fixture.CliffRepeatMetres = 1;
+    }
+    REQUIRE(decode() == r::Status::Failed);
+    CHECK(scene.Materials[0].TerrainControl == 4);
 }
 
 TEST_CASE("Cooked v6 carries linear surface maps, emission maps and vertex tangents", "[resources][scene]")
@@ -719,6 +864,7 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
 {
     SurfaceFixture base;
     base.Version = fixture.Version;
+    base.HasEmptyAnalyticTrailer = false;
     Array<uint8> bytes = MakeSurfaceFixture(base);
     const auto writeInteger = [&](uint32 value) {
         const usize offset = bytes.GetSize();
@@ -747,7 +893,7 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
     return bytes;
 }
 } // namespace
-TEST_CASE("Cooked v21 and v22 carry analytic surfaces and reject invalid ones atomically",
+TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones atomically",
           "[resources][scene][analytic-surface]")
 {
     const Array<uint8> bytes = MakeAnalyticFixture();
@@ -780,11 +926,16 @@ TEST_CASE("Cooked v21 and v22 carry analytic surfaces and reject invalid ones at
           AnalyticTrailerFixture{ .SphereSourceId = 1 },
           AnalyticTrailerFixture{ .SphereKind = 0 },
           AnalyticTrailerFixture{ .SphereKind = sceneFormat::ANALYTIC_PLANE + 1 },
-          // A half-plane needs version 22, so that an older reader rejects the bundle by its version.
+          // A half-plane needs version 23, so that an older reader rejects the bundle by its version.
           AnalyticTrailerFixture{ .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE },
           AnalyticTrailerFixture
           {
               .Version = sceneFormat::VERSION_22,
+              .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE,
+          },
+          AnalyticTrailerFixture
+          {
+              .Version = sceneFormat::VERSION_23,
               .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE + 1,
           },
           AnalyticTrailerFixture{ .SphereMaterial = 1 },
@@ -798,7 +949,7 @@ TEST_CASE("Cooked v21 and v22 carry analytic surfaces and reject invalid ones at
     }
 
     const Array<uint8> halfPlane =
-        MakeAnalyticFixture({ .Version = sceneFormat::VERSION_22, .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE });
+        MakeAnalyticFixture({ .Version = sceneFormat::VERSION_23, .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE });
     REQUIRE(r::SceneDefinition::Decode(halfPlane.GetData(), halfPlane.GetSize(), scene) == r::Status::Ok);
     CHECK(scene.AnalyticSurfaces[0].Kind == r::SceneAnalyticSurfaceKind::HalfPlane);
     CHECK(scene.AnalyticSurfaces[1].Kind == r::SceneAnalyticSurfaceKind::Plane);
