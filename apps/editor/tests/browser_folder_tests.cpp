@@ -118,7 +118,8 @@ TEST_CASE("Browser scene folders select their .pbrt entry first", "[editor][brow
                                    BrowserFolderIntent::Scene,
                                    {});
     CHECK_FALSE(admission.IsAdmitted());
-    CHECK(admission.Problem.contains(QStringLiteral("no .pbrt, .gltf, .glb, .obj or .luscene.json")));
+    CHECK(
+        admission.Problem.contains(QStringLiteral("no .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json")));
     QString flat;
     CHECK(ValidateSceneImportPaths({QStringLiteral("archive.zip")}, false, flat));
     CHECK(flat == QStringLiteral("archive.zip"));
