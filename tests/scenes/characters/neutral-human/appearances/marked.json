@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "skin": {"tone": "tone-2", "details": {"flush": 0.6, "freckles": 0.8, "birthmarks": 1}},
+  "eyes": {"left": "blue-marked", "right": "hazel"},
+  "teeth": "natural",
+  "gums": "rose"
+}

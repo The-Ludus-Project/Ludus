@@ -178,6 +178,25 @@ with its MakeHuman proxy weights, and uses the original eye placements and
 blue-green iris atlas with Ludus's front-projected globes. The asset revisions
 and licences are in `art/LICENSE.txt`. [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
 
+### Generated human
+
+Open `tests/scenes/characters/generated-human/ludus.project.json` in the Editor,
+then open `authoring/generated-human.world.json` in **World → Open World…**.
+It shows the neutral adult with face A and the marked appearance of the
+[human generator](human-character-generation.md#choose-an-appearance), at real
+scale, with a fixed key, fill and back light. The slots are **Skin**,
+**Eye left**, **Eye right**, **Teeth** and **Gums**.
+
+At the start view, check that the orange fleck is on the person's left side of
+the left iris, that the other iris is hazel and that the mole is on the left
+cheek. Then choose **View → Back** and zoom to the head. The birthmark
+above the neck crosses a UV seam and must look like one patch. Use **View → Go to start
+view** to return.
+
+`art/appearance.json` is the exporter's record of the choices, factors and
+texture digests in this World. The mannequin and its maps are original Ludus
+work under the MIT license in `art/LICENSE.txt`.
+
 ### Eyeball comparison
 
 Open `tests/scenes/materials/eyeball-comparison/ludus.project.json` in the Editor,

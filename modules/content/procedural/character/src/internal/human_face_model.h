@@ -167,4 +167,21 @@ void RankFaceContributions(const FaceModel& model,
                            const FaceFailure& failure,
                            uint32& outFirst,
                            uint32& outSecond) noexcept;
+
+/// Parsed inputs shared by the face cook, transient poses and the H3 appearance cook.
+struct FaceInputs final
+{
+    FamilyModel Family;
+    FaceModel Model;
+    FaceValues Identity{};
+};
+
+/// Validate the family, face, targets and recipe of a face cook. Fills outReport on a domain failure.
+GenerationStatus
+TryReadFaceInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept;
+/// SHA-256 of positions encoded like the family's positionsSha256; zero on allocation failure.
+GenerationDigest DigestPositions(const foundation::Array<Vector3d>& points) noexcept;
+/// The identity values with the expression slots of expressions. Both are full control arrays in controlOrder then
+/// expressionOrder; only the slot ranges differ.
+FaceValues WithExpressions(const FaceModel& model, const FaceValues& identity, const FaceValues& expressions) noexcept;
 } // namespace ludus::content::procedural::human

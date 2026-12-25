@@ -29,5 +29,9 @@ modules/graphics/renderer/data/*.bin binary
 tests/scenes/specular_transport/**/*.ply binary
 tests/scenes/specular_transport/**/*.jpg binary
 
+# Generated-human maps and cooked objects are digest-checked binaries, even where no byte is zero.
+tests/scenes/characters/neutral-human/maps/* binary
+tests/scenes/characters/generated-human/assets/objects/*.bin binary
+
 # Environment pack artifacts are digest-checked binaries; their JSON and notices use LF everywhere (the rule above).
 modules/content/environment_pack/packs/**/assets/objects/*.bin binary

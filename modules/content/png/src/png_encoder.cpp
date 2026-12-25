@@ -1,4 +1,4 @@
-#include "internal/png_encoder.h"
+#include "png_encoder.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
@@ -9,7 +9,7 @@
 // and stored deflate blocks follow RFC 1950 and RFC 1951, section 3.2.4. Written from the
 // specifications; no library code is copied. Stored blocks keep encoding simple and exact:
 // images are larger than compressed PNG but byte-for-byte deterministic.
-namespace ludus::runtime::sequence_capture::detail
+namespace ludus::content::png
 {
 namespace
 {
@@ -240,4 +240,4 @@ bool TryEncodePng(foundation::BorrowedView<const uint8> pixels,
     EndChunk(writer, start);
     return writer.GetOffset() == expected;
 }
-} // namespace ludus::runtime::sequence_capture::detail
+} // namespace ludus::content::png

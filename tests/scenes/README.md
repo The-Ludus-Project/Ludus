@@ -3,7 +3,8 @@
 Ludus scene source files (`.luscene.json`) for the scenes the engine's tests render,
 and character busts in `characters/` with their licence records.
 Import one into a project's World with **Import scene…**. See the [six subsurface scattering scenes](../../docs/architecture/scene-source-format.md#subsurface-scattering-scenes) for usage and third-party terms. The
-[MakeHuman head](../../docs/architecture/scene-source-format.md#makehuman-head)
+[MakeHuman head](../../docs/architecture/scene-source-format.md#makehuman-head),
+[generated human](../../docs/architecture/scene-source-format.md#generated-human)
 and [eyeball comparison](../../docs/architecture/scene-source-format.md#eyeball-comparison)
 include ready-to-open Worlds. See
 [Ludus scene source format and test scenes](../../docs/architecture/scene-source-format.md).
