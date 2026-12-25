@@ -15,6 +15,7 @@
 #    include "internal/mobile_preview.h"
 #endif
 #include "internal/playable_world.h"
+#include "internal/world_cells.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -161,6 +162,11 @@ int main(int argc, char** argv)
             QTextStream(stderr) << arguments[WORLD_ARGUMENT] << QStringLiteral(": ") << warning << Qt::endl;
         }
         return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--cook-world-cells")
+    {
+        QCoreApplication application(argc, argv);
+        return ludus::editor::RunWorldCellsCook(application.arguments().mid(2));
     }
 #if !defined(Q_OS_WASM)
     ludus::editor::StartupProfile startupProfile;

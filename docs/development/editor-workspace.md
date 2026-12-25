@@ -803,7 +803,7 @@ selected, and clicking the background keeps the current selection. Right-drag
 still looks around, and holding the right button with the fly keys still moves
 the camera. Above the viewport, one row holds
 the World's path (hover for the full path), the **World ▾** menu (**New World…**,
-**Open World…** and **Import scene…**), the **Viewport ▾** menu and the commands
+**Open World…**, **Import scene…** and **Cook World Cells…**), the **Viewport ▾** menu and the commands
 that apply now; **Restore Recovery**, **Cancel scene operation**, **Play This
 World** with its Play mode, **Import report** and **Sequencer** appear only while
 they apply. **Play This World** plays the open World from its saved file
@@ -2138,6 +2138,10 @@ entity. In **Properties**, click **+ Add Component** and choose **Static Collide
 Select several meshes to attach the component to the eligible entities in one
 undoable edit. Existing Worlds, new renderable entities and scene imports use
 the same opt-in. Remove the component to let the player pass through the mesh.
+
+**World ▾ → Cook World Cells…** divides the World into the cells that open-world
+streaming will load. **Always Loaded** in the same component menu keeps an entity out of
+the cells. See [Cook a World into cells](../architecture/world-partition.md#cook-a-world-into-cells).
 
 Apply or cancel any open Terrain draft. Select a player in the hierarchy and
 click **Explore as Player**. Hold the right
@@ -5359,12 +5363,11 @@ rebuilt. **Capture** waits while it builds, and the status line says
 which package the capture uses. Without saved sources, as for the engine's
 prebuilt default, the capture uses the viewport's runtime package.
 
-A sample is split into row bands, each submitted to the GPU on its own. The capture
+A sample is split into bands, each submitted to the GPU on its own. The capture
 shares the viewport's GPU queue, so the Editor waits for the band in flight before it
-draws its next frame. The first sample therefore renders one band per row. Each later
-sample is resized from the measured band times, so no band takes more than about
-33 ms, and the status line reads **Rendering in N bands**. A scene where a single row
-takes longer still holds the Editor for one row at a time. The image and its sample
+draws its next frame. The capture times every band and aims for about 33 ms each: it
+splits a costly row of the image into column tiles and merges cheap rows. After the
+first sample the status line reads **Rendering in N bands**. The image and its sample
 counts are the same as an unbanded capture's. A graph package cooked before banded
 capture fails with a request to rebuild the graph when its capture needs bands. The
 [frame interval measurements](../architecture/render-graph-frame-capture.md#editor-frame-interval-during-captures)

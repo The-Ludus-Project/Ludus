@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "ludus.meadow",
+  "version": "1.0.0",
+  "name": "Ludus meadow",
+  "profiles": [
+    "native-desktop-1080p60"
+  ],
+  "dependencies": [{"id": "ludus.ground", "version": "1.0.0"}],
+  "definitions": [
+    "biomes/meadow.biome.json"
+  ],
+  "recipes": [
+    "recipes/meadow.biomerecipe.json"
+  ],
+  "palette": "meadow.biomepalette.json",
+  "lods": [
+    {
+      "mesh": "mesh/f4c8e8be-efa2-507e-94b9-c3ebb36464f2",
+      "levels": [
+        {
+          "mesh": "mesh/6fdd7527-777c-54c2-9c8e-164f1e124eb5",
+          "distance_metres": 40.0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "mesh": "mesh/4868935a-dbea-5c61-99ab-46466a05a482",
+      "material": "material/9d928357-3938-59e9-8216-96f467441abe"
+    },
+    {
+      "mesh": "mesh/6fdd7527-777c-54c2-9c8e-164f1e124eb5",
+      "material": "material/25dea454-d373-54e7-8f0b-e9064aa32c70"
+    },
+    {
+      "mesh": "mesh/96b34593-3140-56d5-bc4b-0b7369f7066d",
+      "material": "material/944ea5b6-a645-5e24-a58d-e5305d757d88"
+    },
+    {
+      "mesh": "mesh/f4c8e8be-efa2-507e-94b9-c3ebb36464f2",
+      "material": "material/1dc11b79-d50e-52b1-a67e-991c54a8f716"
+    }
+  ],
+  "credits": [
+    {
+      "id": "ludus",
+      "title": "Meadow plants, stones and biome",
+      "attribution": "The Ludus Project",
+      "source": "https://github.com/The-Ludus-Project/Ludus",
+      "license": "MIT",
+      "redistribution": "with_notice",
+      "notice": "notices/LICENSE.txt"
+    }
+  ]
+}

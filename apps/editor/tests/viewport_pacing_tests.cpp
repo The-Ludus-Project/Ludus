@@ -148,6 +148,7 @@ TEST_CASE("Viewport pacing reports gaps that cross a window boundary", "[editor]
     CHECK(summary.P95Interval == 20 * MILLISECOND);
     // Open gap from the last image inside the window to its end.
     CHECK(summary.LongestGap == 670 * MILLISECOND);
+    CHECK(summary.LongestGapOffset == 330 * MILLISECOND);
 
     const ViewportPacingWindow empty = { .BeginTicks = 1400 * MILLISECOND, .EndTicks = 1900 * MILLISECOND };
     REQUIRE(SummarizeViewportPacingWindow(BorrowedView<const uint64>(ticks.GetData(), ticks.GetSize()),
@@ -155,6 +156,7 @@ TEST_CASE("Viewport pacing reports gaps that cross a window boundary", "[editor]
                                           summary) == true);
     CHECK(summary.Images == 0);
     CHECK(summary.LongestGap == 500 * MILLISECOND);
+    CHECK(summary.LongestGapOffset == 0);
 
     const ViewportPacingWindowSummary unchanged = summary;
     const ViewportPacingWindow reversed = { .BeginTicks = 2, .EndTicks = 1 };

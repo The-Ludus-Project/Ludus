@@ -124,6 +124,11 @@ enum class PublishResult : uint8
 /// tempfile.mkdtemp(prefix, dir=parent): a fresh mode 0700 directory.
 [[nodiscard]] Status
 MakeTemporaryDirectory(std::string_view parent, std::string_view prefix, foundation::String& outPath) noexcept;
+/// Count the files and links below a directory without following symlinks.
+/// @param maximum Counting stops with Limit beyond this many entries.
+/// @param outCount Written on Ok; zero for a missing directory.
+/// @return Ok, Limit, Invalid, IoError or Unsupported.
+[[nodiscard]] Status CountTreeFiles(std::string_view path, usize maximum, usize& outCount) noexcept;
 /// shutil.rmtree without following symlinks.
 [[nodiscard]] Status RemoveTree(std::string_view path) noexcept;
 

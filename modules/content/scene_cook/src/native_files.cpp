@@ -328,6 +328,43 @@ void RemoveLastComponent(NativePath& inoutPath) noexcept
     }
     return status;
 }
+
+/// Add the files below parent/name to inoutCount; a missing entry counts nothing.
+[[nodiscard]] Status CountTreeFilesAt(int parent, const char* name, usize maximum, usize& inoutCount) noexcept
+{
+    struct stat fileStatus = {};
+    if (fstatat(parent, name, &fileStatus, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+        return errno == ENOENT ? Status::Ok : Status::IoError;
+    }
+    if (S_ISDIR(fileStatus.st_mode) == false)
+    {
+        ++inoutCount;
+        return inoutCount > maximum ? Status::Limit : Status::Ok;
+    }
+    const int directory = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0)
+    {
+        return Status::IoError;
+    }
+    DIR* stream = fdopendir(directory);
+    if (stream == nullptr)
+    {
+        (void)close(directory);
+        return Status::IoError;
+    }
+    Status status = Status::Ok;
+    for (const dirent* entry = readdir(stream); entry != nullptr && status == Status::Ok; entry = readdir(stream))
+    {
+        const std::string_view entryName(entry->d_name);
+        if (entryName != "." && entryName != "..")
+        {
+            status = CountTreeFilesAt(directory, entry->d_name, maximum, inoutCount);
+        }
+    }
+    (void)closedir(stream);
+    return status;
+}
 } // namespace
 
 Status ResolvePath(std::string_view path, foundation::String& outPath) noexcept
@@ -648,6 +685,22 @@ Status MakeTemporaryDirectory(std::string_view parent, std::string_view prefix, 
     return outPath.TryAssign(created) == foundation::StringStatus::Ok ? Status::Ok : Status::OutOfMemory;
 }
 
+Status CountTreeFiles(std::string_view path, usize maximum, usize& outCount) noexcept
+{
+    NativePath native;
+    if (TryMakeNativePath(path, native) == false)
+    {
+        return Status::Invalid;
+    }
+    usize count = 0;
+    const Status status = CountTreeFilesAt(AT_FDCWD, native.GetData(), maximum, count);
+    if (status == Status::Ok)
+    {
+        outCount = count;
+    }
+    return status;
+}
+
 Status RemoveTree(std::string_view path) noexcept
 {
     NativePath native;
@@ -742,6 +795,10 @@ Status SyncDirectory(std::string_view) noexcept
     return Status::Unsupported;
 }
 Status MakeTemporaryDirectory(std::string_view, std::string_view, foundation::String&) noexcept
+{
+    return Status::Unsupported;
+}
+Status CountTreeFiles(std::string_view, usize, usize&) noexcept
 {
     return Status::Unsupported;
 }

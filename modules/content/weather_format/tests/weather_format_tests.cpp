@@ -29,14 +29,16 @@ TEST_CASE("Magic, version and serialized widths are frozen", "[weather_format]")
 {
     STATIC_REQUIRE(format::MAGIC.size() == 8);
     STATIC_REQUIRE(format::MAGIC[7] == '\0');
-    STATIC_REQUIRE(format::FORMAT_VERSION == 1);
+    STATIC_REQUIRE(format::FORMAT_VERSION == 2);
     STATIC_REQUIRE(format::WEATHER_CHANNEL_COUNT == 14);
     STATIC_REQUIRE(format::CLIMATE_HEADER_RECORD_BYTES == 80);
     STATIC_REQUIRE(format::WEATHER_PRESET_RECORD_BYTES == 64);
     STATIC_REQUIRE(format::WEATHER_SCHEDULE_RECORD_BYTES == 16);
     STATIC_REQUIRE(format::WEATHER_SCHEDULE_ENTRY_RECORD_BYTES == 12);
     STATIC_REQUIRE(format::WEATHER_REGION_RECORD_BYTES == 48);
-    STATIC_REQUIRE(format::MAX_CLIMATE_BYTES == 80 + 32 * 64 + 16 * 16 + 64 * 12 + 8 * 48);
+    STATIC_REQUIRE(format::WIND_PROFILE_RECORD_BYTES == 48);
+    STATIC_REQUIRE(format::WIND_SOURCE_RECORD_BYTES == 56);
+    STATIC_REQUIRE(format::MAX_CLIMATE_BYTES == 80 + 32 * 64 + 16 * 16 + 64 * 12 + 8 * 48 + 48 + 16 * 56);
 }
 
 TEST_CASE("Quantization rounds to the nearest code with ties toward +infinity", "[weather_format]")
@@ -169,6 +171,7 @@ TEST_CASE("Semantic validation enforces order, references and bounds", "[weather
             .Schedules = std::span<const format::WeatherScheduleRecord>(schedules.GetData(), schedules.GetSize()),
             .Entries = std::span<const format::WeatherScheduleEntryRecord>(entries.GetData(), entries.GetSize()),
             .Regions = std::span<const format::WeatherRegionRecord>(regions.GetData(), regions.GetSize()),
+            .WindSources = {},
         });
     };
     CHECK(validate() == format::WeatherFormatStatus::Success);
@@ -191,8 +194,71 @@ TEST_CASE("Semantic validation enforces order, references and bounds", "[weather
     presets[1].Channels.Set(format::WeatherChannel::CloudCoverage, -1);
     CHECK(validate() == format::WeatherFormatStatus::InvalidValue);
     presets[1].Channels.Set(format::WeatherChannel::CloudCoverage, 0);
-    header.Reserved = 1;
+    header.WindSourceCount = 1;
     CHECK(validate() == format::WeatherFormatStatus::InvalidValue);
-    header.Reserved = 0;
+    header.WindSourceCount = 0;
+
+    // Version 2 needs a wind profile, and a version 1 climate must not have one.
+    header.FormatVersion = format::FORMAT_VERSION_2;
+    CHECK(validate() == format::WeatherFormatStatus::InvalidValue);
+    header.FormatVersion = format::FORMAT_VERSION + 1;
+    CHECK(validate() == format::WeatherFormatStatus::UnsupportedVersion);
+    header.FormatVersion = format::FORMAT_VERSION_2;
+    header.WindSourceCount = 2;
+    format::WindProfileRecord profile;
+    StaticArray<format::WindSourceRecord, 2> sources{
+        format::WindSourceRecord{ .Id = 1, .Radius = 10, .Falloff = 10, .VelocityX = 5 },
+        format::WindSourceRecord
+        {
+            .Id = 2,
+            .Kind = format::WindSourceKind::Radial,
+            .Radius = 10,
+            .Falloff = 1,
+            .RadialSpeed = -5,
+        },
+    };
+    const auto validateWind = [&]() {
+        return format::ValidateClimateRecords(
+        {
+            .HeaderOrNull = &header,
+            .Presets = std::span<const format::WeatherPresetRecord>(presets.GetData(), presets.GetSize()),
+            .Schedules = std::span<const format::WeatherScheduleRecord>(schedules.GetData(), schedules.GetSize()),
+            .Entries = std::span<const format::WeatherScheduleEntryRecord>(entries.GetData(), entries.GetSize()),
+            .Regions = std::span<const format::WeatherRegionRecord>(regions.GetData(), regions.GetSize()),
+            .WindProfileOrNull = &profile,
+            .WindSources = std::span<const format::WindSourceRecord>(sources.GetData(), sources.GetSize()),
+        });
+    };
+    CHECK(validateWind() == format::WeatherFormatStatus::Success);
+    header.FormatVersion = format::FORMAT_VERSION_1;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    header.FormatVersion = format::FORMAT_VERSION_2;
+    SwapValues(sources[0], sources[1]);
+    CHECK(validateWind() == format::WeatherFormatStatus::NonCanonicalOrder);
+    sources[1].Id = 2;
+    CHECK(validateWind() == format::WeatherFormatStatus::DuplicateId);
+    sources[0].Id = 1;
+    sources[0].CenterZ = 101;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidBounds);
+    sources[0].CenterZ = 0;
+    sources[0].VelocityY = 1;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    sources[0].VelocityY = 0;
+    sources[0].Falloff = 11;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    sources[0].Falloff = 10;
+    sources[0].Kind = static_cast<format::WindSourceKind>(2);
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    sources[0].Kind = format::WindSourceKind::Radial;
+    CHECK(validateWind() == format::WeatherFormatStatus::Success);
+    // Waves without a strength, and a strength without waves, are both inconsistent.
+    profile.GustPhaseStep = 1;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    profile.GustStrength = 1;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
+    profile.GustWaveZ = -1;
+    CHECK(validateWind() == format::WeatherFormatStatus::Success);
+    profile.CloudHeight = profile.GroundHeight;
+    CHECK(validateWind() == format::WeatherFormatStatus::InvalidValue);
     CHECK(format::ValidateClimateRecords({}) == format::WeatherFormatStatus::InvalidValue);
 }

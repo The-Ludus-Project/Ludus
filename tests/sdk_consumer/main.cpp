@@ -40,7 +40,9 @@ bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledVoxel() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
+bool ExerciseInstalledWorldCells() noexcept;
 bool ExerciseInstalledBiome() noexcept;
+bool ExerciseInstalledEnvironmentPack() noexcept;
 bool ExerciseInstalledParsing() noexcept;
 bool ExerciseInstalledConfiguration() noexcept;
 bool ExerciseInstalledReflection() noexcept;
@@ -229,6 +231,10 @@ constexpr int WORLD_BUDGET_FAILURE = 117;
 constexpr int BIOME_FAILURE = 118;
 /// Exit code when the installed voxel targets do not reproduce the golden voxel corpus.
 constexpr int VOXEL_FAILURE = 119;
+/// Exit code when two projects do not install the SDK's environment packs identically or an override leaks.
+constexpr int ENVIRONMENT_PACK_FAILURE = 120;
+/// Exit code when the installed World cell reader does not round-trip and compare a manifest.
+constexpr int WORLD_CELLS_FAILURE = 121;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -376,9 +382,17 @@ int main()
     {
         return WORLD_BUDGET_FAILURE;
     }
+    if (ExerciseInstalledWorldCells() == false)
+    {
+        return WORLD_CELLS_FAILURE;
+    }
     if (ExerciseInstalledBiome() == false)
     {
         return BIOME_FAILURE;
+    }
+    if (ExerciseInstalledEnvironmentPack() == false)
+    {
+        return ENVIRONMENT_PACK_FAILURE;
     }
     if (ExerciseInstalledVoxel() == false)
     {

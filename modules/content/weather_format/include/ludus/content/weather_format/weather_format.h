@@ -25,6 +25,11 @@
 ///   4. ScheduleEntryCount WeatherScheduleEntryRecord.
 ///   5. RegionCount WeatherRegionRecord, in resolution order: descending
 ///      Priority, then ascending Id.
+///   6. Version 2 only: one WindProfileRecord, then WindSourceCount
+///      WindSourceRecord, in strictly ascending Id order.
+///
+/// The cooker writes version 1 for a climate without authored wind, so its
+/// bytes and fingerprint do not depend on the wind records.
 ///
 /// The record structs document the exact wire layout. The codecs below
 /// serialise them field by field, so host endianness and padding never reach a
@@ -44,8 +49,10 @@ using foundation::usize;
 inline constexpr std::string_view MAGIC{"LUWTH01\0", 8};
 /// Version 1: presets, looping schedules, a default schedule and feathered XZ regions.
 inline constexpr uint32 FORMAT_VERSION_1 = 1;
-/// Current cooked climate layout version.
-inline constexpr uint32 FORMAT_VERSION = FORMAT_VERSION_1;
+/// Version 2: version 1 followed by a wind profile and bounded wind sources.
+inline constexpr uint32 FORMAT_VERSION_2 = 2;
+/// Newest cooked climate layout version. Every earlier version stays readable.
+inline constexpr uint32 FORMAT_VERSION = FORMAT_VERSION_2;
 
 /// Code of the dimensionless fraction 1.0. Fraction codes are fixed point with 16 fractional bits.
 inline constexpr int32 FRACTION_ONE = 65536;
@@ -81,12 +88,31 @@ inline constexpr uint32 MAX_WEATHER_SCHEDULES = 16;
 inline constexpr uint32 MAX_WEATHER_SCHEDULE_ENTRIES = 64;
 /// Most feathered regions in one climate, excluding the default region.
 inline constexpr uint32 MAX_WEATHER_REGIONS = 8;
+/// Most bounded wind sources in one climate.
+inline constexpr uint32 MAX_WIND_SOURCES = 16;
 /// Lowest admitted session tick rate.
 inline constexpr uint32 MIN_TICKS_PER_SECOND = 1;
 /// Highest admitted session tick rate.
 inline constexpr uint32 MAX_TICKS_PER_SECOND = 1000;
 /// Largest admitted magnitude of a World X or Z coordinate code (10,000 km).
 inline constexpr int64 MAX_DOMAIN_COORDINATE_CODE = 10000000000;
+
+/// Largest admitted wind speed cap code (260 m/s): no admitted ground or cloud wind vector is faster, so this cap
+/// never changes a wind that has neither gusts nor sources.
+inline constexpr uint32 MAX_WIND_SPEED_CODE = 260000;
+/// Largest admitted distance between the ground and cloud wind heights (100 km).
+inline constexpr int64 MAX_WIND_LAYER_SPAN_CODE = 100000000;
+/// Largest admitted wind source radius (10 km).
+inline constexpr uint32 MAX_WIND_SOURCE_RADIUS_CODE = 10000000;
+/// Largest admitted magnitude of one gust wave component, in units of 2^-64 turns per millimetre (a 1 m wave).
+inline constexpr int64 MAX_GUST_WAVE_CODE = 18446744073709552;
+/// Largest admitted gust phase step per tick, in units of 2^-64 turns: one eighth of a gust, so every gust is
+/// sampled by at least eight ticks.
+inline constexpr uint64 MAX_GUST_PHASE_STEP = uint64{1} << 61U;
+/// Ground wind height of a climate without authored wind (World Y 0 m).
+inline constexpr int64 DEFAULT_WIND_GROUND_HEIGHT_CODE = 0;
+/// Cloud wind height of a climate without authored wind (World Y 2000 m).
+inline constexpr int64 DEFAULT_WIND_CLOUD_HEIGHT_CODE = 2000000;
 
 /// Round value * codesPerUnit to the nearest integer code, ties toward +infinity, and admit it only within
 /// [minimumCode, maximumCode]. NaN and infinities fail. The product and the half-code offset are separate
@@ -347,8 +373,8 @@ struct ClimateHeaderRecord final
 {
     /// Must equal MAGIC.
     uint8 Magic[MAGIC.size()] = {};
-    /// Layout version; FORMAT_VERSION for blobs this header describes.
-    uint32 FormatVersion = FORMAT_VERSION;
+    /// Layout version: FORMAT_VERSION_1 without wind records, FORMAT_VERSION_2 with them.
+    uint32 FormatVersion = FORMAT_VERSION_1;
     /// Session ticks per second that schedule and override durations assume.
     uint32 TicksPerSecond = 0;
     /// Stable nonzero climate asset ID.
@@ -367,8 +393,8 @@ struct ClimateHeaderRecord final
     uint32 RegionCount = 0;
     /// Index of the schedule that drives the default region.
     uint32 DefaultScheduleIndex = 0;
-    /// Must be zero.
-    uint32 Reserved = 0;
+    /// Number of wind source records. Must be zero in version 1.
+    uint32 WindSourceCount = 0;
 };
 
 /// Serialized width of ClimateHeaderRecord.
@@ -437,12 +463,143 @@ struct WeatherRegionRecord final
 /// Serialized width of WeatherRegionRecord.
 inline constexpr usize WEATHER_REGION_RECORD_BYTES = 4 * sizeof(uint32) + 4 * sizeof(int64);
 
+/// How the wind varies with height and travels as gusts over the whole domain.
+///
+/// The preset ground wind holds at and below GroundHeight, the cloud wind at and above CloudHeight, and the
+/// components interpolate linearly between them. One coherent gust then scales that local mean, so calm stays calm.
+/// The gust phase of a position at a tick is
+///
+///     GustPhaseStep * tick - (GustWaveX * x + GustWaveZ * z)
+///
+/// in units of 2^-64 turns with wrapping uint64 arithmetic, for World x and z in millimetres. It is exact at every
+/// tick and position. Phase zero is the lull and half a turn is the peak.
+struct WindProfileRecord final
+{
+    /// World Y of the ground wind, in millimetres.
+    int64 GroundHeight = DEFAULT_WIND_GROUND_HEIGHT_CODE;
+    /// World Y of the cloud wind, in millimetres; above GroundHeight by at most MAX_WIND_LAYER_SPAN_CODE.
+    int64 CloudHeight = DEFAULT_WIND_CLOUD_HEIGHT_CODE;
+    /// Largest speed of the summed wind, in mm/s, in [1, MAX_WIND_SPEED_CODE].
+    uint32 MaximumSpeed = MAX_WIND_SPEED_CODE;
+    /// Gust amplitude as a fraction code in [0, FRACTION_ONE]: the wind swings between (1 - strength) and
+    /// (1 + strength) times its mean. Zero disables gusts, and then every wave field is zero.
+    uint32 GustStrength = 0;
+    /// Phase change per millimetre toward +X, in units of 2^-64 turns. Gusts travel toward (GustWaveX, GustWaveZ).
+    int64 GustWaveX = 0;
+    /// Phase change per millimetre toward +Z, in units of 2^-64 turns.
+    int64 GustWaveZ = 0;
+    /// Phase change per tick, in units of 2^-64 turns, in [1, MAX_GUST_PHASE_STEP] with gusts.
+    uint64 GustPhaseStep = 0;
+
+    /// Profiles compare equal field by field.
+    [[nodiscard]] friend constexpr bool operator==(const WindProfileRecord&,
+                                                   const WindProfileRecord&) noexcept = default;
+};
+
+/// Serialized width of WindProfileRecord.
+inline constexpr usize WIND_PROFILE_RECORD_BYTES = 5 * sizeof(uint64) + 2 * sizeof(uint32);
+
+/// Shape of a wind source's velocity field.
+// NOLINTNEXTLINE(performance-enum-size): the record stores it as a uint32, which decoding must keep to reject it.
+enum class WindSourceKind : uint32
+{
+    /// One velocity throughout the source, scaled by its falloff.
+    Directional = 0,
+    /// A speed along the direction away from the centre, scaled by the falloff. Zero at the centre itself, where that
+    /// direction is undefined.
+    Radial = 1,
+};
+
+/// One wind source, bounded by a sphere. Outside it, and on its surface, the source contributes exactly zero.
+struct WindSourceRecord final
+{
+    /// Stable nonzero source ID. Contributions add in ascending ID order.
+    uint32 Id = 0;
+    /// Velocity field shape.
+    WindSourceKind Kind = WindSourceKind::Directional;
+    /// World X of the centre in millimetres, inside the climate domain.
+    int64 CenterX = 0;
+    /// World Y of the centre in millimetres.
+    int64 CenterY = 0;
+    /// World Z of the centre in millimetres, inside the climate domain.
+    int64 CenterZ = 0;
+    /// Radius in millimetres, in [1, MAX_WIND_SOURCE_RADIUS_CODE].
+    uint32 Radius = 0;
+    /// Inward falloff distance in millimetres, in [1, Radius]. The weight rises from 0 at the radius to 1 at this
+    /// depth with a smoothstep.
+    uint32 Falloff = 0;
+    /// Directional velocity toward +X, in mm/s. Zero for a radial source.
+    int32 VelocityX = 0;
+    /// Directional velocity toward +Y, in mm/s. Zero for a radial source.
+    int32 VelocityY = 0;
+    /// Directional velocity toward +Z, in mm/s. Zero for a radial source.
+    int32 VelocityZ = 0;
+    /// Radial speed in mm/s: positive blows outward, negative draws inward. Zero for a directional source.
+    int32 RadialSpeed = 0;
+
+    /// Sources compare equal field by field.
+    [[nodiscard]] friend constexpr bool operator==(const WindSourceRecord&, const WindSourceRecord&) noexcept = default;
+};
+
+/// Serialized width of WindSourceRecord.
+inline constexpr usize WIND_SOURCE_RECORD_BYTES = 4 * sizeof(uint32) + 3 * sizeof(int64) + 4 * sizeof(int32);
+
 /// Largest admitted climate blob.
 inline constexpr usize MAX_CLIMATE_BYTES = CLIMATE_HEADER_RECORD_BYTES +
                                            MAX_WEATHER_PRESETS * WEATHER_PRESET_RECORD_BYTES +
                                            MAX_WEATHER_SCHEDULES * WEATHER_SCHEDULE_RECORD_BYTES +
                                            MAX_WEATHER_SCHEDULE_ENTRIES * WEATHER_SCHEDULE_ENTRY_RECORD_BYTES +
-                                           MAX_WEATHER_REGIONS * WEATHER_REGION_RECORD_BYTES;
+                                           MAX_WEATHER_REGIONS * WEATHER_REGION_RECORD_BYTES +
+                                           WIND_PROFILE_RECORD_BYTES + MAX_WIND_SOURCES * WIND_SOURCE_RECORD_BYTES;
+
+/// Whether a wind profile's heights, speed cap and gust fields are admitted and mutually consistent.
+[[nodiscard]] constexpr bool IsWindProfileValid(const WindProfileRecord& profile) noexcept
+{
+    const auto isHeightValid = [](int64 code) noexcept {
+        return code >= -MAX_DOMAIN_COORDINATE_CODE && code <= MAX_DOMAIN_COORDINATE_CODE;
+    };
+    const auto isWaveValid = [](int64 code) noexcept {
+        return code >= -MAX_GUST_WAVE_CODE && code <= MAX_GUST_WAVE_CODE;
+    };
+    if (isHeightValid(profile.GroundHeight) == false || isHeightValid(profile.CloudHeight) == false ||
+        profile.CloudHeight <= profile.GroundHeight ||
+        profile.CloudHeight - profile.GroundHeight > MAX_WIND_LAYER_SPAN_CODE || profile.MaximumSpeed == 0 ||
+        profile.MaximumSpeed > MAX_WIND_SPEED_CODE)
+    {
+        return false;
+    }
+    if (profile.GustStrength == 0)
+    {
+        return profile.GustWaveX == 0 && profile.GustWaveZ == 0 && profile.GustPhaseStep == 0;
+    }
+    return profile.GustStrength <= static_cast<uint32>(FRACTION_ONE) && isWaveValid(profile.GustWaveX) == true &&
+           isWaveValid(profile.GustWaveZ) == true && (profile.GustWaveX != 0 || profile.GustWaveZ != 0) &&
+           profile.GustPhaseStep != 0 && profile.GustPhaseStep <= MAX_GUST_PHASE_STEP;
+}
+
+/// Whether a wind source's kind, extent and velocity are admitted. Its position is checked against the domain by
+/// ValidateClimateRecords.
+[[nodiscard]] constexpr bool IsWindSourceValid(const WindSourceRecord& source) noexcept
+{
+    const auto isVelocityValid = [](int32 code) noexcept {
+        return code >= -MAX_WIND_COMPONENT_CODE && code <= MAX_WIND_COMPONENT_CODE;
+    };
+    if (source.Id == 0 || source.Radius == 0 || source.Radius > MAX_WIND_SOURCE_RADIUS_CODE || source.Falloff == 0 ||
+        source.Falloff > source.Radius)
+    {
+        return false;
+    }
+    switch (source.Kind)
+    {
+        case WindSourceKind::Directional:
+            return isVelocityValid(source.VelocityX) == true && isVelocityValid(source.VelocityY) == true &&
+                   isVelocityValid(source.VelocityZ) == true && source.RadialSpeed == 0;
+        case WindSourceKind::Radial:
+            return source.VelocityX == 0 && source.VelocityY == 0 && source.VelocityZ == 0 &&
+                   isVelocityValid(source.RadialSpeed) == true;
+    }
+    return false;
+}
 
 /// Whether a region record precedes another in resolution order.
 [[nodiscard]] constexpr bool IsWeatherRegionBefore(const WeatherRegionRecord& left,
@@ -458,7 +615,7 @@ enum class WeatherFormatStatus : uint8
     Success,
     /// The blob does not start with MAGIC.
     InvalidMagic,
-    /// The layout version is not FORMAT_VERSION.
+    /// The layout version is not one of FORMAT_VERSION_1 to FORMAT_VERSION.
     UnsupportedVersion,
     /// The blob ends before its declared records.
     Truncated,
@@ -468,13 +625,13 @@ enum class WeatherFormatStatus : uint8
     CapacityExceeded,
     /// A header field, ID, revision, duration or channel code is outside its admitted range.
     InvalidValue,
-    /// Two presets, schedules or regions share an ID.
+    /// Two presets, schedules, regions or wind sources share an ID.
     DuplicateId,
     /// Records are not in the canonical order the layout requires.
     NonCanonicalOrder,
     /// A schedule or region refers to a record that does not exist.
     MissingReference,
-    /// Domain or region bounds are empty, out of range or outside the domain.
+    /// Domain or region bounds are empty, out of range or outside the domain, or a wind source is centred outside it.
     InvalidBounds,
 };
 
@@ -615,7 +772,7 @@ constexpr void WriteClimateHeader(WeatherByteWriter& inoutWriter, const ClimateH
     inoutWriter.WriteUnsigned(header.ScheduleEntryCount);
     inoutWriter.WriteUnsigned(header.RegionCount);
     inoutWriter.WriteUnsigned(header.DefaultScheduleIndex);
-    inoutWriter.WriteUnsigned(header.Reserved);
+    inoutWriter.WriteUnsigned(header.WindSourceCount);
 }
 
 /// Read a header written by WriteClimateHeader. The caller validates its fields.
@@ -636,7 +793,7 @@ constexpr void WriteClimateHeader(WeatherByteWriter& inoutWriter, const ClimateH
     header.ScheduleEntryCount = inoutReader.ReadUnsigned<uint32>();
     header.RegionCount = inoutReader.ReadUnsigned<uint32>();
     header.DefaultScheduleIndex = inoutReader.ReadUnsigned<uint32>();
-    header.Reserved = inoutReader.ReadUnsigned<uint32>();
+    header.WindSourceCount = inoutReader.ReadUnsigned<uint32>();
     return header;
 }
 
@@ -719,6 +876,78 @@ constexpr void WriteWeatherRegion(WeatherByteWriter& inoutWriter, const WeatherR
     return region;
 }
 
+/// Write a wind profile's fields in declaration order.
+constexpr void WriteWindProfile(WeatherByteWriter& inoutWriter, const WindProfileRecord& profile) noexcept
+{
+    inoutWriter.WriteInt64(profile.GroundHeight);
+    inoutWriter.WriteInt64(profile.CloudHeight);
+    inoutWriter.WriteUnsigned(profile.MaximumSpeed);
+    inoutWriter.WriteUnsigned(profile.GustStrength);
+    inoutWriter.WriteInt64(profile.GustWaveX);
+    inoutWriter.WriteInt64(profile.GustWaveZ);
+    inoutWriter.WriteUnsigned(profile.GustPhaseStep);
+}
+
+/// Read a wind profile written by WriteWindProfile.
+[[nodiscard]] constexpr WindProfileRecord ReadWindProfile(WeatherByteReader& inoutReader) noexcept
+{
+    WindProfileRecord profile;
+    profile.GroundHeight = inoutReader.ReadInt64();
+    profile.CloudHeight = inoutReader.ReadInt64();
+    profile.MaximumSpeed = inoutReader.ReadUnsigned<uint32>();
+    profile.GustStrength = inoutReader.ReadUnsigned<uint32>();
+    profile.GustWaveX = inoutReader.ReadInt64();
+    profile.GustWaveZ = inoutReader.ReadInt64();
+    profile.GustPhaseStep = inoutReader.ReadUnsigned<uint64>();
+    return profile;
+}
+
+/// Write a wind source's fields in declaration order.
+constexpr void WriteWindSource(WeatherByteWriter& inoutWriter, const WindSourceRecord& source) noexcept
+{
+    inoutWriter.WriteUnsigned(source.Id);
+    inoutWriter.WriteUnsigned(static_cast<uint32>(source.Kind));
+    inoutWriter.WriteInt64(source.CenterX);
+    inoutWriter.WriteInt64(source.CenterY);
+    inoutWriter.WriteInt64(source.CenterZ);
+    inoutWriter.WriteUnsigned(source.Radius);
+    inoutWriter.WriteUnsigned(source.Falloff);
+    inoutWriter.WriteInt32(source.VelocityX);
+    inoutWriter.WriteInt32(source.VelocityY);
+    inoutWriter.WriteInt32(source.VelocityZ);
+    inoutWriter.WriteInt32(source.RadialSpeed);
+}
+
+/// Read a wind source written by WriteWindSource. The caller validates its kind and values.
+[[nodiscard]] constexpr WindSourceRecord ReadWindSource(WeatherByteReader& inoutReader) noexcept
+{
+    WindSourceRecord source;
+    source.Id = inoutReader.ReadUnsigned<uint32>();
+    source.Kind = static_cast<WindSourceKind>(inoutReader.ReadUnsigned<uint32>());
+    source.CenterX = inoutReader.ReadInt64();
+    source.CenterY = inoutReader.ReadInt64();
+    source.CenterZ = inoutReader.ReadInt64();
+    source.Radius = inoutReader.ReadUnsigned<uint32>();
+    source.Falloff = inoutReader.ReadUnsigned<uint32>();
+    source.VelocityX = inoutReader.ReadInt32();
+    source.VelocityY = inoutReader.ReadInt32();
+    source.VelocityZ = inoutReader.ReadInt32();
+    source.RadialSpeed = inoutReader.ReadInt32();
+    return source;
+}
+
+/// Whether a header names a layout version this header describes.
+[[nodiscard]] constexpr bool IsClimateVersionSupported(uint32 formatVersion) noexcept
+{
+    return formatVersion >= FORMAT_VERSION_1 && formatVersion <= FORMAT_VERSION;
+}
+
+/// Whether a climate of this layout version carries a wind profile and wind sources.
+[[nodiscard]] constexpr bool HasWindRecords(uint32 formatVersion) noexcept
+{
+    return formatVersion >= FORMAT_VERSION_2;
+}
+
 /// Whether a header's magic matches MAGIC.
 [[nodiscard]] constexpr bool HasClimateMagic(const ClimateHeaderRecord& header) noexcept
 {
@@ -745,10 +974,54 @@ struct ClimateRecordsView final
     std::span<const WeatherScheduleEntryRecord> Entries;
     /// Regions in resolution order.
     std::span<const WeatherRegionRecord> Regions;
+    /// Wind profile of a version 2 climate; null in version 1.
+    const WindProfileRecord* WindProfileOrNull = nullptr;
+    /// Wind sources in ascending Id order; empty in version 1.
+    std::span<const WindSourceRecord> WindSources;
 };
 
+/// Validate the wind records of a climate whose header passed its own checks.
+[[nodiscard]] constexpr WeatherFormatStatus ValidateWindRecords(const ClimateRecordsView& records) noexcept
+{
+    const ClimateHeaderRecord& header = *records.HeaderOrNull;
+    if (records.WindSources.size() != header.WindSourceCount ||
+        (records.WindProfileOrNull != nullptr) != HasWindRecords(header.FormatVersion))
+    {
+        return WeatherFormatStatus::InvalidValue;
+    }
+    if (records.WindProfileOrNull == nullptr)
+    {
+        return header.WindSourceCount == 0 ? WeatherFormatStatus::Success : WeatherFormatStatus::InvalidValue;
+    }
+    if (IsWindProfileValid(*records.WindProfileOrNull) == false)
+    {
+        return WeatherFormatStatus::InvalidValue;
+    }
+    const WeatherBoundsWorld& domain = header.DomainWorld;
+    for (usize i = 0; i < records.WindSources.size(); ++i)
+    {
+        const WindSourceRecord& source = records.WindSources[i];
+        if (IsWindSourceValid(source) == false)
+        {
+            return WeatherFormatStatus::InvalidValue;
+        }
+        if (i > 0 && records.WindSources[i - 1].Id >= source.Id)
+        {
+            return records.WindSources[i - 1].Id == source.Id ? WeatherFormatStatus::DuplicateId
+                                                              : WeatherFormatStatus::NonCanonicalOrder;
+        }
+        if (source.CenterX < domain.MinimumX || source.CenterX > domain.MaximumX || source.CenterZ < domain.MinimumZ ||
+            source.CenterZ > domain.MaximumZ || source.CenterY < -MAX_DOMAIN_COORDINATE_CODE ||
+            source.CenterY > MAX_DOMAIN_COORDINATE_CODE)
+        {
+            return WeatherFormatStatus::InvalidBounds;
+        }
+    }
+    return WeatherFormatStatus::Success;
+}
+
 /// Validate every semantic rule of a climate's records: limits, IDs, revisions, channel ranges,
-/// canonical order, entry tiling, references, durations and bounds. The cooker validates before
+/// canonical order, entry tiling, references, durations, bounds and wind. The cooker validates before
 /// writing and the runtime validates after reading, so both admit exactly the same climates.
 [[nodiscard]] constexpr WeatherFormatStatus ValidateClimateRecords(const ClimateRecordsView& records) noexcept
 {
@@ -761,20 +1034,21 @@ struct ClimateRecordsView final
     {
         return WeatherFormatStatus::InvalidMagic;
     }
-    if (header.FormatVersion != FORMAT_VERSION)
+    if (IsClimateVersionSupported(header.FormatVersion) == false)
     {
         return WeatherFormatStatus::UnsupportedVersion;
     }
     if (header.PresetCount > MAX_WEATHER_PRESETS || header.ScheduleCount > MAX_WEATHER_SCHEDULES ||
-        header.ScheduleEntryCount > MAX_WEATHER_SCHEDULE_ENTRIES || header.RegionCount > MAX_WEATHER_REGIONS)
+        header.ScheduleEntryCount > MAX_WEATHER_SCHEDULE_ENTRIES || header.RegionCount > MAX_WEATHER_REGIONS ||
+        header.WindSourceCount > MAX_WIND_SOURCES)
     {
         return WeatherFormatStatus::CapacityExceeded;
     }
     if (records.Presets.size() != header.PresetCount || records.Schedules.size() != header.ScheduleCount ||
         records.Entries.size() != header.ScheduleEntryCount || records.Regions.size() != header.RegionCount ||
-        header.PresetCount == 0 || header.ScheduleCount == 0 || header.Reserved != 0 || header.ClimateId == 0 ||
-        header.ClimateRevision == 0 || header.TicksPerSecond < MIN_TICKS_PER_SECOND ||
-        header.TicksPerSecond > MAX_TICKS_PER_SECOND || header.DefaultScheduleIndex >= header.ScheduleCount)
+        header.PresetCount == 0 || header.ScheduleCount == 0 || header.ClimateId == 0 || header.ClimateRevision == 0 ||
+        header.TicksPerSecond < MIN_TICKS_PER_SECOND || header.TicksPerSecond > MAX_TICKS_PER_SECOND ||
+        header.DefaultScheduleIndex >= header.ScheduleCount)
     {
         return WeatherFormatStatus::InvalidValue;
     }
@@ -857,15 +1131,18 @@ struct ClimateRecordsView final
             return WeatherFormatStatus::InvalidBounds;
         }
     }
-    return WeatherFormatStatus::Success;
+    return ValidateWindRecords(records);
 }
 
-/// Serialized byte count of a climate with the header's record counts.
+/// Serialized byte count of a climate with the header's layout version and record counts.
 [[nodiscard]] constexpr usize GetClimateBytes(const ClimateHeaderRecord& header) noexcept
 {
     return CLIMATE_HEADER_RECORD_BYTES + usize{header.PresetCount} * WEATHER_PRESET_RECORD_BYTES +
            usize{header.ScheduleCount} * WEATHER_SCHEDULE_RECORD_BYTES +
            usize{header.ScheduleEntryCount} * WEATHER_SCHEDULE_ENTRY_RECORD_BYTES +
-           usize{header.RegionCount} * WEATHER_REGION_RECORD_BYTES;
+           usize{header.RegionCount} * WEATHER_REGION_RECORD_BYTES +
+           (HasWindRecords(header.FormatVersion) == true
+                ? WIND_PROFILE_RECORD_BYTES + usize{header.WindSourceCount} * WIND_SOURCE_RECORD_BYTES
+                : 0);
 }
 } // namespace ludus::content::weather_format

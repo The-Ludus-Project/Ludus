@@ -23,6 +23,20 @@ bool PlayerSimulation::Start(const graphics::renderer::AtmosphereDescription& at
     return true;
 }
 
+math::Vector3d PlayerSimulation::SamplePresentedWind(const math::Vector3d& positionWorld) const noexcept
+{
+    weather::WindSnapshot snapshot;
+    if (Weather.TryCaptureWind(positionWorld, snapshot) != weather::WeatherSimulationStatus::Success)
+    {
+        return {};
+    }
+    const math::Vector3d offset = positionWorld - snapshot.OriginWorld;
+    const math::Vector3 velocity = weather::SampleWind(
+        snapshot,
+        {static_cast<float32>(offset.X), static_cast<float32>(offset.Y), static_cast<float32>(offset.Z)});
+    return {static_cast<float64>(velocity.X), static_cast<float64>(velocity.Y), static_cast<float64>(velocity.Z)};
+}
+
 bool PlayerSimulation::AdvanceScriptedTick() noexcept
 {
     mEventCount = 0;

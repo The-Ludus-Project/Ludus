@@ -553,6 +553,11 @@ add_subdirectory(modules/content/world_restore)
 add_subdirectory(modules/content/terrain_format)
 # Open-world budget table, reference workloads and cost estimator (OW1); Foundation and format headers only.
 add_subdirectory(modules/content/world_budget)
+# LUWCM World cell manifest contract, encoder and validating reader, and the automatic partition cook that
+# writes it (OW2); Foundation and content only, native and web.
+add_subdirectory(modules/content/world_cell_format)
+add_subdirectory(modules/content/world_cells)
+add_subdirectory(modules/content/world_cell_cook)
 # Headless terrain fields, drainage, wetness and material rules (T1); Foundation-only, native and web.
 add_subdirectory(modules/content/terrain)
 if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
@@ -594,6 +599,8 @@ add_subdirectory(modules/content/scene_cook)
 # Cooked curves/surfaces geometry codecs, loading and publication (G5).
 add_subdirectory(modules/geometry/content)
 add_subdirectory(modules/audio/content)
+# Versioned environment packs over the biome, scene cook and audio content stores (LA4).
+add_subdirectory(modules/content/environment_pack)
 # Audio configuration schema and Live mix owner; links Audio and FoundationConfig.
 add_subdirectory(modules/audio/configuration)
 add_subdirectory(modules/runtime/resources)
@@ -802,7 +809,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -848,6 +855,10 @@ if(TARGET Ludus::Text)
     ludus_sdk_register_dependency(harfbuzz "14.5.1" "MIT-modern" bundled)
 endif()
 
+if(TARGET Ludus::EnvironmentPack)
+    ludus_sdk_register_component(EnvironmentPack)
+    ludus_sdk_register_feature(EnvironmentPack)
+endif()
 if(TARGET Ludus::SceneCook)
     ludus_sdk_register_component(SceneCook)
     ludus_sdk_register_feature(SceneCook)

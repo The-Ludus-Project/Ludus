@@ -245,11 +245,10 @@ void RenderGraphRayPass::DiscardCamera() noexcept
 {
     mContextOrNull->discardGpuPreviewCamera(mJob);
 }
-rhi::RasterStatus RenderGraphRayPass::PrepareTiles(foundation::uint32 count,
-                                                   foundation::uint32 tile,
-                                                   const VisibilityRasterPass* visibilityOrNull) noexcept
+rhi::RasterStatus RenderGraphRayPass::PrepareTile(const GpuPreviewTileRegion& region,
+                                                  const VisibilityRasterPass* visibilityOrNull) noexcept
 {
-    return mContextOrNull->prepareGpuPreviewTiles(mJob, count, tile, visibilityOrNull);
+    return mContextOrNull->prepareGpuPreviewTile(mJob, region, visibilityOrNull);
 }
 foundation::uint32 RenderGraphRayPass::GetLightCount() const noexcept
 {

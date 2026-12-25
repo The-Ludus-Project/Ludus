@@ -234,6 +234,24 @@ Clean extraction, local HTTP tests and software rendering tests validate the
 package. Real hosted rendering on supported browsers/devices remains a separate
 acceptance gate. Retain exact package hashes in both kinds of evidence.
 
+## Environment pack credits
+
+A project with [environment packs](open-world.md#environment-packs-la4-implemented)
+needs no extra install rule for their notices. Every native, World and browser
+package copies `environment-packs/credits/` to `licenses/Environment/`: an
+attribution list for the assets the project binds and the notice text of each
+credited source. Packaging fails before the archive is written when
+
+- a bound asset's terms are `restricted`; the message names the binding, the
+  source and its licence. Override that binding with an asset you may ship, then
+  install the packs again;
+- a generated file differs from `environment.lock.json` or is missing. Install
+  the packs again with **Tools → Environment Packs…**;
+- the game's own install rules already write `licenses/Environment/`.
+
+The terms come from each pack's manifest. Ludus does not judge whether a pack
+author stated them correctly.
+
 ## Package identity and verification
 
 Each completed package has this layout:

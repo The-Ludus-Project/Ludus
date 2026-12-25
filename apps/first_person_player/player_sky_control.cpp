@@ -98,12 +98,28 @@ void PlayerSkyControl::Publish(uint64 now, const PlayerSkyFrame& frame) noexcept
         encodeSigned(frame.EyeWorld.Z * MICROMETRES_PER_METRE),
     }};
     const Bytes<PRESENTED_WORDS> bytes = Encode(record);
-    const filesystem::WriteOptions options
+    filesystem::WriteOptions options
     {
         .MaxBytes = bytes.GetSize(),
         .Sync = filesystem::SyncPolicy::PublishOnly,
         .Expected = {},
     };
+    if (frame.HasWeather == true)
+    {
+        const Bytes<WEATHER_WORDS> weatherBytes = Encode(Record<WEATHER_WORDS>{{
+            frame.GameplayTick,
+            encodeSigned(frame.WindWorld.X * MILLIMETRES_PER_METRE),
+            encodeSigned(frame.WindWorld.Y * MILLIMETRES_PER_METRE),
+            encodeSigned(frame.WindWorld.Z * MILLIMETRES_PER_METRE),
+            encodeSigned(frame.CloudDisplacementWorld.X * MILLIMETRES_PER_METRE),
+            encodeSigned(frame.CloudDisplacementWorld.Z * MILLIMETRES_PER_METRE),
+        }});
+        options.MaxBytes = weatherBytes.GetSize();
+        // The Editor shows the tick alone when this record is missing, so a failed write does not stop the frame's.
+        static_cast<void>(
+            mOutput.Publish(WEATHER_FILE, {weatherBytes.GetData(), weatherBytes.GetSize()}, options).Published);
+        options.MaxBytes = bytes.GetSize();
+    }
     if (mOutput.Publish(PRESENTED_FILE, {bytes.GetData(), bytes.GetSize()}, options).Published == true)
     {
         mPublishedSerial = mCommandSerial;

@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "rig": "ludus/neutral-adult/rig",
+  "revision": 1,
+  "skeletonId": 100,
+  "family": "ludus/neutral-adult",
+  "familyRevision": 1,
+  "trianglesSha256": "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813",
+  "skinSha256": "990af78bc8c5255b000380202add6f60651ac841d080e4a90a53483e80528ed3",
+  "attribution": "Original Ludus mannequin rig, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "jointOrder": [
+    "pelvis", "spine", "chest", "neck", "head", "left-shoulder", "left-elbow", "left-wrist", "left-hand",
+    "right-shoulder", "right-elbow", "right-wrist", "right-hand", "left-hip", "left-knee", "left-ankle",
+    "left-foot", "right-hip", "right-knee", "right-ankle", "right-foot"
+  ],
+  "joints": {
+    "pelvis": {"id": 1, "aim": "spine", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "spine": {"id": 2, "aim": "chest", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "chest": {"id": 3, "aim": "neck", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "neck": {"id": 4, "aim": "head", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "head": {"id": 5, "aim": "", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-shoulder": {"id": 6, "aim": "left-elbow", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-elbow": {"id": 7, "aim": "left-wrist", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-wrist": {"id": 8, "aim": "left-hand", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-hand": {"id": 9, "aim": "", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "right-shoulder": {"id": 10, "aim": "right-elbow", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "right-elbow": {"id": 11, "aim": "right-wrist", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "right-wrist": {"id": 12, "aim": "right-hand", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "right-hand": {"id": 13, "aim": "", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-hip": {"id": 14, "aim": "left-knee", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "left-knee": {"id": 15, "aim": "left-ankle", "pole": [0, 0, 1], "offsetMetres": [0, 0, -0.006]},
+    "left-ankle": {"id": 16, "aim": "left-foot", "pole": [0, 1, 0], "offsetMetres": [0, 0, 0]},
+    "left-foot": {"id": 17, "aim": "", "pole": [0, 1, 0], "offsetMetres": [0, 0, 0]},
+    "right-hip": {"id": 18, "aim": "right-knee", "pole": [0, 0, 1], "offsetMetres": [0, 0, 0]},
+    "right-knee": {"id": 19, "aim": "right-ankle", "pole": [0, 0, 1], "offsetMetres": [0, 0, -0.006]},
+    "right-ankle": {"id": 20, "aim": "right-foot", "pole": [0, 1, 0], "offsetMetres": [0, 0, 0]},
+    "right-foot": {"id": 21, "aim": "", "pole": [0, 1, 0], "offsetMetres": [0, 0, 0]}
+  },
+  "socketOrder": [
+    "crown", "back", "belt", "left-grip", "right-grip", "left-sole", "right-sole"
+  ],
+  "sockets": {
+    "crown": {"id": 101, "joint": "head", "vertices": [190], "offsetMetres": [0, 0, 0]},
+    "back": {"id": 102, "joint": "chest", "vertices": [66], "offsetMetres": [0, 0, 0]},
+    "belt": {"id": 103, "joint": "pelvis", "vertices": [18], "offsetMetres": [0, 0, 0]},
+    "left-grip": {"id": 104, "joint": "left-hand", "vertices": [321, 323, 325, 327], "offsetMetres": [0, 0, 0]},
+    "right-grip": {"id": 105, "joint": "right-hand", "vertices": [459, 461, 463, 465], "offsetMetres": [0, 0, 0]},
+    "left-sole": {"id": 106, "joint": "left-foot", "vertices": [272], "offsetMetres": [0, 0, 0]},
+    "right-sole": {"id": 107, "joint": "right-foot", "vertices": [410], "offsetMetres": [0, 0, 0]}
+  },
+  "corrections": [
+    {"id": "left-ribs", "from": "left-shoulder", "to": "chest", "fraction": 0.5, "vertices": [62, 63, 64]},
+    {"id": "right-ribs", "from": "right-shoulder", "to": "chest", "fraction": 0.5, "vertices": [68, 69, 70]}
+  ],
+  "loopOrder": [
+    "left-elbow", "right-elbow", "left-knee", "right-knee"
+  ],
+  "loops": {
+    "left-elbow": {"joint": "left-elbow", "vertices": [289, 290, 291, 292, 293, 294, 295, 296]},
+    "right-elbow": {"joint": "right-elbow", "vertices": [427, 428, 429, 430, 431, 432, 433, 434]},
+    "left-knee": {"joint": "left-knee", "vertices": [208, 209, 210, 211, 212, 213, 214, 215]},
+    "right-knee": {"joint": "right-knee", "vertices": [346, 347, 348, 349, 350, 351, 352, 353]}
+  },
+  "tolerances": {
+    "bindReconstructionMetres": 1e-05,
+    "contactSlipMetres": 0.01,
+    "groundGapMetres": 0.01,
+    "socketDriftMetres": 0.02,
+    "minimumLoopRatio": 0.6,
+    "maximumLoopRatio": 1.5,
+    "levelDistanceMetres": 0.04
+  }
+}

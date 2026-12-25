@@ -2,6 +2,7 @@
 #include "../src/internal/gpu_denoiser.h"
 #include "../src/internal/ltc_table.h"
 #include "../src/internal/reference_data.h"
+#include "../src/internal/render_graph_capture_tiles.h"
 #include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
 #include "guided_fg_image_fixture.h"
@@ -12458,9 +12459,10 @@ TEST_CASE("A tiled render graph capture accumulates exactly the pixels of an unt
 TEST_CASE("A render graph capture sizes its bands from measured band times without changing its pixels",
           "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
 {
-    // Automatic bands start at one per row and are resized at each sample boundary from the longest measured band
-    // (#3214). A target no band can exceed collapses them to one band after the first sample; a target every band
-    // exceeds keeps one band per row. Either way the means match a whole-image capture bit for bit.
+    // Automatic bands follow each grid cell's measured time (#3214, #3829). A target no band can exceed collapses
+    // them to one band after the first sample; a target every band exceeds splits every row of the first sample into
+    // column tiles of 512 pixels, the smallest. Later samples merge a row's tiles again unless a Service call saw them
+    // running. Whatever the bands, the means match a whole-image capture bit for bit.
     GraphGpuFixture fixture(false, false);
     CornellBox room;
     MakeRoomGlossyWithoutSky(room);
@@ -12472,43 +12474,62 @@ TEST_CASE("A render graph capture sizes its bands from measured band times witho
     REQUIRE(programs.HasRayTiles == true);
     constexpr uint64 UNREACHABLE_TILE_NANOSECONDS = uint64{1} << 62U;
     constexpr uint64 IMMEDIATE_TILE_NANOSECONDS = 1;
-    constexpr uint32 FINEST_TILES =
-        HEIGHT < renderer::MAX_RENDER_GRAPH_RAY_TILES ? HEIGHT : renderer::MAX_RENDER_GRAPH_RAY_TILES;
+    // Wide enough for two of the smallest tiles across.
+    constexpr uint32 TILE_PIXELS = 512;
+    constexpr uint32 CAPTURE_WIDTH = TILE_PIXELS * 2;
+    constexpr uint32 CAPTURE_HEIGHT = 16;
+    const uint32 rowTiles = (CAPTURE_HEIGHT - 1) / programs.RayCompute.WorkgroupSize[1] + 1;
+    const uint32 finestTiles = CAPTURE_WIDTH / TILE_PIXELS * rowTiles;
     struct Run final
     {
         uint32 TileCount = 0;
-        uint64 TileNanoseconds = 0;
-        uint32 FinalTileCount = 0;
+        uint64 TileNanoseconds = renderer::RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS;
+        uint32 Samples = CAPTURE_TARGET_SAMPLES;
+        /// Bounds on the bands of the last sample.
+        uint32 FewestTiles = 1;
+        uint32 MostTiles = 1;
+        /// Run whose pixels this one matches.
+        usize Reference = 0;
     };
-    const StaticArray<Run, 3> runs{{
-        { .TileCount = 1, .TileNanoseconds = renderer::RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS, .FinalTileCount = 1 },
-        { .TileCount = 0, .TileNanoseconds = UNREACHABLE_TILE_NANOSECONDS, .FinalTileCount = 1 },
-        { .TileCount = 0, .TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS, .FinalTileCount = FINEST_TILES },
+    constexpr usize RUN_COUNT = 5;
+    const StaticArray<Run, RUN_COUNT> runs{{
+        { .TileCount = 1 },
+        { .TileNanoseconds = UNREACHABLE_TILE_NANOSECONDS },
+        { .TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS, .FewestTiles = rowTiles, .MostTiles = finestTiles },
+        { .TileCount = 1, .Samples = 1, .Reference = 3 },
+        {
+            .TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS,
+            .Samples = 1,
+            .FewestTiles = finestTiles,
+            .MostTiles = finestTiles,
+            .Reference = 3,
+        },
     }};
-    StaticArray<Array<renderer::RenderGraphCapturePixel>, 3> captured;
+    StaticArray<Array<renderer::RenderGraphCapturePixel>, RUN_COUNT> captured;
     for (usize run = 0; run < runs.GetSize(); ++run)
     {
         renderer::RenderGraphCaptureSettings settings;
         settings.Output = GetClampedMisOutput(plan);
-        settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+        settings.TargetSamples = runs[run].Samples;
         settings.TileCount = runs[run].TileCount;
         settings.TileNanoseconds = runs[run].TileNanoseconds;
         renderer::RenderGraphCapture capture;
         const rhi::RasterStatus started =
-            capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+            capture.Start(fixture.Device, fixture.Surface, plan, programs, CAPTURE_WIDTH, CAPTURE_HEIGHT, settings);
         REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
         const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
         CAPTURE(run, capture.GetProblem(), capture.GetStatus(), capture.GetInfo().SubmittedSamples);
         REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
         const renderer::RenderGraphCaptureInfo info = capture.GetInfo();
-        CHECK(info.TileCount == runs[run].FinalTileCount);
+        CHECK(info.TileCount >= runs[run].FewestTiles);
+        CHECK(info.TileCount <= runs[run].MostTiles);
         // Only measured bands report a band time.
         CHECK((info.LongestTileNanoseconds != 0) == (runs[run].TileCount == 0));
-        CHECK(info.SubmittedSamples == CAPTURE_TARGET_SAMPLES);
-        CHECK(info.MinimumSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.SubmittedSamples == runs[run].Samples);
+        CHECK(info.MinimumSamples == runs[run].Samples);
         CHECK(info.FailedPixels == 0);
         const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
-        REQUIRE(pixels.GetSize() == usize{WIDTH} * HEIGHT);
+        REQUIRE(pixels.GetSize() == usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT);
         REQUIRE(captured[run].TryResize(pixels.GetSize()) == true);
         for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
         {
@@ -12518,16 +12539,50 @@ TEST_CASE("A render graph capture sizes its bands from measured band times witho
     for (usize run = 1; run < captured.GetSize(); ++run)
     {
         CAPTURE(run);
+        const Array<renderer::RenderGraphCapturePixel>& reference = captured[runs[run].Reference];
         usize differing = 0;
-        for (usize pixel = 0; pixel < captured[0].GetSize(); ++pixel)
+        for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
         {
-            differing += captured[run][pixel].Mean == captured[0][pixel].Mean &&
-                                 captured[run][pixel].Samples == captured[0][pixel].Samples
+            differing += captured[run][pixel].Mean == reference[pixel].Mean &&
+                                 captured[run][pixel].Samples == reference[pixel].Samples
                              ? 0
                              : 1;
         }
         CHECK(differing == 0);
     }
+}
+
+TEST_CASE("A render graph capture stopped before its first band ends with a readable partial sample",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
+{
+    // Stop can arrive while the scene is prepared; the capture then renders one band, so it has means to read back.
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    constexpr uint64 REVISION = 7;
+    constexpr uint32 CAPTURE_WIDTH = 1024;
+    constexpr uint32 CAPTURE_HEIGHT = 64;
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(POLYGONAL_LIGHT_SAMPLING_TEMPLATE);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasRayTiles == true);
+    renderer::RenderGraphCaptureSettings settings;
+    settings.Output = GetClampedMisOutput(plan);
+    settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+    settings.TileNanoseconds = 1;
+    renderer::RenderGraphCapture capture;
+    const rhi::RasterStatus started =
+        capture.Start(fixture.Device, fixture.Surface, plan, programs, CAPTURE_WIDTH, CAPTURE_HEIGHT, settings);
+    REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+    capture.Stop();
+    const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+    CAPTURE(capture.GetProblem(), capture.GetStatus());
+    CHECK(phase == renderer::RenderGraphCapturePhase::Stopped);
+    CHECK(capture.GetInfo().SubmittedSamples == 0);
+    CHECK(capture.GetInfo().MinimumSamples == 0);
+    CHECK(capture.GetInfo().FailedPixels == 0);
+    CHECK(capture.GetPixels().GetSize() == usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT);
 }
 
 TEST_CASE("A render graph capture bands a ray pass that starts from a visibility buffer",
@@ -12576,11 +12631,18 @@ TEST_CASE("A render graph capture bands a ray pass that starts from a visibility
     REQUIRE(output != format::ABSENT);
     constexpr uint32 FEW_TILES = 2;
     constexpr uint64 IMMEDIATE_TILE_NANOSECONDS = 1;
-    constexpr uint32 FINEST_TILES =
-        HEIGHT < renderer::MAX_RENDER_GRAPH_RAY_TILES ? HEIGHT : renderer::MAX_RENDER_GRAPH_RAY_TILES;
-    // Whole images, authored bands, and automatic bands that a one-nanosecond target keeps at one per row.
+    // Whole images, authored bands, and automatic bands that a one-nanosecond target keeps at the smallest size: as
+    // many rows of the narrow image as hold MIN_CAPTURE_TILE_CELLS.
+    const renderer::RenderGraphRayTileGrid grid =
+        renderer::internal::MakeCaptureTileGrid(WIDTH,
+                                                HEIGHT,
+                                                programs.RayCompute.WorkgroupSize[0],
+                                                programs.RayCompute.WorkgroupSize[1]);
+    const uint32 rowsPerTile = (renderer::internal::MIN_CAPTURE_TILE_CELLS - 1) / grid.Columns + 1;
+    const uint32 finestTiles = (grid.Rows - 1) / rowsPerTile + 1;
+    REQUIRE(finestTiles > FEW_TILES);
     const StaticArray<uint32, 3> requestedTiles{{1, FEW_TILES, 0}};
-    const StaticArray<uint32, 3> finalTiles{{1, FEW_TILES, FINEST_TILES}};
+    const StaticArray<uint32, 3> finalTiles{{1, FEW_TILES, finestTiles}};
     StaticArray<Array<renderer::RenderGraphCapturePixel>, 3> captured;
     for (usize run = 0; run < requestedTiles.GetSize(); ++run)
     {
@@ -12699,6 +12761,56 @@ TEST_CASE("A tiled render graph counts a sample once every band was submitted",
     CHECK(live.Graph.SetRayTileCount(1) == rhi::RasterStatus::Ready);
     RenderPreparedFrame(live.Graph, fixture);
     CHECK(live.Graph.GetSubmittedRaySamples() == 2);
+}
+
+TEST_CASE("A render graph's bands of grid cells may change size within a sample",
+          "[render-graph][gpu][render-graph-tiles]")
+{
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    PreparedGraph live(fixture, POLYGONAL_LIGHT_SAMPLING_TEMPLATE, room, 1);
+    constexpr renderer::RenderGraphRayTileGrid GRID{ .Columns = 5, .Rows = 3 };
+    CHECK(live.Graph.SetRayTileGrid({ .Columns = 0, .Rows = 1 }) == rhi::RasterStatus::InvalidDescription);
+    CHECK(live.Graph.SetRayTileGrid(
+    {
+        .Columns = 1,
+        .Rows = renderer::MAX_RENDER_GRAPH_RAY_TILE_GRID_EXTENT + 1,
+    }) == rhi::RasterStatus::InvalidDescription);
+    CHECK(live.Graph.SetRayTileCells(0) == rhi::RasterStatus::InvalidDescription);
+    REQUIRE(live.Graph.SetRayTileGrid(GRID) == rhi::RasterStatus::Ready);
+    // Part of a row, the rest of that row though more was asked for, then whole rows to the end.
+    struct Band final
+    {
+        uint32 Cells = 0;
+        uint32 NextCell = 0;
+    };
+    constexpr StaticArray<Band, 3> BANDS{{
+        { .Cells = 2, .NextCell = 2 },
+        { .Cells = GRID.Columns * 2, .NextCell = GRID.Columns },
+        { .Cells = GRID.Columns * GRID.Rows, .NextCell = 0 },
+    }};
+    for (const Band& band : BANDS)
+    {
+        CHECK(live.Graph.GetSubmittedRaySamples() == 0);
+        REQUIRE(live.Graph.SetRayTileCells(band.Cells) == rhi::RasterStatus::Ready);
+        RenderPreparedFrame(live.Graph, fixture);
+        CHECK(live.Graph.GetNextRayTileCell() == band.NextCell);
+        // The grid changes only at a sample boundary.
+        CHECK(live.Graph.SetRayTileGrid(GRID) ==
+              (band.NextCell == 0 ? rhi::RasterStatus::Ready : rhi::RasterStatus::InvalidState));
+    }
+    CHECK(live.Graph.GetSubmittedRaySamples() == 1);
+    Array<math::Vector4> records;
+    ReadAccumulation(live.Graph, fixture, 0, records);
+    usize wrong = 0;
+    for (usize pixel = 0; pixel < usize{WIDTH} * HEIGHT; ++pixel)
+    {
+        uint32 count = 0;
+        std::memcpy(&count, &records[pixel * renderer::RENDER_GRAPH_ACCUMULATION_WORDS].W, sizeof(count));
+        wrong += count == 1 ? 0 : 1;
+    }
+    CHECK(wrong == 0);
 }
 
 TEST_CASE("A render graph capture refuses bands that its package's ray kernels cannot dispatch",
