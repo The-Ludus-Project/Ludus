@@ -2,7 +2,10 @@
 
 **Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3784)
 
-Ludus has no voxel geometry today. This page plans it for three consumers:
+Ludus can cook a voxel grid, query it on the CPU and draw it in a World as
+triangle meshes ([module guide](../modules/content/voxel.md)). Native voxel
+rays, editing and collision are not built yet. This page plans voxel geometry
+for three consumers:
 
 - **Rendering research.** A voxel grid is another surface that an unchanged path
   tracer can query beside meshes, analytic shapes and distance fields.
@@ -108,6 +111,11 @@ existing triangle ray tracing sees it, and the physics module can use it as a
 static triangle-mesh collider. This product is the first route for games and
 for every backend, including WebGPU and mobile.
 
+V4 implements this product as a scene import. Meshes are built chunk by chunk,
+then joined into one object per palette entry, so a World holds a few objects
+instead of one per chunk and material. V5 needs separate chunks to replace only
+the edited ones.
+
 Both products come from the same cells, so a ray must hit the same face with
 the same material in each. Compare chunk-mesh triangle hits with native
 traversal for the same rays; faces at integer cell coordinates make this
@@ -154,7 +162,7 @@ them.
 | V1 [#3785](https://github.com/The-Ludus-Project/Ludus/issues/3785) | Voxel format, deterministic cook, `.vox` import and CPU oracle queries ([module guide](../modules/content/voxel.md)) | — |
 | V2 [#3786](https://github.com/The-Ludus-Project/Ludus/issues/3786) | Voxel query provider on CPU and GPU in the mixed scene, with exact parity | V1, [#3684](https://github.com/The-Ludus-Project/Ludus/issues/3684) |
 | V3 [#3787](https://github.com/The-Ludus-Project/Ludus/issues/3787) | Measure directional empty-space bounds against bare and Chebyshev traversal | V2 |
-| V4 [#3788](https://github.com/The-Ludus-Project/Ludus/issues/3788) | Chunk mesh product drawn in the World viewport, Play and a packaged game | V1 |
+| V4 [#3788](https://github.com/The-Ludus-Project/Ludus/issues/3788) | Chunk mesh product drawn in the World viewport, Play and a packaged game ([module guide](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)) | V1 |
 | V5 [#3789](https://github.com/The-Ludus-Project/Ludus/issues/3789) | Edit cells in the World with undo and incremental chunk updates | V4 |
 | V6 [#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790) | Collide with edited voxels in Play | V5 |
 | V7 [#3791](https://github.com/The-Ludus-Project/Ludus/issues/3791) | Real-time indirect lighting over a voxel World, measured against the ReSTIR GI baseline | V2, V4 |

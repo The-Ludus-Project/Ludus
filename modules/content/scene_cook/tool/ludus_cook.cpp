@@ -36,32 +36,34 @@
 // picks the importer from the entry's bytes, falling back to its extension. --workers N
 // decodes texture images on N job workers plus the calling thread (default 0: serial);
 // the output bytes do not depend on N. `scene import` reads SOURCE's directory, with --entry naming a scene file in it
-// (pbrt-v4, glTF/GLB, OBJ or Ludus scene source; omit it for the reference scene-v4.pbrt profile). --environment FILE
-// selects a lighting image relative to SOURCE and --source-lighting keeps the source's own lighting. Without either, a
-// reimport starts from the options the earlier import of SOURCE recorded; a stored image that no longer exists fails
-// and names both flags, and an import made before options were recorded reimports with the defaults and a note
-// (docs/development/best-effort-scene-import.md#reimport-with-stored-options). Every `scene` command prints the level's
-// dump (the level, its exact resident closure and byte total); --json prints it on one line with "schema": 1, or the
-// error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once for version-1 World documents and
-// atomically creates MANIFEST; it never replaces an existing manifest or edits a World. `identity apply` replays
-// MANIFEST to create the version-2 World record OUTPUT, minting nothing; it never replaces an existing file. Paths are
-// relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates
-// the definitions as one library and, with --palette, a project palette against CATALOG (default
-// assets/catalog.json), printing each finding's property, message and repair; any finding exits 1. `biome format`
-// rewrites each *.biome.json, *.biomepalette.json, *.biomerecipe.json or *.habitat.json in canonical form, upgrading
-// older schemas; --check only reports files that would change. `biome digest` prints order-independent definition,
-// library and palette digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin)
-// and LUWTH climate with a recipe and prints digests and coverage; with a baseline it classifies that first, updates it
-// and prints the affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are
-// relative to ROOT (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
-// #biome-classification-eg2-implemented). `habitat check` validates a habitat recipe; `habitat plan` derives its
-// scores, sites, population limits and corridors over a cooked terrain and prints why ground, sites and corridors are
-// absent; `habitat inspect` explains the planning node nearest to World metres X, Z for one species
-// (docs/architecture/environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented). `pack check` resolves
-// every pack of the libraries in each profile it declares; `pack resolve` resolves PROJECT's ludus.environment.json and
-// reports what an installation would change, without writing; `pack install` publishes it
-// (docs/architecture/open-world.md#environment-packs-la4-implemented). Exit status: 0 success, 1 failure, 2 usage,
-// 3 missing host facilities, 130 cancelled.
+// (pbrt-v4, glTF/GLB, OBJ, Ludus scene source or voxel asset (.vox, .luvox.json); omit it for the reference
+// scene-v4.pbrt profile). --environment FILE selects a lighting image relative to SOURCE and --source-lighting keeps
+// the source's own lighting. Without either, a reimport starts from the options the earlier import of SOURCE recorded;
+// a stored image that no longer exists fails and names both flags, and an import made before options were recorded
+// reimports with the defaults and a note (docs/development/best-effort-scene-import.md#reimport-with-stored-options).
+// Every `scene` command prints the level's dump (the level, its exact resident closure and byte total); --json prints
+// it on one line with "schema": 1, or the error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once
+// for version-1 World documents and atomically creates MANIFEST; it never replaces an existing manifest or edits a
+// World. `identity apply` replays MANIFEST to create the version-2 World record OUTPUT, minting nothing; it never
+// replaces an existing file. Paths are relative to ROOT
+// (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates the definitions as
+// one library and, with --palette, a project palette against CATALOG (default assets/catalog.json), printing each
+// finding's property, message and repair; any finding exits 1. `biome format` rewrites each *.biome.json,
+// *.biomepalette.json or *.biomerecipe.json in canonical form, upgrading older schemas;
+// --check only reports files that would change. `biome digest` prints order-independent definition, library and palette
+// digests. `biome classify` classifies a cooked terrain (DIR holds manifest.lutrn and pages.bin) and LUWTH climate with
+// a recipe and prints digests and coverage; with a baseline it classifies that first, updates it and prints the
+// affected region. `biome inspect` explains the sample nearest to World metres X, Z. Biome paths are relative to ROOT
+// (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented and
+// #biome-classification-eg2-implemented). `pack check` resolves every pack of the libraries in each profile it
+// declares; `pack resolve` resolves PROJECT's ludus.environment.json and reports what an installation would change,
+// without writing; `pack install` publishes it (docs/architecture/open-world.md#environment-packs-la4-implemented).
+// Exit status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
+//
+// `habitat check` validates a habitat recipe, which `biome format` also rewrites; `habitat plan` derives its scores,
+// sites, population limits and corridors over a cooked terrain and prints why ground, sites and corridors are absent;
+// `habitat inspect` explains the planning node nearest to World metres X, Z for one species
+// (docs/architecture/environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented).
 
 #include "biome_command.h"
 #include "habitat_command.h"

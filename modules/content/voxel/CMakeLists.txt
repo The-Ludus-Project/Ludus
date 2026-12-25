@@ -1,5 +1,6 @@
 # Ludus::ContentVoxel: voxel source parsing, MagicaVoxel .vox import, the deterministic LUVOX
-# cook and validating decoder, and the CPU cell-by-cell ray oracle (voxel worlds V1).
+# cook and validating decoder, the CPU cell-by-cell ray oracle (voxel worlds V1) and the
+# chunk mesh product (V4).
 # Foundation and format headers only, so it builds for native and browser targets.
 # See docs/modules/content/voxel.md.
 add_library(ludus_content_voxel STATIC
@@ -8,6 +9,7 @@ add_library(ludus_content_voxel STATIC
     src/magica_voxel.cpp
     src/voxel_cook.cpp
     src/voxel_raycast.cpp
+    src/voxel_mesh.cpp
 )
 add_library(Ludus::ContentVoxel ALIAS ludus_content_voxel)
 set_target_properties(ludus_content_voxel PROPERTIES EXPORT_NAME ContentVoxel)
@@ -17,7 +19,8 @@ target_sources(ludus_content_voxel PUBLIC FILE_SET public_headers TYPE HEADERS B
         include/ludus/content/voxel/voxel_source.h
         include/ludus/content/voxel/magica_voxel.h
         include/ludus/content/voxel/voxel_cook.h
-        include/ludus/content/voxel/voxel_raycast.h)
+        include/ludus/content/voxel/voxel_raycast.h
+        include/ludus/content/voxel/voxel_mesh.h)
 target_link_libraries(ludus_content_voxel
     PUBLIC Ludus::VoxelFormat Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath
     PRIVATE Ludus::FoundationParsingJson)
@@ -47,6 +50,7 @@ if(LUDUS_BUILD_TESTS)
         tests/magica_voxel_tests.cpp
         tests/voxel_cook_tests.cpp
         tests/voxel_raycast_tests.cpp
+        tests/voxel_mesh_tests.cpp
         tests/voxel_golden_tests.cpp
     )
     target_link_libraries(ludus_content_voxel_tests
