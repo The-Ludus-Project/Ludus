@@ -15,7 +15,8 @@ add_library(ludus_procedural_character STATIC
     src/human_rig.cpp
     src/human_rig_bytes.cpp
     src/human_rig_evaluation.cpp
-    src/human_rig_model.cpp)
+    src/human_rig_model.cpp
+    src/human_slot_mesh.cpp)
 add_library(Ludus::ProceduralCharacter ALIAS ludus_procedural_character)
 set_target_properties(ludus_procedural_character PROPERTIES EXPORT_NAME ProceduralCharacter)
 target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
