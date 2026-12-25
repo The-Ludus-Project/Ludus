@@ -7772,18 +7772,28 @@ private:
                 return;
             case internal::BindingFailure::Missing: {
                 const uint32 parameter = mModel.Members[declared.FirstMember + failure.FailingParameter];
+                const Symbol& missing = mModel.Symbols[parameter];
                 const std::string_view parameterName = getSymbolName(parameter);
                 report(DiagnosticCode::MissingArgument,
                        node,
-                       ComposeMessage("'",
-                                      name,
-                                      "' needs a value for parameter '",
-                                      parameterName,
-                                      "'; add '",
-                                      parameterName,
-                                      " ",
-                                      spellBinding(mModel.Symbols[parameter].Direction),
-                                      " value'"));
+                       missing.HasEntryValue == true ? ComposeMessage("'",
+                                                                      name,
+                                                                      "' needs a destination for parameter '",
+                                                                      parameterName,
+                                                                      "' (initialized on entry, still required); add '",
+                                                                      parameterName,
+                                                                      " ",
+                                                                      spellBinding(missing.Direction),
+                                                                      " value'")
+                                                     : ComposeMessage("'",
+                                                                      name,
+                                                                      "' needs a value for parameter '",
+                                                                      parameterName,
+                                                                      "'; add '",
+                                                                      parameterName,
+                                                                      " ",
+                                                                      spellBinding(missing.Direction),
+                                                                      " value'"));
                 return;
             }
             case internal::BindingFailure::TypeMismatch: {
