@@ -204,7 +204,7 @@ class WatchTelemetryTests(unittest.TestCase):
         self.assertIn("types: [completed]\n    branches: [main]", report)
         self.assertIn("permissions:\n  contents: read\n  actions: read", report)
         self.assertNotIn(": write", report)
-        self.assertIn("github.event.workflow_run.run_attempt", report)
+        self.assertIn("github.event.workflow_run.run_attempt || inputs.run_attempt", report)
         self.assertIn("actions/workflows/batch-outcome.yml", coordinator)
 
 
