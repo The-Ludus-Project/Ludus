@@ -253,6 +253,12 @@ provider and suggested repair at the affected node, including modal Details.
 Canvas and Properties share validation, undo and save. Preserve the accepted
 draft on error. See the [World feature disclosure](../development/render-graph-authoring.md#world-features).
 
+**Implemented** ([#3685](https://github.com/The-Ludus-Project/Ludus/issues/3685)):
+receiver, blocker, surface and boundary intent on the Scene node, checked at
+build time and reported per object at runtime. Its rules and limits are in
+[Declare scene domains per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+Intent per primitive, provider or detector remains proposed.
+
 ### Updating a prepared generation
 
 - Reuse static geometry by revision. Transform changes refresh instance

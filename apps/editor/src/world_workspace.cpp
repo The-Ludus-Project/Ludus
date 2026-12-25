@@ -1384,6 +1384,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mFrameSelectedEntity->setIconVisibleInMenu(false);
     mFrameSelectedEntity->setToolTip(QStringLiteral("Frame Selected (F): move the viewport camera to the selected "
                                                     "entity. Double-clicking its row does the same."));
+    mShowRenderParticipation = mEntityMenu->addAction(QStringLiteral("Show Render Participation"));
+    mShowRenderParticipation->setObjectName(QStringLiteral("worldShowRenderParticipation"));
+    mShowRenderParticipation->setToolTip(QStringLiteral("Explain whether the drawing render graph shows this object, "
+                                                        "lets it cast shadows and includes it in reflections."));
     mRenameEntity = mEntityMenu->addAction(QStringLiteral("Rename"));
     mRenameEntity->setObjectName(QStringLiteral("worldRename"));
     mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
@@ -1837,6 +1841,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     renameShortcut->setContext(Qt::WidgetShortcut);
     connect(renameShortcut, &QShortcut::activated, this, rename);
     connect(mRenameEntity, &QAction::triggered, this, rename);
+    connect(mShowRenderParticipation, &QAction::triggered, this, [this]() {
+        if (mSelectedEntities.size() == 1)
+        {
+            Q_EMIT RenderParticipationRequested(mSelectedEntities.first());
+        }
+    });
     connect(mFrameSelectedEntity, &QAction::triggered, this, [this]() {
         if (mSelectedEntities.size() == 1)
         {
@@ -6280,6 +6290,7 @@ void WorldWorkspace::Changed(const QString& message)
     mRenameEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false);
     mFrameSelectedEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false &&
                                      IsPlayingInViewport() == false);
+    mShowRenderParticipation->setEnabled(mSelectedEntities.size() == 1);
     updateEntityVisibilityAction();
     // World presets exist only in a default World; a project schema never offers a menu of disabled items.
     const bool hasPresets = Document_.Loaded() == false || IsBuiltInWorld(Document_) == true;

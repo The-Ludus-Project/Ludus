@@ -380,6 +380,8 @@ Q_SIGNALS:
     void SequenceSaved(const QString& path);
     void BehaviorScriptRequested(const QString& asset, int line = 0);
     void BehaviorResultRequested(const QString& entity);
+    /// Show Render Participation: explain how the drawing render graph uses this entity.
+    void RenderParticipationRequested(const QString& entity);
     void MaterialPropertiesRequested();
     /// "Show in Materials" moved the World lists to the Materials tab; a tool window hosting them brings them forward.
     void WorldListsRequested();
@@ -845,6 +847,7 @@ private:
     QAction* mDeleteEntities;
     /// Frames the one selected entity in the viewport (F in the entity list, or a double-click on its row).
     QAction* mFrameSelectedEntity;
+    QAction* mShowRenderParticipation;
     /// Moves focus to the selected entity's name in the inspector (F2 in the entity list).
     QAction* mRenameEntity;
     QPushButton* Apply_;

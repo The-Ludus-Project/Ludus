@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/light_transformer_encoder.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
+#include <ludus/graphics/renderer/scene_participation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
@@ -1394,6 +1395,21 @@ public:
     [[nodiscard]] bool CanUseReverseDepth() const noexcept;
     /// Borrow latest candidate coverage records until the next Update/Reset; no allocation.
     [[nodiscard]] foundation::BorrowedView<const RenderGraphCoverageRecord> GetCoverage() const noexcept;
+    /// Explain how one World member takes part in every scene role (scene_participation.hpp). Owner-thread query; no
+    /// allocation, and it changes no state.
+    /// @param extraction The drawing extraction, or that of the latest Update even when it was refused.
+    /// @param sourceId Identity of a submitted item, analytic surface or pending member.
+    /// @param outRecords One record per SceneRole in role order; unchanged on failure.
+    /// @return False when the extraction does not exist or has no such member.
+    [[nodiscard]] bool GetSceneParticipation(
+        SceneExtraction extraction,
+        foundation::uint64 sourceId,
+        foundation::StaticArray<SceneParticipationRecord, content::render_graph_format::SCENE_ROLE_COUNT>& outRecords)
+        const noexcept;
+    /// Count the members of an extraction by role and outcome, with each pass's service and latest work. Tests every
+    /// member's bounds against the cameras, so ask on change rather than every frame. Owner thread only.
+    /// @return An empty report with SceneRevision zero when the extraction does not exist.
+    [[nodiscard]] SceneParticipationReport GetSceneParticipationReport(SceneExtraction extraction) const noexcept;
     /// Copy the latest candidate report, independent of the drawable extraction.
     [[nodiscard]] RenderGraphReport GetReport() const noexcept;
     /// Cause of the latest Update rejection, including UniformSets or VisibilityCapacity for CapacityExceeded.

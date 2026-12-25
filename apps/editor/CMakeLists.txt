@@ -270,6 +270,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources src/internal/offscreen_frame_reader.h src/offscreen_frame_reader.cpp)
     # RG3b trusted render-graph preview reads exported color back through the same frame reader.
     list(APPEND editor_viewport_sources src/internal/render_graph_preview.h src/render_graph_preview.cpp
+         src/internal/render_graph_world_members.h src/render_graph_world_members.cpp
          src/internal/render_graph_result_reader.h src/render_graph_result_reader.cpp
         src/internal/graph_preview_size.h src/graph_preview_size.cpp
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
@@ -760,7 +761,7 @@ endif()
 # A source belongs here only when it preprocesses identically for all of its
 # consumers. Sources whose configuration differs between executables stay in
 # each of them: main_window.cpp (crash capture), renderer_workspace.cpp,
-# renderer_workspace_resources.cpp and render_graph_defaults.cpp in the
+# renderer_workspace_resources.cpp, renderer_workspace_scene_domains.cpp and render_graph_defaults.cpp in the
 # configuration tests (no GPU preview), and the browser scheduler's content jobs.
 # Object libraries pass their objects only to targets that link them directly,
 # so each executable names every library it uses. The build-graph check
@@ -784,6 +785,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_script_files.h src/internal/render_graph_script_storage.h src/render_graph_script_storage.cpp
     src/internal/render_graph_scripts.h src/render_graph_scripts.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
+    src/internal/render_graph_scene_domains.h src/render_graph_scene_domains.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
     src/internal/render_graph_shader_entries.h src/render_graph_shader_entries.cpp
     src/render_graph_entry_assignment.cpp
@@ -807,7 +809,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_interface.h src/render_graph_shader_interface.cpp
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
-    Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings
+    Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings Ludus::RenderGraphFormat
     # LUSL shader contexts read Buffer records with the LUSL front end.
     PRIVATE ludus_editor_file_write Ludus::ShaderLanguage)
 
@@ -898,6 +900,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_quick_add_graphs.h src/render_graph_quick_add_graphs.cpp
     src/internal/render_graph_settings_editor.h src/render_graph_settings_editor.cpp
     src/internal/render_graph_light_transport_editor.h src/render_graph_light_transport_editor.cpp
+    src/internal/render_graph_scene_domains_editor.h src/render_graph_scene_domains_editor.cpp
+    src/internal/render_graph_scene_participation.h src/render_graph_scene_participation.cpp
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
     src/internal/render_graph_shader_usages_window.h src/render_graph_shader_usages_window.cpp
     src/internal/render_graph_shader_explorer_window.h src/render_graph_shader_explorer_window.cpp
@@ -1139,6 +1143,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/renderer_workspace.h
     src/renderer_workspace.cpp
     src/renderer_workspace_resources.cpp
+    src/renderer_workspace_scene_domains.cpp
     src/internal/render_graph_defaults.h
     src/render_graph_defaults.cpp
     src/configuration_workspace.cpp
@@ -2260,6 +2265,17 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_transparent_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE="${editor_transparent_RUNTIME_PACKAGE}")
+        # The same graph with declared receivers, for the World edits that the installed runtime consumer also runs
+        # (tests/sdk_consumer/scene_lifecycle.h).
+        set(editor_scene_domains_staged "${CMAKE_CURRENT_BINARY_DIR}/scene-domains-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_domains"
+            "${editor_scene_domains_staged}")
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/offscreen/main_shaders"
+            "${editor_scene_domains_staged}/main_shaders")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_scene_domains
+            MANIFEST "${editor_scene_domains_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE="${editor_scene_domains_RUNTIME_PACKAGE}")
         # RG4b: the transparent pair with a final depth discard, and its control that samples the opaque color
         # between the two passes, for the World viewport's serial and merged ordered-graph recording.
         foreach(editor_merge_kind IN ITEMS merge merge_split)
@@ -2669,12 +2685,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
 
     # Authoring uses the real workspace/document without requiring a viewport device.
     add_executable(ludus_render_graph_configuration_tests
-        tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
+        tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_scene_domains_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
         tests/render_graph_availability_tests.cpp
         tests/render_graph_focused_wire_study_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
-        src/internal/renderer_workspace.h src/renderer_workspace.cpp
+        src/internal/renderer_workspace.h src/renderer_workspace.cpp src/renderer_workspace_scene_domains.cpp
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
         tests/render_graph_shader_assistance_tests.cpp tests/render_graph_lusl_context_tests.cpp
         tests/render_graph_shader_target_tests.cpp
