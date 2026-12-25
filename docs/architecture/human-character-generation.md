@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0, H1, H2, H3 and H5 implemented, H4 and H6–H8 proposed.** Start with one full-body human family. An artist should
+**H0–H5 implemented, H6–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,8 +15,8 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3 and [rig a body](#rig-a-body) with H5. Combined body and face cooks remain to be built. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. Combined body and face cooks remain to be built. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -682,22 +682,188 @@ diffusion, but shade the eye without its cornea.
 
 H3 covers the head and body surface of the H0 mannequin, whose coarse shape
 stays visible. The textures are 512 texels wide, and the skin has no pore
-detail, tear line, tongue or per-region scattering. Hair and lashes are
-[H4](#h4-hair-and-facial-parts).
+detail, tear line, tongue or per-region scattering.
+[H4](#h4-hair-and-facial-parts) adds hair and lashes.
 
 ### H4 Hair and facial parts
 
-Begin with curated meshes and [hair cards](scene-source-format.md#hair-card).
-Store root anchors, local frames, offsets, coverage regions and exclusions.
-Fit scalp hair and eyebrows to the head, lashes to the moving lid and facial
-hair to the affected skin and jaw. Derive root placement from deformed
-landmarks and preserve authored strand directions. Reject degenerate frames.
+Hair is a curated library of [hair cards](scene-source-format.md#hair-card)
+fitted to an accepted face. A recipe fills four regions, **Hair**, **Brows**,
+**Lashes** and **Facial hair**, or excludes them explicitly. The cook
+measures every fit at rest and through a blink and an open jaw, and rejects
+one that floats, sinks into the skin or reaches too far from the head.
+Strand growth and dynamics can wait for a demonstrated failure of the
+curated parts.
 
-Test two hairstyles on two heads, with and without facial hair. Check root
-distance, silhouette, clearance and lash contact through the H2 poses.
-Changing dye must reuse fitted geometry. Refit on an affected shape edit
-and report incompatible locked styles. Strand growth and dynamics can wait
-for a demonstrated failure of the curated parts.
+![Six views in the default graph. Head A with cropped brown hair, brows, lashes and a short beard from the front and from three quarters, and its closed eyes with the lashes turned down. Head B with an auburn bob, brows and long lashes from the front, three quarters and back.](../assets/characters/generated-human-hair.jpg)
+
+#### Fit hair
+
+To look at the result, open the
+[generated human with hair](scene-source-format.md#generated-human-with-hair)
+World in the Editor. To make another one, write a hair recipe:
+
+```json
+{
+  "schema": 1,
+  "hairline": "full",
+  "scalp": {"style": "bob", "fitRevision": 1, "locked": true, "dye": "auburn"},
+  "brows": {"style": "fine-brows", "fitRevision": 1, "locked": false, "dye": "auburn"},
+  "lashes": {"style": "long-lashes", "fitRevision": 1, "locked": false, "dye": "black"},
+  "facial-hair": {"excluded": true}
+}
+```
+
+Then add it to the [appearance export](#choose-an-appearance):
+
+```bash
+out/build/linux-clang-development/modules/content/procedural/character/ludus_export_human tests/scenes/characters/neutral-human faces/a.json appearances/marked.json out/human --hair hairstyles/cropped-beard.json
+```
+
+The export gains one mesh and one two-sided, alpha-tested material per
+region that is not excluded, and `hair-strands.png`, the strand texture they
+share. The dye is the material's base colour factor. `appearance.json` gains
+a `hair` member with every style, fit revision, lock, exclusion and dye, the
+limits and the measured fits. An export without `--hair` writes the same
+bytes as before.
+
+In World, use [Make Hair Card](../development/editor-workspace.md#make-a-slot-a-hair-card)
+on each hair slot and set **Strand direction** to 90°: the strands run from
+root to tip along V. The slots keep these overrides on reimport.
+
+A style that does not fit is reported with a repair and never replaced for
+you. `hairstyles/receding-bob.json` asks for a locked bob on a receding
+hairline. The export names the temples, which the bob covers and the
+hairline leaves bare, offers the `full` hairline, and keeps the previous
+files. An unlocked style is also offered the first other style in the
+library that fits.
+
+#### Hair library
+
+`hair.json` (revision 1, 5,986 bytes, SHA-256 `2737a876…6beb605f`) belongs to
+one family, face and surface layout. It declares:
+
+- Eleven coverage regions as lists of skin triangles, from `crown` to
+  `sideburns`, and two hairlines, `full` and `receding`, with the coverage
+  each leaves bare.
+- Eight parts, each with its file, region, revision, coverage, conflicts and
+  SHA-256. A bob and a full beard conflict because both cover the sides and sideburns.
+- Five dyes with a linear base colour and roughness.
+- The strand maps, their UV revision `strand-strips-v1` and the alpha cutoff.
+- The tolerances in the table below.
+
+Each part is a list of cards. A card stores the skin triangle and
+barycentric weights of its root, a local frame, its strip of the strand
+maps, and two to 16 rows of centre and half-width offsets in that frame, in
+metres. Scalp hair, brows and facial hair use the root triangle as their
+frame, so they follow the head, skin and jaw. Lashes use the lid: its X axis
+runs from the globe centre to the upper lid, so they turn with a blink.
+Offsets are never rescaled, which preserves the authored strand directions.
+A frame whose sides are nearly parallel (sine below 0.05) is rejected.
+
+`HumanHairCard` gives each fitted card's root, axes, skin triangle, weights
+and first vertex, so H5 skinning and wind can move a card about its root.
+
+`generate_hair.py` in the same directory builds the library from the H0 mesh
+and the H3 surface with the Python standard library. Build
+`ludus_generate_human_hair` after changing either or the script. The
+`ludus_human_hair_current` test rejects stale output. All cards and maps are
+original Ludus work under the repository MIT license.
+
+Raise a part's `revision` when its fit changes. A recipe that still names
+the old `fitRevision` is refused until someone checks the style.
+
+| Limit | Value |
+| --- | ---: |
+| `hair.json` | 32 KiB |
+| Hair part | 512 KiB |
+| Hair recipe | 4 KiB |
+| Parts | 32 |
+| Cards per part | 1,024 |
+| Rows per card | 16 |
+| Coverage regions | 32 |
+| Hairlines | 8 |
+| Dyes | 16 |
+
+#### Hair checks
+
+The cook measures each region of the accepted face at rest and in every H2
+pose test. Distances are signed distances to the posed skin, taken at the
+edges and centre of each row and midway to the next one:
+
+- **Root gap** and **root depth**: how far the root row floats above or
+  sinks under the skin.
+- **Card depth**: how far the rest of a card enters the skin.
+- **Eye depth**: how far a card enters either globe.
+- **Outline**: how far a card reaches past the head's outline in the front,
+  three-quarter or profile view.
+
+The limits are declared per region. They were set from the measurements of
+the four fixture faces with some headroom, so they catch a worse fit and do
+not claim a visual threshold. Limits, in millimetres:
+
+| Region | Root gap | Root depth | Card depth | Eye depth | Outline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scalp | 1 | 2 | 2 | 0 | 30 |
+| Brows | 0.5 | 1 | 1 | 0 | 6 |
+| Lashes | 0.5 | 0.75 | 1 | 0.5 | 15 |
+| Facial hair | 1 | 2 | 2 | 0 | 20 |
+
+Worst value over the neutral, A, B and asymmetric faces at rest, in a blink
+and with the jaw open, in millimetres. Outline lists front, three-quarter and
+profile:
+
+| Style | Cards | Root gap | Root depth | Card depth | Eye depth | Outline |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cropped` | 532 | 0 | 1.58 | 0.28 | 0 | 8.8 / 11.0 / 8.9 |
+| `bob` | 418 | 0 | 1.67 | 1.63 | 0 | 22.1 / 21.3 / 15.5 |
+| `natural-brows` | 78 | 0 | 0.94 | 0 | 0 | 0 / 1.4 / 0 |
+| `fine-brows` | 78 | 0 | 0.69 | 0 | 0 | 0 / 1.3 / 0 |
+| `short-lashes` | 20 | <0.01 | 0.57 | 0.59 | 0.43 | 0 / 4.2 / 0 |
+| `long-lashes` | 20 | <0.01 | 0.57 | 0.67 | 0.43 | 0 / 7.0 / 0 |
+| `short-beard` | 246 | 0 | 1.73 | 0.26 | 0 | 0 / 6.6 / 2.5 |
+| `full-beard` | 387 | 0 | 1.95 | 0 | 0 | 9.5 / 7.7 / 3.9 |
+
+The tests check the sign of these distances with a generalized winding
+number, which shares no code with the cook. Clearance is measured against
+skin and eyes. Cards of different regions are kept apart by the declared
+conflicts, not by a card-to-card test.
+
+A failure names the region, style, card, row, pose, measured value and
+limit. The accepted hair stays readable.
+
+#### What a hair edit rebuilds
+
+`TryCookHumanHair` runs ten stages: a fit and a check for each region, the
+strand texture and the definition. A dye or lock edit re-cooks only the
+definition. Changing one style rebuilds its fit and check and the
+definition. A jaw-width edit refits the facial hair, whose skin moved, reuses
+the other three fits and the strand texture, and rechecks every region
+against the new skin. Reordered recipe members give
+the same bytes, cold or warm. `TryPoseHumanHair` builds the meshes of a
+transient expression without publishing them.
+
+The cropped hair with brows, lashes and short beard has 876 cards, 7,916
+vertices and 6,164 triangles. In a `linux-clang-development` build on an Intel
+Core i5-8265U, the cold hair cook took a median of 476 ms (p95 517 ms) over
+41 runs, the change to grey 93 ms (p95 106 ms) and a jaw-width edit 473 ms
+(p95 502 ms). The face cook is not included. The process peaked at 13 MiB.
+
+#### Hair in the renderer
+
+The views were checked on Vulkan (Intel UHD 620) under the export's fixed
+lights, for both hairstyles on heads A and B, a blink and an open jaw.
+
+- The default clustered deferred graph shows the cutout strands and dye with
+  ordinary dielectric lighting.
+- The [Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+  adds the hair card's strand highlights. With the default highlight settings
+  they turn the dark dyes grey where the fill and back light graze the cards.
+
+H4 covers the coarse H0 mannequin and its faces. The bob's parting follows
+the crown's large triangles and looks jagged from the front. The cards have
+no strand transparency beyond the alpha test, no level of detail and no
+motion of their own.
 
 Wind on hair cards needs no simulation. Each card can rotate about its stored
 root anchor, using the skinned local frame to find the side that faces the
@@ -705,8 +871,8 @@ wind. Thanks to **Andrew Maximov** (Naughty Dog), *The Technical Art of
 Uncharted 4*, SIGGRAPH 2016 Talks, slides 103–109. Skinning moved their vertices
 in local space, which broke baked pivots. They exposed one pivot vertex's
 skinned position per card and skinned an extra direction attribute. H4 stores
-the equivalent root anchors and frames; H5 skinning must carry them to the
-posed mesh. Try this only when a named character's hair
+the equivalent root anchors and frames. H5 skinning does not carry them to the
+posed mesh yet. Try this only when a named character's hair
 must react to [World wind](world-environment.md#clocks-positions-and-wind),
 and share the gust with foliage.
 [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
@@ -944,6 +1110,14 @@ Thanks to Tomas Möller and Ben Trumbore for [Fast, Minimum Storage
 Ray-Triangle Intersection](https://doi.org/10.1080/10867651.1997.10487468)
 (Journal of Graphics Tools 2(1), 1997). H1's self-intersection check tests
 each triangle edge against the other triangle with their method.
+
+Thanks to J. Andreas Bærentzen and Henrik Aanæs for [Signed Distance
+Computation Using the Angle Weighted Pseudonormal](https://doi.org/10.1109/TVCG.2005.49) (IEEE Transactions on
+Visualization and Computer Graphics 11(3), 2005). H4 signs the distance from
+a card to the skin with their pseudonormal. Thanks to Adriaan Van Oosterom and
+Jan Strackee for [The Solid Angle of a Plane Triangle](https://doi.org/10.1109/TBME.1983.325207)
+(IEEE Transactions on Biomedical Engineering 30(2), 1983). H4's tests sum
+their solid angles as the independent inside test.
 
 Thanks to Tianye Li, Timo Bolkart, Michael J. Black, Hao Li and Javier Romero
 for [Learning a model of facial shape and expression from 4D scans](https://flame.is.tue.mpg.de/)
