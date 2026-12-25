@@ -76,6 +76,7 @@ class WorldEnvironmentPanel;
 struct WorldClimateRequest;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
+class WorldVoxelPanel;
 struct TerrainCookedInspection;
 class WorldMapPanel;
 class FlowLayout;
@@ -162,10 +163,7 @@ public:
     [[nodiscard]] bool Create(const QString& path);
     [[nodiscard]] bool Save();
     [[nodiscard]] bool ConfirmDiscard();
-    [[nodiscard]] bool Dirty() const noexcept
-    {
-        return Pending_ || Unsaved_ || Document_.Dirty();
-    }
+    [[nodiscard]] bool Dirty() const noexcept;
     /// Whether a save accepted by Save() still waits for the imported scene's asset validation before it writes the
     /// World. Dirty() turns false once the deferred save writes; it stays true if that save fails.
     [[nodiscard]] LUDUS_INLINE bool IsSavePending() const noexcept
@@ -176,14 +174,8 @@ public:
     {
         return Document_.Loaded() && SceneBusy() == false;
     }
-    [[nodiscard]] bool CanUndo() const noexcept
-    {
-        return Pending_ == false && SceneBusy() == false && Document_.CanUndo();
-    }
-    [[nodiscard]] bool CanRedo() const noexcept
-    {
-        return Pending_ == false && SceneBusy() == false && Document_.CanRedo();
-    }
+    [[nodiscard]] bool CanUndo() const noexcept;
+    [[nodiscard]] bool CanRedo() const noexcept;
     void StopPreview() noexcept;
     /// @brief Stop the World viewport while the game plays in its own window; ResumePreview restarts it.
     ///
@@ -330,6 +322,13 @@ public:
     [[nodiscard]] bool IsChromeVisible() const noexcept
     {
         return mIsChromeVisible;
+    }
+    /// Open the Voxel Editor panel for a Voxel Grid entity.
+    [[nodiscard]] bool OpenVoxelEditor(const QString& key, QString& outError);
+    /// The Voxel Editor panel, owned by this workspace.
+    [[nodiscard]] LUDUS_INLINE WorldVoxelPanel* GetVoxelPanelOrNull() noexcept
+    {
+        return mVoxelPanelOrNull;
     }
     /// The World Map panel (WB01, internal/world_map_view.h); it lives as long as this workspace.
     [[nodiscard]] WorldMapPanel& GetMapPanel() noexcept;
@@ -503,6 +502,11 @@ private:
     void finishTerrainRoutes(TerrainRouteJob&& job);
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
+    WorldVoxelPanel* mVoxelPanelOrNull = nullptr;
+    foundation::usize mDocumentCursorAtVoxelEdit = 0;
+    void initializeVoxelAuthoring();
+    void showVoxelAuthoring(const QString& key);
+    void syncVoxelPanelToPreview();
     /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.
     WorldMapPanel* mMapPanelOrNull = nullptr;
     QToolButton* mMapToggleOrNull = nullptr;

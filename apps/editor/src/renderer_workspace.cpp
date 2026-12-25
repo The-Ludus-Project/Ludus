@@ -7485,12 +7485,18 @@ void RendererWorkspace::ServicePreview()
                 else
                 {
                     RenderGraphExtraction extraction;
+                    renderer::WorldFeatureSupport voxelSupport = renderer::WorldFeatureSupport::NotRendered;
+                    const bool shouldOmitVoxelChunkMeshes =
+                        preview.GetWorldFeatureSupport(renderer::WorldFeature::VoxelGrids, voxelSupport) == true &&
+                        voxelSupport != renderer::WorldFeatureSupport::NotRendered;
                     if (MakeRenderGraphExtraction(mPreviewSourceOrNull->MakeSequencePreviewScene(),
                                                   view,
                                                   ++mPreviewRevision,
                                                   extraction,
                                                   error,
-                                                  surfaceBake) == true)
+                                                  surfaceBake,
+                                                  RenderGraphMaterialSource::Preview,
+                                                  shouldOmitVoxelChunkMeshes) == true)
                     {
                         setProblem(mExtractionProblem, {});
                         extraction.ContentRevision = mPreviewRevision;

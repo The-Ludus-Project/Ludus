@@ -11,6 +11,7 @@
 #include "internal/world_renderable.h"
 #include "internal/world_rotation_timeline.h"
 #include "internal/world_visibility.h"
+#include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
@@ -93,20 +94,30 @@ void WorldWorkspace::bindViewportInteraction()
                         mRotationTimelineOrNull->UpdateGesture(id, degrees);
                     }
                 });
-        connect(&interaction, &ViewportObjectInteraction::SelectionRequested, this, [this](const QString& id) {
-            if (pickSwitchLight(id) == true || Pending_ == true || SceneBusy() == true)
-            {
-                return;
-            }
-            if (id.isEmpty() == false)
-            {
-                static_cast<void>(SelectEntity(id));
-            }
-            else
-            {
-                mEntities->clearSelection();
-            }
-        });
+        connect(&interaction,
+                &ViewportObjectInteraction::SelectionRequested,
+                this,
+                [this, &interaction](const QString& id) {
+                    if (pickSwitchLight(id) == true || Pending_ == true || SceneBusy() == true)
+                    {
+                        return;
+                    }
+                    if (id.isEmpty() == false)
+                    {
+                        static_cast<void>(SelectEntity(id));
+                        const AnalyticSurfacePick& picked = interaction.GetAnalyticSurfacePick();
+                        if (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsOpen() == true &&
+                            picked.Cell.IsHit == true && picked.Id == mVoxelPanelOrNull->GetSession().GetEntityKey())
+                        {
+                            mVoxelPanelOrNull->InspectPickedCell(
+                                {picked.Cell.CellX, picked.Cell.CellY, picked.Cell.CellZ});
+                        }
+                    }
+                    else
+                    {
+                        mEntities->clearSelection();
+                    }
+                });
         connect(&interaction, &ViewportObjectInteraction::FrameRequested, this, &WorldWorkspace::frameEntity);
         connect(&interaction, &ViewportObjectInteraction::ProbeFaceCommitted, this, &WorldWorkspace::commitProbeFace);
         connect(&interaction, &ViewportObjectInteraction::ProbeSizeCommitted, this, &WorldWorkspace::commitProbeSize);

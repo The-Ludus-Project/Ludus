@@ -980,6 +980,7 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
         math::Affine3 worldToMesh;
         // Generated terrain water is not an entity, so a click passes through it to the terrain.
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || IsTerrainWaterObjectId(object.Id) == true ||
+            (mAreVoxelsShown == false && object.IsVoxelChunkMesh == true) ||
             math::TryInverse(meshToWorld, worldToMesh) != math::MathStatus::Success)
         {
             continue;
