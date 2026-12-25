@@ -70,6 +70,7 @@ private:
     QSize mOutputSize;
     Phase mPhase = Phase::Idle;
     foundation::uint64 mWorldRevision = 0;
+    foundation::uint64 mSequencePreviewRevision = 0;
     foundation::uint64 mCameraRevision = 0;
     foundation::uint64 mSceneRevision = 0;
     foundation::uint64 mPreparedGeneration = 0;

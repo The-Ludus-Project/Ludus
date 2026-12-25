@@ -543,7 +543,7 @@ uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
 
 RenderScene RenderPreview::MakeSequencePreviewScene() const
 {
-    RenderScene scene = Scene_;
+    RenderScene scene = makeShownScene();
     if (mSequencePreviewTransforms.isEmpty() == false)
     {
         for (PreviewObject& object : scene.Objects)
@@ -552,6 +552,70 @@ RenderScene RenderPreview::MakeSequencePreviewScene() const
         }
     }
     return scene;
+}
+
+RenderScene RenderPreview::makeShownScene() const
+{
+    RenderScene scene = Scene_;
+    if (mHasEnvironmentPreview == true)
+    {
+        scene.ApplyEnvironment(mEnvironmentPreview);
+    }
+    return scene;
+}
+
+rr::AtmosphereDescription RenderPreview::makeShownAtmosphere() const
+{
+    return mHasEnvironmentPreview == true ? makeShownScene().GetAtmosphereForView() : Scene_.GetAtmosphereForView();
+}
+
+void RenderPreview::SetEnvironmentPreview(const PreviewEnvironment& environment)
+{
+    if (mHasEnvironmentPreview == true && mEnvironmentPreview == environment)
+    {
+        return;
+    }
+    mEnvironmentPreview = environment;
+    mHasEnvironmentPreview = true;
+    ++mSequencePreviewRevision;
+    Q_EMIT SequencePreviewChanged();
+}
+
+void RenderPreview::ClearEnvironmentPreview()
+{
+    if (mHasEnvironmentPreview == true)
+    {
+        mHasEnvironmentPreview = false;
+        ++mSequencePreviewRevision;
+        Q_EMIT SequencePreviewChanged();
+    }
+}
+
+bool RenderPreview::HoldView(const PreviewStartView& view)
+{
+    EditorCameraController camera;
+    if (camera.TrySetLookAt(view.EyeWorld, view.TargetWorld, view.UpWorld, view.VerticalFov) == false)
+    {
+        return false;
+    }
+    if (mIsViewHeld == false || mHeldViewSample != camera.GetSample())
+    {
+        mHeldViewSample = camera.GetSample();
+        mIsViewHeld = true;
+        ++mCameraRevision;
+        invalidateView();
+    }
+    return true;
+}
+
+void RenderPreview::ReleaseView()
+{
+    if (mIsViewHeld == true)
+    {
+        mIsViewHeld = false;
+        ++mCameraRevision;
+        invalidateView();
+    }
 }
 
 foundation::math::Affine3 RenderPreview::GetObjectPreviewTransform(const PreviewObject& object) const
@@ -593,6 +657,8 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     {
         Stop();
         EndFirstPerson();
+        ClearEnvironmentPreview();
+        mIsViewHeld = false;
         ++mWorldRevision;
         Scene_ = {};
         mSurfaceBake.SetScene(Scene_);
@@ -1371,6 +1437,10 @@ void RenderPreview::SetShading(PreviewShading shading)
 }
 bool RenderPreview::beginNavigation()
 {
+    if (mIsViewHeld == true)
+    {
+        return false;
+    }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         const gameplay::camera::CameraSample& sample = Scene_.Cameras[Camera_].Sample;
@@ -1481,7 +1551,7 @@ bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexce
 }
 void RenderPreview::Navigate(int32 camera, math::Vector2 orbitDegrees, float32 zoom, bool isReference)
 {
-    if (camera < -1 || camera >= Scene_.Cameras.size())
+    if (camera < -1 || camera >= Scene_.Cameras.size() || mIsViewHeld == true)
     {
         return;
     }
@@ -1696,7 +1766,7 @@ ViewportExposure RenderPreview::ResolveExposure()
     {
         return { .Mode = rr::ExposureMode::Physical, .ExposureValue100 = mManualExposureValue100 };
     }
-    const rr::AtmosphereDescription atmosphere = Scene_.GetAtmosphereForView();
+    const rr::AtmosphereDescription atmosphere = makeShownAtmosphere();
     if (atmosphere.IsEnabled == false)
     {
         return {};
@@ -1725,7 +1795,10 @@ ViewportExposure RenderPreview::ResolveExposure()
     {
         return {};
     }
-    const float64 illuminance = mMeteredAtmosphereLux + Scene_.MeterDirectionalIlluminance(upWorld);
+    const float64 directionalLux = mHasEnvironmentPreview == true
+                                       ? makeShownScene().MeterDirectionalIlluminance(upWorld)
+                                       : Scene_.MeterDirectionalIlluminance(upWorld);
+    const float64 illuminance = mMeteredAtmosphereLux + directionalLux;
     return { .Mode = rr::ExposureMode::Physical, .ExposureValue100 = rr::ComputeIncidentExposureValue100(illuminance) };
 }
 void RenderPreview::SetLightingView(graphics::renderer::DeferredLightingView view, uint64 sourceId)
@@ -1989,6 +2062,10 @@ const gameplay::camera::CameraSample& RenderPreview::GetVisibleCameraSample() co
     {
         return mCameraCompositionSample;
     }
+    if (mIsViewHeld == true)
+    {
+        return mHeldViewSample;
+    }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         return Scene_.Cameras[Camera_].Sample;
@@ -2056,7 +2133,9 @@ QJsonObject RenderPreview::Navigation() const
 PreviewViewOptions RenderPreview::makeViewOptions(uint32 width, uint32 height) const noexcept
 {
     PreviewViewOptions options;
-    options.Camera = mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true ? -1 : Camera_;
+    const bool hasTemporaryCamera =
+        mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true || mIsViewHeld == true;
+    options.Camera = hasTemporaryCamera == true ? -1 : Camera_;
     options.OrbitDegrees = {Yaw_, Pitch_};
     options.Distance = OrbitRadius_ * Zoom_;
     options.Width = width;
@@ -2136,7 +2215,7 @@ bool RenderPreview::describeFiniteView(uint32 width,
         return false;
     }
     view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
-    view.Atmosphere = Scene_.GetAtmosphereForView();
+    view.Atmosphere = makeShownAtmosphere();
     outView = view;
     return true;
 }

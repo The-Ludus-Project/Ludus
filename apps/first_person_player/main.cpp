@@ -963,7 +963,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 }
                 ShowDoorPrompt(native, DoorPrompt::Repair);
             }
-            simulationSeconds = static_cast<float64>(world.Simulation.GetTick()) * TICK_SECONDS;
+            simulationSeconds = static_cast<float64>(world.Simulation.GetElapsedTicks()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
             {
                 stagedPickupOrNull = pickupOrNull;

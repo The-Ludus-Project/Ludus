@@ -139,7 +139,10 @@ can continue independently across Worlds.
 the preview calendar, region, tick and overrides. Replay accumulated effects
 such as snow from a compatible state, or label them unavailable. Reset restores
 the previous presentation. Making the preview the starting state is a
-separate undoable edit. A transient storm never recooks the forest.
+separate undoable edit. A transient storm never recooks the forest. The
+[Compare tab](../modules/gameplay/weather.md#compare-seasons-and-weather)
+implements this for calendar, weather and clouds; wet surfaces, snow and
+seasonal foliage are listed there as not simulated.
 
 ## Validation and release
 

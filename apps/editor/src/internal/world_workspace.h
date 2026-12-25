@@ -70,6 +70,7 @@ class WorldLightsPanel;
 class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
+class WorldEnvironmentComparisonPanel;
 class WorldEnvironmentPanel;
 struct WorldClimateRequest;
 class WorldDemoScatterTab;
@@ -503,6 +504,12 @@ private:
     /// Commit the Environment tool's climate (undefined removes it) as one undoable edit; a refusal stays in the
     /// Environment tab with its repair.
     void applyClimateChange(const QJsonValue& climate);
+    /// Ask to remove a starting weather that the climate being applied does not fit.
+    [[nodiscard]] bool confirmWeatherStartRemoval();
+    /// Whether the World can take an edit from the Compare tab now; otherwise the tab says why.
+    [[nodiscard]] bool canEditEnvironment();
+    /// Report an edit from the Compare tab: the refusal in the tab, or the refreshed World.
+    void finishEnvironmentEdit(bool isAccepted, const QString& error, const QString& message);
     /// Read the request's terrain from the World draft and generate the Environment tool's draft climate.
     void generateClimate(const WorldClimateRequest& request);
     void editAmbience();
@@ -713,6 +720,7 @@ private:
     [[nodiscard]] foundation::int32 worldListsPreferredHeight() const;
     WorldMaterialsPanel* mMaterialsPanel;
     WorldEnvironmentPanel* mEnvironmentPanel;
+    WorldEnvironmentComparisonPanel* mComparisonPanel;
     /// The World Demo sample's Scatter tab; nullptr when the Editor was built without the sample.
     WorldDemoScatterTab* mScatterTabOrNull = nullptr;
     QPointer<WorldMaterialDocument> mMaterialDocumentOrNull;

@@ -1,0 +1,336 @@
+#include "internal/world_environment_session.h"
+
+#include "internal/world_celestial_light.h"
+#include "internal/world_climate.h"
+#include "internal/world_earth_time_field.h"
+#include "internal/world_weather_start.h"
+
+#include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/world/celestial_transform.hpp>
+
+namespace ludus::editor
+{
+namespace
+{
+namespace math = foundation::math;
+namespace weather = gameplay::weather;
+namespace format = content::weather_format;
+using foundation::float64;
+using foundation::uint32;
+using foundation::uint64;
+using foundation::usize;
+
+constexpr uint32 TICKS_PER_SECOND = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+constexpr float64 MILLIMETRES_PER_METRE = 1000.0;
+constexpr float64 METRES_PER_KILOMETRE = 1000.0;
+constexpr float64 PERCENT = 100.0;
+constexpr int VALUE_DECIMALS = 2;
+constexpr int FOG_DECIMALS = 5;
+
+QString FormatNumber(float64 value, const char* unit, int decimals = VALUE_DECIMALS)
+{
+    return QStringLiteral("%1 %2").arg(value, 0, 'f', decimals).arg(QString::fromUtf8(unit)).trimmed();
+}
+
+QString FormatWind(const math::Vector3d& windWorld)
+{
+    return QStringLiteral("(%1, %2, %3) m/s")
+        .arg(windWorld.X, 0, 'f', VALUE_DECIMALS)
+        .arg(windWorld.Y, 0, 'f', VALUE_DECIMALS)
+        .arg(windWorld.Z, 0, 'f', VALUE_DECIMALS);
+}
+
+/// Where a state's weather is read: the centre of its region, or the position clouds are sampled for the whole World.
+struct ReadingPosition final
+{
+    float64 XWorld = 0;
+    float64 ZWorld = 0;
+    /// Whether the clouds the viewport draws are sampled inside the region.
+    bool HasClouds = true;
+};
+
+ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
+{
+    ReadingPosition position;
+    weather::GetCloudDeckSamplePosition(climate, position.XWorld, position.ZWorld);
+    for (const format::WeatherRegionRecord& region : climate.GetRegions())
+    {
+        if (region.Id != regionId || regionId == weather::DEFAULT_WEATHER_REGION_ID)
+        {
+            continue;
+        }
+        const float64 minimumX = static_cast<float64>(region.BoundsWorld.MinimumX) / MILLIMETRES_PER_METRE;
+        const float64 minimumZ = static_cast<float64>(region.BoundsWorld.MinimumZ) / MILLIMETRES_PER_METRE;
+        const float64 maximumX = static_cast<float64>(region.BoundsWorld.MaximumX) / MILLIMETRES_PER_METRE;
+        const float64 maximumZ = static_cast<float64>(region.BoundsWorld.MaximumZ) / MILLIMETRES_PER_METRE;
+        position.HasClouds = position.XWorld >= minimumX && position.XWorld <= maximumX &&
+                             position.ZWorld >= minimumZ && position.ZWorld <= maximumZ;
+        position.XWorld = (minimumX + maximumX) / 2;
+        position.ZWorld = (minimumZ + maximumZ) / 2;
+    }
+    return position;
+}
+} // namespace
+
+bool WorldEnvironmentSession::TryOpen(const QJsonObject& world, const WorldEnvironmentState& state, QString& outError)
+{
+    weather::WeatherSimulation simulation;
+    QString climateProblem;
+    if (world.contains(WORLD_CLIMATE) == true)
+    {
+        if (TryMountWorldWeather(world, state.Weather, simulation, outError) == false)
+        {
+            return false;
+        }
+        if (MakeClimateFingerprintText(simulation.GetClimate()) != state.ClimateFingerprint)
+        {
+            climateProblem = QStringLiteral("The climate changed after this state was saved, so cloud movement cannot "
+                                            "be reconstructed. Update the state to use the current climate.");
+        }
+    }
+    else if (state.ClimateFingerprint.isEmpty() == false)
+    {
+        climateProblem = QStringLiteral("The World no longer has the climate this state was saved with. Restore the "
+                                        "climate in the Environment tab, or update the state.");
+    }
+    const QJsonObject observer = GetWorldEarthObserver(world);
+    mDayLengthSeconds = observer.value(WORLD_DAY_NIGHT_CYCLE).toBool() == true
+                            ? observer.value(WORLD_DAY_LENGTH)
+                                  .toDouble(static_cast<float64>(content::scene_format::DEFAULT_PLAYABLE_DAY_SECONDS))
+                            : 0;
+    mState = state;
+    mSimulation = foundation::Move(simulation);
+    mClimateProblem = climateProblem;
+    mTick = state.Weather.Tick;
+    mIsOpen = true;
+    return true;
+}
+
+void WorldEnvironmentSession::Close()
+{
+    *this = {};
+}
+
+float64 WorldEnvironmentSession::GetUtcDays() const noexcept
+{
+    if (mDayLengthSeconds <= 0)
+    {
+        return mState.UtcDays;
+    }
+    const float64 elapsedTicks = static_cast<float64>(mTick) - static_cast<float64>(mState.Weather.Tick);
+    return math::Clamp(mState.UtcDays + elapsedTicks / static_cast<float64>(TICKS_PER_SECOND) / mDayLengthSeconds,
+                       -gameplay::world::MAX_EARTH_CELESTIAL_DAYS,
+                       gameplay::world::MAX_EARTH_CELESTIAL_DAYS);
+}
+
+void WorldEnvironmentSession::Advance(uint32 tickCount)
+{
+    foundation::StaticArray<weather::WeatherEvent, weather::MAX_WEATHER_EVENTS_PER_TICK> events{};
+    for (uint32 i = 0; i < tickCount && mTick < weather::MAX_WEATHER_START_TICK; ++i)
+    {
+        usize eventCount = 0;
+        if (HasWeather() == true && mSimulation.TryAdvance(1, {events.GetData(), events.GetSize()}, eventCount) !=
+                                        weather::WeatherSimulationStatus::Success)
+        {
+            return;
+        }
+        ++mTick;
+    }
+}
+
+bool WorldEnvironmentSession::TryJumpTo(uint64 tick, QString& outError)
+{
+    if (tick > weather::MAX_WEATHER_START_TICK)
+    {
+        outError = QStringLiteral("Choose a tick up to %1.").arg(weather::MAX_WEATHER_START_TICK);
+        return false;
+    }
+    if (HasWeather() == true)
+    {
+        weather::WeatherStart start = mState.Weather;
+        start.Tick = tick;
+        const weather::Climate climate = mSimulation.GetClimate();
+        if (weather::WeatherSimulation::TryMountAt(climate, TICKS_PER_SECOND, 0, start, mSimulation) !=
+            weather::WeatherSimulationStatus::Success)
+        {
+            outError = QStringLiteral("The weather cannot be simulated to tick %1. Choose an earlier tick.").arg(tick);
+            return false;
+        }
+    }
+    mTick = tick;
+    return true;
+}
+
+bool WorldEnvironmentSession::TryReset(QString& outError)
+{
+    return TryJumpTo(mState.Weather.Tick, outError);
+}
+
+PreviewEnvironment WorldEnvironmentSession::MakeEnvironment() const
+{
+    PreviewEnvironment environment;
+    if (mIsOpen == false)
+    {
+        return environment;
+    }
+    environment.HasCalendar = true;
+    environment.UtcDays = GetUtcDays();
+    if (HasWeather() == true && TryResolvePreviewCloudDeck(mSimulation, environment.CloudDeck) == true)
+    {
+        environment.HasWeather = true;
+        if (mClimateProblem.isEmpty() == true)
+        {
+            environment.CloudDisplacementWorld = mSimulation.GetCloudDisplacementWorld();
+        }
+    }
+    return environment;
+}
+
+WorldEnvironmentState WorldEnvironmentSession::MakeCurrentState() const
+{
+    WorldEnvironmentState state = mState;
+    state.UtcDays = GetUtcDays();
+    state.Weather.Tick = mTick;
+    return state;
+}
+
+QList<EnvironmentChannel> WorldEnvironmentSession::DescribeChannels(const RenderScene& scene) const
+{
+    using Support = EnvironmentChannelSupport;
+    QList<EnvironmentChannel> channels;
+    if (mIsOpen == false)
+    {
+        return channels;
+    }
+    const bool hasEarthLight = scene.EarthLights.isEmpty() == false;
+    channels.append(
+    {
+        .Name = QStringLiteral("Sun, Moon and sky"),
+        .Value = WorldEarthTimeField::FormatDaysSinceEpoch(GetUtcDays()),
+        .Support = hasEarthLight == true ? Support::Shown : Support::Unavailable,
+        .Detail = hasEarthLight == false
+                      ? QStringLiteral("Set a directional light to Dynamic Celestial → Earth Sun to follow the date.")
+                  : mDayLengthSeconds > 0
+                      ? QStringLiteral("Moves with the World's day–night cycle.")
+                      : QStringLiteral("Stays at this time: the World's day–night cycle is off, as in Play."),
+    });
+    appendWeatherChannels(scene, channels);
+    channels.append(
+    {
+        .Name = QStringLiteral("Wet surfaces"),
+        .Support = Support::NotSimulated,
+        .Detail = QStringLiteral("Rain does not accumulate on surfaces."),
+    });
+    channels.append(
+    {
+        .Name = QStringLiteral("Snow cover and seasonal foliage"),
+        .Support = Support::NotSimulated,
+        .Detail = QStringLiteral("The date moves the Sun but does not change terrain or plants."),
+    });
+    if (scene.GiProbeReceiverIds.isEmpty() == false)
+    {
+        channels.append(
+        {
+            .Name = QStringLiteral("Baked indirect light"),
+            .Support = Support::Unavailable,
+            .Detail = QStringLiteral("The bake keeps the light of the World's saved start."),
+        });
+    }
+    return channels;
+}
+
+void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
+                                                    QList<EnvironmentChannel>& inoutChannels) const
+{
+    using Support = EnvironmentChannelSupport;
+    if (HasWeather() == false)
+    {
+        inoutChannels.append(
+        {
+            .Name = QStringLiteral("Weather"),
+            .Support = Support::Unavailable,
+            .Detail = QStringLiteral("The World has no climate. Add one in the Environment tab."),
+        });
+        return;
+    }
+    const ReadingPosition reading = LocateReading(mSimulation.GetClimate(), mState.Weather.RegionId);
+    weather::WeatherSample sample;
+    weather::CloudDeck deck;
+    if (mSimulation.TrySample(reading.XWorld, reading.ZWorld, sample) != weather::WeatherSimulationStatus::Success ||
+        TryResolvePreviewCloudDeck(mSimulation, deck) == false)
+    {
+        inoutChannels.append(
+        {
+            .Name = QStringLiteral("Weather"),
+            .Support = Support::Unavailable,
+            .Detail = QStringLiteral("The climate cannot be read here. Check its domain in the Environment tab."),
+        });
+        return;
+    }
+    const weather::WeatherConditions conditions = weather::ConvertWeatherChannels(sample.Channels);
+    const bool canDrawClouds = scene.Atmosphere.IsEnabled == true && scene.Atmosphere.Clouds.Weather.IsEnabled == true;
+    const Support cloudSupport = canDrawClouds == true ? Support::Shown : Support::Unavailable;
+    const QString cloudDetail =
+        canDrawClouds == false ? QStringLiteral("Add an Atmosphere to the World to draw its clouds.")
+        : reading.HasClouds == false
+            ? QStringLiteral("Clouds use the weather at the World origin, which is outside this region.")
+            : QString();
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Clouds"),
+        .Value = QStringLiteral("%1% cover, base %2 m")
+                     .arg(deck.Coverage * PERCENT, 0, 'f', 0)
+                     .arg(deck.BaseAboveReferenceMetres, 0, 'f', 0),
+        .Support = cloudSupport,
+        .Detail = cloudDetail,
+    });
+    const bool hasMovement = mClimateProblem.isEmpty() == true;
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Cloud movement"),
+        .Value = hasMovement == false
+                     ? QString()
+                     : FormatNumber(math::Length(mSimulation.GetCloudDisplacementWorld()) / METRES_PER_KILOMETRE, "km"),
+        .Support = hasMovement == true ? cloudSupport : Support::Unavailable,
+        .Detail = hasMovement == true ? cloudDetail : mClimateProblem,
+    });
+    const QString baseDetail = QStringLiteral("Sets the height of the cloud base; not drawn otherwise.");
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Temperature"),
+        .Value = FormatNumber(conditions.TemperatureCelsius, "°C"),
+        .Support = Support::SimulatedOnly,
+        .Detail = baseDetail,
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Humidity"),
+        .Value = FormatNumber(conditions.RelativeHumidity * PERCENT, "%", 0),
+        .Support = Support::SimulatedOnly,
+        .Detail = baseDetail,
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Rain"),
+        .Value = FormatNumber(conditions.PrecipitationMillimetresPerHour, "mm/h"),
+        .Support = Support::SimulatedOnly,
+        .Detail = QStringLiteral("Falling rain is not drawn."),
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Fog"),
+        .Value = FormatNumber(conditions.FogExtinctionPerMetre, "/m", FOG_DECIMALS),
+        .Support = Support::SimulatedOnly,
+        .Detail = QStringLiteral("Climate fog is not drawn."),
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Ground wind"),
+        .Value = FormatWind(conditions.GroundWindWorld),
+        .Support = Support::SimulatedOnly,
+        .Detail = QStringLiteral("Plants and water do not respond to it in the viewport."),
+    });
+}
+} // namespace ludus::editor

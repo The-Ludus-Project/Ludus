@@ -29,6 +29,11 @@ using format::WeatherChannelCodes;
 class EventCollector final
 {
 public:
+    /// Assign ordinals to events that no caller receives.
+    explicit EventCollector(uint64& inoutNextOrdinal) noexcept : mNextOrdinal(inoutNextOrdinal), mIsCountingOnly(true)
+    {
+    }
+
     EventCollector(foundation::BorrowedView<WeatherEvent> outEvents, uint64& inoutNextOrdinal) noexcept
         : mOutEvents(outEvents), mNextOrdinal(inoutNextOrdinal)
     {
@@ -36,6 +41,11 @@ public:
 
     void Emit(uint64 tick, WeatherEventKind kind, uint32 sourceId, uint32 detail) noexcept
     {
+        if (mIsCountingOnly == true)
+        {
+            ++mNextOrdinal;
+            return;
+        }
         if (mCount == mOutEvents.GetSize())
         {
             mHasOverflowed = true;
@@ -68,6 +78,7 @@ private:
     uint64& mNextOrdinal;
     usize mCount = 0;
     bool mHasOverflowed = false;
+    bool mIsCountingOnly = false;
 };
 
 bool TryFindActiveOverride(const WeatherSimulationState& state, uint32 overrideId, usize& outIndex) noexcept
@@ -474,8 +485,11 @@ WeatherSimulationStatus SampleStateWind(const Climate& climate,
     return status;
 }
 
-/// Carry the cloud layer with the wind of the state's tick. Returns false when the displacement cannot represent it.
-bool TryAccumulateCloudDisplacement(const Climate& climate, WeatherSimulationState& inoutState) noexcept
+/// Carry the cloud layer with the wind of the state's tick for a number of ticks. Returns false when the displacement
+/// cannot represent it.
+bool TryAccumulateCloudDisplacement(const Climate& climate,
+                                    WeatherSimulationState& inoutState,
+                                    int64 tickCount = 1) noexcept
 {
     float64 xWorld = 0;
     float64 zWorld = 0;
@@ -484,14 +498,34 @@ bool TryAccumulateCloudDisplacement(const Climate& climate, WeatherSimulationSta
     LUDUS_REQUIRE(SampleState(climate, inoutState, xWorld, zWorld, sample) == WeatherSimulationStatus::Success);
     CloudDisplacementState next;
     const CloudDisplacementState& current = inoutState.CloudDisplacement;
-    if (foundation::TryAdd(current.X, int64{sample.Channels.Get(WeatherChannel::CloudWindX)}, next.X) == false ||
-        foundation::TryAdd(current.Y, int64{sample.Channels.Get(WeatherChannel::CloudWindY)}, next.Y) == false ||
-        foundation::TryAdd(current.Z, int64{sample.Channels.Get(WeatherChannel::CloudWindZ)}, next.Z) == false)
+    if (foundation::TryAdd(current.X, tickCount * sample.Channels.Get(WeatherChannel::CloudWindX), next.X) == false ||
+        foundation::TryAdd(current.Y, tickCount * sample.Channels.Get(WeatherChannel::CloudWindY), next.Y) == false ||
+        foundation::TryAdd(current.Z, tickCount * sample.Channels.Get(WeatherChannel::CloudWindZ), next.Z) == false)
     {
         return false;
     }
     inoutState.CloudDisplacement = next;
     return true;
+}
+
+/// Ticks, at most the given limit, for which every schedule holds the preset it has at the state's tick. The first tick
+/// that is not covered can change weather or emit events, so a replay steps onto it.
+uint64 CountHeldTicks(const Climate& climate, uint64 tick, uint64 limit) noexcept
+{
+    uint64 held = limit;
+    const auto limitToSchedule = [&climate, tick, &held](uint32 scheduleIndex) noexcept {
+        const internal::SchedulePosition position = internal::LocateSchedule(climate, scheduleIndex, tick);
+        const uint32 firstEntry = climate.GetSchedules()[scheduleIndex].FirstEntry;
+        const uint64 holdTicks = climate.GetScheduleEntries()[firstEntry + position.Entry].HoldTicks;
+        const uint64 remaining = position.Offset < holdTicks ? holdTicks - position.Offset : 1;
+        held = remaining < held ? remaining : held;
+    };
+    limitToSchedule(climate.GetHeader().DefaultScheduleIndex);
+    for (const format::WeatherRegionRecord& region : climate.GetRegions())
+    {
+        limitToSchedule(region.ScheduleIndex);
+    }
+    return held;
 }
 
 /// Build the state a preview evaluates.
@@ -575,6 +609,84 @@ WeatherSimulationStatus WeatherSimulation::TryMount(const Climate& climate,
     outSimulation.mClimate = climate;
     outSimulation.mSeed = seed;
     outSimulation.mState = {};
+    return WeatherSimulationStatus::Success;
+}
+
+WeatherSimulationStatus WeatherSimulation::holdStartPreset(const WeatherStart& start) noexcept
+{
+    const auto findRegion = [this](uint32 regionId) noexcept -> const format::WeatherRegionRecord* {
+        for (const format::WeatherRegionRecord& region : mClimate.GetRegions())
+        {
+            if (region.Id == regionId)
+            {
+                return &region;
+            }
+        }
+        return nullptr;
+    };
+    WeatherOverrideCommand command
+    {
+        .OverrideId = WEATHER_START_OVERRIDE_ID,
+        .Priority = WEATHER_START_OVERRIDE_PRIORITY,
+        .PresetId = start.HeldPresetId,
+    };
+    if (start.RegionId != DEFAULT_WEATHER_REGION_ID)
+    {
+        const format::WeatherRegionRecord* regionOrNull = findRegion(start.RegionId);
+        if (regionOrNull == nullptr)
+        {
+            return WeatherSimulationStatus::InvalidArgument;
+        }
+        command.IsGlobal = false;
+        command.FootprintWorld = regionOrNull->BoundsWorld;
+        command.FootprintFeatherMillimetres = regionOrNull->FeatherMillimetres;
+    }
+    const WeatherSimulationStatus validation = internal::ValidateCommand(mClimate, command);
+    if (validation != WeatherSimulationStatus::Success)
+    {
+        return validation;
+    }
+    // The hold is part of the start, not a command of the session, so it has no event.
+    uint64 unusedOrdinal = 0;
+    EventCollector events(unusedOrdinal);
+    ApplyBegin(mClimate, command, 0, mState, events);
+    return WeatherSimulationStatus::Success;
+}
+
+WeatherSimulationStatus WeatherSimulation::TryMountAt(const Climate& climate,
+                                                      uint32 sessionTicksPerSecond,
+                                                      uint64 seed,
+                                                      const WeatherStart& start,
+                                                      WeatherSimulation& outSimulation) noexcept
+{
+    if (start.Tick > MAX_WEATHER_START_TICK)
+    {
+        return WeatherSimulationStatus::InvalidArgument;
+    }
+    WeatherSimulation simulation;
+    WeatherSimulationStatus status = TryMount(climate, sessionTicksPerSecond, seed, simulation);
+    if (status == WeatherSimulationStatus::Success && start.HeldPresetId != 0)
+    {
+        status = simulation.holdStartPreset(start);
+    }
+    if (status != WeatherSimulationStatus::Success)
+    {
+        return status;
+    }
+    WeatherSimulationState& state = simulation.mState;
+    EventCollector events(state.NextEventOrdinal);
+    while (state.Tick < start.Tick)
+    {
+        // Weather is constant while every schedule holds, so those ticks add the same wind and emit nothing.
+        const uint64 held = CountHeldTicks(simulation.mClimate, state.Tick, start.Tick - state.Tick);
+        if (TryAccumulateCloudDisplacement(simulation.mClimate, state, static_cast<int64>(held)) == false)
+        {
+            return WeatherSimulationStatus::TickOverflow;
+        }
+        state.Tick += held - 1;
+        StepTick(simulation.mClimate, state, events);
+    }
+    outSimulation = foundation::Move(simulation);
     return WeatherSimulationStatus::Success;
 }
 
