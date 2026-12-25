@@ -1,7 +1,7 @@
-"""Headless H3 human export through `ludus_export_human`, and its import with `ludus-cook scene import`.
+"""Headless H3 human and H4 hair export through `ludus_export_human`, and import with `ludus-cook scene import`.
 
 CTest supplies LUDUS_COOK and LUDUS_EXPORT_HUMAN (the two executables) and LUDUS_CHARACTER_SCENES (the directory that
-holds the neutral-human sources and the generated-human World).
+holds the neutral-human sources and the generated Worlds).
 """
 
 import json
@@ -15,6 +15,8 @@ import unittest
 FACE = "faces/a.json"
 TEXTURES = {"skin-color.png", "skin-roughness.png", "skin-normal.png", "eye-left.png", "eye-right.png"}
 SLOTS = ["Skin", "Eye left", "Eye right", "Teeth", "Gums"]
+HAIR_SLOTS = ["Hair", "Brows", "Lashes", "Facial hair"]
+HAIR = ("--hair", "hairstyles/cropped-beard.json")
 PROJECT = {
     "version": 1,
     "name": "Human Export",
@@ -147,10 +149,88 @@ class HumanExportTests(unittest.TestCase):
         (broken / FACE).write_text('{"schema": 1, "controls": {"smile": 1}}')
         reject("ludus_inspect_human", f"--face {FACE}")
 
+    def test_hair_adds_parts_and_leaves_the_face_unchanged(self):
+        bare = self.require_export(self.root / "bare", "appearances/marked.json")
+        haired = self.require_export(self.root / "haired", "appearances/marked.json", *HAIR)
+        self.assertEqual(set(haired) - set(bare), {"hair-strands.png"})
+        self.assertEqual({name for name in bare if bare[name] != haired[name]},
+                         {"human.bin", "human.gltf", "appearance.json"})
+        self.assertTrue(haired["human.bin"].startswith(bare["human.bin"]))
+        record = json.loads(haired["appearance.json"])
+        hair = record.pop("hair")
+        self.assertEqual(record, json.loads(bare["appearance.json"]))
+        self.assertEqual([region["slot"] for region in hair["regions"]], HAIR_SLOTS)
+        for region in hair["regions"]:
+            self.assertEqual([fit["pose"] for fit in region["fits"]], ["neutral", "blink", "jaw-open"])
+            for fit in region["fits"]:
+                for name, limit in region["limits"].items():
+                    reached = max(fit[name].values()) if name == "silhouetteMetres" else fit[name]
+                    self.assertLessEqual(reached, limit, f"{region['region']} {fit['pose']} {name}")
+        scene = json.loads(haired["human.gltf"])
+        self.assertEqual([mesh["name"] for mesh in scene["meshes"]], SLOTS + HAIR_SLOTS)
+        for material, region in zip(scene["materials"][len(SLOTS):], hair["regions"], strict=True):
+            self.assertEqual(material["alphaMode"], "MASK")
+            self.assertIs(material["doubleSided"], True)
+            self.assertEqual(material["alphaCutoff"], hair["alphaCutoff"])
+            shading = material["pbrMetallicRoughness"]
+            self.assertEqual(shading["baseColorFactor"], [*region["baseColor"], 1])
+            self.assertEqual(scene["images"][shading["baseColorTexture"]["index"]]["uri"], "hair-strands.png")
+
+    def test_a_dye_edit_changes_factors_and_no_geometry(self):
+        brown = self.require_export(self.root / "brown", "appearances/marked.json", *HAIR)
+        grey = self.require_export(
+            self.root / "grey", "appearances/marked.json", "--hair", "hairstyles/cropped-beard-grey.json")
+        self.assertEqual({name for name in brown if brown[name] != grey[name]}, {"human.gltf", "appearance.json"})
+        before, after = (json.loads(files["appearance.json"])["hair"] for files in (brown, grey))
+        for left, right in zip(before["regions"], after["regions"], strict=True):
+            changed = {key for key in left if left[key] != right[key]}
+            self.assertLessEqual(changed, {"dye", "baseColor", "roughness"})
+        self.assertNotEqual(before["regions"][0]["dye"], after["regions"][0]["dye"])
+
+    def test_an_excluded_region_is_recorded_and_exports_no_part(self):
+        files = self.require_export(self.root / "bob", "appearances/marked.json", "--hair", "hairstyles/bob.json")
+        regions = json.loads(files["appearance.json"])["hair"]["regions"]
+        self.assertEqual(regions[-1], {"region": "facial-hair", "excluded": True})
+        self.assertIs(regions[0]["locked"], True)
+        meshes = json.loads(files["human.gltf"])["meshes"]
+        self.assertEqual([mesh["name"] for mesh in meshes], SLOTS + HAIR_SLOTS[:-1])
+
+    def test_a_locked_style_that_does_not_fit_the_hairline_keeps_the_previous_files(self):
+        output = self.root / "art"
+        accepted = self.require_export(output, "appearances/marked.json", *HAIR)
+        result = self.export(output, "appearances/marked.json", "--hair", "hairstyles/receding-bob.json")
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, text)
+        for part in ("'bob' covers the temples", "Set hairline to 'full'", "'bob' is locked", "was not changed"):
+            self.assertIn(part, text)
+        files = {path.name: path.read_bytes() for path in output.iterdir() if not path.name.startswith(".")}
+        self.assertEqual(files, accepted)
+
+    def test_a_blink_moves_the_lashes_and_not_the_scalp_hair(self):
+        def read_parts(files):
+            scene = json.loads(files["human.gltf"])
+            parts = {}
+            for node in scene["nodes"][:len(scene["meshes"])]:
+                accessor = scene["meshes"][node["mesh"]]["primitives"][0]["attributes"]["POSITION"]
+                view = scene["bufferViews"][scene["accessors"][accessor]["bufferView"]]
+                start = view["byteOffset"]
+                data = files["human.bin"][start:start + view["byteLength"]]
+                parts[node["name"]] = (node["translation"], data)
+            return parts
+
+        rest = read_parts(self.require_export(self.root / "rest", "appearances/marked.json", *HAIR))
+        blink = read_parts(self.require_export(
+            self.root / "blink", "appearances/marked.json", *HAIR, "--pose", "poses/blink.json"))
+        moved = {name for name in rest if rest[name] != blink[name]}
+        self.assertIn("Lashes", moved)
+        self.assertNotIn("Hair", moved)
+
     def test_usage(self):
-        result = subprocess.run([self.exporter], capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("usage: ludus_export_human", result.stdout + result.stderr)
+        base = [self.exporter, str(self.human), FACE, "appearances/marked.json", str(self.root)]
+        for arguments in ([self.exporter], [*base, "--hair"], [*base, "--wig", "x"], [*base, *HAIR, *HAIR]):
+            result = subprocess.run(arguments, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 2, arguments)
+            self.assertIn("usage: ludus_export_human", result.stdout + result.stderr)
 
     def assert_close(self, stored, fresh, path=""):
         """Compare records; digests identify the committed bytes, which may round differently on another platform."""

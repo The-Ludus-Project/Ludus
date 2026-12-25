@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "hair": "ludus/neutral-adult/hair",
+  "revision": 1,
+  "family": "ludus/neutral-adult",
+  "familyRevision": 1,
+  "face": "ludus/neutral-adult/face",
+  "faceRevision": 1,
+  "surface": "ludus/neutral-adult/surface",
+  "surfaceRevision": 1,
+  "surfaceMeshSha256": "b095dcd29ecd4c1b3ce353ecc1238d6ce29c08616a08a53e220b1846430c7c75",
+  "attribution": "Original Ludus mannequin hair and strand maps, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "maps": {
+    "hair-coverage": {"file": "maps/hair-coverage.pgm", "uvRevision": "strand-strips-v1", "encoding": "linear", "size": 256, "channels": 1, "sha256": "81708478b6445141db5c769b1a5c0f4abbc7376ce52e7d8885ccc69fbdfe3262"},
+    "hair-shade": {"file": "maps/hair-shade.pgm", "uvRevision": "strand-strips-v1", "encoding": "srgb", "size": 256, "channels": 1, "sha256": "ec2b583d0a8413de1fd9533d19c7c413e8c82b9f95d70abdbb1c7bef0c78764f"}
+  },
+  "strands": {"coverageMap": "hair-coverage", "shadeMap": "hair-shade", "uvRevision": "strand-strips-v1", "alphaCutoff": 0.5},
+  "coverageOrder": ["crown", "front", "temples", "sides", "back", "brows", "upper-lids", "lip", "cheeks", "jaw", "sideburns"],
+  "coverage": {
+    "crown": [562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595, 596, 597],
+    "front": [538, 539, 541, 559, 560, 561],
+    "temples": [540, 558],
+    "sides": [505, 506, 515, 516, 523, 524, 533, 534, 542, 543, 544, 545, 554, 555, 556, 557],
+    "back": [466, 467, 468, 469, 470, 471, 472, 473, 488, 489, 490, 491, 492, 493, 494, 495, 507, 508, 509, 510, 511, 512, 513, 514, 525, 526, 527, 528, 529, 530, 531, 532, 546, 547, 548, 549, 550, 551, 552, 553],
+    "brows": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 520, 537],
+    "upper-lids": [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155],
+    "lip": [172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 193, 501],
+    "cheeks": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 502, 503, 519],
+    "jaw": [183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 458, 459, 460, 461, 462, 463, 464, 465, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 496, 497, 498, 499, 500],
+    "sideburns": [504, 517, 518, 521, 522, 535, 536]
+  },
+  "hairlineOrder": ["full", "receding"],
+  "hairlines": {
+    "full": {"excludes": []},
+    "receding": {"excludes": ["temples"]}
+  },
+  "partOrder": ["cropped", "bob", "natural-brows", "fine-brows", "short-lashes", "long-lashes", "short-beard", "full-beard"],
+  "parts": {
+    "cropped": {"file": "hair/cropped.json", "region": "scalp", "revision": 1, "coverage": ["front", "crown", "sides", "back"], "conflicts": [], "sha256": "6354ec4fc1deaad92840779054e324c7543b415e6b464f5094c90bda577b8833"},
+    "bob": {"file": "hair/bob.json", "region": "scalp", "revision": 1, "coverage": ["front", "temples", "crown", "sides", "back", "brows", "sideburns"], "conflicts": ["full-beard"], "sha256": "4f8947cefb0aa9974902a59012705a13be333ea878f116ce1540e496aa80e5d9"},
+    "natural-brows": {"file": "hair/natural-brows.json", "region": "brows", "revision": 1, "coverage": ["brows"], "conflicts": [], "sha256": "42cac2f56ebae9d95fdb33f7a4eb214ebe3b1c9bfd43b5928661b7ec327d24e0"},
+    "fine-brows": {"file": "hair/fine-brows.json", "region": "brows", "revision": 1, "coverage": ["brows"], "conflicts": [], "sha256": "7d4c9c938ff36ef5e46e31b6ecc58e852a3b8f42001413b09269fa664adc4897"},
+    "short-lashes": {"file": "hair/short-lashes.json", "region": "lashes", "revision": 1, "coverage": ["upper-lids"], "conflicts": [], "sha256": "0a809e44adecc74b1ed3cb3734e7c21e5a3ed62869c21c42d40d5135c183e8cb"},
+    "long-lashes": {"file": "hair/long-lashes.json", "region": "lashes", "revision": 1, "coverage": ["upper-lids"], "conflicts": [], "sha256": "7f6b8f7eb42d22426aa3006c4ec098a188d17061f71df73e2904bcf0d34da9d4"},
+    "short-beard": {"file": "hair/short-beard.json", "region": "facial-hair", "revision": 1, "coverage": ["lip", "cheeks", "jaw"], "conflicts": [], "sha256": "11012e85a355465c9bf6fadb93f24f186fa621b148fd38cf0bf6e96343830dba"},
+    "full-beard": {"file": "hair/full-beard.json", "region": "facial-hair", "revision": 1, "coverage": ["lip", "cheeks", "jaw", "sideburns", "sides"], "conflicts": ["bob"], "sha256": "15f5c910598bed436766982f4476d29ca05fc41d7ace86139703733815adadf1"}
+  },
+  "dyeOrder": ["black", "brown", "auburn", "blonde", "grey"],
+  "dyes": {
+    "black": {"baseColor": [0.018, 0.014, 0.012], "roughness": 0.34},
+    "brown": {"baseColor": [0.105, 0.052, 0.028], "roughness": 0.38},
+    "auburn": {"baseColor": [0.26, 0.075, 0.028], "roughness": 0.38},
+    "blonde": {"baseColor": [0.52, 0.34, 0.15], "roughness": 0.42},
+    "grey": {"baseColor": [0.38, 0.37, 0.355], "roughness": 0.46}
+  },
+  "tolerances": {
+    "scalp": {"maximumRootGapMetres": 0.001, "maximumRootPenetrationMetres": 0.002, "maximumCardPenetrationMetres": 0.002, "maximumEyePenetrationMetres": 0.0, "maximumSilhouetteMetres": 0.03},
+    "brows": {"maximumRootGapMetres": 0.0005, "maximumRootPenetrationMetres": 0.001, "maximumCardPenetrationMetres": 0.001, "maximumEyePenetrationMetres": 0.0, "maximumSilhouetteMetres": 0.006},
+    "lashes": {"maximumRootGapMetres": 0.0005, "maximumRootPenetrationMetres": 0.00075, "maximumCardPenetrationMetres": 0.001, "maximumEyePenetrationMetres": 0.0005, "maximumSilhouetteMetres": 0.015},
+    "facial-hair": {"maximumRootGapMetres": 0.001, "maximumRootPenetrationMetres": 0.002, "maximumCardPenetrationMetres": 0.002, "maximumEyePenetrationMetres": 0.0, "maximumSilhouetteMetres": 0.02}
+  }
+}
