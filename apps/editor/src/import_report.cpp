@@ -16,6 +16,8 @@ namespace
 namespace format = content::scene_format;
 /// Reports written before the cooked format version was recorded describe version 4 bundles.
 constexpr foundation::int64 UNRECORDED_SCENE_FORMAT_VERSION = format::VERSION_4;
+/// Unit of the report's voxel cell size.
+constexpr foundation::float64 MICROMETRES_PER_METRE = 1000000.0;
 
 [[nodiscard]] QString FormatCount(const QJsonObject& object, const QString& key)
 {
@@ -48,6 +50,21 @@ constexpr foundation::int64 UNRECORDED_SCENE_FORMAT_VERSION = format::VERSION_4;
                           FormatCount(source, QStringLiteral("vertices")),
                           FormatCount(source, QStringLiteral("materials")),
                           FormatCount(source, QStringLiteral("textures"))));
+    const QJsonObject voxels = report.value(QStringLiteral("voxels")).toObject();
+    if (voxels.isEmpty() == false)
+    {
+        const QJsonArray size = voxels.value(QStringLiteral("size")).toArray();
+        const foundation::float64 cellMetres =
+            voxels.value(QStringLiteral("cell_size_micrometres")).toDouble() / MICROMETRES_PER_METRE;
+        lines.append(QStringLiteral("Voxels: %1 × %2 × %3 cells of %4 m, %5 exposed faces in %6 of %7 chunks")
+                         .arg(QString::number(size.at(0).toInteger()),
+                              QString::number(size.at(1).toInteger()),
+                              QString::number(size.at(2).toInteger()),
+                              QString::number(cellMetres),
+                              FormatCount(voxels, QStringLiteral("faces")),
+                              FormatCount(voxels, QStringLiteral("chunks_with_faces")),
+                              FormatCount(voxels, QStringLiteral("chunks"))));
+    }
     lines.append(QStringLiteral("Source lights: %1 area (emissive), %2 environment, %3 punctual/other")
                      .arg(FormatCount(lights, QStringLiteral("area")),
                           FormatCount(lights, QStringLiteral("infinite")),
@@ -160,11 +177,13 @@ ImportSource SplitImportSource(const QString& path)
 
 QString DescribeImportReport(const QJsonObject& report)
 {
-    // pbrt-best-effort-v1, gltf-best-effort-v1, obj-best-effort-v1 and ludus-scene-v1 share one report schema.
+    // pbrt-best-effort-v1, gltf-best-effort-v1, obj-best-effort-v1, ludus-scene-v1 and voxel-chunk-mesh-v1 share
+    // one report schema.
     const QString importer = report.value(QStringLiteral("importer")).toString();
-    return importer.endsWith(QStringLiteral("-best-effort-v1")) == true || importer == QStringLiteral("ludus-scene-v1")
-               ? DescribeBestEffortReport(report)
-               : DescribeReferenceReport(report);
+    const bool isBestEffort = importer.endsWith(QStringLiteral("-best-effort-v1")) == true ||
+                              importer == QStringLiteral("ludus-scene-v1") ||
+                              importer == QStringLiteral("voxel-chunk-mesh-v1");
+    return isBestEffort == true ? DescribeBestEffortReport(report) : DescribeReferenceReport(report);
 }
 
 QString DescribeImportOptions(const QJsonValue& options)

@@ -129,13 +129,14 @@ LevelWorkspace::LevelWorkspace(const ToolingPaths& tooling, QWidget* parent) : Q
         }
     });
     connect(mImportButton, &QPushButton::clicked, this, [this]() {
-        const QString file =
-            QFileDialog::getOpenFileName(this,
-                                         QStringLiteral("Import scene"),
-                                         {},
-                                         QStringLiteral("Scenes (*.pbrt *.gltf *.glb *.obj *.luscene.json);;PBRT v4 "
-                                                        "(*.pbrt);;glTF 2.0 (*.gltf *.glb);;Wavefront OBJ "
-                                                        "(*.obj);;Ludus scene (*.luscene.json)"));
+        const QString file = QFileDialog::getOpenFileName(
+            this,
+            QStringLiteral("Import scene"),
+            {},
+            QStringLiteral("Scenes (*.pbrt *.gltf *.glb *.obj *.luscene.json *.vox *.luvox.json);;PBRT v4 "
+                           "(*.pbrt);;glTF 2.0 (*.gltf *.glb);;Wavefront OBJ "
+                           "(*.obj);;Ludus scene (*.luscene.json);;Voxels "
+                           "(*.vox *.luvox.json)"));
         if (file.isEmpty() == false)
         {
             PreviewSource_ = file;

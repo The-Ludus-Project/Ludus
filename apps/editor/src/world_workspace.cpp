@@ -1169,13 +1169,14 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     worldMenu->findChild<QAction*>(QStringLiteral("worldImportSceneAction"))->setMenu(importChoices);
 #else
     connect(Import_, &QPushButton::clicked, this, [this]() {
-        const QString source =
-            QFileDialog::getOpenFileName(this,
-                                         QStringLiteral("Import scene"),
-                                         {},
-                                         QStringLiteral("Scenes (*.pbrt *.gltf *.glb *.obj *.luscene.json);;PBRT v4 "
-                                                        "(*.pbrt);;glTF 2.0 (*.gltf *.glb);;Wavefront OBJ "
-                                                        "(*.obj);;Ludus scene (*.luscene.json)"));
+        const QString source = QFileDialog::getOpenFileName(
+            this,
+            QStringLiteral("Import scene"),
+            {},
+            QStringLiteral("Scenes (*.pbrt *.gltf *.glb *.obj *.luscene.json *.vox *.luvox.json);;PBRT v4 "
+                           "(*.pbrt);;glTF 2.0 (*.gltf *.glb);;Wavefront OBJ "
+                           "(*.obj);;Ludus scene (*.luscene.json);;Voxels "
+                           "(*.vox *.luvox.json)"));
         if (source.isEmpty() == false)
         {
             mReimportId.clear();

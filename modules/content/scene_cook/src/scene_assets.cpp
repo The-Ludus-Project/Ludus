@@ -4750,6 +4750,8 @@ struct RoutedCook final
             return "Wavefront OBJ (best effort)";
         case SceneSourceFormat::LudusScene:
             return "Ludus scene source";
+        case SceneSourceFormat::Voxel:
+            return "Voxel asset (chunk meshes)";
         case SceneSourceFormat::Pbrt:
         case SceneSourceFormat::Unknown:
             break;

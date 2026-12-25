@@ -136,6 +136,22 @@ TEST_CASE("import previews list source and cooked counts, budget and fallbacks",
     CHECK(ludusSceneText.contains(QStringLiteral("Importer: ludus-scene-v1 (louvre-at-wall.luscene.json)")) == true);
     CHECK(ludusSceneText.contains(QStringLiteral("2.0 MiB of 64.0 MiB")) == true);
 
+    // Voxel imports add their grid, whose cell size the report states because .vox files carry none.
+    QJsonObject voxels = MakeBestEffortReport(false);
+    voxels.insert(QStringLiteral("importer"), QStringLiteral("voxel-chunk-mesh-v1"));
+    voxels.insert(QStringLiteral("entry"), QStringLiteral("castle.vox"));
+    voxels.insert(QStringLiteral("voxels"),
+                  QJsonObject{{QStringLiteral("size"), QJsonArray{40, 32, 20}},
+                              {QStringLiteral("cell_size_micrometres"), 100000},
+                              {QStringLiteral("chunks"), 12},
+                              {QStringLiteral("chunks_with_faces"), 9},
+                              {QStringLiteral("faces"), 4321}});
+    const QString voxelText = DescribeImportReport(voxels);
+    CHECK(voxelText.contains(QStringLiteral("Importer: voxel-chunk-mesh-v1 (castle.vox)")) == true);
+    CHECK(voxelText.contains(
+              QStringLiteral("Voxels: 40 × 32 × 20 cells of 0.1 m, 4321 exposed faces in 9 of 12 chunks")) == true);
+    CHECK(gltfText.contains(QStringLiteral("Voxels:")) == false);
+
     // Version 5 reports show the import profile's limits.
     QJsonObject imported = MakeBestEffortReport(false);
     QJsonObject cooked = imported.value(QStringLiteral("cooked")).toObject();
