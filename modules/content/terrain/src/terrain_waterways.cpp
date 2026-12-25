@@ -3,6 +3,7 @@
 
 #include <ludus/content/terrain/terrain_waterways.h>
 
+#include "internal/terrain_grid.h"
 #include "internal/terrain_river_profile.h"
 #include "internal/terrain_shore.h"
 
@@ -23,8 +24,11 @@ using foundation::Move;
 using foundation::core::float64;
 using internal::ComputeRiverSection;
 using internal::ComputeRiverSectionTarget;
+using internal::GetNearestSample;
 using internal::GetRiverWindow;
 using internal::GetSampleDistanceMetres;
+using internal::GetSamplePosition;
+using internal::IsInsideGrid;
 using internal::IsRiverChannel;
 using internal::RiverSection;
 using internal::RiverWindow;
@@ -43,35 +47,6 @@ template <typename ElementType>
 [[nodiscard]] BorrowedView<ElementType> MutableView(Array<ElementType>& inoutValues) noexcept
 {
     return {inoutValues.GetData(), inoutValues.GetSize()};
-}
-
-[[nodiscard]] math::Vector2 GetSamplePosition(const TerrainFieldGrid& grid, uint32 sample) noexcept
-{
-    const uint32 row = sample / grid.Columns;
-    return {static_cast<float32>(sample % grid.Columns) * grid.SpacingXMetres,
-            static_cast<float32>(row) * grid.SpacingZMetres};
-}
-
-[[nodiscard]] bool IsInsideGrid(const TerrainFieldGrid& grid, math::Vector2 positionMetres) noexcept
-{
-    return math::IsFinite(positionMetres.X) == true && math::IsFinite(positionMetres.Y) == true &&
-           positionMetres.X >= 0 && positionMetres.Y >= 0 &&
-           positionMetres.X <= static_cast<float32>(grid.Columns - 1) * grid.SpacingXMetres &&
-           positionMetres.Y <= static_cast<float32>(grid.Rows - 1) * grid.SpacingZMetres;
-}
-
-/// Nearest index along one axis for a coordinate inside the grid; halves round up.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a coordinate and the spacing it is measured in.
-[[nodiscard]] uint32 GetNearestAxisSample(float32 positionMetres, float32 spacingMetres, uint32 count) noexcept
-{
-    const float64 index = static_cast<float64>(positionMetres) / static_cast<float64>(spacingMetres);
-    return math::Min(static_cast<uint32>(math::Floor(math::Max(index, 0.0) + 0.5)), count - 1);
-}
-
-[[nodiscard]] uint32 GetNearestSample(const TerrainFieldGrid& grid, math::Vector2 positionMetres) noexcept
-{
-    return GetNearestAxisSample(positionMetres.Y, grid.SpacingZMetres, grid.Rows) * grid.Columns +
-           GetNearestAxisSample(positionMetres.X, grid.SpacingXMetres, grid.Columns);
 }
 
 [[nodiscard]] bool AreConstraintsValid(const TerrainFieldGrid& grid,

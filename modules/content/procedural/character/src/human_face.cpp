@@ -119,16 +119,6 @@ bool IsAccepted(const HumanFaceMeasurements& measurements, const HumanFaceQualit
            IsFinite(quality.MinimumAreaRatio) == true && IsFinite(quality.MaximumAnchorDrift) == true;
 }
 
-GenerationDigest DigestPositions(const Array<Vector3d>& points) noexcept
-{
-    GenerationByteWriter positions;
-    for (const Vector3d& point : points)
-    {
-        WriteVector(point, positions);
-    }
-    return positions.HasFailed() == true ? GenerationDigest{} : positions.ComputeDigest();
-}
-
 // Identity product: parameter digest, vertex count, topology, positions digest, positions, features, measurements and
 // quality. The positions digest sits at a fixed offset so the pose test stage can compare it.
 bool TryReadIdentity(const GenerationStage& stage, Input product, HumanFace& outFace) noexcept
@@ -202,19 +192,6 @@ void WriteIdentity(const GenerationStage& stage,
     }
     WriteMeasurements(MeasureFace(model, surface), outProduct);
     WriteQuality(quality, outProduct);
-}
-
-// The identity values with the expression slots of expressions. Both are full control arrays in controlOrder then
-// expressionOrder; only the slot ranges differ.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the identity comes first, as in every face control array.
-FaceValues WithExpressions(const FaceModel& model, const FaceValues& identity, const FaceValues& expressions) noexcept
-{
-    FaceValues values = identity;
-    for (usize i = model.IdentityCount; i < model.Controls.GetSize(); ++i)
-    {
-        values[i] = expressions[i];
-    }
-    return values;
 }
 
 // Shapes the identity with every expression at zero and checks it at the neutral expression: lids open, lips sealed.
@@ -570,39 +547,6 @@ void WriteDefinitionParameters(const FamilyModel& family,
     outWriter.WriteUInt64(model.Revision);
 }
 
-/// Parsed inputs shared by the cook and the transient pose.
-struct FaceInputs final
-{
-    FamilyModel Family;
-    FaceModel Model;
-    FaceValues Identity{};
-};
-
-GenerationStatus
-TryReadInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept
-{
-    GenerationStatus status = TryReadFamily(inputs.Family, inputs.Mesh, outInputs.Family);
-    if (status != GenerationStatus::Success)
-    {
-        outReport.Document = HumanFaceDocument::Family;
-        outReport.Issue = status == GenerationStatus::InvalidInput || status == GenerationStatus::ConstraintFailed
-                              ? HumanFaceIssue::InvalidDocument
-                              : HumanFaceIssue::None;
-        return status;
-    }
-    status = TryReadFace(inputs.Face, inputs.Targets, outInputs.Family, outInputs.Model, outReport);
-    if (status != GenerationStatus::Success)
-    {
-        return status;
-    }
-    FaceRequest recipe;
-    status = TryReadFaceRequest(inputs.Recipe, HumanFaceDocument::Recipe, outInputs.Model, recipe, outReport);
-    if (status == GenerationStatus::Success)
-    {
-        outInputs.Identity = recipe.Values;
-    }
-    return status;
-}
 } // namespace
 
 foundation::math::Vector3d ProjectHumanFacePoint(foundation::math::Vector3d point, HumanFaceCamera camera) noexcept
@@ -626,7 +570,7 @@ GenerationStatus TryCookHumanFace(const HumanFaceInputs& inputs,
 {
     HumanFaceReport report;
     FaceInputs parsed;
-    GenerationStatus status = TryReadInputs(inputs, parsed, report);
+    GenerationStatus status = TryReadFaceInputs(inputs, parsed, report);
     if (status != GenerationStatus::Success)
     {
         outReport = report;
@@ -741,7 +685,7 @@ GenerationStatus TryPoseHumanFace(const HumanFaceInputs& inputs,
 {
     HumanFaceReport report;
     FaceInputs parsed;
-    GenerationStatus status = TryReadInputs(inputs, parsed, report);
+    GenerationStatus status = TryReadFaceInputs(inputs, parsed, report);
     FaceRequest expressions;
     if (status == GenerationStatus::Success)
     {

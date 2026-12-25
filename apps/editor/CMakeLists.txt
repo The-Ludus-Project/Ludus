@@ -1087,6 +1087,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
+    src/internal/world_terrain_route_editor.h
+    src/world_terrain_route_editor.cpp
+    src/internal/world_terrain_routes.h
+    src/world_terrain_routes.cpp
     src/internal/world_terrain_water_editor.h
     src/world_terrain_water_editor.cpp
     src/internal/world_terrain_waterways.h
@@ -1437,16 +1441,26 @@ if(NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report)
     list(APPEND editor_application_objects ludus_editor_problem_report)
 endif()
-# Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
+# Tools > Biome Definitions and Tools > Wildlife Habitat: biome (EG1) and habitat (WB08) sources checked, planned and
+# saved by Ludus::ProceduralBiome.
 if(NOT EMSCRIPTEN)
     ludus_editor_add_objects(ludus_editor_ui_settings src/internal/ui_workflow.h src/ui_workflow.cpp
         "${PROJECT_SOURCE_DIR}/examples/ui-settings/panel.cpp")
     target_include_directories(ludus_editor_ui_settings PRIVATE "${PROJECT_SOURCE_DIR}/examples/ui-settings")
     target_link_libraries(ludus_editor_ui_settings PUBLIC Qt6::Widgets Ludus::UiAuthoring Ludus::FoundationMath)
     list(APPEND editor_application_objects ludus_editor_ui_settings)
-    ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
-    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
+    ludus_editor_add_objects(ludus_editor_biome
+        src/internal/biome_files.h src/biome_files.cpp
+        src/internal/biome_workflow.h src/biome_workflow.cpp
+        src/internal/habitat_planning.h src/habitat_planning.cpp
+        src/internal/habitat_report.h src/habitat_report.cpp
+        src/internal/habitat_map_view.h src/habitat_map_view.cpp
+        src/internal/habitat_workflow.h src/habitat_workflow.cpp)
+    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers
+        Ludus::FoundationMath)
     list(APPEND editor_application_objects ludus_editor_biome)
+    target_sources(ludus_editor_application PRIVATE src/main_window_habitat.cpp)
+    target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
     # Tools > Environment Packs: LA4 packs resolved and installed by Ludus::EnvironmentPack.
     ludus_editor_add_objects(ludus_editor_environment_packs
         src/internal/environment_pack_workflow.h src/environment_pack_workflow.cpp)
@@ -1814,7 +1828,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_biome)
-        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp)
         target_include_directories(ludus_editor_biome_tests PRIVATE src)
         target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
@@ -1900,6 +1914,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_terrain_stroke_tests.cpp
+        tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
         tests/world_aperture_tests.cpp
         tests/graph_bindings_tests.cpp

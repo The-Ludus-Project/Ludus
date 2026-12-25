@@ -584,6 +584,8 @@ add_subdirectory(modules/content/procedural/biome)
 add_subdirectory(modules/content/procedural/climate)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
 add_subdirectory(modules/content/procedural/architecture)
+# Stored-block PNG encoder shared by the human exporter and sequence capture.
+add_subdirectory(modules/content/png)
 add_subdirectory(modules/content/procedural/character)
 # Persistent procedural generation cache store on Content's file adapter (P1).
 add_subdirectory(modules/content/procedural/storage)

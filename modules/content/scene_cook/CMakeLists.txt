@@ -39,6 +39,8 @@ add_executable(ludus_cook
     tool/biome_command.cpp
     tool/biome_command_io.cpp
     tool/biome_classify_command.cpp
+    tool/environment_inputs.cpp
+    tool/habitat_command.cpp
     tool/pack_command.cpp
     tool/tool_output.cpp)
 set_target_properties(ludus_cook PROPERTIES OUTPUT_NAME ludus-cook)
@@ -60,8 +62,8 @@ if(LUDUS_BUILD_TESTS)
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/scenes/specular_transport/prepare.py"
             --cook "$<TARGET_FILE:ludus_cook>")
     set_tests_properties(ludus_scene_bundle_tests PROPERTIES LABELS "unit;content")
-    # Headless EG1 biome workflow (check, canonical format, schema upgrade and digests) and EG2 classification and
-    # inspection of the terrain and climates that the fixture tool cooks.
+    # Headless EG1 biome workflow (check, canonical format, schema upgrade and digests) and EG2 classification,
+    # inspection and WB08 habitat plans of the terrain and climates that the fixture tool cooks.
     add_executable(ludus_biome_cli_fixtures tests/biome_cli_fixtures.cpp)
     target_link_libraries(ludus_biome_cli_fixtures PRIVATE Ludus::Content Ludus::ContentTerrain Ludus::ContentWeather)
     ludus_apply_project_defaults(ludus_biome_cli_fixtures)
@@ -69,6 +71,12 @@ if(LUDUS_BUILD_TESTS)
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/biome_cli_tests.py")
     set_tests_properties(ludus_biome_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
         ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_BIOME_CLI_FIXTURES=$<TARGET_FILE:ludus_biome_cli_fixtures>;LUDUS_BIOME_MODULE=${PROJECT_SOURCE_DIR}/modules/content/procedural/biome")
+
+    # H3 human export through ludus_export_human, then `ludus-cook scene import` of a pigment-only edit.
+    add_test(NAME ludus_human_export_tests
+        COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/human_export_tests.py")
+    set_tests_properties(ludus_human_export_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 180
+        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_EXPORT_HUMAN=$<TARGET_FILE:ludus_export_human>;LUDUS_CHARACTER_SCENES=${PROJECT_SOURCE_DIR}/tests/scenes/characters")
 
     # Headless LA4 pack workflow: library check, resolution, installation, rejection and override.
     add_test(NAME ludus_environment_pack_cli_tests

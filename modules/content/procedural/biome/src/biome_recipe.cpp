@@ -2,6 +2,7 @@
 #include <ludus/content/procedural/biome/biome_classification.h>
 #include <ludus/content/procedural/biome/biome_source.h>
 
+#include "internal/biome_findings.h"
 #include "internal/biome_json.h"
 #include "internal/biome_recipe_order.h"
 #include "internal/biome_text.h"
@@ -17,74 +18,9 @@ using namespace biome_json;
 using foundation::BorrowedView;
 
 constexpr std::string_view CONSTRAINT_KIND_NAMES = "lock, exclude";
-/// Elements of a constraint corner: [x, z] in World metres.
-constexpr usize CORNER_ELEMENTS = 2;
 /// Bounds of a constraint priority.
 constexpr float64 MINIMUM_PRIORITY = -2147483648.0;
 constexpr float64 MAXIMUM_PRIORITY = 2147483647.0;
-
-/// Reports findings of one recipe; keeps the first MAX_BIOME_DIAGNOSTICS and counts the rest.
-class RecipeFindings final
-{
-public:
-    // NOLINTBEGIN(bugprone-easily-swappable-parameters): property, message and next step are distinct named texts.
-    void Report(BiomeDiagnosticCode code,
-                std::string_view property,
-                std::string_view message,
-                std::string_view nextStep) noexcept
-    // NOLINTEND(bugprone-easily-swappable-parameters)
-    {
-        if (mFindings.Items.GetSize() >= MAX_BIOME_DIAGNOSTICS)
-        {
-            ++mFindings.OmittedCount;
-            return;
-        }
-        BiomeDiagnostic diagnostic{};
-        diagnostic.Code = code;
-        diagnostic.Target = BiomePropertyKind::Recipe;
-        AppendBiomeText(diagnostic.Property, property);
-        BiomeMessageBuffer text{};
-        AppendBiomeText(text, message);
-        SetBiomeMessage(diagnostic.Message, text);
-        BiomeMessageBuffer repair{};
-        AppendBiomeText(repair, nextStep);
-        SetBiomeMessage(diagnostic.Repair.Description, repair);
-        mHasFailed = mFindings.Items.TryAdd(diagnostic) == false || mHasFailed == true;
-    }
-
-    [[nodiscard]] BiomeStatus Finish(BiomeDiagnostics& outDiagnostics) noexcept
-    {
-        if (mHasFailed == true)
-        {
-            return BiomeStatus::AllocationFailed;
-        }
-        foundation::Sort(mFindings.Items.GetData(),
-                         mFindings.Items.GetSize(),
-                         [](const BiomeDiagnostic& left, const BiomeDiagnostic& right) {
-                             return left.Property.GetView() != right.Property.GetView()
-                                        ? left.Property.GetView() < right.Property.GetView()
-                                        : left.Message.View() < right.Message.View();
-                         });
-        outDiagnostics.Items.Swap(mFindings.Items);
-        outDiagnostics.OmittedCount = mFindings.OmittedCount;
-        return BiomeStatus::Success;
-    }
-
-private:
-    BiomeDiagnostics mFindings;
-    bool mHasFailed = false;
-};
-
-[[nodiscard]] BiomeMessageBuffer
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the texts are joined in argument order.
-JoinText(std::string_view first, std::string_view second, std::string_view third) noexcept
-{
-    BiomeMessageBuffer text{};
-    AppendBiomeText(text, first);
-    AppendBiomeText(text, second);
-    AppendBiomeText(text, third);
-    return text;
-}
 
 [[nodiscard]] bool HasDefinition(BorrowedView<const BiomeDefinition> definitions, std::string_view id) noexcept
 {
@@ -204,18 +140,6 @@ void CheckConstraint(BorrowedView<const BiomeDefinition> definitions,
     return false;
 }
 
-[[nodiscard]] BiomeStatus
-ReadCorner(JsonValue value, const PathBuffer& path, SourceFailure& inoutFailure, float64& outX, float64& outZ) noexcept
-{
-    if (value.Array() == false || value.Count() != CORNER_ELEMENTS ||
-        ReadNumber(value.At(0), path, 0, inoutFailure, outX) != BiomeStatus::Success ||
-        ReadNumber(value.At(1), path, 0, inoutFailure, outZ) != BiomeStatus::Success)
-    {
-        return inoutFailure.Malformed(path, "Expected [x, z] with two finite numbers in World metres.");
-    }
-    return BiomeStatus::Success;
-}
-
 [[nodiscard]] BiomeStatus ReadConstraint(JsonValue value,
                                          const PathBuffer& path,
                                          SourceFailure& inoutFailure,
@@ -274,37 +198,6 @@ ReadCorner(JsonValue value, const PathBuffer& path, SourceFailure& inoutFailure,
                             outConstraint.MaximumZMetres);
     }
     return status;
-}
-
-/// Reads an optional array of at most capacity elements; readElement appends one.
-template <typename ReadType>
-[[nodiscard]] BiomeStatus ReadSet(JsonValue array,
-                                  const PathBuffer& path,
-                                  usize capacity,
-                                  SourceFailure& inoutFailure,
-                                  const ReadType& readElement) noexcept
-{
-    if (array.Valid() == false)
-    {
-        return BiomeStatus::Success;
-    }
-    if (array.Array() == false)
-    {
-        return inoutFailure.Malformed(path, "Expected an array.");
-    }
-    if (array.Count() > capacity)
-    {
-        return inoutFailure.Capacity(path, capacity);
-    }
-    for (usize i = 0; i < array.Count(); ++i)
-    {
-        const BiomeStatus status = readElement(array.At(i), MakePath(path, i));
-        if (status != BiomeStatus::Success)
-        {
-            return status;
-        }
-    }
-    return BiomeStatus::Success;
 }
 
 void WriteRecipe(const BiomeClassificationRecipe& recipe, CanonicalWriter& inoutWriter) noexcept

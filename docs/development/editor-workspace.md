@@ -992,7 +992,7 @@ with one built-in tile per material:
 Material weights, brushes and paint work as before. Layers change only the
 look, never the heights, collision or physical IDs. A missing or non-square
 texture names the material, its patches and the repair, and the last accepted
-view stays drawn. Save with recipe version 8, which older editors refuse.
+view stays drawn. Save with recipe version 9, which older editors refuse.
 
 The **Raster** view, Play and the native player draw layers in a World with a
 light. **Albedo**, **Normal** and **Roughness** show the blended values. A World
@@ -1043,6 +1043,60 @@ Rivers, lakes and shores follow the sample grid, so changing **Samples per
 side** changes them. Steep terrain with many rivers can need deep cuts; raise
 **River sources** first. The solve is described in
 [rivers, lakes and shores](../modules/content/terrain.md#rivers-lakes-and-shores).
+
+#### Plan roads and trails
+
+Turn on **Plan roads and trails** in the Terrain panel to connect named places.
+Planning draws lines over the terrain and saves them with it. It never changes
+the ground, and nothing is built.
+
+1. **Place anchor**: click dry ground for each place that routes must reach,
+   and give it a **Name**. **Protect area** keeps routes out of a circle.
+2. Choose **Road** or **Trail** under **New routes**, then **Propose network**.
+   The Editor adds junctions and routes that connect every anchor. **Add route**
+   connects two places yourself; click near each of them.
+3. Select a route to read its length, climb, cut, fill, crossing cost and
+   switchbacks, and the rule that keeps it off the straight line. With nothing
+   selected, the report describes the whole network.
+
+Solid lines are accepted routes. A crossing has two rails with a tie at each
+end. A refused route is dashed. Selecting a route also outlines its width. Every
+crossing is an **unverified** proposal: the report says how many parts the
+network has without its crossings, and only a crossing that is built and tested
+connects them in the game.
+
+![A terrain with a ridge and two rivers in the World viewport. A dashed line crosses it from west to east, and a solid line joins two places on the east side](../assets/terrain/routes-refused.png)
+
+*Roads may not cross water here, so the road to the far bank is refused.*
+
+![The same terrain with bridges allowed. One solid route crosses both rivers between double rails and ends at a junction that serves both eastern places](../assets/terrain/routes-bridged.png)
+
+*With bridges allowed, one network connects all three places over two unverified
+crossings.*
+
+To change part of a network:
+
+- Select a junction and turn on **Keep when proposing** to lock it in place. A
+  junction that you place or move is kept already.
+- Select a route and use **Add waypoint** to bend it through a clicked point.
+  The route becomes a curve through its waypoints and is always kept. Other
+  routes keep their lines and numbers.
+- Use **Propose network** again to replace only the parts that are not kept.
+
+A curve that breaks a rule stays visible as a dashed line, with each broken rule
+and its limit. When no route exists, the report lists the single changes that
+would admit one, with the shortest resulting route first. **Change a rule…** offers the same changes, such as **Allow
+22.4 % grades on roads…**, and asks before it edits the draft. If the search
+reaches its limit, the report says that a route may still exist.
+
+**Edit road and trail rules** shows the width, grade, bend radius, cut or fill
+limit, water policy and costs of each class. The fields are described in
+[route classes](../modules/content/terrain.md#route-classes).
+
+**Apply Source Changes** keeps everything as one undoable edit in recipe version
+8. Reducing the terrain's size, or turning planning off, asks before it removes
+places and routes. Routes follow the terrain's samples and its current ground
+and water, so a later sculpt stroke or river can move them.
 
 **Show cooked pages** inspects the terrain as a game reads it. The Editor cooks
 the ready view's final heights, after rivers and sculpt strokes, into a

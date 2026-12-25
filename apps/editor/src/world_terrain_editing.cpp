@@ -12,6 +12,8 @@
 #include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_layers.h"
 #include "internal/world_terrain_materials.h"
+#include "internal/world_terrain_route_editor.h"
+#include "internal/world_terrain_routes.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_water_editor.h"
@@ -44,6 +46,11 @@
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#if !defined(Q_OS_WASM)
+#    include <QFutureWatcher>
+#    include <QtConcurrent/QtConcurrentRun>
+#endif
 
 namespace ludus::editor
 {
@@ -98,10 +105,10 @@ public:
           PaintSurface(new QCheckBox(QStringLiteral("Paint surface materials"), this)),
           LayeredMaterials(new QCheckBox(QStringLiteral("Layered materials"), this)),
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Water(new WorldTerrainWaterEditor(this)),
-          Repair(new QPushButton(this)), Sculpt(new QComboBox(this)), PaintMaterial(new QComboBox(this)),
-          PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)), BrushRadius(new QDoubleSpinBox(this)),
-          BrushHeight(new QDoubleSpinBox(this)), BrushDelta(new QDoubleSpinBox(this)),
-          BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
+          Routes(new WorldTerrainRouteEditor(this)), Repair(new QPushButton(this)), Sculpt(new QComboBox(this)),
+          PaintMaterial(new QComboBox(this)), PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)),
+          BrushRadius(new QDoubleSpinBox(this)), BrushHeight(new QDoubleSpinBox(this)),
+          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
           mForm(new QFormLayout), mPresetRow(new QWidget(this))
@@ -203,6 +210,8 @@ public:
         addField(QStringLiteral("riverSource"), QStringLiteral("River sources"));
         Water->setObjectName(QStringLiteral("worldTerrainWater"));
         mForm->addRow(Water);
+        Routes->setObjectName(QStringLiteral("worldTerrainRoutes"));
+        mForm->addRow(Routes);
         Sculpt->setObjectName(QStringLiteral("worldTerrainSculptBrush"));
         Sculpt->addItem(QStringLiteral("Off"), static_cast<int32>(TerrainBrush::Off));
         Sculpt->addItem(QStringLiteral("Flatten"), static_cast<int32>(TerrainBrush::Flatten));
@@ -378,6 +387,9 @@ public:
         {
             const QSignalBlocker waterBlock(Water);
             Water->SetRecipe(mInitialRecipe);
+            const QSignalBlocker routesBlock(Routes);
+            Routes->SetRecipe(mInitialRecipe);
+            IsProposalQueued = false;
         }
         ClearRepair();
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
@@ -535,6 +547,7 @@ public:
             recipe.insert(TERRAIN_LAYERS_FIELD, document.object());
         }
         Water->WriteRecipe(recipe);
+        Routes->WriteRecipe(recipe);
         SetTerrainRecipeVersion(recipe);
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
         {
@@ -720,6 +733,7 @@ public:
         Example->setEnabled(isPending == false);
         Rivers->setEnabled(isPending == false);
         Water->setEnabled(isPending == false);
+        Routes->setEnabled(isPending == false);
         BrushRadius->setEnabled(isPending == false);
         BrushHeight->setEnabled(isPending == false);
         BrushDelta->setEnabled(isPending == false);
@@ -739,6 +753,18 @@ public:
         {
             mInitialRecipe = recipe;
         }
+    }
+
+    /// Whether the next click on the terrain places water or part of the planned routes.
+    [[nodiscard]] bool IsPlacing() const
+    {
+        return Water->IsPlacing() == true || Routes->IsPlacing() == true;
+    }
+
+    void StopPlacing()
+    {
+        Water->StopPlacing();
+        Routes->StopPlacing();
     }
 
     void ClearRepair()
@@ -826,6 +852,7 @@ public:
     QLabel* MaterialInfo;
     QCheckBox* Rivers;
     WorldTerrainWaterEditor* Water;
+    WorldTerrainRouteEditor* Routes;
     QPushButton* Repair;
     QComboBox* Sculpt;
     QComboBox* PaintMaterial;
@@ -851,12 +878,18 @@ public:
     QJsonObject CookedRecipe;
     /// The ready view's cooked revision while Show cooked pages is on.
     TerrainCookedInspection Cooked;
+#if !defined(Q_OS_WASM)
+    /// The one route solve or proposal in flight. A newer recipe waits for it.
+    QFutureWatcher<TerrainRouteJob> RouteWatcher;
+#endif
     QJsonObject StrokeRecipe;
     /// The ready committed view a live stroke started from; failure and cancellation show it again.
     RenderScene StrokeBaseScene;
     qsizetype RemovedStrokes = 0;
     /// Outlets, lakes and crossings a smaller footprint cuts from the ready draft.
     qsizetype RemovedWater = 0;
+    /// Places, routes and protected areas a smaller footprint cuts from the ready draft.
+    qsizetype RemovedRoutes = 0;
     /// The change the Repair button offers; its recipe is empty while there is none.
     TerrainWaterRepair WaterRepair;
     WorldDocument Candidate;
@@ -884,6 +917,8 @@ public:
     bool HasConflict = false;
     /// StrokeRecipe holds the stroke still being dragged. Its previews are shown but never committed.
     bool IsStrokeLive = false;
+    /// The author asked for a network proposal that has not started yet.
+    bool IsProposalQueued = false;
     /// The request in flight previews a live stroke.
     bool IsRequestLive = false;
 
@@ -983,7 +1018,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     });
     connect(panel->LayerBindings, &QPlainTextEdit::textChanged, this, changePresentation);
     connect(panel->Rivers, &QCheckBox::toggled, this, [panel, changePresentation]() {
-        panel->Water->StopPlacing();
+        panel->StopPlacing();
         changePresentation();
     });
     connect(panel->Water, &WorldTerrainWaterEditor::Edited, this, changeSource);
@@ -993,10 +1028,29 @@ void WorldWorkspace::initializeTerrainAuthoring()
             // One tool owns the click.
             const QSignalBlocker blocker(panel->PickHeight);
             panel->PickHeight->setChecked(false);
+            panel->Routes->StopPlacing();
             panel->Status->setText(panel->Water->DescribePlacement());
         }
         applyTerrainInteraction();
     });
+    connect(panel->Routes, &WorldTerrainRouteEditor::Edited, this, changeSource);
+    connect(panel->Routes, &WorldTerrainRouteEditor::LinesChanged, this, [this]() { applyTerrainInteraction(); });
+    connect(panel->Routes, &WorldTerrainRouteEditor::ProposalRequested, this, &WorldWorkspace::proposeTerrainRoutes);
+    connect(panel->Routes, &WorldTerrainRouteEditor::PlacementChanged, this, [this, panel]() {
+        if (panel->Routes->IsPlacing() == true)
+        {
+            const QSignalBlocker blocker(panel->PickHeight);
+            panel->PickHeight->setChecked(false);
+            panel->Water->StopPlacing();
+            panel->Status->setText(panel->Routes->DescribePlacement());
+        }
+        applyTerrainInteraction();
+    });
+#if !defined(Q_OS_WASM)
+    connect(&panel->RouteWatcher, &QFutureWatcher<TerrainRouteJob>::finished, this, [this, panel]() {
+        finishTerrainRoutes(panel->RouteWatcher.result());
+    });
+#endif
     connect(panel->Repair, &QPushButton::clicked, this, &WorldWorkspace::repairTerrainWater);
     connect(panel->FlipZ, &QCheckBox::toggled, this, changeSource);
 #if !defined(Q_OS_WASM)
@@ -1043,7 +1097,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     const auto cancelBrushGesture = [this]() { cancelTerrainBrushGesture(); };
     connect(panel->Sculpt, &QComboBox::currentIndexChanged, this, [this, panel, cancelBrushGesture]() {
         cancelBrushGesture();
-        panel->Water->StopPlacing();
+        panel->StopPlacing();
         const QSignalBlocker blocker(panel->PickHeight);
         panel->PickHeight->setChecked(false);
         panel->UpdateFields();
@@ -1079,7 +1133,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->PickHeight, &QPushButton::toggled, this, [this, panel](bool isPicking) {
         if (isPicking == true)
         {
-            panel->Water->StopPlacing();
+            panel->StopPlacing();
         }
         applyTerrainInteraction();
         if (isPicking == true)
@@ -1145,7 +1199,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
         });
         connect(&interaction, &ViewportObjectInteraction::TerrainSculptRefused, this, [this, panel]() {
             panel->Status->setText(
-                panel->Water->IsPlacing() == true
+                panel->IsPlacing() == true
                     ? QStringLiteral("Wait for the terrain preview, then click again. Turn off Compare with committed "
                                      "or refresh the draft if it does not start.")
                 : Pending_ == true           ? QStringLiteral("Apply or reset the Properties changes, then sculpt.")
@@ -1162,6 +1216,11 @@ void WorldWorkspace::initializeTerrainAuthoring()
                     if (panel->Water->IsPlacing() == true)
                     {
                         panel->Water->PlaceAt(positionMesh);
+                        return;
+                    }
+                    if (panel->Routes->IsPlacing() == true)
+                    {
+                        panel->Routes->PlaceAt(positionMesh);
                         return;
                     }
                     panel->PickHeight->setChecked(false);
@@ -1333,6 +1392,7 @@ void WorldWorkspace::queueTerrainPreview()
     }
     ++panel.Sequence;
     panel.ClearRepair();
+    panel.Routes->SetPending(QStringLiteral("Routes update when the terrain preview is ready."));
     panel.Commit->setEnabled(false);
     panel.Compare->setEnabled(false);
     panel.Sculpt->setEnabled(false);
@@ -1391,6 +1451,7 @@ void WorldWorkspace::prepareTerrainPreview()
     }
     panel.RemovedStrokes = RemoveClippedTerrainStrokes(panel.GetCommittedRecipe(), recipe);
     panel.RemovedWater = RemoveClippedTerrainWaterways(panel.GetCommittedRecipe(), recipe);
+    panel.RemovedRoutes = RemoveClippedTerrainRoutes(panel.GetCommittedRecipe(), recipe);
     panel.Candidate = Document_;
     panel.CandidateKey = panel.Target;
     QString error;
@@ -1578,6 +1639,7 @@ void WorldWorkspace::finishTerrainPreview(bool isAccepted, const QString& error)
                           : panel.IsComparing == true ? QStringLiteral("Showing committed terrain.")
                                                       : QStringLiteral("Terrain preview ready."));
     updateTerrainCookedPages();
+    updateTerrainRoutes();
     updateViewportInteraction();
     if (panel.ShouldFrame == true)
     {
@@ -1620,7 +1682,7 @@ void WorldWorkspace::closeTerrainAuthoring(bool shouldRestoreWorld)
     }
     WorldTerrainPanel& panel = *mTerrainPanelOrNull;
     panel.IsOpen = false;
-    panel.Water->StopPlacing();
+    panel.StopPlacing();
     panel.ClearRepair();
     panel.ReadyKey.clear();
     panel.hide();
@@ -1862,7 +1924,9 @@ void WorldWorkspace::commitTerrainDraft()
         panel.ReadyRecipe.value(previousSourceField).toObject().value(QStringLiteral("rows")).toArray();
     const bool shouldReplaceHeightmap = previousRows.isEmpty() == false && previousRows != nextRows;
     const qsizetype discardedWater = isStroke == true ? 0 : panel.Water->CountDiscardedEntries();
-    if (panel.RemovedStrokes != 0 || panel.RemovedWater != 0 || discardedWater != 0 || shouldReplaceHeightmap == true)
+    const qsizetype discardedRoutes = isStroke == true ? 0 : panel.Routes->CountDiscardedEntries();
+    if (panel.RemovedStrokes != 0 || panel.RemovedWater != 0 || panel.RemovedRoutes != 0 || discardedWater != 0 ||
+        discardedRoutes != 0 || shouldReplaceHeightmap == true)
     {
         const uint64 sequence = panel.Sequence;
         QString message;
@@ -1886,6 +1950,20 @@ void WorldWorkspace::commitTerrainDraft()
                        QStringLiteral("Editing of outlets, lakes and crossings is off. Applying removes the %1 placed "
                                       "on this terrain.")
                            .arg(discardedWater);
+        }
+        if (panel.RemovedRoutes != 0)
+        {
+            message += (message.isEmpty() == true ? QString{} : QStringLiteral(" ")) +
+                       QStringLiteral("The smaller footprint cuts %1 planned places, routes or protected areas. "
+                                      "Applying removes them.")
+                           .arg(panel.RemovedRoutes);
+        }
+        if (discardedRoutes != 0)
+        {
+            message += (message.isEmpty() == true ? QString{} : QStringLiteral(" ")) +
+                       QStringLiteral("Planning of roads and trails is off. Applying removes the %1 places, routes and "
+                                      "protected areas planned on this terrain.")
+                           .arg(discardedRoutes);
         }
         if (shouldReplaceHeightmap == true)
         {
@@ -1935,6 +2013,7 @@ void WorldWorkspace::commitTerrainDraft()
         panel.Sculpt->setEnabled(true);
         panel.Compare->setEnabled(true);
         updateTerrainCookedPages();
+        updateTerrainRoutes();
         panel.Status->setText(QStringLiteral("Stroke applied. Undo restores the previous surface."));
     }
     else
@@ -1971,6 +2050,99 @@ void WorldWorkspace::repairTerrainWater()
     panel.Water->ApplyRecipe(repair.Recipe);
 }
 
+void WorldWorkspace::updateTerrainRoutes()
+{
+    WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    if (panel.IsOpen == false || panel.IsComparing == true || panel.Routes->IsPlanning() == false ||
+        panel.ReadySequence != panel.Sequence || panel.ReadyRecipe.contains(TERRAIN_ROUTES_FIELD) == false)
+    {
+        return;
+    }
+#if !defined(Q_OS_WASM)
+    if (panel.RouteWatcher.isRunning() == true)
+    {
+        // finishTerrainRoutes comes back here for the newer draft or the queued proposal.
+        return;
+    }
+#endif
+    TerrainRouteJob job;
+    job.Recipe = panel.ReadyRecipe;
+    job.Class = panel.Routes->GetNewRouteClass();
+    job.IsProposal = panel.IsProposalQueued;
+    panel.IsProposalQueued = false;
+    panel.Routes->SetPending(job.IsProposal == true ? QStringLiteral("Proposing a network…")
+                                                    : QStringLiteral("Solving routes…"));
+#if defined(Q_OS_WASM)
+    finishTerrainRoutes(RunTerrainRouteJob(foundation::Move(job)));
+#else
+    panel.RouteWatcher.setFuture(QtConcurrent::run(RunTerrainRouteJob, foundation::Move(job)));
+#endif
+}
+
+void WorldWorkspace::proposeTerrainRoutes()
+{
+    WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    if (panel.IsOpen == false)
+    {
+        return;
+    }
+    if (panel.HasConflict == true || panel.IsComparing == true)
+    {
+        panel.Status->setText(
+            panel.HasConflict == true
+                ? QStringLiteral("The World changed. Refresh Draft, then propose the network.")
+                : QStringLiteral("Turn off Compare with committed, then propose the network for the draft."));
+        return;
+    }
+    // Starts now, or as soon as the preview and the solve before it finish.
+    panel.IsProposalQueued = true;
+    updateTerrainRoutes();
+}
+
+void WorldWorkspace::finishTerrainRoutes(TerrainRouteJob&& job)
+{
+    WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    if (panel.IsOpen == false || panel.IsComparing == true || panel.ReadySequence != panel.Sequence ||
+        panel.ReadyRecipe != job.Recipe)
+    {
+        // The draft moved on. Its own ready preview solves it, or did not start because this job was running.
+        updateTerrainRoutes();
+        return;
+    }
+    if (job.HasSucceeded == false)
+    {
+        if (job.IsProposal == true)
+        {
+            panel.Status->setText(job.Error);
+            updateTerrainRoutes();
+            return;
+        }
+        panel.Routes->SetPending(job.Error);
+        return;
+    }
+    if (job.IsProposal == true)
+    {
+        QJsonObject proposed = job.Recipe;
+        WriteTerrainRoutes(job.Proposal, proposed);
+        if (proposed == job.Recipe)
+        {
+            panel.Status->setText(QStringLiteral("The proposal matches the planned network. Add or move a place, or "
+                                                 "change the route rules, then propose again."));
+            updateTerrainRoutes();
+            return;
+        }
+        panel.Routes->ApplySettings(job.Proposal);
+        panel.Status->setText(QStringLiteral("Network proposed. Keep, move or reroute parts of it, then propose again "
+                                             "to fill in the rest."));
+        return;
+    }
+    panel.Routes->SetBuild(foundation::Move(job.Build));
+    if (panel.IsProposalQueued == true)
+    {
+        updateTerrainRoutes();
+    }
+}
+
 void WorldWorkspace::frameTerrainDraft()
 {
     const WorldTerrainPanel& panel = *mTerrainPanelOrNull;
@@ -2000,6 +2172,7 @@ void WorldWorkspace::applyTerrainInteraction()
     otherViewport.GetObjectInteraction().SetTerrainBrush({}, 0, false, false, false);
     otherViewport.GetObjectInteraction().SetTerrainCookedPages({}, {});
     otherViewport.GetObjectInteraction().SetTerrainWaterLines({}, {});
+    otherViewport.GetObjectInteraction().SetTerrainRouteLines({}, {});
     // Page borders follow the ready view; a dragged stroke's partial preview has not been cooked.
     const bool shouldShowCookedPages = panel.IsOpen == true && panel.HasConflict == false &&
                                        panel.IsStrokeLive == false && panel.CookedPages->isChecked() == true &&
@@ -2011,9 +2184,12 @@ void WorldWorkspace::applyTerrainInteraction()
         panel.IsOpen == true && panel.HasConflict == false && panel.ReadyKey.isEmpty() == false;
     interaction.SetTerrainWaterLines(shouldShowWater == true ? panel.ReadyKey : QString{},
                                      GetRenderPreview().Scene().TerrainWaterLines.value(panel.ReadyKey));
+    // The committed terrain can have other routes than the draft whose solve the panel holds.
+    interaction.SetTerrainRouteLines(shouldShowWater == true && panel.IsComparing == false ? panel.ReadyKey : QString{},
+                                     panel.Routes->CollectLines());
     // Placement works on any drawn draft, including a new terrain and one whose last solve failed: moving a
     // constraint is how the author resolves it.
-    if (panel.IsOpen == true && panel.Water->IsPlacing() == true && IsPlayingInViewport() == false)
+    if (panel.IsOpen == true && panel.IsPlacing() == true && IsPlayingInViewport() == false)
     {
         const bool canPlace = panel.HasConflict == false && panel.IsComparing == false && Pending_ == false &&
                               panel.ReadyKey.isEmpty() == false && panel.Timer.isActive() == false &&

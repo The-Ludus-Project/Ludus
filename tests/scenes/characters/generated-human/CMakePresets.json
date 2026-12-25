@@ -1,0 +1,18 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-development",
+      "displayName": "Generated human scene data",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/generated-human"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "targets": ["generated_human"]
+    }
+  ]
+}
