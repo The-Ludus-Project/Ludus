@@ -248,25 +248,39 @@ class HumanExportTests(unittest.TestCase):
         else:
             self.assertEqual(stored, fresh, path)
 
-    def test_the_committed_world_matches_the_exported_record(self):
-        fixture = self.scenes / "generated-human"
+    def check_committed_world(self, name, *extra):
+        """Compare a committed World and its record with a fresh export; return the entities and the record."""
+        fixture = self.scenes / name
         stored = json.loads((fixture / "art/appearance.json").read_text())
-        fresh = json.loads(self.require_export(self.root / "fresh", "appearances/marked.json")["appearance.json"])
+        fresh = json.loads(
+            self.require_export(self.root / name, "appearances/marked.json", *extra)["appearance.json"])
         self.assert_close(stored, fresh)
-        world = json.loads((fixture / "authoring/generated-human.world.json").read_text())
+        world = json.loads((fixture / f"authoring/{name}.world.json").read_text())
         entities = {entity["name"]: entity["components"]["renderable"] for entity in world["entities"]}
-        self.assertEqual(set(entities), set(SLOTS))
         # The inspector stores 32-bit distances, so compare them to one part in a million.
         distances = zip(entities["Skin"]["skin"]["scattering_distance"], stored["slots"][0]["scatteringDistanceMetres"])
         for authored, cooked in distances:
             self.assertAlmostEqual(authored / cooked, 1, places=6)
         eye = {"cornea_index": "corneaIndex", "iris_radius": "irisRadius", "limbus_radius": "limbusRadius",
                "iris_depth": "irisDepth", "wetness": "wetness"}
-        for name in ("Eye left", "Eye right"):
-            self.assertEqual(entities[name]["eye"], {key: stored["eye"][value] for key, value in eye.items()})
-        for name in ("Teeth", "Gums"):
-            self.assertNotIn("skin", entities[name])
-            self.assertNotIn("eye", entities[name])
+        for slot in ("Eye left", "Eye right"):
+            self.assertEqual(entities[slot]["eye"], {key: stored["eye"][value] for key, value in eye.items()})
+        for slot in ("Teeth", "Gums"):
+            self.assertNotIn("skin", entities[slot])
+            self.assertNotIn("eye", entities[slot])
+        return entities, stored
+
+    def test_the_committed_world_matches_the_exported_record(self):
+        entities, _ = self.check_committed_world("generated-human")
+        self.assertEqual(set(entities), set(SLOTS))
+
+    def test_the_committed_hair_world_matches_the_exported_record(self):
+        entities, record = self.check_committed_world("generated-human-hair", *HAIR)
+        self.assertEqual(set(entities), set(SLOTS + HAIR_SLOTS))
+        self.assertEqual([region["slot"] for region in record["hair"]["regions"]], HAIR_SLOTS)
+        for slot in HAIR_SLOTS:
+            self.assertEqual(entities[slot]["hair_card"]["strand_direction_degrees"], 90)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -648,11 +648,11 @@ def generate(output):
 def make_manifest(family, face, surface, catalog, maps):
     regions = {name: _REGIONS[name] for name in REGION_ORDER}
     dyes = {
-        "black": {"baseColor": [0.018, 0.014, 0.012], "roughness": 0.34},
-        "brown": {"baseColor": [0.105, 0.052, 0.028], "roughness": 0.38},
-        "auburn": {"baseColor": [0.26, 0.075, 0.028], "roughness": 0.38},
-        "blonde": {"baseColor": [0.52, 0.34, 0.15], "roughness": 0.42},
-        "grey": {"baseColor": [0.38, 0.37, 0.355], "roughness": 0.46},
+        "black": {"baseColor": [0.018, 0.014, 0.012], "roughness": 0.6},
+        "brown": {"baseColor": [0.105, 0.052, 0.028], "roughness": 0.62},
+        "auburn": {"baseColor": [0.26, 0.075, 0.028], "roughness": 0.62},
+        "blonde": {"baseColor": [0.52, 0.34, 0.15], "roughness": 0.64},
+        "grey": {"baseColor": [0.38, 0.37, 0.355], "roughness": 0.66},
     }
     return [
         ("schema", 1),

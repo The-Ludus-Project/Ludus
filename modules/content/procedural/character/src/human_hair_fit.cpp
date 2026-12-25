@@ -322,13 +322,20 @@ struct WorstSamples final
     HairFailure Silhouette;
 };
 
-void KeepWorst(float64 value, uint32 card, uint32 row, HairFailure& inoutWorst) noexcept
+/// A row of one card.
+struct CardRow final
+{
+    uint32 Card = 0;
+    uint32 Row = 0;
+};
+
+void KeepWorst(float64 value, const CardRow& at, HairFailure& inoutWorst) noexcept
 {
     if (value > inoutWorst.Value)
     {
         inoutWorst.Value = value;
-        inoutWorst.Card = card;
-        inoutWorst.Row = row;
+        inoutWorst.Card = at.Card;
+        inoutWorst.Row = at.Row;
     }
 }
 
@@ -346,34 +353,33 @@ float64 MeasureEyeDepth(const HairPose& pose, Vector3d point) noexcept
 void MeasureRow(const HairPose& pose,
                 const Array<SkinFace>& faces,
                 const HumanHairMesh& mesh,
-                uint32 card,
-                uint32 row,
+                const CardRow& at,
                 HumanHairFit& inoutFit,
                 WorstSamples& inoutWorst) noexcept
 {
-    const HumanHairCard& placed = mesh.Cards[card];
-    const usize vertex = placed.FirstVertex + (usize{row} * CARD_COLUMNS);
+    const HumanHairCard& placed = mesh.Cards[at.Card];
+    const usize vertex = placed.FirstVertex + (usize{at.Row} * CARD_COLUMNS);
     const Vector3d left = GetPosition(mesh.Mesh, vertex);
     const Vector3d right = GetPosition(mesh.Mesh, vertex + 1);
     const Vector3d center = (left + right) * 0.5;
     Vector3d span = center;
-    if (row + 1 < placed.RowCount)
+    if (at.Row + 1 < placed.RowCount)
     {
         const Vector3d next =
             (GetPosition(mesh.Mesh, vertex + CARD_COLUMNS) + GetPosition(mesh.Mesh, vertex + CARD_COLUMNS + 1)) * 0.5;
         span = (center + next) * 0.5;
     }
-    if (row == 0)
+    if (at.Row == 0)
     {
         const float64 gap = MeasureSkinDistance(faces, center);
         inoutFit.RootGap = Max(inoutFit.RootGap, gap);
-        KeepWorst(gap, card, row, inoutWorst.RootGap);
+        KeepWorst(gap, at, inoutWorst.RootGap);
     }
     for (Vector3d point : {left, center, right})
     {
         const float64 depth = -MeasureSkinDistance(faces, point);
-        KeepWorst(depth, card, row, row == 0 ? inoutWorst.RootPenetration : inoutWorst.CardPenetration);
-        KeepWorst(MeasureEyeDepth(pose, point), card, row, inoutWorst.EyePenetration);
+        KeepWorst(depth, at, at.Row == 0 ? inoutWorst.RootPenetration : inoutWorst.CardPenetration);
+        KeepWorst(MeasureEyeDepth(pose, point), at, inoutWorst.EyePenetration);
         for (uint32 camera = 0; camera < HUMAN_FACE_CAMERA_COUNT; ++camera)
         {
             const Vector3d image = ProjectHumanFacePoint(point, static_cast<HumanFaceCamera>(camera));
@@ -385,28 +391,23 @@ void MeasureRow(const HairPose& pose,
             {
                 inoutWorst.Silhouette.Camera = camera;
             }
-            KeepWorst(reach, card, row, inoutWorst.Silhouette);
+            KeepWorst(reach, at, inoutWorst.Silhouette);
         }
     }
-    if (row + 1 < placed.RowCount)
+    if (at.Row + 1 < placed.RowCount)
     {
-        KeepWorst(-MeasureSkinDistance(faces, span), card, row, inoutWorst.CardPenetration);
-        KeepWorst(MeasureEyeDepth(pose, span), card, row, inoutWorst.EyePenetration);
+        KeepWorst(-MeasureSkinDistance(faces, span), at, inoutWorst.CardPenetration);
+        KeepWorst(MeasureEyeDepth(pose, span), at, inoutWorst.EyePenetration);
     }
 }
 
-void CheckLimit(const HairFailure& worst,
-                HumanHairIssue issue,
-                float64 limit,
-                uint32 pose,
-                HairFailure& inoutFailure) noexcept
+void CheckLimit(const HairFailure& worst, HumanHairIssue issue, float64 limit, HairFailure& inoutFailure) noexcept
 {
     if (inoutFailure.Issue == HumanHairIssue::None && worst.Value > limit)
     {
         inoutFailure = worst;
         inoutFailure.Issue = issue;
         inoutFailure.Limit = limit;
-        inoutFailure.Pose = pose;
     }
 }
 } // namespace
@@ -535,27 +536,20 @@ bool TryMeasureHair(const HairCards& cards,
             }
             for (uint32 row = 0; row < cards.Cards[card].RowCount; ++row)
             {
-                MeasureRow(pose, nearby, *meshOrNull, card, row, fit, worst);
+                MeasureRow(pose, nearby, *meshOrNull, { .Card = card, .Row = row }, fit, worst);
             }
         }
         fit.RootPenetration = worst.RootPenetration.Value;
         fit.CardPenetration = worst.CardPenetration.Value;
         fit.EyePenetration = worst.EyePenetration.Value;
-        CheckLimit(worst.RootGap, HumanHairIssue::RootGap, limits.RootGap, poseIndex, outFailure);
-        CheckLimit(worst.RootPenetration,
-                   HumanHairIssue::RootPenetration,
-                   limits.RootPenetration,
-                   poseIndex,
-                   outFailure);
-        CheckLimit(worst.CardPenetration,
-                   HumanHairIssue::CardPenetration,
-                   limits.CardPenetration,
-                   poseIndex,
-                   outFailure);
-        CheckLimit(worst.EyePenetration, HumanHairIssue::EyePenetration, limits.EyePenetration, poseIndex, outFailure);
-        CheckLimit(worst.Silhouette, HumanHairIssue::Silhouette, limits.Silhouette, poseIndex, outFailure);
+        CheckLimit(worst.RootGap, HumanHairIssue::RootGap, limits.RootGap, outFailure);
+        CheckLimit(worst.RootPenetration, HumanHairIssue::RootPenetration, limits.RootPenetration, outFailure);
+        CheckLimit(worst.CardPenetration, HumanHairIssue::CardPenetration, limits.CardPenetration, outFailure);
+        CheckLimit(worst.EyePenetration, HumanHairIssue::EyePenetration, limits.EyePenetration, outFailure);
+        CheckLimit(worst.Silhouette, HumanHairIssue::Silhouette, limits.Silhouette, outFailure);
         if (outFailure.Issue != HumanHairIssue::None)
         {
+            outFailure.Pose = poseIndex;
             return true;
         }
     }

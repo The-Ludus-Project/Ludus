@@ -794,7 +794,7 @@ struct PlanKernels final
     BindingKernel Definition;
 };
 
-void InitializeStage(usize index, uint32 stageOperator, GenerationStageKernel& inoutKernel, Plan& inoutPlan) noexcept
+void InitializeStage(usize index, GenerationStageKernel& inoutKernel, uint32 stageOperator, Plan& inoutPlan) noexcept
 {
     GenerationStage& stage = inoutPlan[index];
     stage.Scope = HAIR_SCOPE;
@@ -837,12 +837,12 @@ bool TryBuildPlan(const HairInputs& parsed,
                   PlanKernels& inoutKernels,
                   Plan& outPlan) noexcept
 {
-    InitializeStage(TEXTURE_INDEX, STRAND_OPERATOR, inoutKernels.Strands, outPlan);
-    InitializeStage(DEFINITION_INDEX, DEFINITION_OPERATOR, inoutKernels.Definition, outPlan);
+    InitializeStage(TEXTURE_INDEX, inoutKernels.Strands, STRAND_OPERATOR, outPlan);
+    InitializeStage(DEFINITION_INDEX, inoutKernels.Definition, DEFINITION_OPERATOR, outPlan);
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
-        InitializeStage(FIRST_FIT_INDEX + i, FIT_OPERATOR, inoutKernels.Fits[i], outPlan);
-        InitializeStage(FIRST_CHECK_INDEX + i, CHECK_OPERATOR, inoutKernels.Checks[i], outPlan);
+        InitializeStage(FIRST_FIT_INDEX + i, inoutKernels.Fits[i], FIT_OPERATOR, outPlan);
+        InitializeStage(FIRST_CHECK_INDEX + i, inoutKernels.Checks[i], CHECK_OPERATOR, outPlan);
         if (TryAddRegionStages(parsed, subject, i, outPlan) == false)
         {
             return false;

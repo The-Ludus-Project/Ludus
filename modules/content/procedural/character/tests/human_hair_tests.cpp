@@ -30,16 +30,13 @@ using namespace ludus::foundation::math;
 
 constexpr GenerationCacheLimits FACE_LIMITS{4, usize{1} << 20U};
 constexpr GenerationCacheLimits HAIR_LIMITS{32, usize{16} << 20U};
+/// In plan order: one fit per region, one check per region, the texture and the definition.
 constexpr usize STAGE_COUNT = 10;
 constexpr usize TRACE_CAPACITY = 10;
 constexpr usize COMPONENTS = 3;
 constexpr usize RGBA = 4;
-/// Stages in plan order: one fit and one check per region, then the texture and the definition.
-constexpr usize FIT_STAGES = 0;
-constexpr usize CHECK_STAGES = 4;
-constexpr usize DEFINITION_STAGE = 9;
+/// Region indices in HumanHairRegion order.
 constexpr usize SCALP = 0;
-constexpr usize BROWS = 1;
 constexpr usize LASHES = 2;
 constexpr usize FACIAL_HAIR = 3;
 /// Float32 positions round the binary64 placement to less than this.
@@ -191,19 +188,13 @@ struct GeneratedHair
         CHECK(Report.RepairHairline.View() == first.RepairHairline.View());
     }
 
-    /// Replace a supplied file's bytes and record its new digest in the library.
-    void EditFile(std::string_view name, std::string_view before, std::string_view after)
+    /// Replace text in a supplied file and record its new digest in the library.
+    void EditFile(usize index, std::string_view before, std::string_view after)
     {
-        for (usize i = 0; i < Files.GetSize(); ++i)
-        {
-            if (Files[i].File == name)
-            {
-                const Bytes digest = FormatSha(Files[i].Bytes);
-                FileBytes[i] = Replace(View(FileBytes[i]), before, after);
-                Files[i].Bytes = Borrow(View(FileBytes[i]));
-                Library = Replace(View(Library), View(digest), View(FormatSha(Files[i].Bytes)));
-            }
-        }
+        const Bytes digest = FormatSha(Files[index].Bytes);
+        FileBytes[index] = Replace(View(FileBytes[index]), before, after);
+        Files[index].Bytes = Borrow(View(FileBytes[index]));
+        Library = Replace(View(Library), View(digest), View(FormatSha(Files[index].Bytes)));
     }
 
     [[nodiscard]] Meshes ReadMeshes() const
@@ -216,12 +207,12 @@ struct GeneratedHair
         return meshes;
     }
 
-    [[nodiscard]] Meshes Pose(std::string_view recipe, std::string_view pose)
+    [[nodiscard]] Meshes Pose(const Bytes& recipe, std::string_view pose)
     {
         Meshes meshes;
         const Bytes bytes = Load(pose);
         INFO(pose);
-        REQUIRE(TryPoseHumanHair(GetInputs(recipe), Borrow(View(bytes)), Face, meshes, Report) ==
+        REQUIRE(TryPoseHumanHair(GetInputs(View(recipe)), Borrow(View(bytes)), Face, meshes, Report) ==
                 GenerationStatus::Success);
         return meshes;
     }
@@ -406,8 +397,8 @@ TEST_CASE_METHOD(GeneratedHair,
                 }
             }
             CheckClearance(ReadMeshes(), PoseSkin("poses/neutral.json"), Hair);
-            CheckClearance(Pose(View(recipe), "poses/blink.json"), PoseSkin("poses/blink.json"), Hair);
-            CheckClearance(Pose(View(recipe), "poses/jaw-open.json"), PoseSkin("poses/jaw-open.json"), Hair);
+            CheckClearance(Pose(recipe, "poses/blink.json"), PoseSkin("poses/blink.json"), Hair);
+            CheckClearance(Pose(recipe, "poses/jaw-open.json"), PoseSkin("poses/jaw-open.json"), Hair);
         }
     }
 }
@@ -418,9 +409,9 @@ TEST_CASE_METHOD(GeneratedHair, "Lashes follow a blink, a beard follows the jaw 
     REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
     const GenerationDigest digest = Coordinator.GetAccepted().Digest;
     const Meshes accepted = ReadMeshes();
-    const Meshes rest = Pose(View(recipe), "poses/neutral.json");
-    const Meshes blink = Pose(View(recipe), "poses/blink.json");
-    const Meshes jaw = Pose(View(recipe), "poses/jaw-open.json");
+    const Meshes rest = Pose(recipe, "poses/neutral.json");
+    const Meshes blink = Pose(recipe, "poses/blink.json");
+    const Meshes jaw = Pose(recipe, "poses/jaw-open.json");
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         INFO("region " << i);
@@ -444,7 +435,7 @@ TEST_CASE_METHOD(GeneratedHair, "Lashes follow a blink, a beard follows the jaw 
     CHECK(Coordinator.GetAccepted().Digest == digest);
 
     // An invalid expression reports the face repair and leaves the meshes alone.
-    Meshes untouched = Pose(View(recipe), "poses/jaw-open.json");
+    Meshes untouched = Pose(recipe, "poses/jaw-open.json");
     CHECK(TryPoseHumanHair(GetInputs(View(recipe)),
                            Borrow(R"({"schema":1,"expressions":{"blink":1.5}})"),
                            Face,
@@ -736,7 +727,7 @@ TEST_CASE_METHOD(GeneratedHair, "Stale libraries and missing or changed files ke
     CheckRejected(View(recipe), GenerationStatus::ConstraintFailed, HumanHairIssue::ChangedFile);
     CHECK(Report.Style.View() == "cropped");
     Files[0].Bytes = saved;
-    EditFile("hair/cropped.json", "[[", "[[1,1,0,0,0,0,1],[0,0,0,0.001,0,0],[0,0,0.01,0.001,0,0]],\n[[");
+    EditFile(0, "[[", "[[1,1,0,0,0,0,1],[0,0,0,0.001,0,0],[0,0,0.01,0.001,0,0]],\n[[");
     CheckRejected(View(recipe), GenerationStatus::InvalidInput, HumanHairIssue::InvalidDocument);
     CHECK(Report.Document == HumanHairDocument::Part);
 }
@@ -791,7 +782,7 @@ TEST_CASE_METHOD(GeneratedHair,
     REQUIRE(Files[2].File == "hair/natural-brows.json");
     const usize root = brows.find("],[", brows.find("[[")) + 3;
     const Bytes row = Copy(brows.substr(root, brows.find(',', brows.find(',', brows.find(',', root) + 1) + 1) - root));
-    EditFile("hair/natural-brows.json", View(row), "0,0,0.01");
+    EditFile(2, View(row), "0,0,0.01");
     CheckRejected(View(recipe), GenerationStatus::ConstraintFailed, HumanHairIssue::RootGap);
     CHECK(Report.Style.View() == "natural-brows");
     CHECK(Report.Card == 0);
