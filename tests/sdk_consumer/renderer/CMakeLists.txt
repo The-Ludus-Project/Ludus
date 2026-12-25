@@ -234,6 +234,7 @@ if(NOT EMSCRIPTEN)
     set(virtual_detector_source "${Ludus_DIR}/render_graph/templates/virtual_detector")
     set(virtual_detector_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/virtual_detector")
     file(COPY "${virtual_detector_source}/" DESTINATION "${virtual_detector_staged}" PATTERN "*.in" EXCLUDE)
+    set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${RG2_TEST_PROFILES}")
     configure_file("${virtual_detector_source}/main.lushader.json.in" "${virtual_detector_staged}/main.lushader.json"
         @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_virtual_detector

@@ -125,6 +125,8 @@ struct RecordPass final
 {
     foundation::uint32 WorkItemCount = 0;
     foundation::usize Ordinal = 0;
+    /// Select the second buffer of a pass that also binds the records it reads.
+    bool IsSecondBuffer = false;
 };
 
 /// A device and the fixture's graph on it. Construct one per test case, call Open, then Draw each scene and read its
@@ -154,7 +156,9 @@ public:
             mPackage->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()));
         const foundation::core::UniquePtr<RenderGraphPrograms> programs{programsOrNull};
         REQUIRE(programs.Get() != nullptr);
-        finishGraph(mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs));
+        // A graph that also draws a picture sizes it from the view.
+        finishGraph(
+            mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs, nullptr, RECORD_RUN_WIDTH, RECORD_RUN_HEIGHT));
     }
 
     /// The resource that the selected pass writes its records to, or RECORD_RUN_NO_RESOURCE.
@@ -172,6 +176,10 @@ public:
             }
             if (remaining == 0)
             {
+                if (selected.IsSecondBuffer == true)
+                {
+                    return plan.Passes[pass].Buffer1;
+                }
                 const foundation::uint32 words = plan.Passes[pass].Buffer0;
                 return words != content::render_graph_format::ABSENT ? words : plan.Passes[pass].Buffer1;
             }

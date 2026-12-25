@@ -52,9 +52,10 @@ Array<CellBytes> DrawBench(testing::RecordRun& inoutRun, DetectorBench& inoutBen
                    draw.Revision,
                    draw.CameraOrNull});
     Array<CellBytes> cells;
-    REQUIRE(cells.TryResize(renderer::MAX_VIRTUAL_DETECTOR_CELLS) == true);
+    // The detector's cells and the first unused one: the whole buffer exceeds one readback.
+    REQUIRE(cells.TryResize(usize{inoutBench.Detector.Columns} * inoutBench.Detector.Rows + 1) == true);
     // The resolve pass is the only one with a work item per cell, and binds the samples before its cells.
-    inoutRun.Read(inoutRun.FindRecordResource({ .WorkItemCount = LUDUS_DETECTOR_MAX_CELLS }),
+    inoutRun.Read(inoutRun.FindRecordResource({ .WorkItemCount = LUDUS_DETECTOR_MAX_CELLS, .IsSecondBuffer = true }),
                   BorrowedView<CellBytes>{cells.GetData(), cells.GetSize()});
     return cells;
 }
@@ -171,10 +172,11 @@ TEST_CASE("GPU virtual detector records match the CPU reference",
         CHECK((summary.Unresolved > 0) == (geometry == renderer::VirtualDetectorGeometry::Reject));
     }
     {
-        // Two screens in a row, then a scene without a coherent source.
+        // Two screens in a row, the second in the first edge's way to some cells, then a scene without a coherent
+        // source.
         DetectorBench bench;
         MakeKnifeEdge(bench);
-        bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0.1F, 0, -0.5F}});
+        bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {-0.1F, 0, -0.5F}});
         const ParitySummary partial = CheckParity(run, bench, revision++);
         CHECK(partial.Unresolved > 0);
         CHECK(partial.Measured > 0);

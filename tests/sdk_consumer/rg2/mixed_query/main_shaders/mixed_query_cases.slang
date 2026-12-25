@@ -66,7 +66,7 @@ float3 RunMixedQueryCases(SceneContext scene,
             ray.OriginWorld.z = 2.5;
             break;
         case MIXED_QUERY_CASE_PLANE_PARALLEL:
-            ray = MakeCaseRay(float3(0, -10, 3), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);
+            ray = MakeCaseRay(float3(0, -10, 3), float3(-1, 0, 0), 0, CASE_FAR_DISTANCE);
             break;
         case MIXED_QUERY_CASE_PLANE_COPLANAR:
             ray = MakeCaseRay(float3(0, -10, 0), float3(1, 0, 0), 0, CASE_FAR_DISTANCE);

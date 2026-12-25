@@ -79,7 +79,7 @@
 #define MIXED_QUERY_SOURCE_TIE_HIGH 36
 #define MIXED_QUERY_SOURCE_LAMP 37
 #define MIXED_QUERY_SOURCE_FLOOR_COPY 38
-#define MIXED_QUERY_SOURCE_HALF 39
+#define MIXED_QUERY_SOURCE_HALF 40
 
 // Path samples: one work item per camera ray of a GRID_X by GRID_Y grid.
 #define MIXED_PATH_GRID_X 64
