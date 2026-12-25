@@ -25,15 +25,22 @@ Enforce a **build-time budget** measured directly, rather than proxying it
 through include hygiene.
 
 - `config/build_budget.json` defines a default per-header average parse-time
-  budget, optional per-header overrides, and a total-frontend-parse budget.
+  budget, optional per-header overrides, and a budget for the average frontend
+  parse time per compilation.
 - `./scripts/check-build-budget` (engine.py `check-build-budget`) parses the
   ClangBuildAnalyzer report produced by `./scripts/profile-build`, and fails if
   any **project** header (under `modules/`) exceeds its average per-include
-  budget, or if total frontend parse time exceeds the global budget.
+  budget, or if frontend parse time per compilation exceeds its budget.
 - The gate keys on **average per-include** parse time, not total: total scales
   with how many translation units include a header (grows with the codebase even
   if the header is unchanged), whereas the average measures the header's
   intrinsic weight — the thing an author controls.
+- The graph-wide limit is an average per compilation for the same reason
+  (amended 2026-12-25). It was a limit on the total until then. That limit was
+  raised on 2026-12-03, 2026-12-13 and 2026-12-24 and exceeded again a day later,
+  only because the project had more source files. The report still prints the total. The total is
+  no longer capped, and many cheap files can lower the average, so a heavy header
+  included by a few files is caught by its per-header limit rather than here.
 - Both limits are expressed at the speed of a recorded reference run. Hosted
   runners parse the same unchanged graph at severalfold different speeds, so the
   gate divides measured times by a runner-speed factor: the per-include parse

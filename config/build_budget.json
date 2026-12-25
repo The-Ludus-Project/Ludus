@@ -4,7 +4,7 @@
     "Budgets are measured with Clang -ftime-trace aggregated by ClangBuildAnalyzer;",
     "see docs/decisions/0005-build-time-budgets.md and docs/development/build-profiling.md.",
     "The gate fails when a project header's average per-include parse time exceeds its",
-    "budget, or when total frontend parse time exceeds the global budget.",
+    "budget, or when the average frontend parse time per compilation exceeds its budget.",
     "Rationale for avg-per-include (not total): total scales with how many TUs happen to",
     "include a header, so it grows as the codebase grows even if the header is unchanged.",
     "Average per-include measures the header's intrinsic weight - the thing we control.",
@@ -93,55 +93,21 @@
     "tighten toward the observed figure; do NOT raise further to mask a regression",
     "(ADR 0005)."
   ],
-  "$total_growth_note_2026_12_03": [
-    "Batch 47010894029 (candidate ed70a462) measured 334.1 s summed frontend parsing over 943",
-    "compilations, 321.3 s after runner-speed normalization, over the 320 s aggregate. Batch",
-    "46701580536 (2026-12-01) measured 293.3 s normalized over 866 compilations. The 77 added",
-    "translation units account for the growth: the analyzer's expensive headers are Catch2,",
-    "<string> and <span> spread across test TUs, and every per-header average stays under the",
-    "2000 ms default. This is the 'total scales with TU count' growth the $comment describes, not",
-    "a heavy include leaking into a header. Raise the aggregate from 320 s to 360 s (about 12 %",
-    "headroom over 321.3 s). Per-header limits are unchanged; do NOT raise further to mask a real",
-    "regression (ADR 0005)."
-  ],
-  "$total_growth_note_2026_12_13": [
-    "Batch 49160860494 (candidate 7545d3f5) measured 397.0 s summed frontend parsing over 1047",
-    "compilations, 372.4 s after runner-speed normalization, over the 360 s aggregate. Batch",
-    "49125048983 (candidate ffe5aa3d) passed the same 1047 compilations and 1382 Ninja edges at",
-    "359.7 s normalized, so normalization alone moved the unchanged graph by 3.5 %. Ten days of",
-    "batches grew from 332.4 s over 975 compilations (48503043844) at a steady 0.26 to 0.27 s",
-    "per edge. Every per-header average stays under the 2000 ms default (largest normalized",
-    "project header 311 ms). This is the 'total scales with TU count' growth the $comment",
-    "describes, not a heavy include leaking into a header. Raise the aggregate from 360 s to",
-    "415 s (about 11 % headroom over 372.4 s). Per-header limits are unchanged; do NOT raise",
-    "further to mask a real regression (ADR 0005)."
-  ],
-  "$total_growth_note_2026_12_24": [
-    "Batch 51549028567 (candidate 0b947d74) measured 433.3 s summed frontend parsing over 1176",
-    "compilations, 420.2 s after runner-speed normalization, over the 415 s aggregate. Batch",
-    "51542077862 (candidate a82b58b0) passed the same C++ sources and 1176 compilations at 407.6 s",
-    "normalized, so normalization alone moved the unchanged graph by 3.1 %. The cost per compilation",
-    "is level: 0.356 s in batch 49160860494 (1047 compilations) and 0.347 to 0.357 s now, so the 129",
-    "added translation units account for the growth. Every per-header average stays under the 2000 ms",
-    "default (largest normalized project header 316 ms, 311 ms on 2026-12-13). This is the 'total",
-    "scales with TU count' growth the $comment describes, not a heavy include leaking into a header.",
-    "Raise the aggregate from 415 s to 465 s (about 11 % headroom over 420.2 s). Per-header limits are",
-    "unchanged; do NOT raise further to mask a real regression (ADR 0005)."
-  ],
-  "$total_growth_note_2026_12_25": [
-    "Batch 51759136919 (candidate d106b8a8) measured 644.5 s summed frontend parsing over 1301",
-    "compilations, 467.8 s after runner-speed normalization, over the 465 s aggregate. Batches",
-    "51655871011 (1196 compilations) and 51715451114 (1264) passed at 431.0 s and 447.9 s normalized.",
-    "The cost per compilation is level at 0.360, 0.354 and 0.360 s, so the 105 added translation",
-    "units account for the growth. Every per-header average stays under the 2000 ms default (largest",
-    "normalized project header 310 ms, 316 ms on 2026-12-24). This is the 'total scales with TU count'",
-    "growth the $comment describes, not a heavy include leaking into a header. Raise the aggregate",
-    "from 465 s to 520 s (about 11 % headroom over 467.8 s). Per-header limits are unchanged; do NOT",
-    "raise further to mask a real regression (ADR 0005)."
+  "$frontend_per_compilation_note": [
+    "The gate used to limit total frontend parse time. The total grows with every added source file,",
+    "so it was raised on 2026-12-03, 2026-12-13 and 2026-12-24 and exceeded a day later without a heavier",
+    "header. It now limits the average per compilation, in reference-run milliseconds. Batches:",
+    "46701580536 (2026-12-01) 293.3 s over 866 compilations, 339 ms; 47010894029 321.3 s over 943,",
+    "341 ms; 49160860494 (2026-12-13) 372.4 s over 1047, 356 ms; 51549028567 420.2 s over 1176, 357 ms;",
+    "51655871011 431.0 s over 1196, 360 ms; 51715451114 447.9 s over 1264, 354 ms; 51759136919",
+    "(2026-12-25) 467.8 s over 1301, 360 ms. The limit is 400 ms, about 11 % above the last of these;",
+    "normalization alone moves an unchanged graph by about 3 %. Per-header limits are unchanged. Raise",
+    "it only with a profile that shows why each compilation costs more (ADR 0005). The notes above and",
+    "below that mention an aggregate or a total describe the retired limit."
   ],
   "preset": "linux-clang-development",
   "default_header_avg_ms": 2000,
-  "total_frontend_seconds": 520,
+  "frontend_ms_per_compilation": 400,
   "runner_speed_reference": {
     "$comment": [
       "Budgets are compared with measured times divided by this host's speed factor:",
