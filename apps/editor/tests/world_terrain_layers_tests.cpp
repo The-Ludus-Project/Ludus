@@ -98,13 +98,13 @@ TEST_CASE("Layered terrain needs named rules, names bad fields and keeps older r
     LoadWorld(world);
     QString error;
     const QJsonObject recipe = MakeLayeredRecipe(world);
-    CHECK(recipe.value("version"_L1).toInt() == 9);
+    CHECK(recipe.value("version"_L1).toInt() == 10);
     REQUIRE(ValidateTerrainRecipe(recipe, error) == true);
 
     QJsonObject older = recipe;
     older.remove(TERRAIN_LAYERS_FIELD);
     SetTerrainRecipeVersion(older);
-    CHECK(older.value("version"_L1).toInt() < 9);
+    CHECK(older.value("version"_L1).toInt() < 10);
     TerrainBuild layered;
     TerrainBuild baked;
     REQUIRE(BuildTerrain(recipe, layered, error) == true);

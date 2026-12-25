@@ -993,7 +993,7 @@ with one built-in tile per material:
 Material weights, brushes and paint work as before. Layers change only the
 look, never the heights, collision or physical IDs. A missing or non-square
 texture names the material, its patches and the repair, and the last accepted
-view stays drawn. Save with recipe version 9, which older editors refuse.
+view stays drawn. Save with recipe version 10, which older editors refuse.
 
 The **Raster** view, Play and the native player draw layers in a World with a
 light. **Albedo**, **Normal** and **Roughness** show the blended values. A World
@@ -1001,6 +1001,50 @@ without lights, thumbnails and the software viewport show the baked colour.
 Path tracing and ray-traced graphs reject layered terrain. Turn the option off
 to use them. Rebuild a custom graph once so its lit shaders can sample layers.
 See [the material contract](../architecture/terrain.md#layered-materials-in-world).
+
+#### Lay out landforms
+
+**Landform tool** in the Terrain panel lays ridges, valleys, basins and plateaus
+on the source heights. Generated and imported heights stay as they are below the
+guides, and rivers, sculpt strokes and lakes are applied on top. Work in the
+viewport:
+
+1. Choose **Draw ridge** or **Draw valley** and click the controls of the path.
+   Click the last control again to finish. A click on another path's control
+   branches from it, and the two then move together.
+2. Choose **Draw basin** or **Draw plateau** and click around the area. Click the
+   first control again to close it.
+3. Choose **Drag controls** to move a control. The outline follows the pointer and
+   the ground updates on release. **Insert control** adds one to the selected
+   guide, or extends a path past its end.
+4. Choose **Lock height** and click beside the selected guide to protect a place
+   such as a saddle. The lock starts at the relief it has there.
+5. Choose **Inspect section** and click the terrain. The panel names the guide and
+   lock that shape that point and draws a cross-section across the guide: the
+   source, the ground with the guides, and the final surface. The section updates
+   after every edit until the panel closes.
+
+Select a guide in the list to set its width, relief in metres, falloff, variation
+and seed. Select one of its controls or locks to type its position, or a lock's
+radius and relief. Every field and button has the same undo and save behaviour as
+the viewport tools, and none of them needs the Properties panel.
+
+If guides contradict each other, for example a ridge that crosses a valley, the
+panel names both, selects the guide to change and keeps the last accepted ground.
+A button under the message offers the repair, such as **Lock a pass in Ridge 1…**,
+and asks before it edits the draft.
+
+After each edit the panel reports the changed samples, their extent and how long
+the preview took. **Apply Source Changes** keeps the draft as one undoable edit in
+recipe version 9; **Cancel** drops it. A terrain made smaller asks before it
+removes guides that no longer fit. The [World Map](#plan-a-world-on-the-map) draws the applied
+guides with the terrain's footprint.
+
+A lake needs a hollow, so a basin is a good place for one. See
+[author rivers and lakes](#author-rivers-and-lakes) and the
+[combination rules and conflicts](../modules/content/terrain.md#landform-guides).
+
+#### Carve rivers
 
 **Carve rivers** routes water downhill across the whole terrain and cuts a
 channel wherever enough ground drains to one point. **River sources** is that

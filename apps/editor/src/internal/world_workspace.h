@@ -487,7 +487,14 @@ private:
     void applyTerrainInteraction();
     /// Cook the ready terrain view for Show cooked pages, update the panel summary and the page-border overlay.
     void updateTerrainCookedPages();
-    void repairTerrainWater();
+    /// Confirm the offered change that resolves a conflict of the draft's guides or water, then edit the draft.
+    void repairTerrainDraft();
+    /// Report what the ready view changed and give the guide tools its ground.
+    void updateTerrainLandforms();
+    /// Draw the draft's landform guides, the gesture in progress and the inspected section over the ready terrain.
+    void showTerrainLandforms();
+    /// Cut the section at the inspected point again from the ready terrain.
+    void inspectTerrainLandforms(foundation::math::Vector3 positionMesh);
     /// Solve the ready terrain's planned routes on a worker and show them in the panel and the viewport.
     void updateTerrainRoutes();
     /// Replace the draft's open junctions and routes with a proposal computed on a worker.
