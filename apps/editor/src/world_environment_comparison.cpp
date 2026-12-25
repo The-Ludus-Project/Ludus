@@ -183,8 +183,8 @@ QString MakeClimateFingerprintText(const gameplay::weather::Climate& climate)
 {
     const foundation::Fingerprint128 fingerprint = climate.GetFingerprint();
     return QStringLiteral("%1%2")
-        .arg(static_cast<qulonglong>(fingerprint.High), FINGERPRINT_DIGITS, HEXADECIMAL, u'0')
-        .arg(static_cast<qulonglong>(fingerprint.Low), FINGERPRINT_DIGITS, HEXADECIMAL, u'0');
+        .arg(static_cast<qulonglong>(fingerprint.High), FINGERPRINT_DIGITS, HEXADECIMAL, QChar(u'0'))
+        .arg(static_cast<qulonglong>(fingerprint.Low), FINGERPRINT_DIGITS, HEXADECIMAL, QChar(u'0'));
 }
 
 float64 MeasureEnvironmentRoute(const QList<PreviewStartView>& route)
