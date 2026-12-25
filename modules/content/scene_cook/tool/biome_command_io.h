@@ -6,6 +6,7 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/procedural/biome/biome_definition.h>
+#include <ludus/content/procedural/environment/environment_fields.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
@@ -25,6 +26,14 @@ void WriteHexadecimal(int descriptor, foundation::BorrowedView<const foundation:
 void WriteDiagnostic(int descriptor,
                      std::string_view file,
                      const content::procedural::BiomeDiagnostic& diagnostic) noexcept;
+/// Print the share of a total on standard output as a percentage with two decimals.
+void WritePercent(foundation::core::float64 share, foundation::core::float64 total) noexcept;
+/// Print World metres on standard output as "(x, z)".
+void WritePosition(foundation::core::float64 xMetres, foundation::core::float64 zMetres) noexcept;
+/// Print a path and what is wrong with it on standard error; always false.
+[[nodiscard]] bool ReportFailure(std::string_view path, std::string_view message) noexcept;
+/// Unit suffix of a field value.
+[[nodiscard]] std::string_view GetUnitsText(content::procedural::EnvironmentFieldUnits units) noexcept;
 /// Parse one complete JSON number; false and outValue unchanged otherwise.
 [[nodiscard]] bool TryParseNumber(std::string_view text, foundation::core::float64& outValue) noexcept;
 /// Read a ROOT-relative file of at most cap bytes, reporting a failure on standard error.

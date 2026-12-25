@@ -1084,6 +1084,7 @@ void MainWindow::BuildMenus()
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
+    toolsMenu->addAction(QStringLiteral("Wildlife Habitat…"), this, &MainWindow::openWildlifeHabitat);
     toolsMenu->addAction(QStringLiteral("Environment Packs…"), this, [this]() {
         OpenEnvironmentPackWorkflow(*this,
                                     QFileInfo(Controller_->State().DescriptorPath).absolutePath(),

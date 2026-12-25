@@ -6,6 +6,7 @@
 #include <ludus/content/content.h>
 #include <ludus/content/procedural/biome/biome_definition.h>
 #include <ludus/content/procedural/biome/biome_source.h>
+#include <ludus/content/procedural/biome/habitat_recipe.h>
 #include <ludus/foundation/containers/array.hpp>
 
 #include <string_view>
@@ -144,7 +145,8 @@ int RunCheck(const BiomeArguments& arguments) noexcept
     return EXIT_FAILED;
 }
 
-/// Canonical bytes of one definition, palette or recipe source; false after reporting a read failure.
+/// Canonical bytes of one definition, palette, biome recipe or habitat recipe source; false after reporting a read
+/// failure.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): the path names the text, as in a diagnostic.
 [[nodiscard]] bool
 TryFormatSource(std::string_view path, std::string_view text, Array<uint8>& outBytes, bool& outWasUpgraded) noexcept
@@ -168,6 +170,15 @@ TryFormatSource(std::string_view path, std::string_view text, Array<uint8>& outB
         if (status == procedural::BiomeStatus::Success)
         {
             status = procedural::TryWriteBiomeRecipeSource(recipe, outBytes);
+        }
+    }
+    else if (EndsWith(path, procedural::HABITAT_RECIPE_SUFFIX) == true)
+    {
+        procedural::HabitatRecipe recipe;
+        status = procedural::TryReadHabitatRecipeSource(text, recipe, report);
+        if (status == procedural::BiomeStatus::Success)
+        {
+            status = procedural::TryWriteHabitatRecipeSource(recipe, outBytes);
         }
     }
     else

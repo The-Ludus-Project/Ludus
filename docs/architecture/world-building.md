@@ -124,8 +124,9 @@ The [regrowth study](https://github.com/The-Ludus-Project/Ludus/issues/2605)
 tests an optional process. Authored age variants work without ecological
 simulation.
 
-**Wildlife.** A species profile [WB08](https://github.com/The-Ludus-Project/Ludus/issues/3489) scores habitat and proposes refuges,
-feeding sites and seasonal corridors with caps and exclusions. Physical
+**Wildlife.** A species profile scores habitat and proposes refuges, feeding
+sites and seasonal corridors with caps and exclusions
+([implemented as WB08](environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented)). Physical
 movement still needs collision checks. The [agent loop](gameplay-foundations.md#real-time-agent-simulation)
 [WB09](https://github.com/The-Ludus-Project/Ludus/issues/3490) schedules activity, tracks identities and handles blocked movement.
 A second camera cannot spawn a second population. Restore membership and

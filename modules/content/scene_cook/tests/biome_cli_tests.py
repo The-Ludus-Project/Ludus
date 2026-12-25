@@ -1,4 +1,4 @@
-"""Headless EG1 biome workflow and EG2 classification through `ludus-cook biome`.
+"""Headless EG1 biome workflow, EG2 classification and WB08 habitat plans through `ludus-cook`.
 
 CTest supplies LUDUS_COOK (the ludus-cook executable), LUDUS_BIOME_CLI_FIXTURES (the tool that cooks the terrain and
 climates to classify) and LUDUS_BIOME_MODULE (the biome module directory, whose
@@ -16,6 +16,7 @@ import unittest
 DEFINITIONS = ["dry_upland.biome.json", "temperate_lowland.biome.json"]
 RECIPE = "highlands.biomerecipe.json"
 PALETTE = "environment.biomepalette.json"
+HABITAT = "valley.habitat.json"
 
 
 def require_environment(name):
@@ -228,6 +229,85 @@ class BiomeCliTests(unittest.TestCase):
         # inspect needs a position and classify rejects one.
         self.assertEqual(self.run_biome(*arguments, "--at", "0", "0").returncode, 2)
         self.assertEqual(self.run_biome("inspect", *arguments[1:]).returncode, 2)
+
+    def habitat(self, command, *arguments, biomes=True):
+        inputs = ["--terrain", "terrain", "--climate", "mild.luwth"]
+        inputs += ["--biome-recipe", RECIPE, *DEFINITIONS] if biomes else []
+        return subprocess.run(
+            [self.cook, "habitat", command, str(self.root), HABITAT, *(inputs if command != "check" else []), *arguments],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def edit_habitat(self, edit):
+        path = self.root / HABITAT
+        document = json.loads(path.read_text(encoding="utf-8"))
+        edit(document)
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+    def test_habitat_recipe_is_canonical_and_checked(self):
+        result = self.run_biome("format", str(self.root), HABITAT, "--check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.habitat("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no findings", result.stdout)
+
+        def remove_refuge(document):
+            document["species"][1]["sites"][0]["kind"] = "feeding"
+
+        self.edit_habitat(remove_refuge)
+        result = self.habitat("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{HABITAT}: species[goat].sites: The species has no refuge rule", result.stdout)
+        self.assertIn("repair: Add a site rule of kind refuge.", result.stdout)
+
+    def test_habitat_plan_explains_sites_limits_and_corridors(self):
+        self.cook_inputs()
+        # Deer sites lie on the plain at 500 m and on the ramp above it.
+        def adapt(document):
+            thicket, meadow = document["species"][0]["sites"][1], document["species"][0]["sites"][0]
+            thicket["suitability"][0]["points"] = [[600, 1], [700, 0]]
+            meadow["suitability"][0]["points"] = [[700, 0], [800, 1]]
+            document["species"][0]["suitability"] = [
+                {"field": "terrain.slope", "units": "slope_degrees", "points": [[30, 1], [45, 0]]}
+            ]
+            document["barriers"][0]["points_metres"] = [[-100, -2000], [-100, 2000]]
+            del document["drainage_water"]
+
+        self.edit_habitat(adapt)
+        result = self.habitat("plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("nodes  65 by 33, every 2 samples", result.stdout)
+        self.assertIn("authored as old_oak", result.stdout)
+        self.assertIn("cover.fraction (not bound, ignored)", result.stdout)
+        self.assertRegex(result.stdout, r"score 87\.69% limited by biome, capacity 6")
+        self.assertIn("; barrier motorway cuts it off", result.stdout)
+        self.assertIn(": unresolved\n    barrier motorway crosses the ", result.stdout)
+        self.assertIn("    barrier: leave a gap in the barrier", result.stdout)
+        self.assertIn("removed site 00000000000000ff matches no proposal", result.stdout)
+        self.assertEqual(result.stdout, self.habitat("plan").stdout)
+
+        def open_barrier(document):
+            document["barriers"] = []
+
+        self.edit_habitat(open_barrier)
+        self.assertIn(": open to ", self.habitat("plan").stdout)
+
+        inspected = self.habitat("inspect", "--species", "goat", "--at", "-1000", "0")
+        self.assertEqual(inspected.returncode, 0, inspected.stdout + inspected.stderr)
+        self.assertIn("node at (-1000.0, 0.0) m\nspecies goat: score 0.0%, unsuitable (needs 50.0%)", inspected.stdout)
+        self.assertIn("terrain.slope 0.0 rise/run: suitability 0.0, the limit", inspected.stdout)
+
+    def test_habitat_failures_name_a_next_step(self):
+        self.cook_inputs()
+        result = self.habitat("plan", biomes=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no biome classification is bound", result.stderr)
+        self.assertIn("repair: ", result.stderr)
+        self.assertEqual(self.habitat("inspect", "--species", "wolf", "--at", "0", "0").returncode, 1)
+        self.assertEqual(self.habitat("inspect", "--species", "deer").returncode, 2)
+        self.assertEqual(self.habitat("check", "--at", "0", "0").returncode, 2)
 
     def test_engine_sources_name_no_project_content(self):
         names = set()
