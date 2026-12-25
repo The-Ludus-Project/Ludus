@@ -107,15 +107,15 @@ QString Arrange(Document& inoutDocument, Viewport viewport, Fit& outFit)
             .arg(panel.Id)
             .arg(inoutDocument.Nodes[FIRST_BUTTON].Id)
             .arg(inoutDocument.Nodes[LAST_BUTTON].Id)
-            .arg(required)
-            .arg(available)
-            .arg(viewport.Bounds.Width)
-            .arg(panel.Bounds.Width)
-            .arg(panel.Minimum)
-            .arg(text)
-            .arg(inoutDocument.Nodes[FIRST_BUTTON].Minimum)
-            .arg(inoutDocument.Nodes[LAST_BUTTON].Minimum)
-            .arg(2 * INSET)
+            .arg(static_cast<float64>(required))
+            .arg(static_cast<float64>(available))
+            .arg(static_cast<float64>(viewport.Bounds.Width))
+            .arg(static_cast<float64>(panel.Bounds.Width))
+            .arg(static_cast<float64>(panel.Minimum))
+            .arg(static_cast<float64>(text))
+            .arg(static_cast<float64>(inoutDocument.Nodes[FIRST_BUTTON].Minimum))
+            .arg(static_cast<float64>(inoutDocument.Nodes[LAST_BUTTON].Minimum))
+            .arg(static_cast<float64>(2 * INSET))
             .arg(panel.Bounds.Width < viewport.Bounds.Width
                      ? QStringLiteral("Increase the parent width or shorten its content.")
                      : QStringLiteral("Widen the viewport, shorten the label or reduce the blocking minimum."));
@@ -126,8 +126,8 @@ QString Arrange(Document& inoutDocument, Viewport viewport, Fit& outFit)
         return QStringLiteral("Group %1 needs %2 logical px height, has %3. Increase panel or viewport height and "
                               "allow %4 px for the prompt.")
             .arg(panel.Id)
-            .arg(height)
-            .arg(Min(viewport.Bounds.Height, panel.Bounds.Height))
+            .arg(static_cast<float64>(height))
+            .arg(static_cast<float64>(Min(viewport.Bounds.Height, panel.Bounds.Height)))
             .arg(metrics.height());
     }
     const float32 gap =
@@ -265,9 +265,9 @@ QString Panel::Inspect() const
         QStringLiteral("%1   %2   Row threshold %3 px   Gap %4 px   End inset %5 px   First action grows in row\n")
             .arg(QString::fromUtf8(mDocument.Variant.GetData()))
             .arg(mFit.IsStacked == true ? QStringLiteral("Stack") : QStringLiteral("Row"))
-            .arg(mFit.RowWidth)
-            .arg(mFit.Gap)
-            .arg(INSET);
+            .arg(static_cast<float64>(mFit.RowWidth))
+            .arg(static_cast<float64>(mFit.Gap))
+            .arg(static_cast<float64>(INSET));
     const foundation::BorrowedView<const ui::SemanticNode> semantics = mContext.GetSemanticNodes();
     for (usize i = 0; i < semantics.GetSize(); ++i)
     {
@@ -277,10 +277,10 @@ QString Panel::Inspect() const
                       .arg(node.Id)
                       .arg(QString::fromUtf8(node.Name.GetDataOrNull(), static_cast<qsizetype>(node.Name.GetSize())))
                       .arg(node.Parent)
-                      .arg(node.Bounds.X)
-                      .arg(node.Bounds.Y)
-                      .arg(node.Bounds.Width)
-                      .arg(node.Bounds.Height);
+                      .arg(static_cast<float64>(node.Bounds.X))
+                      .arg(static_cast<float64>(node.Bounds.Y))
+                      .arg(static_cast<float64>(node.Bounds.Width))
+                      .arg(static_cast<float64>(node.Bounds.Height));
         if (node.SemanticRole == ui::Role::Button)
         {
             result += QStringLiteral("   action %1  %2   focused from %3")

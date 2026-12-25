@@ -22,9 +22,9 @@ using DocumentLabel = foundation::StaticString<Context::MAXIMUM_SEMANTIC_BYTES>;
 /// Caller-owned lookups borrowed for ReadDocument only. No validation callbacks.
 struct DocumentBindings final
 {
-    foundation::BorrowedView<const WidgetId> Actions{};   ///< Admitted button IDs, also returned by Route.
-    foundation::BorrowedView<const char> Variant{};       ///< Empty selects the authored default.
-    foundation::BorrowedView<const char> Locale{};        ///< Inline translation table key. Empty selects source.
+    foundation::BorrowedView<const WidgetId> Actions{nullptr, 0}; ///< Admitted button IDs, also returned by Route.
+    foundation::BorrowedView<const char> Variant{nullptr, 0};     ///< Empty selects the authored default.
+    foundation::BorrowedView<const char> Locale{nullptr, 0}; ///< Inline translation table key. Empty selects source.
     const localization::Catalog* CatalogOrNull = nullptr; ///< When present, resolve label keys in this domain instead.
 };
 
