@@ -94,7 +94,9 @@ static const uint32 DOUBLE_FLOAT_LEADING_HALF_MASK = 0xfffff000;
 float32 ComputeDoubleFloatProductError(float32 first, float32 second, float32 product)
 {
     if (HasDoubleFloatFusedProduct() == true)
+    {
         return fma(first, second, -product);
+    }
     float32 firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
     float32 firstLow = ComputeDoubleFloatRoundedSum(first, -firstHigh);
     float32 secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
@@ -157,7 +159,9 @@ DoubleFloat NegateDoubleFloat(DoubleFloat value)
 DoubleFloat ComputeDoubleFloatAbs(DoubleFloat value)
 {
     if (value.High < 0.0 || (value.High == 0.0 && value.Low < 0.0))
+    {
         return NegateDoubleFloat(value);
+    }
     return value;
 }
 
@@ -244,7 +248,9 @@ DoubleFloat DivideDoubleFloat(DoubleFloat numerator, float32 denominator)
 DoubleFloat ComputeDoubleFloatSquareRoot(DoubleFloat value)
 {
     if (value.High == 0.0 && value.Low == 0.0)
+    {
         return MakeDoubleFloat(0.0);
+    }
     if (value.High < 0.0 || (value.High == 0.0 && value.Low < 0.0))
     {
         float32 negative = value.High == 0.0 ? value.Low : value.High;
@@ -277,7 +283,9 @@ DoubleFloat ComputeDoubleFloatFloor(DoubleFloat value)
     float32 floorHigh = floor(value.High);
     float32 floorLow = 0.0;
     if (floorHigh == value.High)
+    {
         floorLow = floor(value.Low);
+    }
     return MakeDoubleFloat(floorHigh, floorLow);
 }
 
@@ -287,9 +295,13 @@ DoubleFloat WrapDoubleFloatUnitCycles(DoubleFloat cycles)
     DoubleFloat whole = ComputeDoubleFloatFloor(cycles);
     DoubleFloat fractional = SubtractDoubleFloat(cycles, whole);
     if (fractional.High >= 1.0 && fractional.Low >= 0.0)
+    {
         fractional = SubtractDoubleFloat(fractional, 1.0);
+    }
     if (fractional.High < 0.0 || (fractional.High == 0.0 && fractional.Low < 0.0))
+    {
         fractional = AddDoubleFloat(fractional, 1.0);
+    }
     return fractional;
 }
 
@@ -349,8 +361,12 @@ bool IsDoubleFloatGreaterOrEqual(DoubleFloat first, DoubleFloat second)
 int32 CompareDoubleFloat(DoubleFloat first, DoubleFloat second)
 {
     if (IsDoubleFloatLess(first, second) == true)
+    {
         return -1;
+    }
     if (IsDoubleFloatGreater(first, second) == true)
+    {
         return 1;
+    }
     return 0;
 }

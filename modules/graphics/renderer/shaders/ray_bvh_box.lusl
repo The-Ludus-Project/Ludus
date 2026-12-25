@@ -21,7 +21,9 @@ bool TryIntersectBvhBox(BvhRay ray,
 {
     entryDistanceWorld = 0;
     if (any(minimumWorld > maximumWorld) == true)
+    {
         return false;
+    }
     float32 entry = ray.MinimumDistanceWorld;
     float32 exit = maximumDistanceWorld * BVH_SLAB_EXIT_SCALE;
     for (uint32 axis = 0; axis < 3; ++axis)
@@ -31,7 +33,9 @@ bool TryIntersectBvhBox(BvhRay ray,
         if (direction == 0)
         {
             if (origin < minimumWorld[axis] || origin > maximumWorld[axis])
+            {
                 return false;
+            }
             continue;
         }
         float32 near = (minimumWorld[axis] - origin) / direction;
@@ -45,7 +49,9 @@ bool TryIntersectBvhBox(BvhRay ray,
         entry = max(entry, near);
         exit = min(exit, far * BVH_SLAB_EXIT_SCALE);
         if (entry > exit)
+        {
             return false;
+        }
     }
     entryDistanceWorld = entry;
     return true;

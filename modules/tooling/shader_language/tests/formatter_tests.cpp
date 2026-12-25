@@ -249,6 +249,55 @@ TEST_CASE("LUSL formatter keeps comments, blank lines and directives", "[shader-
     RequireFormatted("", "");
 }
 
+TEST_CASE("LUSL formatter lays out braced control flow without blank lines between arms",
+          "[shader-language][formatter]")
+{
+    constexpr std::string_view INPUT = R"(void F(bool isUseTint, float32 distance, float32 maximumDistance)
+{
+if (distance <= 0.0) { return; } else if (distance > maximumDistance) { // limit
+return;
+} else { return; }
+[unroll] for (uint32 i = 0; i < COUNT; ++i) { sum += i; }
+#if HAS_TINT != 0
+if (isUseTint == true) { color = tint; }
+else
+#endif
+{ color = float32x3(1); }
+}
+)";
+    constexpr std::string_view EXPECTED = R"(void F(bool isUseTint, float32 distance, float32 maximumDistance)
+{
+    if (distance <= 0.0)
+    {
+        return;
+    }
+    else if (distance > maximumDistance)
+    { // limit
+        return;
+    }
+    else
+    {
+        return;
+    }
+    [unroll] for (uint32 i = 0; i < COUNT; ++i)
+    {
+        sum += i;
+    }
+#if HAS_TINT != 0
+    if (isUseTint == true)
+    {
+        color = tint;
+    }
+    else
+#endif
+    {
+        color = float32x3(1);
+    }
+}
+)";
+    RequireFormatted(INPUT, EXPECTED);
+}
+
 TEST_CASE("LUSL formatter survives a case label left open across its switch", "[shader-language][formatter]")
 {
     // Found by the front-end fuzzer: the label's ':' arrives after the switch body has closed.

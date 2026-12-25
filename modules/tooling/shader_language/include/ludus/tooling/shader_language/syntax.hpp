@@ -99,15 +99,15 @@ enum class SyntaxKind : foundation::uint8
     AssignmentStatement,
     /// `target++;`, `++target;` and the `--` forms. Token: the operator. Children: target.
     IncrementStatement,
-    /// Children: Attribute*, condition, the statement when true, the `else` statement?.
+    /// Children: Attribute*, condition, the Block when true, the `else` Block or IfStatement?.
     /// SyntaxNode::IsConstexpr marks `if constexpr`.
     IfStatement,
-    /// Children: Attribute*, initializer statement, condition, increment statement, body; an absent
-    /// part is Empty.
+    /// Children: Attribute*, initializer statement, condition, increment statement, Block body; an
+    /// absent part is Empty.
     ForStatement,
-    /// Children: Attribute*, condition, body.
+    /// Children: Attribute*, condition, Block body.
     WhileStatement,
-    /// `do body while (condition);`. Children: Attribute*, body, condition.
+    /// `do Block while (condition);`. Children: Attribute*, Block body, condition.
     DoStatement,
     /// Children: Attribute*, the selector, CaseClause*.
     SwitchStatement,

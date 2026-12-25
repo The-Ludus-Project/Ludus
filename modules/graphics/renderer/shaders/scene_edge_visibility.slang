@@ -69,10 +69,8 @@ bool AreEdgeFaceContactsBounded(SceneContext scene, EdgeHit edgeHit, EdgeVisibil
 #line 241 "scene_edge_visibility.lusl"
     if ((clearDistanceWorld > contactRadiusWorld) == false)
     {
-#line 242 "scene_edge_visibility.lusl"
         return false;
     }
-#line 243 "scene_edge_visibility.lusl"
     for (uint face = 0u; face < edgeHit.FaceCount; face++)
     {
         TriangleData triangle = GetTriangle(scene, edgeHit.TriangleIndices[face]);
@@ -80,25 +78,23 @@ bool AreEdgeFaceContactsBounded(SceneContext scene, EdgeHit edgeHit, EdgeVisibil
         uint faceEnd = FindUtdCorner(triangle, endWorld);
         float3 oppositeWorld = GetUtdCorner(triangle, (WAVE_UTD_CORNER_INDEX_SUM - faceBegin) - faceEnd);
         float contactWorld = BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, leg.DirectionWorld, contactRadiusWorld);
-#line 251 "scene_edge_visibility.lusl"
+#line 253 "scene_edge_visibility.lusl"
         if ((contactWorld < 0.0f) || (((contactWorld + contactRadiusWorld) < clearDistanceWorld) == false))
         {
-#line 252 "scene_edge_visibility.lusl"
             return false;
         }
     }
-#line 254 "scene_edge_visibility.lusl"
     return true;
 }
-#line 258 "scene_edge_visibility.lusl"
+#line 262 "scene_edge_visibility.lusl"
 bool TryAdmitEdgeVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit edgeHit, EdgeVisibilityLeg leg)
 {
-#line 262 "scene_edge_visibility.lusl"
+#line 266 "scene_edge_visibility.lusl"
     EdgeHit resolved;
     EdgeHitSearchCost unusedCost;
     bool hasNeighbor;
     WaveQuery status = ResolveEdgeHit(scene, edgeHit.SeedTriangleIndex, edgeHit.BeginCorner, edgeHit.EndCorner, edgeHit.PositionWorld, leg.LineErrorWorld, 64u, resolved, unusedCost, hasNeighbor);
-#line 275 "scene_edge_visibility.lusl"
+#line 279 "scene_edge_visibility.lusl"
     if (status == WaveQuery::Capacity)
     {
         FailSceneQuery(inoutQueries, 7u);
@@ -106,11 +102,11 @@ bool TryAdmitEdgeVisibility(SceneContext scene, inout RayQueryContext inoutQueri
     }
     if ((((status != WaveQuery::Ready) || (resolved.InstanceIndex != edgeHit.InstanceIndex)) || (resolved.FaceCount != edgeHit.FaceCount)) || (all(resolved.TriangleIndices == edgeHit.TriangleIndices) == false))
     {
-#line 283 "scene_edge_visibility.lusl"
+#line 287 "scene_edge_visibility.lusl"
         FailSceneQuery(inoutQueries, 31u);
         return false;
     }
-#line 287 "scene_edge_visibility.lusl"
+#line 291 "scene_edge_visibility.lusl"
     if ((hasNeighbor == true) || (AreEdgeFaceContactsBounded(scene, resolved, leg) == false))
     {
         FailSceneQuery(inoutQueries, 6u);
@@ -118,7 +114,7 @@ bool TryAdmitEdgeVisibility(SceneContext scene, inout RayQueryContext inoutQueri
     }
     return true;
 }
-#line 296 "scene_edge_visibility.lusl"
+#line 300 "scene_edge_visibility.lusl"
 bool TryAdmitEdgeHit(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit edgeHit)
 {
     if (scene.Version != SCENE_INTERFACE_VERSION)
@@ -138,22 +134,22 @@ bool TryAdmitEdgeHit(SceneContext scene, inout RayQueryContext inoutQueries, Edg
     }
     return true;
 }
-#line 325 "scene_edge_visibility.lusl"
+#line 329 "scene_edge_visibility.lusl"
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit receiver, IncidentLightSample light)
 {
-#line 328 "scene_edge_visibility.lusl"
+#line 332 "scene_edge_visibility.lusl"
     if ((TryAdmitVisibilityQuery(scene, inoutQueries, light.HasSample) == false) || (TryAdmitEdgeHit(scene, inoutQueries, receiver) == false))
     {
+#line 335 "scene_edge_visibility.lusl"
         return SceneQuery::Failure;
     }
-#line 331 "scene_edge_visibility.lusl"
     IncidentLightSample endpoint = light;
     EdgeVisibilityLeg leg;
     leg.LineErrorWorld = 0.0f;
     leg.EndpointErrorWorld = 0.0f;
     if (light.HasFiniteEndpoint == true)
     {
-#line 338 "scene_edge_visibility.lusl"
+#line 344 "scene_edge_visibility.lusl"
         endpoint.DirectionWorld = NormalizeOrZero(light.PositionWorld - receiver.PositionWorld);
         leg.EndpointErrorWorld = length(abs(light.PositionWorld) * SCENE_EDGE_HIT_ERROR_FACTOR);
         if (light.TriangleIndex != SCENE_INVALID_INDEX)
@@ -176,25 +172,23 @@ SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries
     leg.DistanceWorld = shadow.MaxDistanceWorld;
     if (TryAdmitEdgeVisibility(scene, inoutQueries, receiver, leg) == false)
     {
-#line 359 "scene_edge_visibility.lusl"
         return SceneQuery::Failure;
     }
-#line 360 "scene_edge_visibility.lusl"
     return TestVisibilityExcludingTriangles(scene, inoutQueries, receiver.PositionWorld, endpoint, receiver.TriangleIndices);
 }
-#line 365 "scene_edge_visibility.lusl"
+#line 373 "scene_edge_visibility.lusl"
 SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext inoutQueries, EdgeHit receiver, LightSample light)
 {
     return TestVisibility(scene, inoutQueries, receiver, MakeVisibilityLightSample(light));
 }
-#line 373 "scene_edge_visibility.lusl"
+#line 381 "scene_edge_visibility.lusl"
 SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQueries, SurfaceHit receiver, EdgeHit edge)
 {
     if ((TryAdmitVisibilityQuery(scene, inoutQueries, true) == false) || (TryAdmitEdgeHit(scene, inoutQueries, edge) == false))
     {
+#line 386 "scene_edge_visibility.lusl"
         return SceneQuery::Failure;
     }
-#line 378 "scene_edge_visibility.lusl"
     if ((receiver.IsValid == false) || (receiver.TriangleIndex >= Counts.x))
     {
         FailSceneQuery(inoutQueries, 9u);
@@ -202,7 +196,7 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQ
     }
     float3 towardEdgeWorld = NormalizeOrZero(edge.PositionWorld - receiver.PositionWorld);
     float3 originWorld = SpawnSurfaceRay(receiver, towardEdgeWorld, 0.0f).OriginWorld;
-#line 386 "scene_edge_visibility.lusl"
+#line 396 "scene_edge_visibility.lusl"
     IncidentLightSample endpoint = LudusSceneEdgeVisibilityZero0();
     endpoint.TriangleIndex = SCENE_INVALID_INDEX;
     endpoint.PositionWorld = edge.PositionWorld;
@@ -217,15 +211,13 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext inoutQ
     EdgeVisibilityLeg leg;
     leg.DirectionWorld = -shadow.DirectionWorld;
     leg.DistanceWorld = shadow.MaxDistanceWorld;
-#line 401 "scene_edge_visibility.lusl"
+#line 411 "scene_edge_visibility.lusl"
     leg.LineErrorWorld = shadow.MaxDistanceWorld * SCENE_EDGE_HIT_ERROR_FACTOR;
     leg.EndpointErrorWorld = GetEdgeVisibilityTriangleError(receiver.TriangleIndex);
     if (TryAdmitEdgeVisibility(scene, inoutQueries, edge, leg) == false)
     {
-#line 404 "scene_edge_visibility.lusl"
         return SceneQuery::Failure;
     }
-#line 405 "scene_edge_visibility.lusl"
     return TestVisibilityExcludingTriangles(scene, inoutQueries, originWorld, endpoint, edge.TriangleIndices);
 }
 // clang-format on

@@ -66,9 +66,9 @@ bool TryComputeJumpRestoreRates(float target, float restorationScale, out JumpRe
     outRates = LudusMetropolisZero0();
     if ((((IsFiniteBits(target) == false) || (IsFiniteBits(restorationScale) == false)) || (target < METROPOLIS_MINIMUM_NORMAL)) || (restorationScale < METROPOLIS_MINIMUM_NORMAL))
     {
+#line 40 "metropolis.lusl"
         return false;
     }
-#line 40 "metropolis.lusl"
     if (target >= restorationScale)
     {
         float ratio = restorationScale / target;
@@ -88,122 +88,109 @@ bool TrySampleJumpRestoreHoldingTime(float ticket, float meanHoldingTime, out fl
     outTime = 0.0f;
     if ((((((IsFiniteBits(ticket) == false) || (IsFiniteBits(meanHoldingTime) == false)) || (ticket < 0.0f)) || (ticket >= 1.0f)) || (meanHoldingTime <= 0.0f)) || (meanHoldingTime > 1.0f))
     {
+#line 62 "metropolis.lusl"
         return false;
     }
-#line 60 "metropolis.lusl"
     outTime = (-log(1.0f - ticket)) * meanHoldingTime;
     return IsFiniteBits(outTime);
 }
-#line 64 "metropolis.lusl"
+#line 68 "metropolis.lusl"
 bool TryComputeSymmetricMetropolisAcceptance(float currentTarget, float proposedTarget, out float outAcceptance)
 {
     outAcceptance = 0.0f;
     if ((((IsFiniteBits(currentTarget) == false) || (IsFiniteBits(proposedTarget) == false)) || (currentTarget < METROPOLIS_MINIMUM_NORMAL)) || (proposedTarget < METROPOLIS_MINIMUM_NORMAL))
     {
+#line 74 "metropolis.lusl"
         return false;
     }
-#line 70 "metropolis.lusl"
     outAcceptance = (proposedTarget >= currentTarget) ? 1.0f : (proposedTarget / currentTarget);
     return true;
 }
-#line 74 "metropolis.lusl"
+#line 80 "metropolis.lusl"
 bool TryMutateMetropolisPrimary(float current, float ticket, float radius, bool isLargeStep, out float outSample)
 {
     outSample = 0.0f;
     if (((((((((IsFiniteBits(current) == false) || (IsFiniteBits(ticket) == false)) || (IsFiniteBits(radius) == false)) || (current < 0.0f)) || (current >= 1.0f)) || (ticket < 0.0f)) || (ticket >= 1.0f)) || (radius <= 0.0f)) || (radius > 0.5f))
     {
+#line 86 "metropolis.lusl"
         return false;
     }
-#line 83 "metropolis.lusl"
+#line 91 "metropolis.lusl"
     float offset = ((2.0f * ticket) - 1.0f) * radius;
     if (IsFiniteBits(offset) == false)
     {
-#line 85 "metropolis.lusl"
         return false;
     }
-#line 86 "metropolis.lusl"
     float wrappedSample = (isLargeStep == true) ? ticket : (current + offset);
     if (wrappedSample < 0.0f)
     {
-#line 88 "metropolis.lusl"
         wrappedSample += 1.0f;
     }
-#line 89 "metropolis.lusl"
     if (wrappedSample >= 1.0f)
     {
-#line 90 "metropolis.lusl"
         wrappedSample -= 1.0f;
     }
-#line 91 "metropolis.lusl"
     outSample = wrappedSample;
     return true;
 }
-#line 95 "metropolis.lusl"
+#line 109 "metropolis.lusl"
 bool TryAdvanceMetropolisTour(float acceptance, inout MetropolisTour inoutTour)
 {
     if ((((((((IsFiniteBits(acceptance) == false) || (IsFiniteBits(inoutTour.RejectionProduct) == false)) || (IsFiniteBits(inoutTour.HoldingWeight) == false)) || (acceptance < 0.0f)) || (acceptance > 1.0f)) || (inoutTour.RejectionProduct < 0.0f)) || (inoutTour.RejectionProduct > 1.0f)) || (inoutTour.HoldingWeight < 1.0f))
     {
-#line 100 "metropolis.lusl"
+#line 115 "metropolis.lusl"
         return false;
     }
-#line 101 "metropolis.lusl"
     MetropolisTour candidate = inoutTour;
     candidate.RejectionProduct *= 1.0f - acceptance;
     candidate.HoldingWeight += candidate.RejectionProduct;
     if (IsFiniteBits(candidate.HoldingWeight) == false)
     {
-#line 105 "metropolis.lusl"
         return false;
     }
-#line 106 "metropolis.lusl"
     inoutTour = candidate;
     return true;
 }
-#line 117 "metropolis.lusl"
+#line 135 "metropolis.lusl"
 bool TryAddWeightedRadiance(float3 radiance, float weight, inout WeightedRadiance inoutAccumulation)
 {
     if (((((((IsFiniteBits(radiance) == false) || (IsFiniteBits(weight) == false)) || (any(radiance < float3(0.0f)) == true)) || (weight < 0.0f)) || (IsMetropolisFinite(inoutAccumulation.Sum) == false)) || (IsMetropolisFinite(inoutAccumulation.Compensation) == false)) || (any(inoutAccumulation.Sum < float4(0.0f)) == true))
     {
-#line 122 "metropolis.lusl"
+#line 141 "metropolis.lusl"
         return false;
     }
-#line 123 "metropolis.lusl"
     if (weight == 0.0f)
     {
-#line 124 "metropolis.lusl"
         return true;
     }
-#line 125 "metropolis.lusl"
     float4 contribution;
     float4 combined;
     float4 compensation;
     AccumulateMetropolisRadiance(radiance, weight, inoutAccumulation.Sum, inoutAccumulation.Compensation, contribution, combined, compensation);
-#line 130 "metropolis.lusl"
+#line 152 "metropolis.lusl"
     if ((((IsMetropolisFinite(contribution) == false) || (IsMetropolisFinite(combined) == false)) || (IsMetropolisFinite(compensation) == false)) || (any(combined < float4(0.0f)) == true))
     {
+#line 155 "metropolis.lusl"
         return false;
     }
-#line 133 "metropolis.lusl"
     inoutAccumulation.Sum = combined;
     inoutAccumulation.Compensation = compensation;
     return true;
 }
-#line 138 "metropolis.lusl"
+#line 162 "metropolis.lusl"
 bool TryResolveWeightedRadiance(WeightedRadiance accumulation, out float3 outRadiance)
 {
     outRadiance = float3(0.0f);
     if ((((IsMetropolisFinite(accumulation.Sum) == false) || (IsMetropolisFinite(accumulation.Compensation) == false)) || (any(accumulation.Sum < float4(0.0f)) == true)) || ((accumulation.Sum.w == 0.0f) && (any(accumulation.Sum.xyz != float3(0.0f)) == true)))
     {
+#line 168 "metropolis.lusl"
         return false;
     }
-#line 144 "metropolis.lusl"
     float3 result = (accumulation.Sum.w > 0.0f) ? (accumulation.Sum.xyz / accumulation.Sum.w) : float3(0.0f);
     if (IsFiniteBits(result) == false)
     {
-#line 146 "metropolis.lusl"
         return false;
     }
-#line 147 "metropolis.lusl"
     outRadiance = result;
     return true;
 }

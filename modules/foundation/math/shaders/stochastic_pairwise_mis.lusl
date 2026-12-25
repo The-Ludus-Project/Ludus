@@ -39,7 +39,9 @@ bool ArePairwiseInputsValid(float32 neighborConfidence,
 bool TryComputePairwiseConfidenceScale(uint32 drawCount, uint32 neighborCount, inout float32 scale)
 {
     if (drawCount == 0)
+    {
         return false;
+    }
     float32 value = neighborCount == 0 ? 0 : min(float32(drawCount) / float32(neighborCount), float32(1));
     scale = value;
     return true;
@@ -53,7 +55,9 @@ bool TryComputePairwiseConfidenceScale(uint32 drawCount, uint32 neighborCount, i
 bool TryComputePairwiseCanonicalBase(float32 confidenceSum, float32 canonicalConfidence, inout float32 weight)
 {
     if (ArePairwiseInputsValid(0, confidenceSum, canonicalConfidence, 0, 0) == false)
+    {
         return false;
+    }
     float32 scale = max(confidenceSum, canonicalConfidence);
     float32 value = (canonicalConfidence / scale) / (confidenceSum / scale + canonicalConfidence / scale);
     weight = value;
@@ -82,7 +86,9 @@ bool TryComputePairwiseNeighborMis(float32 neighborConfidence,
                                canonicalConfidence,
                                sourceTargetInDestinationMeasure,
                                destinationTarget) == false)
+    {
         return false;
+    }
     float32 value = 0;
     float32 targetScale = max(sourceTargetInDestinationMeasure, destinationTarget);
     if (neighborConfidence > 0 && targetScale > 0)
@@ -95,7 +101,9 @@ bool TryComputePairwiseNeighborMis(float32 neighborConfidence,
         float32 neighbor = neighborConfidence / confidenceScale;
         float32 denominator = sum * source + canonical * destination;
         if (denominator > 0)
+        {
             value = (sum / (sum + canonical)) * (neighbor * source / denominator);
+        }
     }
     weight = value;
     return true;
@@ -120,7 +128,9 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
                                canonicalConfidence,
                                sourceTargetInDestinationMeasure,
                                destinationTarget) == false)
+    {
         return false;
+    }
     float32 value = 0;
     float32 targetScale = max(sourceTargetInDestinationMeasure, destinationTarget);
     if (neighborConfidence > 0 && targetScale > 0)
@@ -133,7 +143,9 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
         float32 neighbor = neighborConfidence / confidenceScale;
         float32 denominator = sum * source + canonical * destination;
         if (denominator > 0)
+        {
             value = (neighbor / (sum + canonical)) * (canonical * destination / denominator);
+        }
     }
     weight = value;
     return true;
@@ -150,12 +162,18 @@ bool TryComputePairwiseCanonicalTerm(float32 neighborConfidence,
 bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint32 drawCount, inout float32 weight)
 {
     if (IsPairwiseFinite(misWeight) == false || IsPairwiseFinite(selectionPmf) == false)
+    {
         return false;
+    }
     if (misWeight < 0 || selectionPmf <= 0 || selectionPmf > 1 || drawCount == 0)
+    {
         return false;
+    }
     float32 value = (misWeight / float32(drawCount)) / selectionPmf;
     if (IsPairwiseFinite(value) == false)
+    {
         return false;
+    }
     weight = value;
     return true;
 }
@@ -169,12 +187,18 @@ bool TryComputeStochasticMisWeight(float32 misWeight, float32 selectionPmf, uint
 bool TryComputePairwiseShiftedTarget(float32 sourceTarget, float32 forwardJacobian, inout float32 target)
 {
     if (IsPairwiseFinite(sourceTarget) == false || IsPairwiseFinite(forwardJacobian) == false)
+    {
         return false;
+    }
     if (sourceTarget < 0 || forwardJacobian < 0)
+    {
         return false;
+    }
     float32 value = forwardJacobian == 0 ? 0 : sourceTarget / forwardJacobian;
     if (IsPairwiseFinite(value) == false)
+    {
         return false;
+    }
     target = value;
     return true;
 }
@@ -194,12 +218,18 @@ bool TryComputePairwiseResamplingWeight(float32 misWeight,
 {
     if (IsPairwiseFinite(misWeight) == false || IsPairwiseFinite(destinationTarget) == false ||
         IsPairwiseFinite(sourceContributionWeight) == false || IsPairwiseFinite(forwardJacobian) == false)
+    {
         return false;
+    }
     if (misWeight < 0 || destinationTarget < 0 || sourceContributionWeight < 0 || forwardJacobian < 0)
+    {
         return false;
+    }
     float32 value = misWeight * destinationTarget * sourceContributionWeight * forwardJacobian;
     if (IsPairwiseFinite(value) == false)
+    {
         return false;
+    }
     weight = value;
     return true;
 }
@@ -214,19 +244,29 @@ bool TryComputePairwiseResamplingWeight(float32 misWeight,
 bool TryComputePairwiseContributionWeight(float32 weightSum, float32 selectedTarget, inout float32 weight)
 {
     if (IsPairwiseFinite(weightSum) == false)
+    {
         return false;
+    }
     if (weightSum < 0)
+    {
         return false;
+    }
     float32 value = 0;
     if (weightSum > 0)
     {
         if (IsPairwiseFinite(selectedTarget) == false)
+        {
             return false;
+        }
         if (selectedTarget <= 0)
+        {
             return false;
+        }
         value = weightSum / selectedTarget;
         if (IsPairwiseFinite(value) == false)
+        {
             return false;
+        }
     }
     weight = value;
     return true;

@@ -100,16 +100,14 @@ uint SampleReuseCellIndex(RayLaunch launch, uint scope, uint dimension, uint bou
     uint result = 0u;
     if (TrySampleRandomBounded(launch.Seed, address, bound, result) == false)
     {
-#line 125 "stochastic_reuse.lusl"
         FailSceneQuery(inoutQueries, 8u);
     }
-#line 126 "stochastic_reuse.lusl"
     return result;
 }
-#line 137 "stochastic_reuse.lusl"
+#line 139 "stochastic_reuse.lusl"
 uint SampleReuseCellNeighbor<T : IPairwiseCellReader>(RayLaunch launch, T reader, uint scope, uint dimension, uint canonicalSlot, float totalMass, out float outProbability, inout RayQueryContext inoutQueries)
 {
-#line 146 "stochastic_reuse.lusl"
+#line 148 "stochastic_reuse.lusl"
     uint2 extentPixel = GetReuseCellExtent(launch);
     uint count = (extentPixel.x * extentPixel.y) - 1u;
     float uniformProbability = (totalMass > 0.0f) ? REUSE_CELL_UNIFORM_PROBABILITY : 1.0f;
@@ -118,27 +116,23 @@ uint SampleReuseCellNeighbor<T : IPairwiseCellReader>(RayLaunch launch, T reader
     if (SampleReuseCellRandom(launch, scope, dimension) >= uniformProbability)
     {
         float position = SampleReuseCellRandom(launch, scope, dimension + 2u) * totalMass;
-#line 155 "stochastic_reuse.lusl"
+#line 157 "stochastic_reuse.lusl"
         [loop]
         for (uint candidate = 0u; candidate <= count; candidate++)
         {
-#line 157 "stochastic_reuse.lusl"
+#line 159 "stochastic_reuse.lusl"
             if (candidate == canonicalSlot)
             {
-#line 158 "stochastic_reuse.lusl"
                 continue;
             }
-#line 159 "stochastic_reuse.lusl"
             float mass = ComputeReuseCellMass<T>(launch, reader, candidate);
             if (mass > 0.0f)
             {
                 slot = candidate;
                 if (position < mass)
                 {
-#line 164 "stochastic_reuse.lusl"
                     break;
                 }
-#line 165 "stochastic_reuse.lusl"
                 position -= mass;
             }
         }
@@ -146,10 +140,8 @@ uint SampleReuseCellNeighbor<T : IPairwiseCellReader>(RayLaunch launch, T reader
     outProbability = uniformProbability / float(count);
     if (totalMass > 0.0f)
     {
-#line 171 "stochastic_reuse.lusl"
         outProbability += ((1.0f - uniformProbability) * ComputeReuseCellMass<T>(launch, reader, slot)) / totalMass;
     }
-#line 172 "stochastic_reuse.lusl"
     return slot;
 }
 // clang-format on

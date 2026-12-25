@@ -147,7 +147,9 @@ bool IsWaveTriangleCovered(SceneContext scene, uint32 triangleIndex, float32x2 b
 bool IsWaveTriangleConducting(SceneContext scene, uint32 triangleIndex)
 {
     if (triangleIndex >= Counts.x)
+    {
         return false;
+    }
     // The triangle's first word names its instance's surface record (GetInstance in the reference kernels).
     uint32 instance = asuint(SceneValue(triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w);
     MaterialModel model = MaterialModel(
@@ -184,16 +186,26 @@ extern slang "wave_connection.slang"
     {
         chain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
         if ((Sampling.z & LUDUS_REFERENCE_UTD_CONNECTION_FLAG) != 0)
+        {
             connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction;
+        }
         else if ((Sampling.z & LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
+        {
             connectionOperator = WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+        }
         else if ((Sampling.z & LUDUS_REFERENCE_FRAUNHOFER_CONNECTION_FLAG) != 0)
+        {
             connectionOperator = WaveConnectionOperator::FraunhoferEdgeDiffraction;
+        }
         else
+        {
             connectionOperator = WaveConnectionOperator::AngularSpectrum;
+        }
     }
     else if (TryMakeDistantWaveConnection(scene = scene, receiverWorld = receiverWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outChain => chain) == false)
+    {
         return WaveQuery::Invalid;
+    }
     axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     return EvaluateWaveBoundaryChain(scene              = scene,
                                      chain              = chain,

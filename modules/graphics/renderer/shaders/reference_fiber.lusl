@@ -217,7 +217,9 @@ ReferenceFiberSample
         {
             selected = i;
             if (remaining < mass)
+            {
                 break;
+            }
             remaining -= mass;
         }
     }

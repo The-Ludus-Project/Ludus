@@ -79,10 +79,8 @@ uint GetSubsurfaceRegion(uint triangle)
     uint block = GetSubsurfaceBlock();
     if (block == 0u)
     {
-#line 107 "reference_subsurface.lusl"
         return 4294967295u;
     }
-#line 108 "reference_subsurface.lusl"
     uint word = ((block - 1u) + asuint(Options.z)) + (triangle / 4u);
     return asuint(SceneValue(word)[triangle % 4u]);
 }
@@ -94,69 +92,67 @@ float EvaluateSubsurfaceChannelProfile(float distanceWorld, float radiusWorld)
 {
     if (((distanceWorld <= 0.0f) || (radiusWorld <= 0.0f)) || (radiusWorld >= (SUBSURFACE_RADIUS_SCALE * distanceWorld)))
     {
-#line 118 "reference_subsurface.lusl"
         return 0.0f;
     }
-#line 119 "reference_subsurface.lusl"
     return (exp((-radiusWorld) / distanceWorld) + exp((-radiusWorld) / (SUBSURFACE_FAR_DISTANCE_SCALE * distanceWorld))) / ((((SUBSURFACE_PROFILE_DENOMINATOR_SCALE * PI) * distanceWorld) * radiusWorld) * GetSubsurfaceCapturedEnergy());
 }
-#line 123 "reference_subsurface.lusl"
+#line 127 "reference_subsurface.lusl"
 float3 EvaluateSubsurfaceProfile(float3 distanceWorld, float radiusWorld)
 {
     return float3(EvaluateSubsurfaceChannelProfile(distanceWorld.x, radiusWorld), EvaluateSubsurfaceChannelProfile(distanceWorld.y, radiusWorld), EvaluateSubsurfaceChannelProfile(distanceWorld.z, radiusWorld));
 }
-#line 130 "reference_subsurface.lusl"
+#line 134 "reference_subsurface.lusl"
 struct SubsurfaceSlabFractions
 {
     float Reflected;
     float Transmitted;
 };
-#line 136 "reference_subsurface.lusl"
+#line 140 "reference_subsurface.lusl"
 SubsurfaceSlabFractions EvaluateSubsurfaceSlab(float albedo, float scaledThickness)
 {
     float clampedAlbedo = clamp(albedo, 0.0f, 1.0f);
     float opticalDepth = scaledThickness * 8.0f;
-#line 141 "reference_subsurface.lusl"
+#line 145 "reference_subsurface.lusl"
     float CONSERVATIVE_H = 2.90781f;
     float CONSERVATIVE_H_SQUARED = CONSERVATIVE_H * CONSERVATIVE_H;
     float H_SLOPE = CONSERVATIVE_H - 1.0f;
     float scaledAlbedo = 7.68f * clampedAlbedo;
     float root = ((CONSERVATIVE_H * sqrt(CONSERVATIVE_H_SQUARED + (scaledAlbedo * ((H_SLOPE * H_SLOPE) - 1.0f)))) - (scaledAlbedo * H_SLOPE)) / (CONSERVATIVE_H_SQUARED + ((scaledAlbedo * H_SLOPE) * H_SLOPE));
-#line 148 "reference_subsurface.lusl"
-    float absorption = root * (1.0f + ((0.1f * (1.0f - root)) * (1.0f - root)));
-#line 150 "reference_subsurface.lusl"
-    float absorptionSquared = absorption * absorption;
 #line 152 "reference_subsurface.lusl"
+    float absorption = root * (1.0f + ((0.1f * (1.0f - root)) * (1.0f - root)));
+#line 154 "reference_subsurface.lusl"
+    float absorptionSquared = absorption * absorption;
+#line 156 "reference_subsurface.lusl"
     float DIFFUSION_RATE_SQUARED = 3.0f;
     float decayRate = min(1.0f, absorption * sqrt(DIFFUSION_RATE_SQUARED - (absorptionSquared * (4.1f + ((-2.905f) * absorptionSquared)))));
-#line 158 "reference_subsurface.lusl"
+#line 162 "reference_subsurface.lusl"
     float internalReflection = exp((-5.204f) * absorption);
     float decay = exp((-decayRate) * opticalDepth);
-#line 161 "reference_subsurface.lusl"
+#line 165 "reference_subsurface.lusl"
     float crossing = decay / (1.0f - ((internalReflection * decay) * decay));
-#line 163 "reference_subsurface.lusl"
+#line 167 "reference_subsurface.lusl"
     float transientExcess = 0.05f + ((1.0f - decayRate) * (0.808f + ((-0.309f) * decayRate)));
-#line 166 "reference_subsurface.lusl"
+#line 170 "reference_subsurface.lusl"
     float transmissionAmplitude = (decayRate * (3.452f + (decayRate * ((-1.984f) + (1.131f * decayRate))))) / transientExcess;
-#line 172 "reference_subsurface.lusl"
+#line 176 "reference_subsurface.lusl"
     float transmissionTransient = exp((-(decayRate + transientExcess)) * opticalDepth) / (1.0f - internalReflection);
     float transmitted = max(0.0f, transmissionAmplitude * (crossing - transmissionTransient));
-#line 175 "reference_subsurface.lusl"
-    float reflectionLoss = decayRate * (4.016f + (decayRate * ((-3.715f) + (3.384f * decayRate))));
 #line 179 "reference_subsurface.lusl"
-    float reflectionRate = 1.777f + (0.272f * decayRate);
-#line 181 "reference_subsurface.lusl"
-    float reflectionTransient = (1.0f - (reflectionLoss / (1.0f - internalReflection))) * exp((-reflectionRate) * opticalDepth);
+    float reflectionLoss = decayRate * (4.016f + (decayRate * ((-3.715f) + (3.384f * decayRate))));
 #line 183 "reference_subsurface.lusl"
-    float reflected = clamp((1.0f - ((reflectionLoss * decay) * crossing)) - reflectionTransient, 0.0f, 1.0f);
+    float reflectionRate = 1.777f + (0.272f * decayRate);
 #line 185 "reference_subsurface.lusl"
+    float reflectionTransient = (1.0f - (reflectionLoss / (1.0f - internalReflection))) * exp((-reflectionRate) * opticalDepth);
+#line 187 "reference_subsurface.lusl"
+    float reflected = clamp((1.0f - ((reflectionLoss * decay) * crossing)) - reflectionTransient, 0.0f, 1.0f);
+#line 189 "reference_subsurface.lusl"
     if ((clampedAlbedo * (reflected + transmitted)) > 1.0f)
     {
         transmitted = (1.0f / clampedAlbedo) - reflected;
     }
-#line 190 "reference_subsurface.lusl"
+#line 194 "reference_subsurface.lusl"
     float solidBlend = clamp((scaledThickness - 6.0f) / (8.0f - 6.0f), 0.0f, 1.0f);
-#line 195 "reference_subsurface.lusl"
+#line 199 "reference_subsurface.lusl"
     float SMOOTHSTEP_SCALE = 3.0f;
     float slabWeight = 1.0f - ((solidBlend * solidBlend) * (SMOOTHSTEP_SCALE - (2.0f * solidBlend)));
     SubsurfaceSlabFractions fractions;
@@ -164,10 +160,10 @@ SubsurfaceSlabFractions EvaluateSubsurfaceSlab(float albedo, float scaledThickne
     fractions.Transmitted = slabWeight * transmitted;
     return fractions;
 }
-#line 203 "reference_subsurface.lusl"
+#line 207 "reference_subsurface.lusl"
 float ComputeSlabProfileScale(float albedo, float thicknessWorld, float distanceWorld, float scaledThickness, bool isTransmission)
 {
-#line 209 "reference_subsurface.lusl"
+#line 213 "reference_subsurface.lusl"
     if ((thicknessWorld <= 0.0f) || (distanceWorld <= 0.0f))
     {
         return (isTransmission == true) ? 0.0f : 1.0f;
@@ -185,10 +181,10 @@ float ComputeSlabProfileScale(float albedo, float thicknessWorld, float distance
     float nearTail = exp(-radialThickness) - (1.0f - SUBSURFACE_NEAR_CAPTURED);
     float farTail = exp((-radialThickness) / SUBSURFACE_FAR_DISTANCE_SCALE) - (1.0f - SUBSURFACE_FAR_CAPTURED);
     float tail = ((SUBSURFACE_NEAR_WEIGHT * nearTail) + ((1.0f - SUBSURFACE_NEAR_WEIGHT) * farTail)) / GetSubsurfaceCapturedEnergy();
-#line 227 "reference_subsurface.lusl"
+#line 231 "reference_subsurface.lusl"
     return (tail > 0.0f) ? (min(tail, fractions.Transmitted) / tail) : 0.0f;
 }
-#line 231 "reference_subsurface.lusl"
+#line 235 "reference_subsurface.lusl"
 uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint stopIndex, out BvhHit outHit)
 {
     outHit = LudusReferenceSubsurfaceZero0();
@@ -199,10 +195,8 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
     uint visited = 0u;
     if ((Counts.y == 0u) || (ray.MaximumDistanceWorld <= 0.0f))
     {
-#line 240 "reference_subsurface.lusl"
         return visited;
     }
-#line 241 "reference_subsurface.lusl"
     uint stack[64];
     stack[0u] = 0u;
     uint pending = 1u;
@@ -212,10 +206,8 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
         BvhNode node = LoadBvhNode(stack[pending]);
         if (IntersectBvhBox(ray, node.MinimumWorld, node.MaximumWorld, ray.MaximumDistanceWorld) == false)
         {
-#line 249 "reference_subsurface.lusl"
             continue;
         }
-#line 250 "reference_subsurface.lusl"
         if (node.Count == 0u)
         {
             if (pending > BVH_MAXIMUM_PENDING)
@@ -236,12 +228,12 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
             float2 barycentric;
             if ((GetSubsurfaceRegion(triangle) != region) || (IntersectBvhTriangle(triangle, ray, ray.MaximumDistanceWorld, distanceWorld, barycentric) == false))
             {
+#line 279 "reference_subsurface.lusl"
                 continue;
             }
-#line 271 "reference_subsurface.lusl"
             bool isIndexedHit = (mode == SubsurfaceProbeMode::Select) && (visited == stopIndex);
             bool isNearest = (mode == SubsurfaceProbeMode::FindNearest) && ((distanceWorld < outHit.DistanceWorld) || ((distanceWorld == outHit.DistanceWorld) && (triangle < outHit.Triangle)));
-#line 275 "reference_subsurface.lusl"
+#line 285 "reference_subsurface.lusl"
             if ((isIndexedHit == true) || (isNearest == true))
             {
                 outHit.Triangle = triangle;
@@ -249,17 +241,15 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
                 outHit.Barycentric = barycentric;
                 if (isIndexedHit == true)
                 {
-#line 281 "reference_subsurface.lusl"
                     return visited;
                 }
             }
-#line 283 "reference_subsurface.lusl"
             visited++;
         }
     }
     return visited;
 }
-#line 290 "reference_subsurface.lusl"
+#line 302 "reference_subsurface.lusl"
 BvhRay MakeSubsurfaceChord(float3 entryWorld, float3 radialWorld, float3 axisWorld, float sphereRadiusWorld)
 {
     float radiusSquared = dot(radialWorld, radialWorld);
@@ -274,13 +264,13 @@ BvhRay MakeSubsurfaceChord(float3 entryWorld, float3 radialWorld, float3 axisWor
 float3 GetSubsurfaceAxis(float3 normalWorld, uint axis)
 {
     float3 tangentWorld = NormalizeOrZero(cross((abs(normalWorld.z) < SUBSURFACE_BASIS_POLE_COSINE) ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f), normalWorld));
-#line 305 "reference_subsurface.lusl"
+#line 317 "reference_subsurface.lusl"
     return (axis == 0u) ? normalWorld : ((axis == 1u) ? tangentWorld : cross(normalWorld, tangentWorld));
 }
-#line 310 "reference_subsurface.lusl"
+#line 322 "reference_subsurface.lusl"
 SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float3 entryNormalWorld, float3 distanceWorld, float3 albedo, float4 randomsA, float2 randomsB)
 {
-#line 318 "reference_subsurface.lusl"
+#line 330 "reference_subsurface.lusl"
     SubsurfaceExit result;
     result.Outcome = SUBSURFACE_NULL;
     result.Triangle = 4294967295u;
@@ -291,12 +281,12 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     uint channels = (((distanceWorld.x > 0.0f) ? 1u : 0u) + ((distanceWorld.y > 0.0f) ? 1u : 0u)) + ((distanceWorld.z > 0.0f) ? 1u : 0u);
     if ((((((region == 4294967295u) || (channels == 0u)) || (IsFiniteBits(entryWorld) == false)) || (IsFiniteBits(entryNormalWorld) == false)) || (IsFiniteBits(distanceWorld) == false)) || (IsFiniteBits(albedo) == false))
     {
-#line 330 "reference_subsurface.lusl"
+#line 342 "reference_subsurface.lusl"
         result.Outcome = SUBSURFACE_INVALID;
         return result;
     }
     uint axis = (randomsA.x < SUBSURFACE_NORMAL_AXIS_PROBABILITY) ? 0u : ((randomsA.x < (SUBSURFACE_NORMAL_AXIS_PROBABILITY + SUBSURFACE_TANGENT_AXIS_PROBABILITY)) ? 1u : 2u);
-#line 336 "reference_subsurface.lusl"
+#line 348 "reference_subsurface.lusl"
     float3 firstWorld = GetSubsurfaceAxis(entryNormalWorld, (axis + 1u) % SUBSURFACE_AXES);
     float3 secondWorld = GetSubsurfaceAxis(entryNormalWorld, (axis + 2u) % SUBSURFACE_AXES);
     uint selected = min(uint(randomsA.y * float(channels)), channels - 1u);
@@ -309,10 +299,8 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
         {
             if (seen == selected)
             {
-#line 347 "reference_subsurface.lusl"
                 channelDistanceWorld = value;
             }
-#line 348 "reference_subsurface.lusl"
             seen++;
         }
     }
@@ -326,7 +314,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     float sphereRadiusWorld = SUBSURFACE_RADIUS_SCALE * largestDistanceWorld;
     float3 radialWorld = ((firstWorld * cos(angle)) + (secondWorld * sin(angle))) * radiusWorld;
     BvhRay probe = MakeSubsurfaceChord(entryWorld, radialWorld, GetSubsurfaceAxis(entryNormalWorld, axis), sphereRadiusWorld);
-#line 362 "reference_subsurface.lusl"
+#line 376 "reference_subsurface.lusl"
     BvhHit hit;
     uint count = VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Count, 0u, hit);
     if (hit.HasExceededStack == true)
@@ -336,10 +324,8 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     }
     if (count == 0u)
     {
-#line 370 "reference_subsurface.lusl"
         return result;
     }
-#line 371 "reference_subsurface.lusl"
     uint chosen = min(uint(randomsB.y * float(count)), count - 1u);
     VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Select, chosen, hit);
     if ((hit.HasExceededStack == true) || (hit.Triangle == 4294967295u))
@@ -352,9 +338,9 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     float u = hit.Barycentric.x;
     float v = hit.Barycentric.y;
     result.PositionWorld = ((SceneValue(hit.Triangle * 16u).xyz * ((1.0f - u) - v)) + (SceneValue((hit.Triangle * 16u) + 1u).xyz * u)) + (SceneValue((hit.Triangle * 16u) + 2u).xyz * v);
-#line 385 "reference_subsurface.lusl"
+#line 401 "reference_subsurface.lusl"
     float3 exitNormalWorld = SceneValue((hit.Triangle * 16u) + 8u).xyz;
-#line 387 "reference_subsurface.lusl"
+#line 403 "reference_subsurface.lusl"
     float3 offsetWorld = result.PositionWorld - entryWorld;
     float density = 0.0f;
     for (uint other = 0u; other < SUBSURFACE_AXES; other++)
@@ -363,25 +349,21 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
         float cosine = abs(dot(exitNormalWorld, axisWorld));
         if (cosine == 0.0f)
         {
-#line 394 "reference_subsurface.lusl"
             continue;
         }
-#line 395 "reference_subsurface.lusl"
         float3 otherRadialWorld = offsetWorld - (axisWorld * dot(offsetWorld, axisWorld));
         float3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(otherRadialWorld));
         float channelDensity = ((profile.x + profile.y) + profile.z) / float(channels);
         if (channelDensity <= 0.0f)
         {
-#line 399 "reference_subsurface.lusl"
             continue;
         }
-#line 400 "reference_subsurface.lusl"
         uint otherCount = count;
         if (other != axis)
         {
             BvhHit counted;
             otherCount = VisitSubsurfaceHits(MakeSubsurfaceChord(entryWorld, otherRadialWorld, axisWorld, sphereRadiusWorld), region, SubsurfaceProbeMode::Count, 0u, counted);
-#line 410 "reference_subsurface.lusl"
+#line 430 "reference_subsurface.lusl"
             if (counted.HasExceededStack == true)
             {
                 result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
@@ -390,10 +372,10 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
         }
         if (otherCount != 0u)
         {
-#line 417 "reference_subsurface.lusl"
             density += ((((other == 0u) ? SUBSURFACE_NORMAL_AXIS_PROBABILITY : SUBSURFACE_TANGENT_AXIS_PROBABILITY) * cosine) * channelDensity) / float(otherCount);
         }
     }
+#line 442 "reference_subsurface.lusl"
     float3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(offsetWorld));
     if ((IsFiniteBits(density) == false) || (IsFiniteBits(profile) == false))
     {
@@ -402,10 +384,8 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     }
     if (density <= 0.0f)
     {
-#line 427 "reference_subsurface.lusl"
         return result;
     }
-#line 428 "reference_subsurface.lusl"
     BvhRay thicknessProbe;
     thicknessProbe.OriginWorld = entryWorld;
     thicknessProbe.DirectionWorld = -entryNormalWorld;
@@ -422,18 +402,16 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     if (opposite.Triangle != 4294967295u)
     {
         float3 oppositeNormalWorld = SceneValue((opposite.Triangle * 16u) + 8u).xyz;
-#line 446 "reference_subsurface.lusl"
+#line 470 "reference_subsurface.lusl"
         if (dot(oppositeNormalWorld, thicknessProbe.DirectionWorld) > 0.5f)
         {
-#line 447 "reference_subsurface.lusl"
             thicknessWorld = opposite.DistanceWorld;
         }
     }
-#line 449 "reference_subsurface.lusl"
     bool isTransmission = (dot(exitNormalWorld, entryNormalWorld) < 0.0f) && (dot(offsetWorld, entryNormalWorld) < 0.0f);
     float scaledThickness = thicknessWorld / largestDistanceWorld;
     float3 scale = float3(ComputeSlabProfileScale(albedo.x, thicknessWorld, distanceWorld.x, scaledThickness, isTransmission), ComputeSlabProfileScale(albedo.y, thicknessWorld, distanceWorld.y, scaledThickness, isTransmission), ComputeSlabProfileScale(albedo.z, thicknessWorld, distanceWorld.z, scaledThickness, isTransmission));
-#line 455 "reference_subsurface.lusl"
+#line 481 "reference_subsurface.lusl"
     result.Weight = ((albedo * profile) * scale) / density;
     if (IsFiniteBits(result.Weight) == false)
     {
@@ -443,7 +421,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle, float3 entryWorld, float
     result.Outcome = (any(result.Weight > float3(0.0f)) == true) ? SUBSURFACE_EXIT : SUBSURFACE_NULL;
     return result;
 }
-#line 465 "reference_subsurface.lusl"
+#line 491 "reference_subsurface.lusl"
 float3 TransportSubsurfaceView(float3 entryViewWorld, float3 entryNormalWorld, float3 exitNormalWorld)
 {
     float cosine = dot(entryNormalWorld, exitNormalWorld);
@@ -455,14 +433,14 @@ float3 TransportSubsurfaceView(float3 entryViewWorld, float3 entryNormalWorld, f
     float3 axisWorld = cross(entryNormalWorld, exitNormalWorld);
     return ((entryViewWorld * cosine) + cross(axisWorld, entryViewWorld)) + (axisWorld * (dot(axisWorld, entryViewWorld) / (1.0f + cosine)));
 }
-#line 479 "reference_subsurface.lusl"
+#line 505 "reference_subsurface.lusl"
 float ComputeSubsurfaceTransmission(float3 entryViewWorld, float3 lightWorld)
 {
     float3 halfWorld = NormalizeOrZero(entryViewWorld + lightWorld);
     float oneMinus = 1.0f - clamp(dot(entryViewWorld, halfWorld), 0.0f, 1.0f);
     float square = oneMinus * oneMinus;
     float fresnel = SUBSURFACE_DIELECTRIC_REFLECTANCE + ((1.0f - SUBSURFACE_DIELECTRIC_REFLECTANCE) * ((square * square) * oneMinus));
-#line 486 "reference_subsurface.lusl"
+#line 512 "reference_subsurface.lusl"
     return 1.0f - fresnel;
 }
 // clang-format on

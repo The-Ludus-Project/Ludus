@@ -111,19 +111,19 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 {
     if (triangleIndex >= Counts.x)
     {
-#line 150 "wave_reference_scene.lusl"
         return false;
     }
+#line 154 "wave_reference_scene.lusl"
     uint instance = asuint(SceneValue(triangleIndex * 16u).w);
     MaterialModel model = MaterialModel(asuint(SceneValue((Offsets.w + (instance * SurfaceLayout.x)) + 9u).w));
-#line 155 "wave_reference_scene.lusl"
+#line 157 "wave_reference_scene.lusl"
     return (model == MaterialModel::Conductor) || (model == MaterialModel::AnisotropicMetal);
 }
-#line 165 "wave_reference_scene.lusl"
+#line 167 "wave_reference_scene.lusl"
 [noinline]
 WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, bool isConducting, out float2 outField, out WaveJonesAnisotropy outAnisotropy, out float3 outAxisXWorld)
 {
-#line 177 "wave_reference_scene.lusl"
+#line 179 "wave_reference_scene.lusl"
     outField = float2(0.0f);
     outAnisotropy = LudusWaveReferenceSceneZero2();
     outAxisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
@@ -135,28 +135,24 @@ WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3
         chain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
         if ((Sampling.z & 512u) != 0u)
         {
-#line 187 "wave_reference_scene.lusl"
             connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction;
         }
         else
         {
-#line 188 "wave_reference_scene.lusl"
+#line 192 "wave_reference_scene.lusl"
             if ((Sampling.z & 8192u) != 0u)
             {
-#line 189 "wave_reference_scene.lusl"
                 connectionOperator = WaveConnectionOperator::UtdMultipleEdgeDiffraction;
             }
             else
             {
-#line 190 "wave_reference_scene.lusl"
+#line 196 "wave_reference_scene.lusl"
                 if ((Sampling.z & 1024u) != 0u)
                 {
-#line 191 "wave_reference_scene.lusl"
                     connectionOperator = WaveConnectionOperator::FraunhoferEdgeDiffraction;
                 }
                 else
                 {
-#line 193 "wave_reference_scene.lusl"
                     connectionOperator = WaveConnectionOperator::AngularSpectrum;
                 }
             }
@@ -164,21 +160,20 @@ WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3
     }
     else
     {
-#line 195 "wave_reference_scene.lusl"
+#line 205 "wave_reference_scene.lusl"
         if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, chain) == false)
         {
-#line 196 "wave_reference_scene.lusl"
             return WaveQuery::Invalid;
         }
     }
-#line 197 "wave_reference_scene.lusl"
+#line 209 "wave_reference_scene.lusl"
     outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0u]);
     return EvaluateWaveBoundaryChain(scene, chain, wavelengthWorld, connectionOperator, isConducting, outAnisotropy, outField);
 }
-#line 207 "wave_reference_scene.lusl"
+#line 219 "wave_reference_scene.lusl"
 WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, out float2 outField)
 {
-#line 216 "wave_reference_scene.lusl"
+#line 228 "wave_reference_scene.lusl"
     WaveJonesAnisotropy ignoredAnisotropy;
     float3 ignoredAxisXWorld;
     return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint, sourceWorld, receiverWorld, towardLightWorld, distanceWorld, wavelengthWorld, distantOperator, false, outField, ignoredAnisotropy, ignoredAxisXWorld);

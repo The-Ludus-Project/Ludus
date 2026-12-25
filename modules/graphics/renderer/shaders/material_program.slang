@@ -67,16 +67,17 @@ MaterialProgramRegisters RunMaterialProgram(uint offset, MaterialProgramInputs i
     [unroll]
     for (uint index = 0u; index < 8u; index++)
     {
-#line 117 "material_program.lusl"
+#line 119 "material_program.lusl"
         registers.Values[index] = float3(0.0f);
     }
+#line 122 "material_program.lusl"
     uint instructionCount = GetMaterialProgramInstructionCount(offset);
     uint constants = offset + 1u;
     uint instructions = constants + asuint(SceneValue(offset).z);
     [loop]
     for (uint index = 0u; index < instructionCount; index++)
     {
-#line 124 "material_program.lusl"
+#line 127 "material_program.lusl"
         uint4 word = asuint(SceneValue(instructions + index));
         MaterialProgramOpcode opcode = MaterialProgramOpcode(word.x);
         uint operandB = word.w & 255u;
@@ -87,55 +88,47 @@ MaterialProgramRegisters RunMaterialProgram(uint offset, MaterialProgramInputs i
         float3 result = float3(0.0f);
         if (opcode == MaterialProgramOpcode::Constant)
         {
-#line 133 "material_program.lusl"
             result = SceneValue(constants + word.z).xyz;
         }
         else
         {
-#line 134 "material_program.lusl"
+#line 139 "material_program.lusl"
             if (opcode == MaterialProgramOpcode::SurfaceInput)
             {
-#line 135 "material_program.lusl"
                 result = (MaterialProgramInput(word.z) == MaterialProgramInput::BaseColor) ? inputs.BaseColor : ((MaterialProgramInput(word.z) == MaterialProgramInput::Roughness) ? float3(inputs.Roughness) : float3(inputs.Metallic));
             }
             else
             {
-#line 138 "material_program.lusl"
                 if (opcode == MaterialProgramOpcode::Add)
                 {
-#line 139 "material_program.lusl"
                     result = first + second;
                 }
                 else
                 {
-#line 140 "material_program.lusl"
+#line 149 "material_program.lusl"
                     if (opcode == MaterialProgramOpcode::Multiply)
                     {
-#line 141 "material_program.lusl"
                         result = first * second;
                     }
                     else
                     {
-#line 142 "material_program.lusl"
+#line 153 "material_program.lusl"
                         if (opcode == MaterialProgramOpcode::Lerp)
                         {
-#line 143 "material_program.lusl"
                             result = first + ((second - first) * third);
                         }
                         else
                         {
-#line 144 "material_program.lusl"
+#line 157 "material_program.lusl"
                             if (opcode == MaterialProgramOpcode::OneMinus)
                             {
-#line 145 "material_program.lusl"
                                 result = float3(1.0f) - first;
                             }
                             else
                             {
-#line 146 "material_program.lusl"
+#line 161 "material_program.lusl"
                                 if (opcode == MaterialProgramOpcode::Clamp)
                                 {
-#line 147 "material_program.lusl"
                                     result = clamp(first, float3(0.0f), float3(1.0f));
                                 }
                             }
@@ -144,13 +137,13 @@ MaterialProgramRegisters RunMaterialProgram(uint offset, MaterialProgramInputs i
                 }
             }
         }
-#line 148 "material_program.lusl"
+#line 165 "material_program.lusl"
         registers.Values[word.y % 8u] = clamp(result, float3(-LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT), float3(LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT));
     }
-#line 151 "material_program.lusl"
+#line 168 "material_program.lusl"
     return registers;
 }
-#line 155 "material_program.lusl"
+#line 172 "material_program.lusl"
 MaterialProgramLobe ReadMaterialProgramLobe(uint offset, uint lobe, MaterialProgramRegisters registers)
 {
     uint first = GetMaterialProgramLobeWord(offset, lobe);
@@ -162,15 +155,15 @@ MaterialProgramLobe ReadMaterialProgramLobe(uint offset, uint lobe, MaterialProg
     result.Selection = ((weight.x + weight.y) + weight.z) / MATERIAL_PROGRAM_CHANNELS;
     uint roughnessRegister = asuint(operation.z);
     float roughness = registers.Values[roughnessRegister % 8u].x;
-#line 167 "material_program.lusl"
+#line 184 "material_program.lusl"
     result.Roughness = (roughnessRegister == 255u) ? 1.0f : ((result.Operation == MaterialLobeOperation::OrenNayar) ? clamp(roughness, 0.0f, LUDUS_MATERIAL_PROGRAM_MAX_OREN_NAYAR_SIGMA) : clamp(roughness, MATERIAL_PROGRAM_MIN_ROUGHNESS, 1.0f));
-#line 171 "material_program.lusl"
+#line 188 "material_program.lusl"
     result.Power = operation.w;
     result.Eta = SceneValue(first + 1u).xyz;
     result.K = SceneValue(first + 2u).xyz;
     return result;
 }
-#line 178 "material_program.lusl"
+#line 195 "material_program.lusl"
 float GetMaterialProgramSelectionTotal(uint offset, MaterialProgramRegisters registers)
 {
     float total = 0.0f;
@@ -178,38 +171,35 @@ float GetMaterialProgramSelectionTotal(uint offset, MaterialProgramRegisters reg
     [loop]
     for (uint lobe = 0u; lobe < lobeCount; lobe++)
     {
-#line 182 "material_program.lusl"
+#line 201 "material_program.lusl"
         total += ReadMaterialProgramLobe(offset, lobe, registers).Selection;
     }
+#line 204 "material_program.lusl"
     return total;
 }
-#line 190 "material_program.lusl"
+#line 210 "material_program.lusl"
 float EvaluateOrenNayar(float sigma, float viewLightCosine, float nv, float nl)
 {
     float sigmaSquared = sigma * sigma;
     float a = 1.0f - ((LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_SCALE * sigmaSquared) / (sigmaSquared + LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_OFFSET));
-#line 195 "material_program.lusl"
+#line 215 "material_program.lusl"
     float b = (LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_SCALE * sigmaSquared) / (sigmaSquared + LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_OFFSET);
-#line 197 "material_program.lusl"
+#line 217 "material_program.lusl"
     float tangentCosine = max(0.0f, viewLightCosine - (nl * nv));
     return (a + ((b * tangentCosine) / max(nl, nv))) / PI;
 }
-#line 202 "material_program.lusl"
+#line 222 "material_program.lusl"
 float4 EvaluateMaterialProgramLobe(MaterialProgramLobe lobe, float3 normalWorld, float3 viewWorld, float3 lightWorld, float nv, float nl)
 {
-#line 209 "material_program.lusl"
+#line 229 "material_program.lusl"
     if (lobe.Operation == MaterialLobeOperation::Diffuse)
     {
-#line 210 "material_program.lusl"
         return float4(float3(1.0f / PI), nl / PI);
     }
-#line 211 "material_program.lusl"
     if (lobe.Operation == MaterialLobeOperation::OrenNayar)
     {
-#line 212 "material_program.lusl"
         return float4(float3(EvaluateOrenNayar(lobe.Roughness, dot(viewWorld, lightWorld), nv, nl)), nl / PI);
     }
-#line 213 "material_program.lusl"
     if (lobe.Operation == MaterialLobeOperation::Conductor)
     {
         float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
@@ -230,33 +220,29 @@ float4 EvaluateMaterialProgramLobe(MaterialProgramLobe lobe, float3 normalWorld,
     float value = (exponent == 0.0f) ? scale : (scale * pow(viewLightCosine, exponent));
     return float4(float3(value), scale * pow(lightCosine, exponent + 1.0f));
 }
-#line 236 "material_program.lusl"
+#line 260 "material_program.lusl"
 float4 EvaluateMaterialProgram(uint offset, MaterialProgramInputs inputs, float3 normalWorld, float3 viewWorld, float3 lightWorld)
 {
-#line 242 "material_program.lusl"
+#line 266 "material_program.lusl"
     float nv = dot(normalWorld, viewWorld);
     float nl = dot(normalWorld, lightWorld);
     if ((nv <= 0.0f) || (nl <= 0.0f))
     {
-#line 245 "material_program.lusl"
         return float4(0.0f);
     }
-#line 246 "material_program.lusl"
     MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
     float total = GetMaterialProgramSelectionTotal(offset, registers);
     if (total <= 0.0f)
     {
-#line 249 "material_program.lusl"
         return float4(0.0f);
     }
-#line 250 "material_program.lusl"
     uint lobeCount = GetMaterialProgramLobeCount(offset);
     float3 value = float3(0.0f);
     float pdf = 0.0f;
     [loop]
     for (uint lobe = 0u; lobe < lobeCount; lobe++)
     {
-#line 255 "material_program.lusl"
+#line 283 "material_program.lusl"
         MaterialProgramLobe parameters = ReadMaterialProgramLobe(offset, lobe, registers);
         float4 evaluated = EvaluateMaterialProgramLobe(parameters, normalWorld, viewWorld, lightWorld, nv, nl);
         value = value + (parameters.Weight * evaluated.xyz);
@@ -264,33 +250,29 @@ float4 EvaluateMaterialProgram(uint offset, MaterialProgramInputs inputs, float3
     }
     return float4(value, pdf / total);
 }
-#line 265 "material_program.lusl"
+#line 293 "material_program.lusl"
 float3 SampleMaterialProgramDirection(uint offset, MaterialProgramInputs inputs, float3 normalWorld, float3 viewWorld, float3 samples)
 {
-#line 271 "material_program.lusl"
+#line 299 "material_program.lusl"
     if (dot(normalWorld, viewWorld) <= 0.0f)
     {
-#line 272 "material_program.lusl"
         return float3(0.0f);
     }
-#line 273 "material_program.lusl"
     MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
     float total = GetMaterialProgramSelectionTotal(offset, registers);
     if (total <= 0.0f)
     {
-#line 276 "material_program.lusl"
         return float3(0.0f);
     }
-#line 277 "material_program.lusl"
     uint lobeCount = GetMaterialProgramLobeCount(offset);
     float selector = samples.x * total;
     float cumulative = 0.0f;
     uint selected = 0u;
-#line 282 "material_program.lusl"
+#line 314 "material_program.lusl"
     [loop]
     for (uint lobe = 0u; lobe < lobeCount; lobe++)
     {
-#line 284 "material_program.lusl"
+#line 316 "material_program.lusl"
         float selection = ReadMaterialProgramLobe(offset, lobe, registers).Selection;
         if (selection > 0.0f)
         {
@@ -298,46 +280,43 @@ float3 SampleMaterialProgramDirection(uint offset, MaterialProgramInputs inputs,
             cumulative += selection;
             if (selector < cumulative)
             {
-#line 290 "material_program.lusl"
                 break;
             }
         }
     }
-#line 293 "material_program.lusl"
     MaterialProgramLobe chosen = ReadMaterialProgramLobe(offset, selected, registers);
     float3 axisXWorld = NormalizeOrZero(cross((abs(normalWorld.z) < MATERIAL_PROGRAM_BASIS_POLE_COSINE) ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f), normalWorld));
-#line 297 "material_program.lusl"
+#line 331 "material_program.lusl"
     float3 axisYWorld = cross(normalWorld, axisXWorld);
     float radius = sqrt(samples.y);
     float angle = (2.0f * PI) * samples.z;
     float diskX = radius * cos(angle);
     float diskY = radius * sin(angle);
     float3 directionWorld;
-#line 304 "material_program.lusl"
+#line 338 "material_program.lusl"
     if ((chosen.Operation == MaterialLobeOperation::Diffuse) || (chosen.Operation == MaterialLobeOperation::OrenNayar))
     {
-#line 305 "material_program.lusl"
         directionWorld = ((axisXWorld * diskX) + (axisYWorld * diskY)) + (normalWorld * sqrt(max(0.0f, 1.0f - samples.y)));
     }
     else
     {
-#line 306 "material_program.lusl"
+#line 342 "material_program.lusl"
         if (chosen.Operation == MaterialLobeOperation::Conductor)
         {
             float alpha = chosen.Roughness * chosen.Roughness;
             float3 viewTangent = float3(dot(viewWorld, axisXWorld), dot(viewWorld, axisYWorld), dot(viewWorld, normalWorld));
-#line 311 "material_program.lusl"
+#line 347 "material_program.lusl"
             float3 stretchedTangent = NormalizeOrZero(float3(alpha * viewTangent.x, alpha * viewTangent.y, viewTangent.z));
             float tangentLength = (stretchedTangent.x * stretchedTangent.x) + (stretchedTangent.y * stretchedTangent.y);
             float3 firstTangent = (tangentLength > 0.0f) ? (float3(-stretchedTangent.y, stretchedTangent.x, 0.0f) / sqrt(tangentLength)) : float3(1.0f, 0.0f, 0.0f);
-#line 316 "material_program.lusl"
+#line 352 "material_program.lusl"
             float3 secondTangent = cross(stretchedTangent, firstTangent);
             float blend = 0.5f * (1.0f + stretchedTangent.z);
             float warpedY = ((1.0f - blend) * sqrt(max(0.0f, 1.0f - (diskX * diskX)))) + (blend * diskY);
             float3 hemisphereTangent = ((firstTangent * diskX) + (secondTangent * warpedY)) + (stretchedTangent * sqrt(max(0.0f, (1.0f - (diskX * diskX)) - (warpedY * warpedY))));
-#line 321 "material_program.lusl"
+#line 357 "material_program.lusl"
             float3 halfTangent = NormalizeOrZero(float3(alpha * hemisphereTangent.x, alpha * hemisphereTangent.y, max(0.0f, hemisphereTangent.z)));
-#line 323 "material_program.lusl"
+#line 359 "material_program.lusl"
             float3 halfWorld = ((axisXWorld * halfTangent.x) + (axisYWorld * halfTangent.y)) + (normalWorld * halfTangent.z);
             directionWorld = (halfWorld * (2.0f * dot(viewWorld, halfWorld))) - viewWorld;
         }
@@ -349,7 +328,7 @@ float3 SampleMaterialProgramDirection(uint offset, MaterialProgramInputs inputs,
             directionWorld = (ringRadius * ((cos(angle) * axisXWorld) + (sin(angle) * axisYWorld))) + (cosine * normalWorld);
         }
     }
-#line 333 "material_program.lusl"
+#line 369 "material_program.lusl"
     directionWorld = NormalizeOrZero(directionWorld);
     return (dot(normalWorld, directionWorld) > 0.0f) ? directionWorld : float3(0.0f);
 }

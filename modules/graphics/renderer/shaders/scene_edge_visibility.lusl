@@ -239,7 +239,9 @@ bool AreEdgeFaceContactsBounded(SceneContext scene, EdgeHit edgeHit, EdgeVisibil
     float32 clearDistanceWorld = min(vertexDistanceWorld, leg.DistanceWorld - leg.EndpointErrorWorld);
     // Collapsed: the endpoints' error intervals overlap. The comparison also rejects NaN.
     if ((clearDistanceWorld > contactRadiusWorld) == false)
+    {
         return false;
+    }
     for (uint32 face = 0; face < edgeHit.FaceCount; ++face)
     {
         TriangleData triangle = GetTriangle(scene, edgeHit.TriangleIndices[face]);
@@ -249,7 +251,9 @@ bool AreEdgeFaceContactsBounded(SceneContext scene, EdgeHit edgeHit, EdgeVisibil
         float32 contactWorld =
             BoundEdgeFaceContact(beginWorld, endWorld, oppositeWorld, leg.DirectionWorld, contactRadiusWorld);
         if (contactWorld < 0 || (contactWorld + contactRadiusWorld < clearDistanceWorld) == false)
+        {
             return false;
+        }
     }
     return true;
 }
@@ -327,7 +331,9 @@ SceneQuery
 {
     if (TryAdmitVisibilityQuery(scene = scene, queries <=> queries, hasSample = light.HasSample) == false ||
         TryAdmitEdgeHit(scene = scene, queries <=> queries, edgeHit = receiver) == false)
+    {
         return SceneQuery::Failure;
+    }
     IncidentLightSample endpoint = light;
     EdgeVisibilityLeg leg = void;
     leg.LineErrorWorld = 0;
@@ -356,7 +362,9 @@ SceneQuery
     leg.DirectionWorld = shadow.DirectionWorld;
     leg.DistanceWorld = shadow.MaxDistanceWorld;
     if (TryAdmitEdgeVisibility(scene = scene, queries <=> queries, edgeHit = receiver, leg = leg) == false)
+    {
         return SceneQuery::Failure;
+    }
     return TestVisibilityExcludingTriangles(
         scene = scene, queries <=> queries, originWorld = receiver.PositionWorld, light = endpoint, excludedTriangles = receiver.TriangleIndices);
 }
@@ -374,7 +382,9 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext querie
 {
     if (TryAdmitVisibilityQuery(scene = scene, queries <=> queries, hasSample = true) == false ||
         TryAdmitEdgeHit(scene = scene, queries <=> queries, edgeHit = edge) == false)
+    {
         return SceneQuery::Failure;
+    }
     if (receiver.IsValid == false || receiver.TriangleIndex >= Counts.x)
     {
         FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
@@ -401,6 +411,8 @@ SceneQuery TestVisibilityToEdge(SceneContext scene, inout RayQueryContext querie
     leg.LineErrorWorld = shadow.MaxDistanceWorld * SCENE_EDGE_HIT_ERROR_FACTOR;
     leg.EndpointErrorWorld = GetEdgeVisibilityTriangleError(receiver.TriangleIndex);
     if (TryAdmitEdgeVisibility(scene = scene, queries <=> queries, edgeHit = edge, leg = leg) == false)
+    {
         return SceneQuery::Failure;
+    }
     return TestVisibilityExcludingTriangles(scene = scene, queries <=> queries, originWorld = originWorld, light = endpoint, excludedTriangles = edge.TriangleIndices);
 }

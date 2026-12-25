@@ -39,6 +39,26 @@ void RequireParsesWithoutErrors(const TSLanguage* language, const char (&source)
     ts_tree_delete(treeOrNull);
     ts_parser_delete(parserOrNull);
 }
+
+/// Parses source with language and requires a tree with an ERROR or MISSING descendant.
+template <usize N>
+void RequireParsesWithErrors(const TSLanguage* language, const char (&source)[N])
+{
+    TSParser* parserOrNull = ts_parser_new();
+    REQUIRE(parserOrNull != nullptr);
+    REQUIRE(ts_parser_set_language(parserOrNull, language) == true);
+    TSTree* treeOrNull = ts_parser_parse_string(parserOrNull, nullptr, source, static_cast<uint32>(N - 1));
+    REQUIRE(treeOrNull != nullptr);
+    const TSNode root = ts_tree_root_node(treeOrNull);
+    char* treeTextOrNull = ts_node_string(root);
+    REQUIRE(treeTextOrNull != nullptr);
+    INFO(source);
+    INFO(treeTextOrNull);
+    std::free(treeTextOrNull);
+    CHECK(ts_node_has_error(root) == true);
+    ts_tree_delete(treeOrNull);
+    ts_parser_delete(parserOrNull);
+}
 } // namespace
 
 TEST_CASE("The pinned grammars load into the pinned runtime", "[editor][code-editor][syntax]")
@@ -255,4 +275,61 @@ void Caller(inout RayQueryContext queries)
     Measure(extent = 2.0, outArea = out area, inoutQueries = inout queries);
 }
 )");
+}
+
+TEST_CASE("the LUSL grammar requires braced branch and loop bodies", "[editor][code-editor][syntax]")
+{
+    const TSLanguage* language = tree_sitter_lusl();
+    REQUIRE(language != nullptr);
+
+    // Valid: braced bodies (including empty blocks), else-if chains, attributed loops, do-while,
+    // discarded constexpr arms and unchanged switch clauses.
+    RequireParsesWithoutErrors(language, R"(
+void ValidControlFlow(bool isFirst, bool isSecond, uint32 mode)
+{
+    [branch] if (isFirst == true)
+    {
+        if (isSecond == true) {}
+        else {}
+    }
+    else if (isSecond == true)
+    {
+        if constexpr (false) {}
+        else if constexpr (true) {}
+        else {}
+    }
+    else {}
+    [unroll] for (uint32 i = 0; i < COUNT; ++i) { continue; }
+    [loop] while (isFirst == true) {}
+    do {} while (isSecond == true);
+    switch (mode)
+    {
+        case 0:
+            return;
+        default:
+            break;
+    }
+}
+)");
+
+    // Invalid: bare statements, including return, continue and lone semicolons, in every body position.
+    RequireParsesWithErrors(language, "void F(bool isOn) { if (isOn == true) return; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { if (isOn == true) ; }");
+    RequireParsesWithErrors(language, "void F() { if constexpr (false) return; }");
+    RequireParsesWithErrors(language, "void F() { if constexpr (true) {} else ; }");
+    RequireParsesWithErrors(language,
+                            "void F(bool isOn, bool isOff) { if (isOn == true) {} else if (isOff == true) return; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { if (isOn == true) {} else return; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { if (isOn == true) {} else ; }");
+    RequireParsesWithErrors(
+        language,
+        "void F(bool isOn, bool isOff) { if (isOn == true) {} else [branch] if (isOff == true) {} }");
+    RequireParsesWithErrors(language, "void F() { [unroll] for (uint32 i = 0; i < COUNT; ++i) continue; }");
+    RequireParsesWithErrors(language, "void F() { for (;;) ; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { while (isOn == true) continue; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { while (isOn == true) ; }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { do return; while (isOn == true); }");
+    RequireParsesWithErrors(language, "void F(bool isOn) { do ; while (isOn == true); }");
+    RequireParsesWithErrors(language,
+                            "void F(bool isOn, bool isOff) { if (isOn == true) { if (isOff == true) return; } }");
 }

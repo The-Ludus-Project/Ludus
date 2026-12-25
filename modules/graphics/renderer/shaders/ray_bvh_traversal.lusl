@@ -90,7 +90,9 @@ bool IntersectBvhTriangle(uint32 triangle,
     for (uint32 axis = 1; axis < 3; ++axis)
     {
         if (abs(ray.DirectionWorld[axis]) > abs(ray.DirectionWorld[z]))
+        {
             z = axis;
+        }
     }
     uint32 x = (z + 1) % 3;
     uint32 y = (x + 1) % 3;
@@ -123,10 +125,14 @@ bool IntersectBvhTriangle(uint32 triangle,
                                ComputeBvhEdgeFunction(float32x2(px[0], py[0]), float32x2(px[2], py[2])),
                                ComputeBvhEdgeFunction(float32x2(px[1], py[1]), float32x2(px[0], py[0])));
     if (any(edge < float32x3(0)) == true && any(edge > float32x3(0)) == true)
+    {
         return false;
+    }
     float32 determinant = edge.x + edge.y + edge.z;
     if (determinant == 0)
+    {
         return false;
+    }
     // Match the oracle's slab distance on exact coordinate planes. Barycentric
     // depth interpolation can otherwise reorder two coincident surfaces.
     float32 hitDistanceWorld = dot(edge, pz) / determinant;
@@ -134,11 +140,15 @@ bool IntersectBvhTriangle(uint32 triangle,
     {
         uint32 axis = isConstant.x == true ? 0 : (isConstant.y == true ? 1 : 2);
         if (ray.DirectionWorld[axis] == 0)
+        {
             return false;
+        }
         hitDistanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
     }
     if (hitDistanceWorld < ray.MinimumDistanceWorld || hitDistanceWorld > limitWorld)
+    {
         return false;
+    }
     distanceWorld = hitDistanceWorld;
     // Near the edge opposite corner 0, edge.x is zero or negligible and the two separately rounded
     // quotients can sum above one (Metal's fast-math division makes that more frequent), which
@@ -175,7 +185,9 @@ BvhHit TraceBvhInTieOrder(BvhRay ray, bool isVisibility, uint32x2 excludedTriang
     result.Barycentric = float32x2(0);
     result.HasExceededStack = false;
     if (Counts.y == 0)
+    {
         return result;
+    }
     uint32 stack[TRAVERSAL_REFERENCE_STACK_SIZE] = void;
     stack[0] = 0;
     uint32 pending = 1;
@@ -186,7 +198,9 @@ BvhHit TraceBvhInTieOrder(BvhRay ray, bool isVisibility, uint32x2 excludedTriang
         --pending;
         BvhNode node = LoadBvhNode(stack[pending]);
         if (IntersectBvhBox(ray, node.MinimumWorld, node.MaximumWorld, closestWorld) == false)
+        {
             continue;
+        }
         if (node.Count == 0)
         {
             if (pending > BVH_MAXIMUM_PENDING)
@@ -205,21 +219,29 @@ BvhHit TraceBvhInTieOrder(BvhRay ray, bool isVisibility, uint32x2 excludedTriang
         {
             uint32 triangle = GetBvhLeafTriangle(slot);
             if (any(uint32x2(triangle) == excludedTriangles) == true)
+            {
                 continue;
+            }
             float32 distanceWorld;
             float32x2 barycentric;
             if (IntersectBvhTriangle(triangle = triangle, ray = ray, limitWorld = closestWorld, distanceWorld => distanceWorld, barycentric => barycentric) == false ||
                 (distanceWorld == closestWorld && order.IsBefore(triangle, chosen) == false))
+            {
                 continue;
+            }
             if (IsBvhCandidateAccepted(triangle, barycentric) == false)
+            {
                 continue;
+            }
             closestWorld = distanceWorld;
             chosen = triangle;
             result.Triangle = triangle;
             result.DistanceWorld = distanceWorld;
             result.Barycentric = barycentric;
             if (isVisibility == true)
+            {
                 return result;
+            }
         }
     }
     return result;
