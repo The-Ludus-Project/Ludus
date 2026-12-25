@@ -12,6 +12,10 @@ namespace ludus::content::scene_format
 inline constexpr foundation::usize TERRAIN_CONTROL_WORD_COUNT = 6;
 /// Bytes of one RGBA8 texel of every layered terrain image.
 inline constexpr foundation::usize TERRAIN_LAYER_TEXEL_BYTES = 4;
+/// Width in texels of both layer atlases, typed for size arithmetic.
+inline constexpr foundation::uint32 TERRAIN_LAYER_ATLAS_WIDTH = LUDUS_TERRAIN_LAYER_ATLAS_WIDTH;
+/// Column of the bed record in the layer row, typed for offset arithmetic.
+inline constexpr foundation::uint32 TERRAIN_CONTROL_BED_TEXEL = LUDUS_TERRAIN_CONTROL_BED_TEXEL;
 /// Byte of a layer record's first texel that holds the projection.
 inline constexpr foundation::usize TERRAIN_LAYER_PROJECTION_CHANNEL = 3;
 /// Colour channels of one mean colour.
@@ -209,7 +213,7 @@ WriteTerrainLayerTile(const foundation::uint8* tile, foundation::uint32 layer, f
             const foundation::usize source =
                 (tileRow * LUDUS_TERRAIN_LAYER_TILE_TEXELS + tileColumn) * TERRAIN_LAYER_TEXEL_BYTES;
             const foundation::usize destination =
-                ((slotRow + row) * LUDUS_TERRAIN_LAYER_ATLAS_WIDTH + slotColumn + column) * TERRAIN_LAYER_TEXEL_BYTES;
+                ((slotRow + row) * TERRAIN_LAYER_ATLAS_WIDTH + slotColumn + column) * TERRAIN_LAYER_TEXEL_BYTES;
             for (foundation::usize channel = 0; channel < TERRAIN_LAYER_TEXEL_BYTES; ++channel)
             {
                 outAtlas[destination + channel] = tile[source + channel];

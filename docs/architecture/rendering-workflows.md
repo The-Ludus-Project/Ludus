@@ -167,14 +167,16 @@ selected configuration. Hand the applied plan and limits to the SDK consumer.
 
 **Today.** Use [World Lists → Materials](../development/editor-workspace.md#browse-a-worlds-material-resources)
 to find shared assignments and [World features](../development/render-graph-authoring.md#world-features)
-to understand a preview limitation.
+to understand a preview limitation. Right-click an object and choose
+[Show Render Participation](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+to follow its primary, shadow and reflection participation into the graph and
+back. The panel separates an intentionally excluded object, an approximation, a
+culled primary and an unsupported role, and repairs the Scene's declaration
+without shader edits.
 
-**Proposed.** Select the sphere in the viewport and follow its primary,
-shadow and reflection participation. Distinguish an intentionally excluded
-object, an approximation, a culled primary and an unsupported role. Preview
-the scope of a shared material change. Choose a compatible published route
-or explicitly change participation, undo, save and reopen. Send the engineer
-the object identity and failing role without having to read shader code.
+**Proposed.** Preview the scope of a shared material change. Choose a
+compatible published route. Send the engineer the object identity and failing
+role from the panel.
 
 ### Rendering scientist and benchmark owner
 

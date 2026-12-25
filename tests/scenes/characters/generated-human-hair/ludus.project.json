@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Generated Human With Hair",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "linux-clang-development",
+  "target": "generated_human_hair",
+  "run": {
+    "cwd": ".",
+    "args": []
+  }
+}

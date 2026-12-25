@@ -1270,7 +1270,10 @@ distinct roles; unexpected duplication within a role is diagnosed unless the
 author declares additive/compositional participation.
 
 Report Covered, Unsupported (reason and rejected route), Conflicting, or
-IntentionallyExcluded. Ordinary visibility/occlusion culling is an execution
+IntentionallyExcluded, and Unknown or Pending where the declarations or the
+stream do not settle it. A Scene
+[declares its classes per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+Ordinary visibility/occlusion culling is an execution
 outcome, not proof of an unsupported layout. Report against graph, scene, view,
 material/schema and capability revisions; streaming/new content invalidates
 affected coverage. Cache by compatible render signature and update changed
@@ -2375,8 +2378,8 @@ Runtime package version 55 appends one `SpatialAntialiasing` word per pass and i
 only when a pass filters. It implies every earlier capability, so repackaging a generation
 that predates version 54's per-face point shadows is rejected with a rebuild request.
 
-Runtime package version 56 declares that the package's lit stages sample
-[layered terrain](terrain.md#layered-materials-in-world). It has the version 55
+Runtime package version 57 declares that the package's lit stages sample
+[layered terrain](terrain.md#layered-materials-in-world). It has the version 56
 layout and is written when the graph's authored lit shaders reflect that support.
 A graph from an earlier package, or one whose ray passes read scene materials,
 rejects a World with layered terrain as `RenderGraphSceneRejection::TerrainLayers`

@@ -114,6 +114,7 @@ struct Tile final
 };
 
 /// A smooth periodic tile, asymmetric in U, V and between channels, so a swapped, mirrored or shifted read differs.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): seed, repeat, then normal strength, and cliff before neutral.
 [[nodiscard]] Tile MakeTile(uint32 seed, float64 repeatMetres, float64 normalScale, bool isCliff, bool isNeutral)
 {
     Tile tile;
@@ -186,6 +187,7 @@ struct Tile final
 }
 
 /// Bilinear read of one level of the endlessly repeated tile.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the level, then U and V.
 [[nodiscard]] Texel ReadLevel(const Tile& tile, usize level, float64 u, float64 v)
 {
     const int64 side = TILE >> level;
@@ -244,6 +246,7 @@ struct Terrain final
 }
 
 /// Weight of a layer at a grid sample: smooth, and shared by both patches of an edge.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the layer, then column and row.
 [[nodiscard]] uint32 GetWantedWeight(uint32 layer, uint32 column, uint32 row)
 {
     const uint32 first = 30 + 20 * column + 9 * row;
@@ -351,6 +354,7 @@ struct Expected final
     float64 Roughness = 0;
 };
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): X before Y for the position, origin and size of a region.
 [[nodiscard]] float64 ReadBilinear(const Terrain& terrain,
                                    float64 column,
                                    float64 row,
@@ -359,6 +363,7 @@ struct Expected final
                                    uint32 width,
                                    uint32 height,
                                    usize channel)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const float64 x = math::Clamp(column - 0.5, 0.0, static_cast<float64>(width - 1));
     const float64 y = math::Clamp(row - 0.5, 0.0, static_cast<float64>(height - 1));
@@ -375,12 +380,14 @@ struct Expected final
            (read(left, bottom) * (1 - fractionX) + read(right, bottom) * fractionX) * fractionY;
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the surface point, its normal and UVs, then the pixel footprint.
 [[nodiscard]] Expected Evaluate(const Terrain& terrain,
                                 const math::Vector3d& position,
                                 const math::Vector3d& normal,
                                 float64 u,
                                 float64 v,
                                 float64 metresPerPixel)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const float64 gridX = u * DIMENSIONS.CellsX;
     const float64 gridZ = v * DIMENSIONS.CellsZ;
@@ -572,7 +579,7 @@ public:
     {
         const uint32 atlasHeight = format::GetTerrainAtlasHeight(LAYERS);
         Array<uint8> atlas;
-        REQUIRE(atlas.TryResize(usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * atlasHeight * CHANNELS) == true);
+        REQUIRE(atlas.TryResize(usize{format::TERRAIN_LAYER_ATLAS_WIDTH} * atlasHeight * CHANNELS) == true);
         for (usize map = 0; map < ATLASES; ++map)
         {
             for (uint32 layer = 0; layer < LAYERS; ++layer)
@@ -704,7 +711,8 @@ public:
             for (usize pixel = 0; pixel < usize{WIDTH} * HEIGHT; ++pixel)
             {
                 const float64 u = (static_cast<float64>(pixel % WIDTH) + 0.5) / WIDTH;
-                const float64 v = (static_cast<float64>(pixel / WIDTH) + 0.5) / HEIGHT;
+                const usize pixelRow = pixel / WIDTH;
+                const float64 v = (static_cast<float64>(pixelRow) + 0.5) / HEIGHT;
                 const math::Vector3d position =
                     face.Center + face.Right * ((u * 2 - 1) * face.HalfWidth) + face.Up * ((1 - v * 2) * halfHeight);
                 const Expected expected = Evaluate(terrain,
@@ -895,13 +903,16 @@ TEST_CASE("Layered terrain matches its tiles through every mip and the far mean"
     // The footprint selects the level: from one texel per pixel, between levels and past the last filtered one.
     terrain.Lod = -1;
     constexpr float64 NEAREST_HALF_WIDTH = 0.25;
-    constexpr float64 FARTHEST_HALF_WIDTH = 3000;
+    constexpr usize DISTANCES = 10;
     constexpr float64 STEP = 2.7;
-    for (float64 halfWidth = NEAREST_HALF_WIDTH; halfWidth < FARTHEST_HALF_WIDTH; halfWidth *= STEP)
+    float64 halfWidth = NEAREST_HALF_WIDTH;
+    for (usize distance = 0; distance < DISTANCES; ++distance)
     {
+        CAPTURE(halfWidth);
         Face face;
         face.HalfWidth = halfWidth;
         scene.Check(terrain, face);
+        halfWidth *= STEP;
     }
 }
 

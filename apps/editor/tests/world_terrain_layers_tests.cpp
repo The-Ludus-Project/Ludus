@@ -163,6 +163,7 @@ TEST_CASE("Composed terrain layers keep accepted weights, tile means and shared 
     const int32 edge = static_cast<int32>(dimensions.CellsPerPatch) + 1;
     const int32 patchesX = static_cast<int32>(dimensions.CellsX / dimensions.CellsPerPatch);
     const int32 patchesZ = static_cast<int32>(dimensions.CellsZ / dimensions.CellsPerPatch);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): patch, then sample, both X before Z.
     const auto getWeight = [&](int32 patchX, int32 patchZ, int32 column, int32 row, uint8 material) {
         const uint8* palette = GetPixel(images.Control, patchZ * patchesX + patchX, LUDUS_TERRAIN_CONTROL_PALETTE_ROW);
         const uint8* weights =

@@ -433,6 +433,8 @@ def parse_runtime(data):
         result['draw_selections'] = take(passes)
     if version >= execution.SPATIAL_ANTIALIASING_PACKAGE_VERSION:
         result['antialiasing'] = take(passes)
+    if version >= execution.SCENE_DOMAIN_PACKAGE_VERSION:
+        result['scene_domains'] = [take(2) for _ in range(passes)]
     assert offset == len(data)
     return result
 
@@ -541,6 +543,7 @@ class RuntimePackageTests(BuildFixture):
                 if expected:
                     # The version implies every earlier table, so each pass still states its filter.
                     self.assertEqual((0,) * len(parsed['passes']), parsed['antialiasing'])
+                    self.assertEqual([(0, 0)] * len(parsed['passes']), parsed['scene_domains'])
 
     def test_hdr_runtime_package_preserves_stage_program_ids(self):
         document = graph._root_asset('offscreen')

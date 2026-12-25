@@ -35,6 +35,7 @@ static_assert(terrain::TERRAIN_MATERIAL_WEIGHT_ONE == format::TERRAIN_LAYER_WEIG
 constexpr usize TEXEL_BYTES = format::TERRAIN_LAYER_TEXEL_BYTES;
 constexpr uint32 TILE_TEXELS = LUDUS_TERRAIN_LAYER_TILE_TEXELS;
 constexpr usize TILE_TEXEL_COUNT = usize{TILE_TEXELS} * TILE_TEXELS;
+constexpr usize TILE_BYTES = TILE_TEXEL_COUNT * TEXEL_BYTES;
 constexpr float32 BYTE_MAXIMUM = 255;
 /// Byte offsets of a surface atlas texel.
 constexpr usize NORMAL_X_CHANNEL = 0;
@@ -97,7 +98,7 @@ struct LayerTile final
 
 [[nodiscard]] uint8 EncodeUnorm(float32 value)
 {
-    return static_cast<uint8>(math::Clamp(value, 0.0F, 1.0F) * BYTE_MAXIMUM + 0.5F);
+    return static_cast<uint8>(math::Floor(math::Clamp(value, 0.0F, 1.0F) * BYTE_MAXIMUM + 0.5F));
 }
 
 [[nodiscard]] uint8 EncodeColor(float32 linear)
@@ -136,6 +137,7 @@ void MeasureTile(LayerTile& inoutTile)
 }
 
 /// Smoothly interpolated lattice values that repeat with the tile, in [-1, 1] and with a zero mean.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the noise stream, then the cells it repeats over.
 [[nodiscard]] QList<float32> MakeTileNoise(math::RandomKey key, uint32 material, uint32 latticeCells)
 {
     QList<float32> values(static_cast<qsizetype>(TILE_TEXEL_COUNT), 0.0F);
@@ -158,7 +160,8 @@ void MeasureTile(LayerTile& inoutTile)
         for (usize texel = 0; texel < TILE_TEXEL_COUNT; ++texel)
         {
             const float32 x = (static_cast<float32>(texel % TILE_TEXELS) + 0.5F) * scale;
-            const float32 y = (static_cast<float32>(texel / TILE_TEXELS) + 0.5F) * scale;
+            const usize texelRow = texel / TILE_TEXELS;
+            const float32 y = (static_cast<float32>(texelRow) + 0.5F) * scale;
             const uint32 x0 = static_cast<uint32>(x);
             const uint32 y0 = static_cast<uint32>(y);
             const uint32 x1 = (x0 + 1) % cells;
@@ -191,10 +194,10 @@ void MeasureTile(LayerTile& inoutTile)
     const QList<float32> noise = MakeTileNoise(key, layer + 1, source.LatticeCells);
     const math::Vector3 paletteColor = GetTerrainPaletteColor(static_cast<uint16>(layer + 1));
     LayerTile tile;
-    tile.Color.resize(static_cast<qsizetype>(TILE_TEXEL_COUNT * TEXEL_BYTES));
-    tile.Surface.resize(static_cast<qsizetype>(TILE_TEXEL_COUNT * TEXEL_BYTES));
+    tile.Color.resize(static_cast<qsizetype>(TILE_BYTES));
+    tile.Surface.resize(static_cast<qsizetype>(TILE_BYTES));
     const auto getNoise = [&noise](uint32 column, uint32 row) {
-        return noise[static_cast<qsizetype>((row % TILE_TEXELS) * TILE_TEXELS + column % TILE_TEXELS)];
+        return noise[qsizetype{row % TILE_TEXELS} * TILE_TEXELS + column % TILE_TEXELS];
     };
     for (uint32 row = 0; row < TILE_TEXELS; ++row)
     {
@@ -256,6 +259,7 @@ enum class TexelEncoding : uint8
     const float32 scale = static_cast<float32>(source.width()) / static_cast<float32>(TILE_TEXELS);
     // Rows first, then columns.
     QList<math::Vector3> rows(static_cast<qsizetype>(source.height()) * TILE_TEXELS);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a tile texel, then the image extent.
     const auto forEachOverlap = [scale](uint32 texel, int32 limit, auto&& visit) {
         const float32 first = static_cast<float32>(texel) * scale;
         const float32 last = first + scale;
@@ -539,9 +543,9 @@ void WriteLayers(const TerrainLayerSet& layers, const QList<LayerTile>& tiles, T
         format::WriteTerrainLayerTile(reinterpret_cast<const uint8*>(tile.Surface.constData()), layer, surface);
         format::TerrainLayerRecord record;
         record.RepeatSteps =
-            static_cast<uint16>(binding.RepeatMetres * LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE + 0.5F);
+            static_cast<uint16>(math::Floor(binding.RepeatMetres * LUDUS_TERRAIN_LAYER_REPEAT_STEPS_PER_METRE + 0.5F));
         record.NormalScaleSteps =
-            static_cast<uint8>(binding.NormalScale * LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS + 0.5F);
+            static_cast<uint8>(math::Floor(binding.NormalScale * LUDUS_TERRAIN_LAYER_NORMAL_SCALE_STEPS + 0.5F));
         record.Projection =
             binding.IsCliff == true ? LUDUS_TERRAIN_LAYER_PROJECTION_CLIFF : LUDUS_TERRAIN_LAYER_PROJECTION_PLANAR;
         record.MeanColorSrgb = {EncodeColor(tile.MeanColorLinear.X),
@@ -551,7 +555,7 @@ void WriteLayers(const TerrainLayerSet& layers, const QList<LayerTile>& tiles, T
         format::WriteTerrainLayerRecord(record, layer, records);
     }
     const math::Vector3 riverbed = GetTerrainRiverbedColor();
-    uint8* bed = records + usize{LUDUS_TERRAIN_CONTROL_BED_TEXEL} * TEXEL_BYTES;
+    uint8* bed = records + usize{format::TERRAIN_CONTROL_BED_TEXEL} * TEXEL_BYTES;
     bed[0] = EncodeColor(riverbed.X);
     bed[1] = EncodeColor(riverbed.Y);
     bed[2] = EncodeColor(riverbed.Z);

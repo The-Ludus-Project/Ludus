@@ -16,6 +16,7 @@ from . import render_graph as graph
 from . import render_graph_build as build
 from . import render_graph_ray as ray
 from . import render_graph_forward as forward
+from . import render_graph_domains as domains
 from . import render_graph_buffers as buffers
 from . import render_graph_quality as quality
 from . import render_graph_settings as settings
@@ -377,6 +378,11 @@ def lower_plan(package, configuration):
         mode = operation.get('antialiasing', {}).get('mode', 'Off')
         if mode != 'Off':
             record['Antialiasing'] = mode
+        if 'scene_domains' in plan and 'scene' in operation:
+            build.require('scene_service' in operation, 'Package', operation['id'],
+                          'the generation predates scene domains; build the graph again')
+            record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'])
+            record['SceneService'] = domains.service_word(operation['scene_service'])
         for attachment in operation.get('attachments', {}).values():
             build.require(not plan['resources'][attachment['resource']].get('storage_texture') or
                           operation.get('storage_texture', False), 'Capability', operation['id'],
@@ -515,8 +521,10 @@ DRAW_SELECTION_PACKAGE_VERSION = 53
 POINT_SHADOW_FACE_PACKAGE_VERSION = 54
 # Version 55 appends each pass's spatial antialiasing mode, written only when a pass filters its image.
 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55
-# Version 56 declares that every authored lit stage samples layered terrain materials; it appends nothing.
-TERRAIN_LAYER_PACKAGE_VERSION = 56
+# Version 56 appends each pass's scene intent and service words, written only when the Scene declares domains.
+SCENE_DOMAIN_PACKAGE_VERSION = 56
+# Version 57 declares that every authored lit stage samples layered terrain materials; it appends nothing.
+TERRAIN_LAYER_PACKAGE_VERSION = 57
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -1311,10 +1319,15 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_program_names = any('program_id' in item for _, item in stages)
     has_selection = any('Selection' in record for record in contents['passes'])
     has_antialiasing = any('Antialiasing' in record for record in contents['passes'])
+    has_scene_domains = any('SceneIntent' in record for record in contents['passes'])
     # Later versions imply every earlier capability, so a generation cooked before per-face shadow sizes cannot gain one.
     build.require(not has_antialiasing or contents.get('point_shadow_face_refinement', False), 'Package', 'Antialiasing',
                   'the generation predates per-face point shadows; build the graph again')
+    build.require(not (has_scene_domains and contents.get('clustered_deferred', False)) or
+                  contents.get('point_shadow_face_refinement', False), 'Package', 'Scene domains',
+                  'the generation predates per-face point shadows; build the graph again')
     version = (TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
+               SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
                SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else
                POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
                DRAW_SELECTION_PACKAGE_VERSION if has_selection else
@@ -1434,6 +1447,9 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
         data += u32(*(DRAW_SELECTIONS.index(record.get('Selection', 'OpaqueAndMasked')) for record in contents['passes']))
     if version >= SPATIAL_ANTIALIASING_PACKAGE_VERSION:
         data += u32(*(graph.ANTIALIASING_MODES.index(record.get('Antialiasing', 'Off')) for record in contents['passes']))
+    if version >= SCENE_DOMAIN_PACKAGE_VERSION:
+        for record in contents['passes']:
+            data += u32(record.get('SceneIntent', 0), record.get('SceneService', 0))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 
@@ -1483,6 +1499,14 @@ def encode_resource_names(contents, *, runtime_identity=""):
         uniforms.append({'schema': schema['schema']['id'], 'value_offset': schema['value_offset'], 'fields': fields})
     document = {'version': RESOURCE_NAMES_VERSION, 'generation': contents['generation'], 'resources': entries,
                 'operations': operations, 'cameras': cameras, 'uniforms': uniforms}
+    # What each pass serves per scene role, and the Scene that supplies it, for tools that explain participation.
+    services = [{'operation': operation['id'], 'roles': operation['scene_service']}
+                for operation in plan['passes'] if 'scene_service' in operation]
+    if services:
+        scene = next(operation['scene'] for operation in plan['passes'] if 'scene_service' in operation)
+        document['scene'] = {'id': scene, 'services': services}
+        if 'scene_domains' in plan:
+            document['scene']['declaration'] = plan['scene_domains']
     vertex_identity = contents.get('vertex_interface_identity', contents.get('interface_identity'))
     if vertex_identity is not None:
         document['vertex_interface_identity'] = vertex_identity

@@ -434,6 +434,30 @@ void LiftWorldEarthObserver(const QJsonObject& previousWorld, qsizetype editedIn
     inoutWorld.insert(QStringLiteral("entities"), entities);
 }
 
+void SetWorldEarthTime(foundation::float64 utcDays, QJsonObject& inoutWorld)
+{
+    QJsonObject observer = GetWorldEarthObserver(inoutWorld);
+    QJsonArray entities = inoutWorld.value(QStringLiteral("entities")).toArray();
+    bool hasEarthLight = false;
+    for (qsizetype i = 0; i < entities.size(); ++i)
+    {
+        QJsonObject entity = entities[i].toObject();
+        if (IsWorldEarthLight(GetEntityLight(entity)) == true)
+        {
+            hasEarthLight = true;
+            RemoveWorldEarthObserver(entity);
+            entities[i] = entity;
+        }
+    }
+    if (hasEarthLight == false)
+    {
+        return;
+    }
+    observer.insert(WORLD_CELESTIAL_TIME, utcDays);
+    inoutWorld.insert(WORLD_EARTH_OBSERVER, observer);
+    inoutWorld.insert(QStringLiteral("entities"), entities);
+}
+
 bool IsWorldEarthObserverValid(const QJsonValue& value)
 {
     using namespace gameplay::world;

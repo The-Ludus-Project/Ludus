@@ -3182,7 +3182,7 @@ TEST_CASE("Layered terrain shades alike through forward and deferred graphs and 
     Array<uint8> surfaceAtlas;
     Array<uint8> tile;
     const usize atlasBytes =
-        usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * scene_format::GetTerrainAtlasHeight(LAYERS) * CHANNELS;
+        usize{scene_format::TERRAIN_LAYER_ATLAS_WIDTH} * scene_format::GetTerrainAtlasHeight(LAYERS) * CHANNELS;
     REQUIRE(colorAtlas.TryResize(atlasBytes) == true);
     REQUIRE(surfaceAtlas.TryResize(atlasBytes) == true);
     REQUIRE(tile.TryResize(TILE * TILE * CHANNELS) == true);
@@ -3289,7 +3289,7 @@ TEST_CASE("Layered terrain shades alike through forward and deferred graphs and 
         fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
         fixture.Cameras[0].OrthographicCamera = true;
         fixture.Cameras[0].CameraForward = {0, 0, -1};
-        const usize atlasPitch = usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * CHANNELS;
+        const usize atlasPitch = usize{scene_format::TERRAIN_LAYER_ATLAS_WIDTH} * CHANNELS;
         const uint32 atlasHeight = scene_format::GetTerrainAtlasHeight(LAYERS);
         StaticArray<renderer::SceneShaderMaterial, 1> materials{};
         materials[0].Sampler.Filter = rhi::RasterFilter::Linear;

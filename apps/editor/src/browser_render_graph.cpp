@@ -377,14 +377,15 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
         (report.ActiveGeneration != 0 && report.ActiveGeneration == report.CandidateGeneration))
     {
         const uint64 generation = report.CandidateGeneration;
-        if (mWorldRevision != preview.GetWorldRevision() || mCameraRevision != preview.GetCameraRevision() ||
-            generation != mPreparedGeneration)
+        if (mWorldRevision != preview.GetWorldRevision() ||
+            mSequencePreviewRevision != preview.GetSequencePreviewRevision() ||
+            mCameraRevision != preview.GetCameraRevision() || generation != mPreparedGeneration)
         {
             renderer::ViewDescription view;
             QString error;
             RenderGraphExtraction extraction;
             if (preview.DescribeGraphView(width, height, view, error) == false ||
-                MakeRenderGraphExtraction(preview.Scene(),
+                MakeRenderGraphExtraction(preview.MakeSequencePreviewScene(),
                                           view,
                                           mSceneRevision + 1,
                                           extraction,
@@ -421,6 +422,7 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
             }
             mSceneRevision = extraction.Revision;
             mWorldRevision = preview.GetWorldRevision();
+            mSequencePreviewRevision = preview.GetSequencePreviewRevision();
             mCameraRevision = preview.GetCameraRevision();
             mPreparedGeneration = generation;
         }

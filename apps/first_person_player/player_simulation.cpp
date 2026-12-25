@@ -19,6 +19,7 @@ bool PlayerSimulation::Start(const graphics::renderer::AtmosphereDescription& at
     mEventCount = 0;
     mDriver.Reset();
     mTick = Weather.GetTick();
+    mStartTick = mTick;
     Clouds.Start(atmosphere, Weather);
     return true;
 }

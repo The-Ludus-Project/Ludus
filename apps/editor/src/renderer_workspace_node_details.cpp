@@ -24,7 +24,7 @@ constexpr int32 NODE_EDITOR_WIDTH = 900;
 constexpr int32 NODE_EDITOR_HEIGHT = 700;
 constexpr int32 MAX_COORDINATE = RenderGraphDocument::MAX_COORDINATE;
 } // namespace
-void RendererWorkspace::editNodeOnCanvas(const QString& diagnosticField)
+void RendererWorkspace::editNodeOnCanvas(const QString& diagnosticField, const QString& requestedField)
 {
     // Details edits the same draft as Properties, so it opens whenever Properties can edit. A running job reads its
     // own snapshot, and Save still refuses to replace a file that changed on disk.
@@ -66,6 +66,7 @@ void RendererWorkspace::editNodeOnCanvas(const QString& diagnosticField)
     {
         dialog.ShowError(mStatus->text());
     }
+    static_cast<void>(dialog.RevealField(requestedField));
     connect(this, &RendererWorkspace::NodeFieldsChanged, &dialog, [this, &dialog, refresh](QWidget* editOriginOrNull) {
         if (selectedNode().isEmpty() == true)
         {

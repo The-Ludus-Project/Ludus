@@ -8,6 +8,7 @@ from __future__ import annotations
 from . import render_graph as graph
 from . import render_graph_build as build
 from . import render_graph_buffers as buffers
+from . import render_graph_domains as domains
 from . import render_graph_ray as ray
 
 
@@ -83,4 +84,6 @@ def strip_exports(plan, dropped):
         build.fail('Capability', plan['configuration'], 'a development-only ray pass has inputs that no remaining ray '
                    'pass has, so the linked kernel cannot run without it. Give both the same visibility and '
                    'sampled-image inputs, or set the script that reads its export to Required')
+    # A development-only pass may have been the last to serve a role that the Scene declares.
+    domains.check(result, build)
     return result

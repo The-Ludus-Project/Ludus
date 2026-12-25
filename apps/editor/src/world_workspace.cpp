@@ -53,6 +53,7 @@
 #include "internal/world_climate_generation.h"
 #include "internal/world_climate_terrain.h"
 #include "internal/world_demo_support.h"
+#include "internal/world_environment_comparison_panel.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_map_view.h"
@@ -1384,6 +1385,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mFrameSelectedEntity->setIconVisibleInMenu(false);
     mFrameSelectedEntity->setToolTip(QStringLiteral("Frame Selected (F): move the viewport camera to the selected "
                                                     "entity. Double-clicking its row does the same."));
+    mShowRenderParticipation = mEntityMenu->addAction(QStringLiteral("Show Render Participation"));
+    mShowRenderParticipation->setObjectName(QStringLiteral("worldShowRenderParticipation"));
+    mShowRenderParticipation->setToolTip(QStringLiteral("Explain whether the drawing render graph shows this object, "
+                                                        "lets it cast shadows and includes it in reflections."));
     mRenameEntity = mEntityMenu->addAction(QStringLiteral("Rename"));
     mRenameEntity->setObjectName(QStringLiteral("worldRename"));
     mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
@@ -1511,6 +1516,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mWorldLists->addTab(mMaterialsPanel, QStringLiteral("Materials"));
     mEnvironmentPanel = new WorldEnvironmentPanel(mWorldLists);
     mWorldLists->addTab(mEnvironmentPanel, QStringLiteral("Environment"));
+    mComparisonPanel = new WorldEnvironmentComparisonPanel(mWorldLists);
+    mWorldLists->addTab(mComparisonPanel, QStringLiteral("Compare"));
     // Staged room scatter with author overrides; only World-demo Worlds generate scatter, and only an Editor built with
     // the World Demo sample has the tab.
     if (const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull(); supportOrNull != nullptr)
@@ -1526,6 +1533,47 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::PreviewChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
+    connect(mWorldLists, &QTabWidget::currentChanged, this, [this]() {
+        // The controls that end a comparison are on its tab, so leaving the tab ends it.
+        if (mWorldLists->currentWidget() != mComparisonPanel)
+        {
+            mComparisonPanel->StopPreview();
+        }
+    });
+    connect(mComparisonPanel,
+            &WorldEnvironmentComparisonPanel::ComparisonChanged,
+            this,
+            [this](const WorldEnvironmentComparison& comparison, const char* commandName) {
+                QString error;
+                if (canEditEnvironment() == true)
+                {
+                    finishEnvironmentEdit(Document_.SetEnvironmentComparison(comparison, error, commandName),
+                                          error,
+                                          QStringLiteral("Comparison saved. Undo is available."));
+                }
+            });
+    connect(mComparisonPanel,
+            &WorldEnvironmentComparisonPanel::StartRequested,
+            this,
+            [this](const WorldEnvironmentState& state) {
+                QString error;
+                if (canEditEnvironment() == true)
+                {
+                    finishEnvironmentEdit(Document_.SetEnvironmentStart(state, error),
+                                          error,
+                                          QStringLiteral("Starting state set. Undo restores the earlier start, and "
+                                                         "Play uses it after you save."));
+                }
+            });
+    connect(mComparisonPanel, &WorldEnvironmentComparisonPanel::StartCleared, this, [this]() {
+        QString error;
+        if (canEditEnvironment() == true)
+        {
+            finishEnvironmentEdit(Document_.ClearWeatherStart(error),
+                                  error,
+                                  QStringLiteral("Play starts at tick 0 of the schedule. Undo is available."));
+        }
+    });
     sections->setStretchFactor(0, ENTITY_SECTION_STRETCH);
     sections->setStretchFactor(1, WORLD_LISTS_SECTION_STRETCH);
     connect(sections, &QSplitter::splitterMoved, this, [this]() { mHasUserMovedHierarchySections = true; });
@@ -1837,6 +1885,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     renameShortcut->setContext(Qt::WidgetShortcut);
     connect(renameShortcut, &QShortcut::activated, this, rename);
     connect(mRenameEntity, &QAction::triggered, this, rename);
+    connect(mShowRenderParticipation, &QAction::triggered, this, [this]() {
+        if (mSelectedEntities.size() == 1)
+        {
+            Q_EMIT RenderParticipationRequested(mSelectedEntities.first());
+        }
+    });
     connect(mFrameSelectedEntity, &QAction::triggered, this, [this]() {
         if (mSelectedEntities.size() == 1)
         {
@@ -2903,6 +2957,7 @@ void WorldWorkspace::SceneVerified(bool accepted)
 }
 void WorldWorkspace::SaveAndRequestPlay(PlayMode mode)
 {
+    mComparisonPanel->StopPreview();
     if (mRotationTimelineOrNull != nullptr)
     {
         mRotationTimelineOrNull->StopPreview();
@@ -2948,6 +3003,7 @@ void WorldWorkspace::Render()
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
                                            Document_.Loaded() == true && Document_.HasBuiltInSchema() == true,
                                            false);
+    mComparisonPanel->SetWorld(Document_.Draft(), Document_.Loaded() == true && Document_.HasBuiltInSchema() == true);
     updateClimateOverlay();
     renderScatter();
     RenderInspector();
@@ -3201,6 +3257,23 @@ void WorldWorkspace::cookWorldCells()
 }
 #endif
 
+bool WorldWorkspace::confirmWeatherStartRemoval()
+{
+    QMessageBox confirmation(QMessageBox::Question,
+                             QStringLiteral("Remove starting weather"),
+                             QStringLiteral("Remove the World's starting weather and apply this climate?"),
+                             QMessageBox::Cancel,
+                             this);
+    confirmation.setObjectName(QStringLiteral("worldWeatherStartRemoval"));
+    confirmation.setInformativeText(
+        QStringLiteral("The climate no longer has the preset or region Play starts with. Play will start at tick 0 of "
+                       "the schedule. The date and time stay. One Undo restores the climate and the starting "
+                       "weather."));
+    const QPushButton* remove = confirmation.addButton(QStringLiteral("Remove and Apply"), QMessageBox::AcceptRole);
+    confirmation.setDefaultButton(QMessageBox::Cancel);
+    confirmation.exec();
+    return confirmation.clickedButton() == remove;
+}
 void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
 {
     if (SceneBusy() == true || Pending_ == true)
@@ -3210,8 +3283,16 @@ void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
                            "climate again."));
         return;
     }
+    const bool shouldRemoveStart = Document_.CanKeepWeatherStart(climate) == false;
+    if (shouldRemoveStart == true && confirmWeatherStartRemoval() == false)
+    {
+        mEnvironmentPanel->ShowStatus(
+            QStringLiteral("The climate was not applied. Choose another starting state in the Compare tab, or keep its "
+                           "preset and region."));
+        return;
+    }
     QString error;
-    if (Document_.SetClimate(climate, error) == false)
+    if (Document_.SetClimate(climate, error, shouldRemoveStart) == false)
     {
         mEnvironmentPanel->ShowStatus(error);
         return;
@@ -3226,6 +3307,29 @@ void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
             ? QStringLiteral("Climate removed. Undo restores it.")
             : QStringLiteral("Climate applied. Undo is available, and Play uses it after you save.");
     mEnvironmentPanel->ShowStatus(message);
+    Changed(message);
+}
+bool WorldWorkspace::canEditEnvironment()
+{
+    if (SceneBusy() == true || Pending_ == true)
+    {
+        mComparisonPanel->ShowStatus(QStringLiteral("Apply or discard the pending World edits and wait for the scene "
+                                                    "to finish, then try again."));
+        return false;
+    }
+    return true;
+}
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the refusal, then the message of an accepted edit.
+void WorldWorkspace::finishEnvironmentEdit(bool isAccepted, const QString& error, const QString& message)
+{
+    if (isAccepted == false)
+    {
+        mComparisonPanel->ShowStatus(error);
+        return;
+    }
+    Render();
+    Snapshot();
+    mComparisonPanel->ShowStatus(message);
     Changed(message);
 }
 void WorldWorkspace::generateClimate(const WorldClimateRequest& request)
@@ -3316,6 +3420,7 @@ void WorldWorkspace::updateShownRenderPreview(bool isSceneShown)
     if (shown != mShownRenderPreviewOrNull)
     {
         mShownRenderPreviewOrNull = shown;
+        mComparisonPanel->SetPreview(shown);
         Q_EMIT RenderPreviewChanged();
     }
 }
@@ -6264,6 +6369,7 @@ void WorldWorkspace::Changed(const QString& message)
     mLightsPanel->setEnabled(Pending_ == false && isBusy == false);
     mMaterialsPanel->setEnabled(Pending_ == false && isBusy == false);
     mEnvironmentPanel->setEnabled(Pending_ == false && isBusy == false);
+    mComparisonPanel->setEnabled(Pending_ == false && isBusy == false);
     const bool isWorkerActive = isSceneWorkerActive();
     Import_->setEnabled(Document_.Loaded() && HasWorldDemoSchema(Document_) == false && Pending_ == false &&
                         isWorkerActive == false);
@@ -6280,6 +6386,7 @@ void WorldWorkspace::Changed(const QString& message)
     mRenameEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false);
     mFrameSelectedEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false &&
                                      IsPlayingInViewport() == false);
+    mShowRenderParticipation->setEnabled(mSelectedEntities.size() == 1);
     updateEntityVisibilityAction();
     // World presets exist only in a default World; a project schema never offers a menu of disabled items.
     const bool hasPresets = Document_.Loaded() == false || IsBuiltInWorld(Document_) == true;
@@ -7773,6 +7880,7 @@ RenderPreview& WorldWorkspace::GetRenderPreview() noexcept
 }
 PlayViewportStartResult WorldWorkspace::beginPlayInViewport()
 {
+    mComparisonPanel->StopPreview();
     if (mRotationTimelineOrNull != nullptr)
     {
         mRotationTimelineOrNull->StopPreview();
@@ -7979,6 +8087,7 @@ void WorldWorkspace::StopPreview() noexcept
 void WorldWorkspace::stopViewports(bool shouldKeepSceneCandidate) noexcept
 {
     mIsPreviewResumePending = false;
+    mComparisonPanel->StopPreview();
     closeTerrainAuthoring(false);
     Render_->GetViewport().EndFirstPerson();
     Scene_->GetViewport().EndFirstPerson();

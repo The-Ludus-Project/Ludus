@@ -18,6 +18,7 @@
 #include "internal/ray_path_capture.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_result_reader.h"
+#include "internal/render_graph_scene_participation.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_scene.h"
 #include "internal/texture_comparison.h"
@@ -488,6 +489,18 @@ public:
     /// outSupport unchanged, without an active graph.
     [[nodiscard]] bool GetWorldFeatureSupport(graphics::renderer::WorldFeature feature,
                                               graphics::renderer::WorldFeatureSupport& outSupport) const noexcept;
+    /// How one World object takes part in each role of the active graph (RenderGraph::GetSceneParticipation).
+    /// @param objectId PreviewObject::Id or PreviewAnalyticSurface::Id, the World entity key.
+    /// @param outRows Empty when that extraction does not draw the object; unchanged on failure.
+    /// @return False without an active graph, or when the extraction's objects are no longer known.
+    [[nodiscard]] bool GetObjectParticipation(graphics::renderer::SceneExtraction extraction,
+                                              const QString& objectId,
+                                              QVector<RenderGraphParticipationRow>& outRows) const;
+    /// Members, pass service and pass work of one extraction of the active graph; SceneRevision is zero without one.
+    [[nodiscard]] graphics::renderer::SceneParticipationReport
+    GetSceneParticipationReport(graphics::renderer::SceneExtraction extraction) const noexcept;
+    /// Changes whenever GetObjectParticipation may answer differently. Cheap enough to compare each tick.
+    [[nodiscard]] QByteArray GetParticipationIdentity() const;
     /// Pixels and main reason of the latched failure colour, or empty; part of GetDisplayStatus.
     [[nodiscard]] LUDUS_INLINE const QString& GetFailureText() const noexcept
     {

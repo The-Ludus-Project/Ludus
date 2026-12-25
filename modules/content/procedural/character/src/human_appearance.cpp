@@ -4,10 +4,10 @@
 #include <ludus/content/procedural/character/human_appearance.h>
 
 #include "internal/human_appearance_model.h"
+#include "internal/human_slot_mesh.h"
+#include "internal/human_stage.h"
 
 #include <ludus/foundation/math/scalar.hpp>
-
-#include <bit>
 
 namespace ludus::content::procedural
 {
@@ -15,7 +15,6 @@ namespace
 {
 using namespace human;
 using foundation::Array;
-using foundation::float32;
 using namespace foundation::math;
 
 constexpr uint32 APPEARANCE_VERSION = 1;
@@ -41,23 +40,8 @@ constexpr usize FIRST_TEXTURE_INDEX = COLOR_INDEX;
 
 /// Occlusion channel of a packed roughness texture; the Ludus material reads green and blue.
 constexpr uint8 UNOCCLUDED = 255;
-constexpr usize FLOATS_PER_POSITION = 3;
-constexpr usize FLOATS_PER_UV = 2;
-/// Bytes of one mesh vertex: position, normal and UV.
-constexpr usize MESH_VERTEX_BYTES = ((FLOATS_PER_POSITION * 2) + FLOATS_PER_UV) * sizeof(float32);
-constexpr usize MESH_TRIANGLE_BYTES = CORNERS * sizeof(uint32);
 constexpr StaticArray<std::string_view, HUMAN_SLOT_COUNT> SLOT_NAMES{
     {"Skin", "Eye left", "Eye right", "Teeth", "Gums"}};
-
-Input View(const Array<uint8>& bytes) noexcept
-{
-    return {bytes.GetData(), bytes.GetSize()};
-}
-
-GenerationStatus GetWriterStatus(const GenerationByteWriter& writer) noexcept
-{
-    return writer.HasFailed() == true ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
-}
 
 void WriteUv(TextureCoordinate uv, GenerationByteWriter& inoutWriter) noexcept
 {
@@ -210,42 +194,6 @@ struct GeometryHeader final
     float64 MinimumNormalAlignment = 0;
 };
 
-/// A slot mesh inside the geometry product.
-struct MeshSpan final
-{
-    Vector3d Origin;
-    uint32 VertexCount = 0;
-    uint32 TriangleCount = 0;
-    /// Vertices, then triangles.
-    Input Bytes;
-};
-
-void WriteFloats(const Array<float32>& values, usize begin, usize count, GenerationByteWriter& inoutWriter) noexcept
-{
-    for (usize i = begin; i < begin + count; ++i)
-    {
-        inoutWriter.WriteUInt32(std::bit_cast<uint32>(values[i]));
-    }
-}
-
-void WriteMesh(const HumanSlotMesh& mesh, GenerationByteWriter& inoutWriter) noexcept
-{
-    const usize vertexCount = mesh.Positions.GetSize() / FLOATS_PER_POSITION;
-    WriteVector(mesh.Origin, inoutWriter);
-    inoutWriter.WriteUInt32(static_cast<uint32>(vertexCount));
-    inoutWriter.WriteUInt32(static_cast<uint32>(mesh.Indices.GetSize() / CORNERS));
-    for (usize i = 0; i < vertexCount; ++i)
-    {
-        WriteFloats(mesh.Positions, i * FLOATS_PER_POSITION, FLOATS_PER_POSITION, inoutWriter);
-        WriteFloats(mesh.Normals, i * FLOATS_PER_POSITION, FLOATS_PER_POSITION, inoutWriter);
-        WriteFloats(mesh.TextureCoordinates, i * FLOATS_PER_UV, FLOATS_PER_UV, inoutWriter);
-    }
-    for (uint32 index : mesh.Indices)
-    {
-        inoutWriter.WriteUInt32(index);
-    }
-}
-
 // Geometry product: parameter digest, face positions, rig digest, normal alignment, then the slot meshes in order.
 bool TryReadGeometry(const GenerationDigest& parameters,
                      Input product,
@@ -262,29 +210,9 @@ bool TryReadGeometry(const GenerationDigest& parameters,
     outHeader.MinimumNormalAlignment = ReadFloat(reader);
     for (MeshSpan& mesh : outMeshes)
     {
-        mesh.Origin = ReadVector(reader);
-        mesh.VertexCount = reader.ReadUInt32();
-        mesh.TriangleCount = reader.ReadUInt32();
-        if (reader.HasFailed() == true || mesh.VertexCount == 0 || mesh.VertexCount > MAX_HUMAN_SURFACE_VERTICES ||
-            mesh.TriangleCount == 0 || mesh.TriangleCount > MAX_HUMAN_SURFACE_TRIANGLES)
+        if (TryReadMeshSpan(product, MAX_HUMAN_SURFACE_VERTICES, MAX_HUMAN_SURFACE_TRIANGLES, reader, mesh) == false)
         {
             return false;
-        }
-        const usize byteCount =
-            (usize{mesh.VertexCount} * MESH_VERTEX_BYTES) + (usize{mesh.TriangleCount} * MESH_TRIANGLE_BYTES);
-        if (reader.GetRemainingSize() < byteCount)
-        {
-            return false;
-        }
-        mesh.Bytes = {product.GetDataOrNull() + (product.GetSize() - reader.GetRemainingSize()), byteCount};
-        for (usize word = 0; word < byteCount / sizeof(uint32); ++word)
-        {
-            const uint32 value = reader.ReadUInt32();
-            const bool isIndex = word * sizeof(uint32) >= usize{mesh.VertexCount} * MESH_VERTEX_BYTES;
-            if (isIndex == true ? value >= mesh.VertexCount : IsFinite(std::bit_cast<float32>(value)) == false)
-            {
-                return false;
-            }
         }
     }
     return reader.IsAtEnd();
@@ -619,34 +547,6 @@ private:
     }
 };
 
-// Binds the geometry and every texture to the recipe's choices, factors and the surface's attribution.
-class DefinitionKernel final : public GenerationStageKernel
-{
-public:
-    GenerationStatus TryExecute(const GenerationStage& stage,
-                                GenerationInputProducts inputs,
-                                GenerationByteWriter& outProduct) noexcept override
-    {
-        outProduct.WriteDigest(ComputeGenerationDigest(View(stage.Parameters)));
-        for (usize i = 0; i < inputs.GetSize(); ++i)
-        {
-            outProduct.WriteDigest(ComputeGenerationDigest(inputs[i]));
-        }
-        return GetWriterStatus(outProduct);
-    }
-
-    bool IsValidProduct(const GenerationStage& stage, GenerationInputProducts inputs, Input product) noexcept override
-    {
-        GenerationByteReader reader(product);
-        bool isValid = reader.ReadDigest() == ComputeGenerationDigest(View(stage.Parameters));
-        for (usize i = 0; i < inputs.GetSize(); ++i)
-        {
-            isValid = reader.ReadDigest() == ComputeGenerationDigest(inputs[i]) && isValid == true;
-        }
-        return isValid == true && reader.IsAtEnd() == true;
-    }
-};
-
 /// How a slot uses a map: the UV layout, encoding and channel count it needs.
 struct MapUse final
 {
@@ -800,36 +700,6 @@ GenerationStatus ConnectMaps(const HumanAppearanceInputs& inputs,
         }
     }
     return GenerationStatus::Success;
-}
-
-// Validate the face inputs, re-evaluate the identity and require it to match the accepted face.
-GenerationStatus ReadShapedFace(const HumanFaceInputs& inputs,
-                                const HumanFace& face,
-                                FaceInputs& outFace,
-                                FaceSurface& outShaped,
-                                HumanAppearanceReport& outReport) noexcept
-{
-    GenerationStatus status = TryReadFaceInputs(inputs, outFace, outReport.Face);
-    if (status == GenerationStatus::Success)
-    {
-        if (TryEvaluateFace(outFace.Model, outFace.Identity, outShaped) == false)
-        {
-            return GenerationStatus::OutOfMemory;
-        }
-        if (DigestPositions(outShaped.Points) == face.Positions)
-        {
-            return GenerationStatus::Success;
-        }
-        outReport.Face.Document = HumanFaceDocument::Recipe;
-        outReport.Face.Issue = HumanFaceIssue::IdentityMismatch;
-        status = GenerationStatus::ConstraintFailed;
-    }
-    if (status != GenerationStatus::OutOfMemory)
-    {
-        outReport.Issue = HumanAppearanceIssue::InvalidFace;
-        outReport.Document = HumanAppearanceDocument::Face;
-    }
-    return status;
 }
 
 GenerationStatus ReadInputs(const HumanAppearanceInputs& inputs,
@@ -992,13 +862,8 @@ struct PlanKernels final
     TextureKernel Normal;
     TextureKernel LeftIris;
     TextureKernel RightIris;
-    DefinitionKernel Definition;
+    BindingKernel Definition;
 };
-
-bool TrySetParameters(const GenerationByteWriter& writer, GenerationStage& inoutStage) noexcept
-{
-    return writer.HasFailed() == false && inoutStage.Parameters.TryAddRange(writer.GetBytes()) == true;
-}
 
 bool TryConnectAsset(const AppearanceInputs& parsed, uint32 map, GenerationStage& inoutStage) noexcept
 {
@@ -1283,40 +1148,6 @@ Input GetAcceptedProduct(const GenerationManifest& accepted, usize index, Genera
     return product;
 }
 
-bool TryReadFloats(GenerationByteReader& inoutReader, usize count, Array<float32>& inoutValues) noexcept
-{
-    for (usize i = 0; i < count; ++i)
-    {
-        if (inoutValues.TryAdd(std::bit_cast<float32>(inoutReader.ReadUInt32())) == false)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool TryDecodeMesh(const MeshSpan& span, HumanSlotMesh& outMesh) noexcept
-{
-    GenerationByteReader reader(span.Bytes);
-    outMesh.Origin = span.Origin;
-    for (uint32 i = 0; i < span.VertexCount; ++i)
-    {
-        if (TryReadFloats(reader, FLOATS_PER_POSITION, outMesh.Positions) == false ||
-            TryReadFloats(reader, FLOATS_PER_POSITION, outMesh.Normals) == false ||
-            TryReadFloats(reader, FLOATS_PER_UV, outMesh.TextureCoordinates) == false)
-        {
-            return false;
-        }
-    }
-    for (usize i = 0; i < usize{span.TriangleCount} * CORNERS; ++i)
-    {
-        if (outMesh.Indices.TryAdd(reader.ReadUInt32()) == false)
-        {
-            return false;
-        }
-    }
-    return reader.IsAtEnd();
-}
 } // namespace
 
 std::string_view GetHumanSlotName(HumanSlot slot) noexcept

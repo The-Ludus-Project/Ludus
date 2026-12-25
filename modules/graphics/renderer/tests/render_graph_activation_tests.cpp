@@ -138,6 +138,9 @@ struct PackageOptions final
     uint32 DenoisingQuality = 0;
     /// Raw pass word, written from format::SPATIAL_ANTIALIASING_PACKAGE_VERSION.
     uint32 Antialiasing = 0;
+    /// Raw pass words, written from format::SCENE_DOMAIN_PACKAGE_VERSION.
+    uint32 SceneIntent = 0;
+    uint32 SceneService = 0;
     format::RayTraversal Traversal = format::RayTraversal::NativeQuery;
     format::DisplayCurve ToneMappingCurve = format::DisplayCurve::Reinhard;
     format::Technique Program = format::Technique::ColorAndDepth;
@@ -387,6 +390,11 @@ Array<uint8> MakePackageBytes(const PackageOptions& options)
     if (options.Version >= format::SPATIAL_ANTIALIASING_PACKAGE_VERSION)
     {
         writer.WriteWord(options.Antialiasing);
+    }
+    if (options.Version >= format::SCENE_DOMAIN_PACKAGE_VERSION)
+    {
+        writer.WriteWord(options.SceneIntent);
+        writer.WriteWord(options.SceneService);
     }
     return Move(writer.Bytes);
 }
@@ -1626,6 +1634,39 @@ TEST_CASE("runtime packages carry each pass's antialiasing and reject modes a pa
     pass.ColorLoad = format::Load::Clear;
     pass.Program = format::Technique::DepthOnly;
     CHECK(format::IsAntialiasingAdmitted(pass) == false);
+}
+
+TEST_CASE("runtime packages carry scene domains and reject words that contradict each other",
+          "[render-graph][activation][scene-participation]")
+{
+    constexpr uint32 OPAQUE_RECEIVER =
+        format::GetSceneClassBit(format::SceneRole::Receiver, format::SceneClass::Opaque);
+    constexpr uint32 OPAQUE_BLOCKER = format::GetSceneClassBit(format::SceneRole::Blocker, format::SceneClass::Opaque);
+    constexpr uint32 DECLARED_RECEIVER = uint32{1} << format::SCENE_ROLE_FLAG_SHIFT;
+    PackageOptions options;
+    options.Version = format::SCENE_DOMAIN_PACKAGE_VERSION;
+    options.SceneIntent = OPAQUE_RECEIVER | DECLARED_RECEIVER;
+    options.SceneService = OPAQUE_RECEIVER;
+    const format::Pass pass = MakePackage(options)->GetPlan().Passes[0];
+    CHECK(pass.SceneIntent == options.SceneIntent);
+    CHECK(pass.SceneService == options.SceneService);
+    Array<uint8> truncated = MakePackageBytes(options);
+    renderer::RenderGraphPackage rejected;
+    CHECK(rejected.Decode({truncated.GetData(), truncated.GetSize() - sizeof(uint32)}) ==
+          renderer::RenderGraphPackageStatus::Malformed);
+    // A class without its declared role, a quality without a served class, and a bit outside the words.
+    options.SceneIntent = OPAQUE_BLOCKER;
+    CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
+    options.SceneIntent = OPAQUE_RECEIVER | DECLARED_RECEIVER;
+    options.SceneService = OPAQUE_RECEIVER | format::GetSceneApproximateBit(format::SceneRole::Blocker);
+    CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
+    options.SceneService = uint32{1} << (format::SCENE_UNPROVED_SHIFT + format::SCENE_ROLE_COUNT);
+    CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
+    // Earlier versions declare nothing, so a query derives the service instead.
+    options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
+    options.SceneService = OPAQUE_RECEIVER;
+    CHECK(MakePackage(options)->GetPlan().Passes[0].SceneIntent == 0);
+    CHECK(MakePackage(options)->GetPlan().Passes[0].SceneService == 0);
 }
 
 TEST_CASE("a graph without clustered deferred programs rejects an antialiased pass",

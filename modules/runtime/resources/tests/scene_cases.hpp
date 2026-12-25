@@ -594,8 +594,8 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
         };
         const uint32 atlasHeight = fixture.TerrainOrNull->AtlasHeight;
         Array<uint8> atlas;
-        REQUIRE(atlas.TryResize(usize{LUDUS_TERRAIN_LAYER_ATLAS_WIDTH} * atlasHeight * sceneFormat::TEXEL_BYTES) ==
-                true);
+        REQUIRE(atlas.TryResize(usize{sceneFormat::TERRAIN_LAYER_ATLAS_WIDTH} * atlasHeight *
+                                sceneFormat::TEXEL_BYTES) == true);
         std::memset(atlas.GetData(), 0, atlas.GetSize());
         writeTexture(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH, atlasHeight, atlas);
         writeTexture(LUDUS_TERRAIN_LAYER_ATLAS_WIDTH, atlasHeight, atlas);

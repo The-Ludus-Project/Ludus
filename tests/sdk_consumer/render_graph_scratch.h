@@ -87,13 +87,17 @@ struct ScratchShape final
     const bool hasColorEncodings = version >= format::COLOR_ENCODING_PACKAGE_VERSION;
     const bool hasDrawSelections = version >= format::DRAW_SELECTION_PACKAGE_VERSION;
     const bool hasAntialiasing = version >= format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;
+    // Each pass states its scene intent and service.
+    constexpr usize SCENE_DOMAIN_WORDS = 2;
+    const bool hasSceneDomains = version >= format::SCENE_DOMAIN_PACKAGE_VERSION;
     const usize passTableWords =
         hasPassTables == true
             ? usize{passes} * (format::MAX_SHADER_TEXTURES + format::MAX_ADDITIONAL_SAMPLED_TEXTURES + 1)
             : 0;
     const usize tailBytes =
         (passTableWords + (hasProgramMask == true ? 1 : 0) + (hasColorEncodings == true ? resources : 0) +
-         (hasDrawSelections == true ? passes : 0) + (hasAntialiasing == true ? passes : 0)) *
+         (hasDrawSelections == true ? passes : 0) + (hasAntialiasing == true ? passes : 0) +
+         (hasSceneDomains == true ? SCENE_DOMAIN_WORDS * passes : 0)) *
         sizeof(uint32);
     if (restAt > offscreen.GetSize() || tailBytes > offscreen.GetSize() - restAt)
     {
@@ -265,6 +269,10 @@ struct ScratchShape final
             .AddedWords = scratchCount,
             .DefaultWord = static_cast<uint32>(format::SpatialAntialiasing::Off),
         });
+    }
+    if (hasSceneDomains == true)
+    {
+        appendTable({ .SourceWords = SCENE_DOMAIN_WORDS * passes, .AddedWords = SCENE_DOMAIN_WORDS * scratchCount });
     }
     outBytes = Move(bytes);
     return true;

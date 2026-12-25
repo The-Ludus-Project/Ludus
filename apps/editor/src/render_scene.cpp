@@ -14,6 +14,7 @@
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_layers.h"
 #include "internal/world_visibility.h"
+#include "internal/world_weather_start.h"
 
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/luscn.h>
@@ -1094,57 +1095,64 @@ void ExtractWorldCloudLayer(const QJsonObject& properties,
 constexpr float32 CLIMATE_CLOUD_SIZE_METRES = rr::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
 constexpr float32 CLIMATE_CLOUD_EDGE_FADE_METRES = 30000;
 
+/// Put resolved weather into an atmosphere's cloud layer: the deck, and the layer's movement along its own axes.
+void SetWeatherClouds(const gameplay::weather::CloudDeck& deck,
+                      const math::Vector3d& displacementWorld,
+                      rr::AtmosphereDescription& inoutAtmosphere)
+{
+    rr::CloudLayerDescription& clouds = inoutAtmosphere.Clouds;
+    clouds.BaseHeightMetres =
+        static_cast<float32>(gameplay::weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
+                                                                                  inoutAtmosphere.SurfaceUpWorld,
+                                                                                  deck));
+    clouds.ThicknessMetres = static_cast<float32>(deck.ThicknessMetres);
+    clouds.Density = static_cast<float32>(deck.DensityScale);
+    clouds.ExtinctionPerMetre = static_cast<float32>(deck.ExtinctionPerMetre);
+    clouds.Weather.Coverage = static_cast<float32>(deck.Coverage);
+    clouds.Weather.Type = static_cast<float32>(deck.Type);
+    // The renderer's layer frame (TryPackCloudLayer): +X is the cloud axis made perpendicular to up, +Z is X x up.
+    math::Vector3 upWorld;
+    math::Vector3 axisXWorld;
+    if (math::TryNormalize(inoutAtmosphere.SurfaceUpWorld, upWorld) == math::MathStatus::Success &&
+        math::TryNormalize(clouds.AxisXWorld - upWorld * math::Dot(clouds.AxisXWorld, upWorld), axisXWorld) ==
+            math::MathStatus::Success)
+    {
+        const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
+        const auto project = [&displacementWorld](math::Vector3 axisWorld) {
+            return displacementWorld.X * static_cast<float64>(axisWorld.X) +
+                   displacementWorld.Y * static_cast<float64>(axisWorld.Y) +
+                   displacementWorld.Z * static_cast<float64>(axisWorld.Z);
+        };
+        clouds.Weather.DisplacementXMetres = project(axisXWorld);
+        clouds.Weather.DisplacementZMetres = project(axisZWorld);
+    }
+}
+
 /// With a World climate, its weather drives the Atmosphere's cloud layer in place of the Atmosphere's manual cloud
-/// fields. The layer shows the authored weather at Play's first tick, sampled where every cloud consumer samples it
-/// (GetCloudDeckSamplePosition). The climate's temperature and humidity describe the air at the World origin, so the
-/// deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor. The
-/// Environment tool reports a climate that cannot be cooked; the manual layer then stays.
+/// fields. The layer shows the weather at Play's first tick (WORLD_WEATHER_START), sampled where every cloud consumer
+/// samples it (GetCloudDeckSamplePosition). The climate's temperature and humidity describe the air at the World
+/// origin, so the deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor.
+/// The Environment tool reports a climate that cannot be cooked; the manual layer then stays.
 void ApplyWorldClimateClouds(const WorldDocument& world,
                              const math::TransformTRS& placement,
                              rr::AtmosphereDescription& inoutAtmosphere)
 {
-    namespace weather = gameplay::weather;
-    const QJsonValue authored = world.Draft().value(WORLD_CLIMATE);
-    if (authored.isUndefined() == true)
-    {
-        return;
-    }
-    Array<uint8> bytes;
+    gameplay::weather::WeatherSimulation simulation;
+    gameplay::weather::CloudDeck deck;
     QString error;
-    weather::Climate climate;
-    weather::WeatherSimulation simulation;
-    if (TryCookWorldClimate(authored, bytes, error) == false ||
-        weather::TryLoadClimate({bytes.GetData(), bytes.GetSize()}, climate) !=
-            content::weather_format::WeatherFormatStatus::Success ||
-        weather::WeatherSimulation::TryMount(climate, format::PLAYABLE_WORLD_TICKS_PER_SECOND, 0, simulation) !=
-            weather::WeatherSimulationStatus::Success)
+    if (world.Draft().contains(WORLD_CLIMATE) == false ||
+        TryMountWorldStartWeather(world.Draft(), simulation, error) == false ||
+        TryResolvePreviewCloudDeck(simulation, deck) == false)
     {
         return;
     }
-    float64 sampleXWorld = 0;
-    float64 sampleZWorld = 0;
-    weather::GetCloudDeckSamplePosition(climate, sampleXWorld, sampleZWorld);
-    weather::WeatherSample sample;
-    if (simulation.TryPreview(weather::WeatherPreviewMode::Authored, 0, sampleXWorld, sampleZWorld, sample) !=
-        weather::WeatherSimulationStatus::Success)
-    {
-        return;
-    }
-    const weather::CloudDeck deck = weather::ResolveCloudDeck(weather::ConvertWeatherChannels(sample.Channels));
     using Clouds = rr::CloudLayerDescription;
     inoutAtmosphere.Clouds =
     {
         .IsEnabled = true,
-        .BaseHeightMetres =
-            static_cast<float32>(weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
-                                                                            inoutAtmosphere.SurfaceUpWorld,
-                                                                            deck)),
-        .ThicknessMetres = static_cast<float32>(deck.ThicknessMetres),
         .SizeXMetres = CLIMATE_CLOUD_SIZE_METRES,
         .SizeZMetres = CLIMATE_CLOUD_SIZE_METRES,
         .EdgeFadeMetres = CLIMATE_CLOUD_EDGE_FADE_METRES,
-        .Density = static_cast<float32>(deck.DensityScale),
-        .ExtinctionPerMetre = static_cast<float32>(deck.ExtinctionPerMetre),
         .SingleScatteringAlbedo = Clouds::DEFAULT_SINGLE_SCATTERING_ALBEDO,
         .PhaseAsymmetry = Clouds::DEFAULT_PHASE_ASYMMETRY,
         .AxisXWorld = math::Rotate(placement.Rotation, {1, 0, 0}),
@@ -1152,11 +1160,10 @@ void ApplyWorldClimateClouds(const WorldDocument& world,
         .Weather =
         {
             .IsEnabled = true,
-            .Coverage = static_cast<float32>(deck.Coverage),
-            .Type = static_cast<float32>(deck.Type),
             .FeatureSizeMetres = rr::CloudLayerWeather::DEFAULT_FEATURE_SIZE_METRES,
         },
     };
+    SetWeatherClouds(deck, simulation.GetCloudDisplacementWorld(), inoutAtmosphere);
 }
 
 void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& transformBinding, RenderScene& inoutScene)
@@ -2420,6 +2427,35 @@ bool RenderScene::TrySampleEarthTime(float64 utcDays, QString& outError)
     }
     AuthoredLights = lights;
     Atmosphere = atmosphere;
+    return true;
+}
+
+void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
+{
+    if (environment.HasCalendar == true)
+    {
+        // Without an Earth light the sky keeps its authored light; the comparison reports that.
+        QString error;
+        static_cast<void>(TrySampleEarthTime(environment.UtcDays, error));
+    }
+    if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
+    {
+        SetWeatherClouds(environment.CloudDeck, environment.CloudDisplacementWorld, Atmosphere);
+    }
+}
+
+bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
+                                gameplay::weather::CloudDeck& outDeck) noexcept
+{
+    float64 sampleXWorld = 0;
+    float64 sampleZWorld = 0;
+    gameplay::weather::GetCloudDeckSamplePosition(simulation.GetClimate(), sampleXWorld, sampleZWorld);
+    gameplay::weather::WeatherSample sample;
+    if (simulation.TrySample(sampleXWorld, sampleZWorld, sample) != gameplay::weather::WeatherSimulationStatus::Success)
+    {
+        return false;
+    }
+    outDeck = gameplay::weather::ResolveCloudDeck(gameplay::weather::ConvertWeatherChannels(sample.Channels));
     return true;
 }
 
