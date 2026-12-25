@@ -197,6 +197,27 @@ TEST_CASE("Play runs a climate without clouds and excludes paused and hidden tim
     CHECK(session.Weather.GetTick() == 8);
 }
 
+TEST_CASE("Play measures its time from the weather it starts in", "[player][weather]")
+{
+    const weather::Climate climate = MakeReversingClimate(-1000);
+    constexpr uint64 START_TICK = 90;
+    first_person::PlayerSimulation session;
+    REQUIRE(
+        weather::WeatherSimulation::TryMountAt(climate, TICKS_PER_SECOND, 0, { .Tick = START_TICK }, session.Weather) ==
+        weather::WeatherSimulationStatus::Success);
+    REQUIRE(session.Start(MakeWeatherAtmosphere()) == true);
+    CHECK(session.GetTick() == START_TICK);
+    CHECK(session.GetElapsedTicks() == 0);
+    // The first frame already shows the clouds where the starting weather carried them.
+    rr::AtmosphereDescription atmosphere = MakeWeatherAtmosphere();
+    session.Clouds.Apply(atmosphere);
+    CHECK(atmosphere.Clouds.Weather.DisplacementXMetres != 0);
+    REQUIRE(session.Advance({}, true) == true);
+    REQUIRE(session.Advance({time::Milliseconds(50).Nanoseconds}, true) == true);
+    CHECK(session.GetTick() == START_TICK + 3);
+    CHECK(session.GetElapsedTicks() == 3);
+}
+
 TEST_CASE("Play's cloud weather drives only a weather layer with a mounted climate", "[player][weather][clouds]")
 {
     const weather::Climate climate = MakeReversingClimate(-1000);

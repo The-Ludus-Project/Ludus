@@ -431,6 +431,85 @@ may need a lower region limit. A rotated terrain cannot be read on the World
 axes; set its rotation to 0° or choose **No terrain**. After you edit a terrain,
 choose **Regenerate** to update the climate; it does not follow by itself.
 
+## Compare seasons and weather
+
+The World editor's **Compare** tab shows two saved environments, **A** and
+**B**, from the same viewpoint or along the same route. A preview is
+disposable: it never changes the World, placed objects, the Undo history or a
+running Play session.
+
+1. Under **State**, choose **A** and set a **Name**, **Date and time**,
+   **Weather tick**, **Weather** and **Region**. *Follow the schedule* keeps the
+   climate's own weather at that tick; a named preset is held instead. *Whole
+   World* holds the preset everywhere; a region holds it there only.
+2. **Use Current View** takes the viewport's camera. **Save State** stores the
+   state in the World as one undoable edit.
+3. Choose **B**, set the other environment, then **Use Other State's Camera** so
+   that landmarks line up, and save it.
+4. **Show A** and **Show B** switch the viewport between the states. The camera
+   is held, so navigation does nothing until you choose **Leave Preview**.
+5. **Play**/**Pause**, **Step**, **Jump** and **Reset** move the preview clock.
+   60 ticks are one second of Play. With a day-night cycle the date moves with
+   the ticks. **Reset** returns to the saved state.
+
+**Leave Preview** restores your view and the World's own environment. Another
+sidebar tab, another World and Play also end the preview.
+
+**Route.** **Add Current View** appends a viewpoint. With **Look from the
+route**, the slider places the camera between the viewpoints; **Walk while
+playing** moves it as the preview plays. Both states use the one route, of up to
+64 viewpoints. The camera follows straight lines and ignores collision.
+
+### Shown and simulated channels
+
+The table under the preview separates what the viewport draws from what is only
+a number:
+
+| Label | Meaning | Channels |
+| --- | --- | --- |
+| **Shown** | The viewport draws it | Sun, Moon and sky; clouds; cloud movement |
+| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, rain, fog, temperature, humidity |
+| **Not simulated** | No system produces it yet | Wet surfaces, snow, seasonal foliage |
+| **Unavailable** | It exists, but not for this state; the row names the repair | For example, clouds in a World without a climate |
+
+The project's render graph draws the shown channels. While a built-in view is
+selected they read **Not in this view**, because those views draw the World's
+saved light.
+
+Clouds are one layer over the whole World, sampled at the World origin.
+A preset held in a region that does not contain the origin therefore changes
+the region's values but not the drawn clouds, and the table says so.
+
+Cloud movement is accumulated: it depends on every tick since tick zero. The
+preview rebuilds it by replaying the climate, which gives the position that Play
+reaches at the same tick. A state records the fingerprint of the climate it was
+saved with. After the climate changes, movement is **Unavailable** rather than
+guessed; the other channels use the current climate. Save the state again to
+accept the new climate.
+
+### Choose the starting weather
+
+**Use Preview as Starting State** makes the previewed tick, weather, date and
+time the World's start, in one undoable edit named **Set Starting Environment**.
+Play and the installed player then begin there, with the clouds where the
+preview showed them. The player's spawn point does not move to the preview
+camera. The button is disabled while the state belongs to an earlier climate.
+**Start at the Schedule** returns the weather to tick zero of the climate's
+schedule and keeps the date.
+
+A climate edit that removes the starting preset or region, or the climate
+itself, asks first. **Remove and Apply** removes the starting weather in the same
+undoable edit; Cancel keeps both.
+
+The World stores `weather_start` as `{"version", "tick", "preset", "region"}`,
+with 0 for *Follow the schedule* and *Whole World*. The tick is at most
+5,184,000, which is one day of Play. Preparing Play runs
+`WeatherSimulation::TryMountAt` and writes the resulting saved state, with its
+SHA-256, into the `.luplay` manifest as `weatherStart` (manifest version 13).
+Worlds without a starting weather keep their earlier manifest version. The
+player restores it through `TryMountPlayableWeather`, which refuses a state from
+another climate. Play time still counts from zero.
+
 ## Pause, step, preview and reset
 
 The session's fixed ticks are the weather clock, so the session's controls
@@ -544,6 +623,11 @@ A second `[weather-play]` case generates a winter and a summer start on one
 terrain, saves and prepares both, and replays them with `ludus_climate_player`.
 The two files must place the same objects. For the installed player, set
 `LUDUS_SDK_CLIMATE_PLAYER` to `ludus_sdk_climate_player` in the same way.
+
+A third `[weather-play]` case saves a storm state in the Compare tab, steps it,
+applies it as the starting state and prepares the World. The player's `start`
+report must give the same tick, preset, 40 mm/h of rain and cloud position as the
+preview.
 
 With a native Editor test build, run the cases against the installed SDK on Linux
 from the source root. Omit the environment variable for the in-tree player.

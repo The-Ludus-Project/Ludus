@@ -36,6 +36,9 @@ constexpr usize STATE_HEADER_BYTES =
     STATE_MAGIC.size() + 4 * sizeof(uint32) + 5 * sizeof(uint64) + 3 * sizeof(int64) + 2 * sizeof(uint32);
 constexpr usize OVERRIDE_RECORD_BYTES = 11 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES + 2 * CHANNELS_BYTES;
 constexpr usize COMMAND_RECORD_BYTES = 10 * sizeof(uint32) + sizeof(uint64) + BOUNDS_BYTES;
+static_assert(STATE_HEADER_BYTES + MAX_ACTIVE_WEATHER_OVERRIDES * OVERRIDE_RECORD_BYTES +
+                  MAX_PENDING_WEATHER_COMMANDS * COMMAND_RECORD_BYTES <=
+              MAX_WEATHER_STATE_BYTES);
 
 void WriteOverride(format::WeatherByteWriter& inoutWriter, const WeatherOverrideState& state) noexcept
 {

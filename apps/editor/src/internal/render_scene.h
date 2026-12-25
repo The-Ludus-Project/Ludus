@@ -12,6 +12,8 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
+#include <ludus/gameplay/weather/cloud_deck.h>
+#include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
@@ -143,6 +145,25 @@ struct PreviewStartView final
 [[nodiscard]] bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView);
 /// Level `camera` object describing view; the inverse of TryParseStartView.
 [[nodiscard]] QJsonObject MakeStartViewJson(const PreviewStartView& view);
+/// A simulated calendar and weather shown in place of the World's starting ones. It changes neither World nor scene.
+struct PreviewEnvironment final
+{
+    /// Whether UtcDays replaces the Earth lights' date and time.
+    bool HasCalendar = false;
+    /// Fractional UTC days since 2000-01-01 12:00 UTC.
+    foundation::float64 UtcDays = 0;
+    /// Whether CloudDeck and CloudDisplacementWorld replace the climate's clouds.
+    bool HasWeather = false;
+    gameplay::weather::CloudDeck CloudDeck;
+    /// Distance the cloud wind has carried the clouds, in World metres.
+    foundation::math::Vector3d CloudDisplacementWorld{};
+
+    [[nodiscard]] friend bool operator==(const PreviewEnvironment&, const PreviewEnvironment&) noexcept = default;
+};
+/// Resolve the clouds a simulation's current weather shows, at the position every cloud consumer samples.
+/// Failure preserves outDeck.
+[[nodiscard]] bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
+                                              gameplay::weather::CloudDeck& outDeck) noexcept;
 struct PreviewViewOptions final
 {
     foundation::int32 Camera = -1;
@@ -353,6 +374,9 @@ struct RenderScene final
     [[nodiscard]] graphics::renderer::AtmosphereDescription GetAtmosphereForView() const noexcept;
     /// Apply one Earth instant to this detached render snapshot. Failure preserves the snapshot.
     [[nodiscard]] bool TrySampleEarthTime(foundation::float64 utcDays, QString& outError);
+    /// Show an environment in this detached render snapshot. Clouds change only when the World's climate drives them,
+    /// and the sky only with an enabled Earth light; other content is preserved.
+    void ApplyEnvironment(const PreviewEnvironment& environment);
     /// Describe the saved start camera at the output extent without navigating the live viewport.
     [[nodiscard]] bool DescribeSavedView(foundation::uint32 width,
                                          foundation::uint32 height,

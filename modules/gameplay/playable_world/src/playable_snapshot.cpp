@@ -108,6 +108,15 @@ bool ReadClimate(JsonValue value, gameplay::weather::Climate& outClimate) noexce
     return true;
 }
 
+/// Read the weather state Play starts in and check that it restores into the snapshot's climate.
+bool ReadWeatherStart(JsonValue value, PlayableSnapshot& inoutSnapshot) noexcept
+{
+    gameplay::weather::WeatherSimulation simulation;
+    return ReadHashedBytes(value, gameplay::weather::MAX_WEATHER_STATE_BYTES, inoutSnapshot.WeatherStart) == true &&
+           inoutSnapshot.WeatherStart.IsEmpty() == false &&
+           TryMountPlayableWeather(inoutSnapshot, simulation) == gameplay::weather::WeatherSimulationStatus::Success;
+}
+
 bool IsDigestText(JsonValue value) noexcept
 {
     constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
@@ -864,7 +873,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
          version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
          version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION &&
-         version != format::PLAYABLE_WORLD_AMBIENCE_VERSION))
+         version != format::PLAYABLE_WORLD_AMBIENCE_VERSION && version != format::PLAYABLE_WORLD_WEATHER_START_VERSION))
     {
         return;
     }
@@ -879,10 +888,14 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     }
     const bool hasDayNightFormat = version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || isDayNightEnabled == true;
     const JsonValue sceneBytes = root.Get("sceneBytes");
-    const bool hasAmbience = version == format::PLAYABLE_WORLD_AMBIENCE_VERSION;
+    // From the ambience version on, every optional member is present and null when the World does not use it.
+    const bool hasNullableMembers = version >= format::PLAYABLE_WORLD_AMBIENCE_VERSION;
+    const bool hasWeatherStart = version == format::PLAYABLE_WORLD_WEATHER_START_VERSION;
+    const JsonValue ambience = root.Get("ambience");
+    const bool hasAmbience = hasNullableMembers == true && (hasWeatherStart == false || ambience.Null() == false);
     const bool hasLightingFormat =
         version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
-        (hasAmbience == true && sceneBytes.Null() == false) ||
+        (hasNullableMembers == true && sceneBytes.Null() == false) ||
         ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
          sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
@@ -896,23 +909,40 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const bool hasBehaviorPackage =
         version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
         (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
-         ((hasLightingFormat == false && hasAmbience == false) || behaviorPackage.Null() == false));
-    const bool hasManifestFields = hasAmbience == true ? root.Fields({"version",
-                                                                      "renderer",
-                                                                      "world",
-                                                                      "source",
-                                                                      "worldSha256",
-                                                                      "sceneSha256",
-                                                                      "entities",
-                                                                      "objects",
-                                                                      "artifacts",
-                                                                      "warnings",
-                                                                      "earthObserver",
-                                                                      "atmosphere",
-                                                                      "climate",
-                                                                      "behaviorPackage",
-                                                                      "sceneBytes",
-                                                                      "ambience"})
+         ((hasLightingFormat == false && hasNullableMembers == false) || behaviorPackage.Null() == false));
+    const bool hasManifestFields = hasWeatherStart == true      ? root.Fields({"version",
+                                                                               "renderer",
+                                                                               "world",
+                                                                               "source",
+                                                                               "worldSha256",
+                                                                               "sceneSha256",
+                                                                               "entities",
+                                                                               "objects",
+                                                                               "artifacts",
+                                                                               "warnings",
+                                                                               "earthObserver",
+                                                                               "atmosphere",
+                                                                               "climate",
+                                                                               "behaviorPackage",
+                                                                               "sceneBytes",
+                                                                               "ambience",
+                                                                               "weatherStart"})
+                                   : hasNullableMembers == true ? root.Fields({"version",
+                                                                               "renderer",
+                                                                               "world",
+                                                                               "source",
+                                                                               "worldSha256",
+                                                                               "sceneSha256",
+                                                                               "entities",
+                                                                               "objects",
+                                                                               "artifacts",
+                                                                               "warnings",
+                                                                               "earthObserver",
+                                                                               "atmosphere",
+                                                                               "climate",
+                                                                               "behaviorPackage",
+                                                                               "sceneBytes",
+                                                                               "ambience"})
                                    : hasLightingFormat == true
                                        ? root.Fields({"version",
                                                       "renderer",
@@ -956,8 +986,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                                                                     "earthObserver",
                                                                                     "atmosphere",
                                                                                     "climate"}));
-    if (hasManifestFields == false ||
-        (hasAmbience == true && ReadAmbience(root.Get("ambience"), candidate.Ambience) == false))
+    if (hasManifestFields == false || (hasAmbience == true && ReadAmbience(ambience, candidate.Ambience) == false))
     {
         return;
     }
@@ -1006,7 +1035,9 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
         (hasDayNightFormat == true && ReadEarthSettings(earthObserver, candidate.Scene, candidate.Earth) == false) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
-        ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, version, candidate) == false)
+        ReadClimate(root.Get("climate"), candidate.Climate) == false ||
+        (hasWeatherStart == true && ReadWeatherStart(root.Get("weatherStart"), candidate) == false) ||
+        ReadBindings(root, version, candidate) == false)
     {
         return;
     }
@@ -1033,5 +1064,24 @@ bool DecodePlayableSnapshot(BorrowedView<const uint8> bytes, PlayableSnapshot& o
     PlayableSnapshotDiagnostic diagnostic;
     DecodePlayableSnapshot(bytes, outSnapshot, diagnostic);
     return diagnostic.Status == PlayableSnapshotStatus::Ok;
+}
+
+gameplay::weather::WeatherSimulationStatus
+TryMountPlayableWeather(const PlayableSnapshot& snapshot, gameplay::weather::WeatherSimulation& outWeather) noexcept
+{
+    using gameplay::weather::WeatherSimulation;
+    using gameplay::weather::WeatherSimulationStatus;
+    WeatherSimulation simulation;
+    WeatherSimulationStatus status =
+        WeatherSimulation::TryMount(snapshot.Climate, format::PLAYABLE_WORLD_TICKS_PER_SECOND, 0, simulation);
+    if (status == WeatherSimulationStatus::Success && snapshot.WeatherStart.IsEmpty() == false)
+    {
+        status = simulation.TryLoadState(snapshot.WeatherStart.AsView());
+    }
+    if (status == WeatherSimulationStatus::Success)
+    {
+        outWeather = Move(simulation);
+    }
+    return status;
 }
 } // namespace ludus::first_person

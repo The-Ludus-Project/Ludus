@@ -28,6 +28,14 @@ inline constexpr uint32 MAX_WEATHER_EVENTS_PER_TICK =
     1 + weather_format::MAX_WEATHER_REGIONS + MAX_PENDING_WEATHER_COMMANDS + MAX_ACTIVE_WEATHER_OVERRIDES;
 /// Region ID that names the default region in samples and events.
 inline constexpr uint32 DEFAULT_WEATHER_REGION_ID = 0;
+/// Override ID of the preset a WeatherStart holds. Release this ID to return the session to the climate's schedules.
+inline constexpr uint32 WEATHER_START_OVERRIDE_ID = 0xFFFFFFFFU;
+/// Priority of the preset a WeatherStart holds: the lowest one, so every gameplay override applies over it.
+inline constexpr int32 WEATHER_START_OVERRIDE_PRIORITY = -2147483647 - 1;
+/// Largest state WeatherSimulation::TrySaveState writes, for callers that bound a stored copy.
+inline constexpr usize MAX_WEATHER_STATE_BYTES = 4096;
+/// Latest tick a WeatherStart can name: 24 hours of a session at 60 ticks per second.
+inline constexpr uint64 MAX_WEATHER_START_TICK = 5184000;
 
 /// Outcome of a simulation operation. Every failure leaves the simulation and caller outputs unchanged.
 enum class WeatherSimulationStatus : uint8
@@ -308,6 +316,24 @@ struct WeatherSimulationState final
     foundation::FixedArray<WeatherOverrideCommand, MAX_PENDING_WEATHER_COMMANDS> PendingCommands;
 };
 
+/// Weather a session starts in instead of the authored baseline, such as one an author chose in a preview.
+///
+/// A held preset covers its region from the baseline on, so the cloud displacement at Tick is what a session holding
+/// that preset would have accumulated.
+struct WeatherStart final
+{
+    /// Tick the session starts at, at most MAX_WEATHER_START_TICK.
+    uint64 Tick = 0;
+    /// Preset held until WEATHER_START_OVERRIDE_ID is released; zero follows the schedules.
+    uint32 HeldPresetId = 0;
+    /// Region the held preset covers with that region's feather; DEFAULT_WEATHER_REGION_ID covers the whole domain.
+    /// Ignored without a held preset.
+    uint32 RegionId = DEFAULT_WEATHER_REGION_ID;
+
+    /// Starts compare equal field by field.
+    [[nodiscard]] friend constexpr bool operator==(const WeatherStart&, const WeatherStart&) noexcept = default;
+};
+
 /// Deterministic fixed-tick weather for one mounted climate.
 ///
 /// Thread affinity: not synchronized. Mutate from the session's simulation thread; const queries may run
@@ -328,6 +354,23 @@ public:
                                                           uint32 sessionTicksPerSecond,
                                                           uint64 seed,
                                                           WeatherSimulation& outSimulation) noexcept;
+
+    /// Mount a climate and replay every tick from its authored baseline to a start, so accumulated state such as the
+    /// cloud displacement is exact. The events of the replayed ticks are not reported; their ordinals are used.
+    /// The result equals mounting and advancing start.Tick ticks, but ticks in which every schedule holds its preset
+    /// cost nothing. Save the result with TrySaveState to start later sessions without the replay.
+    /// @param climate As for TryMount.
+    /// @param sessionTicksPerSecond As for TryMount.
+    /// @param seed As for TryMount.
+    /// @param start Tick, held preset and region.
+    /// @param outSimulation Replaced only on Success.
+    /// @return InvalidArgument for a tick after MAX_WEATHER_START_TICK or a region the climate does not have,
+    ///         UnknownPreset for a preset it does not have, or a TryMount failure.
+    [[nodiscard]] static WeatherSimulationStatus TryMountAt(const Climate& climate,
+                                                            uint32 sessionTicksPerSecond,
+                                                            uint64 seed,
+                                                            const WeatherStart& start,
+                                                            WeatherSimulation& outSimulation) noexcept;
 
     /// Whether a climate is mounted.
     [[nodiscard]] LUDUS_INLINE bool IsMounted() const noexcept
@@ -438,7 +481,7 @@ public:
     void ResetToAuthoredBaseline() noexcept;
 
     /// Serialize the state with the mounted climate's identity.
-    /// @param outBytes Replaced only on Success.
+    /// @param outBytes Replaced only on Success; at most MAX_WEATHER_STATE_BYTES.
     [[nodiscard]] WeatherSimulationStatus TrySaveState(foundation::Array<uint8>& outBytes) const noexcept;
 
     /// Restore state written by TrySaveState for the same climate blob. A version 1 state, written before the cloud
@@ -449,6 +492,9 @@ public:
     [[nodiscard]] WeatherSimulationStatus TryLoadState(foundation::BorrowedView<const uint8> bytes) noexcept;
 
 private:
+    /// Hold a start's preset from the authored baseline.
+    [[nodiscard]] WeatherSimulationStatus holdStartPreset(const WeatherStart& start) noexcept;
+
     Climate mClimate;
     uint64 mSeed = 0;
     WeatherSimulationState mState;

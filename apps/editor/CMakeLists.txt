@@ -1059,6 +1059,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_environment_panel.h src/world_environment_panel.cpp
     src/internal/world_wind_fields.h src/world_wind_fields.cpp
     src/internal/world_wind_preview.h src/world_wind_preview.cpp
+    src/internal/world_weather_start.h src/world_weather_start.cpp
+    src/internal/world_environment_comparison.h src/world_environment_comparison.cpp
+    src/internal/world_environment_session.h src/world_environment_session.cpp
+    src/internal/world_environment_comparison_panel.h src/world_environment_comparison_panel.cpp
     src/internal/world_earth_location.h src/world_earth_location.cpp
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
@@ -1935,6 +1939,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_climate_tests.cpp
         tests/world_climate_generation_tests.cpp
         tests/world_environment_tests.cpp
+        tests/world_environment_comparison_tests.cpp
         tests/world_properties_layout_tests.cpp
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
@@ -2033,7 +2038,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
     set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
-    set_property(SOURCE tests/world_environment_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
+    set_property(SOURCE tests/world_environment_tests.cpp tests/world_environment_comparison_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${PROJECT_SOURCE_DIR}/modules/audio/tests" "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")
@@ -2716,7 +2721,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
         Catch2::Catch2
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayCamera>"
-        "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
+        "$<COMPILE_ONLY:Ludus::ContentTerrain>" "$<COMPILE_ONLY:Ludus::Resources>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>"
+        "$<COMPILE_ONLY:Ludus::GameplayWeather>")
     ludus_apply_project_defaults(ludus_render_graph_configuration_tests)
     ludus_enable_test_exceptions(ludus_render_graph_configuration_tests)
     if(TARGET luslc)

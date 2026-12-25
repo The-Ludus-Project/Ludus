@@ -33,6 +33,9 @@ struct CloudDeck final
     /// Extinction of the deck's cloud at unit density, in inverse metres: finite and positive, from
     /// ComputeCloudExtinctionPerMetre with the type's liquid water content.
     float64 ExtinctionPerMetre = 0;
+
+    /// Decks compare equal field by field.
+    [[nodiscard]] friend constexpr bool operator==(const CloudDeck&, const CloudDeck&) noexcept = default;
 };
 
 /// Metres of lifting condensation level per kelvin of dew-point depression (Lawrence 2005; see cloud_deck.cpp).
