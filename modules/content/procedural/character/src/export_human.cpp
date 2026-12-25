@@ -4,6 +4,8 @@
 #    undef LUDUS_COMPILED_LOG_LEVEL
 #endif
 
+#include "export_files.h"
+#include "export_hair.h"
 #include "human_export.h"
 
 #include <ludus/content/content.h>
@@ -26,28 +28,20 @@ using ludus::foundation::Array;
 using ludus::foundation::BorrowedView;
 using ludus::foundation::StaticArray;
 
-constexpr LogCategory HUMAN_LOG{"Human"};
 constexpr GenerationCacheLimits FACE_CACHE_LIMITS{4, usize{1} << 20U};
 constexpr GenerationCacheLimits APPEARANCE_CACHE_LIMITS{8, usize{8} << 20U};
 constexpr usize TRACE_CAPACITY = 8;
 constexpr usize MAX_LICENSE_BYTES = usize{16} * 1024;
-/// Program name, fixture directory, face recipe, appearance recipe and output directory, then an optional pose.
+/// Program name, fixture directory, face recipe, appearance recipe and output directory, then name and value pairs.
 constexpr int EXPORT_ARGUMENT_COUNT = 5;
-constexpr int POSE_ARGUMENT_COUNT = 7;
 constexpr int DIRECTORY_ARGUMENT = 1;
 constexpr int FACE_ARGUMENT = 2;
 constexpr int APPEARANCE_ARGUMENT = 3;
 constexpr int OUTPUT_ARGUMENT = 4;
-constexpr int POSE_OPTION_ARGUMENT = 5;
-constexpr int POSE_ARGUMENT = 6;
 constexpr std::string_view POSE_OPTION = "--pose";
+constexpr std::string_view HAIR_OPTION = "--hair";
 constexpr int EXIT_FAILED = 1;
 constexpr int EXIT_USAGE = 2;
-
-BorrowedView<const uint8> Borrow(const Bytes& bytes) noexcept
-{
-    return {bytes.Data().data(), bytes.Data().size()};
-}
 
 /// Command-line paths.
 struct ExportRequest final
@@ -58,6 +52,8 @@ struct ExportRequest final
     const char* Output = "";
     /// Transient pose recipe; empty exports the face at rest.
     const char* Pose = "";
+    /// Hair recipe; empty exports the five face slots alone.
+    const char* Hair = "";
 };
 
 /// Every document the export reads.
@@ -77,21 +73,6 @@ struct ExportInputs final
     Array<Bytes> MapBytes;
     Array<HumanMapInput> Maps;
 };
-
-bool TryLoad(const char* directory, std::string_view path, usize limit, Bytes& outBytes) noexcept
-{
-    if (ReadFile(directory, path, limit, outBytes) == Status::Ok)
-    {
-        return true;
-    }
-    LUDUS_LOG_ERROR(HUMAN_LOG,
-                    "Could not read {}/{}. Give a path relative to {} to a regular file of up to {} bytes.",
-                    directory,
-                    path,
-                    directory,
-                    limit);
-    return false;
-}
 
 const char* GetDocumentName(HumanAppearanceDocument document) noexcept
 {
@@ -305,26 +286,21 @@ bool TryLoadMaps(const ExportRequest& request, ExportInputs& inoutInputs) noexce
         ReportFailure(status, report, request);
         return false;
     }
-    if (inoutInputs.MapBytes.TryResize(inoutInputs.MapFiles.GetSize()) == false)
+    Array<bool> isPresent;
+    if (TryLoadDeclaredFiles(request.Directory,
+                             inoutInputs.MapFiles,
+                             MAX_HUMAN_MAP_BYTES,
+                             inoutInputs.MapBytes,
+                             isPresent) == false)
     {
-        LUDUS_LOG_ERROR(HUMAN_LOG, "Free memory before loading the maps again.");
         return false;
     }
     for (usize i = 0; i < inoutInputs.MapFiles.GetSize(); ++i)
     {
-        const std::string_view file = inoutInputs.MapFiles[i].View();
-        const Status read = ReadFile(request.Directory, file, MAX_HUMAN_MAP_BYTES, inoutInputs.MapBytes[i]);
-        if (read == Status::NotFound)
+        if (isPresent[i] == true &&
+            inoutInputs.Maps.TryAdd({inoutInputs.MapFiles[i].View(), Borrow(inoutInputs.MapBytes[i])}) == false)
         {
-            continue;
-        }
-        if (read != Status::Ok || inoutInputs.Maps.TryAdd({file, Borrow(inoutInputs.MapBytes[i])}) == false)
-        {
-            LUDUS_LOG_ERROR(HUMAN_LOG,
-                            "Could not read {}/{}. Check that it is a regular file of up to {} bytes.",
-                            request.Directory,
-                            file,
-                            MAX_HUMAN_MAP_BYTES);
+            LUDUS_LOG_ERROR(HUMAN_LOG, "Free memory before loading the maps again.");
             return false;
         }
     }
@@ -334,17 +310,18 @@ bool TryLoadMaps(const ExportRequest& request, ExportInputs& inoutInputs) noexce
 bool TryLoadInputs(const ExportRequest& request, ExportInputs& outInputs) noexcept
 {
     const char* directory = request.Directory;
-    return TryLoad(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, outInputs.Family) == true &&
-           TryLoad(directory, "mesh.json", MAX_HUMAN_MESH_BYTES, outInputs.Mesh) == true &&
-           TryLoad(directory, "face.json", MAX_HUMAN_FACE_BYTES, outInputs.Face) == true &&
-           TryLoad(directory, "face-targets.json", MAX_HUMAN_FACE_TARGETS_BYTES, outInputs.Targets) == true &&
-           TryLoad(directory, request.Face, MAX_HUMAN_FACE_RECIPE_BYTES, outInputs.FaceRecipe) == true &&
-           TryLoad(directory, "surface.json", MAX_HUMAN_SURFACE_BYTES, outInputs.Surface) == true &&
-           TryLoad(directory, "surface-mesh.json", MAX_HUMAN_SURFACE_MESH_BYTES, outInputs.SurfaceMesh) == true &&
-           TryLoad(directory, request.Appearance, MAX_HUMAN_APPEARANCE_BYTES, outInputs.Appearance) == true &&
-           TryLoad(directory, HUMAN_EXPORT_LICENSE, MAX_LICENSE_BYTES, outInputs.License) == true &&
+    return TryLoadExportFile(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, outInputs.Family) == true &&
+           TryLoadExportFile(directory, "mesh.json", MAX_HUMAN_MESH_BYTES, outInputs.Mesh) == true &&
+           TryLoadExportFile(directory, "face.json", MAX_HUMAN_FACE_BYTES, outInputs.Face) == true &&
+           TryLoadExportFile(directory, "face-targets.json", MAX_HUMAN_FACE_TARGETS_BYTES, outInputs.Targets) == true &&
+           TryLoadExportFile(directory, request.Face, MAX_HUMAN_FACE_RECIPE_BYTES, outInputs.FaceRecipe) == true &&
+           TryLoadExportFile(directory, "surface.json", MAX_HUMAN_SURFACE_BYTES, outInputs.Surface) == true &&
+           TryLoadExportFile(directory, "surface-mesh.json", MAX_HUMAN_SURFACE_MESH_BYTES, outInputs.SurfaceMesh) ==
+               true &&
+           TryLoadExportFile(directory, request.Appearance, MAX_HUMAN_APPEARANCE_BYTES, outInputs.Appearance) == true &&
+           TryLoadExportFile(directory, HUMAN_EXPORT_LICENSE, MAX_LICENSE_BYTES, outInputs.License) == true &&
            (*request.Pose == '\0' ||
-            TryLoad(directory, request.Pose, MAX_HUMAN_FACE_POSE_BYTES, outInputs.Pose) == true) &&
+            TryLoadExportFile(directory, request.Pose, MAX_HUMAN_FACE_POSE_BYTES, outInputs.Pose) == true) &&
            TryLoadMaps(request, outInputs) == true;
 }
 
@@ -373,15 +350,20 @@ bool TryWriteExport(const ExportRequest& request,
                     const ExportInputs& inputs,
                     const GenerationManifest& accepted,
                     const HumanAppearance& appearance,
-                    const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes) noexcept
+                    const StaticArray<HumanSlotMesh, HUMAN_SLOT_COUNT>& meshes,
+                    const HumanExportHair* hairOrNull) noexcept
 {
     StaticArray<Bytes, HUMAN_TEXTURE_COUNT> textures;
     Bytes buffer;
     Bytes scene;
     Bytes record;
-    bool isEncoded = TryPackHumanBuffer(meshes, buffer) == true &&
-                     TryWriteHumanScene(appearance, meshes, scene) == true &&
-                     TryWriteHumanRecord(appearance, record) == true;
+    Bytes strands;
+    HumanExportParts parts;
+    bool isEncoded = TryListHumanParts(meshes, hairOrNull, parts) == true &&
+                     TryPackHumanBuffer(parts, buffer) == true &&
+                     TryWriteHumanScene(appearance, hairOrNull, parts, scene) == true &&
+                     TryWriteHumanRecord(appearance, hairOrNull, record) == true &&
+                     (hairOrNull == nullptr || TryEncodeHumanStrands(hairOrNull->Strands, strands) == true);
     for (usize i = 0; i < HUMAN_TEXTURE_COUNT; ++i)
     {
         HumanTextureImage image;
@@ -400,7 +382,8 @@ bool TryWriteExport(const ExportRequest& request,
             return false;
         }
     }
-    return TryWriteOutput(request.Output, HUMAN_EXPORT_LICENSE, inputs.License) == true &&
+    return (hairOrNull == nullptr || TryWriteOutput(request.Output, HUMAN_EXPORT_STRANDS, strands) == true) &&
+           TryWriteOutput(request.Output, HUMAN_EXPORT_LICENSE, inputs.License) == true &&
            TryWriteOutput(request.Output, HUMAN_EXPORT_BUFFER, buffer) == true &&
            TryWriteOutput(request.Output, HUMAN_EXPORT_RECORD, record) == true &&
            TryWriteOutput(request.Output, HUMAN_EXPORT_SCENE, scene) == true;
@@ -488,17 +471,64 @@ int ExportHuman(const ExportRequest& request) noexcept
             return EXIT_FAILED;
         }
     }
-    if (TryWriteExport(request, files, coordinator.GetAccepted(), appearance, meshes) == false)
+    HumanExportHair hair;
+    const bool hasHair = *request.Hair != '\0';
+    if (hasHair == true &&
+        TryCookExportHair({ .Directory = request.Directory, .Recipe = request.Hair, .Pose = Borrow(files.Pose) },
+                          inputs,
+                          face,
+                          hair) == false)
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG, "{} was not changed.", request.Output);
+        return EXIT_FAILED;
+    }
+    if (TryWriteExport(request,
+                       files,
+                       coordinator.GetAccepted(),
+                       appearance,
+                       meshes,
+                       hasHair == true ? &hair : nullptr) == false)
     {
         return EXIT_FAILED;
     }
     PrintAppearance(appearance);
+    if (hasHair == true)
+    {
+        PrintHair(hair.Hair);
+    }
     LUDUS_LOG_INFO(HUMAN_LOG,
                    "Wrote {}/{} and the resolved record {}. Import the glTF with Import scene… in World.",
                    request.Output,
                    HUMAN_EXPORT_SCENE,
                    HUMAN_EXPORT_RECORD);
     return 0;
+}
+/// Parse the paths; false for a missing path, an unknown option or an option without a value.
+bool TryReadArguments(int argumentCount, char** arguments, ExportRequest& outRequest) noexcept
+{
+    if (argumentCount < EXPORT_ARGUMENT_COUNT || (argumentCount - EXPORT_ARGUMENT_COUNT) % 2 != 0)
+    {
+        return false;
+    }
+    outRequest.Directory = arguments[DIRECTORY_ARGUMENT];
+    outRequest.Face = arguments[FACE_ARGUMENT];
+    outRequest.Appearance = arguments[APPEARANCE_ARGUMENT];
+    outRequest.Output = arguments[OUTPUT_ARGUMENT];
+    for (int i = EXPORT_ARGUMENT_COUNT; i < argumentCount; i += 2)
+    {
+        const std::string_view option = arguments[i];
+        if (option != POSE_OPTION && option != HAIR_OPTION)
+        {
+            return false;
+        }
+        const char*& value = option == POSE_OPTION ? outRequest.Pose : outRequest.Hair;
+        if (*value != '\0' || *arguments[i + 1] == '\0')
+        {
+            return false;
+        }
+        value = arguments[i + 1];
+    }
+    return true;
 }
 } // namespace
 
@@ -508,25 +538,15 @@ int main(int argumentCount, char** arguments)
     config.EnableConsole = true;
     config.EnableFile = false;
     (void)LogSystem::Initialize(config);
-    if (argumentCount != EXPORT_ARGUMENT_COUNT &&
-        (argumentCount != POSE_ARGUMENT_COUNT || arguments[POSE_OPTION_ARGUMENT] != POSE_OPTION))
+    ExportRequest request;
+    if (TryReadArguments(argumentCount, arguments, request) == false)
     {
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "usage: ludus_export_human DIRECTORY FACE_RECIPE APPEARANCE_RECIPE OUTPUT_DIRECTORY "
-                        "[--pose POSE]; recipes are relative to DIRECTORY and OUTPUT_DIRECTORY must exist");
+                        "[--hair HAIR_RECIPE] [--pose POSE]; recipes are relative to DIRECTORY and OUTPUT_DIRECTORY "
+                        "must exist");
         (void)LogSystem::Shutdown();
         return EXIT_USAGE;
-    }
-    ExportRequest request
-    {
-        .Directory = arguments[DIRECTORY_ARGUMENT],
-        .Face = arguments[FACE_ARGUMENT],
-        .Appearance = arguments[APPEARANCE_ARGUMENT],
-        .Output = arguments[OUTPUT_ARGUMENT],
-    };
-    if (argumentCount == POSE_ARGUMENT_COUNT)
-    {
-        request.Pose = arguments[POSE_ARGUMENT];
     }
     const int result = ExportHuman(request);
     (void)LogSystem::Shutdown();

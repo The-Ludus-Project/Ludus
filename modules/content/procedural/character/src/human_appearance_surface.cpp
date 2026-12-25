@@ -8,6 +8,7 @@
 // omits the triangle regrouping, which the unmirrored atlas does not need.
 
 #include "internal/human_appearance_model.h"
+#include "internal/human_slot_mesh.h"
 
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -54,28 +55,6 @@ bool HasSameBinding(const SurfaceVertex& first, const SurfaceVertex& second) noe
     return true;
 }
 
-// The first vertex with the same binding, so both sides of a seam share one group.
-bool TryGroupVertices(const SurfacePart& part, Array<uint32>& outGroups) noexcept
-{
-    if (outGroups.TryResize(part.Vertices.GetSize()) == false)
-    {
-        return false;
-    }
-    for (usize i = 0; i < part.Vertices.GetSize(); ++i)
-    {
-        outGroups[i] = static_cast<uint32>(i);
-        for (usize j = 0; j < i; ++j)
-        {
-            if (outGroups[j] == j && HasSameBinding(part.Vertices[j], part.Vertices[i]) == true)
-            {
-                outGroups[i] = static_cast<uint32>(j);
-                break;
-            }
-        }
-    }
-    return true;
-}
-
 // Area-weighted normals, equal for every vertex of a group.
 bool TryComputeNormals(const SurfacePart& part,
                        const Array<uint32>& groups,
@@ -102,14 +81,6 @@ bool TryComputeNormals(const SurfacePart& part,
         outNormals[i] = groups[i] == i ? Normalize(outNormals[i], {0, 0, 1}) : outNormals[groups[i]];
     }
     return true;
-}
-
-float64 ComputeCornerAngle(const Array<Vector3d>& points, const Triangle& triangle, usize corner) noexcept
-{
-    const Vector3d origin = points[triangle[corner]];
-    const Vector3d first = points[triangle[(corner + 1) % CORNERS]] - origin;
-    const Vector3d second = points[triangle[(corner + 2) % CORNERS]] - origin;
-    return Atan2(Length(Cross(first, second)), Dot(first, second));
 }
 
 float64 ComputeSignedArea(TextureCoordinate a, TextureCoordinate b, TextureCoordinate c) noexcept
@@ -284,27 +255,6 @@ void CoverTriangle(const SurfacePart& skin,
     }
 }
 
-bool TryAppendFloats(Vector3d value, Array<float32>& inoutValues) noexcept
-{
-    return inoutValues.TryAdd(static_cast<float32>(value.X)) == true &&
-           inoutValues.TryAdd(static_cast<float32>(value.Y)) == true &&
-           inoutValues.TryAdd(static_cast<float32>(value.Z)) == true;
-}
-
-bool TryAppendVertex(Vector3d position, Vector3d normal, TextureCoordinate uv, HumanSlotMesh& inoutMesh) noexcept
-{
-    return TryAppendFloats(position, inoutMesh.Positions) == true &&
-           TryAppendFloats(normal, inoutMesh.Normals) == true &&
-           inoutMesh.TextureCoordinates.TryAdd(static_cast<float32>(uv.U)) == true &&
-           inoutMesh.TextureCoordinates.TryAdd(static_cast<float32>(uv.V)) == true;
-}
-
-bool TryAppendTriangle(uint32 a, uint32 b, uint32 c, HumanSlotMesh& inoutMesh) noexcept
-{
-    return inoutMesh.Indices.TryAdd(a) == true && inoutMesh.Indices.TryAdd(b) == true &&
-           inoutMesh.Indices.TryAdd(c) == true;
-}
-
 uint32 ClampTexel(float64 coordinate, uint32 size) noexcept
 {
     return coordinate <= 0 ? 0U : Min(static_cast<uint32>(coordinate), size - 1);
@@ -343,6 +293,46 @@ Vector3d DecodeNormal(Vector3d encoded, const SurfaceFrame& frame) noexcept
            (frame.Normal * ((encoded.Z * NORMAL_SCALE) - 1));
 }
 } // namespace
+
+bool TryGroupVertices(const SurfacePart& part, Array<uint32>& outGroups) noexcept
+{
+    if (outGroups.TryResize(part.Vertices.GetSize()) == false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < part.Vertices.GetSize(); ++i)
+    {
+        outGroups[i] = static_cast<uint32>(i);
+        for (usize j = 0; j < i; ++j)
+        {
+            if (outGroups[j] == j && HasSameBinding(part.Vertices[j], part.Vertices[i]) == true)
+            {
+                outGroups[i] = static_cast<uint32>(j);
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+float64 ComputeCornerAngle(const Array<Vector3d>& points, const Triangle& triangle, usize corner) noexcept
+{
+    const Vector3d origin = points[triangle[corner]];
+    const Vector3d first = points[triangle[(corner + 1) % CORNERS]] - origin;
+    const Vector3d second = points[triangle[(corner + 2) % CORNERS]] - origin;
+    return Atan2(Length(Cross(first, second)), Dot(first, second));
+}
+
+float64 MeasureGlobeRadius(const Array<Vector3d>& features, HumanFaceFeature globe) noexcept
+{
+    const bool isLeft = globe == HumanFaceFeature::LeftGlobe;
+    const Vector3d center = features[static_cast<usize>(globe)];
+    const Vector3d inner = features[static_cast<usize>(isLeft == true ? HumanFaceFeature::LeftInnerCanthus
+                                                                      : HumanFaceFeature::RightInnerCanthus)];
+    const Vector3d outer = features[static_cast<usize>(isLeft == true ? HumanFaceFeature::LeftOuterCanthus
+                                                                      : HumanFaceFeature::RightOuterCanthus)];
+    return 0.5 * (Length(inner - center) + Length(outer - center));
+}
 
 bool TryJoinAnchors(const Array<Vector3d>& points,
                     const Array<Vector3d>& features,
@@ -448,11 +438,8 @@ bool TryBuildSlotMeshes(const StaticArray<SurfacePart, SURFACE_PART_COUNT>& part
     };
     const Vector3d left = getFeature(HumanFaceFeature::LeftGlobe);
     const Vector3d right = getFeature(HumanFaceFeature::RightGlobe);
-    // The same radius as HumanFaceMeasurements: the mean distance to the canthi.
-    const float64 leftRadius = 0.5 * (Length(getFeature(HumanFaceFeature::LeftInnerCanthus) - left) +
-                                      Length(getFeature(HumanFaceFeature::LeftOuterCanthus) - left));
-    const float64 rightRadius = 0.5 * (Length(getFeature(HumanFaceFeature::RightInnerCanthus) - right) +
-                                       Length(getFeature(HumanFaceFeature::RightOuterCanthus) - right));
+    const float64 leftRadius = MeasureGlobeRadius(features, HumanFaceFeature::LeftGlobe);
+    const float64 rightRadius = MeasureGlobeRadius(features, HumanFaceFeature::RightGlobe);
     Array<Vector3d> anchors;
     return TryJoinAnchors(points, features, anchors) == true &&
            TryBuildPartMesh(parts[SKIN_PART], anchors, getSlot(HumanSlot::Skin)) == true &&

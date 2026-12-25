@@ -92,6 +92,8 @@ struct WorldMapFeature final
     QPointF PositionPlan;
     /// Plan footprint in metres: the terrain's extent or the presented mesh bounds; empty for a point feature.
     QRectF FootprintPlan;
+    /// Landform guides of a terrain as plan polylines in metres; an outline ends at its first point.
+    QList<QList<QPointF>> GuidesPlan;
     /// Whether the entity's own or a parent's Hide setting leaves it out of the World.
     bool IsHidden = false;
 };

@@ -1103,6 +1103,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_water_editor.cpp
     src/internal/world_terrain_waterways.h
     src/world_terrain_waterways.cpp
+    src/internal/world_terrain_repair.h
+    src/internal/world_terrain_landforms.h
+    src/world_terrain_landforms.cpp
+    src/internal/world_terrain_landform_editor.h
+    src/world_terrain_landform_editor.cpp
     src/internal/world_terrain_materials.h
     src/world_terrain_materials.cpp
     src/internal/world_terrain_cook.h
@@ -1922,6 +1927,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_stroke_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
+        tests/world_terrain_landforms_tests.cpp
         tests/world_aperture_tests.cpp
         tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
@@ -2509,6 +2515,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    # Pull requests run the spacing lint too: batch 51732549471 was the first run to see two typed distances. It
+    # takes 0.3 s, so the shards keep it as well; filtering it out would reshuffle their random order.
+    add_test(NAME ludus_editor_spacing_lint COMMAND ludus_editor_tests "[spacing]")
+    set_tests_properties(ludus_editor_spacing_lint PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.

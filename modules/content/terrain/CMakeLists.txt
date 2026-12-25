@@ -3,7 +3,8 @@
 # gradient-noise elevation recipe, derived slope/drainage/wetness fields and
 # material rules with bounded patch palettes, the T2 river channel network
 # and carving (terrain_rivers.h), rivers, lakes and shores solved from authored
-# water constraints (terrain_waterways.h), roads and trails between authored
+# water constraints (terrain_waterways.h), editable landform guides
+# (terrain_landforms.h), roads and trails between authored
 # places (terrain_routes.h), and versioned page cooking into the
 # Ludus::TerrainFormat manifest and page pack (terrain_cook.h). Foundation-only, so it builds for
 # native and browser targets. Installed in the SDK, so a consumer cooks and reads the same revision
@@ -16,6 +17,7 @@ add_library(ludus_content_terrain STATIC
     src/terrain_attributes.cpp
     src/terrain_materials.cpp
     src/terrain_rivers.cpp
+    src/terrain_landforms.cpp
     src/terrain_shore.cpp
     src/terrain_waterways.cpp
     src/terrain_route_search.cpp
@@ -31,6 +33,7 @@ target_sources(ludus_content_terrain PUBLIC FILE_SET public_headers TYPE HEADERS
         include/ludus/content/terrain/terrain_surface.h
         include/ludus/content/terrain/terrain_noise.h
         include/ludus/content/terrain/terrain_fields.h
+        include/ludus/content/terrain/terrain_landforms.h
         include/ludus/content/terrain/terrain_materials.h
         include/ludus/content/terrain/terrain_rivers.h
         include/ludus/content/terrain/terrain_waterways.h
@@ -42,8 +45,8 @@ target_link_libraries(ludus_content_terrain
     PRIVATE Ludus::FoundationGeometry Ludus::TerrainFormat)
 ludus_apply_project_defaults(ludus_content_terrain)
 # Keep the canonical decode reproducible and opposite ray edge functions antisymmetric.
-# Keep material membership, rounding and route ties independent of fused multiply-add support.
-set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp src/terrain_materials.cpp
+# Keep material membership, landform relief, rounding and route ties independent of fused multiply-add support.
+set_property(SOURCE src/terrain_tile.cpp src/terrain_surface.cpp src/terrain_materials.cpp src/terrain_landforms.cpp
     src/terrain_route_search.cpp src/terrain_routes.cpp src/terrain_route_proposal.cpp APPEND PROPERTY COMPILE_OPTIONS
     $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>
     $<$<CXX_COMPILER_ID:MSVC>:/fp:precise>)
@@ -66,6 +69,7 @@ if(LUDUS_BUILD_TESTS)
         tests/terrain_tile_tests.cpp
         tests/terrain_noise_tests.cpp
         tests/terrain_fields_tests.cpp
+        tests/terrain_landforms_tests.cpp
         tests/terrain_materials_tests.cpp
         tests/terrain_rivers_tests.cpp
         tests/terrain_waterways_tests.cpp

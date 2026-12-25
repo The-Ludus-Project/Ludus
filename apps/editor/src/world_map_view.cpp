@@ -21,6 +21,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -1037,6 +1038,15 @@ void WorldMapView::paintFeatures(QPainter& inoutPainter) const
                                          isSelected == true ? SELECTED_PEN_PIXELS : THIN_PEN_PIXELS,
                                          style));
                 inoutPainter.drawRect(mapRectFromPlan(feature.FootprintPlan.translated(offsetPlan)));
+                for (const QList<QPointF>& guidePlan : feature.GuidesPlan)
+                {
+                    QPolygonF guidePixel;
+                    for (const QPointF pointPlan : guidePlan)
+                    {
+                        guidePixel.append(MapFromPlan(pointPlan + offsetPlan));
+                    }
+                    inoutPainter.drawPolyline(guidePixel);
+                }
                 continue;
             }
             const QPointF positionPixel = MapFromPlan(feature.PositionPlan + offsetPlan);
