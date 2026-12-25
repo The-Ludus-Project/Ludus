@@ -465,10 +465,10 @@ cmake --build out/layers-player
 #### Layered terrain results
 
 **Keep layered terrain opt-in.** It draws correctly on an Intel UHD Graphics 620
-with Vulkan, but costs more than the
-[declared limits](../../architecture/terrain.md#declared-limits) allow there.
+with Vulkan, WebGPU and WebGL 2, but its Vulkan cost exceeds the
+[declared limits](../../architecture/terrain.md#declared-limits).
 The runs below used a Wayland desktop session on Ubuntu 26.04.1 that also had
-other work running. The other backends are
+other work running. Metal, Direct3D 12 and browser timing are
 [still to be qualified](https://github.com/The-Ludus-Project/Ludus/issues/4145).
 
 Images:
@@ -510,6 +510,32 @@ The other limits hold:
 A replacement uploads all layer textures again, so its upload equals their size.
 The Normal view shows surfaces that face an axis washed out, because its colours
 pass through the display tone curve.
+
+#### Layered terrain in a browser
+
+`tests/sdk_consumer/terrain_layers.cpp` builds against the installed SDK and
+draws the native GPU suite's scenes: known mixes, mirrored UVs, all signed cliff
+axes, every mip, ten distances and an origin rebase. It compares base colour,
+normals and roughness with the same CPU oracle, 93 images in all.
+
+`terrain-layers-browser-test.mjs` runs the page. The `raster` suite uses
+SwiftShader and covers WebGPU only: SwiftShader's WebGL 2 driver loses its
+context while compiling the clustered debug recipe, also without layered
+terrain. For a physical adapter, build
+`tests/sdk_consumer/terrain_layers` with the web SDK, then run:
+
+```bash
+LUDUS_BROWSER_DEFAULT_ADAPTER=1 node tests/sdk_consumer/terrain-layers-browser-test.mjs out/build/terrain-layers-web out/terrain-layers-browser
+```
+
+`LUDUS_QA_BROWSER` selects an installed Chromium browser, and
+`LUDUS_BROWSER_ARGS` adds flags. Linux with Intel Gen9 needs
+`--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan`.
+
+On the Intel UHD Graphics 620 every image stayed within 2 of 255 display codes,
+on WebGPU, on WebGL 2, and on Auto with WebGPU hidden. The allowed difference is
+3 codes, or 6 for normals. No browser player draws a World yet, so its GPU time
+is not measured.
 
 ## Limits and status
 

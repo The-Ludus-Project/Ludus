@@ -1431,7 +1431,7 @@ CliffSample SampleTerrainTile(in TerrainLayer layer, in float32x2 positionPlane,
     float32 level = material.Options.y >= 0
         ? material.Options.y
         : 0.5 * log2(max(footprint, TERRAIN_MIN_FOOTPRINT_SQUARED)) +
-            log2(float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS) * layer.InverseRepeatMetres);
+        log2(float32(LUDUS_TERRAIN_LAYER_TILE_TEXELS) * layer.InverseRepeatMetres);
     float32 fade = saturate((level - float32(LUDUS_TERRAIN_LAYER_MAX_LEVEL)) / float32(LUDUS_TERRAIN_LAYER_FADE_LEVELS));
     CliffSample result = 0;
     result.Color = float32x4(layer.MeanColor, 1);
@@ -1523,9 +1523,9 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
                                                  float32x2(-signX * position.z, position.y),
                                                  derivativeXWorld.zy,
                                                  derivativeYWorld.zy);
-            AccumulateTerrainTile(tile        = tile,
-                                  normalWorld = ProjectNormalX(inputNormalWorld, signX, tile.NormalTangent),
-                                  weight      = planeWeights.x,
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalX(inputNormalWorld, signX, tile.NormalTangent),
+                                  weight       = planeWeights.x,
                                   accumulated <=> blended);
         }
         if (planeWeights.y > 0)
@@ -1534,9 +1534,9 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
                                                  float32x2(signY * position.x, -position.z),
                                                  derivativeXWorld.xz,
                                                  derivativeYWorld.xz);
-            AccumulateTerrainTile(tile        = tile,
-                                  normalWorld = ProjectNormalY(inputNormalWorld, signY, tile.NormalTangent),
-                                  weight      = planeWeights.y,
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalY(inputNormalWorld, signY, tile.NormalTangent),
+                                  weight       = planeWeights.y,
                                   accumulated <=> blended);
         }
         if (planeWeights.z > 0)
@@ -1545,9 +1545,9 @@ void SampleTerrainLayers(in Varying input, in float32x3 derivativeXWorld, in flo
                                                  float32x2(signZ * position.x, position.y),
                                                  derivativeXWorld.xy,
                                                  derivativeYWorld.xy);
-            AccumulateTerrainTile(tile        = tile,
-                                  normalWorld = ProjectNormalZ(inputNormalWorld, signZ, tile.NormalTangent),
-                                  weight      = planeWeights.z,
+            AccumulateTerrainTile(tile         = tile,
+                                  normalWorld  = ProjectNormalZ(inputNormalWorld, signZ, tile.NormalTangent),
+                                  weight       = planeWeights.z,
                                   accumulated <=> blended);
         }
     }
@@ -1593,10 +1593,10 @@ SurfaceSample SampleMaterial(in Varying input)
         SampleTerrainLayers(input            = input,
                             derivativeXWorld = positionDerivativeXWorld,
                             derivativeYWorld = positionDerivativeYWorld,
-                            normalWorld <=> normalWorld,
-                            color        => baseColor,
-                            roughness    => roughness,
-                            metallic     => metallic);
+                            normalWorld     <=> normalWorld,
+                            color            => baseColor,
+                            roughness        => roughness,
+                            metallic         => metallic);
     }
     else if (material.HairHighlights.w > 0)
     {

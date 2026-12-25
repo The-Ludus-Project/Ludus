@@ -239,3 +239,6 @@ endif()
 
 # T2 static terrain on the portable raster profile; natively a CTest, in the browser the raster suite's page.
 add_subdirectory(../terrain_static terrain_static)
+
+# Layered terrain material against the native GPU suite's oracle; natively a CTest, in the browser the raster suite's page.
+add_subdirectory(../terrain_layers terrain_layers)
