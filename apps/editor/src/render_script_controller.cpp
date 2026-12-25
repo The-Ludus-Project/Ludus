@@ -80,17 +80,35 @@ RenderScriptController::RenderScriptController(const ToolingPaths& tooling,
     mReportTimer.setSingleShot(true);
     mReportTimer.setInterval(REPORT_DELAY_MILLISECONDS);
     connect(&mReportTimer, &QTimer::timeout, this, &RenderScriptController::Changed);
-    connect(&mSession, &RenderScriptSession::ReportsChanged, this, [this]() {
-        if (mReportTimer.isActive() == false)
-        {
-            mReportTimer.start();
-        }
-    });
+    connect(&mSession, &RenderScriptSession::ReportsChanged, this, &RenderScriptController::scheduleReport);
     connect(&mSession, &RenderScriptSession::ReadRequested, this, [this](const QString& id) {
         mDemandedReads.append(id);
         mPreview.Wake();
     });
     connect(&mSession, &RenderScriptSession::ReadCancelled, this, &RenderScriptController::cancelRead);
+    connect(&mLogic, &RenderLogicSession::SendRequested, &mLogicWorker, &RenderScriptWorker::Send);
+    connect(&mLogicWorker, &RenderScriptWorker::Answered, &mLogic, &RenderLogicSession::Receive);
+    connect(&mLogicWorker, &RenderScriptWorker::Stopped, this, &RenderScriptController::acceptLogicStop);
+    connect(&mLogic, &RenderLogicSession::ValuesChanged, this, &RenderScriptController::acceptValues);
+    connect(&mLogic, &RenderLogicSession::ReportsChanged, this, &RenderScriptController::scheduleReport);
+    connect(&mLogic, &RenderLogicSession::RenderRequested, this, [this]() {
+        if (const uint64 revision = mPreview.RenderPassValues(mValues); revision != 0)
+        {
+            PrepareRender(revision, mGeneration, QStringLiteral("Result carried to the next render"));
+        }
+    });
+    connect(&mLogic, &RenderLogicSession::ReadRequested, this, [this](const QString& id, bool isAutomatic) {
+        if (isAutomatic == true && mEventTriggers.value(id) == QStringLiteral("AfterAccumulation"))
+        {
+            // Its new schedule is due as soon as an accumulation is complete.
+            mEventTriggers.remove(id);
+        }
+        else if (mDemandedReads.contains(id) == false)
+        {
+            mDemandedReads.append(id);
+        }
+        mPreview.Wake();
+    });
     // A draft runs before it is saved, so typing checks and applies the callback without touching the graph.
     connect(&mSources, &RenderScriptSources::Changed, this, &RenderScriptController::Refresh);
 #if !defined(Q_OS_WASM)
@@ -106,8 +124,18 @@ RenderScriptController::~RenderScriptController()
     // Late signals of members must not reach this partly destroyed object.
     disconnect(&mSession, nullptr, this, nullptr);
     disconnect(&mWorker, nullptr, this, nullptr);
+    disconnect(&mLogic, nullptr, this, nullptr);
+    disconnect(&mLogicWorker, nullptr, this, nullptr);
     disconnect(&mJob, nullptr, this, nullptr);
     mJob.Cancel();
+}
+
+void RenderScriptController::scheduleReport()
+{
+    if (mReportTimer.isActive() == false)
+    {
+        mReportTimer.start();
+    }
 }
 
 void RenderScriptController::SetContext(const RenderScriptContext& context)
@@ -142,10 +170,17 @@ void RenderScriptController::RestartTarget()
 {
     mRenders.clear();
     mSchedules.clear();
+    mEventTriggers.clear();
     mDemandedReads.clear();
     mValues.clear();
     mCanRestartWorker = true;
+    mCanRestartLogic = true;
+    mReads.clear();
+    mLogicResults.clear();
+    mLogicBatch = 0;
+    mSourcesOfLogic.Reset();
     mSession.BeginTarget(GetGraphBindingScopeKey(mContext.Target));
+    mLogic.BeginTarget();
     Refresh();
 }
 
@@ -165,22 +200,24 @@ void RenderScriptController::Refresh()
     if (ParseRenderScripts(mDocument.GetScripts(), attachments, error) == false)
     {
         mAttachments.clear();
-        mProblem = error;
+        mEvents.clear();
+        mProblem = Move(error);
         mSession.SetScripts({}, {});
+        mLogic.Accept({});
         Q_EMIT Changed();
         return;
     }
     mAttachments.clear();
+    mEvents.clear();
     for (const RenderScriptAttachment& attachment : attachments)
     {
-        // A C++ callback works on variables, not on graph endpoints. View > Logic lists, builds and repairs it.
-        if (attachment.Ports.isEmpty() == false || attachment.Source.endsWith(QStringLiteral(".cpp")) == false)
-        {
-            mAttachments.append(attachment);
-        }
+        // Variables and Events lists what reads or writes variables; Scripts lists plain graph scripts.
+        QVector<RenderScriptAttachment>& list =
+            attachment.HasVariableBindings == true || attachment.Ports.isEmpty() == true ? mEvents : mAttachments;
+        list.append(attachment);
     }
     QStringList attached;
-    for (const RenderScriptAttachment& attachment : mAttachments)
+    for (const RenderScriptAttachment& attachment : attachments)
     {
         attached.append(attachment.Source);
     }
@@ -189,7 +226,7 @@ void RenderScriptController::Refresh()
     // Supersede a running check: its answer describes an older draft.
     ++mCheckSerial;
     bool hasScripts = false;
-    for (const RenderScriptAttachment& attachment : mAttachments)
+    for (const RenderScriptAttachment& attachment : attachments)
     {
         hasScripts = hasScripts == true || attachment.Root == mContext.Root;
     }
@@ -199,6 +236,7 @@ void RenderScriptController::Refresh()
         mDescriptions.clear();
         mProblem.clear();
         mSession.SetScripts({}, {});
+        mLogic.Accept({});
         Q_EMIT Changed();
         return;
     }
@@ -227,7 +265,8 @@ void RenderScriptController::watchSources()
 {
 #if !defined(Q_OS_WASM)
     QStringList wanted;
-    for (const RenderScriptAttachment& attachment : mAttachments)
+    const QVector<RenderScriptAttachment> attachments = mAttachments + mEvents;
+    for (const RenderScriptAttachment& attachment : attachments)
     {
         const QString path = QDir(mContext.ProjectRoot).filePath(attachment.Source);
         if (attachment.Root == mContext.Root && QFileInfo(path).isFile() == true && wanted.contains(path) == false)
@@ -349,7 +388,9 @@ void RenderScriptController::acceptCheck(const RenderGraphJobResult& result)
         return;
     }
     mProblem.clear();
-    readDescription(result.Payload.value(QStringLiteral("scripts")).toObject());
+    const QJsonObject description = result.Payload.value(QStringLiteral("scripts")).toObject();
+    readDescription(description);
+    applyLogic(description.value(QStringLiteral("logic")));
     applyScripts();
     Q_EMIT Changed();
 }
@@ -381,7 +422,8 @@ void RenderScriptController::readDescription(const QJsonObject& description)
         mDescriptions.insert(row.value(QStringLiteral("id")).toString(), entry);
     }
     // The endpoint's own failure names the producer that is gone; the attachment only sees a missing grant.
-    for (const RenderScriptAttachment& attachment : mAttachments)
+    const QVector<RenderScriptAttachment> attachments = mAttachments + mEvents;
+    for (const RenderScriptAttachment& attachment : attachments)
     {
         const QMap<QString, Description>::iterator entry = mDescriptions.find(attachment.Id);
         if (entry == mDescriptions.end() || entry.value().Action != QStringLiteral("Rebind"))
@@ -489,7 +531,12 @@ void RenderScriptController::applyScripts()
                                  : MakeSchedule(program.Trigger));
         }
     }
-    mSchedules = schedules;
+    const QStringList events = mEventTriggers.keys();
+    for (const QString& id : events)
+    {
+        schedules.insert(id, mSchedules.value(id));
+    }
+    mSchedules = Move(schedules);
     if (programs.isEmpty() == false && ensureWorker() == false)
     {
         // Nothing can run, but each script still says why and the graph keeps its values.
@@ -537,6 +584,78 @@ void RenderScriptController::acceptWorkerStop(const QString& reason)
     }
 }
 
+bool RenderScriptController::ensureLogicWorker()
+{
+    if (mLogicWorker.IsRunning() == true)
+    {
+        return true;
+    }
+    if (mLogicWorker.Start(FindRenderScriptWorker()) == false)
+    {
+        mLogic.StopProvider(mSetupMessage.isEmpty() == false
+                                ? mSetupMessage
+                                : QStringLiteral("This Editor has no render script provider. The graph draws with its "
+                                                 "authored values."));
+        return false;
+    }
+    mLogic.RestartProvider();
+    return true;
+}
+
+void RenderScriptController::acceptLogicStop(const QString& reason)
+{
+    mLogic.StopProvider(reason);
+    if (mCanRestartLogic == true)
+    {
+        mCanRestartLogic = false;
+        static_cast<void>(ensureLogicWorker());
+    }
+}
+
+void RenderScriptController::applyLogic(const QJsonValue& logic)
+{
+    if (mContext.IsDrawing == false)
+    {
+        mLogic.Accept({});
+        return;
+    }
+    const QJsonObject document = logic.toObject();
+    const bool isProblem = document.contains(QStringLiteral("problem"));
+    if (document.isEmpty() == false && isProblem == false)
+    {
+        static_cast<void>(ensureLogicWorker());
+        QStringList channels;
+        for (const QJsonValueConstRef channel : document.value(QStringLiteral("channels")).toArray())
+        {
+            channels.append(channel.toString());
+        }
+        // The links are read before the first evaluation, so a new variable never starts from its default.
+        mSourcesOfLogic.Follow(ReadRenderLogicFields(document), channels);
+        updateSources();
+    }
+    mLogic.Accept(logic);
+}
+
+void RenderScriptController::updateSources()
+{
+    const QMap<QString, QString> changes = mSourcesOfLogic.Update(mWorld, mSettings);
+    mLogic.SetFields(mSourcesOfLogic.GetValues(), mSourcesOfLogic.GetOrigins());
+    mLogic.Change(changes);
+}
+
+void RenderScriptController::SetSources(const QJsonObject& world, const QMap<QString, QByteArray>& settings)
+{
+    if (world == mWorld && settings == mSettings)
+    {
+        return;
+    }
+    mWorld = world;
+    mSettings = settings;
+    updateSources();
+    // A change that also draws joins its render; this covers one that draws nothing.
+    mLogic.Update();
+}
+
 void RenderScriptController::recordRender(uint64 revision, const RenderScriptRender& render)
 {
     if (mRenders.size() == MAX_TRACKED_RENDERS)
@@ -562,34 +681,45 @@ RenderScriptRender RenderScriptController::findRender(const RenderGraphCompleted
     return render;
 }
 
-void RenderScriptController::PrepareRender(uint64 revision, uint64 generation)
+void RenderScriptController::PrepareRender(uint64 revision,
+                                           uint64 generation,
+                                           const QString& cause,
+                                           bool hasMovedCamera)
 {
     mGeneration = generation;
-    recordRender(revision,
-                 mSession.PrepareRender(
-                 {
-                     .Revision = static_cast<uint32>(revision),
-                     .Generation = static_cast<uint32>(generation),
-                 }));
+    const RenderScriptRender render = mSession.PrepareRender(
+    {
+        .Revision = static_cast<uint32>(revision),
+        .Generation = static_cast<uint32>(generation),
+    });
+    recordRender(revision, render);
+    // Watched host inputs are explicit: an event that does not watch the camera keeps its result.
+    QMap<QString, QString> changes;
+    if (hasMovedCamera == true)
+    {
+        changes.insert(QStringLiteral("host:Camera"), QStringLiteral("Camera moved"));
+    }
+    mLogic.Change(changes);
+    mLogic.PrepareRender(render, cause);
 }
 
 void RenderScriptController::AcceptGeneration(uint64 generation)
 {
     mGeneration = generation;
-    if (mSession.GetReports().isEmpty() == true)
+    if (mSession.GetReports().isEmpty() == true && mLogic.HasPlan() == false && mLogic.IsPreparingDraft() == false)
     {
         return;
     }
     if (const uint64 revision = mPreview.RenderPassValues(mValues); revision != 0)
     {
-        PrepareRender(revision, generation);
+        PrepareRender(revision, generation, QStringLiteral("Graph rebuilt"));
     }
 }
 
 void RenderScriptController::acceptValues()
 {
     mValues.clear();
-    const QVector<RenderScriptValue> values = mSession.GetValues();
+    const QVector<RenderScriptValue> values = mSession.GetValues() + mLogic.GetValues();
     for (const RenderScriptValue& value : values)
     {
         const bool isInRange = IsExposure(value.Port) == true
@@ -611,7 +741,7 @@ void RenderScriptController::acceptValues()
 
 QString RenderScriptController::describeValueProblem(const QString& id) const
 {
-    const QVector<RenderScriptValue> values = mSession.GetValues();
+    const QVector<RenderScriptValue> values = mSession.GetValues() + mLogic.GetValues();
     for (const RenderScriptValue& value : values)
     {
         if (value.Script == id && mValues.contains(value) == false)
@@ -669,23 +799,127 @@ void RenderScriptController::OfferResults(const RenderGraphCompletedRender& comp
             requestRead(reader.Id, producer);
         }
     }
+    offerLogicResults(producer,
+                      {
+                          .HasRendered = hasRendered,
+                          .Epoch = mEpoch,
+                          .IsEpochComplete = completed.IsAccumulationComplete,
+                          .IsInFlight = mLogicBatch != 0 || mLogic.IsFinishing() == true,
+                      });
+}
+
+void RenderScriptController::offerLogicResults(const RenderScriptRender& producer,
+                                               renderer::ReadbackOpportunity opportunity)
+{
+    // Events of one completed render run together, so their copies are ordered and delivered as one batch.
+    QStringList due;
+    const QVector<RenderScriptProgram> readers = mLogic.GetReaders();
+    for (const RenderScriptProgram& reader : readers)
+    {
+        if (mEventTriggers.value(reader.Id) != reader.Trigger)
+        {
+            // A cadence edit restarts its count.
+            mEventTriggers.insert(reader.Id, reader.Trigger);
+            mSchedules.insert(reader.Id, MakeSchedule(reader.Trigger));
+        }
+        const bool isDue = mSchedules[reader.Id].ShouldRead(opportunity);
+        if (isDue == true || (opportunity.IsInFlight == false && mDemandedReads.contains(reader.Id) == true))
+        {
+            mDemandedReads.removeAll(reader.Id);
+            due.append(reader.Id);
+        }
+    }
+    if (due.isEmpty() == true)
+    {
+        return;
+    }
+    // A value and what follows from it belong to the same render.
+    due += mLogic.GetCompletionConsumers(due);
+    mLogicBatch = mReadSerial + 1;
+    mLogicResults.clear();
+    bool hasOrdered = false;
+    for (const QString& id : due)
+    {
+        bool hasPorts = false;
+        for (const RenderScriptAttachment& event : mEvents)
+        {
+            hasPorts = hasPorts == true || (event.Id == id && event.Ports.isEmpty() == false);
+        }
+        if (hasPorts == false)
+        {
+            mLogicResults.insert(id, {});
+            continue;
+        }
+        QString problem;
+        if (orderRead({ .Script = id, .Producer = producer, .Batch = mLogicBatch }, problem) == true)
+        {
+            hasOrdered = true;
+        }
+        else
+        {
+            mLogic.FailResult(id, problem);
+        }
+    }
+    if (hasOrdered == false)
+    {
+        mLogicBatch = 0;
+        const RenderLogicResults results = mLogicResults;
+        mLogicResults.clear();
+        static_cast<void>(mLogic.DeliverResults(producer, results));
+    }
+}
+
+void RenderScriptController::acceptLogicResult(const Read& read, const RenderGraphResultValues& values)
+{
+    if (read.Batch != mLogicBatch)
+    {
+        return;
+    }
+    if (values.Problem.isEmpty() == true)
+    {
+        mLogicResults.insert(read.Script, values.Values);
+    }
+    else
+    {
+        mLogic.FailResult(read.Script, values.Problem);
+    }
+    for (const Read& other : mReads)
+    {
+        if (other.Batch == read.Batch)
+        {
+            return;
+        }
+    }
+    mLogicBatch = 0;
+    const RenderLogicResults results = Move(mLogicResults);
+    mLogicResults.clear();
+    static_cast<void>(mLogic.DeliverResults(read.Producer, results));
+}
+
+bool RenderScriptController::orderRead(const Read& read, QString& outProblem)
+{
+    QJsonArray ports;
+    const QVector<RenderScriptAttachment> attachments = mAttachments + mEvents;
+    for (const RenderScriptAttachment& attachment : attachments)
+    {
+        ports = attachment.Id == read.Script ? attachment.Ports : ports;
+    }
+    ++mReadSerial;
+    if (mPreview.RequestResults(mReadSerial, ports, outProblem) == false)
+    {
+        return false;
+    }
+    mReads.insert(mReadSerial, read);
+    return true;
 }
 
 void RenderScriptController::requestRead(const QString& id, const RenderScriptRender& producer)
 {
-    QJsonArray ports;
-    for (const RenderScriptAttachment& attachment : mAttachments)
-    {
-        ports = attachment.Id == id ? attachment.Ports : ports;
-    }
-    ++mReadSerial;
     QString problem;
-    if (mPreview.RequestResults(mReadSerial, ports, problem) == false)
+    if (orderRead({ .Script = id, .Producer = producer }, problem) == false)
     {
         mSession.FailResult(id, problem);
-        return;
     }
-    mReads.insert(mReadSerial, { .Script = id, .Producer = producer });
 }
 
 void RenderScriptController::cancelRead(const QString& id)
@@ -704,13 +938,16 @@ void RenderScriptController::cancelRead(const QString& id)
 
 void RenderScriptController::AcceptResults(const RenderGraphResultValues& values)
 {
-    const QMap<uint64, Read>::const_iterator found = mReads.constFind(values.Request);
-    if (found == mReads.constEnd())
+    if (mReads.contains(values.Request) == false)
     {
         return;
     }
-    const Read read = found.value();
-    mReads.remove(values.Request);
+    const Read read = mReads.take(values.Request);
+    if (read.Batch != 0)
+    {
+        acceptLogicResult(read, values);
+        return;
+    }
     if (values.Problem.isEmpty() == false)
     {
         mSession.FailResult(read.Script, values.Problem);
@@ -724,9 +961,14 @@ void RenderScriptController::DropResults()
 {
     const QMap<uint64, Read> reads = mReads;
     mReads.clear();
+    mLogicBatch = 0;
+    mLogicResults.clear();
     for (const Read& read : reads)
     {
-        static_cast<void>(mSession.Cancel(read.Script));
+        if (read.Batch == 0)
+        {
+            static_cast<void>(mSession.Cancel(read.Script));
+        }
     }
 }
 
@@ -737,6 +979,30 @@ bool RenderScriptController::Run(const QString& id, QString& outError)
         outError = QStringLiteral("The viewport draws another graph. Choose this graph and configuration in the World "
                                   "viewport, then run again.");
         return false;
+    }
+    for (const RenderScriptAttachment& event : mEvents)
+    {
+        if (event.Id != id)
+        {
+            continue;
+        }
+        mCanRestartLogic = true;
+        if (ensureLogicWorker() == false)
+        {
+            outError = mSetupMessage.isEmpty() == false ? mSetupMessage : mLogic.GetEvent(id).Message;
+            return false;
+        }
+        if (mLogic.Run(id) == false)
+        {
+            const RenderLogicReport report = mLogic.GetEvent(id);
+            outError = report.State == RenderLogicState::Pending ? QStringLiteral("This event is already running.")
+                       : mLogic.HasPlan() == false
+                           ? QStringLiteral("There is nothing to run yet. Repair the reported problem, or check that "
+                                            "the event targets this World.")
+                           : QStringLiteral("Another event is running. Run this one when it finishes.");
+            return false;
+        }
+        return true;
     }
     mCanRestartWorker = true;
     const bool wasStopped = mWorker.IsRunning() == false;
@@ -766,17 +1032,29 @@ bool RenderScriptController::Run(const QString& id, QString& outError)
 
 bool RenderScriptController::Cancel(const QString& id)
 {
+    if (mLogic.GetEvent(id).State == RenderLogicState::Pending)
+    {
+        return mLogic.Cancel();
+    }
     return mSession.Cancel(id);
 }
 
 void RenderScriptController::SetBypassed(const QString& id, bool isBypassed)
 {
+    for (const RenderScriptAttachment& event : mEvents)
+    {
+        if (event.Id == id)
+        {
+            mLogic.SetBypassed(id, isBypassed);
+            return;
+        }
+    }
     mSession.SetBypassed(id, isBypassed);
 }
 
 bool RenderScriptController::IsBypassed(const QString& id) const
 {
-    return mSession.IsBypassed(id);
+    return mSession.IsBypassed(id) == true || mLogic.IsBypassed(id) == true;
 }
 
 const RenderScriptValue* RenderScriptController::FindValueOrNull(const QString& producer, const QString& port) const
@@ -791,9 +1069,76 @@ const RenderScriptValue* RenderScriptController::FindValueOrNull(const QString& 
     return nullptr;
 }
 
+RenderScriptRow RenderScriptController::GetEventRow(const QString& id) const
+{
+    RenderScriptRow row;
+    for (const RenderScriptAttachment& event : mEvents)
+    {
+        if (event.Id != id)
+        {
+            continue;
+        }
+        const Description description = mDescriptions.value(id);
+        row.Attachment = event;
+        row.IsInConfiguration = event.Root == mContext.Root && event.Configuration == mContext.Configuration;
+        row.IsEligible = event.IsEligible(mContext.Target);
+        row.Report.Id = id;
+        const RenderLogicReport report = mLogic.GetEvent(id);
+        const QString valueProblem = describeValueProblem(id);
+        row.Report.Message = description.Message.isEmpty() == false ? description.Message
+                             : valueProblem.isEmpty() == false      ? valueProblem
+                                                                    : report.Message;
+        const bool isBypassed = mLogic.IsBypassed(id);
+        switch (report.State)
+        {
+            case RenderLogicState::Current:
+                row.Report.State = RenderScriptState::Live;
+                break;
+            case RenderLogicState::Previous:
+                row.Report.State = RenderScriptState::Previous;
+                break;
+            case RenderLogicState::Pending:
+                row.Report.State = RenderScriptState::Pending;
+                break;
+            case RenderLogicState::Failed:
+            case RenderLogicState::Blocked:
+                row.Report.State = RenderScriptState::Suspended;
+                break;
+            case RenderLogicState::Unset:
+                row.Report.State = RenderScriptState::Inactive;
+                break;
+        }
+        row.Report.State = description.Message.isEmpty() == false || valueProblem.isEmpty() == false
+                               ? RenderScriptState::Problem
+                           : isBypassed == true ? RenderScriptState::Bypassed
+                                                : row.Report.State;
+        row.Report.IsRunning = report.State == RenderLogicState::Pending;
+        row.Report.Producer = report.Source;
+        row.Report.Requested = report.Source;
+        row.Report.Values = report.Outputs.isEmpty() == true ? report.Results : report.Outputs;
+        row.Report.Reports = report.Reports;
+        row.Report.HeapBytes = report.HeapBytes;
+        row.Report.Runs = static_cast<uint32>(report.Runs);
+        row.Action = description.Message.isEmpty() == false  ? description.Action
+                     : row.Report.Message.isEmpty() == false ? QStringLiteral("GoToCode")
+                                                             : QString();
+        row.Port = description.Port;
+        row.Sites = description.Sites;
+    }
+    return row;
+}
+
 QVector<RenderScriptRow> RenderScriptController::GetRows() const
 {
     QVector<RenderScriptRow> rows;
+    for (const RenderScriptAttachment& event : mEvents)
+    {
+        // C++ callbacks have no Luau source to show here.
+        if (event.Root == mContext.Root && event.Source.endsWith(GetRenderScriptSuffix()) == true)
+        {
+            rows.append(GetEventRow(event.Id));
+        }
+    }
     for (const RenderScriptAttachment& attachment : mAttachments)
     {
         if (attachment.Root != mContext.Root)

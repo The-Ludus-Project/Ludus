@@ -4117,6 +4117,11 @@ void RenderGraphCanvas::RevealPort(const QString& endpoint, bool isOutput)
     updateConnectionHighlight();
 }
 
+QString RenderGraphCanvas::FindNodeAt(QPoint position) const
+{
+    return nodeAt(mapToScene(position));
+}
+
 void RenderGraphCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
     const QStringList selection = GetSelectedNodes();

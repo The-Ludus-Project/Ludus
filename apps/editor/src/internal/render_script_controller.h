@@ -12,6 +12,8 @@
 #include "internal/render_graph_job.h"
 #include "internal/render_graph_result_reader.h"
 #include "internal/render_graph_scripts.h"
+#include "internal/render_logic_session.h"
+#include "internal/render_logic_sources.h"
 #include "internal/render_script_session.h"
 #include "internal/render_script_sources.h"
 #include "internal/render_script_worker.h"
@@ -120,8 +122,21 @@ public:
     /// Check once more with the project tools even without a script, so an author can pick an endpoint.
     void RequestCandidates();
 
+    /// Follow the outer World's draft (an empty object for a scene) and the shown Graph settings, by setting name.
+    /// Events run only for a change that a variable follows or an event watches.
+    void SetSources(const QJsonObject& world, const QMap<QString, QByteArray>& settings);
+    [[nodiscard]] const QJsonObject& GetWorld() const noexcept
+    {
+        return mWorld;
+    }
+
     /// A scene, camera or graph change will render as revision with the drawing generation.
-    void PrepareRender(foundation::uint64 revision, foundation::uint64 generation);
+    /// @param cause What changed, such as "Camera moved", for events that do not depend on it.
+    /// @param hasMovedCamera Whether the camera differs from the last prepared render.
+    void PrepareRender(foundation::uint64 revision,
+                       foundation::uint64 generation,
+                       const QString& cause = QString(),
+                       bool hasMovedCamera = false);
     /// A replacement graph generation draws next. Values follow it.
     void AcceptGeneration(foundation::uint64 generation);
     /// The preview holds this completed render until its next submission.
@@ -175,6 +190,17 @@ public:
     {
         return mSession;
     }
+    /// Live variables and events. Run, Cancel and SetBypassed above also accept their IDs.
+    [[nodiscard]] RenderLogicSession& GetLogic() noexcept
+    {
+        return mLogic;
+    }
+    [[nodiscard]] const RenderLogicSession& GetLogic() const noexcept
+    {
+        return mLogic;
+    }
+    /// Problem of one attachment from the last check, with its repair and source sites.
+    [[nodiscard]] RenderScriptRow GetEventRow(const QString& id) const;
 
 Q_SIGNALS:
     /// Rows, candidates, problems or setup changed.
@@ -196,6 +222,8 @@ private:
     {
         QString Script;
         RenderScriptRender Producer;
+        /// Nonzero for an event of the variable plan, which receives a batch together.
+        foundation::uint64 Batch = 0;
     };
     /// Which preview render a World revision stands for.
     struct RevisionRender final
@@ -212,8 +240,17 @@ private:
     [[nodiscard]] bool ensureWorker();
     void acceptWorkerStop(const QString& reason);
     void acceptValues();
+    void applyLogic(const QJsonValue& logic);
+    [[nodiscard]] bool ensureLogicWorker();
+    void acceptLogicStop(const QString& reason);
+    void offerLogicResults(const RenderScriptRender& producer, graphics::renderer::ReadbackOpportunity opportunity);
+    void acceptLogicResult(const Read& read, const RenderGraphResultValues& values);
+    void updateSources();
+    void scheduleReport();
     void recordRender(foundation::uint64 revision, const RenderScriptRender& render);
     [[nodiscard]] RenderScriptRender findRender(const RenderGraphCompletedRender& completed) const;
+    /// Order one reader's ports. @return False with the cause in outProblem.
+    [[nodiscard]] bool orderRead(const Read& read, QString& outProblem);
     void requestRead(const QString& id, const RenderScriptRender& producer);
     void cancelRead(const QString& id);
     void watchSources();
@@ -228,6 +265,12 @@ private:
     RenderScriptSources mSources;
     RenderScriptSession mSession;
     RenderScriptWorker mWorker;
+    RenderLogicSession mLogic;
+    /// Its own process, so a slow event cannot stop the scripts that only fill graph inputs.
+    RenderScriptWorker mLogicWorker;
+    RenderLogicSources mSourcesOfLogic;
+    QJsonObject mWorld;
+    QMap<QString, QByteArray> mSettings;
     // Destroy the job before removing the input tree it reads.
     QScopedPointer<QTemporaryDir> mSnapshotOrNull;
     RenderGraphJob mJob;
@@ -238,10 +281,16 @@ private:
     /// Joins the reports of successive renders into one Changed.
     QTimer mReportTimer;
     QVector<RenderScriptAttachment> mAttachments;
+    /// Attachments that read or write variables.
+    QVector<RenderScriptAttachment> mEvents;
+    /// Results of one completed render that events are waiting for.
+    RenderLogicResults mLogicResults;
     QMap<QString, Description> mDescriptions;
     QVector<RenderScriptCandidate> mCandidates;
     QVector<RenderScriptValue> mValues;
     QMap<QString, graphics::renderer::ReadbackSchedule> mSchedules;
+    /// Cadence that each event's schedule was made for.
+    QMap<QString, QString> mEventTriggers;
     QMap<foundation::uint64, Read> mReads;
     QStringList mDemandedReads;
     QVector<RevisionRender> mRenders;
@@ -250,6 +299,7 @@ private:
     QString mProblem;
     foundation::uint64 mCheckSerial = 0;
     foundation::uint64 mReadSerial = 0;
+    foundation::uint64 mLogicBatch = 0;
     foundation::uint64 mOfferedSerial = 0;
     foundation::uint64 mEpochRevision = 0;
     foundation::uint64 mEpochGeneration = 0;
@@ -260,5 +310,6 @@ private:
     bool mShouldListCandidates = false;
     /// One automatic restart after a provider stop; a further one needs Run or an edit.
     bool mCanRestartWorker = true;
+    bool mCanRestartLogic = true;
 };
 } // namespace ludus::editor

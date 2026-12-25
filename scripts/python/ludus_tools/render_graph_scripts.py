@@ -112,7 +112,7 @@ def _validate_attachment(root, policy, item, field, claimed, version, pending):
         _reject(field + ".configuration", "unknown root configuration", "Select one of the graph's root configurations.")
     targets = _targets(root, policy, item, field + ".targets")
     # A C++ callback receives typed variables only. Graph endpoints stay with the Luau host.
-    is_native = type(item["source"]) is str and item["source"].endswith(".cpp")
+    is_native = is_native_source(item["source"])
     if is_native and "cadence" not in item:
         _reject(field + ".source", "graph ports need a .luau script",
                 "Bind variables with ports [] and a cadence, or attach a .luau file.")
@@ -210,6 +210,14 @@ def save(directory, data, *, apply=False, pending=()):
 
 def is_development(item):
     return item.get("purpose") == PURPOSES[1]
+
+
+def is_native_source(path):
+    return type(path) is str and path.endswith(".cpp")
+
+
+def is_native(item):
+    return is_native_source(item["source"])
 
 
 def resolve(directory, kind, target, *, graph=None, configuration=None, check_sources=False, is_shipping=False,

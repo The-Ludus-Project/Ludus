@@ -553,6 +553,100 @@ TEST_CASE("Watched changes run their consumers and produced channels are protect
     REQUIRE(session.GetEvaluationCount() == before + 2);
 }
 
+TEST_CASE("A host input runs its consumers and each value names its origin")
+{
+    const Tables tables;
+    CountingSink sink;
+    StaticExecutor executor(REGISTRY, sink);
+    Session session;
+    StaticArray<uint8, VALUE_BYTES> bytes{};
+    const auto set = [&](uint32 slot, float32 value) {
+        ValueWriter writer({bytes.GetData(), VALUE_BYTES});
+        REQUIRE(writer.Transfer(value) == true);
+        return session.SetValue(slot, {bytes.GetData(), VALUE_BYTES});
+    };
+    REQUIRE(set(EXPOSURE, 3.0F) == false);
+    REQUIRE(session.Activate(tables.GetPlan(), executor) == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 0);
+    // Set before the first evaluation, so the default is never evaluated.
+    REQUIRE(set(EXPOSURE, 3.0F) == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.RequestFrame() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 6.0F);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 1);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Writer == NO_WRITER);
+    REQUIRE(session.GetSlotRecord(GAIN).Version == 1);
+    REQUIRE(session.GetSlotRecord(GAIN).Writer == DOUBLE);
+    REQUIRE(session.GetSlotRecord(GAIN).Why == variables::Reason::FirstUse);
+    REQUIRE(session.GetSlotRecord(TOTAL).Frame == 1);
+
+    // An equal value starts nothing. A changed one runs its consumer once.
+    const uint64 before = session.GetEvaluationCount();
+    REQUIRE(set(EXPOSURE, 3.0F) == true);
+    REQUIRE(session.RequestRender() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(EXPOSURE).Version == 1);
+    REQUIRE(session.GetSlotRecord(LEVEL).Render == 1);
+    const uint64 rendered = session.GetEvaluationCount();
+    REQUIRE(rendered == before + 2);
+    REQUIRE(set(EXPOSURE, 4.0F) == true);
+    REQUIRE(session.RequestFrame() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 8.0F);
+    REQUIRE(session.GetSlotRecord(GAIN).Version == 2);
+    REQUIRE(session.GetSlotRecord(GAIN).Why == variables::Reason::Changed);
+
+    // An update settles derived values and presents nothing.
+    REQUIRE(set(EXPOSURE, 2.0F) == true);
+    REQUIRE(session.RequestUpdate() == true);
+    REQUIRE(session.RequestUpdate() == false);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(Decode(session.GetValue(GAIN)) == 4.0F);
+    REQUIRE(session.GetSlotRecord(TOTAL).Frame == 2);
+    REQUIRE(set(EXPOSURE, 4.0F) == true);
+
+    // Produced slots, foreign sizes and invalid values are refused and keep the last value.
+    REQUIRE(set(GAIN, 1.0F) == false);
+    REQUIRE(set(SLOT_COUNT, 1.0F) == false);
+    REQUIRE(session.SetValue(EXPOSURE, {bytes.GetData(), 1}) == false);
+    constexpr StaticArray<uint8, VALUE_BYTES> INFINITE{0, 0, 0x80, 0x7F};
+    REQUIRE(session.SetValue(EXPOSURE, {INFINITE.GetData(), VALUE_BYTES}) == false);
+    REQUIRE(Decode(session.GetValue(EXPOSURE)) == 4.0F);
+    REQUIRE(session.GetSlotRecord(SLOT_COUNT).Version == 0);
+}
+
+TEST_CASE("One accumulating render completes once per sample")
+{
+    const Tables tables;
+    StaticExecutor executor(REGISTRY);
+    Session session;
+    REQUIRE(session.Reopen() == false);
+    REQUIRE(session.Activate(tables.GetPlan(), executor) == SessionStatus::Idle);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.Reopen() == false);
+    REQUIRE(session.RequestFrame() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.RequestRender() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.RequestFinish() == true);
+    REQUIRE(session.Reopen() == false);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    const uint64 half = session.GetSlotRecord(HALF).Version;
+    const uint64 level = session.GetSlotRecord(LEVEL).Version;
+    REQUIRE(half == 1);
+
+    // Without another sample the completion is stale.
+    REQUIRE(session.RequestFinish() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(HALF).Version == half);
+    REQUIRE(session.Reopen() == true);
+    REQUIRE(session.RequestFinish() == true);
+    REQUIRE(session.Advance() == SessionStatus::Idle);
+    REQUIRE(session.GetSlotRecord(HALF).Version == half + 1);
+    REQUIRE(session.GetSlotRecord(LEVEL).Version == level);
+}
+
 TEST_CASE("A World switch keeps only the slots it names")
 {
     const Tables tables;

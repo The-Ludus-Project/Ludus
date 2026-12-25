@@ -82,6 +82,8 @@ Q_SIGNALS:
     void Failed(const QString& message);
     /// Show source of script id in the Scripts tab.
     void CodeRequested(const QString& id, const QString& source, foundation::int32 line, foundation::int32 column);
+    /// Edit an event without graph endpoints, whose trigger the script form does not hold.
+    void EventEditRequested(QWidget* surface, const QString& id);
     /// The author chose to declare the graph for Worlds and scenes.
     void BindingRequested();
 

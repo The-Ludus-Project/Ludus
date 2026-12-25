@@ -53,6 +53,8 @@
 #include "internal/render_graph_stage_bar.h"
 #include "internal/render_graph_template_registry.h"
 #include "internal/render_graph_upscale_node.h"
+#include "internal/render_logic_actions.h"
+#include "internal/render_logic_panel.h"
 #include "internal/render_script_actions.h"
 #include "internal/render_script_controller.h"
 #include "internal/render_script_panel.h"
@@ -1155,6 +1157,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     createScriptPreview();
     setupScripts();
     mViews->addTab(mScriptPanelOrNull, QStringLiteral("Scripts"));
+    setupLogic();
     // The views are chosen from the header's segmented control, not from a tab bar under the document.
     if (QTabBar* tabBarOrNull = mViews->findChild<QTabBar*>(QString(), Qt::FindDirectChildrenOnly))
     {
@@ -2072,6 +2075,10 @@ bool RendererWorkspace::RestoreSourceViewState(const QJsonObject& state)
 RendererWorkspace::~RendererWorkspace()
 {
     // The panel and actions read the controller, which reads the document and preview.
+    delete mLogicPanelOrNull;
+    mLogicPanelOrNull = nullptr;
+    delete mLogicActionsOrNull;
+    mLogicActionsOrNull = nullptr;
     delete mScriptPanelOrNull;
     mScriptPanelOrNull = nullptr;
     delete mScriptActionsOrNull;
@@ -7505,8 +7512,14 @@ void RendererWorkspace::ServicePreview()
                 }
                 if (hasUpdatedInputs == true)
                 {
+                    const bool hasMovedCamera = AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false;
                     mScriptView = view;
-                    mScriptsOrNull->PrepareRender(mPreviewRevision, mScriptGeneration);
+                    mScriptsOrNull->PrepareRender(mPreviewRevision,
+                                                  mScriptGeneration,
+                                                  hasChangedScene == true  ? QStringLiteral("World changed")
+                                                  : hasMovedCamera == true ? QStringLiteral("Camera moved")
+                                                                           : QStringLiteral("View settings changed"),
+                                                  hasMovedCamera);
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewSurfaceBake = surfaceBake;
                     mSequencePreviewRevision = sequenceRevision;

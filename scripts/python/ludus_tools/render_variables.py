@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import struct
 
 from . import render_graph, render_graph_bindings as bindings, render_graph_build as build
@@ -21,6 +22,10 @@ MAX_SLOT_BYTES = 4096
 MAX_CATALOG_BYTES = 16384
 MAX_SOURCE_BYTES = 1024 * 1024
 MARKER = b"// ludus-variable-v1 "
+# A World object key: a version-4 UUID, or a version-1 ID in the World document's own spelling.
+ENTITY = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
+# RV3. Types that can hold one World field. World numbers are finite JSON numbers.
+FIELD_TYPES = ("Boolean", "Int32", "UInt32", "Float32", "Float64")
 # Relative dimensions within one project/capture branch. A render invocation also
 # knows its frame even though retries in later presentations reuse the render key.
 KEYS = {"Project": set(), "Target": {"target"}, "Graph": {"target", "graph"},
@@ -46,12 +51,23 @@ MAX_REFERENCES = 1024
 MAX_OUTPUTS = 64
 
 
-def reject(field, cause, repair):
-    endpoints.reject(FILE_NAME, field, cause, repair)
+def reject(field, cause, repair, *, action="", subject="", related=""):
+    """Raise one located error. action, subject and related let the Editor offer the repair in place."""
+    try:
+        endpoints.reject(FILE_NAME, field, cause, repair)
+    except ToolingError as error:
+        if action:
+            error.location.update(action=action, subject=subject, related=related)
+        raise
 
 
 def _identifier(value, field, claimed=None):
     endpoints.identifier(value, FILE_NAME, field, render_graph, claimed=claimed)
+
+
+def _entity(value, field):
+    if type(value) is not str or not ENTITY.fullmatch(value):
+        reject(field, "invalid object", "Pick an object of the World again.")
 
 
 def _layout(kind, field, depth=0):
@@ -112,7 +128,7 @@ def _value(kind, value, field):
 
 def _declaration(row, field, owner, ids, names, operations):
     expected = {"id", "namespace", "name", "type", "scope", "default", "readers", "writer"}
-    optional = {"unit", "bounds", "carry"}
+    optional = {"unit", "bounds", "carry", "field"}
     endpoints.fields(row, expected | (optional.intersection(row) if type(row) is dict else set()), FILE_NAME, field)
     _identifier(row["id"], field + ".id", ids)
     _identifier(row["namespace"], field + ".namespace")
@@ -160,7 +176,43 @@ def _declaration(row, field, owner, ids, names, operations):
         if (row["writer"] is not None or row["default"] is None or row["scope"] not in ("View", "Target")
                 or carry["missing"] not in ("Keep", "Reset")):
             reject(field + ".carry", "ambiguous carry", "Use an initialized View or Target, no writer and Keep or Reset.")
+    if "field" in row:
+        link = row["field"]
+        endpoints.fields(link, {"entity", "component", "field"}, FILE_NAME, field + ".field")
+        _entity(link["entity"], field + ".field.entity")
+        _identifier(link["component"], field + ".field.component")
+        _identifier(link["field"], field + ".field.field")
+        if (row["writer"] is not None or row["default"] is None or row["scope"] != "Target" or "carry" in row
+                or type(kind) is not str or kind not in FIELD_TYPES):
+            reject(field + ".field", "ambiguous World field",
+                   f"Use an initialized Target value of {FIELD_TYPES}, without a writer or a carry.")
     return slot
+
+
+def field_value(slot, world):
+    """The World's value of a field variable, or its declared default when the World has no such field.
+
+    A value outside the declared type or bounds is an error, because every reader would then use another
+    value than the one the World shows.
+    """
+    link = slot["field"]
+    for entity in world.get("entities", []) if type(world) is dict else []:
+        if type(entity) is not dict or link["entity"] not in (entity.get("uuid"), entity.get("id")):
+            continue
+        components = entity.get("components")
+        component = components.get(link["component"]) if type(components) is dict else None
+        if type(component) is not dict or link["field"] not in component:
+            break
+        field = f"{slot['id']}.field"
+        value = component[link["field"]]
+        if slot["type"] in INTEGERS and type(value) is float and value.is_integer():
+            value = int(value)
+        value = _value(slot["type"], value, field)
+        if "bounds" in slot and not slot["bounds"][0] <= value <= slot["bounds"][1]:
+            reject(field, f"World value {value} is outside the variable's bounds",
+                   "Change the World field or widen the bounds.")
+        return value
+    return slot["default"]
 
 
 def extract(root, path, field):
@@ -263,7 +315,7 @@ def watch(item, field):
         key = f"{field}[{index}]"
         if type(source) is dict and "entity" in source and "component" in source:
             endpoints.fields(source, {"entity", "component", "fields"}, FILE_NAME, key)
-            _identifier(source["entity"], key + ".entity")
+            _entity(source["entity"], key + ".entity")
             _identifier(source["component"], key + ".component")
             claimed = set()
             for i, name in endpoints.rows(source["fields"], endpoints.MAX_FIELDS, FILE_NAME, key + ".fields"):
@@ -275,7 +327,7 @@ def watch(item, field):
             endpoints.fields(source, {kind, "changes"}, FILE_NAME, key)
             target = source[kind]
             if kind == "entity":
-                _identifier(target, key + ".entity")
+                _entity(target, key + ".entity")
             elif type(target) is dict:
                 endpoints.fields(target, {"components"}, FILE_NAME, key + ".collection")
                 claimed = set()
@@ -307,13 +359,15 @@ def watch(item, field):
     return sorted(channels)
 
 
-def _cycle(dependencies, invocations):
-    """Name one dependency path that returns to its start."""
+def _cycle(dependencies, invocations, reads, producers):
+    """Name one dependency path that returns to its start, and a read that would break it."""
     path = [min(dependencies)]
     while path.count(path[-1]) < 2:
         path.append(min(dependencies[path[-1]]))
-    start = path.index(path[-1])
-    return " -> ".join(invocations[i]["id"] for i in path[start:])
+    path = path[path.index(path[-1]):]
+    # Every step reads from the next one, so the first read of the path closes the loop.
+    variable = next(slot["id"] for slot in reads[path[0]] if producers.get(slot["slot"]) == path[1])
+    return " -> ".join(invocations[i]["id"] for i in path), variable, invocations[path[0]]["id"]
 
 
 def _schedule(slots, invocations, order, reads, previous, outputs):
@@ -375,15 +429,18 @@ def link(slots, invocations, graph_digest, *, is_scheduled=False):
             producer = producers.get(slot["slot"])
             if producer is None:
                 if slot["default"] is None:
-                    reject(slot["id"], "missing active input", "Activate its writer for this target or supply a default.")
+                    reject(slot["id"], "missing active input", "Activate its writer for this target or supply a default.",
+                           action="AddDefault", subject=slot["id"], related=invocations[index]["id"])
             else:
                 dependencies[index].add(producer)
     order = []
     while dependencies:
         ready = sorted(i for i, pending in dependencies.items() if not pending)
         if not ready:
-            reject("bindings", f"cyclic dependencies {_cycle(dependencies, invocations)}",
-                   "Remove a dependency, read the previous version with an initial value or carry a prior result.")
+            cycle, variable, reader = _cycle(dependencies, invocations, reads, producers)
+            reject("bindings", f"cyclic dependencies {cycle}",
+                   "Remove a dependency, read the previous version with an initial value or carry a prior result.",
+                   action="UsePrevious", subject=variable, related=reader)
         for index in ready:
             order.append(index)
             del dependencies[index]
@@ -400,12 +457,14 @@ def link(slots, invocations, graph_digest, *, is_scheduled=False):
                 phases = PHASE_ORDER
                 if start != end and (start not in phases or (end in phases and phases.index(start) > phases.index(end))):
                     reject(slot["id"], "producer is not available at this cadence",
-                           "Move the writer earlier, read its previous version or carry a completed result.")
+                           "Move the writer earlier, read its previous version or carry a completed result.",
+                           action="UsePrevious", subject=slot["id"], related=invocations[index]["id"])
         for slot in reads[index] + previous[index]:
             for output in outputs[index]:
                 if not KEYS[slot["scope"]] <= KEYS[output["scope"]]:
                     reject(output["id"], f"ambiguous write from {slot['scope']} to {output['scope']}",
-                           "Use a matching scope or explicitly carry a selected render result.")
+                           "Use a matching scope or explicitly carry a selected render result.",
+                           action="MatchScope", subject=output["id"], related=slot["id"])
     for index, rows in outputs.items():
         if len(rows) > MAX_OUTPUTS:
             reject(invocations[index]["id"], "too many outputs", f"Write at most {MAX_OUTPUTS} variables per operation.")

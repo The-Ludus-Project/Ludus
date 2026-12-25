@@ -377,6 +377,8 @@ Q_SIGNALS:
     /// A viewport's Maximize / Restore button was activated; the main window toggles Focus Viewport.
     void FocusViewportRequested();
     void DocumentChanged();
+    /// The author chose Create Render Variable on a scalar field of the selected object.
+    void RenderVariableRequested(const QString& entity, const QString& component, const QString& field);
     void BrowseSequencesRequested();
     void SequenceSaved(const QString& path);
     void BehaviorScriptRequested(const QString& asset, int line = 0);
@@ -669,6 +671,11 @@ private:
     [[nodiscard]] bool
     commitMapAreas(const QList<WorldMapArea>& areas, const char* commandName, const QString& message);
     void markInspectorPending(bool shouldPreview = true);
+    /// Offer Create Render Variable on a scalar field of the schema.
+    void addRenderVariableMenu(QWidget& inoutField, const QString& component, const QString& property);
+    void requestRenderVariable(const QString& component, const QString& property);
+    /// Send the World draft to the project graph's variables and events.
+    void connectRenderVariables(RendererWorkspace& inoutWorkspace);
     void PreviewDraft();
     [[nodiscard]] bool readDraft(WorldDocument& inoutDocument,
                                  QString& outError,
@@ -813,6 +820,8 @@ private:
     /// While RenderInspector builds one entity's rows: the Metadata section's form, which takes identifier rows.
     QFormLayout* mMetadataRowsOrNull = nullptr;
     WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
+    /// The Rendering workspace is connected and can declare variables.
+    bool mCanCreateRenderVariables = false;
     QString Selected_;
     WorldSwitchInspector mSwitchInspector;
     QString mSwitchPickOwner;

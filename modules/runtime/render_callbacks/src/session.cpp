@@ -245,6 +245,8 @@ void Session::Retire() noexcept
     mExecutorOrNull = nullptr;
     mStatuses = {};
     mStates = {};
+    mReasons = {};
+    mRecords = {};
     mSteps.Clear();
     mNextStep = 0;
     mHasValue = {};
@@ -452,6 +454,7 @@ void Session::carryResults(bool isRenderAdmitted) noexcept
         if (AreBytesEqual(next, value, slot.Bytes) == false)
         {
             CopyBytes(next, value, slot.Bytes);
+            recordHostValue(index);
             (void)mSchedule.Change({&channel, 1});
         }
     }
@@ -486,6 +489,7 @@ bool Session::start(uint32 operation, Reason why, uint64 scheduleRun, bool isPha
     const bool hasRender = trigger == Trigger::BeforeRender || trigger == Trigger::Completion;
     mActive = { .Run = ++mLastRun, .Operation = operation, .ScheduleRun = scheduleRun, .IsPhase = isPhase };
     mStates[operation] = OperationState::Running;
+    mReasons[operation] = why;
     ++mEvaluations;
     const Request request
     {
@@ -590,10 +594,16 @@ bool Session::Publish(variables::Ticket ticket, uint64& outChanged) noexcept
         const SlotPlan& slot = mPlan.Slots[index];
         const uint8* staged = mStaged.GetData() + slot.Offset;
         uint8* value = mValues.GetData() + slot.Offset;
+        SlotRecord& record = mRecords[index];
         if (mHasValue.IsSet(index) == false || AreBytesEqual(staged, value, slot.Bytes) == false)
         {
             outChanged |= uint64{1} << output;
+            ++record.Version;
         }
+        record.Writer = ticket.Operation;
+        record.Why = mReasons[ticket.Operation];
+        record.Frame = mFrame;
+        record.Render = mRender;
         CopyBytes(staged, value, slot.Bytes);
         mHasValue.Set(index);
     }
@@ -684,9 +694,70 @@ bool Session::Change(BorrowedView<const uint32> channels) noexcept
     return mSchedule.Change(channels) == Progress::Ready;
 }
 
+/// Schedule channel of a slot, or the channel count when no selected operation uses it.
+uint32 Session::findChannel(uint32 slot) const noexcept
+{
+    uint32 channel = 0;
+    while (channel < mPlan.ChannelSlots.GetSize() && mPlan.ChannelSlots[channel] != slot)
+    {
+        ++channel;
+    }
+    return channel;
+}
+
+/// A host input or a carried result replaced the value of a slot.
+void Session::recordHostValue(uint32 slot) noexcept
+{
+    SlotRecord& record = mRecords[slot];
+    ++record.Version;
+    record.Writer = NO_WRITER;
+    record.Frame = mFrame;
+    record.Render = mRender;
+}
+
+bool Session::SetValue(uint32 slot, BorrowedView<const uint8> value) noexcept
+{
+    if (slot >= mPlan.Slots.GetSize() || value.IsValid() == false || value.GetSize() != mPlan.Slots[slot].Bytes ||
+        mPlan.Slots[slot].CarryFrom != NO_SLOT)
+    {
+        return false;
+    }
+    const SlotPlan& plan = mPlan.Slots[slot];
+    if (IsValidValue(GetRange(mPlan.Nodes, plan.FirstNode, plan.NodeCount), value) == false ||
+        IsInsideSlotBounds(mPlan, plan, value) == false)
+    {
+        return false;
+    }
+    if (mHasValue.IsSet(slot) == true &&
+        AreBytesEqual(value.GetDataOrNull(), mValues.GetData() + plan.Offset, plan.Bytes) == true)
+    {
+        return true;
+    }
+    const uint32 channel = findChannel(slot);
+    // The schedule refuses a channel that an operation writes.
+    if (channel < mPlan.ChannelSlots.GetSize() && mSchedule.Change({&channel, 1}) != Progress::Ready)
+    {
+        return false;
+    }
+    CopyBytes(value.GetDataOrNull(), mValues.GetData() + plan.Offset, plan.Bytes);
+    mHasValue.Set(slot);
+    recordHostValue(slot);
+    return true;
+}
+
 bool Session::canRequest() const noexcept
 {
     return mExecutorOrNull != nullptr && IsBusy() == false;
+}
+
+bool Session::RequestUpdate() noexcept
+{
+    if (canRequest() == false)
+    {
+        return false;
+    }
+    addStep(StepKind::Settle);
+    return true;
 }
 
 bool Session::RequestFrame() noexcept
@@ -719,6 +790,11 @@ bool Session::RequestFinish(uint64 operations) noexcept
     mFinishSelection = operations;
     addPhase(StepKind::Finish);
     return true;
+}
+
+bool Session::Reopen() noexcept
+{
+    return canRequest() == true && mSchedule.Reopen(PREVIEW_VIEW, mRender) == Progress::Ready;
 }
 
 bool Session::RequestRetry(uint32 operation) noexcept
@@ -778,16 +854,18 @@ State Session::GetSlotState(uint32 slot) const noexcept
     {
         return State::Denied;
     }
-    for (uint32 channel = 0; channel < mPlan.ChannelSlots.GetSize(); ++channel)
+    if (const uint32 channel = findChannel(slot); channel < mPlan.ChannelSlots.GetSize())
     {
-        if (mPlan.ChannelSlots[channel] == slot)
-        {
-            uint64 version = 0;
-            return mSchedule.GetState(channel, version);
-        }
+        uint64 version = 0;
+        return mSchedule.GetState(channel, version);
     }
     // Declared, but unused by the selected operations.
     return mHasValue.IsSet(slot) == true ? State::Ready : State::Unset;
+}
+
+SlotRecord Session::GetSlotRecord(uint32 slot) const noexcept
+{
+    return slot < mPlan.Slots.GetSize() ? mRecords[slot] : SlotRecord{};
 }
 
 OperationState Session::GetOperationState(uint32 operation) const noexcept

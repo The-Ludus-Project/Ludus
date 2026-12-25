@@ -269,6 +269,8 @@ public:
     [[nodiscard]] QString GetPortType(const QString& endpoint, bool isOutput) const;
     /// Domain colour category of a displayed node (for tests and accessibility text).
     [[nodiscard]] RenderGraphDomain GetNodeDomain(const QString& node) const;
+    /// Authored node under a viewport position, or empty.
+    [[nodiscard]] QString FindNodeAt(QPoint position) const;
     void SelectNode(const QString& node);
     /// Select authored nodes without emitting a user-selection event; unknown IDs are ignored.
     void SelectNodes(const QStringList& nodes);

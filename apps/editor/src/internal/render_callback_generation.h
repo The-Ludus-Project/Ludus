@@ -11,6 +11,8 @@
 
 #include <ludus/runtime/render_callbacks/session.hpp>
 
+#include "internal/render_logic_tables.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QString>
@@ -101,24 +103,12 @@ public:
 
 private:
     [[nodiscard]] bool read(const QJsonObject& document);
-    [[nodiscard]] bool readSlot(const QJsonObject& row);
-    [[nodiscard]] bool readOperation(const QJsonObject& row);
 
     QString mDirectory;
     QByteArray mDigest;
     QList<RenderCallbackVariable> mVariables;
     QList<RenderCallbackOperation> mOperations;
     QList<RenderCallbackReference> mReferences;
-    QList<runtime::variables::Operation> mSchedule;
-    QList<foundation::uint32> mChannelReferences;
-    QList<foundation::uint32> mDependentStart;
-    QList<foundation::uint32> mDependents;
-    QList<foundation::uint32> mChannelSlots;
-    QList<runtime::render_callbacks::SlotPlan> mSlots;
-    QList<runtime::render_callbacks::OperationPlan> mPlans;
-    QList<foundation::uint32> mSlotReferences;
-    QList<runtime::render_callbacks::LayoutNode> mNodes;
-    QList<foundation::uint8> mDefaults;
-    QList<foundation::uint8> mBounds;
+    RenderLogicTables mTables;
 };
 } // namespace ludus::editor

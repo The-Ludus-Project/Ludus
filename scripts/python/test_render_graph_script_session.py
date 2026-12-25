@@ -134,6 +134,104 @@ class ScriptSessionTests(unittest.TestCase):
         self.assertEqual(problem["sites"], [{"line": 3, "column": 24, "message": "TypeError: Expected number"},
                                             {"line": 3, "column": 1, "message": "SyntaxError: Expected 'end'"}])
 
+    def bind_logic(self):
+        """A World light field that one event halves, a second event supplies to the exposure and a third only logs."""
+        def variable(identity, **fields):
+            row = {"id": identity, "namespace": "Look", "name": identity, "type": "Float32", "scope": "Target",
+                   "default": 1.0, "readers": [], "writer": None, **fields}
+            variables.append(row)
+            return row
+
+        def bind(row, access):
+            return {"id": row["id"], "type": row["type"], "scope": row["scope"], "unit": row.get("unit", ""),
+                    "access": access}
+
+        variables = []
+        light = variable("light", unit="lx", readers=["halve"], default=2.0,
+                         field={"entity": "sun", "component": "light", "field": "intensity"})
+        gain = variable("gain", readers=["gallery", "log"], writer="halve")
+        first = self.sidecar["attachments"][0]
+        base = {key: first[key] for key in ("targets", "graph", "root", "configuration")}
+        for name in ("halve", "log"):
+            (self.project / f"{name}.luau").write_text("--!strict\n")
+        first["bindings"] = [bind(gain, "Read")]
+        self.sidecar.update(version=2, variables=variables, sources=[])
+        self.sidecar["attachments"] += [
+            {**base, "id": "halve", "source": "halve.luau", "ports": [], "cadence": "InputsChanged",
+             "watch": [{"entity": "0f-lamp.1", "component": "light", "fields": ["r"]}],
+             "bindings": [bind(light, "Read"), bind(gain, "Write")]},
+            {**base, "id": "log", "source": "log.luau", "ports": [], "cadence": "InputsChanged",
+             "purpose": "Development", "bindings": [bind(gain, "Read")]}]
+        return {row["id"]: row for row in variables}, {row["id"]: row for row in self.sidecar["attachments"]}
+
+    def test_a_graph_without_variables_has_no_logic(self):
+        self.assertIsNone(self.describe()["logic"])
+
+    def test_variables_and_events_compile_to_session_tables(self):
+        variables, _ = self.bind_logic()
+        logic = self.describe()["logic"]
+        self.assertNotIn("problem", logic)
+        self.assertEqual([slot["id"] for slot in logic["slots"]], ["gain", "light", "port:gain"])
+        self.assertEqual(logic["slots"][1]["field"], variables["light"]["field"])
+        self.assertEqual(logic["channels"], ["entity:0f-lamp.1:light.r", "variable:gain", "variable:light", "port:gain"])
+        self.assertEqual(logic["channel_slots"][1:], [0, 1, 2])
+        self.assertEqual(len(logic["dependents"]), len(logic["channels"]))
+        rows = {row["id"]: row for row in logic["operations"]}
+        self.assertEqual([row["id"] for row in logic["operations"]][0], "halve")
+        self.assertEqual(rows["halve"]["trigger"], "InputsChanged")
+        # The script numbers graph inputs before variables; the session stores variables first.
+        self.assertEqual(rows["gallery"]["luau"], {"inputs": ["Float32"], "outputs": [["Float32", 0]]})
+        self.assertEqual((rows["gallery"]["writes"][0]["producer"], rows["gallery"]["writes"][0]["slot"]), ("Main/map", 2))
+        self.assertEqual(rows["gallery"]["channels"]["outputs"], [3])
+
+    def test_a_label_keeps_the_tables_and_a_default_replaces_them(self):
+        variables, _ = self.bind_logic()
+        before = self.describe()["logic"]["digest"]
+        variables["gain"]["name"] = "Exposure gain"
+        self.assertEqual(self.describe()["logic"]["digest"], before)
+        variables["light"]["default"] = 3.0
+        self.assertNotEqual(self.describe()["logic"]["digest"], before)
+
+    def test_logic_problems_name_their_repair(self):
+        variables, rows = self.bind_logic()
+        variables["light"]["scope"] = variables["gain"]["scope"] = "View"
+        del variables["light"]["field"]
+        for row in rows.values():
+            for binding in row.get("bindings", []):
+                binding["scope"] = "View"
+        self.assertNotIn("problem", self.describe()["logic"])
+        variables["gain"]["scope"] = "Frame"
+        for row in rows.values():
+            for binding in row.get("bindings", []):
+                binding["scope"] = variables[binding["id"]]["scope"]
+        problem = self.describe()["logic"]["problem"]
+        self.assertEqual((problem["action"], problem["subject"], problem["related"], problem["kind"]),
+                         ("MatchScope", "gain", "light", "variable"))
+
+    def test_a_cycle_offers_the_previous_value_of_one_read(self):
+        variables, rows = self.bind_logic()
+        back = {**variables["gain"], "id": "back", "name": "back", "writer": "log", "readers": ["halve"]}
+        self.sidecar["variables"].append(back)
+        binding = {"id": "back", "type": "Float32", "scope": "Target", "unit": ""}
+        rows["log"]["bindings"].append({**binding, "access": "Write"})
+        rows["halve"]["bindings"].append({**binding, "access": "Read"})
+        problem = self.describe()["logic"]["problem"]
+        self.assertEqual((problem["action"], problem["kind"]), ("UsePrevious", "variable"))
+        self.assertIn((problem["subject"], problem["related"]), (("back", "halve"), ("gain", "log")))
+        event = rows[problem["related"]]
+        for row in event["bindings"]:
+            if row["id"] == problem["subject"]:
+                row["access"] = "Previous"
+        self.assertNotIn("problem", self.describe()["logic"])
+
+    def test_a_broken_event_source_keeps_the_tables_out(self):
+        _, rows = self.bind_logic()
+        (self.project / "halve.luau").unlink()
+        result = self.describe()
+        self.assertEqual((result["logic"]["problem"]["subject"], result["logic"]["problem"]["action"]),
+                         ("halve", "ChooseSource"))
+        self.assertNotIn("problem", self.describe(sources={"halve.luau": "--!strict\n"})["logic"])
+
     def test_missing_provider_lists_setup_commands(self):
         def missing():
             raise RuntimeError("Stale or modified S1 host tools; bootstrap again")

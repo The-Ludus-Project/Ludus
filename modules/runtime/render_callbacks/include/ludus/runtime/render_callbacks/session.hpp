@@ -161,6 +161,24 @@ enum class SessionStatus : uint8
     InvalidPlan,
 };
 
+/// Writer reported for a value that no operation produced: a default, a kept value or a host input.
+inline constexpr uint32 NO_WRITER = ~uint32{0};
+
+/// Where the current value of one slot came from, for inspection.
+struct SlotRecord final
+{
+    /// Changes of the value since Activate. An evaluation with an equal result leaves it unchanged.
+    uint64 Version = 0;
+    /// Schedule position of the operation that produced the value last, otherwise NO_WRITER.
+    uint32 Writer = NO_WRITER;
+    /// Why the writer ran.
+    variables::Reason Why = variables::Reason::FirstUse;
+    /// Presentation serial of the session when the value was produced or confirmed last.
+    uint64 Frame = 0;
+    /// Render serial of the session when the value was produced or confirmed last.
+    uint64 Render = 0;
+};
+
 /// Values, schedule and requested steps of one plan. Single owner thread, fixed storage, no waiting.
 /// It serves one session, target, graph and view, so each scope holds one instance.
 class Session final : private variables::Evaluator
@@ -200,6 +218,16 @@ public:
     /// Report committed changes of watched channels. Their consumers run with the next queued step.
     /// @return False without a plan or for a channel that an operation writes, which changes nothing.
     [[nodiscard]] bool Change(BorrowedView<const uint32> channels) noexcept;
+    /// Set an input value that the host owns, such as an editable World field. Its consumers run with the
+    /// next queued step. An equal value changes nothing.
+    /// @param slot Slot that no operation writes and no result is carried into.
+    /// @param value Packed value of the slot's size, borrowed for the call.
+    /// @return False for a produced slot, a wrong size, a malformed or nonfinite value or one outside the
+    /// slot's bounds. The last value then stays.
+    [[nodiscard]] bool SetValue(uint32 slot, BorrowedView<const uint8> value) noexcept;
+    /// Queue changed derived values only, for a committed input change without a new presentation.
+    /// @return False without a plan or while steps are queued.
+    [[nodiscard]] bool RequestUpdate() noexcept;
     /// Queue one live presentation: changed derived values, then HostFrame operations.
     /// @return False without a plan or while steps are queued.
     [[nodiscard]] bool RequestFrame() noexcept;
@@ -210,6 +238,10 @@ public:
     /// @param operations Bit i selects the Completion operation at schedule position i. Leave out one
     /// that is not due.
     [[nodiscard]] bool RequestFinish(uint64 operations = variables::ALL_OPERATIONS) noexcept;
+    /// Let the last render complete once more, for a further sample of the same accumulation. Its
+    /// HostFrame and BeforeRender operations do not run again.
+    /// @return False without an admitted render or while steps are queued.
+    [[nodiscard]] bool Reopen() noexcept;
     /// Report an outstanding evaluation. A failed status, a wrong size or an invalid value publishes nothing.
     /// @return False for a late, repeated or foreign run, which changes nothing.
     [[nodiscard]] bool Complete(uint64 run, const Status& status, BorrowedView<const uint8> outputs) noexcept;
@@ -225,6 +257,8 @@ public:
     [[nodiscard]] BorrowedView<const uint8> GetValue(uint32 slot) const noexcept;
     /// State of a slot. Ready means current; a kept value reports Unset until its producer runs.
     [[nodiscard]] variables::State GetSlotState(uint32 slot) const noexcept;
+    /// Version and origin of a slot's current value. An unknown slot gives an empty record.
+    [[nodiscard]] SlotRecord GetSlotRecord(uint32 slot) const noexcept;
     /// Display state of an operation.
     [[nodiscard]] OperationState GetOperationState(uint32 operation) const noexcept;
     /// Status of the operation's last finished evaluation.
@@ -285,6 +319,8 @@ private:
     [[nodiscard]] usize getOutputBytes(uint32 operation) const noexcept;
     [[nodiscard]] bool isCompletionSelected(uint32 operation) const noexcept;
     [[nodiscard]] bool canRequest() const noexcept;
+    [[nodiscard]] uint32 findChannel(uint32 slot) const noexcept;
+    void recordHostValue(uint32 slot) noexcept;
     void carryResults(bool isRenderAdmitted) noexcept;
 
     SessionPlan mPlan;
@@ -298,6 +334,9 @@ private:
     foundation::StaticArray<uint8, MAX_VALUE_BYTES> mOutputs{};
     foundation::StaticArray<Status, variables::MAX_OPERATIONS> mStatuses{};
     foundation::StaticArray<OperationState, variables::MAX_OPERATIONS> mStates{};
+    /// Reason of each operation's last evaluation.
+    foundation::StaticArray<variables::Reason, variables::MAX_OPERATIONS> mReasons{};
+    foundation::StaticArray<SlotRecord, MAX_SLOTS> mRecords{};
     foundation::FixedArray<Step, MAX_STEPS> mSteps;
     usize mNextStep = 0;
     Slots mHasValue;

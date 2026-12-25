@@ -102,6 +102,8 @@ class RenderGraphWorker;
 class RenderPreview;
 class TextureViewer;
 class RenderGraphResourceInspector;
+class RenderLogicActions;
+class RenderLogicPanel;
 class RenderScriptActions;
 class RenderScriptController;
 class RenderScriptPanel;
@@ -646,6 +648,23 @@ public:
     /// The viewport opened a World or scene, possibly the same one again. Scripts limited to other targets stop and the
     /// rest start a new activation. An empty path means none is open.
     void EnterScriptTarget(const GraphBindingScope& target);
+    /// Every edit of variables and events; the Variables view, the canvas, Details and World fields share it.
+    [[nodiscard]] RenderLogicActions& GetRenderLogicActions() noexcept
+    {
+        return *mLogicActionsOrNull;
+    }
+    /// Follow the outer World's draft, which events watch and variables read. Empty for a scene.
+    void SetScriptWorld(const QJsonObject& world);
+    /// Show the Variables view, optionally at one variable or event.
+    void ShowVariablesView(const QString& id = {}, bool isEvent = false);
+    /// Open New Variable over inoutSurface for one World field.
+    /// @return Why no variable can follow it now, with the repair; empty when the form opened.
+    [[nodiscard]] QString CreateVariableFromField(QWidget& inoutSurface,
+                                                  const QString& entity,
+                                                  const QString& component,
+                                                  const QString& field);
+    /// Offer to supply a node's input from a variable, or to save its result to it, as a drop on the node does.
+    void UseVariableOnNode(const QString& variable, const QString& node);
     /// Show the Scripts view, optionally at one script and a one-based line of its callback.
     void ShowScriptsView(const QString& script = {}, foundation::int32 line = 0, foundation::int32 column = 0);
     /// Move the selected node's inspector (fields, layout position, node creation and
@@ -787,6 +806,11 @@ private:
     void addAvailabilityActions(QMenu& inoutMenu, const QJsonObject& node);
     /// Create the script controller, its actions and the Scripts view over the native preview when there is one.
     void setupScripts();
+    /// Create the variable operations and the Variables view, and accept variables on the canvas.
+    void setupLogic();
+    void refreshLogicSources();
+    void showScriptProblem(const QString& message);
+    class VariableDrop;
     class ScriptPreview;
     void createScriptPreview();
     /// Route renders and completed results between the native preview and the scripts.
@@ -1074,6 +1098,9 @@ private:
     RenderScriptController* mScriptsOrNull = nullptr;
     RenderScriptActions* mScriptActionsOrNull = nullptr;
     RenderScriptPanel* mScriptPanelOrNull = nullptr;
+    RenderLogicActions* mLogicActionsOrNull = nullptr;
+    RenderLogicPanel* mLogicPanelOrNull = nullptr;
+    QJsonObject mScriptWorld;
     GraphBindingScope mScriptTarget;
     /// Document revision the scripts were last checked for.
     foundation::uint64 mScriptRevision = 0;

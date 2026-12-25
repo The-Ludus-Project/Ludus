@@ -19,6 +19,7 @@ from . import render_script_compiler as compiler
 from . import render_variables as variables
 from .errors import ToolingError
 
+MAX_WORLD_BYTES = 64 * 1024 * 1024
 MAGIC = b"LURLOGIC"
 VERSION = 1
 SUFFIX = ".lurlogic"
@@ -110,7 +111,7 @@ def _reads(item, interface, records):
     return len(reads), first, len(fields)
 
 
-def _check_luau(item, operation, plan, write_count):
+def check_luau(item, operation, plan, write_count):
     slots = plan["slots"]
     inputs = operation["inputs"] + operation["previous"]
     for index in inputs:
@@ -139,6 +140,42 @@ def _compile(root, item, compile_source, sources):
         fail("Source", f"{path}: {error}", location={"source": path})
 
 
+def port_slot(port, authored, offset):
+    """The value slot of one written graph input. Its default is the authored value of the node."""
+    _, value_type, low, high = INPUTS[port["port"]]
+    data = callbacks.pack(value_type, authored)
+    row = {"id": "port:" + port["id"], "type": value_type, "scope": "Input", "unit": ""}
+    return {**row, "contract": callbacks.contract(row), "offset": offset, "bytes": len(data),
+            "nodes": [[callbacks.KINDS.index(value_type), 0]], "has_default": True, "default": data.hex(), "carry": None,
+            "bounds": (callbacks.pack(value_type, low) + callbacks.pack(value_type, high)).hex()}
+
+
+def value_slots(plan, authored):
+    """The plan's variables as session slots, with each carry named by slot number."""
+    number = {slot["id"]: index for index, slot in enumerate(plan["slots"])}
+    slots = []
+    for slot in plan["slots"]:
+        carry = authored[slot["id"]].get("carry")
+        slots.append({**slot, "carry": None if carry is None else (number[carry["from"]], carry["missing"] == "Reset")})
+    return slots
+
+
+def _read_world_fields(root, choice, authored, slots, sources):
+    """Start each World field variable from this target's World, which the cooked player then draws.
+
+    A scene has no World fields, so its variables keep the declared defaults.
+    """
+    linked = [slot for slot in slots if "field" in authored[slot["id"]]]
+    path = choice["target"].get("world")
+    if not linked or path is None:
+        return
+    data = build.read(root / path, MAX_WORLD_BYTES)
+    sources[path] = build.digest(data)
+    world = build.document(data, path)
+    for slot in linked:
+        slot["default"] = callbacks.pack(slot["type"], variables.field_value(authored[slot["id"]], world)).hex()
+
+
 def _write_slots(item, interface, slots, claimed):
     """Append one value slot per graph input and return the new slot numbers with their pass inputs."""
     writes = []
@@ -155,16 +192,11 @@ def _write_slots(item, interface, slots, claimed):
         if owner["denoised"] and port["port"] == "exposure":
             fail("Unsupported", f"{item['id']}: exposure cannot change after a Denoise node. Remove Denoise from this "
                  "configuration, or attach the script to a configuration without it.")
-        kind, value_type, low, high = INPUTS[port["port"]]
+        kind = INPUTS[port["port"]][0]
         if (owner["pass"], kind) in claimed:
             fail("Endpoint", f"{item['id']}: two scripts write {port['producer']}.{port['port']}. Keep one writer.")
         claimed.add((owner["pass"], kind))
-        authored = callbacks.pack(value_type, owner["authored"])
-        row = {"id": "port:" + port["id"], "type": value_type, "scope": "Input", "unit": ""}
-        slots.append({**row, "contract": callbacks.contract(row), "offset": sum(slot["bytes"] for slot in slots),
-                      "bytes": len(authored), "nodes": [[callbacks.KINDS.index(value_type), 0]], "has_default": True,
-                      "default": authored.hex(), "carry": None,
-                      "bounds": (callbacks.pack(value_type, low) + callbacks.pack(value_type, high)).hex()})
+        slots.append(port_slot(port, owner["authored"], sum(slot["bytes"] for slot in slots)))
         writes.append((len(slots) - 1, owner["pass"], kind))
     return writes
 
@@ -184,12 +216,9 @@ def cook_logic(root, choice, interface, *, artifact, is_shipping, compile_source
         fail("Stale", "The graph changed after its scripts were resolved. Save the graph and cook again.")
     plan = callbacks.compile_plan(root, choice, requires_native=False)
     authored = {row["id"]: row for row in selected["variables"]["slots"]}
-    number = {slot["id"]: index for index, slot in enumerate(plan["slots"])}
-    slots = []
-    for slot in plan["slots"]:
-        carry = authored[slot["id"]].get("carry")
-        slots.append({**slot, "carry": None if carry is None else (number[carry["from"]], carry["missing"] == "Reset")})
+    slots = value_slots(plan, authored)
     strings, sources, programs = _Strings(), {}, bytearray()
+    _read_world_fields(root, choice, authored, slots, sources)
     records = {"operations": [], "writes": [], "reads": [], "fields": []}
     references, slot_references = [], []
     channels = [(slot, _change_mask(key)) for slot, key in zip(plan["channel_slots"], plan["channels"])]
@@ -220,7 +249,7 @@ def cook_logic(root, choice, interface, *, artifact, is_shipping, compile_source
         slot_references += operation["inputs"] + operation["previous"] + operation["outputs"] + [row[0] for row in writes]
         program = (0, 0)
         if not is_native:
-            _check_luau(item, operation, plan, len(writes))
+            check_luau(item, operation, plan, len(writes))
             code = _compile(root, item, compile_source, sources)
             program = (len(programs), len(code))
             programs += code
@@ -303,4 +332,4 @@ def read_header(data):
 
 def source_digest(root, path):
     """Current digest of a cooked source or of the sidecar. The cook compares it again before publication."""
-    return build.digest(build.read(root / path, variables.MAX_SOURCE_BYTES))
+    return build.digest(build.read(root / path, MAX_WORLD_BYTES))
