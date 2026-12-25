@@ -2497,7 +2497,7 @@ the slot's distance from a per-view profile table. The G-buffer layout and size
 are unchanged, and emission, baked probe and chart terms and coverage keep their
 meaning. A view whose opaque packets draw skin with a nonzero distance runs three
 passes in place of the single lighting resolve, for its final colour; lighting
-views (`DeferredLightingView`) keep the ordinary resolve:
+views (`DeferredLightingView`) use the ordinary resolve's lighting-view variant:
 
 1. **Deferred/Lighting.** A built-in variant of the resolve
    (`renderer_skin_deferred.slang`, or `renderer_atmosphere_skin_deferred.slang`

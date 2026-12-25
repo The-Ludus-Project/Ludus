@@ -11097,6 +11097,14 @@ draws black in `Light` and cyan in `ShadowCoverage`. A value outside the
 enumeration rejects the update and keeps the last image. Clustered forward profiles
 ignore the field.
 
+The renderer creates the lighting-view shader and its pipeline when a view first
+asks for one, so the first selection can take several updates to appear. The
+resolve that draws the final colour contains no view code. On an Intel UHD Graphics
+620 with Vulkan at 1280 × 720, that lowered its GPU p95 from about 32–35 ms to about
+10–11 ms with identical pixels. A renderer built without offline shader tools has no
+lighting-view shader and reports `Unsupported` for these views. `IndirectDiffuse`
+uses the ordinary resolve.
+
 ### Mesh-light shadows
 
 Scene preparation groups the emitter records into at most 256 shadow casters, brightest
