@@ -1348,6 +1348,7 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         self.assertRegex(result, r"\[OK\] total frontend parsing: 505\.3 s, 24\d\.\d s normalized")
 
     def test_missing_or_implausible_reference_uses_raw_timings(self):
+        measured_seconds = engine.load_build_budget(engine.repo_root())["total_frontend_seconds"] * 1.04
         reference = engine.load_build_budget(engine.repo_root())["runner_speed_reference"]
         headers = engine.parse_expensive_headers(
             self.analysis(Path("/work"), 240.0, (111, 40, 25, 26), 300))
@@ -1367,7 +1368,7 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         factor, note = engine.measure_runner_speed(implausible, reference)
         self.assertIsNone(factor)
         self.assertIn("outside", note)
-        result = self.check(490.5, (999, 400, 250, 260))
+        result = self.check(measured_seconds, (999, 400, 250, 260))
         self.assertTrue(result.startswith("FAILED"), result)
         self.assertIn("comparing raw timings", result)
 
