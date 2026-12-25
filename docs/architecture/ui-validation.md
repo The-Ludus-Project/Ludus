@@ -673,6 +673,20 @@ example test to retain the expanded 2× portrait frame.
 | Safe area and DPI | Portrait 390 × 844 with logical origin (12, 24), 1× and 2×, left the outer pixel untouched and rendered the saved normal fill (0, 110, 0). |
 | Rejected candidate | Broken hierarchy, duplicate identity, wrong message association, a 120 px parent and a 480 px local minimum preserved the last inspectable layout and keyboard action. Correcting the candidate cleared the error. |
 
+The settings test also expands both German group headings. On macOS the
+original headings left both controls at their 128 px minimum. The longer
+headings required 180 and 165 px. The measured row threshold rose from 541
+to 630 px. The test checks each rendered label and its padding independently
+of the layout. Expect different widths with a different host font.
+
+To reproduce on Ubuntu 24.04, use the
+[Sandbox settings workflow](https://github.com/Alegruz/Ludus-Sandbox/blob/codex/1221-settings/docs/UI.md#run-the-installed-example-on-ubuntu).
+Check its pinned Ludus revision before comparing runs. The workflow builds
+and relocates the Development SDK, then runs the same settings preset with
+Qt Widgets offscreen. Compare the action IDs and resolved colors. Compare
+the measured thresholds against the local font, without assuming that a
+control always stays at its minimum.
+
 ### Swatch decision
 
 Keep the RGB editor while testing a lightness control. The numerical test
@@ -713,5 +727,9 @@ independently and verify both actions. Compare a plain contrast number with
 the in-context warning and pending repair. Record time, attempts, wrong edits,
 setup help and state identification with and without the outline. Ask about
 lost swatch alternatives before deciding whether persistent side-by-side
-previews are warranted. Participant observations, a live comparison of the
-two pickers and the second-target result remain open.
+previews are warranted. The
+[observation sheet](https://github.com/Alegruz/Ludus-Sandbox/blob/codex/1221-settings/docs/SETTINGS_TRIAL.md)
+provides isolated trial files and an optional HSLuv measurement tool.
+Participant observations and a live comparison of the two methods remain
+open. See [#1221](https://github.com/The-Ludus-Project/Ludus/issues/1221)
+for the latest results on each platform.

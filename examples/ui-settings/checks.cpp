@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDebug>
 #include <QFile>
+#include <QFontMetrics>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,7 +28,8 @@ constexpr int32 SAFE_X = 12;
 constexpr int32 SAFE_Y = 24;
 constexpr int32 PROBE_INSET = 6;
 constexpr int32 SWEEP = 4;
-constexpr float32 CONTROL_WIDTH = 128;
+constexpr float32 MINIMUM_CONTROL_WIDTH = 128;
+constexpr int32 LABEL_PADDING = 16;
 constexpr float32 EXTRA_WIDTH = 80;
 constexpr float32 EXPECTED_INSET = 16;
 constexpr float32 LINEAR_GREEN = 0.15592646F;
@@ -46,6 +48,16 @@ constexpr float64 RATIO_ERROR = 0.001;
 constexpr Viewport VIEW{{0, 0, DEFAULT_WIDTH, DEFAULT_HEIGHT}};
 constexpr Viewport NARROW{{SAFE_X, SAFE_Y, PORTRAIT, PORTRAIT_HEIGHT}};
 
+// Measure the rendered strings independently. The authored 128 px is a lower bound,
+// and the host font can make either translated heading wider than that bound.
+float32 ComputeExpectedWidth(const Document& document, usize group, usize button)
+{
+    const QFontMetrics metrics(GetPanelFont());
+    const int32 headingWidth = metrics.horizontalAdvance(GetLabel(document.Nodes[group]));
+    const int32 buttonWidth = metrics.horizontalAdvance(GetLabel(document.Nodes[button]));
+    return qMax(MINIMUM_CONTROL_WIDTH, static_cast<float32>(qMax(headingWidth, buttonWidth) + LABEL_PADDING));
+}
+
 bool CheckFit(Panel& inoutPanel, const QByteArray& source)
 {
     const Selection expanded{ .IsExpanded = true };
@@ -62,7 +74,10 @@ bool CheckFit(Panel& inoutPanel, const QByteArray& source)
         return false;
     }
     const float32 translated = inoutPanel.GetFit().RowWidth;
-    // Compare against the authored inset and control width independently of the layout implementation.
+    const float32 leading = ComputeExpectedWidth(inoutPanel.GetDocument(), FIRST_GROUP, FIRST_BUTTON);
+    const float32 trailingWidth = ComputeExpectedWidth(inoutPanel.GetDocument(), LAST_GROUP, LAST_BUTTON);
+    qInfo() << "Row thresholds (source, de)" << threshold << translated << "German group widths" << leading
+            << trailingWidth;
     const float32 preferred = inoutPanel.GetDocument().Nodes[0].Gap;
     for (const float32 extra : {0.0F, EXTRA_WIDTH, 2 * EXTRA_WIDTH})
     {
@@ -74,8 +89,8 @@ bool CheckFit(Panel& inoutPanel, const QByteArray& source)
         const Rect first = inoutPanel.GetContext().GetLayout()[FIRST_BUTTON].Bounds;
         const Rect last = inoutPanel.GetContext().GetLayout()[LAST_BUTTON].Bounds;
         const float32 spentOnGaps = extra == 0 ? 0 : 2 * (preferred - MINIMUM_GAP);
-        if (first.Width != CONTROL_WIDTH + extra - spentOnGaps || last.Width != CONTROL_WIDTH ||
-            last.X != SAFE_X + width - EXPECTED_INSET - CONTROL_WIDTH)
+        if (first.Width != leading + extra - spentOnGaps || last.Width != trailingWidth ||
+            last.X != SAFE_X + width - EXPECTED_INSET - trailingWidth)
         {
             return false;
         }
@@ -92,8 +107,8 @@ bool CheckFit(Panel& inoutPanel, const QByteArray& source)
             }
             const LayoutBox& first = inoutPanel.GetContext().GetLayout()[FIRST_BUTTON];
             const LayoutBox& last = inoutPanel.GetContext().GetLayout()[LAST_BUTTON];
-            if (first.Visible == false || last.Visible == false || first.Bounds.Width < CONTROL_WIDTH ||
-                (last.Bounds.Y > first.Bounds.Y) != (width < translated) ||
+            if (first.Visible == false || last.Visible == false || first.Bounds.Width < leading ||
+                last.Bounds.Width < trailingWidth || (last.Bounds.Y > first.Bounds.Y) != (width < translated) ||
                 last.Bounds.X + last.Bounds.Width != SAFE_X + width - INSET ||
                 inoutPanel.Route({EventKind::Activate}).Activated != HIGH ||
                 inoutPanel.Route({EventKind::FocusNext}).Focused != RESET ||
@@ -111,7 +126,7 @@ bool CheckFit(Panel& inoutPanel, const QByteArray& source)
         return false;
     }
     const Rect trailing = inoutPanel.GetContext().GetLayout()[LAST_BUTTON].Bounds;
-    if (trailing.Width != CONTROL_WIDTH ||
+    if (trailing.Width != trailingWidth ||
         trailing.X + trailing.Width != SAFE_X + inoutPanel.GetDocument().Nodes[0].Bounds.Width - INSET)
     {
         return false;
@@ -292,8 +307,30 @@ bool CheckSource(const QByteArray& source, const QString& path)
     {
         return false;
     }
-    return CheckFit(panel, revision) == true && CheckRejected(panel, revision) == true &&
-           CheckCapture(revision) == true;
+    // Exercise content wider than the authored minimum even on hosts with narrow fonts.
+    QJsonObject wideRoot = QJsonDocument::fromJson(revision).object();
+    QJsonObject translations = wideRoot.value(QStringLiteral("translations")).toObject();
+    QJsonObject german = translations.value(QStringLiteral("de")).toObject();
+    german.insert(QStringLiteral("high"), QStringLiteral("Hoher Kontrast aktiviert"));
+    german.insert(QStringLiteral("reset"), QStringLiteral("Zum Standard zurück"));
+    translations.insert(QStringLiteral("de"), german);
+    wideRoot.insert(QStringLiteral("translations"), translations);
+    if (CheckFit(panel, QJsonDocument(wideRoot).toJson()) == false || CheckFit(panel, revision) == false)
+    {
+        qCritical() << "Settings fit or pixel mismatch" << panel.GetError() << panel.Inspect();
+        return false;
+    }
+    if (CheckRejected(panel, revision) == false)
+    {
+        qCritical() << "Settings rollback or disabled routing mismatch" << panel.GetError() << panel.Inspect();
+        return false;
+    }
+    if (CheckCapture(revision) == false)
+    {
+        qCritical() << "Settings pointer routing mismatch";
+        return false;
+    }
+    return true;
 }
 } // namespace
 } // namespace ludus::settings
