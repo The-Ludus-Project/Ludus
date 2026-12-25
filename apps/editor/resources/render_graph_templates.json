@@ -92,11 +92,11 @@
     {
       "kind": "graph",
       "identity": "mixed-geometry",
-      "label": "Mixed geometry — meshes, analytic shapes and voxels",
+      "label": "Mixed geometry — meshes, analytic shapes, voxels and distance fields",
       "category": "ray-traced",
       "requirements": ["compute-ray-tracing"],
-      "keywords": ["voxel", "luvox", "sphere", "plane", "ray tracing"],
-      "description": "Trace one camera ray per pixel and display the nearest surface's unlit base color and emission. Select a voxel to inspect its cell, face, material and distance. Requires Metal or Vulkan compute."
+      "keywords": ["voxel", "luvox", "sphere", "plane", "distance field", "sdf", "ray tracing"],
+      "description": "Trace one camera ray per pixel and display the nearest surface's base color and emission, darkened where the World's first directional light is blocked. Select a voxel to inspect its cell, face, material and distance, or a distance field to inspect its normal and march. Requires Metal or Vulkan compute."
     },
     {
       "kind": "graph",

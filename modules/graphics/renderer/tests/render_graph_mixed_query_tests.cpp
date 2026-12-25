@@ -78,6 +78,11 @@ constexpr uint32 COINCIDENT_TRIANGLES = 4;
 // Paths that must reach a second vertex, a floor on what the samples cover.
 constexpr uint32 MINIMUM_CONTINUED_PATHS = MIXED_PATH_COUNT / 4;
 constexpr float64 MEAN_RELATIVE_TOLERANCE = 5e-3;
+// Path vertices on a bounded field, a floor on what the Field samples cover.
+constexpr uint32 MINIMUM_FIELD_VERTICES = MIXED_PATH_COUNT / 100;
+// A field march converges to ten micrometres, and a grazing ray stretches that along itself.
+constexpr float64 FIELD_POSITION_TOLERANCE = 5e-5;
+constexpr float64 FIELD_NORMAL_TOLERANCE = 5e-4;
 
 struct RhiGuard final
 {
@@ -236,7 +241,7 @@ FixtureOutput RunFixture(const PackageLocation& location, const testing::MixedQu
         REQUIRE(Finish(graph, graph.Initialize(device, plan, programs)) == rhi::RasterStatus::Ready);
         renderer::RenderGraphReport report;
         const rhi::RasterStatus updated = Submit(graph, scene, scene.Inputs, 1, report);
-        CAPTURE(graph.GetLastFailureStage(), report.SceneDiagnostics.AnalyticError);
+        CAPTURE(graph.GetLastFailureStage(), report.SceneDiagnostics.AnalyticError, report.SceneDiagnostics.FieldError);
         REQUIRE(updated == rhi::RasterStatus::Ready);
         CHECK(report.UnrenderedWorldFeatures == 0);
         rhi::SubmissionToken completion;
@@ -483,6 +488,7 @@ void CheckPaths(const testing::MixedQueryScene& source,
     uint32 coincident = 0;
     uint32 mismatched = 0;
     uint32 voxelContinuations = 0;
+    uint32 fieldVertices = 0;
     uint32 analyticVertices = 0;
     uint32 triangleVertices = 0;
     uint32 lightSamples = 0;
@@ -518,6 +524,7 @@ void CheckPaths(const testing::MixedQueryScene& source,
             }
             const uint32 kind = word >> MIXED_PATH_KIND_SHIFT;
             voxelContinuations += vertex > 0 && kind == LUDUS_SCENE_PRIMITIVE_KIND_VOXEL ? 1U : 0U;
+            fieldVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_FIELD ? 1U : 0U;
             triangleVertices += kind == LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE ? 1U : 0U;
             analyticVertices +=
                 kind == LUDUS_SCENE_PRIMITIVE_KIND_SPHERE || kind == LUDUS_SCENE_PRIMITIVE_KIND_PLANE ? 1U : 0U;
@@ -546,6 +553,10 @@ void CheckPaths(const testing::MixedQueryScene& source,
     if (source.Inputs.Voxels.IsEmpty() == false)
     {
         CHECK(voxelContinuations > 0);
+    }
+    if (source.Inputs.Fields.IsEmpty() == false)
+    {
+        CHECK(fieldVertices > MINIMUM_FIELD_VERTICES);
     }
     CHECK(analyticVertices > MIXED_PATH_COUNT);
     CHECK(triangleVertices > 0);
@@ -643,7 +654,15 @@ TEST_CASE("A ray graph without the analytic provider rejects a scene with analyt
     CHECK(Submit(graph, source, triangles, 3, report) == rhi::RasterStatus::Unsupported);
     CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::VoxelProvider);
     CHECK(report.SceneDiagnostics.ErrorSourceId == grid.SourceId);
-    // The accepted scene stays drawable after both rejections.
+    triangles.Voxels = {};
+    renderer::BoundedField field;
+    field.SourceId = MIXED_QUERY_SOURCE_FIELD_ROOM;
+    triangles.Fields = {&field, 1};
+    CHECK(Submit(graph, source, triangles, 4, report) == rhi::RasterStatus::Unsupported);
+    CHECK(graph.GetLastRejection() == renderer::RenderGraphSceneRejection::FieldProvider);
+    CHECK(report.SceneDiagnostics.FieldError == renderer::BoundedFieldError::MissingProvider);
+    CHECK(report.SceneDiagnostics.ErrorSourceId == field.SourceId);
+    // The accepted scene stays drawable after every rejection.
     rhi::SubmissionToken completion;
     CHECK(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
 }
@@ -687,10 +706,13 @@ TEST_CASE("A ray graph without providers accepts the surfaces its Scene excludes
     renderer::VoxelInstance grid;
     grid.SourceId = 39;
     inputs.Voxels = {&grid, 1};
+    renderer::BoundedField field;
+    field.SourceId = MIXED_QUERY_SOURCE_FIELD_ROOM;
+    inputs.Fields = {&field, 1};
     renderer::RenderGraphReport report;
     REQUIRE(Submit(graph, source, inputs, 1, report) == rhi::RasterStatus::Ready);
     StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT> records;
-    for (const uint64 sourceId : {grid.SourceId, source.Surfaces[0].SourceId})
+    for (const uint64 sourceId : {grid.SourceId, field.SourceId, source.Surfaces[0].SourceId})
     {
         CAPTURE(sourceId);
         REQUIRE(graph.GetSceneParticipation(renderer::SceneExtraction::Drawing, sourceId, records) == true);
@@ -768,5 +790,104 @@ TEST_CASE("Transformed voxel records match V1 and mixed paths see emissive cells
     core::UniquePtr<renderer::internal::ReferenceJob> job;
     REQUIRE(renderer::internal::BuildMaterialGraphRayScene(description, camera, CPU_SCENE_BYTES, job) ==
             rhi::RasterStatus::Ready);
+    CheckPaths(source, job->Scene, output);
+}
+
+TEST_CASE("Bounded fields match the closed-form box and mixed paths cross meshes and planes with them",
+          "[render-graph][gpu][mixed-query][bounded-field][reference-compute]")
+{
+    testing::MixedQueryScene source;
+    source.UseFields();
+    const FixtureOutput output =
+        RunFixture({LUDUS_RG3_MIXED_QUERY_FIELD_DIRECTORY, "rg2_mixed_query_field.lurgrt"}, source);
+    renderer::RenderGraphSceneDescription description;
+    description.Meshes = {source.Meshes.GetData(), source.Meshes.GetSize()};
+    description.Items = {source.Items.GetData(), source.Items.GetSize()};
+    description.Inputs = source.Inputs;
+    description.HasMaterialInterface = true;
+    renderer::ReferenceCaptureDescription camera;
+    camera.OrthographicCamera = true;
+    core::UniquePtr<renderer::internal::ReferenceJob> job;
+    REQUIRE(renderer::internal::BuildMaterialGraphRayScene(description, camera, CPU_SCENE_BYTES, job) ==
+            rhi::RasterStatus::Ready);
+
+    struct SurfaceCase final
+    {
+        uint32 Index;
+        uint64 Source;
+        uint32 Kind;
+        float64 DistanceWorld;
+        bool IsFrontFace;
+        uint32 SurfaceQueries;
+    };
+    constexpr uint32 FIELD = LUDUS_SCENE_PRIMITIVE_KIND_FIELD;
+    constexpr uint32 TRIANGLE = LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE;
+    // Distances by hand: the field spans 0.4 m to each side of y = -2, and its corners are quarter ellipsoids.
+    const StaticArray<SurfaceCase, 7> surfaces{{
+        {MIXED_FIELD_OUTSIDE, MIXED_QUERY_SOURCE_FIELD_ROOM, FIELD, 1.6, true, 1},
+        {MIXED_FIELD_BESIDE, MIXED_QUERY_SOURCE_MASK, TRIANGLE, 2, true, 1},
+        {MIXED_FIELD_GRAZING, MIXED_QUERY_SOURCE_FIELD_ROOM, FIELD, 1.783687, true, 1},
+        {MIXED_FIELD_CORNER, MIXED_QUERY_SOURCE_FIELD_ROOM, FIELD, 1.748803, true, 1},
+        {MIXED_FIELD_INSIDE, MIXED_QUERY_SOURCE_FIELD_ROOM, FIELD, 0.275, false, 1},
+        {MIXED_FIELD_FLOOR, MIXED_QUERY_SOURCE_FLOOR, LUDUS_SCENE_PRIMITIVE_KIND_PLANE, 1, true, 1},
+        {MIXED_FIELD_EXCLUDED, MIXED_QUERY_SOURCE_MASK, TRIANGLE, 2, true, 2},
+    }};
+    for (const SurfaceCase& expected : surfaces)
+    {
+        CAPTURE(expected.Index);
+        const RecordView record = output.GetCase(expected.Index);
+        CHECK(record.GetUint(CaseDiagnostics, 0) == RESULT_SURFACE);
+        CHECK(record.GetUint(CaseDiagnostics, 1) == MIXED_QUERY_NO_FAILURE);
+        CHECK(record.GetUint(CaseDiagnostics, 2) == expected.SurfaceQueries);
+        CHECK(record.GetUint(CaseSource, 0) == static_cast<uint32>(expected.Source));
+        CHECK(record.GetUint(CaseSource, 2) == expected.Kind);
+        CHECK((record.GetUint(CaseSource, 3) != 0) == expected.IsFrontFace);
+        CHECK(record.GetUint(CaseMaterial, 1) == 1);
+        const bool isExcluded = expected.Index == MIXED_FIELD_EXCLUDED;
+        const testing::MixedQueryOracleHit hit =
+            testing::TraceMixedQueryOracle(job->Scene,
+                                           source,
+                                           {record.GetVector(CaseOrigin),
+                                            record.GetVector(CaseDirection),
+                                            record.GetFloat(CaseOrigin, 3),
+                                            record.GetFloat(CaseDirection, 3)},
+                                           false,
+                                           isExcluded == true ? FIELD : LUDUS_SCENE_PRIMITIVE_KIND_NONE,
+                                           isExcluded == true ? 0 : INVALID_INDEX);
+        CHECK(hit.SourceId == expected.Source);
+        CHECK(record.GetUint(CaseIdentity, 2) == hit.Index);
+        CHECK(math::Abs(hit.DistanceWorld - expected.DistanceWorld) <= FIELD_POSITION_TOLERANCE);
+        CHECK(math::Abs(record.GetFloat(CasePosition, 3) - hit.DistanceWorld) <= FIELD_POSITION_TOLERANCE);
+        CHECK(AreNear(record.GetVector(CasePosition), hit.PositionWorld, FIELD_POSITION_TOLERANCE) == true);
+        CHECK(AreNear(record.GetVector(CaseNormal), hit.NormalWorld, FIELD_NORMAL_TOLERANCE) == true);
+    }
+    // A stored field hit decodes to the same interaction, bit for bit.
+    CHECK(output.GetCase(MIXED_FIELD_OUTSIDE).GetUint(CaseMaterial, 2) == 1);
+
+    struct StatusCase final
+    {
+        uint32 Index;
+        uint32 Status;
+        uint32 Failure;
+    };
+    const StaticArray<StatusCase, 9> statuses{{
+        {MIXED_FIELD_SPAWN_OUTSIDE, RESULT_MISS, MIXED_QUERY_NO_FAILURE},
+        {MIXED_FIELD_CORRUPT, RESULT_FAILURE, LUDUS_SCENE_FAILURE_HIT_RECORD},
+        {MIXED_FIELD_EXHAUSTED, RESULT_FAILURE, LUDUS_SCENE_FAILURE_TRAVERSAL},
+        {MIXED_FIELD_EXHAUSTED_VISIBILITY, RESULT_FAILURE, LUDUS_SCENE_FAILURE_TRAVERSAL},
+        {MIXED_FIELD_EXHAUSTED_BLOCKED, RESULT_SURFACE, MIXED_QUERY_NO_FAILURE},
+        {MIXED_FIELD_SHEET, RESULT_FAILURE, LUDUS_SCENE_FAILURE_SCENE_DATA},
+        {MIXED_FIELD_SHEET_VISIBILITY, RESULT_SURFACE, MIXED_QUERY_NO_FAILURE},
+        {MIXED_FIELD_SHADOW_OFFSCREEN, RESULT_SURFACE, MIXED_QUERY_NO_FAILURE},
+        {MIXED_FIELD_LIT, RESULT_MISS, MIXED_QUERY_NO_FAILURE},
+    }};
+    for (const StatusCase& expected : statuses)
+    {
+        CAPTURE(expected.Index);
+        const RecordView record = output.GetCase(expected.Index);
+        CHECK(record.GetUint(CaseDiagnostics, 0) == expected.Status);
+        CHECK(record.GetUint(CaseDiagnostics, 1) == expected.Failure);
+        CHECK(record.GetUint(CaseHeader, 0) == 0);
+    }
     CheckPaths(source, job->Scene, output);
 }

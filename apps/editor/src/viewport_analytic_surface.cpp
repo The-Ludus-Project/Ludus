@@ -54,7 +54,8 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
                             const math::Matrix4& clipToWorld,
                             AnalyticSurfacePick& outPick,
                             bool areAnalyticsShown,
-                            bool areVoxelsShown)
+                            bool areVoxelsShown,
+                            bool areFieldsShown)
 {
     const math::Vector3d originWorld = Widen(rayWorld.Origin);
     const math::Vector3d direction = Widen(rayWorld.Direction);
@@ -112,6 +113,38 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
             }
         }
     }
+    if (areFieldsShown == true && scene.DistanceFields.isEmpty() == false)
+    {
+        QVector<rr::BoundedField> fields;
+        fields.reserve(scene.DistanceFields.size());
+        for (const PreviewField& source : scene.DistanceFields)
+        {
+            fields.append(source.Instance);
+        }
+        const bool hasOther = pick.Id.isEmpty() == false;
+        const float64 otherDistanceWorld = hit.DistanceWorld;
+        rr::BoundedFieldHit march;
+        const rr::BoundedFieldStatus status =
+            rr::TraceBoundedFields({fields.constData(), static_cast<usize>(fields.size())},
+                                   {originWorld,
+                                    direction * (1.0 / length),
+                                    0,
+                                    hasOther == true ? otherDistanceWorld : maximumParameter * length},
+                                   march);
+        const bool isNearest = hasOther == false || march.DistanceWorld < otherDistanceWorld ||
+                               march.SourceId < hit.SourceId || status != rr::BoundedFieldStatus::Hit;
+        if (status != rr::BoundedFieldStatus::Miss && isNearest == true)
+        {
+            pick = {};
+            pick.Id = scene.DistanceFields[static_cast<qsizetype>(march.Index)].Id;
+            pick.FieldStatus = status;
+            pick.FieldSteps = march.Steps;
+            hit.SourceId = march.SourceId;
+            hit.PositionWorld = march.PositionWorld;
+            hit.NormalWorld = march.NormalWorld;
+            hit.DistanceWorld = march.DistanceWorld;
+        }
+    }
     if (pick.Id.isEmpty() == true)
     {
         return false;
@@ -144,12 +177,55 @@ QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick)
             .arg(pick.Cell.Material)
             .arg(FormatComponent(pick.DistanceWorld));
     }
-    return QStringLiteral("%1 m · normal (%2, %3, %4) · source %5")
+    const QString identity = QStringLiteral("%1").arg(pick.SourceId, IDENTITY_DIGITS, HEXADECIMAL, QLatin1Char('0'));
+    if (pick.FieldStatus == rr::BoundedFieldStatus::StepBudget)
+    {
+        return QStringLiteral("March unfinished after %1 steps, clear to %2 m · raise Maximum steps · source %3")
+            .arg(QString::number(pick.FieldSteps), FormatComponent(pick.DistanceWorld), identity);
+    }
+    if (pick.FieldStatus == rr::BoundedFieldStatus::DegenerateNormal)
+    {
+        return QStringLiteral("%1 m · no normal, the field is too thin here · raise Rounding · source %2")
+            .arg(FormatComponent(pick.DistanceWorld), identity);
+    }
+    const QString steps = pick.FieldStatus == rr::BoundedFieldStatus::Hit
+                              ? QStringLiteral(" · %1 steps").arg(pick.FieldSteps)
+                              : QString();
+    return QStringLiteral("%1 m · normal (%2, %3, %4)%5 · source %6")
         .arg(FormatComponent(pick.DistanceWorld),
              FormatComponent(pick.NormalWorld.X),
              FormatComponent(pick.NormalWorld.Y),
-             FormatComponent(pick.NormalWorld.Z))
-        .arg(pick.SourceId, IDENTITY_DIGITS, HEXADECIMAL, QLatin1Char('0'));
+             FormatComponent(pick.NormalWorld.Z),
+             steps,
+             identity);
+}
+
+bool AppendFieldOutline(const rr::BoundedField& field,
+                        const math::Affine3& fieldToWorld,
+                        const math::Matrix4& worldToClip,
+                        Array<SilhouetteSegment>& inoutSegments)
+{
+    const math::Matrix4 localToClip = worldToClip * math::ToMatrix4(fieldToWorld);
+    const math::Vector3 extent = rr::GetBoundedFieldExtent(field);
+    // Corner bits select the positive side of each axis; an edge joins two corners that differ in one bit.
+    constexpr uint32 CORNERS = 8;
+    const auto getCorner = [&](uint32 corner) {
+        return localToClip * math::Vector4{(corner & 1U) != 0 ? extent.X : -extent.X,
+                                           (corner & 2U) != 0 ? extent.Y : -extent.Y,
+                                           (corner & (CORNERS / 2)) != 0 ? extent.Z : -extent.Z,
+                                           1};
+    };
+    for (uint32 corner = 0; corner < CORNERS; ++corner)
+    {
+        for (uint32 axis = 1; axis < CORNERS; axis *= 2)
+        {
+            if ((corner & axis) == 0 && inoutSegments.TryAdd({getCorner(corner), getCorner(corner | axis)}) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool AppendAnalyticSurfaceOutline(rr::AnalyticSurfaceKind kind,

@@ -116,6 +116,8 @@ struct MixedWorld final
 constexpr float32 SPHERE_RADIUS = 0.75F;
 constexpr float32 SPHERE_FRONT_Z = 3;
 constexpr float32 PLANE_HEIGHT = -1;
+/// The distance field stands between the ball and the camera.
+constexpr float32 FIELD_Z = 5;
 
 MixedWorld MakeMixedWorld()
 {
@@ -479,6 +481,166 @@ TEST_CASE("A cooked grid in the reopened mixed World exposes the nearest cell in
                               error) == true);
         CHECK(RenderScene::Load(root.path(), reopened, scene, error, false) == false);
         CHECK(scene.Voxels.size() == 1);
+    }
+}
+
+TEST_CASE("A distance field keeps its identity while its normal, failed march and missing edges are inspected",
+          "[editor][world][bounded-field]")
+{
+    MixedWorld mixed = MakeMixedWorld();
+    const QString id = AddPreset(mixed.World, QStringLiteral("Distance Field"));
+    const QString component = GetDistanceFieldComponentId();
+    const QString transform = QStringLiteral("transform");
+    QString error;
+    // A rounded box in front of the ball, stretched upward and turned so the centre pixel meets its rounded edge.
+    REQUIRE(EditComponent(mixed.World,
+                          id,
+                          transform,
+                          {{QStringLiteral("y"), 0},
+                           {QStringLiteral("z"), FIELD_Z},
+                           {QStringLiteral("ry"), 45},
+                           {QStringLiteral("sy"), 2}},
+                          error) == true);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(reopened.Load(mixed.World.Encode(), error) == true);
+    RenderScene scene = LoadScene(reopened);
+    REQUIRE(scene.DistanceFields.size() == 1);
+    const PreviewField saved = scene.DistanceFields.constFirst();
+    CHECK(saved.Id == id);
+    CHECK(saved.Instance.SourceId == ComputeRenderSceneSourceId(id));
+    CHECK(saved.Instance.MaximumSteps == renderer::DEFAULT_BOUNDED_FIELD_STEPS);
+    CHECK(saved.Instance.IsBoundaryExcluded == true);
+    math::Aabb3 bounds;
+    REQUIRE(scene.TryGetBounds(id, bounds) == true);
+    // Local bounds reach 0.6 on each axis; the turn puts their corner on the X and Z axes.
+    CHECK(bounds.Max.X == Catch::Approx(0.6 * math::Sqrt(float64{2})));
+    CHECK(bounds.Max.Y == Catch::Approx(1.2));
+    CHECK(bounds.Max.Z == Catch::Approx(static_cast<float64>(FIELD_Z) + 0.6 * math::Sqrt(float64{2})));
+
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    REQUIRE(extraction.ShaderInputs.Fields.GetSize() == 1);
+    const renderer::BoundedField& submitted = extraction.ShaderInputs.Fields[0];
+    CHECK(submitted.SourceId == saved.Instance.SourceId);
+    CHECK(submitted.IsBoundaryExcluded == true);
+    REQUIRE(submitted.MaterialIndex < extraction.ShaderInputs.Materials.GetSize());
+    CHECK(extraction.ShaderInputs.Materials[submitted.MaterialIndex].BaseColor == saved.BaseColor);
+
+    RenderPreview preview;
+    ShowScene(preview, scene);
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetAnalyticSurfacesShown(true);
+    // A graph that omits fields shows the ball behind this one, so a click selects the ball.
+    CHECK(interaction.Pick(FRAME_PIXEL.center(), FRAME_PIXEL) == mixed.SphereId);
+    interaction.SetFieldsShown(true);
+    const auto inspect = [&](QPointF positionPixel) {
+        REQUIRE(interaction.Pick(positionPixel, FRAME_PIXEL) == id);
+        interaction.SetWorld(reopened, id, true);
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(FRAME_PIXEL, overlay);
+        CHECK(overlay.OutlineLinesPixel.GetSize() > 0);
+        INFO(overlay.ReadoutText.toStdString());
+        CHECK(overlay.ReadoutText.contains(
+                  QStringLiteral("%1").arg(saved.Instance.SourceId, 16, 16, QLatin1Char('0'))) == true);
+        return overlay.ReadoutText;
+    };
+    const QString normal = inspect(FRAME_PIXEL.center());
+    CHECK(normal.contains(QStringLiteral(", 1.000)")) == true);
+    CHECK(normal.contains(QStringLiteral("steps")) == true);
+
+    // The same field and pixel with a budget of one step: the click names the unfinished march and its repair.
+    REQUIRE(EditComponent(reopened,
+                          id,
+                          component,
+                          {{QStringLiteral("maximumSteps"), 1}, {QStringLiteral("excludeDiffraction"), false}},
+                          error) == true);
+    ShowScene(preview, LoadScene(reopened));
+    const QString failed = inspect(FRAME_PIXEL.center());
+    CHECK(failed.contains(QStringLiteral("March unfinished after 1 steps")) == true);
+    CHECK(failed.contains(QStringLiteral("raise Maximum steps")) == true);
+
+    // A transform edit keeps the selected source, and removing the boundary statement keeps the field in the scene.
+    REQUIRE(EditComponent(reopened, id, transform, {{QStringLiteral("y"), 0.25}}, error) == true);
+    REQUIRE(EditComponent(reopened, id, component, {{QStringLiteral("maximumSteps"), 64}}, error) == true);
+    scene = LoadScene(reopened);
+    REQUIRE(scene.DistanceFields.size() == 1);
+    CHECK(scene.DistanceFields.constFirst().Instance.SourceId == saved.Instance.SourceId);
+    CHECK(scene.DistanceFields.constFirst().Instance.IsBoundaryExcluded == false);
+    ShowScene(preview, scene);
+    CHECK(inspect(FRAME_PIXEL.center()).contains(QStringLiteral(", 1.000)")) == true);
+#ifdef LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE
+    struct GraphCase final
+    {
+        const char* Package;
+        // Without a declaration, no record establishes what the shadow ray of a graph meets.
+        renderer::SceneParticipation Blocker;
+    };
+    for (const GraphCase& graph :
+         {GraphCase{LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE, renderer::SceneParticipation::Unknown},
+          GraphCase{LUDUS_EDITOR_MIXED_GEOMETRY_DECLARED_FIXTURE, renderer::SceneParticipation::Covered}})
+    {
+        DYNAMIC_SECTION("The Mixed geometry template marches it and names the missing edge model: " << graph.Package)
+        {
+            REQUIRE(preview.Start() == true);
+            if (preview.AdmitOffscreenDevice() == false)
+            {
+                SKIP("[capability-unavailable:compute-storage] No offscreen viewport GPU adapter");
+            }
+            tests::ViewportProjectGraph project;
+            constexpr foundation::int32 TIMEOUT_MILLISECONDS = 120000;
+            const bool hasPresented = project.Present(preview,
+                                                      QString::fromUtf8(graph.Package),
+                                                      false,
+                                                      QSize(VIEW_PIXELS, VIEW_PIXELS),
+                                                      TIMEOUT_MILLISECONDS,
+                                                      error);
+            INFO(error.toStdString());
+            REQUIRE(hasPresented == true);
+            const RenderGraphPreview* graphOrNull = project.GetWorkspace().GetPreviewOrNull();
+            REQUIRE(graphOrNull != nullptr);
+            renderer::WorldFeatureSupport support = renderer::WorldFeatureSupport::NotRendered;
+            REQUIRE(graphOrNull->GetWorldFeatureSupport(renderer::WorldFeature::DistanceFields, support) == true);
+            CHECK(support == renderer::WorldFeatureSupport::Approximated);
+            QVector<RenderGraphParticipationRow> rows;
+            REQUIRE(graphOrNull->GetObjectParticipation(renderer::SceneExtraction::Drawing, id, rows) == true);
+            REQUIRE(rows.size() == static_cast<qsizetype>(content::render_graph_format::SCENE_ROLE_COUNT));
+            for (const RenderGraphParticipationRow& row : rows)
+            {
+                CAPTURE(static_cast<foundation::uint32>(row.Record.Role));
+                const bool isBoundary = row.Record.Role == content::render_graph_format::SceneRole::Boundary;
+                CHECK((row.Record.Status == renderer::SceneParticipation::Unsupported) == isBoundary);
+                const bool isBlocker = row.Record.Role == content::render_graph_format::SceneRole::Blocker;
+                CHECK((isBlocker == false || row.Record.Status == graph.Blocker));
+            }
+        }
+    }
+#endif
+    SECTION("A shape without extent is refused with the entity's name")
+    {
+        REQUIRE(EditComponent(reopened,
+                              id,
+                              component,
+                              {{QStringLiteral("halfX"), 0},
+                               {QStringLiteral("halfY"), 0},
+                               {QStringLiteral("halfZ"), 0},
+                               {QStringLiteral("radius"), 0}},
+                              error) == true);
+        const QTemporaryDir root;
+        CHECK(RenderScene::Load(root.path(), reopened, scene, error, false) == false);
+        CHECK(error.contains(QStringLiteral("Distance Field: give the Distance Field a half size")) == true);
+        CHECK(scene.DistanceFields.size() == 1);
+    }
+    SECTION("A graph without the provider is refused with the entity's name and the repair")
+    {
+        renderer::SceneShaderDiagnostics diagnostics;
+        diagnostics.FieldError = renderer::BoundedFieldError::MissingProvider;
+        const QString refused = DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported,
+                                                                     diagnostics,
+                                                                     {},
+                                                                     QStringLiteral("Pebble"));
+        CHECK(refused.contains(QStringLiteral("'Pebble'")) == true);
+        CHECK(refused.contains(QStringLiteral("add \"Field\"")) == true);
     }
 }
 

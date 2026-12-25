@@ -24,10 +24,11 @@ enum class WorldFeature : foundation::uint8
     CloudLayer,
     /// Analytic spheres and unbounded planes of the World.
     AnalyticSurfaces,
-    VoxelGrids, ///< Cooked grids drawn by v2 queries.
+    VoxelGrids,     ///< Cooked grids drawn by v2 queries.
+    DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 6;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 7;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -127,8 +128,21 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Approximation = "Cells are opaque. Emission is visible to continuation rays without a light proposal. Raster "
                          "passes omit the grid.",
     };
+    constexpr WorldFeatureDescription DISTANCE_FIELDS
+    {
+        .Name = "Distance fields",
+        .Function = "TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)",
+        .Callback = "Add \"Field\" to scene_interface.scene_query_providers in the shader manifest and trace with "
+                    "interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too.",
+        .Omission = "The World's distance fields are not drawn.",
+        .Approximation = "Interface v2 queries march them within each field's step budget, with constant opaque "
+                         "materials; a march that runs out is a failed query, not a miss. They supply no diffracting "
+                         "edges, and raster passes of the same graph omit them.",
+    };
     switch (feature)
     {
+        case WorldFeature::DistanceFields:
+            return DISTANCE_FIELDS;
         case WorldFeature::AtmosphereSky:
             return ATMOSPHERE_SKY;
         case WorldFeature::AerialPerspective:

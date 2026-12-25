@@ -817,7 +817,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), [**Voxel Grid**](#place-a-voxel-grid), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**](#place-analytic-surfaces), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1273,10 +1273,46 @@ collide in Play.
 5. Save and reopen the World. Click the same cell again to inspect it. The
    World stores the asset path and placement. The label belongs to the current pick.
 
-The template displays base color plus emission. See
+The template displays base color plus emission. Surfaces that the World's first
+directional light does not reach are darker. See
 [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids) for query
 limits and material behavior. Raster and Play omit the **Voxel Grid** component.
 To draw voxels there, [import the source file as meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world).
+
+### Place a distance field
+
+A distance field is a rounded box without a mesh. Rays find its surface by
+marching a signed distance within a limited number of steps.
+
+1. Choose **Add World Preset → Distance Field**. The new box is 1.2 m wide,
+   including its rounding, and rests on the origin.
+2. Move, turn or scale it with the viewport handles or Transform. The three scales
+   may differ.
+3. Edit the half sizes, **Rounding**, colour, **Metallic** and **Roughness** in the
+   **Distance Field** component, then choose **Apply Changes**. Set all three half
+   sizes to 0 for a ball.
+4. Use the **Mixed geometry** ray template for the viewport.
+5. Click the object. The label shows the distance from the camera, the front
+   normal, the steps the march took and the source identity. The identity stays
+   the same when you move the object or save and reopen the World.
+
+If the label says **March unfinished**, the ray used up its steps before it
+reached the surface. Raise **Maximum steps**. If it says that there is no normal,
+the object is too thin at that point. Raise **Rounding** or a half size.
+
+**Exclude from diffraction** is on for a new object. It states that the object
+supplies no diffracting edges, because no edge model for distance fields exists.
+Turn it off and choose **Show Render Participation** on the object. The Boundary
+row then reads **Unsupported** and names the missing model. The object still casts
+shadows. For the Blocker row to read **Covered** instead of **Unknown**, right-click
+the graph's Scene node, choose **Scene Domains → Declare Used Roles**, and build.
+
+A Distance Field needs its own entity, without Renderable, Terrain, Aperture,
+Absorbing Medium, Voxel Grid, Analytic Surface or imported geometry. A World holds
+at most 64 of them. The built-in Raster view and Play omit them, and they do not
+collide. See
+[Trace bounded distance fields](render-graph-authoring.md#trace-bounded-distance-fields)
+for the convergence and failure rules.
 
 ### Absorbing media
 

@@ -58,6 +58,33 @@
 #define MIXED_VOXEL_EXCLUDE 9
 #define MIXED_VOXEL_CORRUPT 10
 
+// In the Field configuration these slots probe bounded distance fields (issue 3686). mixed_query_scene.h places them:
+//
+// - room: crosses the floor plane and the covered masked triangle, with semi-extents 0.6, 0.4 and 1 around
+//   (-2, -2, 0.5).
+// - shade: radius 1.5 around (6, -20, 6), behind every camera, between the directional light and (6, 0, 0).
+// - exhausted: below the floor around (0, -6, -5), with a budget of two steps.
+// - sheet: below the floor in y = -6 around x = 4, without thickness.
+//
+// Fields below the floor never meet a path sample.
+#define MIXED_FIELD_OUTSIDE 0               // closest and record: the room field, before the mesh it crosses
+#define MIXED_FIELD_BESIDE 1                // closest: just past the field's tangent face, the mesh behind it
+#define MIXED_FIELD_GRAZING 2               // closest: just inside that face
+#define MIXED_FIELD_CORNER 3                // closest: a rounded corner under uneven scale
+#define MIXED_FIELD_INSIDE 4                // closest: from inside the field, back face
+#define MIXED_FIELD_FLOOR 5                 // closest: the floor beside the field that crosses it
+#define MIXED_FIELD_EXCLUDED 6              // closest: OUTSIDE with the field excluded; the mesh inside it
+#define MIXED_FIELD_SPAWN_OUTSIDE 7         // closest: SpawnInteractionRay away from the field, never the field
+#define MIXED_FIELD_CORRUPT 8               // a field record whose position is off the surface
+#define MIXED_FIELD_EXHAUSTED 9             // closest: the budget runs out in front of the back plane
+#define MIXED_FIELD_EXHAUSTED_VISIBILITY 10 // visibility: nothing else on the segment
+#define MIXED_FIELD_EXHAUSTED_BLOCKED 11    // visibility: the back plane blocks whatever the march would find
+#define MIXED_FIELD_SHEET 12                // closest: a hit without a normal
+#define MIXED_FIELD_SHEET_VISIBILITY 13     // visibility: the sheet still blocks
+#define MIXED_FIELD_SHADOW_OFFSCREEN 14     // TestInteractionVisibility: the shade field shadows the floor
+#define MIXED_FIELD_LIT 15                  // TestInteractionVisibility: the same light where no field is
+#define MIXED_FIELD_COUNT 16
+
 // MixedQueryCaseRecord.Diagnostics.y when the case latched no failure.
 #define MIXED_QUERY_NO_FAILURE 0xffffffffU
 
@@ -72,6 +99,10 @@
 #define MIXED_QUERY_SOURCE_TIE_HIGH 36
 #define MIXED_QUERY_SOURCE_LAMP 37
 #define MIXED_QUERY_SOURCE_FLOOR_COPY 38
+#define MIXED_QUERY_SOURCE_FIELD_ROOM 40
+#define MIXED_QUERY_SOURCE_FIELD_SHADE 41
+#define MIXED_QUERY_SOURCE_FIELD_EXHAUSTED 42
+#define MIXED_QUERY_SOURCE_FIELD_SHEET 43
 
 // Path samples: one work item per camera ray of a GRID_X by GRID_Y grid.
 #define MIXED_PATH_GRID_X 64

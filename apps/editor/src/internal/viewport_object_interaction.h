@@ -241,6 +241,7 @@ public:
     /// meshes the user sees, and a selected one still has its outline.
     void SetAnalyticSurfacesShown(bool areShown);
     void SetVoxelsShown(bool areShown);
+    void SetFieldsShown(bool areShown);
     /// Closest mesh triangle or shown analytic surface under a point; empty means background. An analytic surface it
     /// returns is described by GetAnalyticSurfacePick.
     [[nodiscard]] QString Pick(QPointF positionPixel, const QRectF& framePixel);
@@ -389,6 +390,7 @@ private:
     QByteArray mAnalyticSurfacePickIdentity;
     bool mAreAnalyticSurfacesShown = false;
     bool mAreVoxelsShown = false;
+    bool mAreFieldsShown = false;
     [[nodiscard]] bool updateTerrainBrush(QPointF positionPixel, const QRectF& outerFramePixel);
     /// Returns true when the hit became the stroke's newest point.
     [[nodiscard]] bool appendTerrainStrokePoint();

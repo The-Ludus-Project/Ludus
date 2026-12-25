@@ -153,9 +153,9 @@
       ],
       "scene_interface": {
         "version": 1,
-        "scene_query_providers": ["TriangleBvh", "Analytic", "Voxel"],
+        "scene_query_providers": ["TriangleBvh", "Analytic", "Voxel", "Field"],
         "surface_queries": 1,
-        "visibility_queries": 0
+        "visibility_queries": 1
       }
     }
   ],

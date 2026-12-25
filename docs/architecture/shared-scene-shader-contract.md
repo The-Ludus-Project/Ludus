@@ -190,13 +190,19 @@ uses all four payload words for the cell and entered face. The V1 CPU cell
 oracle checks its hierarchical traversal independently. A voxel can emit on
 a hit and has zero probability under the scene light proposal.
 
+The [bounded field provider](../development/render-graph-authoring.md#trace-bounded-distance-fields)
+([issue 3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)) marches
+rounded boxes within an authored step budget. Its codec stores the local position
+in three payload words. An exhausted march or a hit without a normal is a query
+failure, never a miss. No boundary feature model of a field exists.
+
 v2 triangle queries take their traversal from that list, whatever the pass's
 strategy, so the GPU records match the independent float64 full scan in
 `scene_query_oracle.cpp` on each strategy. Native hardware traversal and ray path
 capture of v2 queries ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)),
 Vulkan Native, D3D12 and WebGPU qualification
-([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), SDF providers
-and boundary references remain open.
+([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)) and boundary
+references remain open.
 
 ## Surface and material values
 

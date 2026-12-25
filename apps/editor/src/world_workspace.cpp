@@ -1450,6 +1450,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
                                   QStringLiteral("Voxel Grid"),
+                                  QStringLiteral("Distance Field"),
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
                                   QStringLiteral("Point Light"),

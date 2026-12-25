@@ -381,6 +381,8 @@ struct ReferenceJob final
     Array<ReferenceAnalyticSurface> AnalyticSurfaces;
     /// Frozen v2 grid descriptors and packed hierarchy words. No borrowed input survives Update.
     Array<math::Vector4> VoxelWords;
+    /// Packed bounded fields with their directory word first, or empty; stored after the voxel words.
+    Array<math::Vector4> FieldWords;
     EnvironmentData* EnvironmentOrNull = nullptr;
     ReferenceSky Sky;
     /// Admitted copy of Description.MediumOrNull, which the job keeps null; empty for vacuum.

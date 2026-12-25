@@ -211,10 +211,10 @@ if(NOT EMSCRIPTEN)
     configure_file("${scene_query_v2_source}/main.lushader.json.in" "${scene_query_v2_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_scene_query_v2
         MANIFEST "${scene_query_v2_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
-    # One path tracer over triangles, analytic spheres and unbounded planes (issue 3684), cooked with the triangle BVH
-    # and with the full scan. Only scene_query_providers differs between the two packages.
+    # One path tracer over triangles, analytic surfaces, voxels and distance fields (issues 3684 and 3686), cooked with
+    # the triangle BVH and with the full scan. Only scene_query_providers differs between the two packages.
     set(mixed_query_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/mixed_query")
-    set(mixed_query_providers_bvh "[\"TriangleBvh\", \"Analytic\", \"Voxel\"]")
+    set(mixed_query_providers_bvh "[\"TriangleBvh\", \"Analytic\", \"Voxel\", \"Field\"]")
     set(mixed_query_providers_scan "[\"TriangleScan\", \"Analytic\"]")
     foreach(mixed_query_variant IN ITEMS bvh scan)
         set(mixed_query_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/mixed_query_${mixed_query_variant}")

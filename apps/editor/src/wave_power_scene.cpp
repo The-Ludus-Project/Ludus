@@ -156,6 +156,11 @@ QString ExtractScreen(const RenderScene& scene, Screen& outScreen)
         return QStringLiteral("Disable the analytic surface '%1'. This budget propagates light between meshes only.")
             .arg(scene.AnalyticSurfaces.constFirst().Name);
     }
+    if (scene.DistanceFields.isEmpty() == false)
+    {
+        return QStringLiteral("Disable the distance field '%1'. This budget propagates light between meshes only.")
+            .arg(scene.DistanceFields.constFirst().Name);
+    }
     const graphics::renderer::DirectLight& light = scene.AuthoredLights.Lights[0];
     if (scene.AuthoredLights.Count != 1 || scene.AuthoredLights.Dropped != 0 ||
         light.Kind != graphics::renderer::LightKind::Point || light.Intensity <= 0 ||

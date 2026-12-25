@@ -309,8 +309,10 @@ Status PackGpuScene(const ReferenceJob& job,
     }
     const uint64 analyticsWide = programsWide + programWords;
     const uint64 voxelsWide = analyticsWide + uint64(job.AnalyticSurfaces.GetSize()) * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
-    // A Voxel kernel can also render a scene with no grids. It reads a zero-count descriptor there.
-    const uint64 sizeWide = voxelsWide + math::Max(job.VoxelWords.GetSize(), usize{1});
+    // A Voxel kernel can also render a scene with no grids. It reads a zero-count descriptor there. The same word leads
+    // to the bounded fields, and holds zero for a scene without them.
+    const usize voxelWords = math::Max(job.VoxelWords.GetSize(), usize{1});
+    const uint64 sizeWide = voxelsWide + voxelWords + job.FieldWords.GetSize();
     if (sizeWide > ~uint32{0})
     {
         return Status::CapacityExceeded;
@@ -628,6 +630,13 @@ Status PackGpuScene(const ReferenceJob& job,
     for (usize i = 0; i < job.VoxelWords.GetSize(); ++i)
     {
         data[static_cast<usize>(voxelsWide) + i] = job.VoxelWords[i];
+    }
+    static_assert(LUDUS_FIELD_DIRECTORY_COMPONENT == 2U);
+    data[static_cast<usize>(voxelsWide)].Z =
+        GpuBits(job.FieldWords.IsEmpty() == true ? 0U : static_cast<uint32>(voxelWords));
+    for (usize i = 0; i < job.FieldWords.GetSize(); ++i)
+    {
+        data[static_cast<usize>(voxelsWide) + voxelWords + i] = job.FieldWords[i];
     }
     for (usize i = 0; i < job.AnalyticSurfaces.GetSize(); ++i)
     {

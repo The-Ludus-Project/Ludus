@@ -1,0 +1,124 @@
+{
+  "id": "distanceField",
+  "label": "Distance Field",
+  "help": "Rounded box given by a signed distance instead of a mesh. The Transform places it, with any nonzero scale. Only render graphs that trace rays with the Field scene query provider draw it, such as Mixed geometry; raster graphs and Play omit it, and it does not collide.",
+  "required": false,
+  "properties": [
+    {
+      "id": "halfX",
+      "label": "Half width",
+      "type": "number",
+      "default": 0.5,
+      "help": "Half the box's width before rounding, in local units.",
+      "unit": "",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "id": "halfY",
+      "label": "Half height",
+      "type": "number",
+      "default": 0.5,
+      "help": "Half the box's height before rounding, in local units.",
+      "unit": "",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "id": "halfZ",
+      "label": "Half depth",
+      "type": "number",
+      "default": 0.5,
+      "help": "Half the box's depth before rounding, in local units.",
+      "unit": "",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "id": "radius",
+      "label": "Rounding",
+      "type": "number",
+      "default": 0.1,
+      "help": "Radius added around the box, in local units. With every half size at 0 it is a ball.",
+      "unit": "",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "id": "maximumSteps",
+      "label": "Maximum steps",
+      "type": "integer",
+      "default": 64,
+      "help": "Field evaluations one ray may spend here. A ray that needs more fails the pixel and is never treated as a miss. Raise it when a click in the viewport reports an unfinished march.",
+      "unit": "",
+      "min": 1,
+      "max": 256
+    },
+    {
+      "id": "enabled",
+      "label": "Enabled",
+      "type": "boolean",
+      "default": true,
+      "help": "Include this field in render graphs.",
+      "unit": ""
+    },
+    {
+      "id": "excludeDiffraction",
+      "label": "Exclude from diffraction",
+      "type": "boolean",
+      "default": true,
+      "help": "State that this object supplies no diffracting edges. No edge model for distance fields exists yet, so turning this off reports the object as Unsupported in the Boundary role. It blocks light either way.",
+      "unit": ""
+    },
+    {
+      "id": "r",
+      "label": "Red",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "g",
+      "label": "Green",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "b",
+      "label": "Blue",
+      "type": "number",
+      "default": 0.8,
+      "help": "Linear base colour.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "metallic",
+      "label": "Metallic",
+      "type": "number",
+      "default": 0,
+      "help": "Metallic fraction of the constant material.",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "roughness",
+      "label": "Roughness",
+      "type": "number",
+      "default": 0.5,
+      "help": "Perceptual roughness of the constant material.",
+      "unit": "",
+      "min": 0.045,
+      "max": 1
+    }
+  ]
+}

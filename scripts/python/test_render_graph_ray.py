@@ -1020,12 +1020,14 @@ class RayPipelineTests(unittest.TestCase):
         build.validate_manifest(value)
         self.assertFalse(ray.has_analytic_queries(interface))
         for accepted in (['TriangleBvh'], ['TriangleScan'], ['TriangleBvh', 'Analytic'], ['Analytic', 'TriangleBvh'],
-                         ['TriangleScan', 'Analytic'], ['TriangleBvh', 'Voxel'], ['Analytic', 'TriangleScan', 'Voxel']):
+                         ['TriangleScan', 'Analytic'], ['TriangleBvh', 'Voxel'], ['Analytic', 'TriangleScan', 'Voxel'],
+                         ['TriangleBvh', 'Field'], ['TriangleBvh', 'Analytic', 'Voxel', 'Field']):
             with self.subTest(accepted=accepted):
                 interface['scene_query_providers'] = accepted
                 build.validate_manifest(value)
                 self.assertEqual(ray.has_analytic_queries(interface), 'Analytic' in accepted)
                 self.assertEqual(ray.has_voxel_queries(interface), 'Voxel' in accepted)
+                self.assertEqual(ray.has_field_queries(interface), 'Field' in accepted)
         interface['requires_voxel_light_proposal'] = True
         with self.assertRaises(ToolingError) as caught:
             build.validate_manifest(value)
@@ -1033,7 +1035,8 @@ class RayPipelineTests(unittest.TestCase):
         self.assertIn('no light proposal', caught.exception.message)
         del interface['requires_voxel_light_proposal']
         for rejected in ([], ['Analytic'], ['TriangleBvh', 'TriangleScan'], ['Analytic', 'TriangleBvh', 'Analytic'],
-                         ['Voxel', 'TriangleScan'], ['TriangleBvh', 'Sphere'], ['trianglebvh'], 'TriangleBvh', [1], None):
+                         ['Voxel', 'TriangleScan'], ['Field', 'TriangleBvh'], ['TriangleBvh', 'Field', 'Voxel'],
+                         ['Field'], ['TriangleBvh', 'Sphere'], ['trianglebvh'], 'TriangleBvh', [1], None):
             with self.subTest(rejected=rejected):
                 interface['scene_query_providers'] = rejected
                 with self.assertRaises(ToolingError) as caught:
@@ -1072,6 +1075,11 @@ class RayPipelineTests(unittest.TestCase):
             # Order is a macro only: the graph's own functions are the same text in every variant.
             self.assertEqual(wrap(['Analytic', 'TriangleBvh']), mixed.replace(analytic, analytic + first))
             self.assertEqual(wrap(['TriangleScan', 'Analytic']), scan + mixed)
+            field = '#define LUDUS_SCENE_QUERY_FIELD_PROVIDER 1\n'
+            fields = 'SCENE_REPRESENTATION_TRIANGLES | SCENE_REPRESENTATION_FIELD'
+            marched = wrap(['TriangleBvh', 'Field'])
+            self.assertEqual(marched.count(fields), 1)
+            self.assertEqual(marched.replace(fields, 'SCENE_REPRESENTATION_TRIANGLES'), field + absent)
 
     def test_scene_pipeline_adapts_legacy_stages_without_project_helpers(self):
         value = json.loads((FIXTURE / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
@@ -1422,7 +1430,8 @@ class RayCompilerAcceptance(unittest.TestCase):
 
     def test_analytic_provider_marks_the_runtime_package(self):
         from test_render_graph_authoring import parse_runtime
-        for providers in (['TriangleBvh'], ['Analytic', 'TriangleScan'], ['TriangleBvh', 'Analytic', 'Voxel']):
+        for providers in (['TriangleBvh'], ['Analytic', 'TriangleScan'], ['TriangleBvh', 'Analytic', 'Voxel'],
+                          ['TriangleBvh', 'Field']):
             with self.subTest(providers=providers), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / 'source'
@@ -1445,6 +1454,9 @@ class RayCompilerAcceptance(unittest.TestCase):
                 execution.emit_runtime(str(package), root / 'graph.h', name='Graph', configuration='Default')
                 header = (root / 'graph.h').read_text()
                 self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in header)
+                has_field = 'Field' in providers
+                self.assertEqual(has_field, parsed['scene_resources'] & execution.SCENE_RESOURCE_FIELD_QUERIES != 0)
+                self.assertEqual(has_field, 'result.HasFieldQueries = true;' in header)
                 self.assertEqual('Voxel' in providers, 'result.HasVoxelQueries = true;' in header)
                 self.assertEqual('Voxel' in providers,
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_VOXEL_QUERIES != 0)

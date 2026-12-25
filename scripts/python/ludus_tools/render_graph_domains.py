@@ -14,17 +14,22 @@ from . import render_graph_ray as ray
 
 # Roles and classes in code order; mirrors render_graph_format::SceneRole and SceneClass (scene_domains.h).
 ROLES = ('receiver', 'blocker', 'surface', 'boundary')
-CLASSES = ('Opaque', 'Masked', 'Transparent', 'Analytic', 'Voxel')
+CLASSES = ('Opaque', 'Masked', 'Transparent', 'Analytic', 'Voxel', 'Field')
+# Classes whose bits are packed by role at the start of a word: every class before Field, whose bits follow the flags.
+PACKED_CLASS_COUNT = 5
 # Classes that a ray technique serves only through the scene query provider of the same name.
-PROVIDER_CLASSES = (ray.ANALYTIC_QUERY_PROVIDER, ray.VOXEL_QUERY_PROVIDER)
+PROVIDER_CLASSES = (ray.ANALYTIC_QUERY_PROVIDER, ray.VOXEL_QUERY_PROVIDER, ray.FIELD_QUERY_PROVIDER)
 ROLE_MEANINGS = {
     'receiver': 'surfaces the camera sees directly',
     'blocker': 'occluders of shadow and visibility tests',
     'surface': 'surfaces that reflected and continued paths hit',
     'boundary': 'edges that diffract',
 }
-APPROXIMATE_SHIFT = len(ROLES) * len(CLASSES)
+# Classes that supply no role until a model exists for it. A diffracting edge needs a feature model that fields lack.
+UNMODELLED_CLASSES = {'boundary': (ray.FIELD_QUERY_PROVIDER,)}
+APPROXIMATE_SHIFT = len(ROLES) * PACKED_CLASS_COUNT
 UNPROVED_SHIFT = APPROXIMATE_SHIFT + len(ROLES)
+FIELD_CLASS_SHIFT = UNPROVED_SHIFT + len(ROLES)
 # Bit of the intent word that marks a role as declared; the same position as the service word's approximate bit.
 DECLARED_SHIFT = APPROXIMATE_SHIFT
 # A camera ray uses one surface query; a pass that traces its own needs another to continue the path.
@@ -46,7 +51,9 @@ def validate(domains, where, graph):
 
 
 def _bit(role, name):
-    return 1 << (ROLES.index(role) * len(CLASSES) + CLASSES.index(name))
+    if name == ray.FIELD_QUERY_PROVIDER:
+        return 1 << (FIELD_CLASS_SHIFT + ROLES.index(role))
+    return 1 << (ROLES.index(role) * PACKED_CLASS_COUNT + CLASSES.index(name))
 
 
 def intent_word(domains):
@@ -97,7 +104,8 @@ def _ray_service(operation, technique):
             service['boundary'] = dict(unproved)
         return service
     exact = {'classes': ['Opaque'] + (['Analytic'] if ray.has_analytic_queries(interface) else []) +
-             (['Voxel'] if ray.has_voxel_queries(interface) else []), 'quality': 'Exact'}
+             (['Voxel'] if ray.has_voxel_queries(interface) else []) +
+             (['Field'] if ray.has_field_queries(interface) else []), 'quality': 'Exact'}
     service = {}
     if has_camera_rays:
         service['receiver'] = dict(exact)
@@ -123,13 +131,21 @@ def _location(scene):
 def check(plan, build):
     """Reject a declaration that names a class no pass serves, or excludes a class a pass still draws or traces.
 
-    A class only an Unproved role could serve is accepted: the build cannot tell, so the runtime reports it unknown.
+    A class only an Unproved role could serve is accepted: the build cannot tell, so the runtime reports it unknown. A
+    class without a model for the role is rejected whatever the passes do, because none of them can supply it.
     """
     scene = plan.get('scene_domains')
     if scene is None:
         return
     passes = [operation for operation in plan['passes'] if 'scene_service' in operation]
     for role, intended in scene['domains'].items():
+        for name in UNMODELLED_CLASSES.get(role, ()):
+            if name in intended:
+                build.fail('SceneDomain', scene['id'],
+                           f"missing {role} coverage. The Scene includes {name} objects as {ROLE_MEANINGS[role]}, but "
+                           f"distance fields have no edge feature model, so no pass can supply their edges. Remove {name} "
+                           f"from the Scene's {role.title()} role; the fields keep blocking light in the Blocker role. "
+                           f"Use a mesh where edges must diffract.", location=_location(scene))
         records = [(operation, operation['scene_service'][role]) for operation in passes
                    if role in operation['scene_service']]
         is_unproved = any(record['quality'] == 'Unproved' for _, record in records)

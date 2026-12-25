@@ -9,6 +9,7 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
 #include <ludus/graphics/rhi/raster.h>
@@ -153,6 +154,12 @@ struct SceneShaderInputs final
     // Like AnalyticSurfaces, keep omitted trailing fields warning-clean in aggregate callers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const VoxelInstance> Voxels{};
+    /// Bounded distance fields, at most MAX_BOUNDED_FIELDS, marched by packages that declare the "Field" scene query
+    /// provider (RenderGraphPrograms::HasFieldQueries). A graph that traces rays without it rejects the scene with
+    /// RenderGraphSceneRejection::FieldProvider; a graph without ray passes omits them and reports
+    /// WorldFeature::DistanceFields. They enter neither the triangle BVH nor the scene bounds. Copied on update.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const BoundedField> Fields{};
     /// Members still streaming, at most format::MAX_ITEMS, each with a nonzero SourceId that no item uses. Only
     /// participation reports read them. A caller that promises revisions changes Instances when this list changes.
     /// Copied on update.
@@ -185,6 +192,8 @@ struct SceneShaderDiagnostics final
     /// First problem with an analytic surface; ErrorSourceId names the surface and ErrorMaterial its material. Under
     /// DiagnosticColor a material problem draws the error material and keeps this value.
     AnalyticSurfaceError AnalyticError = AnalyticSurfaceError::None;
+    /// First problem with a bounded field, reported as AnalyticError reports one with an analytic surface.
+    BoundedFieldError FieldError = BoundedFieldError::None;
 };
 struct RenderGraphSceneDescription;
 } // namespace ludus::graphics::renderer

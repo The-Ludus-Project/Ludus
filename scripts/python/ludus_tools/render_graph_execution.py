@@ -545,6 +545,8 @@ SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16
 # The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers).
 SCENE_RESOURCE_ANALYTIC_QUERIES = 32
 SCENE_RESOURCE_VOXEL_QUERIES = 64
+# The package declares the "Field" scene query provider.
+SCENE_RESOURCE_FIELD_QUERIES = 128
 RESOURCE_FIELD_COUNT = 9
 RESOURCE_RECORD_BYTES = RESOURCE_FIELD_COUNT * 4
 PASS_RECORD_BYTES = 26 * 4
@@ -904,6 +906,8 @@ def _runtime_contents(path, configuration, dropped_exports=()):
     has_aerial_perspective = uses_scene_slot(ray.AERIAL_PERSPECTIVE_SLOT, 'aerial_perspective')
     has_voxel_queries = ray.TECHNIQUE in selected_techniques and any(
         recipe.get('voxel_queries', False) for recipe in ray_recipes)
+    has_field_queries = ray.TECHNIQUE in selected_techniques and any(
+        recipe.get('field_queries', False) for recipe in ray_recipes)
     has_analytic_queries = ray.TECHNIQUE in selected_techniques and any(
         recipe.get('analytic_queries', False) for recipe in ray_recipes)
     failure_profiles = {any(entry['binding'] == ray.FAILURE_SLOT for entry in item['descriptor']['interface']['entries'])
@@ -940,7 +944,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
                 and recipe.get('clustered_deferred', False)]
     can_refine = bool(deferred) and all(recipe.get('point_shadow_face_refinement', False) for recipe in deferred)
     return {'clustered_deferred': bool(deferred), 'point_shadow_face_refinement': can_refine,
-            'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'analytic_queries': has_analytic_queries, 'voxel_queries': has_voxel_queries, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
+            'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'analytic_queries': has_analytic_queries, 'voxel_queries': has_voxel_queries, 'field_queries': has_field_queries, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
             'cameras': cameras, 'camera_targets': camera_targets, 'artifacts': artifacts,
             'uniform_values': value_count, 'bindings': bindings, 'blocks': blocks, 'fields': fields,
             'storage_buffers': storage_buffers, 'uniform_interface': uniform_interface,
@@ -1178,6 +1182,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.HasAerialPerspective = true;')
     if contents.get('voxel_queries', False):
         lines.append('    result.HasVoxelQueries = true;')
+    if contents.get('field_queries', False):
+        lines.append('    result.HasFieldQueries = true;')
     if contents.get('analytic_queries', False):
         lines.append('    result.HasAnalyticQueries = true;')
     # Generated headers always link the current ray kernel, which dispatches the uniform's tile region.
@@ -1403,6 +1409,7 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                 (SCENE_RESOURCE_ATMOSPHERE_SKY if contents.get('atmosphere_sky', False) else 0) |
                 (SCENE_RESOURCE_AERIAL_PERSPECTIVE if contents.get('aerial_perspective', False) else 0) |
                 (SCENE_RESOURCE_VOXEL_QUERIES if contents.get('voxel_queries', False) else 0) |
+                (SCENE_RESOURCE_FIELD_QUERIES if contents.get('field_queries', False) else 0) |
                 (SCENE_RESOURCE_ANALYTIC_QUERIES if contents.get('analytic_queries', False) else 0))
     data += u32(*contents.get('capture_warmup_samples', [0] * ray.MAX_RAY_PROGRAMS))
     keys = sorted(contents.get('recipe_keys', []),

@@ -1,0 +1,337 @@
+#include "scene_query_layout.luslh"
+#include "scene_shader_layout.luslh"
+#include "renderer_gpu_preview_layout.luslh"
+#include "foundation_math.luslh"
+extern slang
+{
+    struct SceneContext
+    {
+        uint32 Version;
+        uint32x2 Generation;
+        uint32 Representations;
+    };
+    struct Ray
+    {
+        float32x3 OriginWorld;
+        float32 MinDistanceWorld;
+        float32x3 DirectionWorld;
+        float32 MaxDistanceWorld;
+    };
+    enum class SceneMaterialKind : uint32
+    {
+        Assigned = 0,
+        Default = 1,
+        Error = 2,
+    };
+    static const uint32 SCENE_INVALID_INDEX;
+    float32x4 SceneValue(uint32 index);
+    uint32x4 LoadSceneAnalyticHeader(SceneContext scene);
+    bool IsSceneTieKeyBefore(uint32x4 candidate, uint32x4 chosen);
+};
+
+#pragma once
+// Bounded signed-distance fields of the scene and the "Field" provider of scene query interface v2 (scene_query.slang
+// includes this file). A field is a rounded box under an affine transform; bounded_field.hpp owns its description and
+// bounded_field.cpp runs the same march in binary64. Every query clips the ray to each field's bounds and marches what
+// is left within the field's authored step budget.
+//
+// Rules. The ray parameter is the world distance, so a step is conservative under any affine map. A march converges
+// where the field falls below its tolerance: LUDUS_FIELD_TOLERANCE_WORLD metres, or the rounding of the coordinates
+// that enter it if that is larger. A ray that starts inside hits the far side. A march that runs out of steps answers
+// nothing: it reports the distance up to which the ray is certified clear and never becomes a miss.
+//
+// Thanks to John C. Hart, "Sphere Tracing: A Geometric Method for the Antialiased Ray Tracing of Implicit Surfaces",
+// The Visual Computer 12 (1996), pp. 527-545, https://doi.org/10.1007/s003710050084, for bounding each step by the
+// field's Lipschitz constant, and to Inigo Quilez, "Distance functions",
+// https://iquilezles.org/articles/distfunctions/, for the exact rounded-box distance. Ludus steps farther than Hart: a
+// rounded box is convex, so the field along a ray is convex and its tangent reaches zero no later than the field does.
+// That tangent step is never shorter than the Lipschitz step, converges on a tangent ray, and a rising field proves a
+// miss. An evaluator that is not convex must use the Lipschitz step alone.
+
+/// One bounded field (graphics::renderer::BoundedField). The rows map a world offset from OriginWorld to field space and
+/// a field position to a world offset from OriginWorld.
+struct SceneField
+{
+    uint32 InstanceIndex;
+    uint32x2 SourceId;
+    float32x3 OriginWorld; ///< World position of the local origin, in metres.
+    float32x3x3 WorldToLocal;
+    float32x3x3 LocalToWorld;
+    float32x3 HalfExtentLocal; ///< Half extents before rounding, in field units.
+    float32 RadiusLocal; ///< Rounding radius outside HalfExtentLocal, in field units.
+    float32 ToleranceLocal; ///< Base convergence tolerance in field units, before a ray's own rounding.
+    float32 UnitLengthWorld; ///< Upper bound of the world length of a unit field vector, in metres.
+    uint32 MaximumSteps; ///< Field evaluations one query may spend on this field.
+    uint32 MaterialIndex; ///< GetMaterial index.
+    uint32 SourceMaterialIndex; ///< Material in the submitted scene material table.
+    SceneMaterialKind MaterialKind;
+    bool IsValid; ///< False when the index is not below GetSceneFieldCount; every other field is then zero.
+};
+/// The value and outward unit gradient of a field at a local position.
+struct SceneFieldSample
+{
+    float32 DistanceLocal; ///< Signed distance to the solid in field units, negative inside.
+    float32x3 GradientLocal; ///< One of the candidates where the field has several, such as on a sharp edge.
+};
+/// The answer of the field provider before its interaction is reconstructed.
+struct SceneFieldHit
+{
+    uint32 Index; ///< GetSceneField index, or SCENE_INVALID_INDEX without a certified hit.
+    float32 DistanceWorld;
+    float32x3 PointLocal; ///< Position on the surface, in field units.
+    bool IsUndecided; ///< A march ran out of steps. A closest answer nearer than UndecidedWorld still holds.
+    float32 UndecidedWorld; ///< Distance up to which every exhausted march had certified the ray clear.
+};
+
+// The directory's offset, field count and first instance; zero count for a scene without fields.
+uint32x3 LoadSceneFieldDirectory(SceneContext scene)
+{
+    uint32x4 analytic = LoadSceneAnalyticHeader(scene);
+    if (analytic.w == 0)
+        return uint32x3(0);
+    uint32 voxels = analytic.w + analytic.z * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
+    uint32 offset = asuint(SceneValue(voxels)[LUDUS_FIELD_DIRECTORY_COMPONENT]);
+    if (offset == 0)
+        return uint32x3(0);
+    return uint32x3(voxels + offset, asuint(SceneValue(voxels + offset).xy));
+}
+SceneField LoadSceneField(uint32x3 directory, uint32 index)
+{
+    SceneField result = void;
+    uint32 base = directory.x + 1 + index * LUDUS_FIELD_WORDS;
+    float32x4 inverseX = SceneValue(base);
+    float32x4 inverseY = SceneValue(base + 1);
+    float32x4 inverseZ = SceneValue(base + 2);
+    float32x4 rowX = SceneValue(base + LUDUS_FIELD_TO_WORLD_WORD);
+    float32x4 rowY = SceneValue(base + LUDUS_FIELD_TO_WORLD_WORD + 1);
+    float32x4 rowZ = SceneValue(base + LUDUS_FIELD_TO_WORLD_WORD + 2);
+    float32x4 march = SceneValue(base + LUDUS_FIELD_MARCH_WORD);
+    uint32x4 source = asuint(SceneValue(base + LUDUS_FIELD_SOURCE_WORD));
+    result.InstanceIndex = directory.z + index;
+    result.SourceId = source.xy;
+    result.OriginWorld = float32x3(rowX.w, rowY.w, rowZ.w);
+    result.WorldToLocal = float32x3x3(inverseX.xyz, inverseY.xyz, inverseZ.xyz);
+    result.LocalToWorld = float32x3x3(rowX.xyz, rowY.xyz, rowZ.xyz);
+    result.HalfExtentLocal = float32x3(inverseX.w, inverseY.w, inverseZ.w);
+    result.RadiusLocal = march.x;
+    result.ToleranceLocal = march.y;
+    result.UnitLengthWorld = march.z;
+    result.MaximumSteps = asuint(march.w);
+    result.MaterialIndex = source.z;
+    result.SourceMaterialIndex = source.w;
+    result.MaterialKind = SceneMaterialKind(asuint(SceneValue(base + LUDUS_FIELD_MATERIAL_KIND_WORD).x));
+    result.IsValid = true;
+    return result;
+}
+/// Number of bounded fields the scene holds, whatever representations the pass admits. Constant for one scene
+/// generation.
+uint32 GetSceneFieldCount(SceneContext scene)
+{
+    return LoadSceneFieldDirectory(scene).y;
+}
+/// Read bounded field index, in submission order.
+SceneField GetSceneField(SceneContext scene, uint32 index)
+{
+    uint32x3 directory = LoadSceneFieldDirectory(scene);
+    if (index >= directory.y)
+    {
+        SceneField missing = 0;
+        return missing;
+    }
+    return LoadSceneField(directory, index);
+}
+/// Evaluate a field at a position of its local space.
+SceneFieldSample EvaluateSceneField(SceneField field, float32x3 positionLocal)
+{
+    float32x3 offset = abs(positionLocal) - field.HalfExtentLocal;
+    float32x3 outside = max(offset, float32x3(0));
+    float32 outsideLength = length(outside);
+    float32 nearest = max(offset.x, max(offset.y, offset.z));
+    float32x3 magnitude = offset.x == nearest ? float32x3(1, 0, 0)
+        : offset.y == nearest ? float32x3(0, 1, 0)
+        : float32x3(0, 0, 1);
+    if (outsideLength > 0)
+        magnitude = outside / outsideLength;
+    SceneFieldSample result = void;
+    result.DistanceLocal = outsideLength + min(nearest, 0) - field.RadiusLocal;
+    result.GradientLocal = float32x3(positionLocal.x < 0 ? -magnitude.x : magnitude.x,
+                                     positionLocal.y < 0 ? -magnitude.y : magnitude.y,
+                                     positionLocal.z < 0 ? -magnitude.z : magnitude.z);
+    return result;
+}
+/// The outward local normal at a converged position, or false where the field does not change sign across it: a
+/// symmetric difference along the gradient must confirm at least half of its unit slope. A sheet thinner than the
+/// convergence tolerance has no normal, although it still blocks.
+bool TryGetSceneFieldNormal(SceneField field, float32x3 positionLocal, out float32x3 normalLocal)
+{
+    normalLocal = float32x3(0);
+    float32x3 gradient = EvaluateSceneField(field, positionLocal).GradientLocal;
+    float32 probe = field.ToleranceLocal * LUDUS_FIELD_NORMAL_PROBE_TOLERANCES;
+    float32 change = EvaluateSceneField(field, positionLocal + gradient * probe).DistanceLocal -
+        EvaluateSceneField(field, positionLocal - gradient * probe).DistanceLocal;
+    if ((change >= probe) == false)
+        return false;
+    normalLocal = gradient;
+    return true;
+}
+/// Stable tie key of a bounded field, in GetSceneTriangleTieKey's order. Its one local feature is zero.
+uint32x4 GetSceneFieldTieKey(SceneField field)
+{
+    return uint32x4(field.SourceId.y, field.SourceId.x, field.InstanceIndex, 0);
+}
+/// How one march ended.
+enum class SceneFieldMarch : uint32
+{
+    Miss = 0, ///< The interval is certified clear.
+    Hit = 1, ///< The march converged.
+    Undecided = 2, ///< The step budget ran out first.
+};
+/// March one field over the closed interval [ray.MinDistanceWorld, maximumDistanceWorld] to its nearest surface. For
+/// Hit, distanceWorld and positionLocal are the intersection. For Undecided, distanceWorld is the distance up to which
+/// the ray is certified clear of this field's surface.
+SceneFieldMarch MarchSceneField(SceneField field,
+                                Ray ray,
+                                float32 maximumDistanceWorld,
+                                out float32 distanceWorld,
+                                out float32x3 positionLocal)
+{
+    distanceWorld = 0;
+    positionLocal = float32x3(0);
+    float32x3 origin = field.WorldToLocal * (ray.OriginWorld - field.OriginWorld);
+    float32x3 direction = field.WorldToLocal * ray.DirectionWorld;
+    float32 speed = length(direction);
+    float32x3 extent = field.HalfExtentLocal + float32x3(field.RadiusLocal);
+    // Coordinates on the ray inside the bounds are at most this large, which bounds the rounding of every evaluation.
+    float32 reach = 2 * length(origin) + length(extent);
+    float32 tolerance = max(field.ToleranceLocal, LUDUS_FIELD_RELATIVE_ROUNDING * reach);
+    extent += float32x3(tolerance);
+    if ((speed > 0) == false)
+        return SceneFieldMarch::Miss;
+    float32 nearWorld = ray.MinDistanceWorld;
+    float32 farWorld = FLOAT32_MAX;
+    for (uint32 axis = 0; axis < 3; ++axis)
+    {
+        if (direction[axis] == 0)
+        {
+            if (abs(origin[axis]) > extent[axis])
+                return SceneFieldMarch::Miss;
+            continue;
+        }
+        float32 lower = (-extent[axis] - origin[axis]) / direction[axis];
+        float32 upper = (extent[axis] - origin[axis]) / direction[axis];
+        nearWorld = max(nearWorld, min(lower, upper));
+        farWorld = min(farWorld, max(lower, upper));
+    }
+    if ((nearWorld <= farWorld && nearWorld <= maximumDistanceWorld) == false)
+        return SceneFieldMarch::Miss;
+    float32 current = nearWorld;
+    // Everything on the ray before this distance is certified to hold no surface.
+    float32 clearWorld = nearWorld;
+    float32 side = 1;
+    SceneFieldSample sampled = EvaluateSceneField(field, origin + direction * current);
+    uint32 steps = 1;
+    bool isEvaluated = true;
+    if (sampled.DistanceLocal < -tolerance)
+    {
+        // From inside, the surface ahead is the far one. March back to it from the bounds, where the field is positive.
+        clearWorld = nearWorld - sampled.DistanceLocal / speed;
+        current = farWorld;
+        side = -1;
+        isEvaluated = false;
+    }
+    bool hasConverged = false;
+    // One turn without an evaluation precedes the others for a ray that starts outside.
+    for (uint32 turn = 0; turn <= field.MaximumSteps && hasConverged == false; ++turn)
+    {
+        if (isEvaluated == false)
+        {
+            if (steps >= field.MaximumSteps)
+                break;
+            sampled = EvaluateSceneField(field, origin + direction * current);
+            steps += 1;
+        }
+        isEvaluated = false;
+        float32 slope = dot(sampled.GradientLocal, direction) * side;
+        if (sampled.DistanceLocal > 0 && slope >= 0)
+        {
+            // The field along the ray is convex and already rising, so it never returns to zero. Marching back from the
+            // bounds cannot get here, because the ray starts inside; only lost precision could, and it decides nothing.
+            if (side > 0)
+                return SceneFieldMarch::Miss;
+            break;
+        }
+        if (sampled.DistanceLocal <= tolerance)
+        {
+            hasConverged = true;
+            continue;
+        }
+        current -= side * sampled.DistanceLocal / slope;
+        if (side > 0)
+        {
+            clearWorld = current;
+            if ((current <= farWorld && current <= maximumDistanceWorld) == false)
+                return SceneFieldMarch::Miss;
+        }
+    }
+    if (hasConverged == false)
+    {
+        distanceWorld = clearWorld;
+        return SceneFieldMarch::Undecided;
+    }
+    // One more tangent step moves a converged hit from the tolerance band to the surface, unless the ray only grazes it.
+    float32 slope = dot(sampled.GradientLocal, direction) * side;
+    if (slope < 0)
+    {
+        float32 polished = current - side * sampled.DistanceLocal / slope;
+        SceneFieldSample refined = EvaluateSceneField(field, origin + direction * polished);
+        if (polished >= ray.MinDistanceWorld && abs(refined.DistanceLocal) < abs(sampled.DistanceLocal))
+        {
+            current = polished;
+            sampled = refined;
+        }
+    }
+    if (current > maximumDistanceWorld)
+        return SceneFieldMarch::Miss;
+    distanceWorld = current;
+    positionLocal = origin + direction * current - sampled.GradientLocal * sampled.DistanceLocal;
+    return SceneFieldMarch::Hit;
+}
+// March every field over [ray.MinDistanceWorld, maximumDistanceWorld]: the closest hit with stable ties, or the first
+// one for visibility.
+SceneFieldHit
+    TraceSceneFields(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded)
+{
+    SceneFieldHit result = 0;
+    result.Index = SCENE_INVALID_INDEX;
+    float32 closestWorld = maximumDistanceWorld;
+    uint32x4 chosenKey = uint32x4(0);
+    uint32x3 directory = LoadSceneFieldDirectory(scene);
+    for (uint32 index = 0; index < directory.y; ++index)
+    {
+        if (any(uint32x2(index) == excluded) == true)
+            continue;
+        SceneField field = LoadSceneField(directory, index);
+        float32 distanceWorld;
+        float32x3 positionLocal;
+        SceneFieldMarch march = MarchSceneField(field = field, ray = ray, maximumDistanceWorld = closestWorld, distanceWorld => distanceWorld, positionLocal => positionLocal);
+        if (march == SceneFieldMarch::Undecided)
+        {
+            result.UndecidedWorld = result.IsUndecided == true ? min(result.UndecidedWorld, distanceWorld) : distanceWorld;
+            result.IsUndecided = true;
+        }
+        if (march != SceneFieldMarch::Hit)
+            continue;
+        uint32x4 key = GetSceneFieldTieKey(field);
+        if (result.Index != SCENE_INVALID_INDEX && distanceWorld == closestWorld &&
+            IsSceneTieKeyBefore(key, chosenKey) == false)
+            continue;
+        closestWorld = distanceWorld;
+        chosenKey = key;
+        result.Index = index;
+        result.DistanceWorld = distanceWorld;
+        result.PointLocal = positionLocal;
+        if (isVisibility == true)
+            return result;
+    }
+    return result;
+}
