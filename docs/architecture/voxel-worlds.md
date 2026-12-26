@@ -221,6 +221,56 @@ A failed query invalidates the run. The diagnostic plane takes another 16
 bytes per pixel. For Vulkan use `--profile spirv --validator PATH` with the
 Linux build paths. Compare runs on the same physical adapter.
 
+### V7 results on Metal
+
+Keep the ReSTIR GI baseline. The 32-frame mean reduced RMSE by 35% and
+flicker by 56%, but required 9.375 MiB of history against the 8 MiB limit.
+Guided generation used the same memory and increased both errors relative
+to the mean. Emissive cells accounted for 12.02% of baseline squared error
+on each surface, below the 50% trigger for adding emitter proposals. Neither
+candidate changes the shipping templates.
+
+Measured on a physical Apple M5, macOS 26.6 (25G72), Development build
+`18fc263cd`, 2026-12-26. Each row covers one 163-frame replay at 160 × 96.
+The machine also had other workloads running. Read these timings as
+observations at this extent. GPU timings are median / p95 in milliseconds.
+Metal pass intervals can overlap. Use the measured frame interval for the
+budget instead of summing the columns.
+
+| Surface | Variant | Frame | GPU preview transport | GPU preview image | Play composite |
+| --- | --- | ---: | ---: | ---: | ---: |
+| World | Baseline | 3.348 / 7.823 | 3.216 / 4.359 | 2.729 / 4.332 | — |
+| World | 32 frames | 3.226 / 6.196 | 2.551 / 5.245 | 2.429 / 4.230 | — |
+| World | Guided | 1.420 / 4.349 | 0.807 / 3.436 | 0.794 / 3.316 | — |
+| Play | Baseline | 3.323 / 6.237 | 3.009 / 4.708 | 2.470 / 4.555 | 2.302 / 4.425 |
+| Play | 32 frames | 2.858 / 6.166 | 2.385 / 4.277 | 2.321 / 4.403 | 2.266 / 4.749 |
+| Play | Guided | 1.431 / 4.984 | 0.845 / 3.634 | 0.809 / 3.672 | 0.777 / 3.406 |
+
+World and Play returned byte-identical linear indirect RGB and flags for
+each variant. The table applies to both. Generated is the fraction of primary
+hits that requested a new sample. The shadow region includes hits with no
+red direct contribution. The diagnostic plane used 245,760 bytes in each run.
+
+| Variant | History bytes | Generated | RMSE | Flicker | Bias | Shadow bias |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1,966,080 | 100% | 0.123683 | 0.096463 | −0.18% | −3.55% |
+| 32 frames | 9,830,400 | 100% | 0.079951 | 0.042223 | −0.52% | −2.27% |
+| Guided | 9,830,400 | 41.10% | 0.088627 | 0.043865 | −0.51% | −1.40% |
+
+Across the seven states, the largest relative RMS differences were 3.78%
+between the two 4096-path reference halves and 2.83% between the full
+reference and the CPU probes. All states met both 5% limits. These results
+cover the single-grid, one-bounce specialization and the two renderer
+entry points above. Other backends remain [open in #4241](https://github.com/The-Ludus-Project/Ludus/issues/4241).
+
+The viewport images below show frame 40 at the final camera position,
+before the sun change. Look at the noise on the floor and pillar. These
+display images include direct light. The comparison uses the linear buffer.
+
+| Baseline | 32 frames | Guided |
+| --- | --- | --- |
+| ![Baseline voxel GI](../assets/voxel/gi-baseline.png) | ![32-frame voxel GI](../assets/voxel/gi-history.png) | ![Guided voxel GI](../assets/voxel/gi-guided.png) |
+
 ## Edit in the World
 
 The Editor imports a `.vox` or voxel source into the project, places it in a
