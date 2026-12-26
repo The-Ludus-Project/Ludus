@@ -1264,6 +1264,7 @@ target_link_libraries(ludus_editor_application
         Ludus::Resources
         Ludus::FoundationParsingJson
         Ludus::Platform
+        Ludus::Input
         # Scene import, save and assembly run in process (no Python scene backend),
         # including the browser Editor's MEMFS copies.
         Ludus::SceneCook
@@ -2048,6 +2049,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/project_setup_dialog_tests.cpp
         tests/first_person_starter_tests.cpp
         tests/first_play_fixture_tests.cpp
+        tests/first_play_study_tests.cpp
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp

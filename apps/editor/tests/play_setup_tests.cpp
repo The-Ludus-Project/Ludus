@@ -32,6 +32,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -700,6 +701,57 @@ TEST_CASE("Set Up Play asks which of several spawns starts the game", "[editor][
                              PlaySetupDialog::Purpose::SetUpAndPlay);
     CHECK(vanished.CanAccept() == false);
     CHECK(vanished.GetProblemText().contains(QStringLiteral("saved spawn gone is no longer in room")) == true);
+}
+
+TEST_CASE("First Play previews Doorway without saving and commits Entrance only on explicit acceptance",
+          "[editor][play][play-start][first-play-study]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    constexpr QLatin1StringView WORLD = "first-play.world.json"_L1;
+    const QString path = project.filePath(WORLD);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
+                        path) == true);
+    const auto readWorld = [&]() {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+    const QByteArray original = readWorld();
+    const PlaySetupContext context = MakeContext(project.path(), WORLD);
+    PlaySetupDialog setup(context, {}, PlaySetupDialog::Purpose::SetUpAndPlay);
+    QComboBox* choicesOrNull = setup.findChild<QComboBox*>("playSetupSpawn"_L1);
+    QPushButton* showOrNull = setup.findChild<QPushButton*>("playSetupShowSpawn"_L1);
+    QPushButton* acceptOrNull = setup.findChild<QPushButton*>("playSetupAccept"_L1);
+    REQUIRE(choicesOrNull != nullptr);
+    REQUIRE(showOrNull != nullptr);
+    REQUIRE(acceptOrNull != nullptr);
+    QSignalSpy previews(&setup, &PlaySetupDialog::ShowSpawnRequested);
+    setup.show();
+    REQUIRE(choicesOrNull->currentIndex() == -1);
+    choicesOrNull->setCurrentIndex(choicesOrNull->findText("Doorway"_L1));
+    REQUIRE(choicesOrNull->currentData().toString() == "doorway"_L1);
+    QTest::mouseClick(showOrNull, Qt::LeftButton);
+    REQUIRE(previews.size() == 1);
+    CHECK(previews.front().at(1).toString() == "doorway"_L1);
+    CHECK(setup.isVisible() == true);
+    CHECK(QFileInfo::exists(GetStartPath(project.path())) == false);
+    CHECK(readWorld() == original);
+    const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (captures.isEmpty() == false)
+    {
+        REQUIRE(setup.grab().save(captures + "-first-play-doorway.png"_L1) == true);
+    }
+    choicesOrNull->setCurrentIndex(choicesOrNull->findText("Entrance"_L1));
+    REQUIRE(choicesOrNull->currentData().toString() == "entrance"_L1);
+    CHECK(QFileInfo::exists(GetStartPath(project.path())) == false);
+    QTest::mouseClick(acceptOrNull, Qt::LeftButton);
+    REQUIRE(setup.GetOutcome() == PlaySetupOutcome::Saved);
+    PlayStartSettings saved;
+    QString error;
+    REQUIRE(ReadPlayStartSettings(project.path(), saved, error) == PlayStartReadStatus::Ok);
+    CHECK(saved == MakeSettings(WORLD, "entrance"_L1));
+    CHECK(readWorld() == original);
 }
 
 TEST_CASE("Set Up Play explains each World it cannot start and offers Place Player Spawn", "[editor][play][play-start]")

@@ -2,8 +2,11 @@
 // how to control and stop the game. See docs/architecture/playable-world-workflow.md#follow-play-as-it-starts.
 
 #include "internal/play_progress.h"
+#include "../../first_person_player/player_bindings.h"
 #include "design_tokens.h"
 #include "internal/play_sky_controls.h"
+
+#include <ludus/input/key.h>
 
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -85,6 +88,20 @@ bool IsPlayWaitStage(PlayProgressStage stage) noexcept
            stage == PlayProgressStage::CheckingSpawn;
 }
 
+QString DescribePlayControls(bool isInViewport)
+{
+    using namespace first_person::bindings;
+    const auto label = [](input::Key key) {
+        const QString physical = QString::fromLatin1(input::DebugLabel(key));
+        return physical.startsWith(QStringLiteral("Key")) == true ? physical.sliced(QStringLiteral("Key").size())
+                                                                  : physical;
+    };
+    const QString movement = label(FORWARD) + label(LEFT) + label(BACKWARD) + label(RIGHT);
+    const QString look = isInViewport == true ? QStringLiteral("the mouse looks around")
+                                              : QStringLiteral("%1 turns on mouse look").arg(label(CAPTURE));
+    return QStringLiteral("%1 moves, %2 jumps and %3.").arg(movement, label(JUMP), look);
+}
+
 QString DescribePlayProgress(PlayProgressStage stage, const QString& world, const QString& spawn, bool isInViewport)
 {
     switch (stage)
@@ -107,14 +124,14 @@ QString DescribePlayProgress(PlayProgressStage stage, const QString& world, cons
                        : QStringLiteral("Play: waiting for the game's first frame in its own window...");
         case PlayProgressStage::Controllable:
             return isInViewport == true
-                       ? QStringLiteral("Playing %1 in the viewport. Click the viewport, then WASD moves, Space jumps "
-                                        "and the mouse looks around. Shift+F1 gives the pointer and keyboard back to "
-                                        "the editor; Stop or Shift+F6 ends the game.")
-                             .arg(world)
-                       : QStringLiteral("Playing %1 in its own window. Click the game window, then WASD moves, Space "
-                                        "jumps and Enter turns on mouse look; Escape gives the pointer back. Stop "
-                                        "here, or Shift+F6 in the editor, ends the game.")
-                             .arg(world);
+                       ? QStringLiteral("Playing %1 in the viewport. Click the viewport, then %2 Shift+F1 gives the "
+                                        "pointer and keyboard back to the editor; Stop or Shift+F6 ends the game.")
+                             .arg(world, DescribePlayControls(true))
+                       : QStringLiteral("Playing %1 in its own window. Click the game window, then %2 %3 gives the "
+                                        "pointer back. Stop here, or Shift+F6 in the editor, ends the game.")
+                             .arg(world,
+                                  DescribePlayControls(false),
+                                  QString::fromLatin1(input::DebugLabel(first_person::bindings::RELEASE)));
     }
     return {};
 }
@@ -176,6 +193,7 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
         mText->clear();
         mSkyControls->End();
         hide();
+        Q_EMIT StageShown(stage, isInViewport);
         return;
     }
     const bool isControllable = stage == PlayProgressStage::Controllable;
@@ -188,6 +206,7 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
                           : QStringLiteral("Stop starting the game and return to the editor view (Shift+F6). Cancel "
                                            "writes nothing; a World save that has already begun still finishes."));
     show();
+    Q_EMIT StageShown(stage, isInViewport);
 }
 
 QString PlayProgressNotice::BeginSessionControls(bool hasSky, bool hasClimate)
