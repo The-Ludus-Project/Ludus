@@ -1,5 +1,6 @@
 #include "internal/camera_view.h"
 #include "internal/frame_renderer.h"
+#include "internal/room_shot.h"
 #include "internal/world.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
@@ -7,6 +8,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
 #if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
 #    include "internal/readback.h"
@@ -61,7 +63,7 @@ rhi::RasterStatus WaitFor(const Gpu& gpu, Poll poll)
     }
     return rhi::RasterStatus::Pending;
 }
-RenderFrame ExtractExample(bool shouldFollowPlayer = false)
+RenderFrame ExtractExample(bool shouldFollowPlayer = false, uint64 shotTick = 0)
 {
     Session session;
     REQUIRE(session.RequestLoad(ExampleLevel()).Error == LevelError::None);
@@ -73,6 +75,20 @@ RenderFrame ExtractExample(bool shouldFollowPlayer = false)
     RenderFrame frame;
     ludus::gameplay::camera::CameraDirector director;
     const TickCallback tick = MakeWorldTickCallback(session.World());
+    if (shotTick != 0)
+    {
+        RoomShot shot;
+        REQUIRE(shot.Prepare() == ludus::gameplay::sequencer::SequenceStatus::Success);
+        session.Driver.SetMode(TickMode::Paused);
+        for (uint64 index = 0; index < shotTick; ++index)
+        {
+            REQUIRE(session.Driver.Step(tick) == Status::Success);
+        }
+        const ludus::gameplay::sequencer::SequenceTime playhead =
+            RoomShot::GetPlayhead(session.World().GetTick(), session.Driver);
+        REQUIRE(shot.Extract(session.World(), session.Driver, 1, playhead, director, frame));
+        return frame;
+    }
     const TickInput move{ .Axis = {1, 0} };
     const uint64 samples = shouldFollowPlayer == true ? TICKS_PER_SECOND / 2 + 1 : 1;
     for (uint64 index = 0; index < samples; ++index)
@@ -104,6 +120,12 @@ bool TryBlendReferenceDraw(const Draw& draw, math::Vector2 point, float32 (&inou
     const float32 deltaY = point.Y - draw.Position.Y;
     const float32 localX = std::cos(draw.Rotation) * deltaX + std::sin(draw.Rotation) * deltaY;
     const float32 localY = -std::sin(draw.Rotation) * deltaX + std::cos(draw.Rotation) * deltaY;
+    // A distant box cannot affect this pixel. Only exclude points near its finite edges,
+    // otherwise the extended edge lines of off-camera scatter can mask most of a close-up.
+    if (std::abs(localX) > draw.HalfExtent.X + EDGE_TOLERANCE || std::abs(localY) > draw.HalfExtent.Y + EDGE_TOLERANCE)
+    {
+        return true;
+    }
     if (std::abs(std::abs(localX) - draw.HalfExtent.X) < EDGE_TOLERANCE ||
         std::abs(std::abs(localY) - draw.HalfExtent.Y) < EDGE_TOLERANCE)
     {
@@ -188,6 +210,16 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     {
         frame = ExtractExample(true);
         REQUIRE(frame.Camera.Pose.Position.X < frame.CameraTrace.Desired.Position.X);
+    }
+    SECTION("Opening sequence just before the cut")
+    {
+        frame = ExtractExample(false, 119);
+        REQUIRE(frame.Camera.Lens.VerticalSpan == 14);
+    }
+    SECTION("Opening sequence on the cut")
+    {
+        frame = ExtractExample(false, 120);
+        REQUIRE(frame.Camera.Lens.VerticalSpan == 6);
     }
     SECTION("Straight-alpha overlapping world-space overlays")
     {

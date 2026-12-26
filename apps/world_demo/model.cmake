@@ -21,10 +21,10 @@ function(ludus_add_world_demo_model)
         PRIVATE Ludus::FoundationParsingJson Ludus::FoundationMath)
 
     add_library(ludus_world_demo_model STATIC
-        "${source}/session_checkpoint.cpp" "${source}/world.cpp" "${source}/room_water.cpp" "${source}/room_scatter.cpp" "${source}/session_flow.cpp" "${source}/agent_scenario.cpp")
+        "${source}/room_shot.cpp" "${source}/session_checkpoint.cpp" "${source}/world.cpp" "${source}/room_water.cpp" "${source}/room_scatter.cpp" "${source}/session_flow.cpp" "${source}/agent_scenario.cpp")
     target_include_directories(ludus_world_demo_model PUBLIC "${source}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(ludus_world_demo_model
-        PUBLIC ludus_world_level Ludus::GameplayWorld Ludus::GameplayCamera Ludus::FoundationTime
+        PUBLIC ludus_world_level Ludus::GameplayWorld Ludus::GameplayCamera Ludus::GameplaySequencer Ludus::FoundationTime
                Ludus::FoundationMath Ludus::ProceduralEnvironment Ludus::PhysicsFluid
         PRIVATE Ludus::FoundationProfiling)
 

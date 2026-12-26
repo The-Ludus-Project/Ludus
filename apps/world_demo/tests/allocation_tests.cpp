@@ -1,7 +1,9 @@
+#include "internal/room_shot.h"
 #include "internal/world.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
 #include <new>
 using namespace ludus::world_demo;
 namespace
@@ -71,6 +73,8 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
     RenderFrame frame;
     TickDriver driver;
     ludus::gameplay::camera::CameraDirector director;
+    RoomShot shot;
+    REQUIRE(shot.Prepare() == ludus::gameplay::sequencer::SequenceStatus::Success);
     const auto before = gCalls;
     const auto spawn = world.QueueSpawn(extra, request);
     Status tick = Status::Success;
@@ -80,6 +84,7 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
         tick = world.RunTick({ .IsPressed = index % 30 == 0 });
         rendered &= world.Extract(0.5F, frame);
         rendered &= world.ExtractPresentation(driver, index, true, director, frame);
+        rendered &= shot.Extract(world, driver, index, RoomShot::GetPlayhead(world.GetTick(), driver), director, frame);
         world.ConsumeOutbox();
         if (tick != Status::Success)
         {

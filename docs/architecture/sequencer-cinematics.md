@@ -11,10 +11,11 @@ The SQ1 camera-only capture runner, its raster producer and the
 General multitrack editing and object-track capture remain proposed.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
-The offline capture runner samples the camera at each scheduled output time
-before rendering. The planned World Demo playback samples cameras and object
-tracks at an absolute sequence time during
-[presentation](frame-update.md#presentation-and-rendering), before draw extraction.
+[World Demo playback](#world-demo-playback) samples camera and object tracks
+in `ludus_world_demo` during [presentation](frame-update.md#presentation-and-rendering),
+after the last completed tick and before draw extraction. Its absolute playhead
+uses completed room ticks plus the tick driver's fractional phase. Offline
+capture retains its independent schedule of absolute output ordinals.
 
 The first deliverable is a repeatable camera traversal through an authored
 World, exported as numbered rendered images. Authors can also animate scene
@@ -92,9 +93,9 @@ small example deliberately contains its whole ownership/error boundary.
 
 `TryEvaluateSequenceObject` and `TryEvaluateSequenceCamera` publish one complete
 binding value at a time, allocate nothing and preserve outputs on failure. They
-are independent of earlier calls, service cadence and seek direction. A future
-scene adapter must stage all binding values before publishing a complete frame;
-these per-binding APIs do not establish that frame transaction by themselves.
+are independent of earlier calls, service cadence and seek direction. A scene adapter must
+stage all binding values before publishing a complete frame. The per-binding
+APIs alone cannot guarantee that transaction.
 
 Empty channels retain base values, single keys are constant, exact interior keys
 select outgoing spans and times outside a channel hold its nearest endpoint.
@@ -127,6 +128,27 @@ The installed-SDK consumer also prepares and samples a camera through exported
 headers and the `GameplaySequencer` component. Renderer traversal, image export,
 parent composition, browser execution and UI acceptance are not established by
 these runtime tests.
+
+### World Demo playback
+
+The [opening shot](../examples/world-demo.md#play-the-opening-shot) is authored in
+[room_shot.cpp](../../apps/world_demo/room_shot.cpp). The application prepares
+one in-memory sequence at startup. Its two local bindings name the camera
+output and the active player in either built-in room. The player is a root,
+so its keyed local XY translation is also its world position.
+
+After `TickDriver::Advance`, `Application::playFrame` supplies the completed room
+tick and the exact fraction `GetTickPhase() / PHASE_UNITS_PER_TICK` at 60 ticks
+per second. Pausing drops the remainder. Single-step advances the integer tick.
+Seeking samples the same channels directly. No elapsed frame deltas accumulate.
+
+The camera position and lens use Step keys at ticks 0 and 120. The director
+cuts when the fixed rig changes and supplies the frame metadata. The player
+draw moves linearly to the turn and back. At tick 240 normal extraction resumes.
+A rejected sample or missing player leaves the previous camera and draws
+together. Simulation transforms, collision and replay hashes stay independent
+of these overrides. This example does not load sequence assets or export
+animated objects.
 
 ## Sequence assets and binding resolution
 

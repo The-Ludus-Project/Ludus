@@ -1517,20 +1517,23 @@ bool GameWorld::ExtractPresentation(const TickDriver& driver,
                                     uint64 presentationSequence,
                                     bool shouldFollowPlayer,
                                     camera::CameraDirector& inoutDirector,
-                                    RenderFrame& outFrame) const noexcept
+                                    RenderFrame& outFrame,
+                                    const RoomShotSample* shotOrNull) const noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldExtract);
     const float32 alpha = driver.GetAlpha();
     RenderFrame candidate{ .Tick = mTick };
     camera::CameraTargetSample player;
-    if (extractDraws(alpha, candidate, shouldFollowPlayer == true ? &player : nullptr) == false)
+    const Vec2* positionOrNull = shotOrNull == nullptr ? nullptr : &shotOrNull->PlayerPositionWorld;
+    if ((shotOrNull != nullptr && shouldFollowPlayer == true) ||
+        extractDraws(alpha, candidate, shouldFollowPlayer == true ? &player : nullptr, positionOrNull) == false)
     {
         return false;
     }
     // Repeating an identical request keeps its selection and spring history.
     const camera::CameraRigRequest request
     {
-        .Definition = MakeCameraRig(mLevel, shouldFollowPlayer),
+        .Definition = shotOrNull == nullptr ? MakeCameraRig(mLevel, shouldFollowPlayer) : shotOrNull->Camera,
         .BindingId = shouldFollowPlayer == true ? player.BindingId : 0,
     };
     if (inoutDirector.SetBaseRig(request) != camera::CameraStatus::Success)
@@ -1569,7 +1572,8 @@ bool GameWorld::ExtractPresentation(const TickDriver& driver,
 
 bool GameWorld::extractDraws(float32 alpha,
                              RenderFrame& inoutFrame,
-                             camera::CameraTargetSample* outPlayerOrNull) const noexcept
+                             camera::CameraTargetSample* outPlayerOrNull,
+                             const Vec2* playerPositionWorldOrNull) const noexcept
 {
     if (IsBuilt() == false || mPhase != Phase::Idle || foundation::math::IsFinite(alpha) == false || alpha < 0 ||
         alpha > 1)
@@ -1667,14 +1671,17 @@ bool GameWorld::extractDraws(float32 alpha,
         const Transform& transform = *transformOrNull;
         const Visual* visual = mVisuals.Find(entities[index]);
         LUDUS_ASSERT(visual != nullptr);
-        const Vec2 position{transform.Previous.X + (transform.Current.X - transform.Previous.X) * alpha,
-                            transform.Previous.Y + (transform.Current.Y - transform.Previous.Y) * alpha};
-        if (outPlayerOrNull != nullptr && entities[index] == mPlayer)
+        const bool isPlayer = entities[index] == mPlayer;
+        hasPlayer = hasPlayer == true || isPlayer == true;
+        const Vec2 position = isPlayer == true && playerPositionWorldOrNull != nullptr
+                                  ? *playerPositionWorldOrNull
+                                  : Vec2{transform.Previous.X + (transform.Current.X - transform.Previous.X) * alpha,
+                                         transform.Previous.Y + (transform.Current.Y - transform.Previous.Y) * alpha};
+        if (outPlayerOrNull != nullptr && isPlayer == true)
         {
             // Bind the active entity by full identity and reuse the exact rounded XY submitted for drawing.
             outPlayerOrNull->Position = {static_cast<float64>(position.X), static_cast<float64>(position.Y), 0};
             outPlayerOrNull->BindingId = mRegistry.GetCreationSequence(mPlayer);
-            hasPlayer = true;
         }
         Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform.Rotation };
         for (usize channel = 0; channel < DRAW_COLOR_CHANNELS; ++channel)
@@ -1686,7 +1693,7 @@ bool GameWorld::extractDraws(float32 alpha,
             return false;
         }
     }
-    return outPlayerOrNull == nullptr || hasPlayer == true;
+    return hasPlayer == true || (outPlayerOrNull == nullptr && playerPositionWorldOrNull == nullptr);
 }
 // Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
 // "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":

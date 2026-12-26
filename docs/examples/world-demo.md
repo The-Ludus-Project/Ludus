@@ -22,6 +22,28 @@ room centers the player immediately. If the target disappears, the renderer
 keeps the last accepted frame. Both shots use the same level schema and
 minimum-width resize rule.
 
+## Play the opening shot
+
+Start `ludus_world_demo --sequence` or open the browser player with
+`?camera=sequence`. In the built-in rooms, watch the orange player travel
+right. At two seconds the camera cuts to a closer view as the player turns
+back. At four seconds the level camera and the simulated player position
+return. Press **R** to replay from the start of the room. **P** pauses and
+**N** steps one tick while paused.
+
+| Tick 119, wide view | Tick 120, cut to the return trip |
+| --- | --- |
+| ![The orange player above the guard in the wide room](images/world-demo-sequence-119.png) | ![The same pair in a closer view at the turn](images/world-demo-sequence-120.png) |
+
+These 192 × 128 Vulkan frames show the first room one tick apart. The orange
+player stays just above the red guard as the camera moves closer.
+
+This [Sequencer example](../architecture/sequencer-cinematics.md#world-demo-playback)
+overrides the player draw. Input, combat and collisions still use the simulated
+position, so leave the movement keys up to watch the shot. The sequence uses
+the windowed player's presentation loop and cannot run with `--headless`,
+`--follow-camera` or fixtures that require the fixed camera.
+
 ## Run the application
 
 Prepare the normal pinned native tools and dependencies with `./init.sh --cli`.
