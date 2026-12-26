@@ -352,6 +352,33 @@ adds an opaque central strip for the [third World](https://github.com/The-Ludus-
 The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
 can start with the first pair.
 
+##### Equivalent slit constructions
+
+**Proposed World fixtures for [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens).**
+Keep the source, detector and screen frame above fixed. These are alternative
+ways of authoring the same physical region in the
+[slit walkthrough](rendering-workflows.md#build-single-and-double-slits-in-the-viewport).
+They add no keys to version 1 scene source. Preserve the finite
+[aperture](#aperture) fixture separately.
+
+| Control | Direct opaque geometry | Subtract from the plane | Oriented lines in ascending local x (mm) |
+| --- | --- | --- | --- |
+| Single | Two outward half-planes | One 50 mm strip at zero | −25 (−X), +25 (+X) |
+| Double | Exterior half-planes ending at −120 and starting at +120 mm, plus a 160 mm strip at zero | Two 40 mm strips centred at ±100 mm or their centred array with 200 mm pitch | −120 (−X), −80 (+X), +80 (−X), +120 (+X) |
+
+Check interior probes separately from the exact transitions. For the double
+slit, detector x = 0 and ±0.39 m are in geometric shadow. At ±0.30 m the
+direct path is clear. Dropping the central strip would falsely illuminate
+the centre. Reversing its occupied sides can block both openings. Test a
+lateral source displacement to expose mirror errors.
+
+Use [the same coherent measurement](rendering-algorithms.md#what-a-comparison-measures)
+for every construction. Compare the raw field components, mean relative
+power and validity at identical cells against an independent reference.
+Keep an intentionally incoherent edge sum as a negative control. Removing a
+diffraction candidate must leave the direct probes unchanged. Record the
+input revision, model, tolerances and units with the detector plot.
+
 ## Document layout
 
 ```json

@@ -448,7 +448,8 @@ strip has **two boundaries and one opaque interior**. Do not compose
 visibility by treating each local edge face as an independent blocker.
 Avoid artificial endpoints, bounding boxes for infinite lines and
 additional seams from tessellation. Reject overlapping, touching or
-inverted openings before publishing new records.
+inverted openings in a supplied interval list. For constructed screens,
+[evaluate the operands first](#evaluate-the-region-before-enumerating-edges).
 
 ### One detector supports two directions
 
@@ -524,6 +525,132 @@ The [Editor workflow](rendering-workflows.md#compare-utd-experiments) and
 [control suite](scene-source-format.md#analytic-diffraction-controls) define
 the first deliverables. Complex apertures and detector responses can evolve
 independently after the same simple scenes pass.
+
+## Planar CSG for slit screens
+
+**Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
+The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
+uses constructive solid geometry (CSG) operations on regions of a common
+supporting plane. The result is a zero-thickness surface. Subtracting a
+rectangle makes an opening with no side walls. A thick plate with a tunnel
+requires a solid model and a different boundary description.
+
+### Keep the construction editable
+
+Save the supporting frame, stable operand and modifier IDs, local parameters,
+enabled flags, order and operand references in a versioned World document.
+Keep the analytic half-plane available on its own. Accept opaque strips
+as geometry and strips as cutters. The operation determines their role.
+Union includes points in either region. Intersection keeps their common
+part. Ordered difference keeps the first region outside the second.
+Only the evaluated root participates in the scene. Its operands
+remain editable without also becoming independent blockers or edges.
+
+For parallel slits use a rigid orthonormal frame with coordinate `u` across
+the openings and `v` along them, in metres. An infinite strip centred at
+`c` with width `w` spans `c − w/2` to `c + w/2` for every `v`. A centred
+linear array unions copies of the operand before the parent operation.
+For count `N`, pitch `d` and zero-based index `i` use
+
+```text
+centre(i) = c + (i − (N − 1)/2) d
+gap       = d − w                     for equal adjacent widths
+screen    = Plane − Union(Strip(centre(i), w) for i in [0, N))
+```
+
+Use real division, including the half step for even counts. Pitch is centre
+spacing. For an uncentred array start at `c` and advance by `d`. Require a
+positive integer count, finite centre, positive finite width and positive
+finite pitch for repeats. Check tree depth, cycles, expanded copies,
+endpoint arithmetic, storage and provider budgets before expansion. Treat
+a count above the negotiated limit as an error with the supported count.
+Do not silently truncate or create a large finite surrogate for infinity.
+
+### Evaluate the region before enumerating edges
+
+1. Resolve the expression in plane coordinates. When all operands are
+   invariant along the same axis, reduce the problem to one dimension.
+   A common in-plane rotation preserves this property. A separately tilted
+   strip requires a two-dimensional evaluator. Reject unsupported input
+   with **Align to strip frame** or a compatible provider choice.
+2. Evaluate membership on the spans between ordered endpoint coordinates,
+   including both unbounded tails. Group simultaneous events before
+   comparing the result on either side. In general Boolean mode discard
+   isolated zero-width remnants. Touching cuts merge, duplicate cuts
+   produce one opening and a nested cut inside an opening adds no edge.
+   A fully covered and a fully open plane both have zero edges but opposite
+   membership. Keep that distinction explicit.
+3. **Strict slits** additionally requires disjoint openings separated by
+   positive opaque gaps. Validate the requested copies before simplification.
+   Reject contact and overlap here. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
+   still accepts only canonical, ordered, disjoint open intervals. Never
+   repair malformed direct interval input by merging it. Check that packing
+   preserves endpoint order and gaps. Report precision loss instead of
+   deleting a thin strip with a tolerance.
+4. Emit a boundary only where the evaluated membership changes. For each
+   finite opening endpoint use the line along `v`, a point on it and the
+   occupied direction (−`u` at the lower end, +`u` at the upper end).
+   Apply the [screen convention](#one-screen-answers-two-questions) for
+   exact hits, tangencies and both legs. A ray crosses one supporting
+   plane and tests the evaluated region. Two boundaries of a central strip
+   must never act like two independently opaque half-planes.
+
+Preserve the root identity, generating operand, array copy and endpoint
+side for inspection. Keep contributing sources at coincident transitions.
+Use a stable copy key across placement and pitch edits. A packed ordinal
+is local to one publication. If a merge, split or removal makes a saved
+selection ambiguous, mark it unresolved and offer **Rebind**. A suppressed
+seam contributes no diffraction even if its original operand is selected.
+
+### Publish the evaluated result
+
+Reuse local intervals for a rigid screen transform. Recompute the affected
+expression when width, pitch, count or operand order changes. One selected
+entity can yield a different number of records without any tag change.
+Expose an **Enumerate Boundaries** projection in
+[World Data](https://github.com/The-Ludus-Project/Ludus/issues/4201).
+Filter candidates after evaluation. Test the direct path and both legs of
+each diffracted path against the full geometry.
+
+Freeze visibility, oriented records, checked ownership, active count and
+sensor inputs together for a render. Never mix old line positions with
+new openings. Retain the previous identified view on rejected edits or
+pending transfers, and retire old storage after its last reader completes.
+Only admitted physical changes invalidate measurement accumulation.
+Measure local evaluation, changed rows, transferred bytes and update latency
+separately from the estimator.
+
+### Bounded openings and other representations
+
+Plane minus rectangle has four finite segments. A larger finite rectangular
+screen minus a strictly interior rectangle also has four outer segments.
+Preserve endpoints, contour orientation, corners and provenance. Clip
+segments to the surviving contours of overlapping cuts. Never send a
+finite side to an infinite-line solver. A disk has a curved boundary and
+an annulus has two. Exact geometry does not imply a supported diffraction
+coefficient or sampler.
+
+Keep intersection, region membership, boundary enumeration and boundary
+sampling as separate capabilities. A mesh or signed distance field might
+support visibility without exact analytic edges. Require a declared
+approximation or reject an unsupported request. Curves, general polygon
+arrangements, solid mesh or field CSG and mixed-dimensional sectioning
+are outside the parallel-strip evaluator.
+
+### Planar geometry delivery
+
+Keep [the original optical controls](scene-source-format.md#analytic-diffraction-controls)
+usable without the modifier editor. The [tracking issue](https://github.com/The-Ludus-Project/Ludus/issues/4213)
+links the implementation dependencies.
+
+| Issue | Acceptance boundary |
+| --- | --- |
+| [Parallel strip evaluation](https://github.com/The-Ludus-Project/Ludus/issues/4214) | Independent membership checks, centred arrays and surviving oriented lines |
+| [World and provider integration](https://github.com/The-Ludus-Project/Ludus/issues/4215) | Editable saved expression and one evaluated visibility and boundary provider |
+| [Viewport authoring](https://github.com/The-Ludus-Project/Ludus/issues/4216) | Handles, numeric edits, provenance, repair and undo |
+| [World Data projection](https://github.com/The-Ludus-Project/Ludus/issues/4217) | Variable-length output and coherent publication under motion |
+| [Slit qualification](https://github.com/The-Ludus-Project/Ludus/issues/4218) | Editor and installed SDK reproduce the independent controls |
+| [Finite rectangles](https://github.com/The-Ludus-Project/Ludus/issues/4219) | Separate extension for bounded contours and corners |
 
 ## Delivery and evidence
 

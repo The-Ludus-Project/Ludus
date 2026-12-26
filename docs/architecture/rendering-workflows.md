@@ -46,7 +46,8 @@ as the first saved experiments. Keep a single measurement graph open.
    entities. Build the graph and record one detector row in metres before
    tone mapping. Save and reopen. Orbit the inspection camera and resize
    the viewport. Neither action should move a sample or change its value.
-2. Change the mask to the single slit, keeping the detector and source.
+2. [Change the mask to the single slit](#build-single-and-double-slits-in-the-viewport),
+   keeping the detector and source.
    Verify two oriented boundaries and the direct visibility strip. Move
    just one boundary and undo. In the double slit, select the middle strip
    and inspect both of its edges. The centre must reject the direct path.
@@ -217,6 +218,102 @@ from its saved manifest without rebuilding.
 
 **Proposed.** Extend experiment recipes with planar optical detectors and
 parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/3700).
+
+## Build single and double slits in the viewport
+
+**Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
+Use the [analytic control scenes](scene-source-format.md#analytic-diffraction-controls)
+to compare equivalent constructions. The existing [Aperture Slit preset](../development/editor-workspace.md#apertures)
+builds a finite mesh. The unbounded strips, Boolean and array controls here
+are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
+when the dimensions of the openings should drive the experiment.
+
+### Set up the bench once
+
+In a new project create a World, place the inspection camera and add one
+coherent point source at (0, 0, 0.5) m with a 5 mm wavelength. Place a
+passive measurement plane at (0, 0, −1) m facing +Z. Set a 0.8 m square
+window with 121 × 121 centre samples. Use the same measurement graph and
+thin absorbing screen law for all comparisons. Keep the screen at z = 0
+with horizontal X across the slits and vertical Y along them. Orbit the
+camera to work on the screen without changing the measurement.
+
+### Start with one opening
+
+1. **Two independent edges.** Place an analytic half-plane at the origin.
+   Move its edge to x = −25 mm and cover the negative X side. Duplicate it,
+   move the copy to x = +25 mm and flip its covered side to positive X.
+   Look for clear space between the two arrows into opaque material.
+   Save as **Single slit — two edges**. This is the simplest control and
+   lets you animate either edge independently.
+2. **One editable width.** In a separate copy, replace both half-planes
+   with one analytic plane named **Screen**. Choose **Add Modifier →
+   Boolean → Difference → Create Operand → Infinite Strip**. Draw across
+   the screen to set the width, centre the strip and enter **50 mm**.
+   The strip is a cutter. Only the evaluated screen blocks light.
+3. Choose **Edit Operands**. Drag the centre to translate the opening
+   across the screen. Drag either width handle in **Symmetric** mode to
+   keep the centre fixed, or use **Independent** to keep the other edge
+   fixed. Watch the dimension label and refine it numerically. Rotate the
+   common strip frame in the plane or move the whole screen in the World.
+   Guide ends are only drawing aids. Keep the line pickable edge-on.
+4. Restore the control dimensions. Switch to **Evaluated Geometry →
+   Inspect Boundaries**. Check two unbounded lines and the same direct
+   opening and detector row as the two-edge version. Disable the difference
+   to see an uncut opaque plane with zero boundaries. Undo and save.
+
+### Repeat the opening for a double slit
+
+Select the **strip operand** in the single-cut version. Set its width to
+**40 mm**, add **Linear Array**, choose **Across slit** (local X), enable
+**Centred**, set **Count** to **2** and **Centre spacing** to **200 mm**.
+The array repeats the cutter before subtraction. Repeating the whole
+screen would produce different blockers.
+
+```text
+Screen  ·  Difference
+├── Plane
+└── Linear Array  ·  union of 2 copies, 200 mm pitch
+    └── Infinite Strip  ·  width 40 mm
+
+screen x (mm)     −120    −80               +80    +120
+opaque ━━━━━━━━━━━━━┥ open ┝━━━━ opaque ━━━━━┥ open ┝━━━━━━━━━━━━ opaque
+occupied side       ←      →                 ←      →
+```
+
+The centres are at ±100 mm. **Gap** should read **160 mm**. Select the
+central strip in the evaluated view and highlight both of its boundaries.
+Click a boundary to locate the generating copy and handle. Save, reopen
+and compare the four positions and signs with the
+[construction controls](scene-source-format.md#equivalent-slit-constructions).
+
+For independent widths, subtract the union of two separate strips at those
+centres. As a third check, build the opaque regions directly with two
+exterior half-planes and a centred 160 mm opaque strip. Keep only the chosen
+construction active. Four independent opaque half-planes close the openings.
+
+### Animate, inspect and recover
+
+- Change **Count** to 1, 2 and then 3 with the pitch fixed. Expect 2, 4
+  and 6 lines for disjoint openings. Count 1 retains the current 40 mm
+  width. Set it back to 50 mm to reproduce the single-slit control.
+- Animate width or spacing, then spin the screen as a unit. In **World
+  Data** select the evaluated screen by a project tag such as
+  `DiffractionGeometry`. Choose **Evaluated Geometry → Enumerate Boundaries
+  → Infinite Lines** and map origin, tangent and occupied direction to the
+  existing line record. Compare matching entities (one) with active records
+  (two per opening). Pick a row to highlight its line. Filtering a row out
+  of diffraction must leave the direct shadow unchanged.
+- Try a 40 mm pitch with 40 mm cuts in **Strict slits**. Show which two
+  copies touch and offer **Increase centre spacing** or **Reduce width**
+  with numeric entry. Preserve the last accepted view and label its revision.
+  In general Boolean mode inspect the merged opening instead. Undo and
+  check that the repair clears the message.
+- Compare the same physical detector row before and after save/reopen.
+  Check motion with a delayed upload and a second view. A camera resize
+  must leave samples fixed. Changing the opening must reset the affected
+  accumulation. Use the [bench comparison](#compare-utd-experiments) to
+  separate direct visibility from coherent power.
 
 ## Algorithm Library
 
