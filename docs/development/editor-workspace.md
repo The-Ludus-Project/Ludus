@@ -5753,6 +5753,8 @@ viewport camera.
    **Measure** again to list the largest difference from the CPU.
 4. Move the viewport camera and measure again. Positions and values stay the same.
 
+![Detector tab after a point light measurement: relative power falls through one quarter between X = -0.005 m and X = 0.005 m, and the CPU and graph power columns agree](../assets/editor/virtual-detector-tab.png)
+
 Edit the detector in **Properties**, then **Apply Changes**:
 
 | Field | Meaning |
