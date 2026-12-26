@@ -45,14 +45,18 @@ resources::Adapter LevelResources::makeAdapter(Version& inoutVersion) noexcept
                 static_cast<Version*>(candidate)->IsHeld = false;
                 return ResourceStatus::Ok;
             },
-        .Validate =
-            [](void* context, const void* payload) noexcept {
-                const Version& version = *static_cast<Version*>(context);
-                return version.IsHeld == true && payload == &version.Definition ? ResourceStatus::Ok
-                                                                                : ResourceStatus::Failed;
-            },
+        .Validate = validate,
         .MaxCandidates = 1,
     };
+}
+
+ResourceStatus LevelResources::validate(void* context, const void* payload) noexcept
+{
+    if (&static_cast<Version*>(context)->Definition != payload)
+    {
+        return ResourceStatus::InvalidHandle;
+    }
+    return static_cast<Version*>(context)->IsHeld == true ? ResourceStatus::Ok : ResourceStatus::Failed;
 }
 
 bool LevelResources::Initialize() noexcept

@@ -514,7 +514,8 @@ place before any fixed ticks. The previous room stays available until that
 commit. Failure, cancellation and supersession release only the candidate.
 Later frames retire unused definitions. Shutdown releases the leases, cancels
 outstanding requests and drains the manager.
- The two procedural visual keys need no external asset loading or GPU leases.
+
+The two procedural visual keys need no external asset loading or GPU leases.
 The old render frame is an owned value; the Renderer and its one quad mesh survive
 level changes. Browser loading returns between construction steps.
 

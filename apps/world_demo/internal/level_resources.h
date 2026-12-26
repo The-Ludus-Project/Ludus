@@ -41,6 +41,7 @@ private:
         resources::Lease Lease;
     };
     [[nodiscard]] static resources::Adapter makeAdapter(Version& inoutVersion) noexcept;
+    [[nodiscard]] static resources::Status validate(void* context, const void* payload) noexcept;
     void close(Binding& inoutBinding) noexcept;
 
     foundation::StaticArray<Version, VERSION_COUNT> mVersions{};
