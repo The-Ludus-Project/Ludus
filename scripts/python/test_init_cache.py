@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 import engine
 import init_cache
+import init_editor
 
 PRESET = "linux-clang-development"
 PINS = {"managed": {"cmake": "3.29.6", "ninja": "1.11.1.3", "conan": "2.33.0"}}
@@ -91,6 +93,12 @@ class ConfigureSkipTests(unittest.TestCase):
         self.assertFalse(engine.configure_is_current(self.root, PRESET, [*self.argv, "-DLUDUS_ENABLE_CCACHE=ON"]))
         self.assertFalse(engine.configure_is_current(self.root, PRESET, [*self.argv, "-DLUDUS_EDITOR_RENDER_PREVIEW=ON"]))
 
+    def test_repaired_cache_is_reusable_on_the_next_build(self):
+        self.record([self.argv[0], "--fresh", *self.argv[1:]])
+        self.assertTrue(engine.configure_is_current(self.root, PRESET, self.argv))
+        with patch.object(engine, "configure_needs_fresh_cache", return_value=True):
+            self.assertFalse(engine.configure_is_current(self.root, PRESET, self.argv))
+
     def test_changed_inputs_or_missing_build_files_reconfigure(self):
         self.record()
         (self.root / "CMakePresets.json").write_text("{}", encoding="utf-8")
@@ -166,6 +174,59 @@ class ConfigureSkipTests(unittest.TestCase):
             self.run_build(runs, builds, options={"LUDUS_BUILD_TESTS": False})
         self.assertEqual(len(runs), 4)
         self.assertEqual(len(builds), 5)
+
+    @unittest.skipIf(os.name == "nt", "macOS SDK selection uses symlinks")
+    def test_macos_launcher_sdk_matches_the_prepared_sdk(self):
+        sdk = self.root / "MacOSX.sdk"
+        sdk.mkdir()
+        managed = self.root / "out/host-tools/macos-sdk"
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        managed.symlink_to(sdk, target_is_directory=True)
+
+        def inputs():
+            return engine.configure_stamp_inputs(self.root, "macos-clang-development", self.argv)
+
+        os.environ.pop("SDKROOT", None)
+        setup = inputs()
+        os.environ["SDKROOT"] = str(sdk)
+        self.assertEqual(inputs(), setup)
+        os.environ["SDKROOT"] = str(self.root / "Other.sdk")
+        self.assertNotEqual(inputs(), setup)
+
+    def test_editor_setup_and_scripted_build_share_a_configure(self):
+        options = {"LUDUS_BUILD_EDITOR": True, "LUDUS_EDITOR_RENDER_PREVIEW": True}
+        editor_args = init_editor.editor_configure_args(self.root, True)
+        qt_args = ["-DQt6_DIR=/Qt Base", "-DQt6Quick_DIR=/Qt Quick"]
+        cache = self.build / "CMakeCache.txt"
+        with cache.open("a", encoding="utf-8") as stream:
+            stream.write("LUDUS_EDITOR_RENDER_PREVIEW:BOOL=ON\n")
+            for definition in [*editor_args[2:], *qt_args]:
+                name, value = definition[2:].split("=", 1)
+                stream.write(f"{name}:PATH={value}\n")
+        runs = []
+        builds = []
+        with patch.object(engine, "run", side_effect=lambda args, **_: runs.append(args)), \
+                patch.object(engine, "request_codemodel"), \
+                patch("init_editor.compiler_cache_args", return_value=[]), \
+                patch("init_options.read_options", return_value=options), \
+                contextlib.redirect_stdout(io.StringIO()):
+            def setup(hints):
+                engine.cmake_configure(self.root, PRESET, [*editor_args, *hints], reuse_current_cache=True)
+
+            setup(qt_args)
+            self.run_build(runs, builds, options)
+            setup([])
+            setup(qt_args)
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(len(builds), 1)
+            self.assertEqual(runs[0].count(editor_args[-1]), 1)
+            setup(["-DQt6_DIR=/new/Qt"])
+            self.assertEqual(len(runs), 2)
+            cache.write_text(cache.read_text().replace("/Qt Quick", "/changed/Qt Quick"))
+            self.run_build(runs, builds, options)
+            self.assertEqual(len(runs), 3)
+            self.run_build(runs, builds, {**options, "LUDUS_EDITOR_RENDER_PREVIEW": False})
+            self.assertEqual(len(runs), 4)
 
     def test_scripted_test_skips_an_unchanged_configure(self):
         runs = []

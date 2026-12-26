@@ -50,6 +50,13 @@ def preview_tool_args(root: Path) -> list[str]:
     return result
 
 
+def editor_configure_args(root: Path, with_preview: bool) -> list[str]:
+    arguments = ["-DLUDUS_BUILD_EDITOR=ON", f"-DLUDUS_EDITOR_RENDER_PREVIEW={'ON' if with_preview else 'OFF'}"]
+    if with_preview:
+        arguments.extend(preview_tool_args(root))
+    return arguments
+
+
 def preview_tool_commands(root: Path, engine) -> list[list[object]]:
     """The trusted commands that download, verify and unpack the pinned shader tools."""
     commands: list[list[object]] = [[engine.venv_python(root), root / "scripts/shader-probe", "bootstrap"]]
@@ -173,11 +180,32 @@ def setup_editor(args, engine, *, preparation: BackgroundCommands | None = None)
     if getattr(args, "configure_editor_only", False):
         configure_editor(args, engine, preparation=preparation)
         return
-    build_editor(args, engine, preparation=preparation)
-    refresh_editor_engine_installs(args, engine)
+    built_all = build_editor(args, engine, preparation=preparation)
+    refresh_editor_engine_installs(args, engine, built_all)
 
 
-def refresh_editor_engine_installs(args, engine) -> list[Path]:
+def stale_engine_installs(args, engine, *, before_build: bool) -> list[Path]:
+    from ludus_tools.engine_pin import checkout_revision, editor_install_root, stale_editor_installs
+    from ludus_tools.errors import ToolingError
+    from ludus_tools.identity import load_manifest_file
+
+    root = engine.repo_root()
+    if not editor_install_root(root).is_dir():
+        return []
+    build_dir = engine.build_dir_for_preset(root, args.preset)
+    try:
+        built = load_manifest_file(build_dir / "cmake/LudusSdkManifest.json")
+    except ToolingError:
+        return []
+    # Ninja can regenerate a cached configuration after a pull. HEAD is a
+    # scheduling hint only. Always select install destinations again from
+    # the final build's manifest, including its actual ABI and revision.
+    revision = checkout_revision(root) if before_build else built.source_revision
+    return stale_editor_installs(root, target=built.target_triple, flavor=built.flavor,
+                                 revision=revision, abi_key=built.abi_key())
+
+
+def refresh_editor_engine_installs(args, engine, built_all: bool = False) -> list[Path]:
     """Reinstall this checkout's engine into its own installs built from another revision.
 
     Projects pin installs below ``out/install`` through ``.ludus/local.json``.
@@ -190,26 +218,21 @@ def refresh_editor_engine_installs(args, engine) -> list[Path]:
         print("Skipping the engine install refresh (--no-engine-refresh).")
         return []
     init_progress.begin("engine_refresh")
-    from ludus_tools.engine_pin import stale_editor_installs
-    from ludus_tools.errors import ToolingError
-    from ludus_tools.identity import load_manifest_file
-
-    root = engine.repo_root()
-    build_dir = engine.build_dir_for_preset(root, args.preset)
-    try:
-        built = load_manifest_file(build_dir / "cmake/LudusSdkManifest.json")
-    except ToolingError:
-        return []
-    stale = stale_editor_installs(root, target=built.target_triple, flavor=built.flavor,
-                                  revision=built.source_revision, abi_key=built.abi_key())
+    stale = stale_engine_installs(args, engine, before_build=False)
     if not stale:
         return []
+    root = engine.repo_root()
+    build_dir = engine.build_dir_for_preset(root, args.preset)
+    if not built_all:
+        # A regeneration during the editor build can reveal another ABI or
+        # revision. Only this fallback needs a second build invocation.
+        engine.cmake_build(root, args.preset)
+        stale = stale_engine_installs(args, engine, before_build=False)
+        if not stale:
+            return []
     print("Refreshing engine installs built from an older revision so projects match this editor:")
     for prefix in stale:
         print(f"  {prefix}")
-    # Install every engine target, not just the editor's dependencies.
-    engine.cmake_build(root, args.preset)
-    for prefix in stale:
         engine.run([engine.cmake(root), "--install", build_dir, "--prefix", prefix], cwd=root, env=engine.tool_env(root))
         engine.bundle_sdk_dependencies(root, args.preset, prefix)
     print("Engine installs refreshed. Open each project and choose Check Setup; Repair refreshes its build settings.")
@@ -229,18 +252,22 @@ def homebrew_qt_prefixes(brew: str, engine, root: Path, *, with_preview: bool) -
     return base, quick
 
 
-def build_editor(args, engine, *, preparation: BackgroundCommands | None = None) -> None:
+def build_editor(args, engine, *, preparation: BackgroundCommands | None = None) -> bool:
+    """Build the editor and return whether the same invocation covered all SDK targets."""
     configure_editor(args, engine, preparation=preparation)
     init_progress.begin("editor_build")
+    if not getattr(args, "skip_engine_refresh", False) and stale_engine_installs(args, engine, before_build=True):
+        print("Building the editor and the engine together to refresh project installs.")
+        engine.cmake_build(engine.repo_root(), args.preset)
+        return True
     engine.cmake_build(engine.repo_root(), args.preset, ["--target", "ludus_editor"])
+    return False
 
 
 def configure_editor(args, engine, *, preparation: BackgroundCommands | None = None) -> None:
     validate_editor_options(args, engine)
     root = engine.repo_root()
-    preview_args = [f"-DLUDUS_EDITOR_RENDER_PREVIEW={'ON' if args.with_editor_preview else 'OFF'}"]
-    if args.with_editor_preview:
-        preview_args.extend(preview_tool_args(root))
+    editor_args = editor_configure_args(root, args.with_editor_preview)
     if platform.system() == "Darwin":
         brew = shutil.which("brew")
         base = quick = None
@@ -272,7 +299,7 @@ def configure_editor(args, engine, *, preparation: BackgroundCommands | None = N
         wait_for_preview_tools(args, engine, preparation)
         init_progress.begin("editor_configure")
         cmake_targets.query_codemodel(engine.build_dir_for_preset(root, args.preset), "ludus-editor")
-        engine.cmake_configure(root, args.preset, ["-DLUDUS_BUILD_EDITOR=ON", *preview_args, *qt_args],
+        engine.cmake_configure(root, args.preset, [*editor_args, *qt_args],
                                reuse_current_cache=True)
         return
     if not args.no_system_install:
@@ -298,5 +325,4 @@ def configure_editor(args, engine, *, preparation: BackgroundCommands | None = N
     wait_for_preview_tools(args, engine, preparation)
     init_progress.begin("editor_configure")
     cmake_targets.query_codemodel(engine.build_dir_for_preset(root, args.preset), "ludus-editor")
-    engine.cmake_configure(root, args.preset, ["-DLUDUS_BUILD_EDITOR=ON", *preview_args],
-                           reuse_current_cache=True)
+    engine.cmake_configure(root, args.preset, editor_args, reuse_current_cache=True)
