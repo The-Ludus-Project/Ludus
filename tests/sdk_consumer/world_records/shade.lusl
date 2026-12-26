@@ -1,0 +1,11 @@
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                          in ShadeRecordedHitResources resources)
+{
+    KnifeEdgeData edge = resources.Hits.Load(1);
+    Measurement sampleValue = resources.Samples.Load(0);
+    return edge.OriginWorld + edge.DirectionWorld + edge.CoveredDirectionWorld +
+        float32x3(sampleValue.SampleUv, float32(sampleValue.Index) * float32(sampleValue.Sign));
+}

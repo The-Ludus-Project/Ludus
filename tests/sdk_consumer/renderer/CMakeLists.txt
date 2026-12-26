@@ -566,6 +566,7 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
 endif()
 
 if(NOT EMSCRIPTEN AND NOT WIN32)
+    add_subdirectory(../world_records world-records)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)
     target_link_libraries(ludus_sdk_ray_storage_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
         Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
