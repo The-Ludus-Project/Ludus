@@ -1,3 +1,4 @@
+#include <ludus/content/procedural/character/human_body.h>
 #include <ludus/content/procedural/character/human_face.h>
 
 #include "human_test_support.h"
@@ -464,6 +465,228 @@ struct NeutralFace
         outFace = Replace(View(Shape), FACE_TARGETS_SHA, View(FormatSha(Borrow(View(outTargets)))));
     }
 };
+
+constexpr usize COMBINED_STAGES = STAGE_COUNT + 2;
+/// H1 displacements round to micrometres. Two measured endpoints can each move by one unit.
+constexpr float64 COMBINED_METRES = 2e-6;
+constexpr float64 NEUTRAL_STATURE = 1.76;
+
+struct CombinedFace : NeutralFace
+{
+    Bytes Body;
+    Bytes BodyTargets;
+
+    CombinedFace()
+    {
+        REQUIRE(ReadFile(".", "body.json", MAX_HUMAN_BODY_BYTES, Body) == Status::Ok);
+        REQUIRE(ReadFile(".", "targets.json", MAX_HUMAN_TARGETS_BYTES, BodyTargets) == Status::Ok);
+    }
+
+    static Bytes ReadBuild(std::string_view name)
+    {
+        Bytes recipe;
+        const Bytes path = Replace("builds/NAME.json", "NAME", name);
+        REQUIRE(ReadFile(".", View(path), MAX_HUMAN_RECIPE_BYTES, recipe) == Status::Ok);
+        return recipe;
+    }
+
+    [[nodiscard]] HumanFaceInputs Combine(std::string_view build, std::string_view recipe) const
+    {
+        HumanFaceInputs inputs = GetInputs(recipe);
+        inputs.Body = Borrow(View(Body));
+        inputs.BodyTargets = Borrow(View(BodyTargets));
+        inputs.BodyRecipe = Borrow(build);
+        return inputs;
+    }
+
+    GenerationStatus Cook(const HumanFaceInputs& inputs)
+    {
+        Session.Trace.Clear();
+        return TryCookHumanFace(inputs, Session.Coordinator, Session.Trace, Session.Face, Session.Report);
+    }
+};
+
+void CheckScaledFace(const HumanFaceMeasurements& actual, const Measurements& expected, float64 scale)
+{
+    const Measurements values = ToArray(actual);
+    for (usize i = 0; i < MEASUREMENT_COUNT; ++i)
+    {
+        INFO("measurement " << i << " = " << values[i] << ", expected " << expected[i] * scale);
+        CHECK(Abs(values[i] - expected[i] * scale) <= COMBINED_METRES);
+    }
+}
+
+TEST_CASE_METHOD(CombinedFace, "Body and face share one surface through identity, test poses and transient poses")
+{
+    const Bytes heldOut = ReadPose("held-out");
+    const Bytes rest = ReadPose("neutral");
+    const auto check = [&](std::string_view buildName, const ExpectedFace& expected, float64 stature) {
+        const Bytes build = ReadBuild(buildName);
+        const Bytes recipe = ReadRecipe(expected.Name);
+        const HumanFaceInputs inputs = Combine(View(build), View(recipe));
+        REQUIRE(Cook(inputs) == GenerationStatus::Success);
+        const HumanFace& face = Session.Face;
+        CHECK(face.Topology == ParseDigest(NEUTRAL_TRIANGLES));
+        CHECK(face.Topology == face.Body.Topology);
+        CHECK(face.Positions != face.Body.Positions);
+        CHECK(Abs(face.Body.Measurements.Stature - stature) <= MEASUREMENT_METRES);
+        const float64 scale = stature / NEUTRAL_STATURE;
+        CheckScaledFace(face.Measurements, *expected.Neutral, scale);
+        REQUIRE(face.PoseTestCount == 2);
+        CheckScaledFace(face.PoseTests[0].Measurements, *expected.Blink, scale);
+        CheckScaledFace(face.PoseTests[1].Measurements, *expected.JawOpen, scale);
+        HumanFacePose pose;
+        REQUIRE(TryPoseHumanFace(inputs, Borrow(View(rest)), face, pose, Session.Report) == GenerationStatus::Success);
+        CHECK(pose.Positions == face.Positions);
+        REQUIRE(TryPoseHumanFace(inputs, Borrow(View(heldOut)), face, pose, Session.Report) ==
+                GenerationStatus::Success);
+        CheckScaledFace(pose.Measurements, *expected.HeldOut, scale);
+        const HumanFaceQuality& transient = pose.Quality;
+        for (const HumanFaceQuality* quality :
+             {&face.Quality, &face.PoseTests[0].Quality, &face.PoseTests[1].Quality, &transient})
+        {
+            CHECK(quality->MaximumSeamDisplacement == 0);
+            CHECK(quality->MaximumTransitionStretch <= 0.35);
+            CHECK(quality->MaximumAnchorDrift <= 0.008);
+            CHECK(quality->NewIntersections == 0);
+        }
+    };
+    check("tall", {"a", &A_NEUTRAL, &A_BLINK, &A_JAW_OPEN, &A_HELD_OUT}, 1.96);
+    check("short", {"b", &B_NEUTRAL, &B_BLINK, &B_JAW_OPEN, &B_HELD_OUT}, 1.56);
+    CHECK(Session.Coordinator.GetAcceptedRevision() == 2);
+}
+
+TEST_CASE_METHOD(CombinedFace, "Zero controls reproduce each separate cook and leg length only translates the head")
+{
+    const Bytes neutral = ReadBuild("neutral");
+    const Bytes recipe = ReadRecipe("a");
+    REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
+    const HumanFace saved = Session.Face;
+    REQUIRE(Cook(Combine(View(neutral), View(recipe))) == GenerationStatus::Success);
+    CHECK(Session.Face.Identity == saved.Identity);
+    CHECK(Session.Face.Poses == saved.Poses);
+    CHECK(Session.Face.Positions == saved.Positions);
+
+    const Bytes mixed = ReadBuild("held-out");
+    REQUIRE(Cook(Combine(View(mixed), View(ReadRecipe("neutral")))) == GenerationStatus::Success);
+    const HumanBodyInputs bodyInputs{Borrow(View(Family)),
+                                     Borrow(View(Mesh)),
+                                     Borrow(View(Body)),
+                                     Borrow(View(BodyTargets)),
+                                     Borrow(View(mixed))};
+    FaceCook separate;
+    HumanBody body;
+    HumanBodyReport report;
+    REQUIRE(TryCookHumanBody(bodyInputs, separate.Coordinator, separate.Trace, body, report) ==
+            GenerationStatus::Success);
+    CHECK(Session.Face.Positions == body.Positions);
+    CHECK(Session.Face.Body.Surface == body.Surface);
+    CHECK(Session.Face.Body.Definition == body.Definition);
+    CHECK(Session.Face.Quality.MaximumTransitionStretch == 0);
+
+    REQUIRE(Cook(Combine(View(mixed), View(recipe))) == GenerationStatus::Success);
+    const float64 scale = 1.86 / NEUTRAL_STATURE;
+    CheckScaledFace(Session.Face.Measurements, A_NEUTRAL, scale);
+    const float64 translation = 0.75 * 0.08 * scale;
+    for (usize i = 0; i < HUMAN_FACE_FEATURE_COUNT; ++i)
+    {
+        const Vector3d expected = saved.Features[i] * scale + Vector3d{0, translation, 0};
+        CHECK(ludus::foundation::math::Distance(Session.Face.Features[i], expected) <= COMBINED_METRES);
+    }
+}
+
+TEST_CASE_METHOD(CombinedFace, "Combined recipes replay cold and warm and material changes only rebind definitions")
+{
+    const Bytes build = ReadBuild("held-out");
+    const Bytes recipe = ReadRecipe("a");
+    REQUIRE(Cook(Combine(View(build), View(recipe))) == GenerationStatus::Success);
+    const GenerationDigest digest = Session.Coordinator.GetAccepted().Digest;
+    StaticArray<Array<uint8>, COMBINED_STAGES> original{};
+    REQUIRE(Session.Coordinator.GetAccepted().Products.GetSize() == COMBINED_STAGES);
+    for (usize i = 0; i < COMBINED_STAGES; ++i)
+    {
+        REQUIRE(original[i].TryAddRange(Session.Coordinator.GetAccepted().Products[i].Bytes.AsView()) == true);
+    }
+    HumanFaceInputs reordered =
+        Combine(R"({"measurements":{},"controls":{"soft-tissue":0.6,"muscularity":0.4,"shoulder-breadth":-0.5,)"
+                R"("arm-length":-0.5,"leg-length":0.75,"height":0.5},"schema":1})",
+                R"({"controls":{"lip-fullness":0.5,"cheek-fullness":0.2,"jaw-width":-0.5,"nose-length":0.6,)"
+                R"("eye-opening":0.3,"eye-spacing":0.8},"schema":1})");
+    const auto replay = [&](FaceCook& inoutCook, GenerationStageOutcome expected) {
+        inoutCook.Trace.Clear();
+        REQUIRE(TryCookHumanFace(reordered, inoutCook.Coordinator, inoutCook.Trace, inoutCook.Face, inoutCook.Report) ==
+                GenerationStatus::Success);
+        const GenerationManifest& result = inoutCook.Coordinator.GetAccepted();
+        CHECK(result.Digest == digest);
+        REQUIRE(result.Products.GetSize() == COMBINED_STAGES);
+        REQUIRE(inoutCook.Trace.GetRecords().GetSize() == COMBINED_STAGES);
+        for (usize i = 0; i < COMBINED_STAGES; ++i)
+        {
+            CHECK(AreEqual(result.Products[i].Bytes, original[i]) == true);
+            CHECK(inoutCook.Trace.GetRecords()[i].Outcome == expected);
+        }
+    };
+    FaceCook cold;
+    replay(cold, GenerationStageOutcome::Executed);
+    replay(Session, GenerationStageOutcome::CacheHit);
+
+    const Bytes material = Replace(View(Family), "untextured-v1", "untextured-v2");
+    reordered.Family = Borrow(View(material));
+    REQUIRE(Cook(reordered) == GenerationStatus::Success);
+    REQUIRE(Session.Trace.GetRecords().GetSize() == COMBINED_STAGES);
+    for (usize i = 0; i < COMBINED_STAGES; ++i)
+    {
+        const bool isDefinition = i == 1 || i == COMBINED_STAGES - 1;
+        CHECK(Session.Trace.GetRecords()[i].Outcome ==
+              (isDefinition == true ? GenerationStageOutcome::Executed : GenerationStageOutcome::CacheHit));
+    }
+    const Bytes tall = ReadBuild("tall");
+    reordered.BodyRecipe = Borrow(View(tall));
+    REQUIRE(Cook(reordered) == GenerationStatus::Success);
+    REQUIRE(Session.Trace.GetRecords().GetSize() == COMBINED_STAGES);
+    for (usize i = 0; i < COMBINED_STAGES; ++i)
+    {
+        CHECK(Session.Trace.GetRecords()[i].Outcome == GenerationStageOutcome::Executed);
+    }
+}
+
+TEST_CASE_METHOD(CombinedFace, "A failed body or shaped neck check preserves the whole accepted character")
+{
+    const Bytes build = ReadBuild("short");
+    const Bytes recipe = ReadRecipe("b");
+    HumanFaceInputs inputs = Combine(View(build), View(recipe));
+    REQUIRE(Cook(inputs) == GenerationStatus::Success);
+    const GenerationDigest accepted = Session.Coordinator.GetAccepted().Digest;
+    const HumanFace saved = Session.Face;
+    const Bytes strict =
+        Replace(View(Shape), R"("maximumTransitionStretch": 0.35)", R"("maximumTransitionStretch": 0.1)");
+    inputs.Face = Borrow(View(strict));
+    const Bytes tall = ReadBuild("tall");
+    inputs.BodyRecipe = Borrow(View(tall));
+    REQUIRE(Cook(inputs) == GenerationStatus::ConstraintFailed);
+    CHECK(Session.Report.Issue == HumanFaceIssue::StretchedTransition);
+    CHECK(Session.Report.Value > 0.1);
+    CHECK(Session.Report.PoseTest.Length == 0);
+    CHECK(Session.Coordinator.GetAccepted().Digest == accepted);
+    CHECK(Session.Face.Body.Surface == saved.Body.Surface);
+    inputs.Face = Borrow(View(Shape));
+    HumanFacePose pose;
+    const Bytes rest = ReadPose("neutral");
+    REQUIRE(TryPoseHumanFace(inputs, Borrow(View(rest)), saved, pose, Session.Report) ==
+            GenerationStatus::ConstraintFailed);
+    CHECK(Session.Report.Issue == HumanFaceIssue::IdentityMismatch);
+    inputs.BodyRecipe = Borrow(R"({"schema":1,"controls":{"height":2},"measurements":{}})");
+    REQUIRE(Cook(inputs) == GenerationStatus::InvalidInput);
+    CHECK(Session.Report.Issue == HumanFaceIssue::RejectedBody);
+    CHECK(Session.Report.Body.Issue == HumanBodyIssue::ControlOutOfRange);
+    inputs.BodyRecipe = {};
+    REQUIRE(Cook(inputs) == GenerationStatus::InvalidInput);
+    CHECK(Session.Report.Issue == HumanFaceIssue::RejectedBody);
+    CHECK(Session.Coordinator.GetAcceptedRevision() == 1);
+    CHECK(Session.Coordinator.GetAccepted().Digest == accepted);
+    CHECK(Session.Face.Body.Surface == saved.Body.Surface);
+    CHECK(Session.Face.Identity == saved.Identity);
+}
 
 TEST_CASE_METHOD(NeutralFace, "A neutral recipe reproduces the H0 head and its measured features")
 {

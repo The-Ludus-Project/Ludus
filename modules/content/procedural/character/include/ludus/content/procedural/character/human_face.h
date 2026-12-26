@@ -7,6 +7,7 @@
 #include <ludus/foundation/math/vector.hpp>
 
 #include <ludus/content/content.h>
+#include <ludus/content/procedural/character/human_body.h>
 #include <ludus/content/procedural/character/human_family.h>
 #include <ludus/content/procedural/core/generation_executor.h>
 
@@ -100,6 +101,8 @@ enum class HumanFaceDocument : uint8
     Recipe,
     /// The transient pose naming expression weights.
     Pose,
+    /// Optional body documents. See HumanFaceReport::Body for the specific input.
+    Body,
 };
 
 /// @brief Why a face cook or transient pose rejected its inputs.
@@ -151,6 +154,10 @@ enum class HumanFaceIssue : uint8
     SelfIntersection,
     /// The inputs do not reproduce the identity the pose was applied to.
     IdentityMismatch,
+    /// Body validation failed. See HumanFaceReport::Body for the cause and repair.
+    RejectedBody,
+    /// The face region must extend above the neck in both neutral and shaped geometry.
+    InvalidHeadHeight,
 };
 
 /// @brief Explains a rejected face cook or pose and, where one exists, the edit that repairs it.
@@ -161,6 +168,8 @@ enum class HumanFaceIssue : uint8
 /// issue does not use stay at their defaults.
 struct HumanFaceReport final
 {
+    /// Body diagnosis when Issue is RejectedBody.
+    HumanBodyReport Body;
     /// What failed.
     HumanFaceIssue Issue = HumanFaceIssue::None;
     /// The input the failure was found in.
@@ -276,11 +285,19 @@ struct HumanFaceInputs final
     foundation::BorrowedView<const uint8> Targets;
     /// Recipe with identity control values, at most MAX_HUMAN_FACE_RECIPE_BYTES.
     foundation::BorrowedView<const uint8> Recipe;
+    /// Optional H1 manifest (MAX_HUMAN_BODY_BYTES). Supply all three body views or leave all empty for H2 alone.
+    foundation::BorrowedView<const uint8> Body{};
+    /// H1 target displacements for the same family and mesh, up to MAX_HUMAN_TARGETS_BYTES.
+    foundation::BorrowedView<const uint8> BodyTargets{};
+    /// H1 controls and measurement requests, up to MAX_HUMAN_RECIPE_BYTES.
+    foundation::BorrowedView<const uint8> BodyRecipe{};
 };
 
 /// The accepted, persistent facial identity: shaped at the neutral expression and checked in every pose test.
 struct HumanFace final
 {
+    /// Accepted H1 surface before facial offsets, default-initialized for a face-only cook.
+    HumanBody Body;
     /// Feature positions in HumanFaceFeature order at the neutral expression.
     foundation::StaticArray<foundation::math::Vector3d, HUMAN_FACE_FEATURE_COUNT> Features{};
     /// Measurements at the neutral expression.
@@ -297,7 +314,7 @@ struct HumanFace final
     usize PoseTestCount = 0;
     /// The family's triangle SHA-256: the face keeps the neutral vertex order and connectivity.
     GenerationDigest Topology;
-    /// SHA-256 of the identity positions encoded like the family's positionsSha256. Zero controls reproduce it.
+    /// SHA-256 of the combined positions. Zero face controls preserve the body (or the family without H1).
     GenerationDigest Positions;
     /// Output digest of the identity stage. Expression edits never change it.
     GenerationDigest Identity;
@@ -334,14 +351,17 @@ struct HumanFacePose final
 /// @brief Validate a version-one face, resolve a recipe and publish the facial identity through the coordinator.
 ///
 /// The cook validates the family as TryCookHumanFamily does, then the face manifest and targets against the family
-/// revision, topology and target bytes. The identity stage applies the identity targets and correctives with every
-/// expression at zero, reconstructs the features and checks them at the neutral expression: lids open, lips sealed.
-/// The pose test stage applies each declared test pose to that identity and checks it against the declared lid and
-/// lip states. The definition stage binds the identity to the family material. Expression shapes are not inputs of
-/// the identity stage, so an expression edit reuses the cached identity. Use a dedicated, single-owner coordinator.
-/// On Success, outFace holds the accepted identity and outReport is reset. On any failure the accepted generation and
-/// outFace are unchanged, and outReport explains a domain failure and, where one exists, an identity repair. The trace
-/// may record a failed request. See the H2 facial identity section of docs/architecture/human-character-generation.md.
+/// revision, topology and target bytes. With a body recipe the same candidate first builds the H1 surface and
+/// definition. Both face stages use that surface as their reference. The neck-to-crown height ratio scales
+/// facial offsets and feature distances from their attachments. The identity stage applies the identity targets and
+/// correctives with every expression at zero, reconstructs the features and checks them at the neutral expression: lids
+/// open, lips sealed. The pose test stage applies each declared test pose to that identity and checks it against the
+/// declared lid and lip states. The definition stage binds the identity to the family material. Expression shapes are
+/// not inputs of the identity stage, so an expression edit reuses the cached identity. Use a dedicated, single-owner
+/// coordinator. On Success, outFace holds the accepted identity and outReport is reset. On any failure the accepted
+/// generation and outFace are unchanged, and outReport explains a domain failure and, where one exists, an identity
+/// repair. The trace may record a failed request. See the H2 facial identity section of
+/// docs/architecture/human-character-generation.md.
 /// @return Success; InvalidInput or ConstraintFailed with outReport set; CapacityExceeded for an oversized input;
 ///         OutOfMemory; or an executor failure.
 [[nodiscard]] GenerationStatus TryCookHumanFace(const HumanFaceInputs& inputs,

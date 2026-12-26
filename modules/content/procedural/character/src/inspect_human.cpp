@@ -26,7 +26,9 @@ using namespace ludus::foundation::logging;
 using ludus::foundation::StaticArray;
 
 constexpr LogCategory HUMAN_LOG{"Human"};
-constexpr GenerationCacheLimits CACHE_LIMITS{2, usize{1} << 20U};
+constexpr usize FACE_STAGE_COUNT = 3;
+constexpr usize COMBINED_STAGE_COUNT = FACE_STAGE_COUNT + 2;
+constexpr GenerationCacheLimits CACHE_LIMITS{COMBINED_STAGE_COUNT, usize{1} << 20U};
 // Program name plus the family directory, optionally followed by a recipe path.
 constexpr int FAMILY_ARGUMENT_COUNT = 2;
 constexpr int BODY_ARGUMENT_COUNT = 3;
@@ -40,8 +42,8 @@ constexpr int RIG_ARGUMENT_COUNT = 4;
 constexpr int MOTION_ARGUMENT_COUNT = 5;
 constexpr int MOTION_ARGUMENT = 4;
 constexpr std::string_view FACE_OPTION = "--face";
-// Identity, pose-test and definition stages.
-constexpr usize FACE_STAGE_COUNT = 3;
+constexpr std::string_view BODY_OPTION = "--body";
+constexpr int BODY_OPTION_ARGUMENTS = 2;
 
 int InspectFamily(const char* directory) noexcept
 {
@@ -411,6 +413,13 @@ void ReportFaceFailure(GenerationStatus status, const HumanFaceReport& report) n
     const std::string_view state = report.PoseTest.Length == 0 ? std::string_view{"rest"} : report.PoseTest.View();
     switch (report.Issue)
     {
+        case HumanFaceIssue::RejectedBody:
+            human::ReportBodyFailure(status, report.Body);
+            return;
+        case HumanFaceIssue::InvalidHeadHeight:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Include the crown in the face region and keep it above the neck in the body targets.");
+            return;
         case HumanFaceIssue::InvalidDocument:
             LUDUS_LOG_ERROR(HUMAN_LOG,
                             "Invalid {}. Check its version-one fields, IDs, ranges, features and offsets against "
@@ -537,7 +546,10 @@ void LogFaceMeasurements(const HumanFaceMeasurements& m, const HumanFaceQuality&
                    q.NewIntersections);
 }
 
-int InspectFace(const char* directory, const char* recipePath, const char* posePathOrNull) noexcept
+int InspectFace(const char* directory,
+                const char* recipePath,
+                const char* posePathOrNull,
+                const char* bodyPathOrNull) noexcept
 {
     Bytes family;
     Bytes mesh;
@@ -545,6 +557,21 @@ int InspectFace(const char* directory, const char* recipePath, const char* poseP
     Bytes targets;
     Bytes recipe;
     Bytes pose;
+    Bytes body;
+    Bytes bodyTargets;
+    Bytes bodyRecipe;
+    if (bodyPathOrNull != nullptr &&
+        (ReadFile(directory, "body.json", MAX_HUMAN_BODY_BYTES, body) != Status::Ok ||
+         ReadFile(directory, "targets.json", MAX_HUMAN_TARGETS_BYTES, bodyTargets) != Status::Ok ||
+         ReadFile(directory, bodyPathOrNull, MAX_HUMAN_RECIPE_BYTES, bodyRecipe) != Status::Ok ||
+         body.Data().empty() == true || bodyTargets.Data().empty() == true || bodyRecipe.Data().empty() == true))
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "Check {} contains body.json, targets.json and {} with nonempty body data.",
+                        directory,
+                        bodyPathOrNull);
+        return 1;
+    }
     if (ReadFile(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, family) != Status::Ok ||
         ReadFile(directory, "mesh.json", MAX_HUMAN_MESH_BYTES, mesh) != Status::Ok ||
         ReadFile(directory, "face.json", MAX_HUMAN_FACE_BYTES, face) != Status::Ok ||
@@ -565,7 +592,7 @@ int InspectFace(const char* directory, const char* recipePath, const char* poseP
     }
     MemoryGenerationCacheStore store(CACHE_LIMITS);
     GenerationCoordinator coordinator(store);
-    GenerationTrace trace(FACE_STAGE_COUNT);
+    GenerationTrace trace(COMBINED_STAGE_COUNT);
     HumanFace identity;
     HumanFaceReport report;
     const HumanFaceInputs inputs
@@ -575,12 +602,19 @@ int InspectFace(const char* directory, const char* recipePath, const char* poseP
         .Face = {face.Data().data(), face.Data().size()},
         .Targets = {targets.Data().data(), targets.Data().size()},
         .Recipe = {recipe.Data().data(), recipe.Data().size()},
+        .Body = {body.Data().data(), body.Data().size()},
+        .BodyTargets = {bodyTargets.Data().data(), bodyTargets.Data().size()},
+        .BodyRecipe = {bodyRecipe.Data().data(), bodyRecipe.Data().size()},
     };
     GenerationStatus status = TryCookHumanFace(inputs, coordinator, trace, identity, report);
     if (status != GenerationStatus::Success)
     {
         ReportFaceFailure(status, report);
         return 1;
+    }
+    if (bodyPathOrNull != nullptr)
+    {
+        LUDUS_LOG_INFO(HUMAN_LOG, "Body {} with stature {} m", bodyPathOrNull, identity.Body.Measurements.Stature);
     }
     LogFaceMeasurements(identity.Measurements, identity.Quality);
     for (usize i = 0; i < identity.ControlCount; ++i)
@@ -617,6 +651,10 @@ int main(int argumentCount, char** arguments)
     config.EnableFile = false;
     (void)LogSystem::Initialize(config);
     int result = 1;
+    const bool hasBody = (argumentCount == FACE_ARGUMENT_COUNT + BODY_OPTION_ARGUMENTS ||
+                          argumentCount == POSE_ARGUMENT_COUNT + BODY_OPTION_ARGUMENTS) &&
+                         std::string_view(arguments[argumentCount - BODY_OPTION_ARGUMENTS]) == BODY_OPTION;
+    const int faceArguments = hasBody == true ? argumentCount - BODY_OPTION_ARGUMENTS : argumentCount;
     if (argumentCount == FAMILY_ARGUMENT_COUNT)
     {
         result = InspectFamily(arguments[1]);
@@ -625,11 +663,12 @@ int main(int argumentCount, char** arguments)
     {
         result = InspectBody(arguments[1], arguments[2]);
     }
-    else if ((argumentCount == FACE_ARGUMENT_COUNT || argumentCount == POSE_ARGUMENT_COUNT) &&
+    else if ((faceArguments == FACE_ARGUMENT_COUNT || faceArguments == POSE_ARGUMENT_COUNT) &&
              std::string_view(arguments[2]) == FACE_OPTION)
     {
-        const char* posePathOrNull = argumentCount == POSE_ARGUMENT_COUNT ? arguments[POSE_ARGUMENT] : nullptr;
-        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], posePathOrNull);
+        const char* posePathOrNull = faceArguments == POSE_ARGUMENT_COUNT ? arguments[POSE_ARGUMENT] : nullptr;
+        const char* bodyPathOrNull = hasBody == true ? arguments[argumentCount - 1] : nullptr;
+        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], posePathOrNull, bodyPathOrNull);
     }
     else if ((argumentCount == RIG_ARGUMENT_COUNT || argumentCount == MOTION_ARGUMENT_COUNT) &&
              std::string_view(arguments[2]) == human::RIG_OPTION)
@@ -642,7 +681,8 @@ int main(int argumentCount, char** arguments)
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "Run ludus_inspect_human <directory containing family.json and mesh.json> [recipe relative to "
                         "the directory, with body.json and targets.json beside the family], or ludus_inspect_human "
-                        "<directory> --face <face recipe> [pose], with face.json and face-targets.json beside the "
+                        "<directory> --face <face recipe> [pose] [--body <body recipe>], with face.json and "
+                        "face-targets.json beside the "
                         "family, or ludus_inspect_human <directory> --rig <body recipe> [motion], with rig.json and "
                         "rig-skin.json beside the body documents.");
     }

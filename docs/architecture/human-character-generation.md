@@ -15,7 +15,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. Combined body and face cooks remain to be built. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. [Combine a body and face](#combine-a-body-and-face) with H2a. |
 | Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
@@ -87,7 +87,7 @@ downstream work.
 
 | Change | Recompute or validate | Reuse when inputs are unchanged |
 | --- | --- | --- |
-| Leg length | Body, affected joint guides, skeleton compatibility, skin bindings, foot contacts, fitted trousers, collision and bounds | Face, eye maps and selected hairstyle |
+| Leg length | Body, face placement and pose checks, affected joint guides, skeleton compatibility, skin bindings, foot contacts, fitted trousers, collision and bounds | Face recipe, eye maps and selected hairstyle |
 | Jaw width | Face region, teeth anchors, facial hair, affected weights, neck seam and bounds | Leg shape and trouser fit |
 | Iris colour | Eye material assignment and definition | Eye geometry, skeleton and outfit |
 | Family topology revision | Revalidate correspondence, anchors, weights, seams, fitted parts and level mappings | Explicit choices only through a qualified migration |
@@ -126,6 +126,7 @@ without waiting for simulated cloth.
 | [H0](https://github.com/The-Ludus-Project/Ludus/issues/3509) | Existing procedural core | Inspect a neutral human and its measurements |
 | [H1](https://github.com/The-Ludus-Project/Ludus/issues/3510) | H0 | Compare body proportions on the same topology |
 | [H2](https://github.com/The-Ludus-Project/Ludus/issues/3511) | H0 | Recognize two faces through a change of expression |
+| [H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623) | H1, H2 | [Cook both recipes on one surface](#combine-a-body-and-face) |
 | [H3](https://github.com/The-Ludus-Project/Ludus/issues/3512) | H2 | Edit skin, eyes and teeth on a generated face |
 | [H4](https://github.com/The-Ludus-Project/Ludus/issues/3513) | H2 | Fit hair and facial parts to different heads |
 | [H5](https://github.com/The-Ludus-Project/Ludus/issues/3514) | H1 | Verify joint motion and skin deformation headlessly |
@@ -507,10 +508,62 @@ to both products, so a material-only edit re-cooks only the definition.
 Reordered JSON members and recipe entries produce identical bytes, cold or
 warm. Failed edits preserve the accepted face.
 
-H2 shapes faces on the neutral H0 body. Cooking a shaped body and face
-together is [H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623).
 The H2 cook treats the mannequin's eyes, lids and teeth as named points.
 [H3](#h3-surfaces) builds visible surfaces on them.
+
+#### Combine a body and face
+
+Append `--body` and a build recipe to the face command. Both recipes use
+the same `family.json` and `mesh.json`. The family directory must also
+contain the [body targets and manifest](#shape-a-body).
+
+```bash
+inspector=out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human
+family=tests/scenes/characters/neutral-human
+"$inspector" "$family" --face faces/a.json poses/held-out.json --body builds/tall.json
+"$inspector" "$family" --face faces/b.json --body builds/short.json
+```
+
+In C++, set `HumanFaceInputs::Body`, `BodyTargets` and `BodyRecipe` to
+the bytes of `body.json`, `targets.json` and the build recipe. Leave all
+three empty for a face on the neutral body. Pass the same inputs to
+`TryCookHumanFace` and `TryPoseHumanFace`. On success `HumanFace::Body`
+holds the H1 measurements before facial edits and `HumanFace::Positions`
+identifies the final surface. A rejected build carries its H1 diagnosis
+in `HumanFaceReport::Body`. A failure at any stage preserves the previously
+accepted character.
+
+H2a takes the checked H1 positions as the base for the face. It measures
+head height from the neck loop's mean Y to the highest vertex in the
+face region. Include the crown in this region and keep it above the neck.
+The shaped-to-neutral height ratio scales every facial displacement,
+including expression correctives. Each feature keeps its scaled offset
+from the centroid of its attachment vertices. Features without attachments
+follow the neck centre. Longer legs move the head without enlarging it.
+
+The face checks compare triangles, transition edges, seam positions and
+intersections with the shaped body. The H2 clearance and contact limits
+stay in metres. A body edit invalidates the surface, identity and pose
+checks. A material edit reuses all three and rebuilds the two definitions.
+The five stages publish in one revision.
+
+![Front views of tall A and short B with eye and mouth points on the enlarged heads. The orange transition ring sits above the green neck seam.](../assets/characters/body-face-cook.png)
+
+The illustration projects the cooked positions and named features at
+rest, with the same scale within each pair. These measurements use
+revision 1 of the neutral family, body and face. Peak stretch includes
+both declared pose tests and the held-out pose.
+
+| Build and face | Stature (m) | Eye separation (mm) | Nose projection (mm) | Jaw width (mm) | Peak transition stretch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tall A | 1.96 | 80.627 | 56.573 | 142.546 | 0.28789 |
+| Short B | 1.56 | 54.245 | 35.809 | 128.345 | 0.25937 |
+
+Both builds keep zero seam displacement and introduce no intersections.
+The tests allow 2 µm per scaled measurement for rounding at the two
+endpoints of the stored H1 displacements. Zero body controls reproduce
+the H2 identity and pose products exactly. Zero facial controls preserve
+the H1 positions digest.
 
 ### H3 Surfaces
 
@@ -1020,8 +1073,8 @@ The change came after the measurement, so treat the limit as a derived
 switching distance, not as a held-out result or a perceptual test.
 
 H5 checks CPU linear blend skinning without contact correction at runtime.
-The four builds differ in proportion only, and the face stays neutral until
-[H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623). GPU
+The four rig fixtures use neutral faces. The [combined cook](#combine-a-body-and-face)
+checks facial identity and expressions separately from H5 skinning. GPU
 presentation belongs to
 [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181).
 
