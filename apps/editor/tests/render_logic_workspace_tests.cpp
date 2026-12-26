@@ -352,7 +352,8 @@ TEST_CASE("Dragging reads, writes and supplies like the menus", "[editor][render
         CHECK(Find<QComboBox>(inoutDialog, "renderEventSupplied").currentData().toString() == QStringLiteral("Gain"));
         Find<QPushButton>(inoutDialog, "renderLogicAccept").click();
         CHECK(inoutDialog.isVisible() == true);
-        CHECK(Find<QLabel>(inoutDialog, "renderEventError").text().isEmpty() == false);
+        CHECK(Find<QLabel>(inoutDialog, "renderEventError").text().contains(QStringLiteral("already supplies")) ==
+              true);
         inoutDialog.reject();
     });
     LogicWorkspaceFixture::Drop(*canvas.viewport(),
@@ -360,6 +361,31 @@ TEST_CASE("Dragging reads, writes and supplies like the menus", "[editor][render
                                 GetRenderVariableMimeType(),
                                 QStringLiteral("Gain"));
     REQUIRE(QTest::qWaitFor([&hasOpened]() { return hasOpened; }, CHECK_TIMEOUT_MILLISECONDS) == true);
+}
+
+TEST_CASE("A result offers only the triggers its graph can reach", "[editor][render-logic]")
+{
+    LogicWorkspaceFixture fixture;
+    // The fixture graph exports an image but accumulates nothing.
+    const RenderScriptCandidate* resultOrNull = nullptr;
+    for (const RenderScriptCandidate& candidate : fixture.Workspace.GetRenderScripts().GetCandidates())
+    {
+        resultOrNull = candidate.Kind == QStringLiteral("Export") ? &candidate : resultOrNull;
+    }
+    REQUIRE(resultOrNull != nullptr);
+    REQUIRE(resultOrNull->Cadences.contains(QStringLiteral("AfterAccumulation")) == false);
+    RenderEventPreset preset;
+    preset.Producer = resultOrNull->Producer;
+    preset.Port = resultOrNull->Port;
+    preset.Operation = QStringLiteral("Sum");
+    OnNextModal<QDialog>(fixture.Workspace, [](QDialog& inoutDialog) {
+        const QComboBox& trigger = Find<QComboBox>(inoutDialog, "renderEventTrigger");
+        CHECK(trigger.currentData().toString() == QStringLiteral("EveryRender"));
+        CHECK(trigger.findData(QStringLiteral("AfterAccumulation")) == -1);
+        CHECK(trigger.findData(QStringLiteral("OnDemand")) != -1);
+        inoutDialog.reject();
+    });
+    fixture.Workspace.GetRenderLogicActions().AddEvent(fixture.Workspace, preset);
 }
 
 TEST_CASE("A World field becomes a variable that keeps following it", "[editor][render-logic]")

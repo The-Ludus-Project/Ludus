@@ -53,9 +53,16 @@ void WorldWorkspace::connectRenderVariables(RendererWorkspace& inoutWorkspace)
     RendererWorkspace* workspace = &inoutWorkspace;
     mCanCreateRenderVariables = true;
     const auto follow = [this, workspace]() {
-        workspace->SetScriptWorld(Document_.Loaded() == true ? Document_.Draft() : QJsonObject());
+        if (Pending_ == false)
+        {
+            mDrawnDraft = QJsonObject();
+        }
+        workspace->SetScriptWorld(Document_.Loaded() == false     ? QJsonObject()
+                                  : mDrawnDraft.isEmpty() == true ? Document_.Draft()
+                                                                  : mDrawnDraft);
     };
     connect(this, &WorldWorkspace::DocumentChanged, workspace, follow);
+    connect(this, &WorldWorkspace::DrawnDraftChanged, workspace, follow);
     connect(this, &WorldWorkspace::RenderTargetChanged, workspace, follow);
     connect(this,
             &WorldWorkspace::RenderVariableRequested,

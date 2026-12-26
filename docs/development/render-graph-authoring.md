@@ -8968,7 +8968,9 @@ multiplication again.
 1. Give the graph a result that can be read: a persistent Buffer, or an RGBA8
    export with a fixed size.
 2. Right-click its node and choose **Variables → Save a Result of … to a
-   Variable…**. **Sum** is selected. It runs once after accumulation.
+   Variable…**. **Sum** is selected. It runs once after accumulation, or after
+   every render when the graph does not accumulate. The form lists only the
+   triggers that the graph reaches.
 3. Add a **Log** event that reads the new variable to list the last 64 runs, or
    a **Compare** event to show its difference from a reference as a percentage.
 
@@ -9049,8 +9051,8 @@ An idle view runs nothing.
 **Limits.** A callback reads up to 16 numbers and writes Float32 and UInt32
 values. Vectors, records and arrays belong to
 [C++ callbacks](#write-a-render-callback-in-c), which this view lists but
-**View > Logic** edits and runs. A World field variable follows the draft in the
-Editor. [A built game](#run-render-scripts-in-a-player) keeps the value the World
+**View > Logic** edits and runs. A World field variable follows the World that
+the viewport draws, including Inspector edits that you have not applied yet. [A built game](#run-render-scripts-in-a-player) keeps the value the World
 was saved with. A value that the next render reads causes one more render, never
 a loop. Saving named baselines is
 [RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor

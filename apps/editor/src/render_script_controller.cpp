@@ -712,6 +712,11 @@ void RenderScriptController::AcceptGeneration(uint64 generation)
     mGeneration = generation;
     if (mSession.GetReports().isEmpty() == true && mLogic.HasPlan() == false && mLogic.IsPreparingDraft() == false)
     {
+        if (mRenders.isEmpty() == false)
+        {
+            // The rebuilt graph draws the same scene, so the first event added later can read its result.
+            PrepareRender(mRenders.last().Revision, generation, QStringLiteral("Graph rebuilt"));
+        }
         return;
     }
     if (const uint64 revision = mPreview.RenderPassValues(mValues); revision != 0)

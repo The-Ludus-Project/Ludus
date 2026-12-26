@@ -14,10 +14,6 @@
 #include "internal/world_workspace.h"
 #include "render_script_fixture.h"
 
-#if defined(LUDUS_EDITOR_WORLD_DEMO)
-#    include "internal/level.h"
-#endif
-
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
@@ -34,7 +30,6 @@
 #include <QTabBar>
 #include <QTimer>
 #include <cstdio>
-#include <string_view>
 
 namespace ludus::editor
 {
@@ -56,7 +51,18 @@ constexpr int32 SENSOR_HEIGHT = 200;
 const QString ROOT = QStringLiteral("main.lurender.json");
 const QString CONFIGURATION = QStringLiteral("Default");
 const QString TONEMAP = QStringLiteral("tonemap");
+/// Its color output is the image that the starter graph exports.
+const QString SENSOR = QStringLiteral("antialias");
 const QString COLOR_SHADER = QStringLiteral("main_shaders/color.lusl");
+const QString LIT_WORLD = QStringLiteral("authoring/rendering.world.json");
+/// The starter project's World, its schema and the assets it draws.
+const QStringList AUTHORING_FILES{
+    QStringLiteral("rendering.world.json"),
+    QStringLiteral("world.schema.json"),
+    QStringLiteral("render.preview.json"),
+    QStringLiteral("cube.mesh.json"),
+    QStringLiteral("ludus.png"),
+};
 const QString LIGHT = QStringLiteral("light");
 const QString INTENSITY = QStringLiteral("intensity");
 
@@ -134,8 +140,12 @@ struct Journey final
             Tooling = StandInOrNull->GetTooling();
         }
         std::fprintf(stdout, "Provider: %s\n", StandInOrNull.isNull() == true ? "Luau worker" : "stand-in");
-        const std::string_view room = world_demo::ExampleLevel();
-        WriteFixture(Project.filePath(WORLD_A), QByteArray(room.data(), static_cast<qsizetype>(room.size())));
+        for (const QString& name : AUTHORING_FILES)
+        {
+            WriteFixture(
+                Project.filePath(QStringLiteral("authoring/") + name),
+                ReadFixture(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/live-edit-game/authoring/") + name));
+        }
         Clock.start();
         Renderer.reset(new RendererWorkspace(Tooling));
         World.reset(new WorldWorkspace(Tooling, nullptr));
@@ -187,6 +197,15 @@ struct Journey final
             UNSCOPED_INFO("status: " << Renderer->GetStatusText().toStdString());
             UNSCOPED_INFO("problem: " << GetScripts().GetProblem().toStdString());
             UNSCOPED_INFO("draft: " << QJsonDocument(GetLogic().GetDraftProblem()).toJson().toStdString());
+            const RenderScriptValue* valueOrNull =
+                GetScripts().FindValueOrNull(QStringLiteral("Main/tonemap"), QStringLiteral("exposure"));
+            UNSCOPED_INFO("exposure supplied: " << (valueOrNull != nullptr) << ", " << GetExposure());
+            for (const RenderLogicValue& value : GetLogic().GetVariables())
+            {
+                UNSCOPED_INFO(value.Id.toStdString()
+                              << " = " << value.Text.toStdString() << " by " << value.Writer.toStdString() << ": "
+                              << value.Reason.toStdString() << " " << value.Problem.toStdString());
+            }
             for (const RenderLogicReport& report : GetLogic().GetEvents())
             {
                 UNSCOPED_INFO(report.Id.toStdString()
@@ -247,7 +266,7 @@ struct Journey final
         REQUIRE(WaitFor([this]() {
                     return Renderer->IsJobActive() == false && Renderer->IsUsingDefaultRenderer() == false;
                 }) == true);
-        REQUIRE(World->Open(Project.filePath(WORLD_A)) == true);
+        REQUIRE(World->Open(Project.filePath(LIT_WORLD)) == true);
         World->ResumePreview();
         WaitForGraph();
         Find<QWidget>(*Renderer, "renderGraphProperties").hide();
@@ -263,8 +282,8 @@ struct Journey final
         }
         if (Light.isEmpty() == true)
         {
-            // The room has no light of its own, so give its first object one, as an author would.
-            Light = GetRenderLogicEntityKey(GetRenderLogicEntities(World->Document().Draft()).first());
+            // The starter World has no light, so give its camera one that faces the cube, as an author would.
+            Light = GetRenderLogicEntityKey(GetRenderLogicEntities(World->Document().Draft()).last());
             REQUIRE(World->SelectEntity(Light) == true);
             QAction* attachOrNull = World->window()->findChild<QAction*>(QStringLiteral("worldAttach:light"));
             REQUIRE(attachOrNull != nullptr);
@@ -287,25 +306,28 @@ struct Journey final
     }
     [[nodiscard]] QLineEdit& GetIntensityField()
     {
+        REQUIRE(World->SelectEntity(Light) == true);
         QLineEdit* fieldOrNull =
             World->window()->findChild<QLineEdit*>(QStringLiteral("worldField:%1/%2").arg(LIGHT, INTENSITY));
         REQUIRE(fieldOrNull != nullptr);
         return *fieldOrNull;
     }
-    /// Type a light intensity in World and commit it with Return.
+    /// Type a light intensity in World and apply it.
     void SetIntensity(float64 value)
     {
         QLineEdit& field = GetIntensityField();
         field.setFocus();
         field.selectAll();
         QTest::keyClicks(&field, QString::number(value));
-        QTest::keyClick(&field, Qt::Key_Return);
+        Find<QPushButton>(*World->window(), "worldApply").click();
+        REQUIRE(GetIntensityField().text().toDouble() == value);
     }
     /// Choose an action from the popup that open shows.
     template <typename Open>
     void ChooseFromMenu(const QString& action, const Open& open)
     {
-        QTimer::singleShot(0, Renderer.get(), [action]() {
+        bool hasChosen = false;
+        QTimer::singleShot(0, Renderer.get(), [action, &hasChosen]() {
             QMenu* menuOrNull = nullptr;
             REQUIRE(QTest::qWaitFor([&menuOrNull]() {
                         menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -317,13 +339,15 @@ struct Journey final
             REQUIRE(actionOrNull->isEnabled() == true);
             menuOrNull->close();
             actionOrNull->trigger();
+            hasChosen = true;
         });
         open();
+        REQUIRE(WaitFor([&hasChosen]() { return hasChosen; }) == true);
     }
     /// The menu key on the selected node, so the canvas needs no pointer.
-    void ChooseOnTonemap(const QString& action)
+    void ChooseOnNode(const QString& node, const QString& action)
     {
-        REQUIRE(Renderer->SelectNode(ROOT, CONFIGURATION, TONEMAP) == true);
+        REQUIRE(Renderer->SelectNode(ROOT, CONFIGURATION, node) == true);
         GetScripts().RequestCandidates();
         REQUIRE(WaitFor([this]() { return GetScripts().HasCandidates(); }) == true);
         ChooseFromMenu(action, [this]() {
@@ -364,11 +388,21 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
         Find<QLineEdit>(inoutDialog, "renderVariableName").setText(QStringLiteral("Lamp"));
         CHECK(Find<QLabel>(inoutDialog, "renderVariableSummary").text().contains(QStringLiteral("4 bytes")) == true);
     });
-    journey.ChooseFromMenu(QStringLiteral("worldCreateRenderVariable"), [&journey]() {
+    bool hasChosen = false;
+    QTimer::singleShot(0, &renderer, [&journey, &hasChosen]() {
         QLineEdit& field = journey.GetIntensityField();
         QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint(1, 1), field.mapToGlobal(QPoint(1, 1)));
         QApplication::sendEvent(&field, &event);
+        // This menu does not block, and a locked host closes it at once, so use it as soon as it opens.
+        QMenu& menu = Find<QMenu>(field, "worldFieldMenu");
+        QAction* createOrNull = menu.findChild<QAction*>(QStringLiteral("worldCreateRenderVariable"));
+        REQUIRE(createOrNull != nullptr);
+        REQUIRE(createOrNull->isEnabled() == true);
+        menu.close();
+        createOrNull->trigger();
+        hasChosen = true;
     });
+    REQUIRE(journey.WaitFor([&hasChosen]() { return hasChosen; }) == true);
     journey.Mark("Variable follows the light");
 
     // 2. A gain, named through the host input method.
@@ -386,7 +420,7 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
     AcceptNextForm(renderer, [](QDialog& inoutDialog) {
         Find<QLineEdit>(inoutDialog, "renderEventNewName").setText(QStringLiteral("Exposure"));
     });
-    journey.ChooseOnTonemap(QStringLiteral("renderLogicBind:exposure"));
+    journey.ChooseOnNode(TONEMAP, QStringLiteral("renderLogicBind:exposure"));
     AcceptNextForm(renderer, [&gain](QDialog& inoutDialog) {
         QComboBox& operations = Find<QComboBox>(inoutDialog, "renderEventOperation");
         operations.setCurrentIndex(operations.findData(QStringLiteral("Multiply")));
@@ -475,6 +509,7 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
     REQUIRE(renderer.Save() == true);
     const QString source = journey.Project.filePath(QStringLiteral("scripts/render/scale_light.luau"));
     type("--!strict\n-- mine\napi.WriteFloat32(1, event.Inputs[1] * event.Inputs[2])\n");
+    REQUIRE(journey.Settle() == true);
     WriteFixture(source, "--!strict\n-- theirs\napi.WriteFloat32(1, 1)\n");
     REQUIRE(journey.WaitFor([&journey]() {
         return journey.GetScripts().GetSources().HasConflict(QStringLiteral("scripts/render/scale_light.luau"));
@@ -526,6 +561,7 @@ TEST_CASE("Clean project: a rendered sensor is summed, logged and replayed witho
     QJsonArray configurations = root.value(QStringLiteral("configurations")).toArray();
     QJsonObject record = configurations.at(0).toObject();
     QJsonArray nodes;
+    QStringList removed;
     for (const QJsonValueConstRef value : record.value(QStringLiteral("nodes")).toArray())
     {
         QJsonObject node = value.toObject();
@@ -533,15 +569,23 @@ TEST_CASE("Clean project: a rendered sensor is summed, logged and replayed witho
         {
             node.insert(QStringLiteral("extent"), QJsonArray{SENSOR_WIDTH, SENSOR_HEIGHT});
         }
-        if (node.value(QStringLiteral("kind")) != QStringLiteral("RenderSize"))
+        if (node.value(QStringLiteral("kind")).toString().endsWith(QStringLiteral("Size")) == false)
         {
             nodes.append(node);
+        }
+        else
+        {
+            removed.append(node.value(QStringLiteral("id")).toString());
         }
     }
     QJsonArray edges;
     for (const QJsonValueConstRef value : record.value(QStringLiteral("edges")).toArray())
     {
-        if (value.toObject().value(QStringLiteral("to")).toString().endsWith(QStringLiteral(".size")) == false)
+        const QJsonObject edge = value.toObject();
+        const auto isRemoved = [&edge, &removed](const QString& end) {
+            return removed.contains(edge.value(end).toString().section(QLatin1Char('.'), 0, 0));
+        };
+        if (isRemoved(QStringLiteral("from")) == false && isRemoved(QStringLiteral("to")) == false)
         {
             edges.append(value.toObject());
         }
@@ -564,7 +608,7 @@ TEST_CASE("Clean project: a rendered sensor is summed, logged and replayed witho
         Compose(Find<QLineEdit>(inoutDialog, "renderEventNewName"), QStringLiteral("센서 합"));
         Find<QLineEdit>(inoutDialog, "renderEventName").setText(QStringLiteral("sum_sensor"));
     });
-    journey.ChooseOnTonemap(QStringLiteral("renderLogicBind:color"));
+    journey.ChooseOnNode(SENSOR, QStringLiteral("renderLogicBind:color"));
     QVector<RenderVariable> variables;
     QVector<RenderEvent> events;
     QString error;

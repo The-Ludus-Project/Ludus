@@ -45,6 +45,7 @@ const QString UINT32 = QStringLiteral("UInt32");
 const QString BOOLEAN = QStringLiteral("Boolean");
 const QString INPUTS_CHANGED = QStringLiteral("InputsChanged");
 const QString BEFORE_RENDER = QStringLiteral("BeforeRender");
+const QString EVERY_RENDER = QStringLiteral("EveryRender");
 const QString SOURCE_FOLDER = QStringLiteral("scripts/render");
 const QString DEFAULT_NAMESPACE = QStringLiteral("Project");
 const QString COLLECTION = QStringLiteral("collection:");
@@ -115,6 +116,41 @@ void FillScopes(QComboBox& inoutBox)
         taken.append(attachment.Id);
     }
     return taken;
+}
+
+/// The script or event that already supplies this pass input where `event` would run. Empty when the input is free.
+[[nodiscard]] QString FindSupplier(const RenderGraphScriptFiles& files,
+                                   const RenderScriptAttachment& event,
+                                   const RenderScriptCandidate& input)
+{
+    QVector<RenderScriptAttachment> attachments;
+    QString ignored;
+    static_cast<void>(ParseRenderScripts(files, attachments, ignored));
+    for (const RenderScriptAttachment& attachment : attachments)
+    {
+        if (attachment.Graph != event.Graph || attachment.Root != event.Root ||
+            attachment.Configuration != event.Configuration)
+        {
+            continue;
+        }
+        bool isShared = attachment.IsForAllTargets == true || event.IsForAllTargets == true;
+        for (const GraphBindingScope& target : attachment.Targets)
+        {
+            isShared = isShared == true || event.Targets.contains(target) == true;
+        }
+        for (const QJsonValueConstRef value : attachment.Ports)
+        {
+            const QJsonObject port = value.toObject();
+            if (isShared == true && port.value(QStringLiteral("kind")).toString() == input.Kind &&
+                port.value(QStringLiteral("access")).toString() == QStringLiteral("Write") &&
+                port.value(QStringLiteral("producer")).toString() == input.Producer &&
+                port.value(QStringLiteral("port")).toString() == input.Port)
+            {
+                return attachment.Id;
+            }
+        }
+    }
+    return {};
 }
 
 /// "Aperture power" -> "AperturePower", then a free ID. Letters outside ASCII leave the general name.
@@ -861,13 +897,18 @@ void RenderEventDialog::refreshForm()
     const QStringList reads = getReads();
     const QString previous = mIsTriggerEdited == true ? getTrigger() : QString();
     mTrigger->clear();
-    QStringList triggers = isSupply == true   ? QStringList{BEFORE_RENDER, QStringLiteral("HostFrame")}
-                           : isResult == true ? QStringList{QStringLiteral("AfterAccumulation"),
-                                                            QStringLiteral("EveryRender"),
-                                                            QStringLiteral("OnDemand")}
-                                              : GetRenderEventTriggers();
-    const QString proposed =
-        isSupply == true || isResult == true ? triggers.first() : GetRenderLogicTrigger(reads, mVariables, mEvents);
+    QStringList triggers =
+        isSupply == true   ? QStringList{BEFORE_RENDER, QStringLiteral("HostFrame")}
+        : isResult == true ? QStringList{QStringLiteral("AfterAccumulation"), EVERY_RENDER, QStringLiteral("OnDemand")}
+                           : GetRenderEventTriggers();
+    if (isResult == true && candidateOrNull->Cadences.isEmpty() == false)
+    {
+        // A graph without Accumulate never completes an accumulation, for example.
+        triggers.removeIf(
+            [candidateOrNull](const QString& trigger) { return candidateOrNull->Cadences.contains(trigger) == false; });
+    }
+    const QString proposed = isSupply == true || isResult == true ? triggers.value(0, EVERY_RENDER)
+                                                                  : GetRenderLogicTrigger(reads, mVariables, mEvents);
     if (triggers.contains(proposed) == false)
     {
         triggers.prepend(proposed);
@@ -1008,6 +1049,16 @@ bool RenderEventDialog::commit(QString& outError)
     attachment.IsDevelopment = mDevelopment->isChecked();
     attachment.HasVariableBindings = true;
     ReadTargets(*mTargets, context, attachment);
+    // Buffer writers may share a port through separate records, which the project tools check.
+    const QString supplier = isSupply == true && candidateOrNull->Kind == QStringLiteral("Input")
+                                 ? FindSupplier(candidate.Scripts, attachment, *candidateOrNull)
+                                 : QString();
+    if (supplier.isEmpty() == false)
+    {
+        outError = QStringLiteral("%1 already supplies %2.%3. Choose another input, or remove %1 first.")
+                       .arg(supplier, candidateOrNull->Producer, candidateOrNull->Port);
+        return false;
+    }
     if (QFileInfo::exists(QDir(context.ProjectRoot).filePath(attachment.Source)) == true)
     {
         outError = QStringLiteral("%1 already exists. Choose another event name.").arg(attachment.Source);

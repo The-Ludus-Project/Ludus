@@ -137,6 +137,11 @@ QString RendererWorkspace::CreateVariableFromField(QWidget& inoutSurface,
             "Variables belong to a project graph. In Rendering, open a project graph package or choose "
             "Customize for the built-in one, then create the variable.");
     }
+    if (mScriptsOrNull->GetContext().Root.isEmpty() == true)
+    {
+        // The caller shows this where the author asked, which is not Rendering.
+        return mScriptActionsOrNull->DescribeAddProblem();
+    }
     RenderVariable preset;
     preset.Field.Entity = entity;
     preset.Field.Component = component;

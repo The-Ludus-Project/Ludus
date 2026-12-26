@@ -1973,6 +1973,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
+        tests/world_render_variables_tests.cpp
         tests/level_workspace_tests.cpp
         tests/render_authoring_tests.cpp
         tests/world_lighting_switch_tests.cpp

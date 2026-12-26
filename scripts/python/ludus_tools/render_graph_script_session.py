@@ -221,6 +221,7 @@ def describe(project, package, data, *, root=None, configuration=None):
     grants, problems = _grants(compiler, declaration, f"{plan['source']}#{selected}")
     provider, setup = _provider() if request["compile"] else (None, {"available": False})
     target = next(iter(request["target"].items())) if request["target"] else None
+    failed = {row["port"]: row["message"] for row in problems}
     claimed, writers, rows, total = set(), {}, [], 0
     operations = []
     for index, item in endpoints.rows(document["attachments"], scripts.MAX_ATTACHMENTS, scripts.FILE_NAME,
@@ -244,6 +245,10 @@ def describe(project, package, data, *, root=None, configuration=None):
         except ToolingError as error:
             location = (error.location or {}).get("field", "")
             row["problem"] = _problem(error, action="ChooseSource" if location.endswith(".source") else "Rebind")
+            stale = next((port["id"] for port in item["ports"] if port["id"] in failed), None) if "source" in row else None
+            if stale is not None and not location.endswith(".source"):
+                # The endpoint's own failure names what changed; the attachment only sees a missing grant.
+                row["problem"]["message"] = f"{stale}: {failed[stale]}"
             continue
         if provider is not None and not scripts.is_native(item):
             _compile(row, text, provider)

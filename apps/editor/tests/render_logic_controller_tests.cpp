@@ -197,11 +197,11 @@ struct LogicProject final
                     },
                     CHECK_TIMEOUT_MILLISECONDS) == true);
     }
-    void Complete(uint64 revision, const QVector<float64>& values)
+    void Complete(uint64 revision, const QVector<float64>& values, uint64 generation = 1)
     {
         RenderGraphCompletedRender completed;
         completed.Serial = ++Serial;
-        completed.Generation = 1;
+        completed.Generation = generation;
         completed.Revision = revision;
         completed.Samples = 1;
         const qsizetype reads = Preview.Reads.size();
@@ -364,6 +364,27 @@ TEST_CASE("A sensor sum is published for its render, and a replay changes nothin
     other.Target.Path = WORLD_B;
     project.Controller.SetContext(other);
     CHECK(logic.GetVariable(POWER).Text != QStringLiteral("7"));
+}
+
+TEST_CASE("The first event of an idle rebuilt graph reads the image that is already shown", "[editor][render-logic]")
+{
+    LogicProject project;
+    // The graph has no scripts yet when it draws, is rebuilt and draws again.
+    project.Render(QStringLiteral("World changed"));
+    constexpr uint64 REBUILT_GENERATION = 2;
+    project.Controller.AcceptGeneration(REBUILT_GENERATION);
+    const uint64 shown = project.Preview.Revision;
+    project.AddVariable(project.MakeVariable(POWER));
+    project.AddEvent(METER,
+                     QStringLiteral("Sum"),
+                     {{POWER, RenderVariableAccess::Write}},
+                     QStringLiteral("EveryRender"),
+                     QStringLiteral("color"));
+    RenderLogicSession& logic = project.GetLogic();
+    REQUIRE(QTest::qWaitFor([&logic]() { return logic.HasPlan(); }, CHECK_TIMEOUT_MILLISECONDS) == true);
+    project.Complete(shown, {1, 2, 4}, REBUILT_GENERATION);
+    REQUIRE(QTest::qWaitFor([&logic]() { return logic.GetVariable(POWER).Text == QStringLiteral("7"); },
+                            CHECK_TIMEOUT_MILLISECONDS) == true);
 }
 #endif
 } // namespace ludus::editor

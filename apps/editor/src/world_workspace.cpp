@@ -7311,6 +7311,9 @@ void WorldWorkspace::PreviewDraft()
     {
         return;
     }
+    // Variables follow the World that the next render draws.
+    mDrawnDraft = Pending_ == true ? draft.Draft() : QJsonObject();
+    Q_EMIT DrawnDraftChanged();
     if (draft.SceneLevel().isEmpty())
     {
         Render_->PreviewDraft(draft);

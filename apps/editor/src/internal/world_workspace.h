@@ -377,6 +377,8 @@ Q_SIGNALS:
     /// A viewport's Maximize / Restore button was activated; the main window toggles Focus Viewport.
     void FocusViewportRequested();
     void DocumentChanged();
+    /// The viewport starts to draw unapplied field edits, or stops.
+    void DrawnDraftChanged();
     /// The author chose Create Render Variable on a scalar field of the selected object.
     void RenderVariableRequested(const QString& entity, const QString& component, const QString& field);
     void BrowseSequencesRequested();
@@ -830,6 +832,8 @@ private:
     WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     /// The Rendering workspace is connected and can declare variables.
     bool mCanCreateRenderVariables = false;
+    /// World with the unapplied field edits that the viewport draws. Empty when it draws the applied World.
+    QJsonObject mDrawnDraft;
     QString Selected_;
     /// Route last walked in the Ambience Zones dialog.
     QString mAmbienceRoute;
