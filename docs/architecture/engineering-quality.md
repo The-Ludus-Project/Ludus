@@ -5,6 +5,8 @@ baseline: `f9cc7c8`. The initial proposal used `01f5ecf` plus its working tree.
 Q0 failure controls/inventory and Q1 analysis/editor tooling are implemented; later checks,
 presets, reports and services remain an implementation plan. The
 [CI guide](../development/continuous-integration.md) owns current behavior.
+The [December reliability review](#ci-reliability-review) covers batched
+qualification and the proposed operational backlog.
 The initial decisions were recorded before the
 [reference review](engineering-quality-gems-review.md). Sections 5, 6 and 8 now
 incorporate its scenario coverage, reproducibility, profiling and failure-context
@@ -91,11 +93,11 @@ its accountable owner; do not create a permanent triage queue without one.
 Keep `CMakePresets.json` and CMake targets authoritative for configure/build/test
 configuration; use the CMake File API and compilation database for target/source
 discovery. Existing toolchain files and Conan locks remain authoritative pins.
-Extend `config/tool_versions.json` for additional command-line tool pins; record
-the resolved executable version and digest in each run. Use the native major
-and minimum patch in [tool versions](../../config/tool_versions.json)
-([ADR 0025](../decisions/0025-llvm-toolchain-pin.md)). Match clang-tidy and
-clangd to that toolchain, including when an IDE bundles its own binaries.
+Keep additional command-line tool pins in [tool versions](../../config/tool_versions.json).
+Record the resolved executable version and digest in each run. Use the native
+LLVM major and minimum patch specified there ([ADR 0025](../decisions/0025-llvm-toolchain-pin.md)).
+Review and measure patch upgrades. Match clang-tidy and clangd to that
+toolchain, including when an IDE bundles its own binaries.
 
 Introduce one small `config/quality.json` only for the shared validation
 inventory: schema version, lane/check IDs, required job IDs, supported host and
@@ -113,17 +115,21 @@ Add functions to existing scripts rather than a new all-purpose CI executor.
 ## 4. Validation lanes and scheduling
 
 The [CI guide](../development/continuous-integration.md#integrate-changes-and-promote-a-validated-batch)
-owns the current schedule. Integration and promotion answer different questions.
-Q2–Q4 below propose extensions within that split.
+owns the current schedule. Integration checks inform admission to `develop`.
+Only promotion advances `main` to the validated candidate, and only if
+`main` still points to the expected commit. Q2–Q4 propose extensions to
+this process.
 
-| Lane | When | Evidence and decision |
-| --- | --- | --- |
-| Source and documentation | Integration PR | Route the change, check policy, host tooling, public API and published documentation. |
-| Native integration | Applicable PR targeting `develop` | Compile the Linux Editor and shader worker, check generated files, [quick unit and Editor tests](../development/continuous-integration.md#quick-pull-request-tests) and analysis. Include Objective-C++ analysis for affected sources. |
-| Combined qualification | Batch candidate | Run the applicable full native, sanitizer, browser, SDK, Editor and build-budget checks. Only promotion advances `main`. |
-| Coverage and extended diagnostics | Proposed Q2 and Q3 | Evaluate scenario reports, source coverage, expanded race tests, Memcheck and fuzzing in advisory runs before proposing required checks. |
-| Hardware and performance | Scheduled and explicit runs on controlled devices | Record actual capability, adapter, frame and audio budgets. Calibrate before relying on timing for release decisions. |
-| Release acceptance | Candidate for a declared target | Verify the locked build, relocated installed SDK, package identity, symbols, smoke journeys and notices before publishing. |
+| Lane | Trigger | Required evidence | Blocking policy |
+| --- | --- | --- | --- |
+| Fast source checks | PRs, batches and applicable manual runs | Routing tests, applicable format/include rules, tooling tests, Ruff/actionlint, docs checks | Required for its applicable scope |
+| Integration | Native changes targeting `develop` | Linux Editor and shader worker build, generated sources, [quick unit and Editor tests](../development/continuous-integration.md#quick-pull-request-tests), analysis and conditional Objective-C++ analysis | Required through Ubuntu Clang |
+| Native correctness | Full tier including captured batches | Linux flavors, full tests, SDK consumer/relocation, stable analyzer checks, ASan/UBSan, focused TSan, seeded filesystem pack fuzzing | Preserve required gates |
+| Target correctness | Full tier including captured batches | Existing macOS/backend tests and exact packaged browser acceptance | Required for supported capabilities |
+| Coverage and extended diagnostics | Proposed Q2 and Q3 short PR checks and longer scheduled runs | Scenario reports, source coverage, expanded race tests, bounded Memcheck and additional fuzzing campaigns | Review advisory results before requiring stable correctness checks |
+| Build cost | Full native tier | Clean uncached frontend/header budgets and detailed traces | Preserve current required budgets |
+| Hardware/performance | Scheduled and explicit runs on controlled devices | Backend/device tests, frame/audio budgets, benchmark repetitions | Report until calibrated; release candidate acceptance for declared devices |
+| Release acceptance | Candidate/tag | Locked build, relocated installed SDK, package verification, symbols, smoke journeys and notices | Required before publication |
 
 The hardware/performance lane is implemented as the nightly `performance`
 workflow ([Runtime profiling](../development/runtime-profiling.md)). It records
@@ -135,8 +141,8 @@ scheduled or dispatched `main` runs through a runner-side hook. Base/head repeti
 gates remain proposed; the guide describes the calibration that comes first.
 
 Documentation-only exemptions remain the existing conservative allowlist. Unknown
-paths, malformed comparisons, policy/toolchain changes and mixed changes run full
-validation. Preserve deleted/renamed source paths in classification. Do not add
+paths, malformed comparisons, policy/toolchain changes and mixed changes require
+native validation in the applicable tier. Preserve deleted/renamed source paths in classification. Do not add
 module-level change filtering until the dependency closure, public headers,
 generated inputs and SDK tests are demonstrably covered by routing regressions.
 Local changed-file checks are an explicit convenience only.
@@ -146,15 +152,203 @@ requires successful classification and exactly the expected outcomes; unexpected
 skip, cancellation, missing report or empty required suite fails. A legitimate
 docs-only skip is recorded with its reason. Scheduled failures create a visible
 failure and an owned investigation; they cannot silently turn the PR gate green.
-Keep promotion tied to the validated candidate and the expected previous `main`.
+The former `main` merge queue is retired.
 
 Separate configure, build, test, analysis and report steps to retain readable
-logs. `fail-fast: false` collects independent findings; cancel superseded PR runs
-but let main/release runs finish. Set per-job and per-test timeouts. Retry only
+logs. Collect independent findings and cancel superseded PR runs. Follow the
+[batch early-stop policy](../development/continuous-integration.md#stop-a-failed-batch-early)
+for rejected candidates. Set per-job and per-test timeouts. Retry only
 identified transient infrastructure steps, never a correctness failure merely to
 obtain a green result. Record first failures and all attempts when investigating
 flakiness. Quarantine needs a narrow test ID, owner, issue and expiry; required
 acceptance journeys cannot be replaced by permanent quarantine.
+
+### CI reliability review
+
+**Proposal, 26 December 2026.** Keep the two-stage pipeline. First make
+the decision to admit a change to `develop` dependable. Then move two
+recurring diagnostics earlier and measure how much repeated work the fallback
+schedule creates. Preserve full qualification of the frozen candidate,
+the protected promotion credential and the exact fast-forward lease.
+The [CI guide](../development/continuous-integration.md) owns live procedures.
+
+#### What failed and where
+
+At `develop` `afaf9a20e`, 39 first-parent merges followed `main` `8de1a98f6`.
+The [November repair](../development/continuous-integration.md#trace-a-repair-across-batches)
+already showed a merge after a failed **Develop health** check. On 26 December
+the effective `develop` ruleset still required only **Ubuntu Clang**,
+**Host tooling (ludus_tools) unit tests** and **Public API documentation**.
+The check ran, but its result was advisory. A passing batch alone cannot
+activate a branch rule.
+
+The clearest example starts with [#4149](https://github.com/The-Ludus-Project/Ludus/pull/4149).
+The 64-bit Linux compile accepted a `uint32` index in a Qt list initializer.
+Five successive scheduled captures failed in **wiki / Build or reuse browser
+editor**, all at `apps/editor/src/world_terrain_layers.cpp:206` with the same
+narrowing diagnostic for 32-bit `qsizetype`. This was an Editor compile
+failure inside the wiki workflow. Retrying Pages or increasing the separate
+browser packaging timeout would leave it intact.
+
+| Scheduled run and failing job | Frozen candidate | Job ended, UTC |
+| --- | --- | --- |
+| [51815239532](https://github.com/The-Ludus-Project/Ludus/actions/runs/51815239532/job/160189567809) | `14b94695e` | Dec 25 16:57 |
+| [51851525850](https://github.com/The-Ludus-Project/Ludus/actions/runs/51851525850/job/160305508087) | `84abb3bc4` | Dec 25 22:05 |
+| [51879492022](https://github.com/The-Ludus-Project/Ludus/actions/runs/51879492022/job/160395460317) | `32daec853` | Dec 26 02:10 |
+| [51922793372](https://github.com/The-Ludus-Project/Ludus/actions/runs/51922793372/job/160534025145) | `62e79cf24` | Dec 26 08:57 |
+| [51966794727](https://github.com/The-Ludus-Project/Ludus/actions/runs/51966794727/job/160672583612) | `75ef382d2` | Dec 26 15:43 |
+
+All 23 PRs in `git log --first-parent 8de1a98f6..75ef382d2` had a failed
+**Develop health** check on the last PR commit before merge. For each PR,
+compare the latest completed check of that name in the head's status rollup
+with GitHub `mergedAt`, excluding later reruns. The checks span several red
+batches. For example, [#4189](https://github.com/The-Ludus-Project/Ludus/pull/4189)
+reported run 51851525850 before merge. Its changed completion behavior also
+exposed a stale Editor test expectation in later candidates. The 23 results
+measure exposure to an existing failure. They do not assign 23 defects or
+establish that a stricter rule would have saved five entire runs.
+
+[Repair #4234](https://github.com/The-Ludus-Project/Ludus/pull/4234) converted
+the index and [passed the branch build](https://github.com/The-Ludus-Project/Ludus/actions/runs/51977296369/job/160705498620).
+A local Clang 23.1.3 syntax replay isolated each candidate's index expression
+using unsigned int, target size and signed pointer difference types. All five
+failed for `wasm32` and passed for `x86_64-linux-gnu`. The expression at
+`ad9ffe096` passed both. Only the hosted build exercised Qt.
+[PR #4237](https://github.com/The-Ludus-Project/Ludus/pull/4237) addressed
+the Editor expectation, shader probe and timeout pressure. The suspected
+navigation timing race remains a hypothesis. [PR #4238](https://github.com/The-Ludus-Project/Ludus/pull/4238)
+covered a disconnected watcher read. Verify trusted workflow changes on
+a subsequent candidate after promotion.
+
+#### Count results at the right boundary
+
+The following samples use UTC and the latest recorded conclusion at review
+time. Reruns can change it. Keep superseded and interrupted work visible.
+
+| Sample | Observed results | Interpretation |
+| --- | --- | --- |
+| 100 `ci.yml` pull-request runs, [51700121222](https://github.com/The-Ludus-Project/Ludus/actions/runs/51700121222) through [52011749939](https://github.com/The-Ludus-Project/Ludus/actions/runs/52011749939), Dec 25–26 | 69 success, 13 failure, 17 cancelled, one active. Successful runs took 32.3 min median and 60.9 min p95 from creation to last update. | These are workflow runs. Multiple pushes can belong to one PR. Separate health, SDK and API checks and review time are outside this clock. |
+| 100 `batch-ci.yml` runs, [48943636724](https://github.com/The-Ludus-Project/Ludus/actions/runs/48943636724) through [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000), Dec 12–26 | 86 cancelled, 11 failure, two success, one active | Includes deliberate cancellations of empty ticks, early stops, capacity loss and reruns. A workflow success count cannot measure delivery. |
+| Last 30 completed coordinator runs in that sample, 51206300424 through 51998828481 | 26 first attempts had a non-skipped suite job. 20 had an independent failure, including 15 runs ultimately marked cancelled. Three runs promoted across all attempts. | Windows Editor failed in 10 first attempts, Windows Editor ASan in eight, wiki browser Editor in seven and macOS ASan/UBSan in six. Multiple jobs can expose one regression. |
+
+To repeat the count, list runs in creation order with `gh run list` and
+filter PRs by event. Use nearest-rank percentiles. For each coordinator,
+page through `actions/runs/{run_id}/jobs?filter=all&per_page=100` until
+`total_count` is accounted for. Group by run and attempt. Count a run once
+per failing job name using `batch_ci.stopping_suite_jobs` on attempt one,
+excluding the Ubuntu aggregate. This lower bound omits cancelled jobs whose
+timeouts require annotations. Count a promotion by successful **Promote
+validated candidate** across attempts. Recover the candidate from the
+trusted capture log. The coordinator's head SHA identifies its workflow
+revision.
+
+Five of the 13 failed PR runs reported the same
+`LuslcTests.test_repository_sources_are_formatted` failure in the quick tests
+([first example](https://github.com/The-Ludus-Project/Ludus/actions/runs/51745044193/job/159970635341),
+[last example](https://github.com/The-Ludus-Project/Ludus/actions/runs/52005089525/job/160795187762)).
+A shared test name alone cannot establish a flaky test. Preserve the full
+check and give authors its diagnostic before they wait for the Editor.
+
+#### One interpretation of batch evidence
+
+In [51769428058](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058)
+the first attempt lost the macOS native job to runner availability. The
+Ubuntu aggregate failed and promotion was skipped. Replaying those three
+job records at `afaf9a20e` with the acquisition loss identified gave no
+independent failure in `batch_ci.stopping_suite_jobs`, no new health in
+`develop_health.classify_batch`, and **Rejected** in
+`batch_outcome.render_report`. The report counts the failed aggregate.
+Attempt two [promoted](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160776922225)
+`8de1a98f6`, then [publication failed](https://github.com/The-Ludus-Project/Ludus/actions/runs/51769428058/job/160777165371)
+after the artifact expired. [#4246](https://github.com/The-Ludus-Project/Ludus/pull/4246)
+extends retention for future uploads.
+
+Propose a pure classifier in `scripts/python/batch_ci.py`. Pass it bounded,
+complete job pages, annotations and trusted capture metadata. Return facts
+to the existing watcher, retry, starter, health and outcome code. Keep
+`validate_results` and `promote` independent. Only the required workflow
+results and existing ancestry and lease checks can authorize promotion.
+
+| Observed evidence | Proposed interpretation and action |
+| --- | --- |
+| No capture, superseded request or interrupted run without a confirmed rejection | Record the reason. Do not claim validation or replace earlier health. |
+| Confirmed independent failure or execution timeout | Report the failing jobs even when another job lost its runner. Preserve the repair requirement. Distinguish a confirmed early stop from a manual cancellation. |
+| Only acquisition loss confirmed by runner metadata and annotation, plus dependent aggregate failure | Incomplete validation. Preserve prior health and apply the existing bounded [runner retry](../development/continuous-integration.md#retry-jobs-that-found-no-runner). |
+| Only aggregate failure, conflicting evidence or truncated metadata | Show unknown and reconcile the listing. Never infer capacity, authorize a retry or mark a suite successful from silence. Surface a failed health read when required facts are missing. |
+| Complete suites | Record validation separately from the promotion job and publication. Recover a failed deployment without requalifying a promoted candidate when the validated artifact survives. |
+
+Extend the [outcome report](../development/continuous-integration.md#read-the-batch-outcome-report)
+with a versioned record keyed by repository, run ID and attempt. Include
+workflow SHA, captured base and candidate, capture attempt, job IDs and
+names, runner class, timestamps, reasons, links and missing fields.
+Retain the first failure and the latest disposition. Link reused jobs to
+their original attempt and count their runtime once. Group delivery by
+base and candidate. A retry of an older candidate cannot clear a newer
+rejection. Treat artifact contents and candidate output as untrusted.
+Keep reports read-only and omit tokens, signed URLs and raw logs.
+
+#### Admission and scheduling
+
+**Develop health** reads a running failure when evaluated. The automatic
+refresh of existing PRs runs on batch completion. A previously green PR
+can therefore stay green while later failures accumulate. Refresh only
+the health job when the first independent failure appears, the failing
+set changes or validation recovers. Use a trusted coordinator signal and
+the existing re-evaluation workflow. Coalesce by run, attempt and sorted
+failure set, re-read current health and PR head before acting, and reconcile
+busy or missed checks at completion. Never execute PR code in the writer.
+Until a fresh check is visible, the maintainer verifies the current state
+before merge. Refresh is asynchronous and cannot make a merge atomic.
+
+Keep the [existing exceptions and evidence rules](../development/continuous-integration.md#develop-health).
+Preserve separate repairs for independent failures. Test a wiki failure
+against a docs-only PR, a new head after evidence and a changed failure set
+during repair. After a green batch and a successful repair rehearsal, the
+branch administrator can require the fourth check. Verify effective rules
+and mergeability on real PRs. On a false lockout restore the prior three
+required checks and manual review of health while repairing the gate.
+
+The starter checks merged repair declarations. Scheduled
+`batch_ci.snapshot` checks ancestry, previous attempts and runner retry
+deferral, but a new SHA can still repeat a known failure. Compare both
+decisions in the summary first. Model deferring at most one scheduled
+tick per unresolved failure set with a two-hour expiry from first deferral.
+At the next opportunity after expiry, allow the normal fallback. Never
+reset expiry on each push. A declared repair, unavailable state or manual
+request retains the existing path. A simulated deferral cannot advance
+the attempt marker. Measure hidden new failures and oldest waiting change
+alongside runner savings. Sparse ticks can make the actual delay much
+longer than the expiry. Leave scheduling unchanged during the trial.
+
+#### Reliability backlog and decision criteria
+
+The two P1 investigations can proceed independently. Use the
+[Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1) for
+live priority and status. These are proposed acceptance targets.
+
+| Work and owner | Decision after measurement |
+| --- | --- |
+| [#4267 Required health](https://github.com/The-Ludus-Project/Ludus/issues/4267) · CI and branch administrator | Audit provider and context drift. Target zero ordinary merges with a known red decision, zero false blocks in replay and p95 under five minutes from a changed failure set to refreshed results. Measure unknown and stale results separately. |
+| [#4268 Consistent outcomes](https://github.com/The-Ludus-Project/Ludus/issues/4268) · CI | Compare old and new results over 20 captures. Require every difference explained, no capacity-only rejection and no lost independent failure. Disable the new report on disagreement before switching any decisions. |
+| [#4269 WebAssembly pilot](https://github.com/The-Ludus-Project/Ludus/issues/4269) · Editor and web | Try real changed translation units with the pinned Qt kit. Require the #4149 failure and #4234 pass. Report missing generated inputs and uncovered header edits explicitly. |
+| [#4270 Earlier LUSL feedback](https://github.com/The-Ludus-Project/Ludus/issues/4270) · shader tooling | Reuse the candidate compiler, formatter rules and repository test. Compare paths and diagnostics with the full test. Keep a local command if CI setup outweighs the time saved. |
+| [#4271 Scheduled repeat study](https://github.com/The-Ludus-Project/Ludus/issues/4271) · CI | Replay 20 captures. Reject deferral if it delays a newly actionable failure or worsens p95 merge-to-promotion. Count saved runner minutes only for jobs actually avoided in the model. |
+
+For each PR pilot, collect at least 20 applicable runs over at least two
+weeks. Compare matched changes and cache states. Target p95 added PR wall
+time under two minutes and at most five additional runner minutes per
+applicable PR. Report time to first actionable diagnostic, queue delay,
+missed failures and false alarms. Remove an over-budget check from the PR
+path. Keep all full batch tests and require a separate review to make a
+pilot blocking.
+
+For delivery time, extend [#1356](https://github.com/The-Ludus-Project/Ludus/issues/1356)
+with first-parent PR merge times through first capture and eventual
+promotion. Count carried changes once, show still-waiting age separately
+and leave missing merge times unknown. Keep the one-off Slang oracle
+investigation in [#3548](https://github.com/The-Ludus-Project/Ludus/issues/3548)
+and the offline sanitizer ordering trial in [#2530](https://github.com/The-Ludus-Project/Ludus/issues/2530).
+Neither warrants a broader retry or a smaller test inventory.
 
 ## 5. Correctness tools and rollout
 
@@ -577,7 +771,8 @@ whose Linux backend replaces Crashpad's signal stack with a 64 KiB one.
 Retain clangd and CMake Tools. Select a prepared preset, expose its compile
 database through a stable ignored local reference, and update that reference
 only after valid configure. Bind clangd to matching toolchain headers and a
-matching native compiler version. Keep browser and native databases separate. Preserve
+reviewed executable matching the native LLVM pin. Keep browser and native
+databases separate. Preserve
 custom VS Code settings, user shortcuts, F5 and launch preferences during repair.
 
 Expose named process tasks for format verification/fix, static analysis,
