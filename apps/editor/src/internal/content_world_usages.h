@@ -45,6 +45,12 @@ struct ContentWorldUse final
     /// One-based line and column of that character.
     foundation::int32 Line = 0;
     foundation::int32 Column = 0;
+    /// True for a Luau script reference use; false for a World JSON use.
+    bool IsScript = false;
+    /// 16-hex program asset ID from `package.json` when IsScript is true.
+    QString ScriptAsset;
+    /// Zero-based ordinal among identical `(Field, value)` uses in the same script.
+    foundation::int32 Occurrence = 0;
 };
 
 /// The result of one Used By query for a catalog asset.
@@ -59,6 +65,10 @@ struct ContentWorldUsages final
     QList<ContentWorldUse> Uses;
     /// How many World files the query read.
     foundation::int32 WorldCount = 0;
+    /// How many Luau behavior script files the query read.
+    foundation::int32 ScriptCount = 0;
+    /// True when the query searched for a World entity rather than a catalog asset.
+    bool IsEntity = false;
     /// Worlds the query could not read, each with its repair.
     QStringList Problems;
     /// Whether more uses exist than Uses holds.

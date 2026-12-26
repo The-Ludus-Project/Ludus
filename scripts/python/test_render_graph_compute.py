@@ -5,6 +5,7 @@ import struct as struct_module
 from unittest import mock
 import os
 import re
+import runpy
 import shutil
 from pathlib import Path
 import tempfile
@@ -12,7 +13,7 @@ import unittest
 
 from ludus_tools import render_graph as graph, render_graph_build as build, render_graph_ray as ray
 from ludus_tools import render_graph_compute as compute, render_graph_execution as execution
-from ludus_tools import render_graph_reload as reload, shader_context
+from ludus_tools import render_graph_reload as reload, shader_context, render_graph_authoring
 from ludus_tools.errors import ToolingError
 from test_render_graph_ray import find_ray_compute
 
@@ -366,6 +367,47 @@ class ManifestTests(unittest.TestCase):
 
 @unittest.skipUnless(all(os.environ.get(name) for name in NATIVE_TOOLS), 'requires pinned native shader tools')
 class NativeSceneComputeTests(unittest.TestCase):
+    def test_world_record_rebuild_changes_identity_and_rolls_back_invalid_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'
+            output = root / 'build'
+            prepare = runpy.run_path(str(ROOT / 'tests/sdk_consumer/world_records/prepare.py'))['prepare']
+            prepare(source, ['metal'])
+            declaration = source / 'main_shaders/records.luslh'
+            original = declaration.read_text()
+
+            def compile_records():
+                result = build.build_package(source / 'main.lushader.json', output,
+                                             helper=os.environ['LUDUS_RG1_HELPER'],
+                                             compiler=os.environ['LUDUS_RG1_SLANG'],
+                                             spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+                package = Path(result['package'])
+                runtime = execution.emit_runtime(package, root / 'World.h', name='World')
+                return package, runtime['interface_identity']
+
+            old, identity = compile_records()
+            _, wrapper = find_ray_compute(old, 'main_shaders/shade.lusl.slang', profile='metal')
+            self.assertIn('record.CoveredDirectionWorld[2] = asfloat(Words[((index * 12u) + 8u + 2u)', wrapper)
+            self.assertIn('record.Sign = asint(Words[((index * 4u) + 3u + 0u)', wrapper)
+            accepted = [output / 'current.json', root / 'World.h']
+            before = [file.read_bytes() for file in accepted]
+            declaration.write_text(original.replace('int32 Sign;', 'int32 Sign; KnifeEdgeData Extra;'))
+            with self.assertRaisesRegex(ToolingError, 'Extra.*scalar or vector'):
+                compile_records()
+            self.assertEqual(before, [file.read_bytes() for file in accepted])
+            # A reorder preserves stride and every type. The old host must still reject the replacement.
+            declaration.write_text(original.replace('    float32x3 OriginWorld;\n    float32x3 DirectionWorld;',
+                                                    '    float32x3 DirectionWorld;\n    float32x3 OriginWorld;'))
+            new, changed = compile_records()
+            self.assertNotEqual(identity, changed)
+            diff = render_graph_authoring.compare_packages(old, new)
+            self.assertEqual(diff['cpu_interface'], 'RestartRequired')
+            self.assertEqual(diff['world_record_changes'], [{'configuration': 'Default', 'resource': 'Main/hits'}])
+            declaration.write_text(original)
+            self.assertEqual(compile_records(), (old, identity))
+
+
     def build(self, fixture, root, kernel_source, *, native_output=None, image_launch=None, lit_consumer=False):
         """Build fixture and return its package, ray recipe and wrapper for the kernel compiled from kernel_source."""
         source = root / fixture.name

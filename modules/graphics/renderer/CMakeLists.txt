@@ -87,8 +87,9 @@ if(LUDUS_SLANG_COMPILER)
         renderer_atmosphere_deferred renderer_atmosphere_sky_directions renderer_atmosphere_sky_visibility
         renderer_atmosphere_environment renderer_atmosphere_environment_probe renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
         renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background
-        renderer_antialiasing)
+        renderer_antialiasing renderer_deferred_lighting_view renderer_atmosphere_deferred_view)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
+        LUDUS_RENDERER_LIGHTING_VIEW_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1
         LUDUS_RENDERER_ANTIALIASING_SHADERS=1)
 else()
@@ -456,6 +457,7 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/virtual_detector_tests.cpp
+        tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
         tests/ltc_table_tests.cpp
@@ -494,7 +496,7 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer ludus_rhi_reference_backend ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
-        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Catch2::Catch2WithMain)
+        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource Catch2::Catch2WithMain)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     # The skin exit reuse study reads the engine's character bust.
     target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
@@ -503,7 +505,8 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_renderer_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders"
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_hit/main_shaders"
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility/main_shaders")
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/edge_visibility/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/single_slit_visibility/main_shaders")
     ludus_apply_project_defaults(ludus_renderer_tests)
     ludus_enable_test_exceptions(ludus_renderer_tests)
     # This case matches the reference backend's reported API to the SDR composite's native artifact.
@@ -569,6 +572,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
         tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
+        tests/render_graph_single_slit_visibility_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
@@ -1174,6 +1178,59 @@ function(ludus_add_edge_parity_fixture target fixture)
         target_compile_definitions(${target} PRIVATE
             "LUDUS_RG3_${fixture_definition}_${configuration_definition}_DIRECTORY=\"${directory}\"")
         set_property(TARGET ${target} APPEND PROPERTY LUDUS_EDGE_PARITY_PACKAGES "${${name}_RUNTIME_PACKAGE}")
+    endforeach()
+    target_include_directories(${target} PRIVATE "${source}/main_shaders")
+endfunction()
+
+# Single-slit visibility fix and UTD edge-leg parity (issue 3943): generate fixed_named.lusl by applying the actual
+# luslc language-server LUSL0561 quick fix to raw_named.lusl, verify it matches handwritten_named.lusl byte for byte,
+# and cook the graph once per named configuration.
+function(ludus_add_single_slit_visibility_fixture target)
+    set(source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/single_slit_visibility")
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${target}/single_slit_visibility")
+    ludus_stage_render_graph_fixture("${source}" "${staged}")
+    set(fixed_source "${staged}/main_shaders/fixed_named.lusl")
+    set(fix_report "${staged}/visibility_fix_report.json")
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    _ludus_resolve_luslc(single_slit_luslc single_slit_luslc_depends "${source}/main_shaders/raw_named.lusl")
+    add_custom_command(
+        OUTPUT "${fixed_source}" "${fix_report}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/apply_visibility_fix.py"
+                --luslc "${single_slit_luslc}"
+                --sdk-shaders "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                --math-shaders "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                --include "${source}/main_shaders/single_slit_cases.luslh"
+                --include "${source}/main_shaders/direct_record.luslh"
+                --resources-header "${source}/fix_resources.luslh"
+                --input "${source}/main_shaders/raw_named.lusl"
+                --output "${fixed_source}"
+                --compare-handwritten "${source}/main_shaders/handwritten_named.lusl"
+                --json-report "${fix_report}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/scripts/python/apply_visibility_fix.py"
+                "${source}/main_shaders/raw_named.lusl"
+                "${source}/main_shaders/handwritten_named.lusl"
+                "${source}/main_shaders/single_slit_cases.luslh"
+                "${source}/main_shaders/direct_record.luslh"
+                "${source}/fix_resources.luslh"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_shader.luslh"
+                ${single_slit_luslc_depends}
+        COMMENT "Applying LUSL0561 quick fix to single-slit visibility shader"
+        VERBATIM)
+    set(fix_target "${target}_single_slit_fix")
+    add_custom_target("${fix_target}" DEPENDS "${fixed_source}" "${fix_report}")
+    foreach(configuration IN LISTS ARGN)
+        string(TOLOWER "${configuration}" configuration_suffix)
+        string(TOUPPER "${configuration}" configuration_definition)
+        set(name rg2_single_slit_visibility_${configuration_suffix})
+        ludus_compile_render_graph(TARGET ${target} NAME ${name}
+            MANIFEST "${staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        add_dependencies("${target}" "${fix_target}")
+        if(TARGET "${name}_build")
+            add_dependencies("${name}_build" "${fix_target}")
+        endif()
+        cmake_path(GET ${name}_RUNTIME_PACKAGE PARENT_PATH directory)
+        target_compile_definitions(${target} PRIVATE
+            "LUDUS_RG3_SINGLE_SLIT_VISIBILITY_${configuration_definition}_DIRECTORY=\"${directory}\"")
     endforeach()
     target_include_directories(${target} PRIVATE "${source}/main_shaders")
 endfunction()
@@ -2931,6 +2988,50 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_mixed_query_tests.cpp)
     # The Virtual detector template (issue 3689) against its CPU reference.
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_virtual_detector_tests.cpp)
+    # Shared primary interactions between hybrid visibility and ray-only path tracing (issue 3687).
+    set(shared_primary_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/shared_primary")
+    set(shared_primary_ray_only_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/shared_primary_ray_only")
+    ludus_stage_render_graph_inputs("${shared_primary_source}/main_shaders"
+        "${shared_primary_ray_only_staged}/main_shaders")
+    file(COPY_FILE "${shared_primary_source}/ray_only.lurender.json"
+        "${shared_primary_ray_only_staged}/main.lurender.json" ONLY_IF_DIFFERENT)
+    configure_file("${shared_primary_source}/ray_only.lushader.json.in"
+        "${shared_primary_ray_only_staged}/main.lushader.json" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_shared_primary_ray_only
+        MANIFEST "${shared_primary_ray_only_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_shared_primary_ray_only_RUNTIME_PACKAGE PARENT_PATH shared_primary_ray_only_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_SHARED_PRIMARY_RAY_ONLY_DIRECTORY=\"${shared_primary_ray_only_directory}\"")
+    set(shared_primary_hybrid_base "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/shared_primary_hybrid")
+    ludus_stage_render_graph_inputs("${shared_primary_source}/main_shaders"
+        "${shared_primary_hybrid_base}/main_shaders")
+    file(COPY_FILE "${shared_primary_source}/hybrid.lurender.json"
+        "${shared_primary_hybrid_base}/main.lurender.json" ONLY_IF_DIFFERENT)
+    configure_file("${shared_primary_source}/hybrid.lushader.json.in"
+        "${shared_primary_hybrid_base}/main.lushader.json" @ONLY)
+    set(shared_primary_providers_Bvh "[\"TriangleBvh\", \"Analytic\"]")
+    set(shared_primary_providers_Scan "[\"TriangleScan\", \"Analytic\"]")
+    set(shared_primary_providers_Reordered "[\"Analytic\", \"TriangleBvh\"]")
+    foreach(variant IN ITEMS Bvh Scan Reordered)
+        string(TOLOWER "${variant}" variant_suffix)
+        string(TOUPPER "${variant}" variant_definition)
+        set(variant_staged "${shared_primary_hybrid_base}_${variant_suffix}")
+        ludus_stage_render_graph_inputs("${shared_primary_hybrid_base}" "${variant_staged}" main.lushader.json)
+        file(READ "${shared_primary_hybrid_base}/main.lushader.json" manifest)
+        string(JSON technique_count LENGTH "${manifest}" techniques)
+        math(EXPR technique_last "${technique_count} - 1")
+        string(JSON manifest SET "${manifest}" techniques ${technique_last} scene_interface scene_query_providers
+            "${shared_primary_providers_${variant}}")
+        file(WRITE "${variant_staged}.lushader.json" "${manifest}\n")
+        file(COPY_FILE "${variant_staged}.lushader.json" "${variant_staged}/main.lushader.json" ONLY_IF_DIFFERENT)
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_shared_primary_hybrid_${variant_suffix}
+            MANIFEST "${variant_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET rg2_shared_primary_hybrid_${variant_suffix}_RUNTIME_PACKAGE PARENT_PATH shared_primary_hybrid_directory)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_SHARED_PRIMARY_HYBRID_${variant_definition}_DIRECTORY=\"${shared_primary_hybrid_directory}\"")
+    endforeach()
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_shared_primary_tests.cpp)
+    target_include_directories(ludus_render_graph_ray_tests PRIVATE "${shared_primary_source}/main_shaders")
     # Checked edge construction (issue 3941): raw MakeEdgeHit records against the CPU twin. The function spends no ray
     # query, so the compute BVH and native configurations bind the same packed hierarchy.
     ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_hit Bvh Native Records)
@@ -2939,6 +3040,9 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     # per traversal strategy, by position in Slang and by name in LUSL.
     ludus_add_edge_parity_fixture(ludus_render_graph_ray_tests edge_visibility Bvh Loop Native Records RecordsLoop)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_visibility_tests.cpp)
+    # Single-slit visibility fix and both UTD legs (issue 3943).
+    ludus_add_single_slit_visibility_fixture(ludus_render_graph_ray_tests Bvh Loop Native)
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_single_slit_visibility_tests.cpp)
     # The structured-record configurations that Direct3D 12 and WebGPU cook too (issue 3960).
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_edge_record_tests.cpp)
     # The point-line PL3 parity oracle: a staged graph cooked again with scene_interface.line_traversal

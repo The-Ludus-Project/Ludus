@@ -196,7 +196,9 @@ enum class WaveConnectionOperator : uint32
     WaveQuery status =
         MeasureWaveConnectionChain(chain = chain, wavelengthWorld = wavelengthWorld, outDistanceWorld => distanceWorld, outEndpointEscapeWorld => endpointEscapeWorld, outRoundoffWorld => roundoffWorld);
     if (status != WaveQuery::Ready)
+    {
         return status;
+    }
     float32 wavenumber = 2 * PI / wavelengthWorld;
     float32 sigmaWorldSquared = distanceWorld / wavenumber;
     // The same envelope cone as the angular-spectrum operator bounds which edges this connection sees.
@@ -215,13 +217,17 @@ enum class WaveConnectionOperator : uint32
     for (uint32 leg = 0; leg < chain.LegCount; ++leg)
     {
         if (leg > 0)
+        {
             EnterWaveAstigmaticLeg(chain = chain, leg = leg, axisXWorld = axisXWorld, handedness = handedness, inoutAstigmatism <=> walker);
+        }
         if (leg > 0 && TryCarryWaveConnectionFrame(incidentWorld    = chain.DirectionWorld[leg - 1],
                                                    outgoingWorld    = chain.DirectionWorld[leg],
                                                    isReflected      = (chain.ReflectedEntryMask & (1 << leg)) != 0,
                                                    inoutAxisXWorld <=> axisXWorld,
                                                    inoutHandedness <=> handedness) == false)
+        {
             return WaveQuery::Invalid;
+        }
         float32 refractiveIndex = chain.RefractiveIndex[leg];
         float32 legLengthWorld = chain.LengthWorld[leg];
         float32x3 beginWorld = chain.BeginWorld[leg];
@@ -232,7 +238,9 @@ enum class WaveConnectionOperator : uint32
         AdvanceWaveAstigmatism(reducedLengthWorld = legLengthWorld / refractiveIndex, inoutAstigmatism <=> walker);
         // Inside both endpoint escapes: the caller's own path traced this leg clear, and nothing diffracts.
         if (2 * endpointEscapeWorld >= legLengthWorld)
+        {
             continue;
+        }
         bool isAstigmatic = total.IsAstigmatic;
         float32x2 depthsReducedWorld = float32x2(legStartReducedWorld, distanceWorld);
         WaveLegAstigmatism astigmatism =
@@ -246,14 +254,18 @@ enum class WaveConnectionOperator : uint32
         bool isBlocked;
         status = TraceWaveBallistic(scene = scene, rayCone = cone, excluded = uint32x2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), outIsBlocked => isBlocked);
         if (status != WaveQuery::Ready)
+        {
             return status;
+        }
         float32 legBallistic = isBlocked == true ? 0 : 1;
         // A one-leg connection adds its edge fields to its ballistic field directly.
         float32x2 legField = float32x2(chain.LegCount == 1 ? legBallistic : 0, 0);
         WaveJonesAnisotropy legAnisotropy = 0;
         bool isRecordingLeg = isRecordingTerms == true && chain.LegCount == 1;
         if (isRecordingLeg == true)
+        {
             AddWaveSamplingTerm(inoutTerms <=> terms, field = legField, pointWorld = chain.EndWorld[leg]);
+        }
         // Apparent depth: the leg's medium sees the source and receiver at its index times their reduced distances.
         float32 legOffsetWorld = refractiveIndex * legStartReducedWorld;
         float32 remainingWorld = refractiveIndex * max(0.0, distanceWorld - legStartWorld);
@@ -294,7 +306,9 @@ enum class WaveConnectionOperator : uint32
                                   outIsBlocked           => isEscapeBlocked,
                                   outIsEntirelyBallistic => isEntirelyBallistic);
         if (status != WaveQuery::Ready)
+        {
             return status;
+        }
         bool hasRegions = isEntirelyBallistic == false;
         float32 receiverEscapeWorld = 0;
         if (hasRegions == true)
@@ -313,7 +327,9 @@ enum class WaveConnectionOperator : uint32
                                       outIsBlocked           => isEscapeBlocked,
                                       outIsEntirelyBallistic => isEntirelyBallistic);
             if (status != WaveQuery::Ready)
+            {
                 return status;
+            }
             hasRegions = isEntirelyBallistic == false;
         }
         if (hasRegions == true)
@@ -339,7 +355,9 @@ enum class WaveConnectionOperator : uint32
                 WaveInteractionRegion region = 0;
                 status = FindWaveInteractionRegion(scene = scene, cone = cone, inoutRegion <=> region);
                 if (status != WaveQuery::Ready)
+                {
                     return status;
+                }
                 if (region.TriangleCount == 0)
                 {
                     isLegComplete = true;
@@ -353,8 +371,11 @@ enum class WaveConnectionOperator : uint32
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
                 if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction && isRecordingLeg == false)
+                {
                     status = AddFraunhoferRegionFields(scene = scene, connection = connection, region = virtualRegion, inoutField <=> legField);
+                }
                 else
+                {
                     status = AddUtdRegionEdgeFields(scene            = scene,
                                                     connection       = connection,
                                                     region           = virtualRegion,
@@ -365,8 +386,11 @@ enum class WaveConnectionOperator : uint32
                                                     inoutField      <=> legField,
                                                     isConducting     = isEdgeConducting,
                                                     inoutAnisotropy <=> legAnisotropy);
+                }
                 if (status != WaveQuery::Ready)
+                {
                     return status;
+                }
                 ++candidates.CurrentRegion;
                 float32 nextNearWorld = asfloat(asuint(region.Frustum.FarWorld) + 1);
                 cone.NearWorld = min(cone.FarWorld, nextNearWorld);
@@ -387,26 +411,34 @@ enum class WaveConnectionOperator : uint32
                                               outIsBlocked           => isEscapeBlocked,
                                               outIsEntirelyBallistic => isEntirelyBallistic);
                     if (status != WaveQuery::Ready)
+                    {
                         return status;
+                    }
                     cone.NearWorld =
                         isEntirelyBallistic == true ? cone.FarWorld : min(cone.FarWorld, cone.NearWorld + skippedWorld);
                 }
             }
             if (isLegComplete == false)
+            {
                 return WaveQuery::PropagationCapacity;
+            }
             ++interaction;
             if (isMultipleEdge == true)
             {
                 status = AddUtdChainFields(scene = scene, connection = connection, candidates = candidates, inoutField <=> legField, isConducting = isEdgeConducting, inoutAnisotropy <=> legAnisotropy);
                 if (status != WaveQuery::Ready)
+                {
                     return status;
+                }
             }
         }
         if (chain.LegCount == 1)
         {
             field = legField;
             if (isEdgeConducting == true)
+            {
                 anisotropy = legAnisotropy;
+            }
             return WaveQuery::Ready;
         }
         diffracted = diffracted * legBallistic + legField * ballisticProduct;
@@ -421,7 +453,9 @@ enum class WaveConnectionOperator : uint32
     }
     field = float32x2(ballisticProduct + diffracted.x, diffracted.y);
     if (isEdgeConducting == true)
+    {
         anisotropy = pathAnisotropy;
+    }
     return WaveQuery::Ready;
 }
 /// The absorbing EvaluateWaveEdgeBoundaryChain: every edge absorbs, and the connection is scalar.
@@ -524,7 +558,9 @@ WaveQuery CollectWaveSamplingTerms(SceneContext scene,
                               terms             <=> samplingTerms,
                               field             <=> field);
     if (status == WaveQuery::Ready)
+    {
         terms = samplingTerms;
+    }
     return status;
 }
 /// Wave-aware light sampling's model of the emitter triangle with corners corner0World, corner1World and corner2World
@@ -542,7 +578,9 @@ WaveSamplingModel MakeWaveLightSamplingModel(SceneContext scene,
     float32x3 offsetWorld = receiverWorld - centroidWorld;
     float32 distanceWorld = length(offsetWorld);
     if ((distanceWorld > 0) == false || IsFiniteBits(distanceWorld) == false)
+    {
         return MakeClassicalWaveSamplingModel();
+    }
     WaveSamplingTerms terms = BeginWaveSamplingTerms();
     if (CollectWaveSamplingTerms(scene           = scene,
                                  sourceWorld     = centroidWorld,
@@ -551,7 +589,9 @@ WaveSamplingModel MakeWaveLightSamplingModel(SceneContext scene,
                                  distanceWorld   = distanceWorld,
                                  wavelengthWorld = wavelengthWorld,
                                  terms          <=> terms) != WaveQuery::Ready)
+    {
         return MakeClassicalWaveSamplingModel();
+    }
     return MakeWaveSamplingModel(terms, corner0World, corner1World, corner2World, wavelengthWorld);
 }
 /// The connection of `connectionOperator` through the chain's interface events; with isConducting, a UTD operator's
@@ -565,7 +605,9 @@ WaveQuery EvaluateWaveBoundaryChain(SceneContext scene,
                                     inout float32x2 field)
 {
     if (connectionOperator == WaveConnectionOperator::AngularSpectrum)
+    {
         return EvaluateWaveChainConnection(scene = scene, chain = chain, wavelengthWorld = wavelengthWorld, inoutField <=> field);
+    }
     WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
     return EvaluateWaveEdgeBoundaryChain(scene              = scene,
                                          chain              = chain,
@@ -637,10 +679,14 @@ void AppendWaveRelayEvent(inout WaveRelay relay,
     float32 outgoingIndex = isSolid == true && isOutgoingInside == true ? eta : 1;
     uint32 segment = relay.SegmentCount - 1;
     if (relay.RefractiveIndices[segment] != 0 && relay.RefractiveIndices[segment] != incomingIndex)
+    {
         relay.HasConflict = true;
+    }
     relay.RefractiveIndices[segment] = incomingIndex;
     if (isReflected == true)
+    {
         relay.ReflectionMask |= 1 << segment;
+    }
     relay.OriginsWorld[segment + 1] = nextOriginWorld;
     relay.RefractiveIndices[segment + 1] = outgoingIndex;
     relay.SegmentCount = segment + 2;
@@ -651,7 +697,9 @@ bool TryMakeWaveRelayChain(WaveRelay relay, float32x3 sourceWorld, out WaveConne
 {
     chain = 0;
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+    {
         return false;
+    }
     float32x3 beginWorld = sourceWorld;
     for (uint32 leg = 0; leg < relay.SegmentCount; ++leg)
     {
@@ -662,7 +710,9 @@ bool TryMakeWaveRelayChain(WaveRelay relay, float32x3 sourceWorld, out WaveConne
                                        endWorld         = endWorld,
                                        refractiveIndex  = relay.RefractiveIndices[segment],
                                        isReflectedEntry = leg > 0 && (relay.ReflectionMask & (1 << segment)) != 0) == false)
+        {
             return false;
+        }
         beginWorld = endWorld;
     }
     return true;
@@ -683,10 +733,14 @@ WaveQuery EvaluateWaveBoundaryRelay(SceneContext scene,
     isAdmitted = false;
     axisXWorld = float32x3(1, 0, 0);
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+    {
         return WaveQuery::Ready;
+    }
     WaveConnectionChain chain;
     if (TryMakeWaveRelayChain(relay = relay, sourceWorld = sourceWorld, chain => chain) == false)
+    {
         return WaveQuery::Invalid;
+    }
     isAdmitted = true;
     axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     return EvaluateWaveBoundaryChain(scene              = scene,
@@ -732,12 +786,16 @@ bool TryMakeDistantWaveRelayChain(SceneContext scene,
 {
     chain = 0;
     if (relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+    {
         return false;
+    }
     float32x3 lastEventWorld = relay.OriginsWorld[relay.SegmentCount - 1];
     float32 distanceWorld;
     if (TryMakeDistantWaveSourceDistance(scene = scene, originWorld = lastEventWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outDistanceWorld => distanceWorld) ==
         false)
+    {
         return false;
+    }
     bool isMade = TryMakeWaveRelayChain(relay = relay, sourceWorld = lastEventWorld + towardLightWorld * distanceWorld, chain => chain);
     chain.IsDistantSource = true;
     return isMade;
@@ -754,7 +812,9 @@ WaveQuery EvaluateDistantWaveConnection(SceneContext scene,
 {
     WaveConnectionChain chain;
     if (TryMakeDistantWaveConnection(scene = scene, receiverWorld = receiverWorld, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, outChain => chain) == false)
+    {
         return WaveQuery::Invalid;
+    }
     return EvaluateWaveChain(scene = scene, chain = chain, wavelengthWorld = wavelengthWorld, connectionOperator = connectionOperator, field <=> field);
 }
 /// EvaluateDistantWaveRelay with the conducting edge model, as EvaluateWaveBoundaryRelay.
@@ -772,10 +832,14 @@ WaveQuery EvaluateDistantWaveBoundaryRelay(SceneContext scene,
     isAdmitted = false;
     axisXWorld = float32x3(1, 0, 0);
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
+    {
         return WaveQuery::Ready;
+    }
     WaveConnectionChain chain;
     if (TryMakeDistantWaveRelayChain(scene = scene, relay = relay, towardLightWorld = towardLightWorld, wavelengthWorld = wavelengthWorld, chain => chain) == false)
+    {
         return WaveQuery::Invalid;
+    }
     isAdmitted = true;
     axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
     return EvaluateWaveBoundaryChain(scene              = scene,

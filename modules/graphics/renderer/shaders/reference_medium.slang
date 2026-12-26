@@ -105,11 +105,9 @@ bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 
     {
         if (abs(directionWorld[axis]) > abs(directionWorld[z]))
         {
-#line 78 "reference_medium.lusl"
             z = axis;
         }
     }
-#line 80 "reference_medium.lusl"
     uint x = (z + 1u) % 3u;
     uint y = (x + 1u) % 3u;
     if (directionWorld[z] < 0.0f)
@@ -127,53 +125,47 @@ bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 
     {
         float dz = cornersWorld[corner][z] - originWorld[z];
         sheared[corner] = float2((cornersWorld[corner][x] - originWorld[x]) - (shearX * dz), (cornersWorld[corner][y] - originWorld[y]) - (shearY * dz));
-#line 98 "reference_medium.lusl"
+#line 100 "reference_medium.lusl"
         depth[corner] = dz * shearZ;
     }
-#line 101 "reference_medium.lusl"
+#line 103 "reference_medium.lusl"
     float3 edge = float3(ComputeBvhEdgeFunction(sheared[2u], sheared[1u]), ComputeBvhEdgeFunction(sheared[0u], sheared[2u]), ComputeBvhEdgeFunction(sheared[1u], sheared[0u]));
-#line 104 "reference_medium.lusl"
+#line 106 "reference_medium.lusl"
     if ((any(edge < float3(0.0f)) == true) && (any(edge > float3(0.0f)) == true))
     {
-#line 105 "reference_medium.lusl"
         return false;
     }
-#line 106 "reference_medium.lusl"
     float determinant = (edge.x + edge.y) + edge.z;
     if (determinant == 0.0f)
     {
-#line 108 "reference_medium.lusl"
         return false;
     }
-#line 109 "reference_medium.lusl"
     for (uint i = 0u; i < 3u; i++)
     {
         if ((edge[i] == 0.0f) && (IsZeroMediumEdgeAdmitted(sheared[(i + 1u) % 3u], sheared[(i + 2u) % 3u], determinant > 0.0f) == false))
         {
+#line 120 "reference_medium.lusl"
             return false;
         }
     }
-#line 115 "reference_medium.lusl"
     float hitDistanceWorld = (((edge.x * depth.x) + (edge.y * depth.y)) + (edge.z * depth.z)) / determinant;
     if ((IsFiniteBits(hitDistanceWorld) == false) || (hitDistanceWorld <= 0.0f))
     {
-#line 117 "reference_medium.lusl"
         return false;
     }
-#line 118 "reference_medium.lusl"
     outDistanceWorld = hitDistanceWorld;
     return true;
 }
-#line 124 "reference_medium.lusl"
+#line 134 "reference_medium.lusl"
 bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, inout uint inoutInside, out float3 outTransmittance)
 {
-#line 131 "reference_medium.lusl"
+#line 141 "reference_medium.lusl"
     outTransmittance = float3(1.0f);
     if (HasMedium() == false)
     {
-#line 133 "reference_medium.lusl"
         return true;
     }
+#line 147 "reference_medium.lusl"
     int totalSign = 0;
     int segmentSign = 0;
     float signedDistance = 0.0f;
@@ -182,23 +174,19 @@ bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float len
         float3 cornersWorld[3];
         for (uint corner = 0u; corner < 3u; corner++)
         {
-#line 142 "reference_medium.lusl"
             cornersWorld[corner] = GetMediumCornerWorld(triangle, corner);
         }
-#line 143 "reference_medium.lusl"
         float distanceWorld;
         if (IntersectMediumTriangle(cornersWorld, originWorld, directionWorld, distanceWorld) == false)
         {
-#line 145 "reference_medium.lusl"
             continue;
         }
-#line 146 "reference_medium.lusl"
         float facing = dot(cross(cornersWorld[1u] - cornersWorld[0u], cornersWorld[2u] - cornersWorld[0u]), directionWorld);
         if (facing == 0.0f)
         {
-#line 148 "reference_medium.lusl"
             continue;
         }
+#line 168 "reference_medium.lusl"
         int sign = (facing < 0.0f) ? 1 : (-1);
         LudusReferenceMediumWrap0(totalSign, sign);
         if (distanceWorld < lengthWorld)
@@ -211,21 +199,19 @@ bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float len
     int end = LudusReferenceMediumWrap2(start, segmentSign);
     if ((((start < 0) || (start > 1)) || (end < 0)) || (end > 1))
     {
-#line 161 "reference_medium.lusl"
         return false;
     }
-#line 162 "reference_medium.lusl"
     float insideWorld = max(0.0f, (float(end) * lengthWorld) - signedDistance);
-#line 164 "reference_medium.lusl"
+#line 184 "reference_medium.lusl"
     float3 extinctionPerWorld = GetMediumAbsorptionPerWorld() + GetMediumScatteringPerWorld();
     outTransmittance = exp(-(extinctionPerWorld * insideWorld));
     inoutInside = uint(end);
     return true;
 }
-#line 173 "reference_medium.lusl"
+#line 193 "reference_medium.lusl"
 bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, uint startInside, inout float inoutSpanStartWorld, inout float inoutSpanEndWorld, inout uint inoutSpanStartInside)
 {
-#line 182 "reference_medium.lusl"
+#line 202 "reference_medium.lusl"
     int totalSign = 0;
     int segmentSign = 0;
     float firstWorld = lengthWorld;
@@ -235,24 +221,18 @@ bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld
         float3 cornersWorld[3];
         for (uint corner = 0u; corner < 3u; corner++)
         {
-#line 190 "reference_medium.lusl"
             cornersWorld[corner] = GetMediumCornerWorld(triangle, corner);
         }
-#line 191 "reference_medium.lusl"
         float distanceWorld;
         if (IntersectMediumTriangle(cornersWorld, originWorld, directionWorld, distanceWorld) == false)
         {
-#line 193 "reference_medium.lusl"
             continue;
         }
-#line 194 "reference_medium.lusl"
         float facing = dot(cross(cornersWorld[1u] - cornersWorld[0u], cornersWorld[2u] - cornersWorld[0u]), directionWorld);
         if (facing == 0.0f)
         {
-#line 196 "reference_medium.lusl"
             continue;
         }
-#line 197 "reference_medium.lusl"
         int sign = (facing < 0.0f) ? 1 : (-1);
         LudusReferenceMediumWrap0(totalSign, sign);
         if (distanceWorld < lengthWorld)
@@ -266,19 +246,15 @@ bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld
     int end = LudusReferenceMediumWrap2(start, segmentSign);
     if ((((start < 0) || (start > 1)) || (end < 0)) || (end > 1))
     {
-#line 209 "reference_medium.lusl"
         return false;
     }
-#line 210 "reference_medium.lusl"
     inoutSpanStartInside = uint(start);
     inoutSpanStartWorld = (start == 1) ? 0.0f : firstWorld;
     inoutSpanEndWorld = (end == 1) ? lengthWorld : lastWorld;
     if (inoutSpanEndWorld < inoutSpanStartWorld)
     {
-#line 214 "reference_medium.lusl"
         inoutSpanEndWorld = inoutSpanStartWorld;
     }
-#line 215 "reference_medium.lusl"
     return true;
 }
 // clang-format on

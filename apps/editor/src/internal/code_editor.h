@@ -447,9 +447,10 @@ public:
     /// Present copied assistance results at the caret. No text mutation; choosing
     /// an item emits its row to the version-checking editing controller.
     void ShowCompletions(const QStringList& labels, const QStringList& details);
-    /// Turn on references for a language with no server (code editor M7, CE14): Complete
-    /// Symbol, Show Hover and Ctrl+click on a reference range emit the Reference signals
-    /// instead of the language server's. No effect on a language with a server.
+    /// Turn on reference assistance (code editor M7, CE14). For a language with no server,
+    /// Complete Symbol, Show Hover and Ctrl+click emit the Reference signals. For a language
+    /// with a server (such as Luau), positions inside a contract-typed reference literal emit
+    /// the Reference signals while all other positions stay with the language server.
     void SetReferenceAssistance(bool isEnabled);
     [[nodiscard]] LUDUS_INLINE bool HasReferenceAssistance() const noexcept
     {
@@ -507,6 +508,9 @@ Q_SIGNALS:
     void ReferenceHoverRequested(foundation::int32 position);
     /// Ctrl+click (Command+click on macOS) landed on a reference range at `position`.
     void ReferenceActivated(foundation::int32 position);
+    /// Query whether `position` lies inside a reference literal (refreshing stale ranges first)
+    /// when reference assistance shares an editor with a language server.
+    void ReferencePositionQueried(foundation::int32 position, bool& outIsReference);
     /// The highlighted suggestion changed to `row`, including the first one shown.
     void CompletionHighlighted(foundation::int32 row);
     /// Rename Symbol (F2) ran at the caret.
@@ -573,6 +577,9 @@ private:
     [[nodiscard]] bool areColorSwatchesEnabled() const;
     /// Reference assistance stands in for a language server (SetReferenceAssistance).
     [[nodiscard]] bool usesReferences() const;
+    /// Whether `position` should be handled as a reference (either in pure reference mode or
+    /// when inside a reference literal in a language with a server).
+    [[nodiscard]] bool isReferenceAt(foundation::int32 position, bool shouldAllowEmpty);
     /// The current reference range containing document position `position`, or a null cursor.
     [[nodiscard]] QTextCursor getReferenceRangeAt(foundation::int32 position) const;
     void requestHover(foundation::int32 position);
@@ -653,7 +660,13 @@ private:
         QTextCursor Range;
         CodeDiagnosticSeverity Severity = CodeDiagnosticSeverity::Error;
         QString Message;
+        QString Source;
         bool IsLineOnly = false;
+    };
+    struct AnalysisSourceGroup final
+    {
+        QString Source;
+        QList<DiagnosticMarker> Markers;
     };
     CodeEditorGutter* mGutter;
     CodeOverviewRuler* mOverviewRuler;
@@ -681,6 +694,7 @@ private:
     QTimer mVisibleSyntaxUpdate;
     CodeEditorDocumentLayout* mLayoutOrNull = nullptr;
     QList<DiagnosticMarker> mDiagnostics;
+    QList<AnalysisSourceGroup> mAnalysisBySource;
     QList<DiagnosticMarker> mAnalysis;
     QString mAnalysisSource;
     QTimer mHoverDelay;

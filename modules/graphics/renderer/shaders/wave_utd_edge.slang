@@ -108,27 +108,25 @@ float2 EvaluateUtdTransitionRatio(float argument)
     float2 denominator = z;
     for (uint level = 48u; level > 0u; level--)
     {
-#line 66 "wave_utd_edge.lusl"
         denominator = z + DivideWaveField(float2(float(level) * 0.5f, 0.0f), denominator);
     }
-#line 67 "wave_utd_edge.lusl"
     return DivideWaveField(rotation, denominator);
 }
-#line 70 "wave_utd_edge.lusl"
+#line 72 "wave_utd_edge.lusl"
 static const float WAVE_UTD_SLOPE_LINEAR_INDEX_DIVISOR = 12.0f;
 static const float WAVE_UTD_SLOPE_LINEAR_INVERSE_DIVISOR = 6.0f;
 static const float WAVE_UTD_SLOPE_CUBIC_INDEX_DIVISOR = 480.0f;
 static const float WAVE_UTD_SLOPE_CUBIC_INVERSE_DIVISOR = 72.0f;
 static const float WAVE_UTD_SLOPE_CUBIC_CUBE_DIVISOR = 180.0f;
-#line 77 "wave_utd_edge.lusl"
+#line 79 "wave_utd_edge.lusl"
 float2 EvaluateUtdIncidentTerm(float epsilon, float wedgeIndex, float distanceWavenumber, bool isSlopeWanted, out float2 outSlope)
 {
-#line 83 "wave_utd_edge.lusl"
+#line 85 "wave_utd_edge.lusl"
     outSlope = float2(0.0f);
     float halfEpsilon = epsilon * 0.5f;
     float sign = (epsilon < 0.0f) ? (-1.0f) : 1.0f;
     float factor = ((((sqrt(2.0f) * wedgeIndex) * sign) * cos(halfEpsilon / wedgeIndex)) * EvaluateWaveSinc(halfEpsilon)) / EvaluateWaveSinc(halfEpsilon / wedgeIndex);
-#line 88 "wave_utd_edge.lusl"
+#line 90 "wave_utd_edge.lusl"
     float sine = sin(halfEpsilon);
     float2 ratio = EvaluateUtdTransitionRatio(((distanceWavenumber * 2.0f) * sine) * sine);
     if (isSlopeWanted == true)
@@ -142,31 +140,31 @@ float2 EvaluateUtdIncidentTerm(float epsilon, float wedgeIndex, float distanceWa
         }
         else
         {
-#line 106 "wave_utd_edge.lusl"
+#line 108 "wave_utd_edge.lusl"
             float wedgeSine = sin(halfEpsilon / wedgeIndex);
             shapeSlope = ((-sine) / (((2.0f * wedgeIndex) * wedgeSine) * wedgeSine)) + (((cos(halfEpsilon / wedgeIndex) / wedgeSine) * cos(halfEpsilon)) * 0.5f);
         }
-#line 110 "wave_utd_edge.lusl"
-        float2 bracket = (ratio * ((sign * distanceWavenumber) * sin(epsilon))) - float2(sqrt(2.0f * distanceWavenumber) * cos(halfEpsilon), 0.0f);
 #line 112 "wave_utd_edge.lusl"
+        float2 bracket = (ratio * ((sign * distanceWavenumber) * sin(epsilon))) - float2(sqrt(2.0f * distanceWavenumber) * cos(halfEpsilon), 0.0f);
+#line 114 "wave_utd_edge.lusl"
         outSlope = ((ratio * (sign * shapeSlope)) + float2((-shape) * bracket.y, shape * bracket.x)) * sqrt(2.0f);
     }
     return ratio * factor;
 }
-#line 118 "wave_utd_edge.lusl"
+#line 120 "wave_utd_edge.lusl"
 float2 EvaluateUtdReflectionTerm(float epsilon, float wedgeIndex, float distanceWavenumber, bool isSlopeWanted, out float2 outSlope)
 {
-#line 124 "wave_utd_edge.lusl"
+#line 126 "wave_utd_edge.lusl"
     float2 termSlope;
     float2 term = EvaluateUtdIncidentTerm(epsilon, wedgeIndex, distanceWavenumber, isSlopeWanted, termSlope);
     float sine = sin(epsilon * 0.5f);
     float fade = exp(((((-distanceWavenumber) * 2.0f) * sine) * sine) / 1.0f);
     float weight = 1.0f - fade;
     outSlope = (termSlope * weight) + (term * (((fade * distanceWavenumber) * sin(epsilon)) / 1.0f));
-#line 131 "wave_utd_edge.lusl"
+#line 133 "wave_utd_edge.lusl"
     return term * weight;
 }
-#line 135 "wave_utd_edge.lusl"
+#line 137 "wave_utd_edge.lusl"
 struct UtdEdge
 {
     float3 BeginWorld;
@@ -174,22 +172,22 @@ struct UtdEdge
     float3 FaceDirectionsWorld[2];
     uint FaceCount;
 };
-#line 143 "wave_utd_edge.lusl"
+#line 145 "wave_utd_edge.lusl"
 struct UtdEdgeField
 {
-#line 149 "wave_utd_edge.lusl"
+#line 151 "wave_utd_edge.lusl"
     float2 Field;
-#line 153 "wave_utd_edge.lusl"
-    float2 ReflectionField;
 #line 155 "wave_utd_edge.lusl"
+    float2 ReflectionField;
+#line 157 "wave_utd_edge.lusl"
     float3 PointWorld;
-#line 158 "wave_utd_edge.lusl"
+#line 160 "wave_utd_edge.lusl"
     bool IsDiffracting;
 };
-#line 164 "wave_utd_edge.lusl"
+#line 166 "wave_utd_edge.lusl"
 UtdEdgeField ComposeUtdEdgeField(UtdEdge edge, float3 tangent, float3 sourceDirection, float3 receiverDirection, float pointAlongWorld, float distanceParameterWorld, float pathDifferenceWorld, float spreading, float wavelengthWorld, bool isSlopeWanted, bool isConducting, out float2 outAngleSlope, out float2 outReflectionSlope)
 {
-#line 178 "wave_utd_edge.lusl"
+#line 180 "wave_utd_edge.lusl"
     UtdEdgeField result = LudusWaveUtdEdgeZero0();
     outAngleSlope = float2(0.0f);
     outReflectionSlope = float2(0.0f);
@@ -213,19 +211,15 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge, float3 tangent, float3 sourceDire
     float receiverAngle = MeasureWaveAngleAbout(tangent, firstFace, receiverDirection);
     if ((((sourceAngle <= 0.0f) || (sourceAngle >= exteriorAngle)) || (receiverAngle <= 0.0f)) || (receiverAngle >= exteriorAngle))
     {
-#line 200 "wave_utd_edge.lusl"
         return result;
     }
-#line 201 "wave_utd_edge.lusl"
     float wedgeIndex = exteriorAngle / PI;
     bool isSourceSilhouette = (sourceAngle < PI) != (sourceAngle > ((wedgeIndex - 1.0f) * PI));
     bool isReceiverSilhouette = (receiverAngle < PI) != (receiverAngle > ((wedgeIndex - 1.0f) * PI));
     if ((isSourceSilhouette == false) && (isReceiverSilhouette == false))
     {
-#line 205 "wave_utd_edge.lusl"
         return result;
     }
-#line 206 "wave_utd_edge.lusl"
     float wavenumber = (2.0f * PI) / wavelengthWorld;
     float distanceWavenumber = wavenumber * distanceParameterWorld;
     float angleDifference = receiverAngle - sourceAngle;
@@ -235,31 +229,31 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge, float3 tangent, float3 sourceDire
     float2 plusSlope;
     float2 minusSlope;
     float2 terms = EvaluateUtdIncidentTerm((PI + angleDifference) - (period * plusIndex), wedgeIndex, distanceWavenumber, isSlopeWanted, plusSlope) + EvaluateUtdIncidentTerm((PI - angleDifference) + (period * minusIndex), wedgeIndex, distanceWavenumber, isSlopeWanted, minusSlope);
-#line 224 "wave_utd_edge.lusl"
+#line 230 "wave_utd_edge.lusl"
     float cycles = pathDifferenceWorld / wavelengthWorld;
     float2 delay = MakeWavePhase(((-2.0f) * PI) * (cycles - floor(cycles)));
     float scale = (-spreading) / ((2.0f * wedgeIndex) * sqrt(2.0f * PI));
     float2 leading = MakeWavePhase(-WAVE_UTD_EIGHTH_TURN) * scale;
     result.Field = MultiplyWaveField(MultiplyWaveField(leading, terms), delay);
-#line 230 "wave_utd_edge.lusl"
+#line 236 "wave_utd_edge.lusl"
     outAngleSlope = MultiplyWaveField(MultiplyWaveField(leading, plusSlope - minusSlope), delay);
     if (isConducting == true)
     {
-#line 234 "wave_utd_edge.lusl"
+#line 240 "wave_utd_edge.lusl"
         float angleSum = receiverAngle + sourceAngle;
         float reflectionPlusIndex = floor(((angleSum + PI) / period) + 0.5f);
         float reflectionMinusIndex = floor(((angleSum - PI) / period) + 0.5f);
         float2 reflectionPlusSlope;
         float2 reflectionMinusSlope;
         float2 reflectionTerms = EvaluateUtdReflectionTerm((PI + angleSum) - (period * reflectionPlusIndex), wedgeIndex, distanceWavenumber, isSlopeWanted, reflectionPlusSlope) + EvaluateUtdReflectionTerm((PI - angleSum) + (period * reflectionMinusIndex), wedgeIndex, distanceWavenumber, isSlopeWanted, reflectionMinusSlope);
-#line 249 "wave_utd_edge.lusl"
+#line 255 "wave_utd_edge.lusl"
         result.ReflectionField = MultiplyWaveField(MultiplyWaveField(leading, reflectionTerms), delay);
         outReflectionSlope = MultiplyWaveField(MultiplyWaveField(leading, reflectionPlusSlope - reflectionMinusSlope), delay);
     }
-#line 253 "wave_utd_edge.lusl"
+#line 259 "wave_utd_edge.lusl"
     result.PointWorld = edge.BeginWorld + (tangent * pointAlongWorld);
     result.IsDiffracting = (((IsFiniteBits(result.Field.x) == true) && (IsFiniteBits(result.Field.y) == true)) && (IsFiniteBits(result.ReflectionField.x) == true)) && (IsFiniteBits(result.ReflectionField.y) == true);
-#line 257 "wave_utd_edge.lusl"
+#line 263 "wave_utd_edge.lusl"
     if (result.IsDiffracting == false)
     {
         result.Field = float2(0.0f);
@@ -267,25 +261,21 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge, float3 tangent, float3 sourceDire
     }
     return result;
 }
-#line 269 "wave_utd_edge.lusl"
+#line 275 "wave_utd_edge.lusl"
 UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge, float3 sourceWorld, float3 propagationWorld, bool isPlaneWave, float3 receiverWorld, float wavelengthWorld, bool isConducting)
 {
-#line 277 "wave_utd_edge.lusl"
+#line 283 "wave_utd_edge.lusl"
     UtdEdgeField result = LudusWaveUtdEdgeZero0();
     if (((edge.FaceCount == 0u) || (edge.FaceCount > WAVE_UTD_MAX_EDGE_FACES)) || (wavelengthWorld <= 0.0f))
     {
-#line 279 "wave_utd_edge.lusl"
         return result;
     }
-#line 280 "wave_utd_edge.lusl"
     float3 edgeWorld = edge.EndWorld - edge.BeginWorld;
     float lengthWorld = length(edgeWorld);
     if ((lengthWorld <= 0.0f) || (IsFiniteBits(lengthWorld) == false))
     {
-#line 283 "wave_utd_edge.lusl"
         return result;
     }
-#line 284 "wave_utd_edge.lusl"
     float3 tangent = edgeWorld / lengthWorld;
     float3 receiverOffsetWorld = receiverWorld - edge.BeginWorld;
     float receiverAlongWorld = dot(receiverOffsetWorld, tangent);
@@ -293,28 +283,24 @@ UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge, float3 sourceWor
     float receiverRadiusWorld = length(receiverRadialWorld);
     if (receiverRadiusWorld <= 0.0f)
     {
-#line 290 "wave_utd_edge.lusl"
         return result;
     }
-#line 291 "wave_utd_edge.lusl"
     float pointAlongWorld;
     float3 sourceDirection;
     float distanceParameterWorld;
-#line 295 "wave_utd_edge.lusl"
+#line 307 "wave_utd_edge.lusl"
     float pathScaleWorld;
     float spreading;
     if (isPlaneWave == true)
     {
-#line 300 "wave_utd_edge.lusl"
+#line 312 "wave_utd_edge.lusl"
         float propagationAlong = dot(propagationWorld, tangent);
         float3 propagationRadial = propagationWorld - (tangent * propagationAlong);
         float sineIncidence = length(propagationRadial);
         if ((sineIncidence <= 0.0f) || (IsFiniteBits(sineIncidence) == false))
         {
-#line 304 "wave_utd_edge.lusl"
             return result;
         }
-#line 305 "wave_utd_edge.lusl"
         pointAlongWorld = receiverAlongWorld - ((receiverRadiusWorld * propagationAlong) / sineIncidence);
         sourceDirection = (-propagationRadial) / sineIncidence;
         distanceParameterWorld = receiverRadiusWorld * sineIncidence;
@@ -329,18 +315,16 @@ UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge, float3 sourceWor
         float sourceRadiusWorld = length(sourceRadialWorld);
         if (sourceRadiusWorld <= 0.0f)
         {
-#line 318 "wave_utd_edge.lusl"
             return result;
         }
-#line 319 "wave_utd_edge.lusl"
         pointAlongWorld = sourceAlongWorld + (((receiverAlongWorld - sourceAlongWorld) * sourceRadiusWorld) / (sourceRadiusWorld + receiverRadiusWorld));
-#line 321 "wave_utd_edge.lusl"
+#line 337 "wave_utd_edge.lusl"
         sourceDirection = sourceRadialWorld / sourceRadiusWorld;
         float incidentAlongWorld = pointAlongWorld - sourceAlongWorld;
         float diffractedAlongWorld = receiverAlongWorld - pointAlongWorld;
         float incidentWorld = sqrt((sourceRadiusWorld * sourceRadiusWorld) + (incidentAlongWorld * incidentAlongWorld));
         float diffractedWorld = sqrt((receiverRadiusWorld * receiverRadiusWorld) + (diffractedAlongWorld * diffractedAlongWorld));
-#line 327 "wave_utd_edge.lusl"
+#line 343 "wave_utd_edge.lusl"
         float pathWorld = incidentWorld + diffractedWorld;
         float directDistanceWorld = length(receiverWorld - sourceWorld);
         float sineIncidence = sourceRadiusWorld / incidentWorld;
@@ -350,54 +334,52 @@ UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge, float3 sourceWor
     }
     if (((pointAlongWorld <= 0.0f) || (pointAlongWorld >= lengthWorld)) || (IsFiniteBits(pointAlongWorld) == false))
     {
-#line 335 "wave_utd_edge.lusl"
         return result;
     }
-#line 336 "wave_utd_edge.lusl"
     float3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
     float3 directionSum = sourceDirection + receiverDirection;
     float2 unusedSlope;
     float2 unusedReflectionSlope;
     return ComposeUtdEdgeField(edge, tangent, sourceDirection, receiverDirection, pointAlongWorld, distanceParameterWorld, pathScaleWorld * dot(directionSum, directionSum), spreading, wavelengthWorld, false, isConducting, unusedSlope, unusedReflectionSlope);
 }
-#line 355 "wave_utd_edge.lusl"
+#line 373 "wave_utd_edge.lusl"
 UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge, float3 sourceWorld, float3 propagationWorld, bool isPlaneWave, float3 receiverWorld, float wavelengthWorld)
 {
-#line 362 "wave_utd_edge.lusl"
+#line 380 "wave_utd_edge.lusl"
     return EvaluateUtdIncidentEdgeBoundaryField(edge, sourceWorld, propagationWorld, isPlaneWave, receiverWorld, wavelengthWorld, false);
 }
-#line 374 "wave_utd_edge.lusl"
+#line 392 "wave_utd_edge.lusl"
 UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
 {
     return EvaluateUtdIncidentEdgeField(edge, sourceWorld, float3(0.0f), false, receiverWorld, wavelengthWorld);
 }
-#line 380 "wave_utd_edge.lusl"
+#line 398 "wave_utd_edge.lusl"
 struct UtdUnboundedEdge
 {
     float3 PointWorld;
     float3 TangentWorld;
     float3 FaceDirectionWorld;
 };
-#line 387 "wave_utd_edge.lusl"
+#line 405 "wave_utd_edge.lusl"
 struct UtdUnboundedEdgeField
 {
-#line 390 "wave_utd_edge.lusl"
+#line 408 "wave_utd_edge.lusl"
     float2 Field;
-#line 392 "wave_utd_edge.lusl"
+#line 410 "wave_utd_edge.lusl"
     float3 PointWorld;
-#line 394 "wave_utd_edge.lusl"
+#line 412 "wave_utd_edge.lusl"
     float DistanceWavenumber;
-#line 396 "wave_utd_edge.lusl"
+#line 414 "wave_utd_edge.lusl"
     float PathPhase;
-#line 399 "wave_utd_edge.lusl"
+#line 417 "wave_utd_edge.lusl"
     bool IsDirectVisible;
-#line 401 "wave_utd_edge.lusl"
+#line 419 "wave_utd_edge.lusl"
     bool IsValid;
 };
-#line 406 "wave_utd_edge.lusl"
+#line 424 "wave_utd_edge.lusl"
 UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float3 sourceWorld, float3 propagationWorld, bool isPlaneWave, float3 receiverWorld, float wavelengthWorld)
 {
-#line 413 "wave_utd_edge.lusl"
+#line 431 "wave_utd_edge.lusl"
     UtdUnboundedEdgeField result = LudusWaveUtdEdgeZero1();
     float3 tangent = edge.TangentWorld;
     float3 receiverOffsetWorld = receiverWorld - edge.PointWorld;
@@ -407,16 +389,14 @@ UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float
     float3 sourceOffsetWorld = sourceWorld - edge.PointWorld;
     float sourceAlongWorld = dot(sourceOffsetWorld, tangent);
     float propagationAlong = dot(propagationWorld, tangent);
-#line 423 "wave_utd_edge.lusl"
+#line 441 "wave_utd_edge.lusl"
     float3 sourceRadial = (isPlaneWave == true) ? ((tangent * propagationAlong) - propagationWorld) : (sourceOffsetWorld - (tangent * sourceAlongWorld));
-#line 425 "wave_utd_edge.lusl"
+#line 443 "wave_utd_edge.lusl"
     float sourceRadius = length(sourceRadial);
     if ((((sourceRadius > 0.0f) == false) || ((receiverRadiusWorld > 0.0f) == false)) || ((wavelengthWorld > 0.0f) == false))
     {
-#line 427 "wave_utd_edge.lusl"
         return result;
     }
-#line 428 "wave_utd_edge.lusl"
     float3 sourceDirection = sourceRadial / sourceRadius;
     float3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
     float pointAlongWorld;
@@ -435,7 +415,7 @@ UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float
         float radiusSumWorld = sourceRadius + receiverRadiusWorld;
         float alongWorld = receiverAlongWorld - sourceAlongWorld;
         pointAlongWorld = sourceAlongWorld + ((alongWorld * sourceRadius) / radiusSumWorld);
-#line 447 "wave_utd_edge.lusl"
+#line 467 "wave_utd_edge.lusl"
         float pathWorld = sqrt((radiusSumWorld * radiusSumWorld) + (alongWorld * alongWorld));
         float directWorld = length(receiverWorld - sourceWorld);
         distanceParameterWorld = (sourceRadius * receiverRadiusWorld) / pathWorld;
@@ -446,10 +426,8 @@ UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float
     float receiverAngle = MeasureWaveAngleAbout(tangent, edge.FaceDirectionWorld, receiverDirection);
     if ((((sourceAngle <= 0.0f) || (sourceAngle >= (2.0f * PI))) || (receiverAngle <= 0.0f)) || (receiverAngle >= (2.0f * PI)))
     {
-#line 456 "wave_utd_edge.lusl"
         return result;
     }
-#line 457 "wave_utd_edge.lusl"
     float3 directionSum = sourceDirection + receiverDirection;
     float pathDifferenceWorld = pathScaleWorld * dot(directionSum, directionSum);
     UtdEdge halfPlane = LudusWaveUtdEdgeZero3();
@@ -459,7 +437,7 @@ UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float
     float2 unusedSlope;
     float2 unusedReflectionSlope;
     UtdEdgeField diffracted = ComposeUtdEdgeField(halfPlane, tangent, sourceDirection, receiverDirection, pointAlongWorld, distanceParameterWorld, pathDifferenceWorld, spreading, wavelengthWorld, false, false, unusedSlope, unusedReflectionSlope);
-#line 478 "wave_utd_edge.lusl"
+#line 500 "wave_utd_edge.lusl"
     float wavenumber = (2.0f * PI) / wavelengthWorld;
     result.Field = diffracted.Field;
     result.PointWorld = diffracted.PointWorld;
@@ -469,25 +447,21 @@ UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float
     result.IsValid = diffracted.IsDiffracting;
     return result;
 }
-#line 494 "wave_utd_edge.lusl"
+#line 516 "wave_utd_edge.lusl"
 bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorld, float3 secondOppositeWorld, uint faceCount, out UtdEdge outEdge)
 {
-#line 501 "wave_utd_edge.lusl"
+#line 523 "wave_utd_edge.lusl"
     outEdge = LudusWaveUtdEdgeZero3();
     if ((faceCount == 0u) || (faceCount > WAVE_UTD_MAX_EDGE_FACES))
     {
-#line 503 "wave_utd_edge.lusl"
         return false;
     }
-#line 504 "wave_utd_edge.lusl"
     float3 edgeWorld = endWorld - beginWorld;
     float lengthWorld = length(edgeWorld);
     if ((lengthWorld <= 0.0f) || (IsFiniteBits(lengthWorld) == false))
     {
-#line 507 "wave_utd_edge.lusl"
         return false;
     }
-#line 508 "wave_utd_edge.lusl"
     float3 tangent = edgeWorld / lengthWorld;
     UtdEdge preparedEdge = LudusWaveUtdEdgeZero3();
     preparedEdge.BeginWorld = beginWorld;
@@ -500,34 +474,32 @@ bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorl
         float inFaceLength = length(inFaceWorld);
         if ((inFaceLength <= 0.0f) || (IsFiniteBits(inFaceLength) == false))
         {
-#line 519 "wave_utd_edge.lusl"
             return false;
         }
-#line 520 "wave_utd_edge.lusl"
         preparedEdge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
     }
     outEdge = preparedEdge;
     return true;
 }
-#line 533 "wave_utd_edge.lusl"
+#line 561 "wave_utd_edge.lusl"
 struct WaveConnectionField
 {
-#line 536 "wave_utd_edge.lusl"
+#line 564 "wave_utd_edge.lusl"
     float2 Field;
-#line 538 "wave_utd_edge.lusl"
+#line 566 "wave_utd_edge.lusl"
     float3 SourceWorld;
-#line 540 "wave_utd_edge.lusl"
+#line 568 "wave_utd_edge.lusl"
     float3 PropagationWorld;
     float3 ReceiverWorld;
     float WavelengthWorld;
     bool IsPlaneWave;
-#line 545 "wave_utd_edge.lusl"
+#line 573 "wave_utd_edge.lusl"
     uint DiffractingEdgeCount;
 };
-#line 549 "wave_utd_edge.lusl"
+#line 577 "wave_utd_edge.lusl"
 WaveConnectionField BeginWaveConnectionField(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld, bool isVisible)
 {
-#line 552 "wave_utd_edge.lusl"
+#line 580 "wave_utd_edge.lusl"
     WaveConnectionField connection = LudusWaveUtdEdgeZero4();
     connection.Field = float2((isVisible == true) ? 1.0f : 0.0f, 0.0f);
     connection.SourceWorld = sourceWorld;
@@ -535,65 +507,57 @@ WaveConnectionField BeginWaveConnectionField(float3 sourceWorld, float3 receiver
     connection.WavelengthWorld = wavelengthWorld;
     return connection;
 }
-#line 561 "wave_utd_edge.lusl"
+#line 589 "wave_utd_edge.lusl"
 WaveConnectionField BeginDistantWaveConnectionField(float3 propagationWorld, float3 receiverWorld, float wavelengthWorld, bool isVisible)
 {
-#line 564 "wave_utd_edge.lusl"
+#line 592 "wave_utd_edge.lusl"
     WaveConnectionField connection = BeginWaveConnectionField(float3(0.0f), receiverWorld, wavelengthWorld, isVisible);
     connection.PropagationWorld = propagationWorld;
     connection.IsPlaneWave = true;
     return connection;
 }
-#line 573 "wave_utd_edge.lusl"
+#line 601 "wave_utd_edge.lusl"
 bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField inoutConnection, UtdEdge edge)
 {
     UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge, inoutConnection.SourceWorld, inoutConnection.PropagationWorld, inoutConnection.IsPlaneWave, inoutConnection.ReceiverWorld, inoutConnection.WavelengthWorld);
-#line 581 "wave_utd_edge.lusl"
+#line 609 "wave_utd_edge.lusl"
     if (diffracted.IsDiffracting == false)
     {
-#line 582 "wave_utd_edge.lusl"
         return false;
     }
-#line 583 "wave_utd_edge.lusl"
     inoutConnection.Field += diffracted.Field;
     inoutConnection.DiffractingEdgeCount++;
     return true;
 }
-#line 588 "wave_utd_edge.lusl"
+#line 618 "wave_utd_edge.lusl"
 float GetWaveConnectionPower(WaveConnectionField connection)
 {
     return dot(connection.Field, connection.Field);
 }
-#line 599 "wave_utd_edge.lusl"
+#line 629 "wave_utd_edge.lusl"
 float2 EvaluateWaveFreeSpaceField(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
 {
     float distanceWorld = length(receiverWorld - sourceWorld);
     if (((distanceWorld <= 0.0f) || (wavelengthWorld <= 0.0f)) || (IsFiniteBits(distanceWorld) == false))
     {
-#line 603 "wave_utd_edge.lusl"
         return float2(0.0f);
     }
-#line 604 "wave_utd_edge.lusl"
     float cycles = distanceWorld / wavelengthWorld;
     return MakeWavePhase(((-2.0f) * PI) * (cycles - floor(cycles))) / distanceWorld;
 }
-#line 611 "wave_utd_edge.lusl"
+#line 643 "wave_utd_edge.lusl"
 float2 EvaluateWaveFreeSpaceFieldDoubleFloat(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
 {
     if ((wavelengthWorld <= 0.0f) || (IsFiniteBits(wavelengthWorld) == false))
     {
-#line 614 "wave_utd_edge.lusl"
         return float2(0.0f);
     }
-#line 615 "wave_utd_edge.lusl"
     DoubleFloat distanceWorld = ComputeDoubleFloatDistance(sourceWorld, receiverWorld);
     float distanceF32 = RoundDoubleFloatToFloat32(distanceWorld);
     if ((distanceF32 <= 0.0f) || (IsFiniteBits(distanceF32) == false))
     {
-#line 618 "wave_utd_edge.lusl"
         return float2(0.0f);
     }
-#line 619 "wave_utd_edge.lusl"
     DoubleFloat cycles = ComputeDoubleFloatFractionalCycles(distanceWorld, MakeDoubleFloat(wavelengthWorld));
     Complex32 phasor = EvaluateDoubleFloatPhase(NegateDoubleFloat(cycles));
     return float2(phasor.Real, phasor.Imaginary) / distanceF32;

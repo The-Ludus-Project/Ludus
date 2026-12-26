@@ -76,9 +76,13 @@ static const float32 LINE_BVH_UNIT_ROUNDOFF = 5.96046448e-8; // 2^-24
 bool IsLineVertexLess(float32x3 a, float32x3 b)
 {
     if (a.x != b.x)
+    {
         return a.x < b.x;
+    }
     if (a.y != b.y)
+    {
         return a.y < b.y;
+    }
     return a.z < b.z;
 }
 
@@ -87,7 +91,9 @@ bool IsLineVertexLess(float32x3 a, float32x3 b)
 float32x3 IntersectLineShadowEdge(float32x3 aWorld, float32 aDistance, float32x3 bWorld, float32 bDistance)
 {
     if (IsLineVertexLess(bWorld, aWorld) == true)
+    {
         return bWorld + (aWorld - bWorld) * (bDistance / (bDistance - aDistance));
+    }
     return aWorld + (bWorld - aWorld) * (aDistance / (aDistance - bDistance));
 }
 
@@ -118,12 +124,16 @@ bool ClipLineOccluder(float32x3 apexWorld,
     float32 distance1 = dot(planeNormalWorld, position1World - apexWorld);
     float32 distance2 = dot(planeNormalWorld, position2World - apexWorld);
     if ((distance0 > 0 && distance1 > 0 && distance2 > 0) || (distance0 < 0 && distance1 < 0 && distance2 < 0))
+    {
         return false;
+    }
     float32 edgeLengthWorld = max(length(position1World - position0World),
                                   max(length(position2World - position1World), length(position0World - position2World)));
     float32 coplanarDistance = TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(planeNormalWorld) * edgeLengthWorld;
     if (abs(distance0) <= coplanarDistance && abs(distance1) <= coplanarDistance && abs(distance2) <= coplanarDistance)
+    {
         return false;
+    }
     // In exact arithmetic a crossing triangle meets the plane in at most two points.
     static const uint32 CROSSING_POINTS = 2;
     float32x3 pointsWorld[CROSSING_POINTS] = void;
@@ -159,7 +169,9 @@ bool ClipLineOccluder(float32x3 apexWorld,
         ++count;
     }
     if (count < 2)
+    {
         return false;
+    }
     float32x2 coordinates0 =
         GetLineShadowCoordinates(pointsWorld[0] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
     float32x2 coordinates1 =
@@ -174,21 +186,31 @@ bool ClipLineOccluder(float32x3 apexWorld,
     for (uint32 k = 0; k < 4; ++k)
     {
         if (bounds0[k] < 0 && bounds1[k] < 0)
+        {
             return false;
+        }
         if (bounds0[k] < 0)
+        {
             minimumFraction = max(minimumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+        }
         else if (bounds1[k] < 0)
+        {
             maximumFraction = min(maximumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+        }
     }
     if (minimumFraction >= maximumFraction)
+    {
         return false;
+    }
     float32x2 nearCoordinates = lerp(coordinates0, coordinates1, minimumFraction);
     float32x2 farCoordinates = lerp(coordinates0, coordinates1, maximumFraction);
     float32 nearFraction = nearCoordinates.x + nearCoordinates.y;
     float32 farFraction = farCoordinates.x + farCoordinates.y;
     // s = 0 only at the apex itself, where the ray to the segment is undefined.
     if (nearFraction <= 0 || farFraction <= 0)
+    {
         return false;
+    }
     // t = beta / s is projective along the clipped segment, with s > 0, so it is monotonic.
     float32 nearParameter = saturate(nearCoordinates.y / nearFraction);
     float32 farParameter = saturate(farCoordinates.y / farFraction);
@@ -205,16 +227,24 @@ bool InsertLineOccludedInterval(inout float32x2 occluded[LINE_CLIP_CAPACITY],
 {
     uint32 first = 0;
     while (first < count && occluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE < interval.x)
-        ++ first;
+    {
+        ++first;
+    }
     uint32 last = first;
     while (last < count && occluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE <= interval.y)
-        ++ last;
+    {
+        ++last;
+    }
     if (last == first)
     {
         if (count + 1 > LINE_CLIP_CAPACITY - 1)
+        {
             return false;
+        }
         for (uint32 i = count; i > first; --i)
+        {
             occluded[i] = occluded[i - 1];
+        }
         occluded[first] = interval;
         count += 1;
         return true;
@@ -225,7 +255,9 @@ bool InsertLineOccludedInterval(inout float32x2 occluded[LINE_CLIP_CAPACITY],
     if (removed > 0)
     {
         for (uint32 i = last; i < count; ++i)
+        {
             occluded[i - removed] = occluded[i];
+        }
         count -= removed;
     }
     return true;
@@ -255,7 +287,9 @@ bool IsLineShadowSeparatedByEdge(float32x3 edgeWorld,
         float32x3 unit = float32x3(0, 0, 0);
         unit[axis] = 1;
         if (IsLineShadowSeparated(cross(unit, edgeWorld), vertex0, vertex1, vertex2, halfExtentWorld) == true)
+        {
             return true;
+        }
     }
     return false;
 }
@@ -274,7 +308,9 @@ bool OverlapsLineShadowBox(float32x3 apexWorld,
                            float32x3 maximumWorld)
 {
     if (any(minimumWorld > maximumWorld) == true)
+    {
         return false;
+    }
     float32x3 centerWorld = (minimumWorld + maximumWorld) * 0.5;
     float32x3 boxScaleWorld = max(abs(minimumWorld), abs(maximumWorld));
     float32 scaleWorld = max(queryScaleWorld, max(boxScaleWorld.x, max(boxScaleWorld.y, boxScaleWorld.z)));
@@ -285,9 +321,13 @@ bool OverlapsLineShadowBox(float32x3 apexWorld,
     // The three box axes: the triangle's bounds against the box.
     if (any(min(vertex0, min(vertex1, vertex2)) > halfExtentWorld) == true ||
         any(max(vertex0, max(vertex1, vertex2)) < -halfExtentWorld) == true)
+    {
         return false;
+    }
     if (IsLineShadowSeparated(planeNormalWorld, vertex0, vertex1, vertex2, halfExtentWorld) == true)
+    {
         return false;
+    }
     return IsLineShadowSeparatedByEdge(vertex1 - vertex0, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
         IsLineShadowSeparatedByEdge(vertex2 - vertex1, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
         IsLineShadowSeparatedByEdge(vertex0 - vertex2, vertex0, vertex1, vertex2, halfExtentWorld) == false;
@@ -319,12 +359,18 @@ uint32 ClipLineCandidate(uint32 triangle,
                          position1World   = SceneValue(firstWord + 1).xyz,
                          position2World   = SceneValue(firstWord + 2).xyz,
                          interval         => interval) == false)
+    {
         return LINE_CANDIDATE_NONE;
+    }
     if (IsFiniteBits(interval) == false)
+    {
         return LINE_CANDIDATE_FAILED;
+    }
     // An opaque scene never reports masked occluders and never reads the alpha options (PL05).
     if (isOpaqueScene == false && asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0)
+    {
         return LINE_CANDIDATE_MASKED;
+    }
     return LINE_CANDIDATE_OCCLUDER;
 }
 
@@ -368,7 +414,9 @@ bool TraceLineVisibility(float32x3 apexWorld,
     bool isOpaqueScene = (Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) != 0;
 #ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
     if (Counts.y == 0 && Counts.x != 0)
+    {
         return false;
+    }
     // The clip's shadow-plane coordinates lose precision as 1 / sine of the apex angle, which the
     // caller bounds below by TRIANGLE_PARALLEL_COSINE_TOLERANCE.
     float32 sine = length(planeNormalWorld) / (length(edgeAWorld) * length(edgeBWorld));
@@ -395,11 +443,15 @@ bool TraceLineVisibility(float32x3 apexWorld,
                                   marginScale,
                                   node.MinimumWorld,
                                   node.MaximumWorld) == false)
+        {
             continue;
+        }
         if (node.Count == 0)
         {
             if (pending > BVH_MAXIMUM_PENDING)
+            {
                 return false;
+            }
             stack[pending] = node.Right;
             stack[pending + 1] = node.Left;
             pending += 2;
@@ -419,7 +471,9 @@ bool TraceLineVisibility(float32x3 apexWorld,
             uint32 triangle = slot;
 #endif
             if (triangle == receiverTriangle || triangle == segmentTriangle)
+            {
                 continue;
+            }
             float32x2 interval;
             uint32 candidate = ClipLineCandidate(triangle         = triangle,
                                                  apexWorld        = apexWorld,
@@ -429,13 +483,21 @@ bool TraceLineVisibility(float32x3 apexWorld,
                                                  isOpaqueScene    = isOpaqueScene,
                                                  interval         => interval);
             if (candidate == LINE_CANDIDATE_FAILED)
+            {
                 return false;
+            }
             if (candidate == LINE_CANDIDATE_MASKED)
+            {
                 hasMaskedOccluders = true;
+            }
             if (candidate != LINE_CANDIDATE_OCCLUDER)
+            {
                 continue;
+            }
             if (InsertLineOccludedInterval(occluded <=> visibility.Intervals, count <=> occludedCount, interval = interval) == false)
+            {
                 return false;
+            }
             isFullyOccluded = IsLineFullyOccluded(visibility.Intervals[0], occludedCount);
         }
     }

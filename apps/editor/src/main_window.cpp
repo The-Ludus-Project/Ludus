@@ -595,6 +595,9 @@ void MainWindow::BuildMenus()
 
     QMenu* projectMenu = menuBar()->addMenu(QStringLiteral("&Project"));
     projectMenu->addAction(mProjectSettingsAction);
+    QMenu* components = projectMenu->addMenu(QStringLiteral("Components"));
+    components->addAction(QStringLiteral("New Tag Component…"), this, [this]() { World_->ShowNewProjectTag(); });
+    components->addAction(QStringLiteral("World Query…"), this, [this]() { World_->ShowWorldQuery(); });
     connect(mProjectSettingsAction, &QAction::triggered, this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(ProjectSettings_));
     });

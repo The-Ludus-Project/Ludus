@@ -184,12 +184,18 @@ bool TryPrepareReferenceTriangleLight(ReferenceReceiverFrame frame,
     light = MakeEmptyReferenceTriangleLight(frame);
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
     if (TryPrepareProjectedSolidAnglePolygon(polygon = polygon, outPolygon => light.Diffuse) == false)
+    {
         return false;
+    }
     light.DiffuseIntegral = light.Diffuse.ProjectedSolidAngle / PI;
     if (frame.HasSpecular == false)
+    {
         return true;
+    }
     if (TryPrepareLinearlyTransformedCosinePolygon(polygon = polygon, distribution = frame.Specular, outPolygon => light.Specular) == false)
+    {
         return false;
+    }
     light.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(light.Specular);
     return true;
 }
@@ -206,18 +212,24 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame,
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
     ApproximatePolygonIntegral diffuse;
     if (TryApproximateClampedCosinePolygonIntegral(polygon = polygon, outIntegral => diffuse) == false)
+    {
         return false;
+    }
     bool hasVertexAboveHorizon =
         polygon.PositionsTangent[0].z > 0 || polygon.PositionsTangent[1].z > 0 || polygon.PositionsTangent[2].z > 0;
     float32x2 lobeIntegrals = float32x2(0);
     if (hasVertexAboveHorizon == true)
+    {
         lobeIntegrals.x =
-        max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+            max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+    }
     if (frame.HasSpecular == true)
     {
         ApproximatePolygonIntegral specular;
         if (TryApproximateLinearlyTransformedCosinePolygonIntegral(polygon = polygon, distribution = frame.Specular, outIntegral => specular) == false)
+        {
             return false;
+        }
         lobeIntegrals.y = specular.Integral;
     }
     integrals = lobeIntegrals;
@@ -240,7 +252,9 @@ float32x2 ComputeReferenceLightTechniqueWeights(float32x2 coefficients, float32x
 {
     float32 densitySum = densities.x + densities.y;
     if ((densitySum > 0) == false)
+    {
         return float32x2(0);
+    }
     float32x2 balance = float32x2(densities.x / densitySum, densities.y / densitySum);
     float32x2 weightedDensities = coefficients * densities;
     float32 weightedSum = weightedDensities.x + weightedDensities.y;
@@ -258,7 +272,9 @@ float32 EvaluateReferenceSurrogateProbability(float32 emissiveCategoryProbabilit
                                               uint32 candidateCount)
 {
     if ((emissiveCategoryProbability > 0) == false || (target > 0) == false || (sourcePmf > 0) == false)
+    {
         return 0;
+    }
     float32 inclusionBound = min(1.0, float32(candidateCount) * sourcePmf);
     // Compare before dividing, so a tiny Z-hat never overflows the ratio.
     float32 resampledProbability =
@@ -284,16 +300,22 @@ bool TryIntersectReferenceTrianglePlane(float32x3 originWorld,
     float32 normalLengthSquared = dot(normalWorld, normalWorld);
     float32 denominator = dot(normalWorld, directionWorld);
     if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
+    {
         return false;
+    }
     float32 planeDistanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
     if (IsFiniteBits(planeDistanceWorld) == false || (planeDistanceWorld > 0) == false)
+    {
         return false;
+    }
     float32x3 offsetWorld = originWorld + directionWorld * planeDistanceWorld - position0World;
     float32x2 hitBarycentric = float32x2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared,
                                          dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
     if (IsFiniteBits(hitBarycentric.x) == false || IsFiniteBits(hitBarycentric.y) == false || hitBarycentric.x < 0 ||
         hitBarycentric.y < 0 || hitBarycentric.x + hitBarycentric.y > 1)
+    {
         return false;
+    }
     distanceWorld = planeDistanceWorld;
     barycentric = hitBarycentric;
     return true;

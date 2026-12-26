@@ -1025,18 +1025,29 @@ FaceValues WithExpressions(const FaceModel& model, const FaceValues& identity, c
 }
 
 GenerationStatus
-TryReadFaceInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept
+TryReadFacePlan(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept
 {
-    GenerationStatus status = TryReadFamily(inputs.Family, inputs.Mesh, outInputs.Family);
-    if (status != GenerationStatus::Success)
+    outInputs.HasBody =
+        inputs.Body.IsEmpty() == false || inputs.BodyTargets.IsEmpty() == false || inputs.BodyRecipe.IsEmpty() == false;
+    GenerationStatus status = GenerationStatus::Success;
+    if (outInputs.HasBody == true)
     {
-        outReport.Document = HumanFaceDocument::Family;
-        outReport.Issue = status == GenerationStatus::InvalidInput || status == GenerationStatus::ConstraintFailed
-                              ? HumanFaceIssue::InvalidDocument
-                              : HumanFaceIssue::None;
-        return status;
+        const HumanBodyInputs body{inputs.Family, inputs.Mesh, inputs.Body, inputs.BodyTargets, inputs.BodyRecipe};
+        status = TryReadBodyRequest(body, outInputs.Body, outReport.Body);
+        if (status != GenerationStatus::Success)
+        {
+            return Reject(HumanFaceDocument::Body, HumanFaceIssue::RejectedBody, status, outReport);
+        }
     }
-    status = TryReadFace(inputs.Face, inputs.Targets, outInputs.Family, outInputs.Model, outReport);
+    else
+    {
+        status = TryReadFamily(inputs.Family, inputs.Mesh, outInputs.Body.Family);
+        if (status != GenerationStatus::Success)
+        {
+            return RejectDocument(HumanFaceDocument::Family, status, outReport);
+        }
+    }
+    status = TryReadFace(inputs.Face, inputs.Targets, outInputs.Body.Family, outInputs.Model, outReport);
     if (status != GenerationStatus::Success)
     {
         return status;

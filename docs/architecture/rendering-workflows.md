@@ -36,6 +36,167 @@ separate optical bench has a source, a screen, a detector and an ordinary
 mesh blocker. Keep these fixtures separate so that a change in the transport
 model cannot be mistaken for an acceleration speedup.
 
+## Compare UTD experiments
+
+**Proposed workflow for [the optical bench](rendering-algorithms.md#reusable-utd-test-bench).**
+Use the [analytic controls](scene-source-format.md#analytic-diffraction-controls)
+as the first saved experiments. Keep a single measurement graph open.
+
+1. Open the knife-edge World. Inspect the point source, mask and detector
+   entities. Build the graph and record one detector row in metres before
+   tone mapping. Save and reopen. Orbit the inspection camera and resize
+   the viewport. Neither action should move a sample or change its value.
+2. [Change the mask to the single slit](#build-single-and-double-slits-in-the-viewport),
+   keeping the detector and source.
+   Verify two oriented boundaries and the direct visibility strip. Move
+   just one boundary and undo. In the double slit, select the middle strip
+   and inspect both of its edges. The centre must reject the direct path.
+3. Hold the screen fixed. Change the detector resolution, footprint and
+   response one at a time. Compare the same physical region, using area
+   weights when grids differ. Changing the detector frame moves the
+   experiment. Changing the camera only changes the view.
+4. Hold the World fixed. Switch from the sensor reference to a supported
+   edge sampler. Compare raw sensor values with the same boundary law
+   and units. Check that disabling one required provider names the affected
+   object, role and compatible repair in the graph. Restore it and verify
+   that the new measurement starts without old accumulation.
+
+The first review needs reproducible saved inputs and numerical results.
+[Detector sweeps](https://github.com/The-Ludus-Project/Ludus/issues/3700)
+and [specialized optical sampling](https://github.com/The-Ludus-Project/Ludus/issues/3690)
+can build on those controls separately.
+
+## Send tagged knife edges to LUSL
+
+**Proposed Editor journey for [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).**
+The goal is to turn a knife into a slit by duplicating and moving a World
+entity, keeping the shader and its bindings unchanged. The Editor already
+[creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
+and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
+[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
+and [SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
+are available. The World Data mapping controls, passive plane binding and
+active-count access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
+separately. This example uses one record per half-plane.
+
+### Place the experiment in the viewport
+
+1. Choose **Project → New Project**, create a native project, then **World →
+   New World**. Save as `KnifeEdge`. Place a main camera where you can see
+   the experiment. It controls inspection only.
+2. Place one isotropic point light at (0, 0, 0.5) m. Use a single coherent
+   source with 5 mm wavelength and zero initial phase. Start with relative
+   power. The [bench convention](rendering-algorithms.md#what-the-world-owns)
+   resolves the wavelength once.
+3. Place an analytic plane named `Sensor`. Drag and rotate it using the
+   viewport handles. Refine its centre to (0, 0, −1) m with local X and Y
+   along the World axes and the front facing the source. Use it only as a
+   measurement frame. Bind a 0.8 m square window with 121 × 121 centre
+   samples in the measurement settings. A grid and resize handles show the
+   finite window on the infinite plane. No special sensor component is required.
+4. Place an analytic half-plane named `Knife` through the origin, facing +Z.
+   Drag the edge and rotate the plane. Show the line, front normal and a
+   shaded occupied side even when the surface is selected edge-on. **Flip
+   Covered Side** switches the occupied region independently of the front.
+   The screen blocks rays. Its editor outline never bounds the physical line.
+   Return to local +Y along the edge and local +X covered for the packing test.
+5. In **Project → Components → New Tag Component**, create `Optics.KnifeEdge`
+   with no fields. Select `Knife`, choose **Add Component → Optics → KnifeEdge**
+   and save. Only the project assigns meaning to the tag.
+
+### Declare and pack just three fields
+
+Create a render graph named `UTD` and add a scene compute pass named
+`Measure`. In Code choose **Source → New Shared Shader File** and save
+`main_shaders/knife_edge.luslh` in the graph package.
+
+```c
+#pragma once
+
+struct KnifeEdgeData
+{
+    float32x3 OriginWorld;
+    float32x3 DirectionWorld;
+    float32x3 CoveredDirectionWorld;
+};
+```
+
+Choose **Rendering → World Data → New** and name the resource `KnifeEdges`.
+From the canvas, **Add Node → World Data → New** opens the same document.
+
+| Tab | Action | Check before applying |
+| --- | --- | --- |
+| Selection | Match enabled analytic half-planes carrying `Optics.KnifeEdge`. | One match. **Locate** and **Highlight** identify `Knife`. Remove only the tag predicate to select all eligible half-planes. |
+| Extraction | Keep **Read Component**, world space and all elements. | One half-plane yields one element. The [extraction pipeline](render-graph-authoring.md#world-data-extraction-pipeline) can also enumerate multiple elements before mapping. |
+| Output Layout | Choose **Array → From shader struct**, the shared header and `KnifeEdgeData`. Choose automatic storage and a maximum of 16 records for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
+| Mapping | Choose **Field Mapping**. Drag the three sources below or review **Auto Map**. | Every destination has one compatible source. Locate and fix missing or ambiguous rows here. |
+| Scheduling | Keep **World**, **Inputs Changed**, automatic dependencies. | Check membership and resolved transforms, including parents. The inspection camera should be absent. |
+
+| Destination | Source on the analytic half-plane | Expected first record |
+| --- | --- | --- |
+| `OriginWorld` | World position of the local edge origin, metres | (0, 0, 0) |
+| `DirectionWorld` | Unit tangent along local +Y | (0, 1, 0) |
+| `CoveredDirectionWorld` | Unit in-plane direction into the occupied side | (1, 0, 0) |
+
+Open **Preview Records**. Rotate the knife +90° about World Z. Expect
+(−1, 0, 0) for the tangent and (0, 1, 0) for the covered direction.
+Undo, **Apply** and **Save**. Compare the draft preview with the version
+actually bound to the render. The inspector identifies the source entity,
+changed fields, last update reason, bytes transferred and pending work.
+
+### Read the array and test motion
+
+Drag `KnifeEdges` to the canvas. Connect its array output to a read-only
+`knifeEdges` port on `Measure`. The connection carries its populated count.
+Bind `Source` and `Sensor` as exactly-one inputs by picking the light and
+plane in this World's graph configuration. Keep the visibility scene separate.
+Use **Shader API → Add Buffer Access** if the callback lacks the generated
+`MeasureResources resources` parameter and `graph_resources.luslh` include.
+For a first check, route the pass
+colour to the display and use this proposed LUSL callback body.
+
+```c
+uint32 count = resources.KnifeEdges.GetActiveCount();
+if (count == 0)
+{
+    return float32x3(0.0);
+}
+KnifeEdgeData edge = resources.KnifeEdges.Load(0);
+return edge.CoveredDirectionWorld * 0.5 + 0.5;
+```
+
+**Compile Shaders**. Check the raw colour (1, 0.5, 0.5) before display
+conversion. Repeat the rotation and expect (0.5, 1, 0.5). Removing the tag
+turns the diagnostic black. Undo both edits, save and reopen. If the count is
+zero, inspect **Selection**. If the direction is wrong, inspect **Mapping**
+and the World axes before debugging diffraction.
+
+Replace the diagnostic with the [bench estimator](rendering-algorithms.md#reusable-utd-test-bench).
+Launch one work item per physical sample. Iterate `Load(i)` for all
+`i < GetActiveCount()`. [GetCount](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
+still reports capacity. Resolve each record's owner for endpoint visibility.
+Sum the direct field once and the admitted complex edge fields before
+squaring. A zero count removes edge contributions only. An untagged screen
+still blocks rays. Mark this deliberate omission in the measurement.
+
+- **Match the control.** Cover negative X for the
+  [knife control](scene-source-format.md#analytic-diffraction-controls).
+  Move and spin the knife, move its parent, pause, then translate and rotate
+  the sensor. Inspect a row's positions, complex fields, relative power and
+  status. Orbit the camera and resize the viewport without moving any samples.
+- **Make a slit.** Restore the original source and sensor poses and remove
+  any animation. Put the left edge at x = −0.025 m covering negative X.
+  Duplicate it at x = +0.025 m and cover positive X. Verify two records,
+  an open centre and direct light for −0.075 m < x < +0.075 m on the original
+  detector. Undo and redo. Removing one tag must leave the direct opening
+  unchanged. Keep the [double-slit mask](rendering-algorithms.md#one-screen-answers-two-questions)
+  separate because its opaque centre has two boundaries.
+- **Check synchronization.** Move both knife and sensor while delaying one
+  upload. Follow the [snapshot rules](render-graph-authoring.md#publish-a-consistent-render)
+  in two views and a frozen capture. Compare the saved and reopened graph
+  with a clean installed project using identical inputs.
+
 ## Workflows by contributor
 
 ### Visibility and scene optimization
@@ -191,6 +352,376 @@ from its saved manifest without rebuilding.
 
 **Proposed.** Extend experiment recipes with planar optical detectors and
 parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/3700).
+
+## Build single and double slits in the viewport
+
+**Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
+Use the [analytic control scenes](scene-source-format.md#analytic-diffraction-controls)
+to compare equivalent constructions. The existing [Aperture Slit preset](../development/editor-workspace.md#apertures)
+builds a finite mesh. The unbounded strips, Boolean and array controls here
+are proposed additions. Use [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens)
+when the dimensions of the openings should drive the experiment.
+
+### Set up the bench once
+
+In a new project create a World, place the inspection camera and add one
+coherent point source at (0, 0, 0.5) m with a 5 mm wavelength. Place a
+passive measurement plane at (0, 0, −1) m facing +Z. Set a 0.8 m square
+window with 121 × 121 centre samples. Use the same measurement graph and
+thin absorbing screen law for all comparisons. Keep the screen at z = 0
+with horizontal X across the slits and vertical Y along them. Orbit the
+camera to work on the screen without changing the measurement.
+
+### Start with one opening
+
+1. **Two independent edges.** Place an analytic half-plane at the origin.
+   Move its edge to x = −25 mm and cover the negative X side. Duplicate it,
+   move the copy to x = +25 mm and flip its covered side to positive X.
+   Look for clear space between the two arrows into opaque material.
+   Save as **Single slit — two edges**. This is the simplest control and
+   lets you animate either edge independently.
+2. **One editable width.** In a separate copy, replace both half-planes
+   with one analytic plane named **Screen**. Choose **Add Modifier →
+   Boolean → Difference → Create Operand → Infinite Strip**. Draw across
+   the screen to set the width, centre the strip and enter **50 mm**.
+   The strip is a cutter. Only the evaluated screen blocks light.
+3. Choose **Edit Operands**. Drag the centre to translate the opening
+   across the screen. Drag either width handle in **Symmetric** mode to
+   keep the centre fixed, or use **Independent** to keep the other edge
+   fixed. Watch the dimension label and refine it numerically. Rotate the
+   common strip frame in the plane or move the whole screen in the World.
+   Guide ends are only drawing aids. Keep the line pickable edge-on.
+4. Restore the control dimensions. Switch to **Evaluated Geometry →
+   Inspect Boundaries**. Check two unbounded lines and the same direct
+   opening and detector row as the two-edge version. Disable the difference
+   to see an uncut opaque plane with zero boundaries. Undo and save.
+
+### Repeat the opening for a double slit
+
+Select the **strip operand** in the single-cut version. Set its width to
+**40 mm**, add **Linear Array**, choose **Across slit** (local X), enable
+**Centred**, set **Count** to **2** and **Centre spacing** to **200 mm**.
+The array repeats the cutter before subtraction. Repeating the whole
+screen would produce different blockers.
+
+```text
+Screen  ·  Difference
+├── Plane
+└── Linear Array  ·  union of 2 copies, 200 mm pitch
+    └── Infinite Strip  ·  width 40 mm
+
+screen x (mm)     −120    −80               +80    +120
+opaque ━━━━━━━━━━━━━┥ open ┝━━━━ opaque ━━━━━┥ open ┝━━━━━━━━━━━━ opaque
+occupied side       ←      →                 ←      →
+```
+
+The centres are at ±100 mm. **Gap** should read **160 mm**. Select the
+central strip in the evaluated view and highlight both of its boundaries.
+Click a boundary to locate the generating copy and handle. Save, reopen
+and compare the four positions and signs with the
+[construction controls](scene-source-format.md#equivalent-slit-constructions).
+
+For independent widths, subtract the union of two separate strips at those
+centres. As a third check, build the opaque regions directly with two
+exterior half-planes and a centred 160 mm opaque strip. Keep only the chosen
+construction active. Four independent opaque half-planes close the openings.
+
+### Send the double slit from CSG to LUSL
+
+**Proposed with [World Data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221).**
+Use two outputs of the same evaluated screen. The scene provider tests
+the opaque region. The named buffer supplies diffraction candidates.
+Never add the four lines as independent half-plane blockers.
+
+```text
+Plane − Array(Strip) → Screen ──→ scene visibility ───────────────┐
+                         └─→ four lines → DiffractionEdges ──────┤
+                             Source + Sensor ─────────────────────┴→ Measure
+```
+
+1. In **Project → Components → New Tag Component** create
+   `DiffractionGeometry`. Attach it to the **Screen** root. Leave the
+   cutter and its copies untagged. For the three-primitive alternative,
+   tag both exterior half-planes and the opaque strip instead.
+2. In the graph package reuse `main_shaders/knife_edge.luslh`. If starting
+   here, choose [New Shared Shader File](../development/render-graph-authoring.md#create-a-shared-shader-file)
+   and declare `KnifeEdgeData` with the three `float32x3` fields below
+   in order. Keep the same declaration for all constructions.
+3. From the canvas choose **Add Node → World Data → New**. Name the array
+   `DiffractionEdges`. In **Selection** match enabled geometry with
+   `DiffractionGeometry`. Under **Extraction** choose **Evaluated Geometry →
+   Enumerate Boundaries**, transform to **World** space and filter for
+   **Infinite Lines**. Require full coverage for the control. An unsupported
+   boundary must produce a diagnostic instead of vanishing from the result.
+4. In **Output Layout → From shader struct** select `KnifeEdgeData`.
+   In **Mapping** drag from the extracted **Boundary** element. The
+   Transform on the root cannot supply four different edge positions.
+
+| Record field | Source | Meaning |
+| --- | --- | --- |
+| `OriginWorld` | `Boundary.OriginWorld` | Point at local slit coordinate v = 0, in metres |
+| `DirectionWorld` | `Boundary.DirectionWorld` | Unit vector along the common slit axis |
+| `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` | Unit vector from the edge into the opaque region |
+
+Keep **World → Inputs Changed** in **Scheduling**. Choose **Preview Records**.
+Expect one match, four extracted lines and four active records. For the
+unrotated centred array inspect the following rows in local X order.
+
+| Row | Opening side | OriginWorld (m) | DirectionWorld | CoveredDirectionWorld |
+| --- | --- | --- | --- | --- |
+| 0 | Left, lower X | (−0.12, 0, 0) | (0, 1, 0) | (−1, 0, 0) |
+| 1 | Left, upper X | (−0.08, 0, 0) | (0, 1, 0) | (+1, 0, 0) |
+| 2 | Right, lower X | (+0.08, 0, 0) | (0, 1, 0) | (−1, 0, 0) |
+| 3 | Right, upper X | (+0.12, 0, 0) | (0, 1, 0) | (+1, 0, 0) |
+
+Pick rows 1 and 2. Their arrows point **into the same opaque strip**.
+With three tagged primitives expect 1 + 2 + 1 lines. Compare by physical
+position and orientation since source order and ownership can differ.
+
+#### Check the shader binding before measuring
+
+Apply and save. Connect the array to the read-only `diffractionEdges` port
+of a scene compute pass named `Measure`. Bind the light and passive plane
+as single inputs and connect the scene with its analytic visibility provider.
+Use [Shader API → Add Buffer Access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
+if the callback lacks `MeasureResources resources` and the generated
+`graph_resources.luslh` include. The proposed `GetActiveCount()` reports
+populated rows. `GetCount()` reports allocated capacity.
+
+For a temporary pixel dispatch at least five columns wide, compile this
+LUSL callback body. Read raw floating-point output before display conversion.
+
+```c
+uint32 row = launch.PositionPixel.x;
+if (row >= resources.DiffractionEdges.GetActiveCount())
+{
+    return float32x3(0.0);
+}
+KnifeEdgeData edge = resources.DiffractionEdges.Load(row);
+return float32x3(edge.OriginWorld.x, edge.DirectionWorld.y, edge.CoveredDirectionWorld.x);
+```
+
+Expect the first four columns to contain the signed X coordinates, a
+middle channel of 1 and signs −1, +1, −1, +1. Column five is zero even
+with spare capacity. A clamped display cannot verify negative values.
+
+#### Accumulate one field per physical sample
+
+Switch to one work item per sensor sample. The proposed LUSL fragment
+below uses FoundationMath complex arithmetic. `directField` is the
+already checked relative direct field for this sample. The example
+project helper `TryEvaluateEdge` and failure path `UnresolvedSample`
+describe the measurement contract, not existing Shader API calls.
+
+```c
+Complex32 field = directField;
+uint32 count = resources.DiffractionEdges.GetActiveCount();
+for (uint32 i = 0; i < count; ++i)
+{
+    KnifeEdgeData edge = resources.DiffractionEdges.Load(i);
+    Complex32 contribution;
+    if (TryEvaluateEdge(scene           = scene,
+                        sample          = sample,
+                        resources       = resources,
+                        row             = i,
+                        edge            = edge,
+                        queries         <=> queries,
+                        outContribution => contribution) == false)
+    {
+        return UnresolvedSample();
+    }
+    field = AddComplex32(field, contribution);
+}
+float32 relativePower = ComputeComplexSquaredMagnitude32(field);
+```
+
+Here `sample` holds the source and detector point and `queries` tracks
+the scene query budget. Resolve each row's checked owner in the same
+scene generation. Evaluate
+the stationary point and test both legs through the complete scene,
+excluding only the owned endpoint contact. A proved blocked path has zero
+contribution. A stale owner or failed query makes the sample unresolved.
+Keep the direct term once even with zero candidates. Store the complex
+field and relative power, then average **power** over a cell's footprint.
+At the centre of the double slit the direct term is zero. The measured
+power can still be positive.
+
+### Animate, inspect and recover
+
+- Change **Count** to 1, 2 and then 3 with the pitch fixed. Expect 2, 4
+  and 6 lines for disjoint openings. Count 1 retains the current 40 mm
+  width. Set it back to 50 mm to reproduce the single-slit control.
+- Animate width and pitch, then spin the whole screen. Keep the same
+  shader and port. For a partial-coverage comparison exclude one surviving
+  boundary by identity. Expect three active rows, a labelled omission and
+  the same direct shadow. Restore full coverage before comparing power.
+- Try a 40 mm pitch with 40 mm cuts in **Strict slits**. Show which two
+  copies touch and offer **Increase centre spacing** or **Reduce width**
+  with numeric entry. Preserve the last accepted view and label its revision.
+  In general Boolean mode inspect the merged opening instead. Undo and
+  check that the repair clears the message.
+- Compare the same physical detector row before and after save/reopen.
+  Check motion with a delayed upload and a second view. A camera resize
+  must leave samples fixed. Changing the opening must reset the affected
+  accumulation. Use the [bench comparison](#compare-utd-experiments) to
+  separate direct visibility from coherent power.
+
+## Send a rectangular aperture from CSG to LUSL
+
+**Proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).**
+Use a plane minus a rectangle for a zero-thickness screen with one closed
+opening. The screen answers visibility queries. Two World Data nodes
+project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
+into independent read-only inputs. This walkthrough checks the geometry
+and binding before choosing a finite diffraction model.
+
+### Cut the opening in the viewport
+
+1. [Set up the bench](#set-up-the-bench-once) with the isotropic source,
+   passive plane and inspection camera. Start with a fresh screen at the
+   origin facing +Z. Remove any old slit blockers from this World.
+2. Select the plane **Screen**. Choose **Add Modifier → Boolean →
+   Difference → Create Operand → Rectangle**. In **Edit Operands**, draw
+   the opening on the screen. Drag the centre and side handles, then set
+   **Centre** to (0, 0), **Width** to 100 mm, **Height** to 60 mm and
+   the in-plane rotation to zero. The rectangle stays in screen coordinates.
+3. Choose **Project → Components → New Tag Component** and create or reuse
+   `DiffractionGeometry`. Apply it only to **Screen**. Switch to
+   **Evaluated Geometry → Inspect Boundaries**. Expect one loop with
+   four sides and four selectable corners. Pick A to highlight its two
+   incident sides. The cutter itself must never block the opening.
+
+```text
+              +Y
+               ↑
+      D ◄───── E2 ───── C
+      │                 ▲
+      E3     open       E1
+      ▼                 │
+      A ───── E0 ─────► B   → +X
+```
+
+### Map two arrays on the canvas
+
+Create a graph with a scene compute pass named **Measure**. In **Code →
+Source → New Shared Shader File** create `main_shaders/diffraction_geometry.luslh`
+and include it in the pass. The layouts are project choices. The graph
+reflects the fields and stride from these declarations.
+
+```c
+#pragma once
+
+struct FiniteEdgeData
+{
+    float32x3 BeginWorld;
+    float32x3 EndWorld;
+    float32x3 CoveredDirectionWorld;
+};
+
+struct CornerData
+{
+    float32x3 PositionWorld;
+    float32x3 FirstDirectionWorld;
+    float32x3 SecondDirectionWorld;
+    float32x3 NormalWorld;
+};
+```
+
+1. Choose **Add Node → World Data → New**. Name it `DiffractionEdges`.
+   Select enabled geometry tagged `DiffractionGeometry`. Set **Extraction**
+   to **Evaluated Geometry → Enumerate Boundaries**, space to **World**
+   and filter to **Finite Segment**. In **Output Layout → From shader
+   struct**, choose `FiniteEdgeData`. Map the three fields below.
+2. Duplicate the node as a new World Data definition named
+   `DiffractionCorners`. Keep the selection and space. Change extraction
+   to **Enumerate Corners**, clear the segment filter, select `CornerData`
+   and replace the mapping. Keep **World → Inputs Changed** on both.
+3. Choose **Preview Records** on each. Expect one matched entity, four
+   extracted elements and four active rows per node. Use **Locate** to
+   compare a row with the viewport. Both nodes
+   [share one topology revision](render-graph-authoring.md#publish-related-projections-together).
+
+| Output | Destination | Extracted property |
+| --- | --- | --- |
+| Edges | `BeginWorld` | `Boundary.BeginWorld` |
+| Edges | `EndWorld` | `Boundary.EndWorld` |
+| Edges | `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` |
+| Corners | `PositionWorld` | `Corner.PositionWorld` |
+| Corners | `FirstDirectionWorld` | `Corner.FirstDirectionWorld` |
+| Corners | `SecondDirectionWorld` | `Corner.SecondDirectionWorld` |
+| Corners | `NormalWorld` | `Corner.SurfaceNormalWorld` |
+
+Read this table by **feature identity**. Each side ends at the next
+vertex, wrapping D back to A. Positions are in metres. Every corner
+normal is +Z. Both corner directions point away from the vertex.
+
+| Vertex | PositionWorld | Side | Covered | First | Second |
+| --- | --- | --- | --- | --- | --- |
+| A | (−0.05, −0.03, 0) | E0 A→B | −Y | +X | +Y |
+| B | (+0.05, −0.03, 0) | E1 B→C | +X | +Y | −X |
+| C | (+0.05, +0.03, 0) | E2 C→D | +Y | −X | −Y |
+| D | (−0.05, +0.03, 0) | E3 D→A | −X | −Y | +X |
+
+### Inspect the LUSL loads
+
+Connect the arrays to the read-only `diffractionEdges` and
+`diffractionCorners` ports of **Measure**. Connect the scene, source
+and sensor separately. Use **Shader API → Add Buffer Access** for each
+port to obtain `MeasureResources resources` and the generated
+`graph_resources.luslh` binding. Apply, save and reopen.
+
+For a temporary 5 × 2 floating-point dispatch, use the following proposed
+callback body. Each scanline has its own active range. Spare capacity
+from `GetCount()` cannot authorize a read.
+
+```c
+uint32 index = launch.PositionPixel.x;
+if (launch.PositionPixel.y == 0)
+{
+    if (index >= resources.DiffractionEdges.GetActiveCount())
+    {
+        return float32x3(0.0);
+    }
+    FiniteEdgeData edge = resources.DiffractionEdges.Load(index);
+    return edge.CoveredDirectionWorld;
+}
+if (index >= resources.DiffractionCorners.GetActiveCount())
+{
+    return float32x3(0.0);
+}
+CornerData corner = resources.DiffractionCorners.Load(index);
+return corner.PositionWorld;
+```
+
+Inspect raw signed vectors before display conversion. The first scanline
+shows the four covered directions, the second the four corner positions.
+Both fifth columns are zero. Repeat with `edge.BeginWorld` and
+`edge.EndWorld`, then with the two corner directions and normal.
+Resolve each buffer's rows separately through **Locate**. Never infer a
+shared index from the equal counts.
+
+### Edit and check the result
+
+- Restore the detector dispatch. Compare direct visibility with the
+  [rectangular aperture controls](scene-source-format.md#rectangular-aperture-controls).
+  Use explicit point probes for exact limits that fall between cells.
+  Rotate the cutter 90° and undo. Move the entire screen, then move only
+  the sensor. Freeze a capture and check that it retains its old records.
+- In partial coverage mode keep E0 and E2. Expect two edges and four
+  corners. Clear the corner selection to get zero active corners. Repeat
+  the diagnostic and check every unused column. The direct shadow stays
+  fixed. Restore all features before requesting full coverage.
+- Try the finite plate and overlapping cuts in the controls. Widen the
+  diagnostic to include a spare column beyond the largest active count.
+  Use **Rebind** on a split selection or undo the cut. Save and reopen.
+- For a field measurement, check the model's
+  [finite and corner capabilities](rendering-algorithms.md#separate-finite-geometry-from-diffraction-support).
+  An infinite-line pass must reject these records. For a compatible
+  additive model, start with the direct field once per sample. Traverse
+  each active range independently, resolve ownership and test both legs.
+  Add only distinct terms the model defines, then compute power and
+  average over the footprint. A blocked leg contributes zero. A failed
+  query or missing required term leaves the sample unresolved.
 
 ## Algorithm Library
 

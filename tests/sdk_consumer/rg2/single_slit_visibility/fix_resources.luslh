@@ -1,0 +1,19 @@
+#pragma once
+extern slang
+{
+    struct SingleSlitDirectRecord
+    {
+        uint32x4 Identity;
+        float32x4 HitPosition;
+    };
+    struct RunSingleSlitDirectResourcesBuffer
+    {
+        uint32 GetCount();
+        SingleSlitDirectRecord Load(in uint32 index);
+        void Store(in uint32 index, in SingleSlitDirectRecord value);
+    };
+    struct RunSingleSlitDirectResources
+    {
+        RunSingleSlitDirectResourcesBuffer DirectRecords;
+    };
+};

@@ -19,7 +19,8 @@ defines the cooked grid in V1. Choose how to use it in a World.
 - For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
   using the V4 scene importer.
 
-Cell editing and collision remain future work.
+Cell collision remains future work. See [Edit cells in the World](#edit-cells-in-the-world)
+for V5 editing, undo/redo, incremental chunk updates and measured latency.
 
 ## Cells, palette and limits
 
@@ -213,6 +214,46 @@ is imported again as a whole. Rebuilding single chunks comes with
 [editing](https://github.com/The-Ludus-Project/Ludus/issues/3789). See
 [Voxel files](../../development/best-effort-scene-import.md#voxel-files) for
 the import profile.
+
+## Edit cells in the World
+
+`voxel_edit.h` (`Ludus::ContentVoxel`) adds deterministic cell editing, compact
+reversible undo/redo patches, incremental chunk caching and cell inspection:
+
+- `TryApplyVoxelEdit` validates the inclusive `VoxelCellBox`, palette index and
+  operation (`Add`, `Remove`, `Paint`), mutates `VoxelGrid` atomically and emits
+  a `VoxelEditPatch` holding only changed cells. Rejected edits leave the grid
+  and patch unchanged, and `DescribeVoxelEditFailure` returns both cause and fix.
+- `TryUndoVoxelEdit` and `TryRedoVoxelEdit` restore previous or new cell values
+  from the compact patch.
+- `GetTouchedVoxelChunks` returns the unique, sorted chunks owning the changed
+  cells plus face-adjacent seam neighbors along chunk boundaries.
+- `VoxelChunkMeshCache::TryApplyPatchAndUpdate` rebuilds only those chunks and
+  swaps them in atomically, reporting `RebuiltChunkCount` and `RebuiltChunks`.
+- `VoxelMeshRevisionState` gates publication so a stale or failed rebuild cannot
+  replace a newer or previously published revision.
+- `InspectVoxelCell` reports the cell, enclosing 4³ block, enclosing 16³ chunk,
+  palette material and directional-bounds status (`HasDirectionalBounds == false`
+  for LUVOX v1 while V3 remains open).
+
+In the Editor, select a **Voxel Grid** entity and choose **Edit Voxels…** to
+open `WorldVoxelPanel`, backed by `VoxelEditSession`. Saving the World writes
+the edited cells atomically back to the entity's `.luvox` asset. Clicking a
+voxel in the viewport reports the cell, block, chunk, entry face, material and
+camera distance.
+
+Measured December 25, 2026 on Apple M5 Metal (macOS arm64, Development build,
+640 × 480 viewport) on **Voxel Courtyard** (128 × 48 × 128, 192 chunks, 140 698
+vertices, 508 968 indices) over 20 alternating single-cell add/remove edits on
+the `x = 15/16` chunk seam (`ludus_editor_tests "[.voxel-edit-trial]"`):
+
+| Metric | Median | 95th percentile |
+| --- | --- | --- |
+| CPU edit + incremental rebuild + LUVOX re-cook | 45.4 ms | 63.9 ms |
+| End-to-end edit-to-visible (GPU presented frame) | 99.6 ms | 249.7 ms |
+
+Each seam edit rebuilt exactly 2 of 192 chunks; every chunk matched a clean
+`TryBuildVoxelChunkMesh` cook after all 20 edits.
 
 ## Measure a voxel World
 

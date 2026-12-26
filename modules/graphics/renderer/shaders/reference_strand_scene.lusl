@@ -79,7 +79,9 @@ ReferenceStrandSpan LoadReferenceStrand(uint32 word)
     ReferenceStrandSpan span = void;
     static const uint32 LAST_CONTROL = LUDUS_REFERENCE_STRAND_SPAN_WORDS - 1;
     for (uint32 i = 0; i < LUDUS_REFERENCE_STRAND_SPAN_WORDS; ++i)
+    {
         span.ControlWorld[i] = asfloat(ReadReferenceStrandWord(word + i).xyz);
+    }
     span.StartRadiusWorld = asfloat(ReadReferenceStrandWord(word).w);
     span.EndRadiusWorld = asfloat(ReadReferenceStrandWord(word + 1).w);
     span.Strand = ReadReferenceStrandWord(word + 2).w;
@@ -118,7 +120,9 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
     uint32x4 header = ReadReferenceStrandWord(firstWord);
     hit = 0;
     if (header.y == 0)
+    {
         return ReferenceStrandIntersection::Miss;
+    }
     BvhRay boxRay = { .OriginWorld = ray.OriginWorld, .DirectionWorld = ray.DirectionWorld, .MinimumDistanceWorld = ray.MinimumDistanceWorld, .MaximumDistanceWorld = ray.MaximumDistanceWorld };
     ReferenceStrandRay closest = ray;
     ReferenceStrandHit accepted = 0;
@@ -133,17 +137,23 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
         --pending;
         uint32 node = stack[pending];
         if (node >= header.y)
+        {
             return ReferenceStrandIntersection::Unresolved;
+        }
         uint32 nodeWord = firstWord + header.z + node * LUDUS_REFERENCE_STRAND_NODE_WORDS;
         uint32x4 minimum = ReadReferenceStrandWord(nodeWord);
         uint32x4 maximum = ReadReferenceStrandWord(nodeWord + 1);
         uint32x3 range = ReadReferenceStrandWord(nodeWord + 2).xyz;
         if (IntersectBvhBox(boxRay, asfloat(minimum.xyz), asfloat(maximum.xyz), closest.MaximumDistanceWorld) == false)
+        {
             continue;
+        }
         if (range.y == 0)
         {
             if (pending + 2 > LUDUS_REFERENCE_STACK_SIZE)
+            {
                 return ReferenceStrandIntersection::Unresolved;
+            }
             bool isReversed = ray.DirectionWorld[range.z] < 0;
             stack[pending] = isReversed == true ? minimum.w : maximum.w;
             ++pending;
@@ -155,14 +165,20 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
         {
             uint32 index = ReadReferenceStrandWord(firstWord + header.w + i).x;
             if (index >= header.x)
+            {
                 return ReferenceStrandIntersection::Unresolved;
+            }
             if (index == excludedPrimitive)
+            {
                 continue;
+            }
             ReferenceStrandSpan span = LoadReferenceStrand(firstWord + LUDUS_REFERENCE_STRAND_HEADER_WORDS +
                                                            index * LUDUS_REFERENCE_STRAND_SPAN_WORDS);
             float32 primitiveNear;
             if (IntersectReferenceStrandBounds(span = span, ray = boxRay, closest = closest.MaximumDistanceWorld, entryDistanceWorld => primitiveNear) == false)
+            {
                 continue;
+            }
             ReferenceStrandHit candidateHit;
             ReferenceStrandIntersection result = IntersectReferenceStrand(span = span, ray = closest, outHit => candidateHit);
             if (result == ReferenceStrandIntersection::Unresolved)
@@ -181,9 +197,13 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint32 firstWord,
         }
     }
     if (hasUnresolved == true && unresolvedNear <= closest.MaximumDistanceWorld)
+    {
         return ReferenceStrandIntersection::Unresolved;
+    }
     if (chosen == LUDUS_REFERENCE_STRAND_NO_PRIMITIVE)
+    {
         return ReferenceStrandIntersection::Miss;
+    }
     hit = accepted;
     return ReferenceStrandIntersection::Hit;
 }

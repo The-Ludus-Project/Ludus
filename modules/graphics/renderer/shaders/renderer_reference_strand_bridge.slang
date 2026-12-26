@@ -50,10 +50,8 @@ ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint excludedPrimitive
     step.Status = uint(result);
     if ((result != ReferenceStrandIntersection::Hit) || (hit.IsCap == true))
     {
-#line 98 "renderer_reference_strand_bridge.lusl"
         return step;
     }
-#line 99 "renderer_reference_strand_bridge.lusl"
     float4 absorptionIndex = asfloat(sceneWords[Tile.z]);
     float4 optics = asfloat(sceneWords[Tile.z + 1u]);
     ReferenceFiberParameters material;
@@ -67,12 +65,10 @@ ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint excludedPrimitive
     float3 facingWorld;
     if (dot(transverseWorld, transverseWorld) != 0.0f)
     {
-#line 111 "renderer_reference_strand_bridge.lusl"
         facingWorld = normalize(transverseWorld);
     }
     else
     {
-#line 114 "renderer_reference_strand_bridge.lusl"
         float3 unusedWorld;
         MakeOrthonormalBasis(hit.TangentWorld, facingWorld, unusedWorld);
     }
@@ -81,7 +77,7 @@ ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint excludedPrimitive
     ReferenceFiberSample scatter = SampleReferenceFiber(material, hit.SignedOffset, viewTangent, draws);
     step.PositionWorld = ray.OriginWorld + (ray.DirectionWorld * hit.DistanceWorld);
     step.DirectionWorld = normalize(((hit.TangentWorld * scatter.DirectionTangent.x) + (facingWorld * scatter.DirectionTangent.y)) + (bitangentWorld * scatter.DirectionTangent.z));
-#line 124 "renderer_reference_strand_bridge.lusl"
+#line 128 "renderer_reference_strand_bridge.lusl"
     step.Weight = scatter.Weight;
     step.Primitive = hit.Primitive;
     step.HasSample = scatter.Pdf > 0.0f;

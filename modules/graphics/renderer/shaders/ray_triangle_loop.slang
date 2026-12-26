@@ -30,10 +30,8 @@ Hit TraceTriangleLoop(float3 originWorld, float3 directionWorld, float nearDista
     {
         if (any(uint2(triangle) == excludedTriangles) == true)
         {
-#line 46 "ray_triangle_loop.lusl"
             continue;
         }
-#line 47 "ray_triangle_loop.lusl"
         uint firstWord = triangle * 16u;
         float3 positionWorld = SceneValue(firstWord).xyz;
         float3 edge1World = SceneValue(firstWord + 1u).xyz - positionWorld;
@@ -41,13 +39,11 @@ Hit TraceTriangleLoop(float3 originWorld, float3 directionWorld, float nearDista
         float3 crossDirectionWorld = cross(directionWorld, edge2World);
         float determinant = dot(edge1World, crossDirectionWorld);
         float threshold = (TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(cross(edge1World, edge2World))) * length(directionWorld);
-#line 55 "ray_triangle_loop.lusl"
+#line 57 "ray_triangle_loop.lusl"
         if ((IsFiniteBits(determinant) == false) || (abs(determinant) <= threshold))
         {
-#line 56 "ray_triangle_loop.lusl"
             continue;
         }
-#line 57 "ray_triangle_loop.lusl"
         float inverseDeterminant = 1.0f / determinant;
         float3 offsetWorld = originWorld - positionWorld;
         float u = dot(offsetWorld, crossDirectionWorld) * inverseDeterminant;
@@ -56,13 +52,13 @@ Hit TraceTriangleLoop(float3 originWorld, float3 directionWorld, float nearDista
         float distanceWorld = dot(edge2World, crossOffsetWorld) * inverseDeterminant;
         if ((((((((IsFiniteBits(u) == false) || (IsFiniteBits(v) == false)) || (IsFiniteBits(distanceWorld) == false)) || (u < 0.0f)) || (v < 0.0f)) || ((u + v) > 1.0f)) || (distanceWorld < nearDistanceWorld)) || (distanceWorld >= hit.DistanceWorld))
         {
+#line 70 "ray_triangle_loop.lusl"
             continue;
         }
-#line 66 "ray_triangle_loop.lusl"
         float2 barycentric = float2(u, v);
         if ((((Sampling.z & 8u) == 0u) && (asuint(Surface(triangle, 5u).z) != 0u)) && (((Texture(triangle, TexcoordUv(triangle, barycentric), 0u).w * Surface(triangle, 2u).w) * InterpolateTriangleColor(triangle, barycentric).w) < Surface(triangle, 1u).y))
         {
-#line 73 "ray_triangle_loop.lusl"
+#line 79 "ray_triangle_loop.lusl"
             CountRejectedTriangle();
             continue;
         }
@@ -71,17 +67,15 @@ Hit TraceTriangleLoop(float3 originWorld, float3 directionWorld, float nearDista
         hit.Barycentric = barycentric;
         if (isVisibility == true)
         {
-#line 80 "ray_triangle_loop.lusl"
             return hit;
         }
     }
-#line 82 "ray_triangle_loop.lusl"
     return hit;
 }
-#line 85 "ray_triangle_loop.lusl"
+#line 93 "ray_triangle_loop.lusl"
 Hit TraceTriangleLoop(float3 originWorld, float3 directionWorld, float nearDistanceWorld, float farDistanceWorld, bool isVisibility)
 {
-#line 91 "ray_triangle_loop.lusl"
+#line 99 "ray_triangle_loop.lusl"
     return TraceTriangleLoop(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, isVisibility, uint2(4294967295u));
 }
 // clang-format on

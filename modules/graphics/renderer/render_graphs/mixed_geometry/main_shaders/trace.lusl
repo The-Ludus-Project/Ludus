@@ -7,9 +7,13 @@ float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryC
     SceneInteraction hit;
     SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => hit);
     if (status == SceneQuery::Miss)
+    {
         return EvaluateEnvironment(scene, ray.DirectionWorld);
+    }
     if (status != SceneQuery::Surface)
+    {
         return float32x3(0);
+    }
     MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
     float32x3 emission = EvaluateInteractionEmission(scene              = scene, queries <=> queries, interaction = hit,
                                                      directionAwayWorld = -ray.DirectionWorld);

@@ -43,7 +43,9 @@ Hit TraceTriangleLoop(float32x3 originWorld,
     for (uint32 triangle = 0; triangle < Counts.x; ++triangle)
     {
         if (any(uint32x2(triangle) == excludedTriangles) == true)
+        {
             continue;
+        }
         uint32 firstWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
         float32x3 positionWorld = SceneValue(firstWord).xyz;
         float32x3 edge1World = SceneValue(firstWord + 1).xyz - positionWorld;
@@ -53,7 +55,9 @@ Hit TraceTriangleLoop(float32x3 originWorld,
         float32 threshold =
             TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(cross(edge1World, edge2World)) * length(directionWorld);
         if (IsFiniteBits(determinant) == false || abs(determinant) <= threshold)
+        {
             continue;
+        }
         float32 inverseDeterminant = 1 / determinant;
         float32x3 offsetWorld = originWorld - positionWorld;
         float32 u = dot(offsetWorld, crossDirectionWorld) * inverseDeterminant;
@@ -62,7 +66,9 @@ Hit TraceTriangleLoop(float32x3 originWorld,
         float32 distanceWorld = dot(edge2World, crossOffsetWorld) * inverseDeterminant;
         if (IsFiniteBits(u) == false || IsFiniteBits(v) == false || IsFiniteBits(distanceWorld) == false || u < 0 || v < 0 ||
             u + v > 1 || distanceWorld < nearDistanceWorld || distanceWorld >= hit.DistanceWorld)
+        {
             continue;
+        }
         float32x2 barycentric = float32x2(u, v);
         if ((Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) == 0 &&
             asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0 &&
@@ -77,7 +83,9 @@ Hit TraceTriangleLoop(float32x3 originWorld,
         hit.DistanceWorld = distanceWorld;
         hit.Barycentric = barycentric;
         if (isVisibility == true)
+        {
             return hit;
+        }
     }
     return hit;
 }

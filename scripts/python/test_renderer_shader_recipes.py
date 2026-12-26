@@ -160,6 +160,23 @@ class RendererShaderRecipesTests(unittest.TestCase):
             self.assertNotRegex(text, r"ludus_compile_shader\([^)]*NAME\s+renderer_")
             self.assertIn("ludus_compile_renderer_shaders(", text)
 
+    def test_only_view_recipes_compile_the_lighting_views(self):
+        """The diagnostic views made the shipping resolve spill registers, so they stay in recipes of their own."""
+        recipes = json.loads((SHADERS / "recipes.json").read_text())
+        states = {
+            name: recipe.get("defines", {}).get("LUDUS_DEFERRED_LIGHTING_VIEW")
+            for name, recipe in recipes.items()
+            if recipe["source"] == "renderer_deferred_lighting.lusl"
+        }
+        views = {"renderer_deferred_lighting_view", "renderer_atmosphere_deferred_view"}
+        self.assertEqual({name for name, state in states.items() if state == 1}, views)
+        self.assertEqual({state for name, state in states.items() if name not in views}, {0})
+        for view in views:
+            shipping = dict(recipes[view.removesuffix("_view")])
+            expected = {**shipping, "fragment_storage": True}
+            expected["defines"] = {**shipping["defines"], "LUDUS_DEFERRED_LIGHTING_VIEW": 1}
+            self.assertEqual(recipes[view], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

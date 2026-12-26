@@ -131,34 +131,28 @@ float ComputeComplexMagnitude32(Complex32 value)
     float scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0.0f)
     {
-#line 67 "complex.lusl"
         return 0.0f;
     }
-#line 68 "complex.lusl"
     Complex32 reduced = MakeComplex32(value.Real / scale, value.Imaginary / scale);
     return scale * sqrt(ComputeComplexSquaredMagnitude32(reduced));
 }
-#line 72 "complex.lusl"
+#line 74 "complex.lusl"
 Complex32 ComputeComplexSquareRoot32(Complex32 value)
 {
     float scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0.0f)
     {
-#line 76 "complex.lusl"
         return MakeComplex32(0.0f, 0.0f);
     }
-#line 77 "complex.lusl"
     Complex32 reduced = MakeComplex32(value.Real / scale, value.Imaginary / scale);
     float major = sqrt(scale) * sqrt((sqrt(ComputeComplexSquaredMagnitude32(reduced)) + abs(reduced.Real)) / 2.0f);
     if (value.Real >= 0.0f)
     {
-#line 80 "complex.lusl"
         return MakeComplex32(major, value.Imaginary / (2.0f * major));
     }
-#line 81 "complex.lusl"
     return MakeComplex32(abs(value.Imaginary) / (2.0f * major), (value.Imaginary < 0.0f) ? (-major) : major);
 }
-#line 84 "complex.lusl"
+#line 90 "complex.lusl"
 Complex32 DivideComplex32(Complex32 numerator, Complex32 denominator)
 {
     float scale = max(abs(denominator.Real), abs(denominator.Imaginary));
@@ -167,63 +161,59 @@ Complex32 DivideComplex32(Complex32 numerator, Complex32 denominator)
     Complex32 scaled = numerator;
     if (scale >= 1.0f)
     {
-#line 91 "complex.lusl"
         scaled = MakeComplex32(numerator.Real / scale, numerator.Imaginary / scale);
     }
-#line 92 "complex.lusl"
     Complex32 factor = MakeComplex32(reduced.Real / power, (-reduced.Imaginary) / power);
     Complex32 result = MultiplyComplex32(scaled, factor);
     if (scale >= 1.0f)
     {
-#line 95 "complex.lusl"
         return result;
     }
-#line 96 "complex.lusl"
     return MakeComplex32(result.Real / scale, result.Imaginary / scale);
 }
-#line 100 "complex.lusl"
+#line 110 "complex.lusl"
 struct Complex64
 {
     double Real;
     double Imaginary;
 };
-#line 106 "complex.lusl"
+#line 116 "complex.lusl"
 Complex64 MakeComplex64(double real, double imaginary)
 {
     Complex64 result = LudusComplexInit1(real, imaginary);
     return result;
 }
-#line 112 "complex.lusl"
+#line 122 "complex.lusl"
 Complex64 AddComplex64(Complex64 first, Complex64 second)
 {
     return MakeComplex64(first.Real + second.Real, first.Imaginary + second.Imaginary);
 }
-#line 117 "complex.lusl"
+#line 127 "complex.lusl"
 Complex64 SubtractComplex64(Complex64 first, Complex64 second)
 {
     return MakeComplex64(first.Real - second.Real, first.Imaginary - second.Imaginary);
 }
-#line 122 "complex.lusl"
+#line 132 "complex.lusl"
 Complex64 ScaleComplex64(Complex64 value, double factor)
 {
     return MakeComplex64(value.Real * factor, value.Imaginary * factor);
 }
-#line 127 "complex.lusl"
+#line 137 "complex.lusl"
 Complex64 MultiplyComplex64(Complex64 first, Complex64 second)
 {
     return MakeComplex64((first.Real * second.Real) - (first.Imaginary * second.Imaginary), (first.Real * second.Imaginary) + (first.Imaginary * second.Real));
 }
-#line 133 "complex.lusl"
+#line 143 "complex.lusl"
 Complex64 ConjugateComplex64(Complex64 value)
 {
     return MakeComplex64(value.Real, -value.Imaginary);
 }
-#line 138 "complex.lusl"
+#line 148 "complex.lusl"
 double ComputeComplexSquaredMagnitude64(Complex64 value)
 {
     return (value.Real * value.Real) + (value.Imaginary * value.Imaginary);
 }
-#line 145 "complex.lusl"
+#line 155 "complex.lusl"
 static const uint COMPLEX_EXPONENT_SHIFT = 20u;
 static const int COMPLEX_EXPONENT_BIAS = 1023;
 static const int COMPLEX_ROOT_ITERATIONS = 5;
@@ -232,10 +222,8 @@ double ComputeComplexScalarRoot64(double value)
 {
     if (value == 0.0l)
     {
-#line 152 "complex.lusl"
         return 0.0l;
     }
-#line 153 "complex.lusl"
     uint low;
     uint high;
     asuint(value, low, high);
@@ -249,52 +237,44 @@ double ComputeComplexScalarRoot64(double value)
     double root = asdouble(0u, (high + unit) >> 1u);
     for (int i = 0; i < COMPLEX_ROOT_ITERATIONS; LudusComplexWrap2(i))
     {
-#line 165 "complex.lusl"
         root = 0.5l * (root + (value / root));
     }
-#line 166 "complex.lusl"
     return (isSubnormal == true) ? (root / COMPLEX_SUBNORMAL_ROOT_SCALE) : root;
 }
-#line 169 "complex.lusl"
+#line 183 "complex.lusl"
 int RoundComplexReduction64(double value)
 {
     return int((value < 0.0l) ? (value - 0.5l) : (value + 0.5l));
 }
-#line 175 "complex.lusl"
+#line 189 "complex.lusl"
 double ComputeComplexMagnitude64(Complex64 value)
 {
     double scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0.0l)
     {
-#line 179 "complex.lusl"
         return 0.0l;
     }
-#line 180 "complex.lusl"
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
     return scale * ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
 }
-#line 184 "complex.lusl"
+#line 200 "complex.lusl"
 Complex64 ComputeComplexSquareRoot64(Complex64 value)
 {
     double scale = max(abs(value.Real), abs(value.Imaginary));
     if (scale == 0.0l)
     {
-#line 188 "complex.lusl"
         return MakeComplex64(0.0l, 0.0l);
     }
-#line 189 "complex.lusl"
     Complex64 reduced = MakeComplex64(value.Real / scale, value.Imaginary / scale);
     double magnitude = ComputeComplexScalarRoot64(ComputeComplexSquaredMagnitude64(reduced));
     double major = ComputeComplexScalarRoot64(scale) * ComputeComplexScalarRoot64((magnitude + abs(reduced.Real)) / 2.0l);
     if (value.Real >= 0.0l)
     {
-#line 193 "complex.lusl"
         return MakeComplex64(major, value.Imaginary / (2.0l * major));
     }
-#line 194 "complex.lusl"
     return MakeComplex64(abs(value.Imaginary) / (2.0l * major), (value.Imaginary < 0.0l) ? (-major) : major);
 }
-#line 197 "complex.lusl"
+#line 217 "complex.lusl"
 Complex64 DivideComplex64(Complex64 numerator, Complex64 denominator)
 {
     double scale = max(abs(denominator.Real), abs(denominator.Imaginary));
@@ -303,38 +283,30 @@ Complex64 DivideComplex64(Complex64 numerator, Complex64 denominator)
     Complex64 scaled = numerator;
     if (scale >= 1.0l)
     {
-#line 204 "complex.lusl"
         scaled = MakeComplex64(numerator.Real / scale, numerator.Imaginary / scale);
     }
-#line 205 "complex.lusl"
     Complex64 factor = MakeComplex64(reduced.Real / power, (-reduced.Imaginary) / power);
     Complex64 result = MultiplyComplex64(scaled, factor);
     if (scale >= 1.0l)
     {
-#line 208 "complex.lusl"
         return result;
     }
-#line 209 "complex.lusl"
     return MakeComplex64(result.Real / scale, result.Imaginary / scale);
 }
-#line 213 "complex.lusl"
+#line 237 "complex.lusl"
 float ComputeComplexPhase32(Complex32 value)
 {
     if (value.Imaginary == 0.0f)
     {
-#line 216 "complex.lusl"
         return (value.Real < 0.0f) ? PI : 0.0f;
     }
-#line 217 "complex.lusl"
     if (value.Real == 0.0f)
     {
-#line 218 "complex.lusl"
         return (value.Imaginary < 0.0f) ? (-HALF_PI) : HALF_PI;
     }
-#line 219 "complex.lusl"
     return atan2(value.Imaginary, value.Real);
 }
-#line 224 "complex.lusl"
+#line 252 "complex.lusl"
 static const float COMPLEX_COS_TERM_2 = (-1.0f) / 2.0f;
 static const float COMPLEX_COS_TERM_4 = 1.0f / 24.0f;
 static const float COMPLEX_COS_TERM_6 = (-1.0f) / 720.0f;
@@ -346,40 +318,34 @@ static const float COMPLEX_SIN_TERM_7 = (-1.0f) / 5040.0f;
 static const float COMPLEX_SIN_TERM_9 = 1.0f / 362880.0f;
 static const float COMPLEX_SIN_TERM_11 = (-1.0f) / 39916800.0f;
 static const uint COMPLEX_QUADRANT_MASK = 3u;
-#line 237 "complex.lusl"
+#line 265 "complex.lusl"
 Complex32 EvaluateQuadrantPhasor32(float quarterTurns, float angle)
 {
     float square = angle * angle;
     float cosinePolynomial = fma(fma(fma(fma(COMPLEX_COS_TERM_10, square, COMPLEX_COS_TERM_8), square, COMPLEX_COS_TERM_6), square, COMPLEX_COS_TERM_4), square, COMPLEX_COS_TERM_2);
-#line 246 "complex.lusl"
+#line 274 "complex.lusl"
     float cosine = fma(cosinePolynomial, square, 1.0f);
     float sinePolynomial = fma(fma(fma(fma(COMPLEX_SIN_TERM_11, square, COMPLEX_SIN_TERM_9), square, COMPLEX_SIN_TERM_7), square, COMPLEX_SIN_TERM_5), square, COMPLEX_SIN_TERM_3);
-#line 253 "complex.lusl"
+#line 281 "complex.lusl"
     float sine = fma(sinePolynomial * square, angle, angle);
     uint quadrant = uint(int(quarterTurns)) & COMPLEX_QUADRANT_MASK;
     if (quadrant == 0u)
     {
-#line 256 "complex.lusl"
         return MakeComplex32(cosine, sine);
     }
-#line 257 "complex.lusl"
     if (quadrant == 1u)
     {
-#line 258 "complex.lusl"
         return MakeComplex32(-sine, cosine);
     }
-#line 259 "complex.lusl"
     if (quadrant == 2u)
     {
-#line 260 "complex.lusl"
         return MakeComplex32(-cosine, -sine);
     }
-#line 261 "complex.lusl"
     return MakeComplex32(sine, -cosine);
 }
-#line 265 "complex.lusl"
+#line 299 "complex.lusl"
 static const float COMPLEX_HALF_PI_LOW = -4.371138828673793e-08f;
-#line 268 "complex.lusl"
+#line 302 "complex.lusl"
 Complex32 MakeComplexPolar32(float radius, float phase)
 {
     float quarterTurns = round(phase / HALF_PI);
@@ -387,33 +353,29 @@ Complex32 MakeComplexPolar32(float radius, float phase)
     angle -= quarterTurns * COMPLEX_HALF_PI_LOW;
     return ScaleComplex32(EvaluateQuadrantPhasor32(quarterTurns, angle), radius);
 }
-#line 276 "complex.lusl"
+#line 310 "complex.lusl"
 Complex32 ComputeComplexExponential32(Complex32 value)
 {
     return MakeComplexPolar32(exp(value.Real), value.Imaginary);
 }
-#line 283 "complex.lusl"
+#line 317 "complex.lusl"
 static const int COMPLEX_ATAN_TERMS = 12;
 static const int COMPLEX_HALF_ANGLES = 2;
 static const double COMPLEX_ANGLE_MULTIPLIER = 4.0l;
-#line 287 "complex.lusl"
+#line 321 "complex.lusl"
 double ComputeComplexPhase64(Complex64 value)
 {
     if (value.Imaginary == 0.0l)
     {
-#line 290 "complex.lusl"
         return (value.Real < 0.0l) ? PI_F64 : 0.0l;
     }
-#line 291 "complex.lusl"
     double x = abs(value.Real);
     double y = abs(value.Imaginary);
     double ratio = min(x, y) / max(x, y);
     for (int i = 0; i < COMPLEX_HALF_ANGLES; LudusComplexWrap2(i))
     {
-#line 295 "complex.lusl"
         ratio = ratio / (1.0l + ComputeComplexScalarRoot64(1.0l + (ratio * ratio)));
     }
-#line 296 "complex.lusl"
     double term = ratio;
     double angle = term;
     for (int i = 1; i < COMPLEX_ATAN_TERMS; LudusComplexWrap2(i))
@@ -424,31 +386,25 @@ double ComputeComplexPhase64(Complex64 value)
     angle *= COMPLEX_ANGLE_MULTIPLIER;
     if (y > x)
     {
-#line 305 "complex.lusl"
         angle = HALF_PI_F64 - angle;
     }
-#line 306 "complex.lusl"
     if (value.Real < 0.0l)
     {
-#line 307 "complex.lusl"
         angle = PI_F64 - angle;
     }
-#line 308 "complex.lusl"
     return (value.Imaginary < 0.0l) ? (-angle) : angle;
 }
-#line 311 "complex.lusl"
+#line 353 "complex.lusl"
 static const int COMPLEX_CIRCULAR_TERMS = 13;
-#line 313 "complex.lusl"
+#line 355 "complex.lusl"
 Complex64 MakeComplexPolar64(double radius, double phase)
 {
     double angle = phase - (double(RoundComplexReduction64(phase * INV_TAU_F64)) * TAU_F64);
     bool isReflected = abs(angle) > HALF_PI_F64;
     if (isReflected == true)
     {
-#line 318 "complex.lusl"
         angle = ((angle < 0.0l) ? (-PI_F64) : PI_F64) - angle;
     }
-#line 319 "complex.lusl"
     double cosine = 1.0l;
     double sine = angle;
     double cosineTerm = cosine;
@@ -463,9 +419,9 @@ Complex64 MakeComplexPolar64(double radius, double phase)
     }
     return MakeComplex64(radius * ((isReflected == true) ? (-cosine) : cosine), radius * sine);
 }
-#line 334 "complex.lusl"
+#line 378 "complex.lusl"
 static const int COMPLEX_EXPONENTIAL_TERMS = 15;
-#line 336 "complex.lusl"
+#line 380 "complex.lusl"
 Complex64 ComputeComplexExponential64(Complex64 value)
 {
     int exponent = RoundComplexReduction64(value.Real / LN_2_F64);
@@ -473,10 +429,8 @@ Complex64 ComputeComplexExponential64(Complex64 value)
     double radius = 1.0l;
     for (int i = COMPLEX_EXPONENTIAL_TERMS; i > 0; LudusComplexWrap5(i))
     {
-#line 342 "complex.lusl"
         radius = 1.0l + ((reduced * radius) / double(i));
     }
-#line 343 "complex.lusl"
     int halfExponent = exponent / 2;
     double first = asdouble(0u, uint(LudusComplexWrap3(halfExponent, COMPLEX_EXPONENT_BIAS)) << COMPLEX_EXPONENT_SHIFT);
     double second = asdouble(0u, uint(LudusComplexWrap3(LudusComplexWrap6(exponent, halfExponent), COMPLEX_EXPONENT_BIAS)) << COMPLEX_EXPONENT_SHIFT);

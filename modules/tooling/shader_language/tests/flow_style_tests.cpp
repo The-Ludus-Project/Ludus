@@ -234,6 +234,27 @@ TEST_CASE("LUSL style setting controls style severity", "[shader-language][style
     // Language rules do not depend on the setting.
     const CheckedSource language(MakeFunction("float32 a = i;"), off);
     CHECK(language.GetStatus() == Status::Failed);
+
+    // Braced control-flow blocks are syntax errors under every style setting.
+    for (const StyleSetting setting : {StyleSetting::Strict, StyleSetting::Warn, StyleSetting::Off})
+    {
+        for (const std::string_view unbraced : {"if (isOn == true) return;",
+                                                "if constexpr (false) return;",
+                                                "if (isOn == true) {} else continue;",
+                                                "for (;;) ;",
+                                                "while (isOn == true) continue;",
+                                                "do return; while (isOn == true);"})
+        {
+            CheckOptions options;
+            options.Style = setting;
+            const CheckedSource rejected(MakeFunction(unbraced), options);
+            INFO(unbraced << "\n" << rejected.DescribeDiagnostics());
+            CHECK(rejected.GetParseStatus() == Status::Failed);
+            CHECK(rejected.GetStatus() != Status::Ready);
+            REQUIRE(rejected.FindDiagnosticOrNull(DiagnosticCode::UnexpectedToken) != nullptr);
+            CHECK(rejected.FindDiagnosticOrNull(DiagnosticCode::UnexpectedToken)->Level == Severity::Error);
+        }
+    }
 }
 
 TEST_CASE("LUSL diagnostics carry fixes that repair the source", "[shader-language][fix]")

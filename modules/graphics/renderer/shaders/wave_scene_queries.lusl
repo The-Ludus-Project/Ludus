@@ -119,7 +119,9 @@ WaveQuery WalkWaveRegion(SceneContext scene,
 {
     uint32 nodeCount = GetGeometryHierarchyNodeCount(scene);
     if (nodeCount == 0)
+    {
         return WaveQuery::Ready;
+    }
     uint32 stack[WAVE_SCENE_QUERIES_REFERENCE_STACK_SIZE] = void;
     uint32 stackCount = 1;
     stack[0] = 0;
@@ -129,19 +131,29 @@ WaveQuery WalkWaveRegion(SceneContext scene,
         uint32 nodeIndex = stack[stackCount];
         GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
         if (nodeIndex >= nodeCount || node.IsValid == false)
+        {
             return WaveQuery::Invalid;
+        }
         EllipticalCone clipped = cone;
         if (mode == WaveRegionWalk::Locate)
+        {
             clipped.FarWorld = bounds.NearestWorld;
+        }
         bool canIntersect;
         if (TryTestEllipticalConeBounds(cone = clipped, minimumWorld = node.MinimumWorld, maximumWorld = node.MaximumWorld, outMayIntersect => canIntersect) == false)
+        {
             return WaveQuery::Invalid;
+        }
         if (canIntersect == false)
+        {
             continue;
+        }
         if (node.TriangleCount == 0)
         {
             if (stackCount > LUDUS_REFERENCE_STACK_SIZE - 2)
+            {
                 return WaveQuery::Invalid;
+            }
             stack[stackCount] = node.Right;
             ++stackCount;
             stack[stackCount] = node.Left;
@@ -153,16 +165,22 @@ WaveQuery WalkWaveRegion(SceneContext scene,
             uint32 triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + slot);
             TriangleData triangle = GetTriangle(scene, triangleIndex);
             if (triangle.IsValid == false)
+            {
                 return WaveQuery::Invalid;
+            }
             ConeTriangle geometry = void;
             geometry.FirstWorld = triangle.Position0World;
             geometry.SecondWorld = triangle.Position1World;
             geometry.ThirdWorld = triangle.Position2World;
             ConeTriangleIntersection intersection = 0;
             if (TryIntersectEllipticalConeTriangle(cone = clipped, triangle = geometry, inoutIntersection <=> intersection) == false)
+            {
                 return WaveQuery::Invalid;
+            }
             if (intersection.IsHit == false)
+            {
                 continue;
+            }
             if (mode == WaveRegionWalk::Probe)
             {
                 bounds.HasHit = true;
@@ -176,7 +194,9 @@ WaveQuery WalkWaveRegion(SceneContext scene,
             if (mode == WaveRegionWalk::Gather)
             {
                 if (region.TriangleCount == LUDUS_WAVE_REGION_TRIANGLES)
+                {
                     return WaveQuery::Capacity;
+                }
                 region.Triangles[region.TriangleCount] = triangleIndex;
                 ++region.TriangleCount;
             }
@@ -189,7 +209,9 @@ WaveQuery WalkWaveRegion(SceneContext scene,
 {
     hasHit = false;
     if (IsValidEllipticalCone(cone) == false)
+    {
         return WaveQuery::Invalid;
+    }
     WaveRegionBounds bounds = { .NearestWorld = cone.FarWorld, .NearestFarWorld = cone.FarWorld, .HasHit = false };
     WaveInteractionRegion unusedRegion = 0;
     WaveQuery status = WalkWaveRegion(scene = scene, cone = cone, mode = WaveRegionWalk::Probe, bounds <=> bounds, region <=> unusedRegion);
@@ -201,21 +223,29 @@ WaveQuery WalkWaveRegion(SceneContext scene,
     FindWaveInteractionRegion(SceneContext scene, EllipticalCone cone, inout WaveInteractionRegion region)
 {
     if (IsValidEllipticalCone(cone) == false)
+    {
         return WaveQuery::Invalid;
+    }
     WaveInteractionRegion candidate = 0;
     candidate.Frustum = cone;
     WaveRegionBounds bounds = { .NearestWorld = cone.FarWorld, .NearestFarWorld = cone.FarWorld, .HasHit = false };
     WaveQuery status = WalkWaveRegion(scene = scene, cone = cone, mode = WaveRegionWalk::Locate, bounds <=> bounds, region <=> candidate);
     if (status != WaveQuery::Ready)
+    {
         return status;
+    }
     candidate.Frustum.NearWorld = bounds.NearestWorld;
     float32 radiusWorld = cone.RadiusWorld + cone.Slope * bounds.NearestWorld;
     candidate.Frustum.FarWorld = min(cone.FarWorld, bounds.NearestWorld + 2 * radiusWorld);
     if (radiusWorld == 0)
+    {
         candidate.Frustum.FarWorld = bounds.NearestFarWorld;
+    }
     status = WalkWaveRegion(scene = scene, cone = candidate.Frustum, mode = WaveRegionWalk::Gather, bounds <=> bounds, region <=> candidate);
     if (status != WaveQuery::Ready)
+    {
         return status;
+    }
     // Insertion sort is bounded by the region, never by total scene size.
     for (uint32 index = 1; index < candidate.TriangleCount; ++index)
     {

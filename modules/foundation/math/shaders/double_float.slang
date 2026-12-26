@@ -142,10 +142,8 @@ float ComputeDoubleFloatProductError(float first, float second, float product)
 {
     if (HasDoubleFloatFusedProduct() == true)
     {
-#line 97 "double_float.lusl"
         return fma(first, second, -product);
     }
-#line 98 "double_float.lusl"
     float firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
     float firstLow = ComputeDoubleFloatRoundedSum(first, -firstHigh);
     float secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
@@ -156,7 +154,7 @@ float ComputeDoubleFloatProductError(float first, float second, float product)
     error = ComputeDoubleFloatRoundedSum(error, ComputeDoubleFloatRoundedProduct(firstLow, secondLow));
     return error;
 }
-#line 110 "double_float.lusl"
+#line 112 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatTwoProduct(float first, float second)
 {
     float product = ComputeDoubleFloatRoundedProduct(first, second);
@@ -164,13 +162,13 @@ DoubleFloat ComputeDoubleFloatTwoProduct(float first, float second)
     DoubleFloat result = LudusDoubleFloatInit0(product, error);
     return result;
 }
-#line 119 "double_float.lusl"
+#line 121 "double_float.lusl"
 DoubleFloat MakeDoubleFloat(float value)
 {
     DoubleFloat result = LudusDoubleFloatInit0(value, 0.0f);
     return result;
 }
-#line 127 "double_float.lusl"
+#line 129 "double_float.lusl"
 DoubleFloat MakeDoubleFloat(float high, float low)
 {
     if (low == 0.0f)
@@ -180,34 +178,32 @@ DoubleFloat MakeDoubleFloat(float high, float low)
     }
     return ComputeDoubleFloatTwoSum(high, low);
 }
-#line 138 "double_float.lusl"
+#line 140 "double_float.lusl"
 DoubleFloat SubtractFloat32Exact(float first, float second)
 {
     return ComputeDoubleFloatTwoSum(first, -second);
 }
-#line 144 "double_float.lusl"
+#line 146 "double_float.lusl"
 float RoundDoubleFloatToFloat32(DoubleFloat value)
 {
     return value.High + value.Low;
 }
-#line 150 "double_float.lusl"
+#line 152 "double_float.lusl"
 DoubleFloat NegateDoubleFloat(DoubleFloat value)
 {
     DoubleFloat result = LudusDoubleFloatInit0(-value.High, -value.Low);
     return result;
 }
-#line 157 "double_float.lusl"
+#line 159 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatAbs(DoubleFloat value)
 {
     if ((value.High < 0.0f) || ((value.High == 0.0f) && (value.Low < 0.0f)))
     {
-#line 160 "double_float.lusl"
         return NegateDoubleFloat(value);
     }
-#line 161 "double_float.lusl"
     return value;
 }
-#line 166 "double_float.lusl"
+#line 170 "double_float.lusl"
 DoubleFloat AddDoubleFloat(DoubleFloat first, DoubleFloat second)
 {
     DoubleFloat sumHigh = ComputeDoubleFloatTwoSum(first.High, second.High);
@@ -217,24 +213,24 @@ DoubleFloat AddDoubleFloat(DoubleFloat first, DoubleFloat second)
     float residual = sumLow.Low + middle.Low;
     return ComputeDoubleFloatQuickTwoSum(middle.High, residual);
 }
-#line 178 "double_float.lusl"
+#line 182 "double_float.lusl"
 DoubleFloat AddDoubleFloat(DoubleFloat first, float second)
 {
     DoubleFloat sum = ComputeDoubleFloatTwoSum(first.High, second);
     float residual = first.Low + sum.Low;
     return ComputeDoubleFloatQuickTwoSum(sum.High, residual);
 }
-#line 186 "double_float.lusl"
+#line 190 "double_float.lusl"
 DoubleFloat SubtractDoubleFloat(DoubleFloat first, DoubleFloat second)
 {
     return AddDoubleFloat(first, NegateDoubleFloat(second));
 }
-#line 192 "double_float.lusl"
+#line 196 "double_float.lusl"
 DoubleFloat SubtractDoubleFloat(DoubleFloat first, float second)
 {
     return AddDoubleFloat(first, -second);
 }
-#line 199 "double_float.lusl"
+#line 203 "double_float.lusl"
 DoubleFloat MultiplyDoubleFloat(DoubleFloat first, DoubleFloat second)
 {
     DoubleFloat product = ComputeDoubleFloatTwoProduct(first.High, second.High);
@@ -244,14 +240,14 @@ DoubleFloat MultiplyDoubleFloat(DoubleFloat first, DoubleFloat second)
     float combinedLow = product.Low + crossSecond;
     return ComputeDoubleFloatQuickTwoSum(product.High, combinedLow);
 }
-#line 211 "double_float.lusl"
+#line 215 "double_float.lusl"
 DoubleFloat MultiplyDoubleFloat(DoubleFloat first, float second)
 {
     DoubleFloat product = ComputeDoubleFloatTwoProduct(first.High, second);
     float combinedLow = fma(first.Low, second, product.Low);
     return ComputeDoubleFloatQuickTwoSum(product.High, combinedLow);
 }
-#line 220 "double_float.lusl"
+#line 224 "double_float.lusl"
 DoubleFloat DivideDoubleFloat(DoubleFloat numerator, DoubleFloat denominator)
 {
     float quotientHigh = numerator.High / denominator.High;
@@ -260,7 +256,7 @@ DoubleFloat DivideDoubleFloat(DoubleFloat numerator, DoubleFloat denominator)
     float quotientLow = residual.High / denominator.High;
     return ComputeDoubleFloatQuickTwoSum(quotientHigh, quotientLow);
 }
-#line 231 "double_float.lusl"
+#line 235 "double_float.lusl"
 DoubleFloat DivideDoubleFloat(DoubleFloat numerator, float denominator)
 {
     float quotientHigh = numerator.High / denominator;
@@ -271,15 +267,13 @@ DoubleFloat DivideDoubleFloat(DoubleFloat numerator, float denominator)
     float quotientLow = residual / denominator;
     return ComputeDoubleFloatQuickTwoSum(quotientHigh, quotientLow);
 }
-#line 244 "double_float.lusl"
+#line 248 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatSquareRoot(DoubleFloat value)
 {
     if ((value.High == 0.0f) && (value.Low == 0.0f))
     {
-#line 247 "double_float.lusl"
         return MakeDoubleFloat(0.0f);
     }
-#line 248 "double_float.lusl"
     if ((value.High < 0.0f) || ((value.High == 0.0f) && (value.Low < 0.0f)))
     {
         float negative = (value.High == 0.0f) ? value.Low : value.High;
@@ -293,7 +287,7 @@ DoubleFloat ComputeDoubleFloatSquareRoot(DoubleFloat value)
     float correction = residual.High / (2.0f * rootHigh);
     return ComputeDoubleFloatQuickTwoSum(rootHigh, correction);
 }
-#line 264 "double_float.lusl"
+#line 270 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatDistance(float3 first, float3 second)
 {
     DoubleFloat deltaX = SubtractFloat32Exact(second.x, first.x);
@@ -303,49 +297,43 @@ DoubleFloat ComputeDoubleFloatDistance(float3 first, float3 second)
     DoubleFloat squared = AddDoubleFloat(sumXY, MultiplyDoubleFloat(deltaZ, deltaZ));
     return ComputeDoubleFloatSquareRoot(squared);
 }
-#line 275 "double_float.lusl"
+#line 281 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatFloor(DoubleFloat value)
 {
     float floorHigh = floor(value.High);
     float floorLow = 0.0f;
     if (floorHigh == value.High)
     {
-#line 280 "double_float.lusl"
         floorLow = floor(value.Low);
     }
-#line 281 "double_float.lusl"
     return MakeDoubleFloat(floorHigh, floorLow);
 }
-#line 285 "double_float.lusl"
+#line 293 "double_float.lusl"
 DoubleFloat WrapDoubleFloatUnitCycles(DoubleFloat cycles)
 {
     DoubleFloat whole = ComputeDoubleFloatFloor(cycles);
     DoubleFloat fractional = SubtractDoubleFloat(cycles, whole);
     if ((fractional.High >= 1.0f) && (fractional.Low >= 0.0f))
     {
-#line 290 "double_float.lusl"
         fractional = SubtractDoubleFloat(fractional, 1.0f);
     }
-#line 291 "double_float.lusl"
     if ((fractional.High < 0.0f) || ((fractional.High == 0.0f) && (fractional.Low < 0.0f)))
     {
-#line 292 "double_float.lusl"
         fractional = AddDoubleFloat(fractional, 1.0f);
     }
-#line 293 "double_float.lusl"
     return fractional;
 }
-#line 298 "double_float.lusl"
+#line 310 "double_float.lusl"
 DoubleFloat ComputeDoubleFloatFractionalCycles(DoubleFloat distance, DoubleFloat wavelength)
 {
     return WrapDoubleFloatUnitCycles(DivideDoubleFloat(distance, wavelength));
 }
-#line 305 "double_float.lusl"
+#line 317 "double_float.lusl"
 Complex32 EvaluateDoubleFloatPhase(DoubleFloat cycles)
 {
     DoubleFloat unitCycles = WrapDoubleFloatUnitCycles(cycles);
     DoubleFloat quarterScaled = AddDoubleFloat(MultiplyDoubleFloat(unitCycles, DOUBLE_FLOAT_QUARTER_CYCLES_PER_TURN), 0.5f);
-#line 310 "double_float.lusl"
+#line 322 "double_float.lusl"
     float quadrantFloat = floor(quarterScaled.High);
     float quadrantAdjust = (quadrantFloat == quarterScaled.High) ? floor(quarterScaled.Low) : 0.0f;
     float roundedQuarter = quadrantFloat + quadrantAdjust;
@@ -353,46 +341,42 @@ Complex32 EvaluateDoubleFloatPhase(DoubleFloat cycles)
     float angle = RoundDoubleFloatToFloat32(MultiplyDoubleFloat(reducedCycles, DOUBLE_FLOAT_TAU));
     return EvaluateQuadrantPhasor32(roundedQuarter, angle);
 }
-#line 319 "double_float.lusl"
+#line 331 "double_float.lusl"
 bool IsDoubleFloatEqual(DoubleFloat first, DoubleFloat second)
 {
     return (first.High == second.High) && (first.Low == second.Low);
 }
-#line 325 "double_float.lusl"
+#line 337 "double_float.lusl"
 bool IsDoubleFloatLess(DoubleFloat first, DoubleFloat second)
 {
     return (first.High < second.High) || ((first.High == second.High) && (first.Low < second.Low));
 }
-#line 331 "double_float.lusl"
+#line 343 "double_float.lusl"
 bool IsDoubleFloatLessOrEqual(DoubleFloat first, DoubleFloat second)
 {
     return (first.High < second.High) || ((first.High == second.High) && (first.Low <= second.Low));
 }
-#line 337 "double_float.lusl"
+#line 349 "double_float.lusl"
 bool IsDoubleFloatGreater(DoubleFloat first, DoubleFloat second)
 {
     return IsDoubleFloatLess(second, first);
 }
-#line 343 "double_float.lusl"
+#line 355 "double_float.lusl"
 bool IsDoubleFloatGreaterOrEqual(DoubleFloat first, DoubleFloat second)
 {
     return IsDoubleFloatLessOrEqual(second, first);
 }
-#line 349 "double_float.lusl"
+#line 361 "double_float.lusl"
 int CompareDoubleFloat(DoubleFloat first, DoubleFloat second)
 {
     if (IsDoubleFloatLess(first, second) == true)
     {
-#line 352 "double_float.lusl"
         return (-1);
     }
-#line 353 "double_float.lusl"
     if (IsDoubleFloatGreater(first, second) == true)
     {
-#line 354 "double_float.lusl"
         return 1;
     }
-#line 355 "double_float.lusl"
     return 0;
 }
 // clang-format on

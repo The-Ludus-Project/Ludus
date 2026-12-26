@@ -33,4 +33,30 @@ if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
         "${_music_sample}/verify_transition_capture.py" "$<TARGET_FILE:ludus_audio_transition_timing>"
         "${_music_content}" "${CMAKE_CURRENT_BINARY_DIR}/transition-replacement.wav")
     set_tests_properties(ludus_audio_transition_timing PROPERTIES FIXTURES_REQUIRED music_transition LABELS "audio;content;concurrency")
+
+    set(_layering_content "${CMAKE_CURRENT_BINARY_DIR}/layering-content")
+    set(_layering_evidence "${CMAKE_CURRENT_BINARY_DIR}/layering-evidence")
+    add_executable(ludus_audio_shared_clock_layering "${_music_sample}/shared_clock_layering.cpp")
+    target_link_libraries(ludus_audio_shared_clock_layering PRIVATE Ludus::AudioContent Ludus::FoundationMath)
+    ludus_apply_project_defaults(ludus_audio_shared_clock_layering)
+    add_test(NAME ludus_audio_layering_fixture COMMAND Python3::Interpreter
+        "${_music_sample}/generate_layering_fixture.py" "${_layering_content}")
+    set_tests_properties(ludus_audio_layering_fixture PROPERTIES FIXTURES_SETUP music_layering LABELS "audio;content")
+    add_test(NAME ludus_audio_shared_clock_layering COMMAND Python3::Interpreter
+        "${_music_sample}/verify_layering_capture.py" "$<TARGET_FILE:ludus_audio_shared_clock_layering>"
+        "${_layering_content}" "${_layering_evidence}")
+    set_tests_properties(ludus_audio_shared_clock_layering PROPERTIES FIXTURES_REQUIRED music_layering LABELS "audio;content;concurrency")
+
+    # Optional TVCG 29(8) phrase-identity check (intentionally outside the main C6 validation gate).
+    option(LUDUS_BUILD_AUDIO_PHRASE_IDENTITY "Build the optional C6 phrase-identity check" OFF)
+    if(LUDUS_BUILD_AUDIO_PHRASE_IDENTITY)
+        add_executable(ludus_audio_phrase_identity "${_music_sample}/phrase_identity.cpp")
+        target_link_libraries(ludus_audio_phrase_identity PRIVATE Ludus::AudioContent Ludus::FoundationMath)
+        ludus_apply_project_defaults(ludus_audio_phrase_identity)
+        add_test(NAME ludus_audio_phrase_identity COMMAND Python3::Interpreter
+            "${_music_sample}/verify_phrase_identity.py" "$<TARGET_FILE:ludus_audio_phrase_identity>"
+            "${CMAKE_CURRENT_BINARY_DIR}/phrase-identity-content"
+            "${CMAKE_CURRENT_BINARY_DIR}/phrase-identity-evidence")
+        set_tests_properties(ludus_audio_phrase_identity PROPERTIES LABELS "audio;content;optional")
+    endif()
 endif()

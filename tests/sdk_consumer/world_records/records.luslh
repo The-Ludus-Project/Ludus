@@ -1,0 +1,15 @@
+#pragma once
+
+struct KnifeEdgeData
+{
+    float32x3 OriginWorld;
+    float32x3 DirectionWorld;
+    float32x3 CoveredDirectionWorld;
+};
+
+struct Measurement
+{
+    float32x2 SampleUv;
+    uint32 Index;
+    int32 Sign;
+};
