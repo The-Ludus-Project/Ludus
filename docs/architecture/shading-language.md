@@ -1122,7 +1122,13 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
 
 ## Tooling
 
-- **Formatter:** `luslc --format` formats in the repository's style.
+The [shader formatting proposal](shader-formatting.md) extends the current
+whitespace contract with a shared style resolver, measured line wrapping
+and a separately validated comment pass. See the
+[current formatting limits](../modules/tooling/shader-language.md#formatting)
+before relying on proposed behavior.
+
+- **Formatter:** `luslc format` formats in the repository's style.
   - It works on tokens and comments before preprocessing, like clang-format, so
     macros, conditional groups and comments survive. A formatter driven by the
     syntax tree could not keep them.
