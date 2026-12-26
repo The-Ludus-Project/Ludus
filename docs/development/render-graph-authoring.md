@@ -2041,6 +2041,98 @@ Wire the Buffer into the
 producer and the producer's updated output into the consumer, with the same
 paired **Load**/**Store** resource as for a fixed-byte Buffer.
 
+### Pack World Data from typed host values
+
+Use this SDK path when a project already has typed rows and needs the bytes
+that a named shader `Load` reads. The [knife-edge example](../architecture/rendering-workflows.md#declare-and-pack-just-three-fields)
+defines `KnifeEdgeData` once in a shared LUSL header. Select that struct on
+an ordered Buffer and opt into the generated layout in the graph file.
+
+```json
+{
+  "id": "edges",
+  "kind": "Buffer",
+  "shader_struct": {
+    "source": "main_shaders/knife_edge.luslh",
+    "type": "KnifeEdgeData",
+    "access": "PackedWords",
+    "count": 16,
+    "world_data": true
+  }
+}
+```
+
+Connect the Buffer to a [named reader](#access-an-ordered-buffer-by-port-name).
+Build with `ludus_compile_render_graph`, link `Ludus::RenderScriptStaging`
+and include `<ludus/runtime/render_script_staging/world_record.hpp>` and
+the generated graph header. Select the `WORLD_RECORDS` entry by `Resource`
+(for example `Main/edges`) and `Key.Target` in the generated graph namespace.
+Only targets with a cooked scene kernel get entries. A manifest profile
+alone does not guarantee that kernel. Use the following code inside a
+function that receives the selected `layout` and a writable byte view
+`output` and returns `WorldRecordResult`.
+
+```cpp
+using namespace ludus::runtime::render_script_staging;
+constexpr ludus::foundation::usize LANES = 3;
+const WorldRecordInput inputs[] = {
+    {"Edge.Position", HostType::Float64, LANES, "m", "World"},
+    {"Edge.DirectionWorld", HostType::Float32, LANES, {}, "World"},
+};
+const HostValue covered[] = {{HostType::Float32, 1}, {HostType::Float32, 0}, {HostType::Float32, 0}};
+const WorldRecordMapping mappings[] = {
+    {.Destination = "OriginWorld", .Source = "Edge.Position", .Unit = "m", .Space = "World",
+     .Convert = Conversion::RoundToNearest},
+    {.Destination = "DirectionWorld", .Space = "World"},
+    {.Destination = "CoveredDirectionWorld", .Constant = covered, .Space = "World"},
+};
+WorldRecordPlan plan;
+const WorldRecordResult compiled = plan.Compile(layout, inputs, mappings);
+if (compiled.Code != Status::Ready)
+{
+    return compiled;
+}
+const HostValue row[] = {
+    {HostType::Float64, 0}, {HostType::Float64, 0}, {HostType::Float64, 0},
+    {HostType::Float32, 0}, {HostType::Float32, 1}, {HostType::Float32, 0},
+};
+return plan.Pack(layout.Key, 1, row, output);
+```
+
+Compile once and reuse the plan. Supply each row in input order, including
+unused columns. Automatic projection matches the final name after a dot.
+A missing or ambiguous name needs a full source ID or a typed constant.
+Each destination accepts one mapping. The mapping declares the destination
+unit and coordinate space because shader types alone carry neither.
+Both IDs must match exactly. Transform or rescale the source before mapping.
+Omitted annotations mean dimensionless and non-spatial. Constants use the
+destination unit and space.
+
+The first profile accepts up to `MAX_RECORD_FIELDS` source columns and
+as many destinations, each a scalar or a vector of two to four lanes.
+Use `float32`, `int32` or `uint32`. Float64 inputs require exact binary32
+representation unless the mapping opts into rounding. Integer conversions
+across types, nested records, arrays and native structured storage are
+outside this profile. The three vectors above start at bytes 0, 16 and 32
+and occupy a 48-byte stride. Use the generated offsets and stride in code.
+Packing writes little-endian lanes, clears padding in active rows and leaves
+unused capacity alone.
+
+On a failed compile keep the old plan. On a failed pack keep the old bytes.
+Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
+target key on every pack. Rebuild the host when the interface identity
+changes, even for a reorder that preserves stride. This operation ends at
+host bytes. Query scheduling, live upload and active-count ports have
+[separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery).
+
+The installed SDK regression in `tests/sdk_consumer/world_records` checks
+the exact bytes of two edges and a mixed record. After building that
+standalone CMake project, run `verify_loads.py <build-directory> <slangc> --target metal`
+with Swift on macOS or `--target wgsl` with Python's `wgpu` package.
+The probe dispatches the generated named views over those bytes and checks
+all 13 returned lanes. It tests the load functions independently of the
+graph's scene and presentation capabilities.
+
 ### Access an ordered Buffer by port name
 
 Connect a Buffer to a scene compute or radiance ray-generation shader. New

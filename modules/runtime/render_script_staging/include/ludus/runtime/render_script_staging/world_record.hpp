@@ -92,16 +92,17 @@ public:
                                          BorrowedView<uint8> outBytes) const noexcept;
 
 private:
+    /// Compiled write for one reflected field. Store constant lanes inline or index a source row.
     struct Assignment
     {
-        usize Offset = 0;
-        usize Lanes = 0;
-        usize Source = 0;
-        HostType Input{};
-        ValueType Output{};
-        Conversion Convert{};
-        bool IsConstant = false;
-        StaticArray<uint32, MAX_VECTOR_LANES> Words{};
+        usize Offset = 0;                              ///< Destination byte offset within a record.
+        usize Lanes = 0;                               ///< Number of consecutive words to write.
+        usize Source = 0;                              ///< First scalar in a source row, unused for constants.
+        HostType Input{};                              ///< Expected source tag for each lane.
+        ValueType Output{};                            ///< Shader scalar representation.
+        Conversion Convert{};                          ///< Checked conversion applied to source lanes.
+        bool IsConstant = false;                       ///< Use preconverted lanes instead of the input row.
+        StaticArray<uint32, MAX_VECTOR_LANES> Words{}; ///< Constant lanes in declaration order.
     };
 
     WorldRecordKey mKey{};

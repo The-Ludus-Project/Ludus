@@ -598,7 +598,8 @@ Reuse [graph assignments](#world-and-scene-graph-bindings),
 [variable scheduling](#dependency-tracking),
 [staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
-Today those pieces do not automatically select, pack or publish World records.
+WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
+Automatic extraction and publication remain planned.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
