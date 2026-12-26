@@ -135,11 +135,14 @@ a cell outside the grid that is not empty, an index outside the palette and
 nonfinite or negative-zero emission. `VoxelCookStatistics` reports chunk and
 block counts by kind and the number of stored blocks.
 
-Thanks to Lukas Ulschmid, Bernhard Kerbl and Michael Wimmer for
-"NAADF: Neighbor-Aware Adaptive Distance Fields for Real-Time Voxel Rendering"
-(Computer Graphics Forum 2026, [doi:10.1111/cgf.70413](https://doi.org/10.1111/cgf.70413)),
-whose shallow 4³ hierarchy and uniform nodes the layout adopts. LUVOX stores
-no distance bounds yet; V3 measures them.
+Thanks to A. Ulschmid, M. Ott, J. Macho, M. Wimmer and S. Ohrhallinger for
+"NAADF: Globally Illuminated Voxel Worlds Accelerated with Nested Axis-Aligned
+Distance Fields" (Computer Graphics Forum 2026,
+[doi:10.1111/cgf.70413](https://doi.org/10.1111/cgf.70413)), whose shallow 4³
+hierarchy and uniform nodes the layout adopts. Canonical LUVOX v1 on disk stores
+no distance bounds; V3 measured them and keeps six-direction 5-bit bounds as a
+derived runtime cache inside empty 32-bit `VoxelAsset` node words (see
+[V3 empty-space bound trial](../../architecture/voxel-worlds.md#v3-empty-space-bound-trial)).
 
 ## Cast rays against the cells
 
