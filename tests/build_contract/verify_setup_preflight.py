@@ -71,8 +71,9 @@ class SetupPreflightTests(unittest.TestCase):
                     paths = {"sdk": self.root / "out/host-tools/macos-sdk",
                              "libcxx": self.root / "out/host-tools/libcxx-include",
                              "compiler": self.root / "out/host-tools/bin/clang++"}
-                    for path in paths.values():
-                        path.mkdir(parents=True, exist_ok=True)
+                    paths["sdk"].mkdir(parents=True)
+                    paths["libcxx"].mkdir(parents=True)
+                    self.prepare_compiler_shims()
                     identity = {key: str(path.resolve()) for key, path in paths.items()}
                     for key, path in (("sdk_settings", paths["sdk"] / "SDKSettings.json"),
                                       ("libcxx_config", paths["libcxx"] / "__config")):
@@ -128,6 +129,56 @@ class SetupPreflightTests(unittest.TestCase):
         result = self.configure(toolchain, "linux-clang-development")
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def prepare_compiler_shims(self, c=sys.executable, cxx=sys.executable):
+        # The next configure validates cached compiler executables even in
+        # fixtures that do not enable a language.
+        directory = self.root / "out/host-tools/bin"
+        directory.mkdir(parents=True)
+        (directory / "clang").symlink_to(c)
+        (directory / "clang++").symlink_to(cxx)
+
+    @unittest.skipUnless(shutil.which("cc") and shutil.which("c++"), "needs host C and C++ compilers")
+    def test_macos_preset_through_a_checkout_symlink_keeps_conans_compiler_paths(self):
+        checkout = self.root.parent / "checkout alias"
+        checkout.symlink_to(self.root, target_is_directory=True)
+        tools = checkout / "out/host-tools"
+        self.prepare_compiler_shims(shutil.which("cc"), shutil.which("c++"))
+        identity = {"compiler": str((tools / "bin/clang++").resolve())}
+        for key, directory, filename, digest in (("sdk", "macos-sdk", "SDKSettings.json", "sdk_settings"),
+                                                 ("libcxx", "libcxx-include", "__config", "libcxx_config")):
+            (tools / directory).mkdir()
+            (tools / directory / filename).write_bytes(b"fixture")
+            identity[key] = str((tools / directory).resolve())
+            identity[digest] = hashlib.sha256(b"fixture").hexdigest()
+        toolchain = checkout / "out/conan/macos-clang-debug/conan_toolchain.cmake"
+        toolchain.parent.mkdir(parents=True)
+        # Conan writes physical checkout paths. Preset compiler definitions
+        # using the symlink instead make CMake reset its cache on the next run.
+        physical = self.root.resolve() / "out/host-tools/bin"
+        toolchain.write_text(f'set(CMAKE_C_COMPILER "{physical}/clang")\n'
+                             f'set(CMAKE_CXX_COMPILER "{physical}/clang++")\n')
+        (toolchain.parent / ".ludus-bootstrap.json").write_text(
+            json.dumps({"version": 2, "macos_toolchain": identity}))
+        (checkout / "CMakeLists.txt").write_text(
+            'cmake_minimum_required(VERSION 3.29)\n'
+            'include(cmake/EngineSetupPreflight.cmake)\nproject(Prepared C CXX)\n')
+        build = checkout / "out/build/macos-clang-debug"
+        command = [CMAKE, "-S", str(checkout), "-B", str(build), "-G", "Ninja",
+                   f"-DCMAKE_MAKE_PROGRAM={NINJA}", f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"]
+        presets = json.loads((SOURCE / "CMakePresets.json").read_text())["configurePresets"]
+        base = next(preset for preset in presets if preset["name"] == "macos-clang-base")
+        for name, value in base["cacheVariables"].items():
+            if name in ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER"):
+                command.append(f"-D{name}=" + value.replace("${sourceDir}", str(checkout)))
+        for _ in range(2):
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("require your cache to be deleted", result.stderr)
+            cache = {line.partition(":")[0]: line.partition("=")[2]
+                     for line in (build / "CMakeCache.txt").read_text().splitlines() if line.startswith("CMAKE_")}
+            for language, driver in (("C", "clang"), ("CXX", "clang++")):
+                self.assertEqual(cache[f"CMAKE_{language}_COMPILER"], str(physical / driver))
+
     def test_mac_sdk_retarget_and_metadata_change_require_reinitialization(self):
         (self.root / "CMakeLists.txt").write_text(
             'cmake_minimum_required(VERSION 3.29)\n'
@@ -147,8 +198,7 @@ class SetupPreflightTests(unittest.TestCase):
         libcxx.mkdir()
         (libcxx / "__config").write_text("fixture")
         compiler = self.root / "out/host-tools/bin/clang++"
-        compiler.parent.mkdir()
-        compiler.touch()
+        self.prepare_compiler_shims()
         identity = {"sdk": str(sdk.resolve()), "libcxx": str(libcxx.resolve()),
                     "compiler": str(compiler.resolve()),
                     "sdk_settings": hashlib.sha256(b"fixture").hexdigest(),

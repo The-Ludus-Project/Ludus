@@ -51,7 +51,20 @@ endfunction()
 
 # Macro keeps FindPython3's imported targets and variables in the caller scope.
 macro(ludus_require_python feature)
-    find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    # Shader and graph recipes run in separate function scopes. FindPython3
+    # starts Python even on a cache hit. Reuse a compatible discovery inherited
+    # from the caller, but never carry a probe across CMake configurations.
+    set(_ludus_python_location "")
+    if(TARGET Python3::Interpreter)
+        get_target_property(_ludus_python_location Python3::Interpreter IMPORTED_LOCATION)
+    endif()
+    if(NOT Python3_FOUND OR NOT Python3_Interpreter_FOUND OR
+       NOT Python3_VERSION VERSION_GREATER_EQUAL "3.10" OR
+       NOT "${Python3_EXECUTABLE}" STREQUAL "${_ludus_python_location}" OR
+       NOT EXISTS "${Python3_EXECUTABLE}")
+        find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    endif()
+    unset(_ludus_python_location)
     if(NOT Python3_FOUND)
         ludus_dependency_error("${feature}" "Python 3.10 or newer"
             "No usable host Python interpreter was found. Python3_EXECUTABLE='${Python3_EXECUTABLE}'."
