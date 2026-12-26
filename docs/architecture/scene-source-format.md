@@ -310,6 +310,48 @@ declares. Its
 reproduces the knife-edge and double-slit screens in `wave_fraunhofer_diffraction_tests.cpp`,
 against the Kirchhoff area integral of the connection's Gaussian beam.
 
+#### Analytic diffraction controls
+
+**Proposed** in [the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench).
+Keep the finite `.luscene.json` inputs above for mesh import, endpoint and
+wall-radiance checks. Ship separate editable Worlds beside them. A detector
+is a measurement in the World. It needs no diffuse material or receiver
+triangles. This proposal adds no keys to the current scene source parser.
+
+Hold the point light at (0, 0, 0.5) m, screen at z = 0, wavelength at 5 mm
+and detector centre at (0, 0, −1) m. Use +X for columns, +Y for rows and
++Z for the detector normal. The thin absorbing mask extends along Y without
+end. The light-to-detector segment crosses the screen at one third of the
+detector x coordinate. These intervals predict **direct visibility only**.
+
+| World | Open x on the screen (m) | Boundary lines | Directly lit x on the detector (m) |
+| --- | --- | ---: | --- |
+| Knife edge | x > 0 | 1 | x > 0 |
+| Single slit | (−0.025, 0.025) | 2 | (−0.075, 0.075) |
+| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) |
+
+For exact transitions, compare the limiting total field under the declared
+boundary convention. A blocked centre can still measure diffracted light.
+Check the quarter-power knife-edge reference with the matching absorbing
+plane-wave control. Keep that source change separate from the point-light
+series.
+
+Start with a 0.8 m square window. Test 121 × 121 and 120 × 120 centre
+samples so the knife boundary passes through a column and between columns.
+At fixed resolution change only the footprint, then refine at fixed extent.
+Record physical sample coordinates, raw centre fields, mean relative power,
+unresolved counts and area weights. Check symmetry with the centred source,
+then move it sideways to expose accidentally mirrored results. Use a
+matched independent reference and a negative control that drops the
+interference terms. Compare any finite mesh approximation only after
+matching source, material, units and detector support.
+
+The [first pair](https://github.com/The-Ludus-Project/Ludus/issues/4165)
+uses one and two half-planes. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
+adds an opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
+The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
+can start with the first pair.
+
 ## Document layout
 
 ```json

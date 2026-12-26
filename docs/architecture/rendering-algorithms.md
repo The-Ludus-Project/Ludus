@@ -384,6 +384,147 @@ Require [paired CPU and GPU evidence](renderer-systems.md#cpu-and-gpu-reference-
 on raw linear output and repeat the capture with the saved Editor graph and
 its independently cooked SDK counterpart.
 
+## Reusable UTD test bench
+
+**Proposed in [#4164](https://github.com/The-Ludus-Project/Ludus/issues/4164).**
+The first experiment changes one thing at a time. Measure a knife edge,
+swap in a slit, then change only the detector. Run a different estimator
+on the same physical samples. The [control scenes](scene-source-format.md#analytic-diffraction-controls)
+specify the sizes and expected shadow locations. The first implementation
+depends on [the half-plane and virtual detector](https://github.com/The-Ludus-Project/Ludus/issues/3689).
+Keep the existing finite scenes available throughout.
+
+### What the World owns
+
+| Owner | Saved inputs | What another graph can ask for |
+| --- | --- | --- |
+| Source | Pose, emission and coherence group | One incident complex field with a declared phase convention |
+| Screen | Rigid frame, open regions, boundary condition and stable identity | Segment visibility, oriented boundaries and the domain of each edge |
+| Detector | Centre, axes, physical window, resolution, footprint, wavelength and response | A sample position and area weight, or the cell containing a landing |
+| Graph | Estimator, proposal, solver tolerances, random dimensions and draw budget | A separate measurement output with validity and provenance |
+| Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
+
+Start with one coherent point light, one wavelength, a thin absorbing mask
+and a passive planar detector. Bind the wavelength stored on the detector to the incident field
+and every path. An incompatible graph setting must identify the conflicting
+value. A soft conducting screen has a different coefficient and reference.
+Changing that law is an explicit experiment change.
+
+Resolve query implementations at graph build time. At World preparation,
+bind the selected source, screen and detector records from one generation.
+Require the graph to declare blocking, diffraction and measurement roles.
+An ordinary mesh can block a path outside the detector view. A graph that
+omits diffraction from a blocker must declare that approximation or mark
+the result unresolved. The passive detector never blocks a segment.
+Preserve diagnostics for missing providers, unknown geometry, exhausted
+budgets and unsupported boundary laws. Keep the last accepted result
+identified by its revision while a replacement is pending or rejected.
+
+### One screen answers two questions
+
+Use a screen-local frame with coordinates `u,v` in metres and normal
+`n`. For the initial family the mask is invariant along `v`. Store
+ordered, non-overlapping open intervals along `u`. A knife has one semi-infinite
+opening, a slit one bounded opening, and a double slit two. Derive both queries
+from those same regions.
+
+1. **Does this segment cross opaque material?** Intersect the supporting
+   plane in the caller's ray interval. Transform the crossing to local
+   coordinates and test membership once. The gap between two openings
+   remains opaque. Specify parallel, coplanar and exact-edge cases in the
+   provider, with a consistent limiting convention in the field solver.
+2. **Which boundaries diffract?** Each finite endpoint supplies a line
+   along `v`, its opaque side, condition and identity derived from the
+   screen, opening and endpoint. Preserve orientation after a transform.
+   For a point source, let `r_s,r_d` be perpendicular distances to that
+   line. The stationary coordinate is
+   `v_s + (v_d - v_s) * r_s / (r_s + r_d)`. Treat degenerate incidence explicitly.
+   Check both path legs against the scene, excluding only the owned endpoint.
+   Keep segment endpoints and mesh adjacency for finite representations.
+
+Two outward-facing half-planes suffice for one slit. Four independent
+opaque half-planes would cover the openings of a double slit. Its centre
+strip has **two boundaries and one opaque interior**. Do not compose
+visibility by treating each local edge face as an independent blocker.
+Avoid artificial endpoints, bounding boxes for infinite lines and
+additional seams from tessellation. Reject overlapping, touching or
+inverted openings before publishing new records.
+
+### One detector supports two directions
+
+The plane is unbounded. Its active window and sample count are finite.
+For unit column and row axes `U,V`, centre `C`, width `W`, height
+`H` and `N_x,N_y` cells, the centre of cell `(i,j)` is
+
+```text
+P = C + W ((i + 0.5) / Nx - 0.5) U + H ((j + 0.5) / Ny - 0.5) V
+cell area = W H / (Nx Ny)
+```
+
+A sensor-driven estimator samples within that cell. An edge-driven estimator
+first intersects the full plane, including during root finding, then maps a
+landing back through the same frame. Use a half-open window to give every
+accepted point one owner. Reject out-of-window deposits without renormalizing
+away misses. A camera move or viewport resize changes display only.
+
+A forward sampler needs finite probability mass even on an unbounded line.
+For this point source the stationary coordinate lies between the source
+and detector coordinates along the line. Project the full window onto the
+line and include the source projection for a conservative interval. Prove
+coverage before tightening it. This proposal bound never clips the geometry.
+Count edge selection, roots, branch probability, the landing area Jacobian
+and null draws in the estimator. For multiple proposals reaching a cell,
+account for their combined density or prove a partition of the integral.
+A provider that supports field evaluation may still lack a sampling map.
+Reject that sampler with a supported alternative before the first draw.
+
+### What a comparison measures
+
+For each sample and coherence group, evaluate the direct term once and
+sum its complex field with all supported edge fields at that point.
+Use one phase origin, wavelength, normalization and boundary convention.
+For relative field `F`, relative power is `abs(F)^2`. For an isotropic
+point source of radiant intensity `I`, distance `r` and detector
+incidence cosine `c`, the benchmark irradiance is
+`I * max(0,c) * abs(F)^2 / r^2`. State whether intensity is calibrated or in
+relative units. Weight power by area to integrate the window. Average
+power over finite footprints separately from retaining a centre field.
+Add powers across independent groups.
+
+Keep the untransformed complex field, measured quantity, units, coherence
+group, validity, frame, footprint and source revision with each result.
+Keep intercepted power in a separate channel. A window total cannot establish
+global flux conservation. Compare only matched measures before display.
+Record a failure reason for each unresolved cell and exclude it from claims
+of complete coverage. Never treat missing contributions as measured zeros.
+
+Start with a sensor-driven reference summing all edges. Sampling one edge
+and squaring its weighted field loses interference or biases self-products.
+A new stochastic method must show its target integral, support, unbiased
+power construction and convergence against the reference. Reset accumulation
+when inputs, grid, response or estimator change. Keep a fixed seed for replay
+and independent trials for uncertainty.
+
+### Extension tests
+
+- **New aperture.** Replace interval membership and boundary enumeration
+  together. For example, a rectangular opening has finite sides and corners.
+  Require explicit endpoint, corner and multiple-diffraction support or a
+  labelled limitation. An unsupported feature must never silently become
+  four infinitely long edges.
+- **New sensor.** First vary sensitivity on the same grid and test it with
+  a uniform field and a gradient. A curved detector also needs a position,
+  local normal, area measure, valid domain and inverse landing map for
+  forward sampling. Expose unsupported directions independently.
+- **New estimator.** Reuse the saved World and measured quantity. Replace
+  only the proposal or field evaluation in the graph. Report whether a
+  discrepancy is geometric, a boundary-law mismatch, numerical or statistical.
+
+The [Editor workflow](rendering-workflows.md#compare-utd-experiments) and
+[control suite](scene-source-format.md#analytic-diffraction-controls) define
+the first deliverables. Complex apertures and detector responses can evolve
+independently after the same simple scenes pass.
+
 ## Delivery and evidence
 
 Track implementation and dependency edges on the

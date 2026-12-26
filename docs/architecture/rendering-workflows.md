@@ -36,6 +36,35 @@ separate optical bench has a source, a screen, a detector and an ordinary
 mesh blocker. Keep these fixtures separate so that a change in the transport
 model cannot be mistaken for an acceleration speedup.
 
+## Compare UTD experiments
+
+**Proposed workflow for [the optical bench](rendering-algorithms.md#reusable-utd-test-bench).**
+Use the [analytic controls](scene-source-format.md#analytic-diffraction-controls)
+as the first saved experiments. Keep a single measurement graph open.
+
+1. Open the knife-edge World. Inspect the point source, mask and detector
+   entities. Build the graph and record one detector row in metres before
+   tone mapping. Save and reopen. Orbit the inspection camera and resize
+   the viewport. Neither action should move a sample or change its value.
+2. Change the mask to the single slit, keeping the detector and source.
+   Verify two oriented boundaries and the direct visibility strip. Move
+   just one boundary and undo. In the double slit, select the middle strip
+   and inspect both of its edges. The centre must reject the direct path.
+3. Hold the screen fixed. Change the detector resolution, footprint and
+   response one at a time. Compare the same physical region, using area
+   weights when grids differ. Changing the detector frame moves the
+   experiment. Changing the camera only changes the view.
+4. Hold the World fixed. Switch from the sensor reference to a supported
+   edge sampler. Compare raw sensor values with the same boundary law
+   and units. Check that disabling one required provider names the affected
+   object, role and compatible repair in the graph. Restore it and verify
+   that the new measurement starts without old accumulation.
+
+The first review needs reproducible saved inputs and numerical results.
+[Detector sweeps](https://github.com/The-Ludus-Project/Ludus/issues/3700)
+and [specialized optical sampling](https://github.com/The-Ludus-Project/Ludus/issues/3690)
+can build on those controls separately.
+
 ## Workflows by contributor
 
 ### Visibility and scene optimization
