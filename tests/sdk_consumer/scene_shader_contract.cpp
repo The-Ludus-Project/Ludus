@@ -8,6 +8,7 @@
 #include "rg2_scene_query_v2.h"
 #include "rg2_scene_ray.h"
 #include "rg2_scene_ray_package.h"
+#include "rg2_single_slit_visibility.h"
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 
@@ -137,6 +138,12 @@ int main()
     const bool isEdgeVisibilityValid =
         edgeVisibility.HasSceneShaderInterface == true && edgeVisibility.HasPersistentRayBuffers == true &&
         edgeVisibility.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
+    // Single-slit visibility fix and both UTD legs (issue 3943) through the installed helper and luslc quick fix.
+    const renderer::RenderGraphPrograms singleSlit =
+        ludus::render_graph_packages::rg2_single_slit_visibility::MakePrograms({}, {});
+    const bool isSingleSlitValid = singleSlit.HasSceneShaderInterface == true &&
+                                   singleSlit.HasPersistentRayBuffers == true &&
+                                   singleSlit.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
     const renderer::RenderGraphPlan pointLinePlan = ludus::render_graph_packages::rg2_salesin_jarosz_lines::MakePlan();
     constexpr ludus::foundation::usize POINT_LINE_PASS_COUNT = 4;
     const bool isPointLineValid =
@@ -158,7 +165,7 @@ int main()
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    isPointLineValid == true && isSceneQueryValid == true && isEdgeHitValid == true &&
                    HaveAnalyticProviders(sceneQuery) == true && CanPickAnalyticSurfaces() == true &&
-                   isEdgeVisibilityValid == true
+                   isEdgeVisibilityValid == true && isSingleSlitValid == true
                ? 0
                : 1;
 }

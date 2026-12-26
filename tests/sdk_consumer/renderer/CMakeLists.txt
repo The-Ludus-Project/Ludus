@@ -262,6 +262,39 @@ if(NOT EMSCRIPTEN)
         @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_edge_visibility
         MANIFEST "${edge_visibility_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    # Single-slit visibility fix and UTD legs (issue 3943): run the installed luslc quick fix on raw_named.lusl,
+    # require byte equality with handwritten_named.lusl, and cook against the installed scene helper.
+    set(single_slit_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/single_slit_visibility")
+    set(single_slit_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/single_slit_visibility")
+    file(COPY "${single_slit_source}/" DESTINATION "${single_slit_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${single_slit_source}/main.lushader.json.in" "${single_slit_staged}/main.lushader.json" @ONLY)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    get_filename_component(single_slit_sdk_luslc "${Ludus_DIR}/../../../bin/luslc${CMAKE_EXECUTABLE_SUFFIX}" ABSOLUTE)
+    set(single_slit_fixed "${single_slit_staged}/main_shaders/fixed_named.lusl")
+    add_custom_command(
+        OUTPUT "${single_slit_fixed}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/python/apply_visibility_fix.py"
+                --luslc "${single_slit_sdk_luslc}"
+                --sdk-shaders "${Ludus_DIR}/shaders"
+                --include "${single_slit_source}/main_shaders/single_slit_cases.luslh"
+                --include "${single_slit_source}/main_shaders/direct_record.luslh"
+                --resources-header "${single_slit_source}/fix_resources.luslh"
+                --input "${single_slit_source}/main_shaders/raw_named.lusl"
+                --output "${single_slit_fixed}"
+                --compare-handwritten "${single_slit_source}/main_shaders/handwritten_named.lusl"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/python/apply_visibility_fix.py"
+                "${single_slit_source}/main_shaders/raw_named.lusl"
+                "${single_slit_source}/main_shaders/handwritten_named.lusl"
+                "${single_slit_source}/main_shaders/single_slit_cases.luslh"
+                "${single_slit_source}/main_shaders/direct_record.luslh"
+                "${single_slit_source}/fix_resources.luslh"
+                "${single_slit_sdk_luslc}"
+        COMMENT "Applying installed SDK LUSL0561 quick fix to single-slit visibility shader"
+        VERBATIM)
+    add_custom_target(ludus_sdk_single_slit_fix DEPENDS "${single_slit_fixed}")
+    ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_single_slit_visibility
+        MANIFEST "${single_slit_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    add_dependencies(ludus_sdk_scene_shader_contract_consumer ludus_sdk_single_slit_fix)
     # Typed LUSL query providers (issue 3683) resolved through the installed helper: the slot default
     # and an explicit public-option choice each lower into a generated entry with a Custom traversal.
     set(query_providers_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/query_providers")

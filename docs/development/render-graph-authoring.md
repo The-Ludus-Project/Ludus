@@ -16377,6 +16377,60 @@ structured Buffer for WebGPU and Direct3D 12, and a
 WebGPU. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
 has the full rules.
 
+#### Regress the single-slit visibility fix and both UTD legs
+
+The `single_slit_visibility` fixture (`tests/sdk_consumer/rg2/single_slit_visibility`)
+exercises the `LUSL0561` quick fix and both diffraction legs together on
+`tests/scenes/diffraction/single-slit.luscene.json` (shipped point light at `(0, 0, 0.5)`,
+5 cm slit opening, 5 mm design wavelength, white wall at `z = -1`, and shipped camera):
+
+1. **Quick fix from the real language server.** At build time,
+   `scripts/python/apply_visibility_fix.py` opens `raw_named.lusl` in `luslc lsp`,
+   requires exactly one `LUSL0561` warning on `hit.PositionWorld`, requests the
+   `Use surface hit as visibility receiver` quick fix with `needsConfirmation: true`,
+   applies the returned UTF-16 LSP `documentChanges` edits, confirms zero diagnostics
+   and zero quick fixes remain, asserts byte equality with `handwritten_named.lusl`,
+   and emits `fixed_named.lusl`.
+2. **Visibility mask comparison.** The graph runs `raw_named.lusl`, `fixed_named.lusl`
+   and `handwritten_named.lusl` against the same `LoadVisibilitySurface` wall hit. Away
+   from the geometric shadow boundary (`|x| = 0.075 m ± 0.015 m`), the fixed and
+   handwritten calls must match the geometric direct mask (`Miss` inside, `Surface`
+   outside). Raw self-hits inside the lit strip are recorded without assuming every
+   backend reproduces shadow acne.
+3. **Independent legs, occlusion, offset invariance and failures.** For the same wall
+   hit and fixed point source `S`, the graph traces direct `S–R`, left and right
+   incident legs `S–Q`, and left and right sensor legs `Q–R` via `TestVisibility` and
+   `TestVisibilityToEdge`. Separate blocker scenes occlude each of the five legs alone
+   and verify only admitted fields survive. Fixed-geometry runs vary `SpawnSurfaceRay`
+   offsets (`0`, `1e-5`, `1e-4`, `1e-3 m`) and verify relative phase, complex field and
+   power stay invariant within `1e-5 rad`. Exhausted-budget, stale-generation, cleared
+   `EdgeHit` and pre-failed contexts verify `SceneQuery::Failure` with explicit reason
+   and zero extra query charge, never substituting shadow.
+4. **Declared CPU/GPU tolerances.** Complex field components match the binary64 CPU
+   oracle within `5e-4`, linear power within `1e-3`, and geometric-shadow diffraction
+   remains at least `1e-3`.
+
+Headless recipe from a configured source build:
+
+```bash
+python3 scripts/python/test_apply_visibility_fix.py -v
+./out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_tests "[single-slit]"
+./out/build/macos-clang-development/modules/graphics/renderer/ludus_render_graph_ray_tests "[single-slit]"
+```
+
+From a clean installed SDK, `tests/sdk_consumer/renderer` runs
+`scripts/python/apply_visibility_fix.py` with `<sdk>/bin/luslc` and
+`<sdk>/lib/cmake/Ludus/shaders`, verifies byte equality with `handwritten_named.lusl`,
+and cooks `rg2_single_slit_visibility` through `ludus_compile_render_graph`.
+
+In the Editor, import `tests/scenes/diffraction/single-slit.luscene.json`, open a
+visibility-buffer graph shader calling `TestVisibility` with `originWorld = hit.PositionWorld`,
+inspect the `LUSL0561` warning in the editor and Error List, trigger the
+**Use surface hit as visibility receiver** quick fix (Cancel is the default button in the
+preview dialog), accept to apply it as one undoable edit, and confirm the warning clears.
+The `[visibility-origin]` and `[visibility-fix]` cases in `ludus_editor_tests` cover this
+journey, and the `[aperture]` cases preserve the imported slit.
+
 #### Toggle RGB and Wave with a Graph setting
 
 Write one shader source whose sampling and visibility code both modes share. Keep
