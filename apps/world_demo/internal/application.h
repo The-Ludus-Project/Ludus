@@ -9,6 +9,7 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/gameplay/camera/director.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/hosted_capture.h>
 #include <ludus/graphics/rhi/hosted_recorder.h>
@@ -71,10 +72,10 @@ public:
     void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
-    /// Opt in to immediate planar player follow; default retains authored fixed camera.
-    void SetCameraFollow(bool enabled) noexcept
+    /// Opt in to damped planar player follow; default retains authored fixed camera.
+    LUDUS_INLINE void SetCameraFollow(bool shouldFollowPlayer) noexcept
     {
-        mCameraFollow = enabled;
+        mShouldFollowPlayer = shouldFollowPlayer;
     }
     LUDUS_INLINE void SetSpawnDustFixture(SpawnDustFixture fixture) noexcept
     {
@@ -164,6 +165,7 @@ private:
 #if defined(LUDUS_WORLD_ROOM_CUES)
     RoomCues* mRoomCuesOrNull = nullptr;
 #endif
+    gameplay::camera::CameraDirector mCameraDirector;
     RenderFrame mFrame;
     SpawnDust mSpawnDust;
     SpawnDustDraws mOverlayDraws;
@@ -197,7 +199,7 @@ private:
     uint64 mInputFrame = 0;
     bool mHasDevice = false;
     bool mHadFocus = false;
-    bool mCameraFollow = false;
+    bool mShouldFollowPlayer = false;
     AppState mState = AppState::Stopped;
 };
 } // namespace ludus::world_demo

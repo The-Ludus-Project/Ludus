@@ -14,12 +14,13 @@ bridge and session. It draws through the engine Renderer, the same renderer the
 Editor's World viewport uses. The model builds and tests with the normal native
 presets even when the graphical application is disabled.
 
-The renderer now consumes the [C0 camera sample and checked view adapter](../architecture/camera-systems.md#c0-runtime-and-usage).
 The authored fixed shot remains the default. Use native `--follow-camera` or
-browser `?camera=follow` to opt into immediate planar player follow. Camera
-extraction uses the same interpolated target as scene draws and does not change
-authoritative gameplay. The existing level schema and minimum-width resize rule
-are preserved.
+browser `?camera=follow` to follow the orange player with a damped planar camera.
+The [camera director](../architecture/camera-systems.md#c1-runtime-and-usage)
+follows the interpolated player once per presentation. Restarting or entering a
+room centers the player immediately. If the target disappears, the renderer
+keeps the last accepted frame. Both shots use the same level schema and
+minimum-width resize rule.
 
 ## Run the application
 
@@ -73,10 +74,11 @@ See the [measurement procedure](../architecture/high-resolution-time.md#native-f
 Browser builds use presentation callbacks and reject native pacing options.
 
 To investigate uneven motion, run the native player with `--follow-camera` and
-hold a movement key in an open part of the room. The player should stay centered
-while the room moves around it. If the player shifts relative to the center,
-compare its draw position with the follow camera from the same extracted frame.
-If the player stays centered but the whole image holds, compare frame-start and
+hold a movement key in an open part of the room. The player should move slightly
+ahead of center and settle back at center after you release the key. Pause or
+step to center the exact completed pose. In a debugger, compare the player draw
+with `CameraTrace.Desired` and the damped eye with `Camera.Pose` in the same frame.
+If the whole image holds, compare frame-start and
 EndFrame-return intervals with `--frames N --pacing-report`. EndFrame-return
 time measures the CPU boundary and can differ from when an image appears on
 screen. The Editor's Timing panel measures the separate live-reload game host.
@@ -1059,9 +1061,10 @@ outcomes through faults and replacement, pause and step, failed replacement and
 cancelled loads. The
 follow-camera regression drives the real tick and extraction paths with an
 uneven schedule, including a 52 ms interval within the catch-up budget. It
-checks both the player's draw and camera against the constant-velocity trajectory
-sampled one simulation tick behind elapsed time, with the spawn pose held until
-the first tick completes.
+checks the draw and desired target against a constant-velocity trajectory one
+tick behind elapsed time, then checks the published eye against one spring step
+per callback. Other cases cover elapsed-time clamping, pause and step, resume,
+room replacement with a reused binding, and retention after target loss.
 
 The scatter tests pin the first room's placement digest, and check presentation
 isolation (rendering, pacing, interpolation and extra cosmetic draws leave the
@@ -1078,6 +1081,12 @@ through `FrameRenderer`, then reads back the presented display image. It compare
 the image with the same coverage rule passed through an independent restatement
 of the display transform. It also checks that rejected and zero-extent frames
 keep the last drawable view.
+
+![The orange player just right of center in the moving follow shot](images/world-demo-follow.png)
+
+In this 192 × 128 Vulkan readback, the player has moved right for half a second
+at 60 callbacks per second. The player is about three pixels right of center.
+The spring closes that gap when the player stops.
 
 The contributor workflow also checks native ASan/UBSan, format/tidy, header/include
 boundaries and installed SDK consumption. Browser QA uses the repository's pinned
