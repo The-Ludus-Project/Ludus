@@ -358,7 +358,8 @@ tick:
 2. For each of `SubstepCount` substeps of length `h`:
    1. integrate velocities (gravity, forces, torque, gyroscopic term);
    2. warm start: apply every point's accumulated impulses;
-   3. solve `IterationCount` times with the soft position bias;
+   3. solve with the soft position bias for `IterationCount` passes, with
+      [extra contact passes for coupled impacts](#coupled-impacts).
    4. integrate poses;
    5. relax `RelaxIterationCount` times without the bias.
 3. Apply restitution once, then store the impulses and publish.
@@ -388,7 +389,7 @@ against a static or kinematic body; `SolverDiagnostics` reports both.
 | `MaxCorrectionSpeedMetersPerSecond` | 3 m/s | Fastest push-out |
 | `AllowedPenetrationMeters` | 0 m | Depth held rigidly without push-out |
 | `RestitutionThresholdMetersPerSecond` | 1 m/s | Slower approaches never bounce |
-| `IterationCount`, `RelaxIterationCount` | 1, 1 | Passes per substep |
+| `IterationCount`, `RelaxIterationCount` | 1, 1 | Regular passes per substep |
 | `RestitutionIterationCount` | 8 | Restitution passes per tick, stopping early once one applies nothing |
 
 A soft contact under steady load rests slightly inside: about `L g / omega^2`
@@ -426,6 +427,28 @@ vector: it is projected onto the current friction basis, which drops any part
 along the current normal, and clamped to `mu * cached normal impulse` with the
 current material. `SolverDiagnostics::ClampedWarmStartCount` counts the
 clamps, for example after a lower friction is set.
+
+### Coupled impacts
+
+When two balls strike a third together, the second contact changes the middle
+ball's velocity after the first contact has already solved. Integrating poses
+at that point can leave one side too deep. The next warm start reapplies the
+impact impulses, and once the bodies separate with zero accumulated impulse,
+relaxation cannot pull them back together.
+
+At preparation, a manifold counts as an incoming impact if no point has a
+warm-start impulse and at least one point is closing fast enough to reach
+contact within this tick at its initial normal speed. Several corners of one
+patch count once. Two or more such manifolds in one island bring its biased
+contact solve to at least `MIN_IMPACT_SOLVE_PASSES` (4) in each substep of
+that tick. Extra passes run after warm starting and before regular iterations,
+in the same manifold order. Joint, relaxation and restitution counts stay
+unchanged. This is a bounded estimate of which impacts interact, with no
+guarantee of exact symmetry for arbitrary stacks or mass ratios.
+
+`SolverDiagnostics::ExtraImpactPassCount` sums these extra passes over islands
+and substeps. One qualifying island at the defaults adds 12 passes over the
+tick. Four or more configured iterations already cover the minimum.
 
 ### Restitution
 
@@ -1102,7 +1125,7 @@ The solver suite, `rigid_solver_tests.cpp`, checks:
   carries the stack's weight within 1%.
 - **Stress:** a cube 100 times heavier than the cube under it, and a column
   of twelve cubes, settle at 8 substeps, or at 4 substeps with 4 iterations.
-  Measured on macOS arm64 after 10 s:
+  These 10 s measurements on macOS arm64 predate the coupled impact passes.
 
   | Case | Settings | Deepest contact | Top drift | Late top speed |
   | --- | --- | --- | --- | --- |
@@ -1112,6 +1135,17 @@ The solver suite, `rigid_solver_tests.cpp`, checks:
   | Twelve cubes | 4 substeps, 1 iteration (default) | 6.2 mm | 4.7 cm | 7 cm/s, rocking |
   | Twelve cubes | 8 substeps, 1 iteration | 6.2 mm | 1.2 cm | 5 mm/s |
   | Twelve cubes | 4 substeps, 4 iterations | 6.1 mm | 0.4 cm | 2 mm/s |
+
+  On Linux x86-64, only the two one-iteration column cases changed when
+  coupled impact passes were added. The table compares the final tick at
+  10 s before and after the change. Drift is the larger absolute horizontal
+  coordinate of the top cube. Each run added 48 island passes over 600 ticks.
+  All three mass-ratio runs and the four-iteration column were unchanged.
+
+  | Twelve cubes | Deepest contact (mm) | Top drift (mm) | Top speed (mm/s) |
+  | --- | --- | --- | --- |
+  | 4 substeps, 1 iteration | 6.245 → 6.080 | 35.96 → 2.66 | 0.499 → 2.892 |
+  | 8 substeps, 1 iteration | 6.180 → 6.146 | 10.71 → 6.51 | 1.003 → 0.544 |
 
   The column is 3.7 cm shorter than its rigid height: eleven soft interfaces
   each rest `L g / omega^2` deep.
@@ -1169,13 +1203,12 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
 `tests/sdk_consumer/rigid_qualification.cpp` runs the P2.5 fixtures
 headlessly through the installed SDK. Each one prints one evidence line,
 `rigid-qualification <fixture> <settings> <measurements> result=pass`, and a
-failed check names its declared tolerance. A check that a tracked defect still
-fails prints `KNOWN:<check>:#<issue>` without failing the consumer, and
-`NOW-PASSES` once the defect is fixed. Measured on macOS arm64:
+failed check names its declared tolerance and fails the consumer. Measurements
+are from macOS arm64 unless marked otherwise.
 
 | Fixture | Independent answer | Declared tolerance | Result |
 | --- | --- | --- | --- |
-| Support load of a resting stack (Baraff 1989) | Each interface of a frictionless 4000/2000/1000 kg stack carries the weight above it; lifting the top box clears its interface | 0.5% | Loads within 6e-10 at 4 and 8 substeps; after the lift, 1e-8 and exactly zero above; 0.6 mm penetration |
+| Support load of a resting stack (Baraff 1989) | Each interface of a frictionless 4000/2000/1000 kg stack carries the weight above it; lifting the top box clears its interface | 0.5% | Linux x86-64 loads within 2e-9 at 4 and 8 substeps, within 2.5e-8 after the lift and exactly zero above, 0.62 mm penetration |
 | Cached curved contact (Baraff 1990) | A frictionless ball sliding at 2 m/s keeps its weight, speed and one persisting contact; teleported clear, it falls freely and returns without a cache | 0.5% load, 1e-9 m/s speed, exact free fall | Load 4e-16, speed and free fall exact, contact persisted 89 ticks, cache retired and not warm-started on return |
 | Friction threshold (Baraff 1991) | `mu = sqrt(0.4 x 0.9) = 0.6`: sticks 4 degrees below `atan(mu)`, slides at `g (sin - mu cos)` 6 degrees above, `g sin` without friction | 2 mm drift, 2% sliding, 1% frictionless | Drift 12 um at most; sliding 1.195434 against 1.195431 m/s^2; frictionless exact; the same with the incline turned 37 degrees about gravity |
 | Redundant supports (Baraff 1994) | A slab on four frictionless points: total force and moment balance, centered and off-center loads | 0.5% | Force 1e-10, moment 6e-6, every impulse compressive, in both creation orders and at 1 and 4 iterations |
@@ -1184,7 +1217,7 @@ fails prints `KNOWN:<check>:#<issue>` without failing the consumer, and
 | Presentation replay | Interpolated reads at 144 and 30 Hz between ticks | Identical hashes | Identical over 120 ticks |
 | Complementarity oracle (Enzenhoefer et al. 2019) | Dense statics of a slab on two frictionless line supports; a third, nearly dependent support | 1% per support; 0.5% totals | Supports within 0.3%; with the redundant support, totals 4e-10, moment 1e-5, complementary, residual 2e-7 N s |
 | Stick-slip under changing load (Larionov et al. 2024) | Piecewise Coulomb: stick, slide when the load drops, slow to rest when it returns | 1 mm stick, 2% slide and stop, two ticks | 1.346686 against 1.346675 and -1.153368 against -1.153325 m/s^2; stops at tick 190 against 190.06; no onset delay |
-| Simultaneous impacts (Zhou et al. 2025) | Momentum, symmetry and energy of two balls striking a resting one at once | Momentum 1e-9, no energy gain, 1% symmetry | Elastic: symmetric to 3e-5 m/s at every setting and order. Inelastic at one iteration: 0.105 m/s asymmetric, tracked as #2670; 0.0016 at four iterations |
+| Simultaneous impacts (Zhou et al. 2025) | Momentum, symmetry and energy of two balls striking a resting one at once | Momentum 1e-9, no energy gain, 1% symmetry | Linux x86-64 elastic asymmetry below 3.1e-5 m/s. At 2 m/s and zero restitution, default asymmetry fell from 0.104596 to 0.001568 m/s in both creation orders, below the 0.02 m/s limit. At 8 substeps it was 0.001180 m/s and at 4 iterations 0.001568 m/s |
 | Oblique frictional impact (Bender et al. 2012) | Kinetic energy computed from the mass frame and exported state | No gain beyond 1e-3 | Energy falls 91%, 91% and 78% in the centered, oblique and spinning cases; the centered frictionless rebound is exactly `e v`; an overlapping start gains 0.085 J from push-out |
 | Yaw torque on two pads (Ding and Schroeder 2020) | Static yaw limit `mu W r` from the pad geometry | 1e-4 rad held, 1% moment, 1e-3 W net force | Held to 1e-5 rad at 80% of the limit with friction's moment exact; turns at 130%; the same yawed 23 degrees |
 | Normal and friction coupling (Kaufman et al. 2008) | Two-pad statics of an off-center push, with friction's depth in the lever | 1% per pad; 1 mm hold | Loads within 0.002%, the friction force equals and opposes the push, the same yawed 23 degrees; frictionless and centered controls agree |
