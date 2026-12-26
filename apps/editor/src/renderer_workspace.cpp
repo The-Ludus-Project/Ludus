@@ -1808,7 +1808,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         if (mSource->GetLanguage() == CodeLanguage::Lusl)
         {
             // LUSL formats in process with the compiler library's formatter.
-            mStatus->setText(FormatLuslDocument(*mSourceController));
+            mStatus->setText(FormatLuslDocument(*mSourceController,
+                                                mProjectRoot,
+                                                QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
+                                                mShaderFormatStyle));
             return;
         }
         const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());

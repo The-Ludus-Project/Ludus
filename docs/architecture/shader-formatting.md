@@ -73,6 +73,11 @@ They do not qualify a new formatter.
 
 ## Configuration resolution
 
+The [version 1 resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
+ships with the shader tools. That guide lists its YAML subset, filesystem
+limits and the options the current printer consumes. The inspector, watcher
+integration and additional layout rules below remain planned.
+
 The minimum project configuration is a single YAML mapping in `.lusl-format`.
 
 ```yaml

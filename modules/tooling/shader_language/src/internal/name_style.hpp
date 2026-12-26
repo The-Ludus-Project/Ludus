@@ -7,6 +7,9 @@
 // Spelling rules of names, shared by the style rules and the argument migration.
 namespace ludus::tooling::shader_language::internal
 {
+inline constexpr foundation::usize MAX_SUGGESTION_LENGTH = 64;
+[[nodiscard]] foundation::uint32 EditDistanceIgnoreCase(std::string_view left, std::string_view right) noexcept;
+
 [[nodiscard]] LUDUS_INLINE constexpr bool IsUpper(char value) noexcept
 {
     return value >= 'A' && value <= 'Z';
