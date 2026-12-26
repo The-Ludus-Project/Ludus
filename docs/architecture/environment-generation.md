@@ -208,6 +208,47 @@ classifies that input first, updates it and adds the affected region. `biome
 format` also accepts recipes. The command classifies the whole terrain in memory
 at about 40 bytes per sample, besides its fields.
 
+### Edit a biome recipe as a graph
+
+In the native Editor, choose **Tools → Environment Recipe Graph…** and
+select a project `*.biomerecipe.json`. The graph reads the project's
+`*.biome.json` definitions, including those used only as bases. To try it
+with the classification example above, copy the highlands recipe and the
+dry upland and temperate lowland definitions into the project. Give each
+definition a unique ID.
+
+![Valley recipe with elevation and slope feeding the forest rule and an exposed ridge weight](../assets/terrain/environment-graph.png)
+
+The dashed link shows that the ridge inherits the forest's curves. Both
+rules contribute to the valley, and the exposed ridge weight is set to two.
+
+1. In a biome node choose **Connect field**. The new curve rises from zero
+   to one over the first unit starting at zero (one for sample counts).
+   Click the units beside the field to edit its values and suitability
+   factors. Enter the field values in ascending order.
+2. Open a connected field's menu to switch to a compatible channel or
+   **Remove curve**. For example, switch elevation to local relief. To use
+   slope instead, add a slope curve with its own units. For aspect, set
+   **Flat aspect suitability** on the recipe first.
+3. Choose **Reuse base** to inherit another definition's curves, transitions,
+   slots and seasons. Local entries override matching inherited entries.
+   Choose **Remove base** to disconnect it. A cycle or incompatible field
+   leaves the previous connections intact. Correct the selection on the
+   same node.
+4. Choose **Expose** beside a weight to edit it by biome ID on the recipe
+   node. Both controls edit the same definition. The recipe node also lists
+   the enabled rules and lets you select a fallback for uncovered ground.
+5. Use **Undo** and **Redo** for edits and moves. **Save** writes changed
+   definitions and recipe settings back to the project. Changes to a shared
+   definition affect every recipe that uses it. Reopen after external edits.
+
+Drag a header to rearrange the graph. Positions and which weights are
+exposed live in `<recipe>.biomerecipe.json.graph.json`. They never enter the
+classifier, its cache key or the headless command. Run `biome classify` with
+the saved recipe, the same library and the same terrain and climate inputs.
+Classification itself draws no random numbers. Keep the seed of any upstream
+terrain generator fixed when comparing results.
+
 ### Rivers and shores (EG4, implemented)
 
 [`Ludus::ContentTerrain`](../modules/content/terrain.md#rivers-lakes-and-shores)
@@ -359,7 +400,7 @@ recipes. The fixture `modules/content/procedural/biome/tests/data/valley.habitat
 holds two contrasting species.
 
 Coordinated dressing (EG3), override-preserving regeneration of the other stages
-(EG6–EG9) and geographic evidence (EG10) remain proposed below.
+(EG6, EG8 and EG9) and geographic evidence (EG10) remain proposed below.
 
 ## Geographic evidence
 

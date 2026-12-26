@@ -1499,12 +1499,14 @@ if(NOT EMSCRIPTEN)
     list(APPEND editor_application_objects ludus_editor_ui_settings)
     ludus_editor_add_objects(ludus_editor_biome
         src/internal/biome_workflow.h src/biome_workflow.cpp
+        src/internal/environment_graph_document.h src/environment_graph_document.cpp
+        src/internal/environment_graph.h src/environment_graph.cpp
         src/internal/habitat_planning.h src/habitat_planning.cpp
         src/internal/habitat_report.h src/habitat_report.cpp
         src/internal/habitat_map_view.h src/habitat_map_view.cpp
         src/internal/habitat_workflow.h src/habitat_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers
-        Ludus::FoundationMath ludus_editor_biome_files)
+        Ludus::FoundationMath Ludus::FoundationParsingJson ludus_editor_biome_files)
     list(APPEND editor_application_objects ludus_editor_biome)
     target_sources(ludus_editor_application PRIVATE src/main_window_habitat.cpp)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
@@ -1881,7 +1883,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_biome)
-        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp
+            tests/environment_graph_tests.cpp)
         target_include_directories(ludus_editor_biome_tests PRIVATE src)
         target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
