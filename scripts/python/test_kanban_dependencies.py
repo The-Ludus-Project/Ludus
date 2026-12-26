@@ -229,7 +229,8 @@ class ProjectReadTest(unittest.TestCase):
         self.assertIn("#1", summary_of(dry))
         report = quiet_sync(board)
         self.assertEqual(report.outcome, kanban.OUTCOME_APPLIED)
-        self.assertEqual(board.nodes["item1"]["unlocks"], {"number": 2})
+        self.assertIsNone(board.nodes["item1"]["unlocks"])
+        self.assertEqual(kanban.derive(board.issues())["item1"].unlocks, 2)
         self.assertEqual(board.actionable(1), kanban.ACTIONABLE)
         self.assertEqual(board.actionable(CARD_NUMBER), kanban.ACTIONABLE)
         self.assertIn("lower bound", summary_of(report))
@@ -238,6 +239,22 @@ class ProjectReadTest(unittest.TestCase):
         self.assertEqual(repeat.outcome, kanban.OUTCOME_NO_CHANGES)
         self.assertIn("visible dependencies", summary_of(repeat))
         self.assertIn("lower bound", summary_of(repeat))
+
+    def test_partial_read_preserves_direct_and_transitive_unlocks_until_recovery(self):
+        parent = item_node(1, blocking=[(2, "OPEN")], unlocks=5)
+        child = item_node(2, blocking=[(3, "OPEN")], unlocks=4)
+        nodes = child["content"]["blocking"]["nodes"]
+        hidden = nodes[0]
+        nodes[0] = None
+        board = FakeBoard([parent, child])
+        report = quiet_sync(board)
+        self.assertEqual(report.incomplete_unlocks, [1, 2])
+        self.assertEqual(parent["unlocks"]["number"], 5)
+        self.assertEqual(child["unlocks"]["number"], 4)
+        nodes[0] = hidden
+        self.assertEqual(quiet_sync(board).incomplete_unlocks, [])
+        self.assertEqual(parent["unlocks"]["number"], 2)
+        self.assertEqual(child["unlocks"]["number"], 1)
 
     def test_unreadable_blocker_prevents_promotion_until_readable(self):
         card = item_node(2, blocked_by=[(1, "OPEN"), (3, "CLOSED")], actionable=kanban.ACTIONABLE)

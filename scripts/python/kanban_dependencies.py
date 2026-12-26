@@ -13,7 +13,8 @@ much work each one opens:
   this one.
 
 An unreadable blocker keeps a card Blocked. Unreadable dependents cannot
-be identified or counted, so affected Unlocks counts are lower bounds.
+be identified or counted. Report lower bounds and leave affected Unlocks
+fields alone until a complete read is possible.
 Closed issues have both fields cleared. Pull requests and draft items are left
 alone. Only values that differ are written. See
 docs/wiki/contribute/index.md#prioritize-roadmap-work.
@@ -125,10 +126,11 @@ class Issue:
 
 @dataclass(frozen=True)
 class Derived:
-    """Desired field values; ``None`` clears the field."""
+    """Desired fields. An incomplete count is for diagnostics only."""
 
     actionable: str | None
     unlocks: int | None
+    has_complete_unlocks: bool = True
 
 
 @dataclass(frozen=True)
@@ -160,7 +162,7 @@ class SyncReport:
     unconfirmed: list[Change] = field(default_factory=list)
     unsent: list[Change] = field(default_factory=list)
     unreadable_blockers: list[int] = field(default_factory=list)
-    unreadable_dependents: list[int] = field(default_factory=list)
+    incomplete_unlocks: list[int] = field(default_factory=list)
     error: str | None = None
 
 
@@ -188,18 +190,20 @@ def classify(issue: Issue, issues_by_id: dict[str, Issue]) -> str:
     return result
 
 
-def count_unlocks(issue: Issue, issues_by_id: dict[str, Issue]) -> int:
-    """Count distinct open issues that transitively wait on ``issue``.
+def count_unlocks(issue: Issue, issues_by_id: dict[str, Issue]) -> tuple[int, bool]:
+    """Count distinct open dependents and report whether the traversal was complete.
 
     Off-board dependents count once but are not traversed further, because
     their own edges are not part of the project read.
     """
     reached: set[str] = set()
+    is_complete = True
     pending = [issue]
     while len(pending) != 0:
         current = pending.pop()
         for edge in current.blocking:
             if edge is None:
+                is_complete = False
                 continue
             identifier, is_open = edge
             if is_open == False or identifier in reached or identifier == issue.issue_id:
@@ -208,7 +212,7 @@ def count_unlocks(issue: Issue, issues_by_id: dict[str, Issue]) -> int:
             dependent = issues_by_id.get(identifier)
             if dependent is not None:
                 pending.append(dependent)
-    return len(reached)
+    return len(reached), is_complete
 
 
 def derive(issues: list[Issue]) -> dict[str, Derived]:
@@ -219,7 +223,8 @@ def derive(issues: list[Issue]) -> dict[str, Derived]:
         if issue.is_open == False:
             result[issue.item_id] = Derived(None, None)
             continue
-        result[issue.item_id] = Derived(classify(issue, issues_by_id), count_unlocks(issue, issues_by_id))
+        unlocks, is_complete = count_unlocks(issue, issues_by_id)
+        result[issue.item_id] = Derived(classify(issue, issues_by_id), unlocks, is_complete)
     return result
 
 
@@ -231,7 +236,7 @@ def plan_changes(issues: list[Issue], derived: dict[str, Derived]) -> list[Chang
         if issue.actionable != wanted.actionable:
             changes.append(Change(issue.item_id, issue.number, ACTIONABLE_FIELD, wanted.actionable))
         current_unlocks = None if issue.unlocks is None else int(issue.unlocks)
-        if current_unlocks != wanted.unlocks:
+        if wanted.has_complete_unlocks and current_unlocks != wanted.unlocks:
             changes.append(Change(issue.item_id, issue.number, UNLOCKS_FIELD, wanted.unlocks))
     return changes
 
@@ -438,7 +443,8 @@ def print_summary(issues: list[Issue], derived: dict[str, Derived]) -> None:
     for issue in rank_next(issues, derived)[:SUMMARY_ROWS]:
         wanted = derived[issue.item_id]
         note = " [waiting on validation]" if wanted.actionable == WAITING_ON_VALIDATION else ""
-        print(f"  #{issue.number} {issue.priority or '--'} unlocks {wanted.unlocks}: {issue.title}{note}")
+        minimum = "" if wanted.has_complete_unlocks else "at least "
+        print(f"  #{issue.number} {issue.priority or '--'} unlocks {minimum}{wanted.unlocks}: {issue.title}{note}")
 
 
 def resolve_token() -> str:
@@ -478,8 +484,8 @@ def sync(client: GitHub, owner: str, number: int, is_dry_run: bool) -> SyncRepor
             continue
         if None in issue.blocked_by:
             report.unreadable_blockers.append(issue.number)
-        if None in issue.blocking:
-            report.unreadable_dependents.append(issue.number)
+        if derived[issue.item_id].has_complete_unlocks == False:
+            report.incomplete_unlocks.append(issue.number)
     report.has_read_board = True
     report.differing = plan_changes(project.issues, derived)
     if is_dry_run == True:
@@ -539,7 +545,7 @@ def outcome_headline(report: SyncReport) -> str:
     if report.outcome == OUTCOME_APPLIED:
         return f"Refreshed, {count_writes(len(report.confirmed))} confirmed"
     if report.outcome == OUTCOME_NO_CHANGES:
-        if report.unreadable_blockers or report.unreadable_dependents:
+        if report.unreadable_blockers or report.incomplete_unlocks:
             return "No changes needed for visible dependencies"
         return "Current, no changes needed"
     if report.outcome == OUTCOME_DRY_RUN:
@@ -571,11 +577,11 @@ def outcome_details(report: SyncReport, context: RunContext) -> list[str]:
     if report.unreadable_blockers:
         cards = ", ".join(f"#{number}" for number in report.unreadable_blockers)
         lines.append(f"An unreadable blocker keeps these cards Blocked ({cards}).")
-    if report.unreadable_dependents:
-        cards = ", ".join(f"#{number}" for number in report.unreadable_dependents)
-        lines.append(f"Unreadable dependents on {cards} make Unlocks a lower bound "
-                     "for those cards and their prerequisites.")
-    if report.unreadable_blockers or report.unreadable_dependents:
+    if report.incomplete_unlocks:
+        cards = ", ".join(f"#{number}" for number in report.incomplete_unlocks)
+        lines.append("Unreadable dependents limit the count to a lower bound. "
+                     f"Unlocks was left unchanged for {cards}.")
+    if report.unreadable_blockers or report.incomplete_unlocks:
         current = f"Check issue access and the listed dependencies, then {rerun}."
     differing = len(report.differing)
     if report.outcome == OUTCOME_APPLIED:
@@ -583,8 +589,7 @@ def outcome_details(report: SyncReport, context: RunContext) -> list[str]:
         lines.append(f"Confirmed by GitHub: {count_writes(len(report.confirmed))}, all that were needed.")
         lines.append(current)
     elif report.outcome == OUTCOME_NO_CHANGES:
-        lines.append("Found by this run's reread: every Actionable and Unlocks value already matches "
-                     "the issue dependencies. No field was written.")
+        lines.append("Every checked field already matches the visible dependencies. No field was written.")
         lines.append(current)
     elif report.outcome == OUTCOME_DRY_RUN:
         lines.append(f"Found by this run's reread: {count_differing(differing)} from the issue dependencies.")
