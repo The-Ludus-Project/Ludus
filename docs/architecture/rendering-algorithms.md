@@ -675,6 +675,67 @@ approximation or reject an unsupported request. Curves, general polygon
 arrangements, solid mesh or field CSG and mixed-dimensional sectioning
 are outside the parallel-strip evaluator.
 
+#### Boundary topology for rectangular openings
+
+**Proposed in [#4219](https://github.com/The-Ludus-Project/Ludus/issues/4219).**
+A rectangular cut varies along both screen axes. Evaluate membership in
+the supporting plane and keep the **oriented contours of the result**.
+The [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+uses this topology twice, once for segments and once for corners.
+
+1. Intersect and split coplanar operand sides in screen coordinates.
+   Classify the open spans on both sides against the final Boolean
+   expression. Discard hidden seams, retain a coincident transition once
+   with its contributors, and join straight continuations where compatible.
+   Carry provenance over the joined spans. Bound intersections, temporary
+   storage and output before publication. Reject unresolved precision,
+   zero-length sides and point contacts with ambiguous incidence.
+2. Connect surviving spans by their construction and intersection keys.
+   Each simple loop has a closed sequence of directed segments. Each
+   vertex has one incoming and one outgoing segment on that loop.
+   Classify a change of direction as one corner. A straight subdivision
+   can carry ownership information without producing a corner. Never weld
+   nearby positions in a shader or infer adjacency from compacted rows.
+3. Use a right-handed local frame. Viewed from the positive normal, walk
+   with opaque material on the **right**. An opening runs counterclockwise
+   and the outside of a finite plate runs clockwise. For unit tangent
+   `t = normalize(end - begin)` and unit normal `n`, the covered direction
+   is `cross(t, n)`. At a corner emit the outgoing tangent first and the
+   negated incoming tangent second. Both point away from the vertex.
+   The positive sweep about `n` from first to second spans the open sector.
+   It measures 90° at a rectangular hole and 270° at a plate's outer corner.
+4. Preserve the root, contributing operands, sides, intersections and
+   incidence in stable element keys. Choose a deterministic local loop
+   start and traversal order that survive rigid motion. A topology edit
+   can split or remove a selection. Resolve it by provenance or request
+   **Rebind**. A world-space sort would change identities on rotation.
+
+Expose **Enumerate Boundary Loops** for contour ranges, **Enumerate
+Boundaries** for individual segments, **Enumerate Vertices** for incidence
+and **Enumerate Corners** for the turning vertices. Advertise each supported
+operation separately. For visibility, intersect the supporting plane once
+and classify the crossing against the whole region. A segment's covered
+direction only describes its local side. Keep the outer contour in the
+scene even when a project selects only the inner loop for diffraction.
+
+#### Separate finite geometry from diffraction support
+
+Check the [bounded opening controls](scene-source-format.md#rectangular-aperture-controls)
+before evaluating a field. A side from `a` to `b` has domain
+`a + t * (b - a)` with `0 ≤ t ≤ 1`. An interior stationary-point solver
+must establish that the whole numerical interval lies strictly between
+the endpoints. An outside point gives no interior stationary event.
+An interval touching an endpoint needs the model's endpoint treatment.
+Never clamp a line solution onto a corner.
+
+Declare support for finite sides, endpoint treatment, corner terms and
+higher diffraction orders separately. A model that includes endpoint
+effects must identify any overlap before adding a separate corner term.
+Reject an incompatible complete measurement. Label intentional omissions
+in a partial experiment. A corner can still be inspected with no corner
+solver. A checked visibility query may exclude only the owned contact
+in the frozen generation, leaving unrelated blockers in force.
+
 ### Planar geometry delivery
 
 Keep [the original optical controls](scene-source-format.md#analytic-diffraction-controls)
@@ -688,7 +749,10 @@ links the implementation dependencies.
 | [Viewport authoring](https://github.com/The-Ludus-Project/Ludus/issues/4216) | Handles, numeric edits, provenance, repair and undo |
 | [World Data projection](https://github.com/The-Ludus-Project/Ludus/issues/4217) | Variable-length output and coherent publication under motion |
 | [Slit qualification](https://github.com/The-Ludus-Project/Ludus/issues/4218) | Editor and installed SDK reproduce the independent controls |
-| [Finite rectangles](https://github.com/The-Ludus-Project/Ludus/issues/4219) | Separate extension for bounded contours and corners |
+| [Boundary topology](https://github.com/The-Ludus-Project/Ludus/issues/4219) | After #4214, clipped segments, oriented loops and unique turning vertices |
+| [Rectangular cutters](https://github.com/The-Ludus-Project/Ludus/issues/4222) | After #4219 and #4216, editable saved cuts and evaluated visibility |
+| [Finite data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4223) | After #4219 and #4217, two typed arrays from one evaluation |
+| [Rectangular aperture qualification](https://github.com/The-Ludus-Project/Ludus/issues/4224) | After #4222, #4223 and #4207, installed Editor and LUSL controls |
 
 ## Delivery and evidence
 

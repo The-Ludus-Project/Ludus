@@ -379,6 +379,40 @@ Keep an intentionally incoherent edge sum as a negative control. Removing a
 diffraction candidate must leave the direct probes unchanged. Record the
 input revision, model, tolerances and units with the detector plot.
 
+##### Rectangular aperture controls
+
+**Proposed World fixture for the [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).**
+Keep the point source, detector and axes from the
+[analytic controls](#analytic-diffraction-controls). Subtract a centred
+100 × 60 mm rectangle from the z = 0 plane. Retain a zero-thickness screen.
+Save the editable operands, local dimensions, poses and stable IDs. Derive
+the contours on evaluation. The existing [finite mesh aperture](#aperture)
+and version 1 parser stay unchanged.
+
+For the direct visibility control, count an exact rim hit as opaque.
+A detector position `(x, y, −1)` in metres crosses at `(x/3, y/3, 0)`.
+It is clear through the opening only when `abs(x) < 0.15` and
+`abs(y) < 0.09`. Test exact ties separately from probes on either side.
+This convention for direct hits says nothing about the limiting field.
+
+| Detector point in mm | Infinite screen | Finite 200 × 140 mm plate with the same hole |
+| --- | --- | --- |
+| (0, 0), (149, 89) | Clear | Clear |
+| (150, 0), (0, 90), (150, 90) | Opaque rim | Opaque rim |
+| (151, 0), (0, 91) | Blocked | Blocked |
+| (330, 0) | Blocked | Clear beyond the plate |
+
+Reflect the probes across each axis. Expect one inner loop with four
+segments and four corners on the infinite screen. The centred finite plate
+adds an opposite-winding outer loop with four of each. Rotate the cutter
+90° in its plane and expect the projected half-extents to exchange axes.
+
+For a clipping control, add a second cut spanning x = 30 to 70 mm and
+y = −10 to 10 mm on the original screen. The union of the openings has
+eight corners and eight sides on one loop. The original right edge survives
+only above and below the new opening. The second cut's left side disappears.
+A saved selection of the original right side needs repair after the split.
+
 ## Document layout
 
 ```json
