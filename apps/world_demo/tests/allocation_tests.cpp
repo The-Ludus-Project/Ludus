@@ -1,6 +1,7 @@
 #include "internal/world.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <ludus/gameplay/camera/director.hpp>
 #include <new>
 using namespace ludus::world_demo;
 namespace
@@ -68,6 +69,8 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
     extra.Id = { .Text = "extra-guard" };
     uint64 request = 0;
     RenderFrame frame;
+    TickDriver driver;
+    ludus::gameplay::camera::CameraDirector director;
     const auto before = gCalls;
     const auto spawn = world.QueueSpawn(extra, request);
     Status tick = Status::Success;
@@ -76,7 +79,7 @@ TEST_CASE("Prepared ticks, commands, completions and render extraction never all
     {
         tick = world.RunTick({ .IsPressed = index % 30 == 0 });
         rendered &= world.Extract(0.5F, frame);
-        rendered &= world.Extract(0.5F, frame, true, index);
+        rendered &= world.ExtractPresentation(driver, index, true, director, frame);
         world.ConsumeOutbox();
         if (tick != Status::Success)
         {

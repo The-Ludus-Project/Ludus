@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random_checkpoint.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
 #include <ludus/gameplay/world/component_pool.hpp>
 #include <ludus/gameplay/world/entity_registry.h>
@@ -117,6 +118,8 @@ inline constexpr float32 ROOM_FLOOR_COLOR[DRAW_COLOR_CHANNELS] = {0.025F, 0.04F,
 /// Render records: the floor, every entity, every collision box and every placement of a full room.
 inline constexpr usize MAX_RENDER_DRAWS =
     ROOM_FLOOR_DRAWS + MAX_WORLD_ENTITIES + MAX_WORLD_COLLISION + MAX_ROOM_PLACEMENTS;
+/// Response time of the player follow spring in presentation seconds.
+inline constexpr float32 FOLLOW_SMOOTH_TIME_SECONDS = 0.1F;
 struct RenderFrame final
 {
     Draw Draws[MAX_RENDER_DRAWS] = {};
@@ -408,10 +411,18 @@ public:
     /// @param outOutcomes Receives GetRetiringCommandCount outcomes; must hold at least that many.
     /// @return CapacityExceeded, changing nothing, when outOutcomes is too small.
     [[nodiscard]] Status RetireCommands(foundation::BorrowedView<CommandOutcome> outOutcomes) noexcept;
+    /// Stateless preview at an explicit interpolation fraction. Does not advance a live shot.
     [[nodiscard]] bool Extract(float32 alpha,
-                               RenderFrame& frame,
-                               bool followPlayer = false,
+                               RenderFrame& outFrame,
+                               bool shouldFollowPlayer = false,
                                uint64 presentationSequence = 0) const noexcept;
+    /// Publish one presentation after Advance. The caller owns one director per output across room loads.
+    /// Failure retains the last accepted frame and camera publication.
+    [[nodiscard]] bool ExtractPresentation(const TickDriver& driver,
+                                           uint64 presentationSequence,
+                                           bool shouldFollowPlayer,
+                                           gameplay::camera::CameraDirector& inoutDirector,
+                                           RenderFrame& outFrame) const noexcept;
     [[nodiscard]] EntityId FindAuthored(std::string_view id) const noexcept;
     /// Borrow authored identities and collision boxes until this World is replaced.
     [[nodiscard]] LUDUS_INLINE const Level& GetLevel() const noexcept
@@ -517,6 +528,9 @@ public:
     }
 
 private:
+    [[nodiscard]] bool extractDraws(float32 alpha,
+                                    RenderFrame& inoutFrame,
+                                    gameplay::camera::CameraTargetSample* outPlayerOrNull) const noexcept;
     friend class Session;
     friend struct internal::WorldTestAccess;
     enum class CommandKind : uint8

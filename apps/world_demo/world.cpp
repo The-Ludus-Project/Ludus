@@ -13,6 +13,9 @@
 #include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/camera/evaluation.hpp>
 
 #include <bit>
 #include <cmath>
@@ -1457,28 +1460,39 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     mPhase = Phase::Idle;
     return Status::Success;
 }
+namespace
+{
+namespace camera = gameplay::camera;
+
+camera::CameraRigDefinition MakeCameraRig(const Level& level, bool shouldFollowPlayer) noexcept
+{
+    return
+    {
+        .Recipe = shouldFollowPlayer == true ? camera::CameraRecipe::OrthographicFollow : camera::CameraRecipe::Fixed,
+        .Pose = { .Position = {static_cast<float64>(level.Camera.X), static_cast<float64>(level.Camera.Y), 1.0} },
+        .Lens =
+        {
+            .VerticalSpan = level.VerticalExtent,
+            .MinimumVisibleWidth = level.Maximum.X - level.Minimum.X,
+        },
+        .Damping = { .PivotSmoothTimeSeconds = FOLLOW_SMOOTH_TIME_SECONDS },
+    };
+}
+} // namespace
+
 bool GameWorld::Extract(float32 alpha,
-                        RenderFrame& frame,
-                        bool followPlayer,
+                        RenderFrame& outFrame,
+                        bool shouldFollowPlayer,
                         uint64 presentationSequence) const noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldExtract);
-    if (IsBuilt() == false || mPhase != Phase::Idle || std::isfinite(alpha) == false || alpha < 0 || alpha > 1)
+    RenderFrame candidate{ .Tick = mTick };
+    camera::CameraTargetSample player;
+    camera::CameraTargetSample* targetOrNull = shouldFollowPlayer == true ? &player : nullptr;
+    if (extractDraws(alpha, candidate, targetOrNull) == false)
     {
         return false;
     }
-    namespace camera = gameplay::camera;
-    RenderFrame candidate{ .Tick = mTick };
-    const camera::CameraRigDefinition definition
-    {
-        .Recipe = followPlayer ? camera::CameraRecipe::OrthographicFollow : camera::CameraRecipe::Fixed,
-        .Pose = { .Position = {static_cast<float64>(mLevel.Camera.X), static_cast<float64>(mLevel.Camera.Y), 1.0} },
-        .Lens =
-        {
-            .VerticalSpan = mLevel.VerticalExtent,
-            .MinimumVisibleWidth = mLevel.Maximum.X - mLevel.Minimum.X,
-        },
-    };
     const camera::CameraUpdateContext context
     {
         .PreviousTick = mTick == 0 ? 0 : mTick - 1,
@@ -1487,40 +1501,88 @@ bool GameWorld::Extract(float32 alpha,
         .PresentationSequence = presentationSequence,
         .DiscontinuityRevision = mRegistry.GetWorld(),
     };
-    // Use exactly the draw's previous/current pair and alpha, without retaining
-    // a pool pointer or interpolating the camera a second time.
-    camera::CameraTargetSample target;
-    if (followPlayer)
-    {
-        if (mRegistry.IsActive(mPlayer) == false)
-        {
-            return false;
-        }
-        const auto* transform = mTransforms.Find(mPlayer);
-        if (transform == nullptr)
-        {
-            return false;
-        }
-        target.Position = {
-            static_cast<float64>(transform->Previous.X + (transform->Current.X - transform->Previous.X) * alpha),
-            static_cast<float64>(transform->Previous.Y + (transform->Current.Y - transform->Previous.Y) * alpha),
-            0.0};
-        target.BindingId = mRegistry.GetCreationSequence(mPlayer);
-    }
-    if (camera::TryEvaluateCamera(definition,
+    if (camera::TryEvaluateCamera(MakeCameraRig(mLevel, shouldFollowPlayer),
                                   context,
-                                  followPlayer ? &target : nullptr,
+                                  targetOrNull,
                                   candidate.Camera,
                                   &candidate.CameraTrace) != camera::CameraStatus::Success)
     {
         return false;
     }
+    outFrame = candidate;
+    return true;
+}
+
+bool GameWorld::ExtractPresentation(const TickDriver& driver,
+                                    uint64 presentationSequence,
+                                    bool shouldFollowPlayer,
+                                    camera::CameraDirector& inoutDirector,
+                                    RenderFrame& outFrame) const noexcept
+{
+    LUDUS_PROFILE_SCOPE(WorldExtract);
+    const float32 alpha = driver.GetAlpha();
+    RenderFrame candidate{ .Tick = mTick };
+    camera::CameraTargetSample player;
+    if (extractDraws(alpha, candidate, shouldFollowPlayer == true ? &player : nullptr) == false)
+    {
+        return false;
+    }
+    // Repeating an identical request keeps its selection and spring history.
+    const camera::CameraRigRequest request
+    {
+        .Definition = MakeCameraRig(mLevel, shouldFollowPlayer),
+        .BindingId = shouldFollowPlayer == true ? player.BindingId : 0,
+    };
+    if (inoutDirector.SetBaseRig(request) != camera::CameraStatus::Success)
+    {
+        return false;
+    }
+    const foundation::time::FrameSample& sample = driver.GetFrameSample();
+    const camera::CameraSample& previous = inoutDirector.GetPublished();
+    // Resume has no elapsed time. Pause entry and single-step inspect the exact completed pose once.
+    const bool shouldInspectTick =
+        driver.GetMode() == TickMode::Paused && (previous.RenderAlpha != alpha || previous.CurrentTick != mTick);
+    if (sample.IsBaseline == true || shouldInspectTick == true)
+    {
+        inoutDirector.RequestCut();
+    }
+    const camera::CameraFrameInput input
+    {
+        .PreviousTick = mTick == 0 ? 0 : mTick - 1,
+        .CurrentTick = mTick,
+        .RenderAlpha = alpha,
+        .PresentationSequence = presentationSequence,
+        .WorldRevision = mRegistry.GetWorld(),
+        .DeltaSeconds = foundation::time::ToSeconds(sample.Elapsed),
+        .Targets = {&player, shouldFollowPlayer == true ? 1U : 0U},
+    };
+    camera::CameraDirectorTrace trace;
+    if (inoutDirector.TryUpdate(input, candidate.Camera, &trace) != camera::CameraStatus::Success)
+    {
+        return false;
+    }
+    candidate.CameraTrace = trace.Incoming;
+    candidate.CameraTrace.Published = candidate.Camera;
+    outFrame = candidate;
+    return true;
+}
+
+bool GameWorld::extractDraws(float32 alpha,
+                             RenderFrame& inoutFrame,
+                             camera::CameraTargetSample* outPlayerOrNull) const noexcept
+{
+    if (IsBuilt() == false || mPhase != Phase::Idle || foundation::math::IsFinite(alpha) == false || alpha < 0 ||
+        alpha > 1)
+    {
+        return false;
+    }
+    bool hasPlayer = false;
     const auto add = [&](Draw draw) {
-        if (candidate.Count == MAX_RENDER_DRAWS)
+        if (inoutFrame.Count == MAX_RENDER_DRAWS)
         {
             return false;
         }
-        candidate.Draws[candidate.Count++] = draw;
+        inoutFrame.Draws[inoutFrame.Count++] = draw;
         return true;
     };
     // The floor is a draw under everything else, so every renderer shows the same room, whatever it clears to.
@@ -1585,9 +1647,9 @@ bool GameWorld::Extract(float32 alpha,
     }
     EntityId entities[MAX_WORLD_ENTITIES] = {};
     usize count = 0;
-    for (auto entity : mVisuals.GetOwners())
+    for (const EntityId entity : mVisuals.GetOwners())
     {
-        if (mRegistry.IsActive(entity))
+        if (mRegistry.IsActive(entity) == true)
         {
             entities[count++] = entity;
         }
@@ -1597,12 +1659,25 @@ bool GameWorld::Extract(float32 alpha,
     });
     for (usize index = 0; index < count; ++index)
     {
-        const auto* transform = mTransforms.Find(entities[index]);
-        const auto* visual = mVisuals.Find(entities[index]);
-        const Vec2 position{transform->Previous.X + (transform->Current.X - transform->Previous.X) * alpha,
-                            transform->Previous.Y + (transform->Current.Y - transform->Previous.Y) * alpha};
-        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform->Rotation };
-        for (usize channel = 0; channel < 4; ++channel)
+        const Transform* transformOrNull = mTransforms.Find(entities[index]);
+        if (transformOrNull == nullptr)
+        {
+            return false;
+        }
+        const Transform& transform = *transformOrNull;
+        const Visual* visual = mVisuals.Find(entities[index]);
+        LUDUS_ASSERT(visual != nullptr);
+        const Vec2 position{transform.Previous.X + (transform.Current.X - transform.Previous.X) * alpha,
+                            transform.Previous.Y + (transform.Current.Y - transform.Previous.Y) * alpha};
+        if (outPlayerOrNull != nullptr && entities[index] == mPlayer)
+        {
+            // Bind the active entity by full identity and reuse the exact rounded XY submitted for drawing.
+            outPlayerOrNull->Position = {static_cast<float64>(position.X), static_cast<float64>(position.Y), 0};
+            outPlayerOrNull->BindingId = mRegistry.GetCreationSequence(mPlayer);
+            hasPlayer = true;
+        }
+        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform.Rotation };
+        for (usize channel = 0; channel < DRAW_COLOR_CHANNELS; ++channel)
         {
             draw.Color[channel] = visual->Color[channel];
         }
@@ -1611,8 +1686,7 @@ bool GameWorld::Extract(float32 alpha,
             return false;
         }
     }
-    frame = candidate;
-    return true;
+    return outPlayerOrNull == nullptr || hasPlayer == true;
 }
 // Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
 // "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":

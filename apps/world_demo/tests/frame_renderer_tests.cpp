@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/camera/director.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
 #if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
 #    include "internal/readback.h"
@@ -22,7 +23,7 @@ namespace
 {
 constexpr uint32 WIDTH = 192;
 constexpr uint32 HEIGHT = 128;
-constexpr uint32 BYTES_PER_PIXEL = 4;
+constexpr usize BYTES_PER_PIXEL = 4;
 constexpr uint32 STAGING_ROW_ALIGNMENT = 256;
 // Every asynchronous GPU step must finish well inside this bound.
 constexpr uint64 TIMEOUT_NANOSECONDS = 15 * NANOSECONDS_PER_SECOND;
@@ -60,7 +61,7 @@ rhi::RasterStatus WaitFor(const Gpu& gpu, Poll poll)
     }
     return rhi::RasterStatus::Pending;
 }
-RenderFrame ExtractExample()
+RenderFrame ExtractExample(bool shouldFollowPlayer = false)
 {
     Session session;
     REQUIRE(session.RequestLoad(ExampleLevel()).Error == LevelError::None);
@@ -70,7 +71,16 @@ RenderFrame ExtractExample()
     }
     REQUIRE(session.Activate());
     RenderFrame frame;
-    REQUIRE(session.World().Extract(0, frame, false, 1));
+    ludus::gameplay::camera::CameraDirector director;
+    const TickCallback tick = MakeWorldTickCallback(session.World());
+    const TickInput move{ .Axis = {1, 0} };
+    const uint64 samples = shouldFollowPlayer == true ? TICKS_PER_SECOND / 2 + 1 : 1;
+    for (uint64 index = 0; index < samples; ++index)
+    {
+        const ludus::foundation::time::Timestamp now{index * NANOSECONDS_PER_SECOND / TICKS_PER_SECOND};
+        REQUIRE(session.Driver.Advance(tick, now, index == 0 ? TickInput{} : move) == Status::Success);
+        REQUIRE(session.World().ExtractPresentation(session.Driver, index + 1, shouldFollowPlayer, director, frame));
+    }
     return frame;
 }
 // Independent restatement of the Renderer's display transform for a Linear8 RasterViewport at
@@ -164,7 +174,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     rhi::SubmissionToken unused;
     CHECK(renderer.Present(gpu.Surface, unused) == rhi::RasterStatus::NotReady);
 
-    const RenderFrame frame = ExtractExample();
+    RenderFrame frame = ExtractExample();
     const Draw painterDraws[]{
         { .Position = {2, 2}, .HalfExtent = {1, 1}, .Color = {0.72F, 0.51F, 0.29F, 0.34F} },
         { .Position = {2.5F, 2}, .HalfExtent = {1, 1}, .Color = {0.21F, 0.32F, 0.54F, 0.29F} },
@@ -173,6 +183,11 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     SECTION("Opaque room")
     {
         CHECK(overlays.IsEmpty());
+    }
+    SECTION("Damped follow after half a second of rightward movement")
+    {
+        frame = ExtractExample(true);
+        REQUIRE(frame.Camera.Pose.Position.X < frame.CameraTrace.Desired.Position.X);
     }
     SECTION("Straight-alpha overlapping world-space overlays")
     {
@@ -209,7 +224,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     const uint32 rowsPerBand = static_cast<uint32>(capabilities.TransferBytes / stagingRow);
     REQUIRE(rowsPerBand > 0);
     // Static: the image is too large to keep on the test's stack comfortably.
-    static ludus::foundation::StaticArray<uint8, WIDTH * HEIGHT * BYTES_PER_PIXEL> pixels{};
+    static ludus::foundation::StaticArray<uint8, BYTES_PER_PIXEL * WIDTH * HEIGHT> pixels{};
     for (uint32 row = 0; row < HEIGHT; row += rowsPerBand)
     {
         const uint32 rows = row + rowsPerBand > HEIGHT ? HEIGHT - row : rowsPerBand;
@@ -228,7 +243,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
 #if defined(LUDUS_WORLD_TEST_SURFACE_READBACK)
     // The headless Vulkan surface is a distinct render target. Its raw bytes should match
     // the acquired image before presentation; real WSI presentation requires a window.
-    static ludus::foundation::StaticArray<uint8, WIDTH * HEIGHT * BYTES_PER_PIXEL> surfacePixels{};
+    static ludus::foundation::StaticArray<uint8, BYTES_PER_PIXEL * WIDTH * HEIGHT> surfacePixels{};
     REQUIRE(rhi::backend::ReadHeadlessPixels({surfacePixels.GetData(), surfacePixels.GetSize()}));
     usize mismatches = 0;
     for (usize index = 0; index < pixels.GetSize(); ++index)

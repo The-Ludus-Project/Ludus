@@ -71,6 +71,7 @@ bool Application::Start(rhi::BackendSelection selection,
 {
     Shutdown();
     mSession = Session{};
+    mCameraDirector.Reset();
     mFrame = {};
     mInputFrame = 0;
     mPresentedFrames = 0;
@@ -621,7 +622,8 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     mSpawnDust.Update(world);
     if (mSession.Driver.GetMode() != TickMode::Faulted)
     {
-        if (world.Extract(mSession.Driver.GetAlpha(), mFrame, mCameraFollow, mInputFrame) == false)
+        if (world.ExtractPresentation(mSession.Driver, mInputFrame, mShouldFollowPlayer, mCameraDirector, mFrame) ==
+            false)
         {
             LUDUS_LOG_WARN(logging::LOG_CORE, "Camera extraction failed; retaining previous frame");
         }
