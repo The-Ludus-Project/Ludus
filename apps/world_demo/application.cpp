@@ -251,6 +251,7 @@ void Application::processFlowBoundary() noexcept
 }
 void Application::Shutdown() noexcept
 {
+    mSession.Shutdown();
 #if defined(LUDUS_WORLD_ROOM_CUES)
     if (mRoomCuesOrNull != nullptr)
     {
@@ -472,12 +473,23 @@ AppState Application::runFrame() noexcept
     mPacing.SetVisible(isWindowVisible);
     // The one frame timestamp; lifecycle resets below apply before the driver samples it.
     const foundation::time::Timestamp now = foundation::time::Now();
-    if (mSession.PollLoad() != Status::Success)
+    // Service resources once, even on held/loading frames. Later input boundaries only select transitions.
+    const Status loadStatus = mSession.PollLoad();
+    if (loadStatus != Status::Success)
     {
-        LUDUS_LOG_ERROR(logging::LOG_CORE, "Level candidate failed; active world preserved");
+        LUDUS_LOG_ERROR(logging::LOG_CORE,
+                        "Level preparation failed (status {}). Check the room identity and capacity, then retry.",
+                        static_cast<uint32>(loadStatus));
     }
     // Session replacement resets the driver, so the replacement starts from a zero-elapsed baseline.
     processFlowBoundary();
+    if (mSession.GetFlowState() == FlowState::Frontend && mSession.GetLoadStage() == LoadStage::Failed)
+    {
+        // An initial rejection has no retained room that can accept restart input.
+        Shutdown();
+        mState = AppState::Failed;
+        return mState;
+    }
     rhi::DeviceInfo device;
     const rhi::DeviceStatus deviceStatus = rhi::GetDeviceInfo(mDevice, device);
     if (deviceStatus == rhi::DeviceStatus::Pending)

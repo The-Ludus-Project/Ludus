@@ -77,6 +77,24 @@ TEST_CASE("Catalog preserves identity and rejects malformed replacements")
         REQUIRE(catalog.Find("sound/hit") != nullptr);
     }
 }
+TEST_CASE("Level definitions require version two and round-trip with their own kind", "[content]")
+{
+    Catalog catalog;
+    Diagnostic diagnostic;
+    REQUIRE(catalog.Read(R"({"version":1,"resources":[{"id":"room","kind":"level","path":"room.json"}]})",
+                         diagnostic) == Status::Invalid);
+    Resource level;
+    REQUIRE(level.Id.Set("room"));
+    REQUIRE(level.Path.Set("room.json"));
+    level.Type = Kind::Level;
+    REQUIRE(catalog.Put(level) == Status::Ok);
+    Bytes bytes;
+    REQUIRE(catalog.Write(bytes) == Status::Ok);
+    Catalog reopened;
+    REQUIRE(reopened.Read(bytes.String(), diagnostic) == Status::Ok);
+    REQUIRE(reopened.Find("room") != nullptr);
+    CHECK(reopened.Find("room")->Type == Kind::Level);
+}
 namespace
 {
 constexpr std::string_view ORIGINAL_CATALOG =

@@ -481,10 +481,18 @@ The first entering exit in stable order determines the next level. That required
 outcome publishes only after the tick succeeds; a fault discards the pending
 transition together with its presentation records.
 
-A session parses an owned candidate, prepares all pool capacity, builds one recipe
-per `PollLoad`, binds forward references and activates through a nonallocating move
-at the frame boundary. Failure, cancellation and supersession preserve the active
-world. The two procedural visual keys need no external asset loading or GPU leases.
+A session parses an owned candidate and requests a private revision of the
+`world/level` definition from the [resource manager](../architecture/resource-management.md).
+Each interactive `PollLoad` services up to two records before observing readiness,
+even during loading or pause. Once it holds an exact-version lease, the session
+prepares the world from that definition, builds one recipe per subsequent poll
+and binds forward references. At the frame boundary, after checking command
+capacity and harvest state, it commits the revision and moves the world into
+place before any fixed ticks. The previous room stays available until that
+commit. Failure, cancellation and supersession release only the candidate.
+Later frames retire unused definitions. Shutdown releases the leases, cancels
+outstanding requests and drains the manager.
+ The two procedural visual keys need no external asset loading or GPU leases.
 The old render frame is an owned value; the Renderer and its one quad mesh survive
 level changes. Browser loading returns between construction steps.
 
@@ -604,8 +612,9 @@ unconsumed outcomes move to `GetRetiredCommandOutcomes`, and every unresolved
 command is `Superseded`. Activation waits instead of dropping outcomes when that
 list is full.
 
-The game drives the session through typed `FlowRequest` values and one
-`ProcessFlowBoundary` per frame between ticks; `PollLoad` advances the candidate.
+The game runs `PollLoad` once per frame before `ProcessFlowBoundary`.
+A second boundary handles typed input requests before simulation without
+servicing resources twice.
 The states are Boot, Frontend, Preparing, Faulted, Shutdown and the Session
 superstate's Playing, Paused and Result. A boundary captures the admitted requests
 and observes a ready or failed candidate, an authoritative fault and a reached

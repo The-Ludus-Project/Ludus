@@ -100,8 +100,11 @@ initial in-memory adapter, not a file-format or runtime-import promise. See the
 The browser labels mesh entries explicitly and reports that mesh editing is unavailable.
 Audio import preserves those entries without treating them as sound dependencies;
 the audio workspace and audio packaging validator reject mesh roots explicitly.
-Future level catalogs may share this identity policy through a versioned extension; this package does not silently
-change the game-owned level schema. A game binding validates that a level's audio
+Catalog version 2 accepts `level` for an immutable game-owned definition alongside
+`cooked-geometry`. The [World Demo](../examples/world-demo.md) binds its parsed
+definition in memory. The catalog path labels the input and the game still owns
+the level schema and decoding. Catalogs using only version 1 kinds keep their
+version 1 encoding. A game binding validates that a level's audio
 key names the required sound/music kind. Numeric resource indices are resolved
 on the cold path and never persisted as authored identity.
 
