@@ -220,6 +220,66 @@ class DerivationTest(unittest.TestCase):
 
 
 class ProjectReadTest(unittest.TestCase):
+    def test_unreadable_dependent_keeps_known_unlocks_and_other_cards_startable(self):
+        root = item_node(1, blocking=[(2, "OPEN"), (3, "OPEN"), (4, "CLOSED")])
+        root["content"]["blocking"]["nodes"][1] = None
+        board = FakeBoard([root, item_node(2, blocking=[(5, "OPEN")]), stale_card()])
+        dry = quiet_sync(board, is_dry_run=True)
+        self.assertEqual(board.field_writes, 0)
+        self.assertIn("#1", summary_of(dry))
+        report = quiet_sync(board)
+        self.assertEqual(report.outcome, kanban.OUTCOME_APPLIED)
+        self.assertIsNone(board.nodes["item1"]["unlocks"])
+        self.assertEqual(kanban.derive(board.issues())["item1"].unlocks, 2)
+        self.assertEqual(board.actionable(1), kanban.ACTIONABLE)
+        self.assertEqual(board.actionable(CARD_NUMBER), kanban.ACTIONABLE)
+        self.assertIn("lower bound", summary_of(report))
+        self.assertNotIn("are current", summary_of(report))
+        repeat = quiet_sync(board)
+        self.assertEqual(repeat.outcome, kanban.OUTCOME_NO_CHANGES)
+        self.assertIn("visible dependencies", summary_of(repeat))
+        self.assertIn("lower bound", summary_of(repeat))
+
+    def test_partial_read_preserves_direct_and_transitive_unlocks_until_recovery(self):
+        parent = item_node(1, blocking=[(2, "OPEN")], unlocks=5)
+        child = item_node(2, blocking=[(3, "OPEN")], unlocks=4)
+        nodes = child["content"]["blocking"]["nodes"]
+        hidden = nodes[0]
+        nodes[0] = None
+        board = FakeBoard([parent, child])
+        report = quiet_sync(board)
+        self.assertEqual(report.incomplete_unlocks, [1, 2])
+        self.assertEqual(parent["unlocks"]["number"], 5)
+        self.assertEqual(child["unlocks"]["number"], 4)
+        nodes[0] = hidden
+        self.assertEqual(quiet_sync(board).incomplete_unlocks, [])
+        self.assertEqual(parent["unlocks"]["number"], 2)
+        self.assertEqual(child["unlocks"]["number"], 1)
+
+    def test_unreadable_blocker_prevents_promotion_until_readable(self):
+        card = item_node(2, blocked_by=[(1, "OPEN"), (3, "CLOSED")], actionable=kanban.ACTIONABLE)
+        nodes = card["content"]["blockedBy"]["nodes"]
+        hidden = nodes[1]
+        nodes[1] = None
+        board = FakeBoard([item_node(1, status=kanban.IN_VALIDATION), card])
+        report = quiet_sync(board)
+        self.assertEqual(board.actionable(2), kanban.BLOCKED)
+        self.assertIn("#2", summary_of(report))
+        self.assertIn("unreadable blocker", summary_of(report))
+        nodes[1] = hidden
+        refreshed = quiet_sync(board)
+        self.assertEqual(board.actionable(2), kanban.WAITING_ON_VALIDATION)
+        self.assertNotIn("unreadable", summary_of(refreshed))
+
+    def test_null_slot_does_not_hide_a_truncated_connection(self):
+        card = item_node(1)
+        card["content"]["blocking"] = {"totalCount": 2, "nodes": [None]}
+        board = FakeBoard([card])
+        report = quiet_sync(board)
+        self.assertEqual(report.outcome, kanban.OUTCOME_UNSUCCESSFUL)
+        self.assertIn("MAX_RELATIONSHIPS", report.error)
+        self.assertEqual(board.field_writes, 0)
+
     def test_reads_pages_and_skips_non_issue_items(self):
         client = FakeGitHub([
             project_page([item_node(1, blocking=[(2, "OPEN")]), {"id": "draft", "content": {}}], has_next=True),
