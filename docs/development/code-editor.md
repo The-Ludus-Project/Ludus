@@ -712,33 +712,68 @@ above:
   file to open.
 
 The World workspace still validates the file when it loads. Asset and entity
-references in Luau scripts are not available yet.
+references in Luau scripts are described below.
+
+### References in Luau scripts
+
+When a project has a `ludus.scripts.json` sidecar whose behavior contract
+declares [`AssetRef` or `WorldEntityRef`](../architecture/behavior-s4.md#named-references)
+arguments or configuration fields, **Scripts** provides reference assistance for
+those string literals alongside `luau-lsp`:
+
+- **Completion (`Ctrl+Space`)** inside a contract-typed string literal lists
+  catalog assets matching the required kind (or all scene asset kinds for an
+  unrestricted `AssetRef`), or entity IDs deduplicated across the project's
+  Worlds. Accepting a suggestion replaces the literal as one undoable edit and
+  closes an unterminated quote (`"` or `'`).
+- **Live checks** underline empty or unknown asset IDs, assets of the wrong
+  kind, and entity IDs missing from every project World, with the repair in the
+  message. Reference diagnostics stay separate from `luau-lsp` diagnostics so
+  neither clears the other. Checks wait while the catalog or project Worlds are
+  empty.
+- **Hover** describes the asset (with a material thumbnail when available) or
+  the entity and the World files that define it. An unknown reference shows its
+  diagnostic repair.
+- **Ctrl+click** (`Command+click` on macOS) selects a catalog asset in the
+  **Content** tool window or opens a World entity's `.world.json` as text at
+  its ID.
+
+The editor follows direct `api.<Operation>(...)` arguments, explicit contract
+type annotations (`local finish: MaterialAssetRef = "..."`), locals, `if`
+expressions and table fields without guessing at unrelated strings.
 
 ### Worlds that use an asset
 
-To see which Worlds use a mesh, material or scene, select it in the **Content**
-tool window and choose **Find World users**. In a World code tab, put the caret
-in a mesh, material or scene reference and run **Used By** from the command
-palette. The **Used By** window lists each World that names the asset, grouped
-by file, with the entity (name and ID) and field of each use, such as
-`scene/material`, or the World-level field, such as a material mapping.
+To see which Worlds and Luau scripts use a mesh, material or scene, select it in
+the **Content** tool window and choose **Find World users**. In a World code
+tab, put the caret in a mesh, material, scene or entity reference (or an
+entity's own `id` / `uuid`) and run **Used By** from the command palette. In a
+Luau script in **Scripts**, put the caret in a contract-typed asset or World
+entity literal and run **Used By**. The **Used By** window lists each World and
+script that names the asset or entity, grouped by file, with the entity and
+field of each World use or the operation and argument of each script use.
 
-- Activate a row to open the World as text at the value.
-- **Show Asset** selects the asset in the Content browser.
+- Activate a World row to open the World as text at the value, or a script row
+  to open the script in **Scripts** at the literal.
+- **Show Asset** selects a catalog asset in the Content browser; **Show Entity**
+  opens a World entity in its World.
 - **Find Again** searches the current files again.
 
-Used By searches the Worlds the Project Explorer lists. It reads the text of a
-World's open code tab, unsaved edits included, and otherwise the saved file.
-Unsaved changes in the World workspace are not searched until you save them. A
-World that cannot be read is named in the window, and the others are still
-searched. A value counts as a use even when it names the asset in the wrong
-kind of field, since renaming or removing the asset affects it too.
+Used By searches the Worlds the Project Explorer lists and the Luau scripts
+listed in `ludus.scripts.json` / `package.json`. It reads the text of a
+World's open code tab or the active script's draft in **Scripts**, unsaved
+edits included, and otherwise the saved file. Unsaved changes in the World
+workspace are not searched until you save them. A file that cannot be read is
+named in the window, and the others are still searched. A value counts as a use
+even when it names the asset in the wrong kind of field, since renaming or
+removing the asset affects it too.
 
-Before it opens a row, the window checks that the same entity's field, or the
-same World-level value, still names the asset. If it changed, the row opens
-nothing else; the window says so and offers **Find Again**. To find the catalog
-assets that use an asset, such as the materials that use a texture, use
-**Find direct users** in the Content browser instead.
+Before it opens a row, the window checks that the same entity's field, the same
+World-level value, or the same script operation argument occurrence still names
+the asset or entity. If it changed, the row opens nothing else; the window says
+so and offers **Find Again**. To find the catalog assets that use an asset, such
+as the materials that use a texture, use **Find direct users** in the Content
+browser instead.
 
 ### Rename and code actions
 
@@ -1031,15 +1066,11 @@ for shaders, the status bar's shader context picker, Live Preview of shader
 drafts, Target Code, color swatches and scrubbing, the preview's Shader sources,
 [references in graph and manifest JSON](#references-in-graph-and-manifest-json),
 [references in World JSON](#references-in-world-json),
-[Used By for content assets](#worlds-that-use-an-asset), debugging (M8),
+[references in Luau scripts](#references-in-luau-scripts),
+[Used By for content assets and scripts](#worlds-that-use-an-asset), debugging (M8),
 [change markers](#change-markers) and the [overview ruler](#overview-ruler) are
 available. These are not available yet:
 
-- completion and live checks for asset and World entity names in Luau scripts,
-  and Used By for scripts
-  ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)).
-  **Cook scripts** already checks
-  [asset names](../architecture/behavior-s4.md#named-references);
 - Target Code for the DXIL and GLSL targets.
 
 The [architecture](../architecture/code-editor.md) and the

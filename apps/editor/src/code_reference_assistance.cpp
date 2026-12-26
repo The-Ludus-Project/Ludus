@@ -53,6 +53,13 @@ CodeReferenceAssistance::CodeReferenceAssistance(CodeEditor& inoutEditor,
     connect(&inoutEditor, &CodeEditor::ReferenceActivated, this, [this](int32 position) {
         static_cast<void>(Activate(position));
     });
+    connect(&inoutEditor, &CodeEditor::ReferencePositionQueried, this, [this](int32 position, bool& outIsReference) {
+        refreshIfStale();
+        if (findReferenceOrNull(position) != nullptr)
+        {
+            outIsReference = true;
+        }
+    });
     inoutEditor.installEventFilter(this);
     inoutEditor.SetReferenceAssistance(true);
     Refresh();
@@ -207,7 +214,10 @@ void CodeReferenceAssistance::accept(int32 row)
     edit.Inserted = EscapeCodeJsonString(mCompletions.at(row).Value);
     if (reference.IsTerminated == false)
     {
-        edit.Inserted += QLatin1Char('"');
+        const QString text = mEditor->toPlainText();
+        const QChar quote =
+            reference.Start > 0 && reference.Start - 1 < text.size() ? text.at(reference.Start - 1) : QLatin1Char('"');
+        edit.Inserted += (quote == QLatin1Char('\'') ? QLatin1Char('\'') : QLatin1Char('"'));
     }
     edit.IsPrimary = true;
     mCompletions.clear();

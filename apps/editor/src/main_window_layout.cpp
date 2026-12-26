@@ -533,6 +533,14 @@ void MainWindow::BuildUi()
     // entities and schema assets complete, underline when missing, and open with Ctrl+click.
     mWorldReferences = new WorldReferenceService(*Content_, this);
     mWorldReferences->SetProjectExplorer(*mProjectExplorer);
+    mWorldReferences->SetScriptWorkspace(Scripts_);
+    Scripts_->SetReferenceHost(mWorldReferences);
+    connect(mWorldReferences, &QObject::destroyed, Scripts_, [this]() { Scripts_->SetReferenceHost(nullptr); });
+    if (CodeReferenceAssistance* scriptReferencesOrNull = Scripts_->GetReferenceAssistanceOrNull();
+        scriptReferencesOrNull != nullptr)
+    {
+        mWorldReferences->AttachScriptAssistance(*scriptReferencesOrNull);
+    }
     connect(mCodeArea, &CodeEditorArea::FileTabOpened, mWorldReferences, [this](CodeDocumentTab* tab) {
         mWorldReferences->Attach(*tab);
     });
@@ -544,6 +552,15 @@ void MainWindow::BuildUi()
             this,
             [this](const QString& path, foundation::int32 line, foundation::int32 column) {
                 openCodeFile(path, false, line, column);
+            });
+    connect(mWorldReferences,
+            &WorldReferenceService::ScriptOpenRequested,
+            this,
+            [this](const QString& asset, foundation::int32 line, foundation::int32 column) {
+                if (Scripts_->OpenAsset(asset, line, column) == true)
+                {
+                    static_cast<void>(mDocuments->OpenDocument(Scripts_));
+                }
             });
     // Find World users in the Content browser lists the Worlds that use an asset in Used By.
     connect(Content_, &ContentWorkspace::WorldUsersRequested, this, [this](const QString& id) {

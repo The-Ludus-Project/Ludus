@@ -48,9 +48,13 @@ constexpr qsizetype ENTITY_POINTER_SEGMENTS = 3;
     return decoded.join(QLatin1Char('/'));
 }
 
-/// One result row: the entity and field, or the World-level field, and the line.
+/// One result row: the entity and field, or the World-level field, or the script reference, and the line.
 [[nodiscard]] QString DescribeUse(const ContentWorldUse& use)
 {
+    if (use.IsScript == true)
+    {
+        return QStringLiteral("%1 · line %2").arg(use.Field).arg(use.Line);
+    }
     if (use.EntityId.isEmpty() == true)
     {
         return QStringLiteral("%1 · line %2").arg(use.Field).arg(use.Line);
@@ -122,8 +126,16 @@ const ContentWorldUse* FindSameContentWorldUseOrNull(const QList<ContentWorldUse
 {
     for (const ContentWorldUse& candidate : uses)
     {
-        if (candidate.World != use.World)
+        if (candidate.World != use.World || candidate.IsScript != use.IsScript)
         {
+            continue;
+        }
+        if (use.IsScript == true)
+        {
+            if (candidate.Field == use.Field && candidate.Occurrence == use.Occurrence)
+            {
+                return &candidate;
+            }
             continue;
         }
         // An entity's use follows the entity when entities are reordered; a World-level value
@@ -198,6 +210,7 @@ void ContentWorldUsagesWindow::showUsages(const ContentWorldUsages& usages)
     QTreeWidgetItem* groupOrNull = nullptr;
     QString group;
     qsizetype worlds = 0;
+    qsizetype scripts = 0;
     for (qsizetype index = 0; index < usages.Uses.size(); ++index)
     {
         const ContentWorldUse& use = usages.Uses.at(index);
@@ -208,21 +221,68 @@ void ContentWorldUsagesWindow::showUsages(const ContentWorldUsages& usages)
             groupOrNull->setData(0, RESULT_ROLE, NO_RESULT);
             groupOrNull->setToolTip(0, use.World);
             groupOrNull->setExpanded(true);
-            ++worlds;
+            if (use.IsScript == true)
+            {
+                ++scripts;
+            }
+            else
+            {
+                ++worlds;
+            }
         }
         QTreeWidgetItem* row = new QTreeWidgetItem(groupOrNull, {DescribeUse(use)});
         row->setData(0, RESULT_ROLE, static_cast<int32>(index));
+        const QString actionHint = use.IsScript == true
+                                       ? QStringLiteral("Activate to open the script in Scripts at this literal.")
+                                       : QStringLiteral("Activate to open the World as text at this value.");
         row->setToolTip(0,
-                        QStringLiteral("%1 at line %2, column %3\nActivate to open the World as text at this value.")
-                            .arg(use.Pointer)
+                        QStringLiteral("%1 at line %2, column %3\n%4")
+                            .arg(use.IsScript == true ? use.Field : use.Pointer)
                             .arg(use.Line)
-                            .arg(use.Column));
+                            .arg(use.Column)
+                            .arg(actionHint));
     }
-    const QString searched =
+    const QString searchedWorlds =
         DescribeCount(usages.WorldCount, QStringLiteral("project World"), QStringLiteral("project Worlds"));
-    if (usages.Uses.isEmpty() == true)
+    const QString searchedScripts =
+        DescribeCount(usages.ScriptCount, QStringLiteral("project script"), QStringLiteral("project scripts"));
+    if (usages.IsEntity == true)
     {
-        mSummary->setText(QStringLiteral("No World uses %1 (%2 searched).").arg(usages.Description, searched));
+        if (usages.Uses.isEmpty() == true)
+        {
+            mSummary->setText(
+                QStringLiteral("No script names %1 (%2 searched).").arg(usages.Description, searchedScripts));
+        }
+        else
+        {
+            mSummary->setText(QStringLiteral("%1 of %2 in %3 of %4")
+                                  .arg(DescribeCount(usages.Uses.size(), QStringLiteral("use"), QStringLiteral("uses")),
+                                       usages.Description,
+                                       DescribeCount(scripts, QStringLiteral("script"), QStringLiteral("scripts")),
+                                       searchedScripts));
+        }
+    }
+    else if (usages.ScriptCount > 0)
+    {
+        if (usages.Uses.isEmpty() == true)
+        {
+            mSummary->setText(QStringLiteral("No World or script uses %1 (%2 and %3 searched).")
+                                  .arg(usages.Description, searchedWorlds, searchedScripts));
+        }
+        else
+        {
+            mSummary->setText(QStringLiteral("%1 of %2 in %3 and %4 (%5 and %6 searched)")
+                                  .arg(DescribeCount(usages.Uses.size(), QStringLiteral("use"), QStringLiteral("uses")),
+                                       usages.Description,
+                                       DescribeCount(worlds, QStringLiteral("World"), QStringLiteral("Worlds")),
+                                       DescribeCount(scripts, QStringLiteral("script"), QStringLiteral("scripts")),
+                                       searchedWorlds,
+                                       searchedScripts));
+        }
+    }
+    else if (usages.Uses.isEmpty() == true)
+    {
+        mSummary->setText(QStringLiteral("No World uses %1 (%2 searched).").arg(usages.Description, searchedWorlds));
     }
     else
     {
@@ -230,8 +290,13 @@ void ContentWorldUsagesWindow::showUsages(const ContentWorldUsages& usages)
                               .arg(DescribeCount(usages.Uses.size(), QStringLiteral("use"), QStringLiteral("uses")),
                                    usages.Description,
                                    DescribeCount(worlds, QStringLiteral("World"), QStringLiteral("Worlds")),
-                                   searched));
+                                   searchedWorlds));
     }
+    mShowAsset->setText(usages.IsEntity == true ? QStringLiteral("Show Entity") : QStringLiteral("Show Asset"));
+    mShowAsset->setToolTip(usages.IsEntity == true ? QStringLiteral("Open the entity in its World.")
+                                                   : QStringLiteral("Select the asset in the Content browser."));
+    mResults->setAccessibleName(usages.IsEntity == true ? QStringLiteral("Scripts that name the entity")
+                                                        : QStringLiteral("Worlds and scripts that use the asset"));
     const bool isAvailable = hasHost();
     mShowAsset->setEnabled(isAvailable);
     mFindAgain->setEnabled(isAvailable);
