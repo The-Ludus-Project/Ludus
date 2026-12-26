@@ -3,7 +3,9 @@
 This page maps the loop each executable runs, the order of one iteration
 and the module that owns each step. The [assessment](#architecture-assessment)
 keeps the findings from `46f03beb7` (2026-11-18) and distinguishes implemented
-changes from proposals. The current map is a source review of `afaf9a20e`.
+changes from proposals. The map follows `afaf9a20e` and incorporates the
+[World Demo sequencing change](https://github.com/The-Ludus-Project/Ludus/pull/4248)
+in `c0d836c24`.
 The linked fixtures describe their coverage. This review did not run them.
 
 The ordering and timing contracts live in [frame and tick updates](frame-update.md),
@@ -85,9 +87,13 @@ flowchart TD
    Intent → Motion and collision → PlayerPose for an active player → Gameplay
    → Commit. A successful tick publishes the staged pose, water state,
    events and command outcomes before returning to Idle.
-6. **Extract and deliver.** `GameWorld::ExtractPresentation` interpolates
-   transforms and updates the camera director. A simulation fault skips
-   extraction. A camera failure retains the previous frame. The application
+6. **Extract and deliver.** A simulation fault skips extraction. With
+   [the opening shot](../examples/world-demo.md#play-the-opening-shot) active,
+   [`RoomShot::Extract`](../../apps/world_demo/room_shot.cpp) samples the
+   player draw and camera at the same completed tick and fractional phase.
+   `GameWorld::ExtractPresentation` interpolates ordinary transforms and
+   updates the camera director. A failed sample or camera update keeps
+   the previous camera and draws together. The application
    services optional room cues, drains copied events and command outcomes,
    then services optional live graph reload. A later skipped acquisition
    cannot replay those events.
@@ -217,7 +223,7 @@ the named API under its own schedule. The table lists representative callers.
 | Collision queries | `CollisionWorld` raycasts and casts | First-person player through `WalkingController::Advance` |
 | [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion and native Raster Play fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
 | [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | [World Demo player rig](../../apps/world_demo/player_rig.cpp) in PlayerPose before Gameplay. See [player melee pose](../examples/world-demo.md#player-melee-pose). |
-| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [First-person player](../../apps/first_person_player/player_sequence.cpp) stages object poses from simulation time. Offline sequence capture samples cameras at output times. |
+| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [World Demo](sequencer-cinematics.md#world-demo-playback) samples the player and camera together after ticks and before draw extraction. [First-person player](../../apps/first_person_player/player_sequence.cpp) stages object poses from simulation time. Offline capture samples the camera at each scheduled output time. |
 | [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
 | [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | [World Demo room cues](../../apps/world_demo/room_cues.cpp) when enabled, first-person ambience, `audio-content`, editor preview and startup sound |
 | [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example and editor render preview during scene residency setup and teardown |
@@ -383,14 +389,15 @@ in a single fixture with a free slot throughout suspension.
 The [contributor guide](../../AGENTS.md#build-and-test-conventions) requires a
 consumer loop alongside subsystem tests for new per-tick features. The
 [consumer inventory](#what-drives-each-subsystem) includes the World Demo
-camera director and player pose. Two separate World Demo proposals remain.
+camera director and player pose. [#2808](https://github.com/The-Ludus-Project/Ludus/issues/2808)
+added [opening shot playback](sequencer-cinematics.md#world-demo-playback).
+It overrides the player's draw position while collision and gameplay keep
+using the simulated position. The first-person player's interactive object
+clips have a different scope.
 
-- [#2808](https://github.com/The-Ludus-Project/Ludus/issues/2808) would sample
-  a shot's camera and objects at one playhead time before extraction.
-  The first-person player's interactive object clips have a different scope.
-- [#2812](https://github.com/The-Ludus-Project/Ludus/issues/2812) would service
-  level resources before polling candidates and retain exact-version leases
-  during a delayed or rejected replacement.
+[#2812](https://github.com/The-Ludus-Project/Ludus/issues/2812) would service
+level resources before polling candidates and retain exact-version leases
+during a delayed or rejected replacement.
 
 #### 5. GameApi players share an update sequence {#5-three-game-api-frame-loops}
 

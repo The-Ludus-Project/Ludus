@@ -1,6 +1,7 @@
 #pragma once
 #include "frame_pacing.h"
 #include "frame_renderer.h"
+#include "room_shot.h"
 #include "spawn_dust.h"
 #include "world.h"
 #if defined(LUDUS_WORLD_ROOM_CUES)
@@ -20,6 +21,13 @@
 #include <ludus/platform/frame_pacing.h>
 namespace ludus::world_demo
 {
+/// One owner of the camera for a run.
+enum class CameraMode : uint8
+{
+    Fixed,
+    Follow,
+    Sequence
+};
 enum class AppState : uint8
 {
     Stopped,
@@ -72,10 +80,10 @@ public:
     void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
-    /// Opt in to damped planar player follow; default retains authored fixed camera.
-    LUDUS_INLINE void SetCameraFollow(bool shouldFollowPlayer) noexcept
+    /// Select before Start so the sequence can prepare outside the frame loop.
+    LUDUS_INLINE void SetCameraMode(CameraMode mode) noexcept
     {
-        mShouldFollowPlayer = shouldFollowPlayer;
+        mCameraMode = mode;
     }
     LUDUS_INLINE void SetSpawnDustFixture(SpawnDustFixture fixture) noexcept
     {
@@ -199,7 +207,8 @@ private:
     uint64 mInputFrame = 0;
     bool mHasDevice = false;
     bool mHadFocus = false;
-    bool mShouldFollowPlayer = false;
+    CameraMode mCameraMode = CameraMode::Fixed;
+    RoomShot mRoomShot;
     AppState mState = AppState::Stopped;
 };
 } // namespace ludus::world_demo

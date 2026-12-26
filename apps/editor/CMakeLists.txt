@@ -2688,6 +2688,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        # Pull requests run the window's layout case too: twice a pull request added a tab and only a batch saw
+        # this case expect the old ones (last in batch 51999880000). It takes well under a second, so the
+        # measurements keep it as well.
+        add_test(NAME ludus_editor_reference_window_layout COMMAND ludus_editor_tests "[reference-capture][layout]")
+        set_tests_properties(ludus_editor_reference_window_layout PROPERTIES LABELS "unit;editor"
+            TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         add_test(NAME ludus_editor_reference_emissive_patches COMMAND ludus_editor_tests
             "[reference-compute][emissive-patches]" --durations yes)
         add_test(NAME ludus_editor_reference_oracle_parity COMMAND ludus_editor_tests
