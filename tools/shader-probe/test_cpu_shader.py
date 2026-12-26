@@ -69,12 +69,9 @@ class CpuShaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ComputeMain'):
             invoke(SLANGC, source, 'ComputeMain', resources, width=2, ranges=((0, 1), (3, 4)))
         self.assertEqual([list(value) for value in products], [[0, 0]] * 6)
-        for target in ('host-callable', 'shader-sharedlib'):
-            native.memset(native.addressof(products), 0, native.sizeof(products))
-            reflection = invoke(SLANGC, source, 'ComputeMain', resources, width=2, target=target,
-                                ranges=((2, 3), (0, 1)))
-            self.assertEqual([list(value) for value in products],
-                             [[residual, 2 + residual], [1, 3], [0, 0], [0, 0], [-1, 11], [1, 7]], target)
+        reflection = invoke(SLANGC, source, 'ComputeMain', resources, width=2, ranges=((2, 3), (0, 1)))
+        self.assertEqual([list(value) for value in products],
+                         [[residual, 2 + residual], [1, 3], [0, 0], [0, 0], [-1, 11], [1, 7]])
         for key, value in (('offset', 0), ('size', 8)):
             with self.subTest(key=key):
                 invalid = json.loads(reflection.read_text())
@@ -129,7 +126,7 @@ class CpuShaderTests(unittest.TestCase):
             with self.subTest(name=name):
                 source = self.lower(SHARED / (name + '.lusl'))
                 result = subprocess.run([SLANGC, source, '-entry', 'Main', '-stage', 'compute',
-                                         '-target', 'host-callable', '-o', source.with_suffix('.so')],
+                                         '-target', 'shader-sharedlib', '-o', source.with_suffix('.so')],
                                         text=True, capture_output=True, timeout=120)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('error 36107', result.stderr)

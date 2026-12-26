@@ -1,4 +1,6 @@
 """Regression checks for formatting and preservation of partial staging."""
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -212,6 +214,50 @@ Pair Choose(bool isFirst, int a, int b) noexcept
                 expected = format_source(staged, path, CLANG_FORMAT)
                 self.assertEqual(git('show', ':apps/example.cpp').decode(), expected)
                 self.assertEqual(path.read_text(), working if partially_staged else expected)
+
+
+@unittest.skipUnless(CLANG_FORMAT, f"requires pinned {engine.pinned_llvm_tool(ROOT, 'clang-format')}")
+class RepositoryFormatCheckTests(unittest.TestCase):
+    """The repository-wide check formats files in several processes."""
+
+    FILE_COUNT = 24
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        shutil.copy(ROOT / '.clang-format', self.root)
+        self.files = [self.root / 'modules' / f'file_{index:02}.cpp' for index in range(self.FILE_COUNT)]
+        self.files[0].parent.mkdir()
+        for path in self.files:
+            path.write_text('int value = 1;\n')
+
+    def check(self, *, fix=False, clang_format=CLANG_FORMAT):
+        output = io.StringIO()
+        with patch.object(engine, 'load_tool_versions'), patch.object(engine, 'source_files', return_value=self.files), \
+                patch.object(engine, 'find_system_tool', return_value=clang_format), \
+                patch.object(engine.os, 'cpu_count', return_value=2), contextlib.redirect_stdout(output):
+            try:
+                engine.run_format_check(self.root, fix=fix)
+            except engine.EngineError as error:
+                return output.getvalue(), str(error)
+        return output.getvalue(), None
+
+    def test_failures_are_reported_in_file_order_and_fixed(self):
+        self.assertEqual(self.check(), ('', None))
+        for index in (17, 3):
+            self.files[index].write_text('int   value=1;\n')
+        output, error = self.check()
+        self.assertIn('--format --fix', error)
+        self.assertEqual([line for line in output.splitlines() if line.startswith('--- ')],
+                         ['--- modules/file_03.cpp', '--- modules/file_17.cpp'])
+        self.assertEqual(self.files[3].read_text(), 'int   value=1;\n')
+        self.assertEqual(self.check(fix=True)[1], None)
+        self.assertEqual({path.read_text() for path in self.files}, {'int value = 1;\n'})
+
+    def test_a_formatter_failure_names_the_file(self):
+        _, error = self.check(clang_format=shutil.which('false'))
+        self.assertIn('file_00.cpp', error)
 
 
 class LayoutRegenerationHookTests(unittest.TestCase):
