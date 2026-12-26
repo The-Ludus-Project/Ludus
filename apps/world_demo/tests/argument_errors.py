@@ -11,6 +11,8 @@ def main():
     arguments = parser.parse_args()
     room = str(arguments.levels / "first-room.world.json")
     cases = [
+        (["--sequence", "--follow-camera"], "Run --sequence without --headless or --follow-camera."),
+        (["--headless", "--sequence"], "Run --sequence without --headless or --follow-camera."),
         (["--no-such-option"], "Unknown option '--no-such-option'. Use --headless"),
         (["--headless", "--frames"], "--frames is missing its value. Use --frames N."),
         (["--headless", "--frames", "0"], "--frames needs a whole number of at least 1, not '0'."),

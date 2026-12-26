@@ -1,3 +1,4 @@
+#include "internal/room_shot.h"
 #include "internal/world.h"
 #include "world_test_access.h"
 
@@ -9,6 +10,7 @@
 #include <ludus/foundation/math/dynamics.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/director.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
 #include <string>
 #include <utility>
 using namespace ludus::world_demo;
@@ -827,4 +829,115 @@ TEST_CASE("A retiring player no longer requires pose evaluation", "[world-demo][
     REQUIRE(world.RunTick({ .IsPressed = true }) == Status::Success);
     REQUIRE(world.GetTraceRing().back().PoseResult == ludus::animation::AnimationStatus::NotEvaluated);
     REQUIRE(world.GetPlayerPose().Tick == 1);
+}
+
+TEST_CASE("Room shot cuts on the exact tick and seeks to the same fractional presentation", "[world-demo][sequencer]")
+{
+    using namespace ludus::gameplay::sequencer;
+    GameWorld world = Build();
+    TickDriver driver;
+    const TickCallback tick = MakeWorldTickCallback(world);
+    RoomShot shot;
+    REQUIRE(shot.Prepare() == SequenceStatus::Success);
+    camera::CameraDirector director;
+    RenderFrame frame;
+    // All authored entities are active in this replay. They draw in creation order above the scatter.
+    const uint64 creation = world.Registry().GetCreationSequence(world.FindAuthored("player-start"));
+    REQUIRE(creation > 0);
+    const usize player = ROOM_FLOOR_DRAWS + world.GetLevel().CollisionCount + world.GetPlacements().size() +
+                         static_cast<usize>(creation - 1);
+    constexpr uint64 CUT_MILLISECONDS = 2000;
+    constexpr uint64 FRAME_MILLISECONDS = 25;
+    uint64 wideRevision = 0;
+    for (uint64 elapsed = 0; elapsed <= CUT_MILLISECONDS + FRAME_MILLISECONDS; elapsed += FRAME_MILLISECONDS)
+    {
+        REQUIRE(driver.Advance(tick, At(elapsed * MILLISECOND), {}) == Status::Success);
+        const uint64 hash = world.GetReplayHash();
+        const SequenceTime playhead = RoomShot::GetPlayhead(world.GetTick(), driver);
+        REQUIRE(shot.Extract(world, driver, elapsed + 1, playhead, director, frame));
+        REQUIRE(world.GetReplayHash() == hash);
+        REQUIRE(frame.Count > player);
+        REQUIRE(frame.Tick == world.GetTick());
+        REQUIRE(frame.Camera.CurrentTick == frame.Tick);
+        REQUIRE(frame.Camera.PresentationSequence == elapsed + 1);
+        REQUIRE(frame.Camera == director.GetPublished());
+        REQUIRE(frame.CameraTrace.Published == frame.Camera);
+        if (elapsed < CUT_MILLISECONDS)
+        {
+            REQUIRE(frame.Camera.Pose.Position.X == 0);
+            REQUIRE(frame.Camera.Lens.VerticalSpan == 14);
+            wideRevision = frame.Camera.DiscontinuityRevision;
+        }
+        else
+        {
+            REQUIRE(frame.Camera.Pose.Position.X == -4);
+            REQUIRE(frame.Camera.Lens.VerticalSpan == 6);
+            REQUIRE(frame.Camera.DiscontinuityRevision == wideRevision + 1);
+            if (elapsed == CUT_MILLISECONDS)
+            {
+                REQUIRE(playhead.Tick == 120);
+                REQUIRE(playhead.Numerator == 0);
+                REQUIRE(frame.Draws[player].Position.X == -2);
+            }
+        }
+    }
+    REQUIRE(frame.Draws[player].Position.X == Catch::Approx(-2.05F));
+    REQUIRE(frame.Draws[player].Position.Y == 1);
+    camera::CameraDirector seekDirector;
+    RenderFrame seek;
+    REQUIRE(shot.Extract(world, driver, 1, {121, 1, 2}, seekDirector, seek));
+    REQUIRE(seek.Camera.Pose == frame.Camera.Pose);
+    REQUIRE(seek.Camera.Lens == frame.Camera.Lens);
+    REQUIRE(seek.Count == frame.Count);
+    for (usize index = 0; index < frame.Count; ++index)
+    {
+        REQUIRE(seek.Draws[index].Position.X == frame.Draws[index].Position.X);
+        REQUIRE(seek.Draws[index].Position.Y == frame.Draws[index].Position.Y);
+    }
+    REQUIRE(shot.Extract(world, driver, 2, {119, 999, 1000}, seekDirector, seek));
+    REQUIRE(seek.Camera.Pose.Position.X == 0);
+    REQUIRE(shot.Extract(world, driver, 3, {240}, seekDirector, seek));
+    REQUIRE(seek.Camera.Lens.MinimumVisibleWidth == 24);
+    REQUIRE(seek.Draws[player].Position.X == -6);
+    REQUIRE(seek.Draws[player].Position.Y == 0);
+}
+
+TEST_CASE("A bad playhead or lost player preserves the entire accepted shot", "[world-demo][sequencer]")
+{
+    using namespace ludus::gameplay::sequencer;
+    GameWorld world = Build();
+    TickDriver driver;
+    driver.SetMode(TickMode::Paused);
+    RoomShot shot;
+    REQUIRE(shot.Prepare() == SequenceStatus::Success);
+    camera::CameraDirector director;
+    RenderFrame frame;
+    REQUIRE(shot.Extract(world, driver, 1, {120}, director, frame));
+    const RenderFrame accepted = frame;
+    const auto checkRetained = [&]() {
+        REQUIRE(frame.Camera == accepted.Camera);
+        REQUIRE(frame.CameraTrace.Published == accepted.Camera);
+        REQUIRE(director.GetPublished() == accepted.Camera);
+        REQUIRE(frame.Count == accepted.Count);
+        REQUIRE(frame.Tick == accepted.Tick);
+        for (usize index = 0; index < frame.Count; ++index)
+        {
+            REQUIRE(frame.Draws[index].Position.X == accepted.Draws[index].Position.X);
+            REQUIRE(frame.Draws[index].Position.Y == accepted.Draws[index].Position.Y);
+        }
+    };
+    const RoomShot unprepared;
+    REQUIRE_FALSE(unprepared.Extract(world, driver, 2, {}, director, frame));
+    checkRetained();
+    REQUIRE_FALSE(shot.Extract(world, driver, 2, {0, 1, 1}, director, frame));
+    checkRetained();
+    REQUIRE(world.QueueDestroy(world.FindAuthored("player-start")) == Status::Success);
+    REQUIRE(driver.Step(MakeWorldTickCallback(world)) == Status::Success);
+    const SequenceTime playhead = RoomShot::GetPlayhead(world.GetTick(), driver);
+    REQUIRE(playhead.Tick == 1);
+    REQUIRE(playhead.Numerator == 0);
+    REQUIRE_FALSE(shot.Extract(world, driver, 3, playhead, director, frame));
+    checkRetained();
+    REQUIRE(shot.Extract(world, driver, 4, {240}, director, frame));
+    REQUIRE(frame.Camera.PresentationSequence == 4);
 }
