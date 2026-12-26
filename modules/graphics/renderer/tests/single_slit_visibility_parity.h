@@ -110,11 +110,16 @@ public:
         finishGraph(mGraph.Initialize(mDevice, mPackage->GetPlan(), *programs));
     }
 
-    [[nodiscard]] foundation::uint32 FindBufferResource(foundation::usize bufferPassOrdinal,
-                                                        foundation::usize slot) const
+    struct BufferRef final
+    {
+        foundation::usize PassOrdinal = 0;
+        foundation::usize Slot = 0;
+    };
+
+    [[nodiscard]] foundation::uint32 FindBufferResource(const BufferRef& reference) const
     {
         const RenderGraphPlan plan = mPackage->GetPlan();
-        foundation::usize remaining = bufferPassOrdinal;
+        foundation::usize remaining = reference.PassOrdinal;
         for (foundation::usize pass = 0; pass < plan.Passes.GetSize(); ++pass)
         {
             if (plan.Passes[pass].Buffer0 == content::render_graph_format::ABSENT)
@@ -123,7 +128,7 @@ public:
             }
             if (remaining == 0)
             {
-                return slot == 0 ? plan.Passes[pass].Buffer0 : plan.Passes[pass].Buffer1;
+                return reference.Slot == 0 ? plan.Passes[pass].Buffer0 : plan.Passes[pass].Buffer1;
             }
             --remaining;
         }
@@ -212,12 +217,12 @@ inline void CheckSingleSlitVisibilityParity(const RecordPackage& location, std::
     run.Open(location);
 
     // Buffer-writing compute passes execute in graph order: raw, fixed, handwritten, utd, checks.
-    const foundation::uint32 rawResource = run.FindBufferResource(0, 0);
-    const foundation::uint32 fixedResource = run.FindBufferResource(1, 0);
-    const foundation::uint32 handwrittenResource = run.FindBufferResource(2, 0);
-    const foundation::uint32 utdResource = run.FindBufferResource(3, 0);
-    const foundation::uint32 offsetResource = run.FindBufferResource(4, 0);
-    const foundation::uint32 failureResource = run.FindBufferResource(4, 1);
+    const foundation::uint32 rawResource = run.FindBufferResource({ .PassOrdinal = 0, .Slot = 0 });
+    const foundation::uint32 fixedResource = run.FindBufferResource({ .PassOrdinal = 1, .Slot = 0 });
+    const foundation::uint32 handwrittenResource = run.FindBufferResource({ .PassOrdinal = 2, .Slot = 0 });
+    const foundation::uint32 utdResource = run.FindBufferResource({ .PassOrdinal = 3, .Slot = 0 });
+    const foundation::uint32 offsetResource = run.FindBufferResource({ .PassOrdinal = 4, .Slot = 0 });
+    const foundation::uint32 failureResource = run.FindBufferResource({ .PassOrdinal = 4, .Slot = 1 });
 
     // Run unoccluded first, then each independent single-leg occlusion.
     for (foundation::usize occlusionIndex = 0; occlusionIndex < SINGLE_SLIT_OCCLUSION_COUNT; ++occlusionIndex)

@@ -19,7 +19,7 @@
 
 // Slit geometry in world metres (5 cm opening, 80 cm length, 3 m screen, wall at z = -1).
 #define SINGLE_SLIT_HALF_OPENING_WORLD 0.025
-#define SINGLE_SLIT_WALL_Z_WORLD -1.0
+#define SINGLE_SLIT_WALL_Z_WORLD (-1.0)
 
 // Geometric direct-strip half-width at z = -1: 0.025 * (0.5 + 1.0) / 0.5 = 0.075 m.
 #define SINGLE_SLIT_SHADOW_BOUNDARY_X_WORLD 0.075

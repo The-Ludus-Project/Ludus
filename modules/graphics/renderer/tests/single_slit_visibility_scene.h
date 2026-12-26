@@ -313,9 +313,14 @@ struct SingleSlitKnifeEdgeInfo final
     bool IsFound = false;
 };
 
+struct SingleSlitKnifeEdgeSpec final
+{
+    foundation::uint64 SourceId = 0;
+    foundation::float32 ExpectedXWorld = 0;
+};
+
 [[nodiscard]] inline SingleSlitKnifeEdgeInfo FindSingleSlitKnifeEdge(const internal::ReferenceSceneData& scene,
-                                                                     foundation::uint64 sourceId,
-                                                                     foundation::float32 expectedXWorld) noexcept
+                                                                     const SingleSlitKnifeEdgeSpec& spec) noexcept
 {
     SingleSlitKnifeEdgeInfo result;
     constexpr foundation::float32 EDGE_X_TOLERANCE_WORLD = 0.0001F;
@@ -323,7 +328,7 @@ struct SingleSlitKnifeEdgeInfo final
     for (foundation::usize index = 0; index < scene.Triangles.GetSize(); ++index)
     {
         const internal::ReferenceTriangle& triangle = scene.Triangles[index];
-        if (triangle.ShaderSourceId != sourceId)
+        if (triangle.ShaderSourceId != spec.SourceId)
         {
             continue;
         }
@@ -332,7 +337,7 @@ struct SingleSlitKnifeEdgeInfo final
         foundation::uint32 opposite = 0;
         for (foundation::uint32 corner = 0; corner < 3; ++corner)
         {
-            if (foundation::math::Abs(triangle.Positions[corner].X - expectedXWorld) < EDGE_X_TOLERANCE_WORLD)
+            if (foundation::math::Abs(triangle.Positions[corner].X - spec.ExpectedXWorld) < EDGE_X_TOLERANCE_WORLD)
             {
                 onLine[onLineCount] = corner;
                 ++onLineCount;
@@ -519,18 +524,21 @@ struct SingleSlitOracleResult final
     receiver.PositionWorld = receiverWorld;
     receiver.TriangleIndex = wallTriangle;
 
-    const auto evaluateEdge = [&](foundation::uint64 sourceId,
-                                  foundation::float32 expectedX,
-                                  internal::EdgeHitStatus& outMakeStatus,
-                                  bool& outIsDiffracting,
-                                  WaveField& outField,
-                                  foundation::math::Vector3& outPoint,
-                                  foundation::uint32& outIncidentQuery,
-                                  foundation::uint32& outSensorQuery) noexcept {
-        const SingleSlitKnifeEdgeInfo knife = FindSingleSlitKnifeEdge(scene, sourceId, expectedX);
+    struct EdgeEvaluation final
+    {
+        internal::EdgeHitStatus MakeStatus = internal::EdgeHitStatus::Invalid;
+        bool IsDiffracting = false;
+        WaveField Field{};
+        foundation::math::Vector3 PointWorld{};
+        foundation::uint32 IncidentQuery = SINGLE_SLIT_QUERY_FAILURE;
+        foundation::uint32 SensorQuery = SINGLE_SLIT_QUERY_FAILURE;
+    };
+
+    const auto evaluateEdge = [&](const SingleSlitKnifeEdgeSpec& spec, EdgeEvaluation& outEvaluation) noexcept {
+        const SingleSlitKnifeEdgeInfo knife = FindSingleSlitKnifeEdge(scene, spec);
         if (knife.IsFound == false)
         {
-            outMakeStatus = internal::EdgeHitStatus::Invalid;
+            outEvaluation.MakeStatus = internal::EdgeHitStatus::Invalid;
             return;
         }
         const internal::ReferenceTriangle& triangle = scene.Triangles[knife.SeedTriangleIndex];
@@ -551,19 +559,19 @@ struct SingleSlitOracleResult final
                                      1,
                                      edge) == false)
         {
-            outMakeStatus = internal::EdgeHitStatus::Invalid;
+            outEvaluation.MakeStatus = internal::EdgeHitStatus::Invalid;
             return;
         }
         const internal::UtdEdgeField field =
             internal::EvaluateUtdEdgeField(edge, sourceDouble, receiverDouble, SINGLE_SLIT_WAVELENGTH_WORLD);
-        outIsDiffracting = field.IsDiffracting;
-        outField = field.Field;
-        outPoint = {static_cast<foundation::float32>(field.PointWorld.X),
-                    static_cast<foundation::float32>(field.PointWorld.Y),
-                    static_cast<foundation::float32>(field.PointWorld.Z)};
+        outEvaluation.IsDiffracting = field.IsDiffracting;
+        outEvaluation.Field = field.Field;
+        outEvaluation.PointWorld = {static_cast<foundation::float32>(field.PointWorld.X),
+                                    static_cast<foundation::float32>(field.PointWorld.Y),
+                                    static_cast<foundation::float32>(field.PointWorld.Z)};
         if (field.IsDiffracting == false)
         {
-            outMakeStatus = internal::EdgeHitStatus::Invalid;
+            outEvaluation.MakeStatus = internal::EdgeHitStatus::Invalid;
             return;
         }
         internal::EdgeHit edgeHit;
@@ -573,9 +581,9 @@ struct SingleSlitOracleResult final
         request.TriangleIndex = knife.SeedTriangleIndex;
         request.BeginCorner = knife.BeginCorner;
         request.EndCorner = knife.EndCorner;
-        request.PointWorld = outPoint;
-        outMakeStatus = internal::MakeEdgeHit(scene, request, edgeHit, cost);
-        if (outMakeStatus != internal::EdgeHitStatus::Ready)
+        request.PointWorld = outEvaluation.PointWorld;
+        outEvaluation.MakeStatus = internal::MakeEdgeHit(scene, request, edgeHit, cost);
+        if (outEvaluation.MakeStatus != internal::EdgeHitStatus::Ready)
         {
             return;
         }
@@ -583,42 +591,53 @@ struct SingleSlitOracleResult final
         if (internal::MakeEdgeLightSegment(scene, generation, edgeHit, light, incidentSegment) ==
             internal::EdgeVisibilityStatus::Ready)
         {
-            outIncidentQuery = TraceSingleSlitOracleSegment(scene, incidentSegment);
+            outEvaluation.IncidentQuery = TraceSingleSlitOracleSegment(scene, incidentSegment);
         }
         else
         {
-            outIncidentQuery = SINGLE_SLIT_QUERY_FAILURE;
+            outEvaluation.IncidentQuery = SINGLE_SLIT_QUERY_FAILURE;
             result.HasFailed = true;
         }
         internal::EdgeVisibilitySegment sensorSegment;
         if (internal::MakeEdgeReceiverSegment(scene, generation, receiver, edgeHit, sensorSegment) ==
             internal::EdgeVisibilityStatus::Ready)
         {
-            outSensorQuery = TraceSingleSlitOracleSegment(scene, sensorSegment);
+            outEvaluation.SensorQuery = TraceSingleSlitOracleSegment(scene, sensorSegment);
         }
         else
         {
-            outSensorQuery = SINGLE_SLIT_QUERY_FAILURE;
+            outEvaluation.SensorQuery = SINGLE_SLIT_QUERY_FAILURE;
             result.HasFailed = true;
         }
     };
 
-    evaluateEdge(SINGLE_SLIT_SOURCE_LEFT_SCREEN,
-                 -static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
-                 result.LeftMakeStatus,
-                 result.IsLeftDiffracting,
-                 result.LeftField,
-                 result.LeftPointWorld,
-                 result.LeftIncidentQuery,
-                 result.LeftSensorQuery);
-    evaluateEdge(SINGLE_SLIT_SOURCE_RIGHT_SCREEN,
-                 static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
-                 result.RightMakeStatus,
-                 result.IsRightDiffracting,
-                 result.RightField,
-                 result.RightPointWorld,
-                 result.RightIncidentQuery,
-                 result.RightSensorQuery);
+    EdgeEvaluation leftEvaluation;
+    evaluateEdge(
+        {
+            .SourceId = SINGLE_SLIT_SOURCE_LEFT_SCREEN,
+            .ExpectedXWorld = -static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
+        },
+        leftEvaluation);
+    result.LeftMakeStatus = leftEvaluation.MakeStatus;
+    result.IsLeftDiffracting = leftEvaluation.IsDiffracting;
+    result.LeftField = leftEvaluation.Field;
+    result.LeftPointWorld = leftEvaluation.PointWorld;
+    result.LeftIncidentQuery = leftEvaluation.IncidentQuery;
+    result.LeftSensorQuery = leftEvaluation.SensorQuery;
+
+    EdgeEvaluation rightEvaluation;
+    evaluateEdge(
+        {
+            .SourceId = SINGLE_SLIT_SOURCE_RIGHT_SCREEN,
+            .ExpectedXWorld = static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
+        },
+        rightEvaluation);
+    result.RightMakeStatus = rightEvaluation.MakeStatus;
+    result.IsRightDiffracting = rightEvaluation.IsDiffracting;
+    result.RightField = rightEvaluation.Field;
+    result.RightPointWorld = rightEvaluation.PointWorld;
+    result.RightIncidentQuery = rightEvaluation.IncidentQuery;
+    result.RightSensorQuery = rightEvaluation.SensorQuery;
 
     if (result.HasFailed == false)
     {
