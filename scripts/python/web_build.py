@@ -61,7 +61,11 @@ def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
             if flag == "-o":
                 index += 2
                 continue
-            if flag not in ("-c", entry["file"]) and not flag.startswith("--use-port="):
+            if flag == "-sWASM_WORKERS=1":
+                # em++ 4.0.23 expands this driver setting before calling Clang.
+                flags.extend(("-matomics", "-mbulk-memory", "-D__EMSCRIPTEN_SHARED_MEMORY__=1",
+                              "-D__EMSCRIPTEN_WASM_WORKERS__=1"))
+            elif flag not in ("-c", entry["file"]) and not flag.startswith("--use-port="):
                 flags.append(flag)
             index += 1
         # Thanks to LLVM contributors, Clang 19 Release Notes, C++ language

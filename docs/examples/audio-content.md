@@ -104,7 +104,9 @@ python3 generate_fixtures.py out/flac --flac
 ```
 
 The optional FLAC fixture generation uses host `ffmpeg`; playback has no ffmpeg
-dependency. Runtime MIDI/tracker playback and browser content acquisition remain later milestones.
+dependency. Runtime MIDI/tracker playback remains a later milestone.
+To exercise packaged sound and music in Chromium or Firefox, follow the
+[browser audio example](../development/audio-content-evidence.md#c8-browser-content-playback).
 
 ## Qualify point-source stereo from a clean package
 
