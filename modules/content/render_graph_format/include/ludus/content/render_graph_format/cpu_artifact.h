@@ -13,7 +13,7 @@
 /// record in this header uses fixed-width integers with no pointers, standard
 /// library types or exceptions so host dispatch can validate bounds and layout
 /// digests independently of compiler reflection. See
-/// docs/architecture/render-graph-authoring.md#admission-and-native-boundary.
+/// docs/architecture/render-graph-authoring.md, "Admission and native boundary".
 namespace ludus::content::render_graph_format
 {
 /// Version of the CPU artifact package metadata schema (`plan.json`).
