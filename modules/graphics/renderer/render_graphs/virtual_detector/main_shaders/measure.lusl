@@ -1,0 +1,16 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// Pass 1 of 3: one work item per field sample of the scene's virtual detector. It reads no view, so the samples and
+// their values do not depend on the camera. At most nine visibility queries.
+float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                                in MeasureDetectorSampleResources resources)
+{
+    SceneDetectorSample measured =
+        MeasureSceneDetectorSample(scene = scene, queries <=> queries, sampleIndex = launch.WorkItemIndex);
+    DetectorSampleRecord record = 0;
+    record.Fields = asuint(measured.Fields);
+    record.Header = measured.Header;
+    resources.Samples.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}

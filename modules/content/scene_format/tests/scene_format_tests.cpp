@@ -419,11 +419,17 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_20) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_21) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_22) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_22 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_23) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_23 + 1) == false);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_22) == true);
     CHECK(format::HasAnalyticSurfaces(format::VERSION_20) == false);
     CHECK(format::HasAnalyticSurfaces(format::VERSION_21) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_20, format::ANALYTIC_PLANE) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_21, format::ANALYTIC_PLANE) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_22, format::ANALYTIC_HALF_PLANE) == false);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE) == true);
+    CHECK(format::IsAnalyticSurfaceKind(format::VERSION_23, format::ANALYTIC_HALF_PLANE + 1) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_17, format::EMISSION_DISPLAY_ONLY, 0, true) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 0, true) == true);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 1, true) == false);

@@ -1,7 +1,7 @@
 {
   "id": "analyticSurface",
   "label": "Analytic Surface",
-  "help": "Exact sphere or unbounded plane without a mesh. The Transform places it: a sphere's radius is its scale, and a plane faces its local +Z. Only render graphs that trace rays with the Analytic scene query provider draw it; raster graphs omit it, and it does not collide in Play.",
+  "help": "Exact sphere, unbounded plane or half-plane without a mesh. The Transform places it: a sphere's radius is its scale, a plane faces its local +Z, and a half-plane covers local X ≥ 0 with its edge on local Y. Only render graphs that trace rays with the Analytic scene query provider draw it; raster graphs omit it, and it does not collide in Play.",
   "required": false,
   "properties": [
     {
@@ -10,10 +10,11 @@
       "type": "enum",
       "choices": [
         "sphere",
-        "plane"
+        "plane",
+        "halfPlane"
       ],
       "default": "sphere",
-      "help": "Sphere: scale is the radius. Plane: unbounded, through the Transform's origin.",
+      "help": "Sphere: scale is the radius. Plane: unbounded, through the Transform's origin. Half Plane: the part of that plane at local X ≥ 0; its edge has no end.",
       "unit": ""
     },
     {

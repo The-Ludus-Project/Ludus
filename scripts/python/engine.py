@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import contextlib
 import difflib
 import hashlib
+import itertools
 import json
 import os
 import platform
@@ -2173,6 +2174,21 @@ def command_install_hooks(args: argparse.Namespace) -> int:
     return 0
 
 
+# Keeps a formatting check from taking over a shared workstation; hosted runners have four cores.
+MAX_FORMAT_WORKERS = 8
+
+
+def format_file(path: Path, clang_format: str) -> tuple[str, str, str | None]:
+    """Return a file's source, its formatted text and the error that prevented formatting."""
+    source = path.read_text(encoding="utf-8")
+    try:
+        return source, format_source(source, path, clang_format), None
+    except subprocess.CalledProcessError as exc:
+        return source, source, f"{path}: {exc.stderr or exc}"
+    except FormattingError as exc:
+        return source, source, str(exc)
+
+
 def run_format_check(root: Path, *, fix: bool) -> None:
     versions = load_tool_versions(root)
     clang_format = find_system_tool(root, "clang-format", versions)
@@ -2182,14 +2198,17 @@ def run_format_check(root: Path, *, fix: bool) -> None:
         return
 
     failures = []
-    for path in files:
-        source = path.read_text(encoding="utf-8")
-        try:
-            formatted = format_source(source, path, clang_format)
-        except subprocess.CalledProcessError as exc:
-            raise EngineError(exc.stderr) from exc
-        except FormattingError as exc:
-            raise EngineError(str(exc)) from exc
+    # Processes rather than threads: a third of the time is Python's own token checks.
+    # Results keep the order of the files, so the diff reads the same as a serial run's.
+    workers = min(os.cpu_count() or 1, MAX_FORMAT_WORKERS, len(files))
+    if workers == 1:
+        results = [format_file(path, clang_format) for path in files]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(format_file, files, itertools.repeat(clang_format), chunksize=8))
+    for path, (source, formatted, error) in zip(files, results, strict=True):
+        if error is not None:
+            raise EngineError(error)
         if source == formatted:
             continue
         if fix:

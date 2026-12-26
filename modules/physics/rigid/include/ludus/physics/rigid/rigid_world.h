@@ -734,9 +734,10 @@ private:
     /// One island's span of manifolds in traversal order.
     struct IslandRecord final
     {
-        uint32 FirstManifold = 0; ///< Index of the island's first manifold.
-        uint32 ManifoldCount = 0; ///< Manifolds of the island.
-        uint32 BodyCount = 0;     ///< Dynamic bodies of the island.
+        uint32 FirstManifold = 0;       ///< Index of the island's first manifold.
+        uint32 ManifoldCount = 0;       ///< Manifolds of the island.
+        uint32 BodyCount = 0;           ///< Dynamic bodies of the island.
+        uint32 ImpactManifoldCount = 0; ///< Manifolds approaching contact without cached support this tick.
     };
 
     /// Motion of one continuous body during one substep: constant velocity and angular velocity from a start state.

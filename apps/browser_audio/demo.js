@@ -3,7 +3,6 @@ const ready = 1;
 const stopping = 4;
 const failed = 5;
 const [ok, pending] = [0, 1];
-const sounds = ['music.wav', 'effect.flac'];
 const causes = ['Waiting for start', 'Out of range', 'Muted by user', 'Below threshold', 'Group quota',
   'Global budget', 'Waiting for fade slot', 'Stopping', 'Stream starved'];
 const options = new URLSearchParams(location.search);
@@ -27,73 +26,110 @@ function statusName(status) {
   return engine.UTF8ToString(engine._DescribeStatus(status));
 }
 
-async function copyEncoded(response, limit) {
-  if (!response.ok) throw new Error(`Fetch returned HTTP ${response.status}. Check that the clip is deployed.`);
-  if (!response.body) throw new Error('Response did not include an encoded audio body.');
-  const length = Number(response.headers.get('content-length'));
-  if (length > limit) throw new Error('Clip exceeds the browser encoded limit. Use a shorter export.');
+// Copy directly into one bounded Wasm staging buffer, including when the
+// response is compressed or has no declared length. The consumer borrows it
+// synchronously and the decoder takes its own copy before returning Pending.
+async function readResource(path, limit, controller, consume) {
+  const url = path.split('/').map(encodeURIComponent).join('/');
+  const response = await fetch(url, { signal: controller.signal, mode: 'same-origin', redirect: 'error' });
+  if (!response.ok || !response.body) {
+    controller.abort();
+    throw new Error(`Fetch returned HTTP ${response.status} for ${path}. Deploy the complete audio package.`);
+  }
   const reader = response.body.getReader();
-  const chunks = [];
+  const length = Number(response.headers.get('content-length'));
+  const tooLarge = () => new Error(`${path} exceeds ${limit} bytes. Use a smaller export.`);
+  let pointer = 0;
+  let capacity = 0;
   let size = 0;
   try {
+    if (length > limit) throw tooLarge();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.length > limit - size) {
-        throw new Error('Clip exceeds the browser encoded limit. Use a shorter export.');
+      if (value.length > limit - size) throw tooLarge();
+      if (size + value.length > capacity) {
+        capacity = Math.min(limit, Math.max(length || 0, size + value.length, capacity * 2));
+        const next = engine._realloc(pointer, capacity);
+        if (!next) throw new Error(`Cannot allocate ${capacity} bytes for ${path}. Close audio and retry.`);
+        pointer = next;
       }
-      chunks.push(value);
+      engine.HEAPU8.set(value, pointer + size);
       size += value.length;
     }
+    if (!size) throw new Error(`${path} is empty. Redeploy the audio package.`);
+    return consume(pointer, size);
   } finally {
-    await reader.cancel();
+    if (pointer) engine._free(pointer);
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  const pointer = engine._malloc(size);
-  if (!pointer || !size) {
-    if (pointer) engine._free(pointer);
-    throw new Error('The clip is empty or the encoded buffer could not be allocated.');
-  }
-  let offset = pointer;
-  for (const bytes of chunks) {
-    engine.HEAPU8.set(bytes, offset);
-    offset += bytes.length;
-  }
-  return { pointer, size };
 }
 
-async function prepare(index, url = sounds[index], isStream = false) {
-  if (pendingFetch) throw new Error('A clip is already being prepared.');
+const acquisitions = [];
+async function prepare(index, isStream = false) {
+  if (pendingFetch) throw new Error('A clip is already being prepared. Wait for it to finish.');
   const generation = engine._GetAudioGeneration();
   const sourceGeneration = ++nextSource;
   const controller = new AbortController();
   pendingFetch = controller;
-  const verifyCurrent = () => {
-    if (controller.signal.aborted || generation !== engine._GetAudioGeneration()) {
+  const started = performance.now();
+  let downloadBytes = 0;
+  let encodedBytes = 0;
+  let peakBreak = 0;
+  function sampleMemory() {
+    if (!isTesting) return;
+    const address = engine._emscripten_get_sbrk_ptr();
+    peakBreak = Math.max(peakBreak, Atomics.load(new Uint32Array(engine.HEAPU8.buffer, address, 1), 0));
+  }
+  function verifyCurrent() {
+    if (pendingFetch !== controller || generation !== engine._GetAudioGeneration()) {
       throw new Error('Clip preparation was cancelled.');
     }
-  };
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    const { pointer, size } = await copyEncoded(response, engine._GetEncodedLimit());
-    try {
+  }
+  function readDocument(path, resolve) {
+    return readResource(path, engine._GetDocumentLimit(), controller, (pointer, size) => {
       verifyCurrent();
-      const status = isStream ? engine._BeginStream(pointer, size) : engine._BeginClip(pointer, size, url.endsWith('.flac'));
-      if (status !== pending) throw new Error(statusName(status));
-    } finally {
-      engine._free(pointer);
-    }
+      downloadBytes += size;
+      const result = resolve(pointer, size);
+      sampleMemory();
+      if (!result) throw new Error(`Invalid ${path}. Check v1 IDs, routing and source references, then retry.`);
+      return engine.UTF8ToString(result);
+    });
+  }
+  try {
+    const definition = await readDocument('catalog.json', (pointer, size) => engine._ReadCatalog(pointer, size, index));
+    const source = await readDocument(definition, engine._ReadDefinition);
+    await readResource(source, engine._GetEncodedLimit(), controller, (pointer, size) => {
+      verifyCurrent();
+      encodedBytes = size;
+      const status = isStream ? engine._BeginStream(pointer, size) : engine._BeginClip(pointer, size);
+      sampleMemory();
+      if (status !== pending) throw new Error(`${statusName(status)} for ${source}. Check audio readiness and retry.`);
+    });
     for (;;) {
       await new Promise(resolve => setTimeout(resolve, 8));
       verifyCurrent();
       const status = isStream ? engine._PollStream() : engine._PollClip(index);
+      sampleMemory();
       if (status === pending) continue;
-      if (status !== ok) throw new Error(statusName(status));
+      if (status !== ok) throw new Error(`${statusName(status)} for ${source}. Check its encoding and loop bounds.`);
       if (!isStream) sourceGenerations[index] = sourceGeneration;
+      if (isTesting) acquisitions.push({generation, sourceGeneration, definition, source, isStream,
+        downloadBytes: downloadBytes + encodedBytes, encodedBytes, readyMs: performance.now() - started,
+        residentBytes: engine._GetResidentBytes(), ringBytes: engine._GetRingBytes(),
+        sampledPeakBreakBytes: peakBreak, wasmBytes: engine.HEAPU8.byteLength});
       return sourceGeneration;
     }
+  } catch (error) {
+    verifyCurrent();
+    if (error instanceof TypeError) throw new Error('Audio download failed. Check the connection and package location, then retry.');
+    throw error;
   } finally {
-    if (pendingFetch === controller) pendingFetch = undefined;
+    if (pendingFetch === controller) {
+      engine._ClearCandidate();
+      pendingFetch = undefined;
+    }
   }
 }
 
@@ -110,6 +146,7 @@ function start(event) {
 
 function close() {
   pendingFetch?.abort();
+  engine._ClearCandidate();
   pendingFetch = undefined;
   engine._CloseAudio();
 }
@@ -219,7 +256,7 @@ if (!globalThis.crossOriginIsolated || !globalThis.isSecureContext || typeof Aud
       byId('effect').onclick = () => play(1);
       byId('stream').onclick = async () => {
         try {
-          await prepare(0, sounds[0], true);
+          await prepare(0, true);
           showAction(statusName(engine._PlayPreparedStream()));
         } catch (error) {
           showAction(error.message);
@@ -240,7 +277,7 @@ if (!globalThis.crossOriginIsolated || !globalThis.isSecureContext || typeof Aud
       causes.forEach((name, bit) => byId('filter').add(new Option(name, 1 << bit)));
       if (isTesting) {
         globalThis.audioEvidence = {
-          engine, events, prepare, sourceGenerations,
+          engine, events, prepare, sourceGenerations, acquisitions,
           suspend: fixture.suspend,
           failAfterBoot: () => { faultAfterBoot = true; },
           releaseLateBoot: () => releaseLateBoot?.(),
@@ -255,11 +292,11 @@ if (!globalThis.crossOriginIsolated || !globalThis.isSecureContext || typeof Aud
             else Atomics.and(probe, 0, ~1);
           },
           holdNextPublication() { Atomics.or(contexts.get(reportGeneration).commandProbe, 0, 2); },
-          publishGains: (count, value, isMusic = true) => statusName(engine._SetProbeGains(count, value, isMusic)),
+          publishGains: (count, value, isMusic = true) => statusName(engine._SetProbeGains(count, isMusic ? 0 : 1, value)),
           appliedCommands: () => engine._GetAppliedCommands(),
           commandRoom: () => engine._GetCommandRoom(),
           commandCapacity: () => engine._GetCommandCapacity(),
-          prepareStream: () => prepare(0, sounds[0], true),
+          prepareStream: () => prepare(0, true),
           playStream: () => statusName(engine._PlayPreparedStream()),
           starvations: () => engine._GetStreamStarvations(),
           loadMaximumVoices: () => statusName(engine._OpenStackLoad()),

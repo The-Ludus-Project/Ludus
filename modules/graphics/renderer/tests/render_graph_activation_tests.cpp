@@ -2414,6 +2414,19 @@ TEST_CASE("RG3 version 38 packages append the World-feature tables in slot order
         CHECK(programs.RayCompute.Bindings[count - 1].Kind == rhi::RasterBindingKind::StorageRead);
         CHECK(programs.RayCompute.Bindings[count - 1].MinSize == LUDUS_GPU_PREVIEW_VECTOR_BYTES);
     }
+    // A provider cooked before half-planes keeps serving spheres and planes, and says that it cannot serve them.
+    for (const bool hasHalfPlanes : {false, true})
+    {
+        const uint32 bits = format::SCENE_RESOURCE_ANALYTIC_QUERIES |
+                            (hasHalfPlanes == true ? format::SCENE_RESOURCE_HALF_PLANE_QUERIES : 0U);
+        renderer::RenderGraphPackage analytic;
+        const Array<uint8> analyticBytes = MakeRayPackageBytes(format::StageRole::SceneRayCompute, bits);
+        REQUIRE(analytic.Decode({analyticBytes.GetData(), analyticBytes.GetSize()}) ==
+                renderer::RenderGraphPackageStatus::Ready);
+        const renderer::RenderGraphPrograms programs = analytic.GetPrograms({}, {});
+        CHECK(programs.HasAnalyticQueries == true);
+        CHECK(programs.HasHalfPlaneQueries == hasHalfPlanes);
+    }
     // Earlier generations never carry the World-feature bits.
     PackageOptions earlier;
     earlier.Version = format::DEFERRED_SURFACE_CHART_GBUFFER_PACKAGE_VERSION;

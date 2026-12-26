@@ -38,6 +38,9 @@ enum class PlayProgressStage : foundation::uint8
 /// Whether the stage comes before the PlayWorld job starts: Stop and Cancel retire it without a job to cancel.
 [[nodiscard]] bool IsPlayWaitStage(PlayProgressStage stage) noexcept;
 
+/// Movement, jump and look instructions for the built-in player's physical bindings.
+[[nodiscard]] QString DescribePlayControls(bool isInViewport);
+
 /// What the Play notice says at stage, naming what happens.
 /// @param world The Starting World's display name.
 /// @param spawn The First Person Player's display name; read by CheckingSpawn only.
@@ -77,6 +80,8 @@ public:
 Q_SIGNALS:
     /// The author chose Cancel or Stop on the notice.
     void StopRequested();
+    /// The notice finished updating, including dismissal on cancellation, failure or Stop.
+    void StageShown(PlayProgressStage stage, bool isInViewport);
 
 private:
     QLabel* mText;

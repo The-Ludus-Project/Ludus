@@ -2,6 +2,7 @@
 #include "ambience_zone_playback.h"
 #include "input_trial.h"
 #include "player_ambience_listener.h"
+#include "player_bindings.h"
 #include "player_capture.h"
 #include "player_device.h"
 #include "player_graph_selection.h"
@@ -134,9 +135,9 @@ void Record(void* context, const input::KeyboardRecord& record) noexcept
     controls.IsDown[index] = isPressed;
     if (isPressed == true)
     {
-        controls.ShouldJump |= record.PhysicalKey == input::Key::Space;
-        controls.ShouldCapture |= record.PhysicalKey == input::Key::Enter;
-        controls.ShouldRelease |= record.PhysicalKey == input::Key::Escape;
+        controls.ShouldJump |= record.PhysicalKey == bindings::JUMP;
+        controls.ShouldCapture |= record.PhysicalKey == bindings::CAPTURE;
+        controls.ShouldRelease |= record.PhysicalKey == bindings::RELEASE;
     }
 }
 void ResetControls(void* context, input::ResetReason reason, const input::FocusBaseline& baseline) noexcept
@@ -212,8 +213,8 @@ void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::Relativ
                    });
         }
     };
-    drive(input::Key::KeyW, walk.IsForwardDown);
-    drive(input::Key::Space, walk.IsJumpDown);
+    drive(bindings::FORWARD, walk.IsForwardDown);
+    drive(bindings::JUMP, walk.IsJumpDown);
     drive(input::Key::KeyE, walk.IsInteractDown);
     outMotion = walk.Look;
 }
@@ -334,10 +335,10 @@ void DrivePickupFixture(Controls& inoutControls, uint32 frame) noexcept
     constexpr uint32 COLLECT = 17;
     constexpr uint32 ENTER = 21;
     constexpr uint32 EXIT = 25;
-    inoutControls.IsDown[static_cast<usize>(input::Key::KeyW)] =
+    inoutControls.IsDown[static_cast<usize>(bindings::FORWARD)] =
         (frame >= APPROACH && frame < RETREAT) || (frame >= RETURN && frame < STOP);
-    inoutControls.IsDown[static_cast<usize>(input::Key::KeyS)] = frame >= RETREAT && frame < RETURN;
-    inoutControls.IsDown[static_cast<usize>(input::Key::KeyD)] = frame > COLLECT && frame < ENTER;
+    inoutControls.IsDown[static_cast<usize>(bindings::BACKWARD)] = frame >= RETREAT && frame < RETURN;
+    inoutControls.IsDown[static_cast<usize>(bindings::RIGHT)] = frame > COLLECT && frame < ENTER;
     if (frame == 1 || frame == COLLECT || frame == ENTER || frame == EXIT)
     {
         Record(&inoutControls, { .PhysicalKey = input::Key::KeyE });
@@ -358,8 +359,8 @@ void DriveRouteFixture(Controls& inoutControls, uint32 frame) noexcept
     constexpr uint32 WALK_START = 4;
     constexpr uint32 WALK_END = 16;
     constexpr uint32 STRAFE_START = 24;
-    inoutControls.IsDown[static_cast<usize>(input::Key::KeyW)] = frame >= WALK_START && frame < WALK_END;
-    inoutControls.IsDown[static_cast<usize>(input::Key::KeyD)] = frame >= STRAFE_START;
+    inoutControls.IsDown[static_cast<usize>(bindings::FORWARD)] = frame >= WALK_START && frame < WALK_END;
+    inoutControls.IsDown[static_cast<usize>(bindings::RIGHT)] = frame >= STRAFE_START;
     if (frame == OUT_OF_RANGE_PRESS || frame == ROUTE_FIXTURE_FIRST_DOOR || frame == ROUTE_FIXTURE_RETURN_DOOR)
     {
         Record(&inoutControls, { .PhysicalKey = input::Key::KeyE });
@@ -802,15 +803,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         else if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
         {
-            controls.IsDown[static_cast<usize>(input::Key::KeyW)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
-            controls.IsDown[static_cast<usize>(input::Key::KeyD)] = frames >= FIXTURE_WALK_FRAMES;
+            controls.IsDown[static_cast<usize>(bindings::FORWARD)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
+            controls.IsDown[static_cast<usize>(bindings::RIGHT)] = frames >= FIXTURE_WALK_FRAMES;
             controls.ShouldJump = frames == FIXTURE_JUMP_FRAME;
             motion.Horizontal = frames == FIXTURE_LOOK_FRAME ? 1 : 0;
             if (shouldVerifyBehavior == true)
             {
                 if (frames <= SECOND_INTERACT_FRAME)
                 {
-                    controls.IsDown[static_cast<usize>(input::Key::KeyW)] = false;
+                    controls.IsDown[static_cast<usize>(bindings::FORWARD)] = false;
                     controls.ShouldJump = false;
                 }
                 if (frames == FIRST_INTERACT_FRAME || frames == SECOND_INTERACT_FRAME || frames == FIXTURE_LOOK_FRAME ||
@@ -840,8 +841,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                        static_cast<float32>(controls.IsDown[static_cast<usize>(negative)]);
             };
             TrialInput sample{motion,
-                              axis(input::Key::KeyW, input::Key::KeyS),
-                              axis(input::Key::KeyD, input::Key::KeyA)};
+                              axis(bindings::FORWARD, bindings::BACKWARD),
+                              axis(bindings::RIGHT, bindings::LEFT)};
             if (isTrial == true)
             {
                 sample = gTrial.Sample(sample, inputStep + 1);
@@ -1172,6 +1173,14 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
             // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
+            LUDUS_LOG_INFO(LOG_PLAYER,
+                           "Starting pose at {} eye {} {} {} yaw {} pitch {}",
+                           world.Spawn.Entity,
+                           world.EyeWorld.X,
+                           world.EyeWorld.Y,
+                           world.EyeWorld.Z,
+                           world.Aim.Yaw,
+                           world.Aim.Pitch);
             LUDUS_LOG_TEXT(LOG_PLAYER, Info, "World ready. WASD moves and Space jumps.");
             static_cast<void>(logging::LogSystem::Flush());
             if (native.System == platform::WindowSystem::Cocoa)

@@ -58,10 +58,14 @@ bool IntersectSurface(const AnalyticSurface& surface,
         return distance >= ray.MinimumDistanceWorld && distance <= maximumWorld;
     };
     float64 distance = 0;
-    if (surface.Kind == AnalyticSurfaceKind::Plane)
+    if (surface.Kind != AnalyticSurfaceKind::Sphere)
     {
         distance = -origin.Z / direction.Z;
         if (direction.Z == 0 || isInside(distance) == false)
+        {
+            return false;
+        }
+        if (surface.Kind == AnalyticSurfaceKind::HalfPlane && origin.X + direction.X * distance < 0)
         {
             return false;
         }
@@ -88,7 +92,7 @@ bool IntersectSurface(const AnalyticSurface& surface,
     }
     // The outward world normal is the gradient of the local implicit function, a cofactor product up to its sign.
     const Vector3d local = origin + direction * distance;
-    const Vector3d gradient = surface.Kind == AnalyticSurfaceKind::Plane ? Vector3d{0, 0, 1} : local;
+    const Vector3d gradient = surface.Kind != AnalyticSurfaceKind::Sphere ? Vector3d{0, 0, 1} : local;
     const Vector3d x = ToDouble(surface.ShapeToWorld.Columns[0]);
     const Vector3d y = ToDouble(surface.ShapeToWorld.Columns[1]);
     const Vector3d z = ToDouble(surface.ShapeToWorld.Columns[2]);

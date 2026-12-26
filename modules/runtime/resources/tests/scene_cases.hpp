@@ -545,6 +545,7 @@ struct SurfaceFixture final
     uint32 Address = sceneFormat::ADDRESS_REPEAT;
     float32 CliffRepeatMetres = 0;
     const TerrainFixture* TerrainOrNull = nullptr;
+    bool HasEmptyAnalyticTrailer = true; ///< Version 22 on: end with zero analytic surfaces.
 };
 /// Two 1x1 textures, one material using them and one tangent-framed triangle (version 6).
 Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
@@ -692,9 +693,9 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     {
         writeNumber(value);
     }
-    if (fixture.Version >= sceneFormat::VERSION_22)
+    if (fixture.Version >= sceneFormat::VERSION_22 && fixture.HasEmptyAnalyticTrailer == true)
     {
-        writeInteger(0); // No analytic surfaces.
+        writeInteger(0);
     }
     return bytes;
 }
@@ -850,6 +851,7 @@ namespace
 /// Trailer of a version 21 bundle: a sphere and a plane that use the fixture's only material.
 struct AnalyticTrailerFixture final
 {
+    uint32 Version = sceneFormat::VERSION_21;
     uint32 Count = 2;
     uint64 SphereSourceId = 71;
     uint32 SphereKind = sceneFormat::ANALYTIC_SPHERE;
@@ -861,7 +863,8 @@ constexpr uint64 PLANE_SOURCE_ID = 72;
 Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
 {
     SurfaceFixture base;
-    base.Version = sceneFormat::VERSION_21;
+    base.Version = fixture.Version;
+    base.HasEmptyAnalyticTrailer = false;
     Array<uint8> bytes = MakeSurfaceFixture(base);
     const auto writeInteger = [&](uint32 value) {
         const usize offset = bytes.GetSize();
@@ -890,7 +893,7 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
     return bytes;
 }
 } // namespace
-TEST_CASE("Cooked v21 carries analytic spheres and unbounded planes and rejects invalid ones atomically",
+TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones atomically",
           "[resources][scene][analytic-surface]")
 {
     const Array<uint8> bytes = MakeAnalyticFixture();
@@ -923,6 +926,18 @@ TEST_CASE("Cooked v21 carries analytic spheres and unbounded planes and rejects 
           AnalyticTrailerFixture{ .SphereSourceId = 1 },
           AnalyticTrailerFixture{ .SphereKind = 0 },
           AnalyticTrailerFixture{ .SphereKind = sceneFormat::ANALYTIC_PLANE + 1 },
+          // A half-plane needs version 23, so that an older reader rejects the bundle by its version.
+          AnalyticTrailerFixture{ .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE },
+          AnalyticTrailerFixture
+          {
+              .Version = sceneFormat::VERSION_22,
+              .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE,
+          },
+          AnalyticTrailerFixture
+          {
+              .Version = sceneFormat::VERSION_23,
+              .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE + 1,
+          },
           AnalyticTrailerFixture{ .SphereMaterial = 1 },
           AnalyticTrailerFixture{ .SphereRadius = 0 },
           AnalyticTrailerFixture{ .SphereRadius = std::numeric_limits<float32>::infinity() },
@@ -932,6 +947,12 @@ TEST_CASE("Cooked v21 carries analytic spheres and unbounded planes and rejects 
         REQUIRE(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
         REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
     }
+
+    const Array<uint8> halfPlane =
+        MakeAnalyticFixture({ .Version = sceneFormat::VERSION_23, .SphereKind = sceneFormat::ANALYTIC_HALF_PLANE });
+    REQUIRE(r::SceneDefinition::Decode(halfPlane.GetData(), halfPlane.GetSize(), scene) == r::Status::Ok);
+    CHECK(scene.AnalyticSurfaces[0].Kind == r::SceneAnalyticSurfaceKind::HalfPlane);
+    CHECK(scene.AnalyticSurfaces[1].Kind == r::SceneAnalyticSurfaceKind::Plane);
 
     // A mirrored transform is invertible, so it is valid.
     const Array<uint8> mirrored = MakeAnalyticFixture({ .SphereRadius = -2 });

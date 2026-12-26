@@ -89,8 +89,12 @@ def bind(reflection, entry, width, resources):
     return globals_type(*arguments)
 
 
-def invoke(compiler, source, entry, resources, *, width=1, ranges=((0, 1),), target='host-callable'):
-    """Compile a trusted kernel in a fresh directory, check reflection, then execute X group ranges."""
+def invoke(compiler, source, entry, resources, *, width=1, ranges=((0, 1),), target='shader-sharedlib'):
+    """Compile a trusted kernel in a fresh directory, check reflection, then execute X group ranges.
+
+    `shader-sharedlib` always writes a library file. `host-callable` compiles in memory whenever
+    slangc can load its bundled LLVM, and then has no file to write (error 98).
+    """
     # These fixtures either address one record per lane or compact four candidates in one invocation.
     # Check the whole launch before the first write, including disjoint ranges with a nonzero base.
     capacity = min(len(storage) for storage, access in resources.values() if access != 'constant')

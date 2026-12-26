@@ -1547,6 +1547,105 @@ batch **Verify Play in the World viewport** check runs it with the other
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[first-play-fixture]'
 ```
 
+### Run a first-Play study
+
+Use the [first-Play study](https://github.com/The-Ludus-Project/Ludus/issues/2784)
+to check whether an author can recover, take control and get back to editing.
+Build both `ludus_editor` and `ludus_editor_tests` on macOS with native Metal
+preview. Run from the checkout in a desktop session.
+
+```sh
+export QT_QPA_PLATFORM=cocoa
+tests=out/build/macos-clang-development/apps/editor/ludus_editor_tests
+"$tests" '[first-play-retry]'
+LUDUS_FIRST_PLAY_STUDY=recovery "$tests" '[.first-play-author]'
+```
+
+The `[first-play-retry]` case runs the automated comparison. It opens
+two fresh copies of the fixture, checks the saved files around a blocked Play,
+recovers through the saved and one-time choices, and compares the saved edit
+and first displayed player poses with and without a cancellation. It also
+checks a forward press against the red gate in viewport screenshots, the warm
+start, Cancel, a forced preparation error and the editor view after Stop.
+
+The `[.first-play-author]` case opens a disposable project in the real editor. Close the window to
+finish a session. Copy any observations you need before closing it. The harness
+discards the project and prints notice stages and Controls clicks with elapsed
+milliseconds. It records no participant answers. Choose the variant before
+starting each new session.
+
+| `LUDUS_FIRST_PLAY_STUDY` | Starting state |
+| --- | --- |
+| `recovery` | No saved start. Play opens Set Up Play. |
+| `baseline` | Entrance saved. The snapshot step waits eight extra seconds. |
+| `controls` | Same as baseline, with an optional Controls button during startup. |
+| `warm` | Entrance saved, Controls available, no extra wait. Repeat Play after Stop. |
+| `failure` | Same as controls, with a forced preparation failure. |
+
+Only the test harness adds the reference. Both the reference and the usual
+handoff read the built-in player's physical bindings. The delay runs in the
+preparation child so the editor still accepts Cancel.
+
+![The optional Controls reference open beside Cancel while Play prepares the first-play snapshot](../assets/editor/first-play-controls.png)
+
+The Linux Qt notice test above shows the viewport bindings. To capture the
+same strip, set `LUDUS_EDITOR_LAYOUT_CAPTURE` to an output file prefix and
+run `[first-play-study]`. Use the Metal session for movement and Stop.
+
+![Set Up Play with Doorway selected, Show in World, Set Up and Play and Cancel](../assets/editor/first-play-doorway.png)
+
+In this fixture, **Show in World** previews Doorway without saving a start.
+The selector lists both spawns. The collision check runs after setup.
+
+#### Facilitator's run sheet
+
+Keep the prompts separate from the expected outcomes below. Use a fresh
+first-time author for each slow-start comparison so practice with the keys
+cannot explain the second result. Give both groups the same goal, “Start
+playing, walk up to the red gate and stop playing.” Record whether the author
+opened Controls, needed a hint, or lost time between the controllable frame
+and first movement. Record the first key and visible movement separately.
+Check the warm start, early Cancel, failure and handoff with Controls open.
+Keep the reference only if it improves the slow handoff without hiding Cancel
+or the repair, intercepting input or requiring another action.
+
+For recovery, include a clear **Entrance** run. Then start at **Doorway** and
+ask the author to play without moving anything in the World. Walk the steps
+in order once, then explore the controls on a fresh copy. At selection,
+rejection and recovery, record the goal, the first visible cue, which action
+the author recognized, and how they explained its result. Ask what will
+persist before they continue.
+
+- **Set Up & Play** saves the choice before the collision check. For the
+  rejected-launch comparison, save **Doorway** in **Play Settings** first.
+  Compare the World, `ludus.project.json` and `ludus.start.json` immediately
+  before Play and after dismissing the repair.
+- **Cancel** leaves the saved start alone. **Show in World** selects Doorway.
+  Neither changes geometry. Changing the start to Entrance in **Play Settings**
+  persists. Selecting Entrance and using **Play From Selected Spawn** leaves
+  Doorway as the project start. Check the launched spawn and the camera and
+  selection after Stop.
+- For retry, use two fresh `baseline` sessions. Move Entrance to eye position
+  (2, 1.6, 1) metres and use **Save and Play**. Finish one normally. In the
+  other, cancel during **preparing a snapshot** after the save. Ask the author
+  to reach the same view without giving a hint. Record the first action,
+  repeated edits or saves, and the cue they used to judge what was on disk.
+  Check that no player started on Cancel, the moved spawn remains saved and
+  Output's starting eye, yaw and pitch match the uninterrupted run.
+
+After **each** run ask separately, “Which moment caused the most friction?”
+and “What, if anything, made you want to keep editing this World?” Record
+each answer or “no answer” alongside the observed failure, help, recovery,
+first movement, Stop and any specific edit proposed. If useful, move the Gate
+and replay. Keep participant notes private and report anonymized observations.
+
+If authors repeatedly misunderstand a repair, capture that editor state and
+one proposed wording change. Have a peer choose actions and predict what
+will persist. Advance the captures only on their choices, including Cancel,
+while a second observer notes the first action, surprises and help. Replay the
+chosen revision on Metal against the same file, spawn and Stop checks before
+submitting the wording separately.
+
 ## Walk a route without a participant
 
 The macOS player can walk an authored route through its own controls and report

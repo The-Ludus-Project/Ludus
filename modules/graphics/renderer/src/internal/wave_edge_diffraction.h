@@ -183,6 +183,9 @@ struct UtdEdge final
     /// The faces are perfect conductors: the field adds Kouyoumjian and Pathak's reflection shadow-boundary terms,
     /// tapered at their boundaries, as UtdEdgeField::ReflectionField. False is the absorbing edge.
     bool IsConducting = false;
+    /// The edge is the whole line through BeginWorld and EndWorld: it has no ends, so every diffraction point lies on
+    /// it. False is the segment between them, whose end (corner) diffraction is omitted.
+    bool IsUnbounded = false;
 };
 /// The stigmatic connection whose UTD diffraction by an edge matches, paraxially, the astigmatic leg's
 /// (render-graph-authoring.md, "Astigmatic relays"). For a single edge (isSingleEdge) with transverse direction e,
@@ -209,8 +212,17 @@ struct UtdEdgeField final
     WaveField ReflectionField{};
     /// Diffraction point on the edge, where incident and diffracted rays make equal angles with the edge.
     math::Vector3d PointWorld{};
-    /// The edge diffracts this connection: the point lies inside the segment, source and receiver share the
-    /// exterior, and the edge is a silhouette seen from one of them.
+    /// The receiver's angle about the edge minus the source's, in radians: the straight connection crosses a half-plane
+    /// (one face) exactly when its magnitude exceeds pi. Field's incident terms read the same angle, so a direct term
+    /// chosen by it changes on the side of the shadow boundary where Field changes sign.
+    float64 AngleDifference = 0;
+    /// Kouyoumjian and Pathak's kL: the wavenumber times the distance parameter. The coefficient is asymptotic in it
+    /// for a point source and exact at every value for a half-plane in a plane wave.
+    float64 DistanceWavenumber = 0;
+    /// Length of the diffracted path minus the direct one, in metres.
+    float64 PathDifferenceWorld = 0;
+    /// The edge diffracts this connection: the point lies inside the segment (anywhere on an unbounded edge), source
+    /// and receiver share the exterior, and the edge is a silhouette seen from one of them.
     bool IsDiffracting = false;
 };
 /// G(X) = F(X) / sqrt(X) of Kouyoumjian and Pathak's transition function F, for X >= 0. G(0) is

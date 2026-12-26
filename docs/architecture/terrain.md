@@ -504,6 +504,14 @@ miss and keeps the profile opt-in.
 | Added raster GPU p95, Intel UHD 620 Vulkan, 1280 × 720 | 5 ms, with a 33.33 ms frame |
 | Same visible footprint at four times the total area | At most 10% more raster p95 |
 
+**Accepted exception for integrated GPUs (2026-12-26).** The Intel UHD 620 missed
+the 5 ms allowance. The maintainer accepted its measured cost instead of lowering
+image quality. On integrated GPUs at 1280 × 720, the added raster GPU p95 may be at
+most the slowest measured run: 5.1 ms for planar layers, 6.7 ms for cliff and 5.9 ms
+for the default mix. The 33.33 ms frame limit still applies, and so do the other
+limits above. The 5 ms row stays as the limit declared before timing. The profile
+remains opt-in. See the [measurements](../modules/graphics/terrain.md#layered-terrain-results).
+
 | Scale | Shading input | Cost control |
 | --- | --- | --- |
 | Region | Filtered coarse tint and [generated weights](environment-generation.md#biome-rules) with artist corrections | Page by visible footprint. Share the material library across regions. |

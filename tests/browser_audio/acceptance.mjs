@@ -144,8 +144,26 @@ async function testBrowser(name, isolated, unisolated, report) {
     const rate = 48000;
     const generation = await start(rate);
     report.normal = {generation, failures, ...(await loop(generation, rate))};
-    await assert.rejects(run(() => audioEvidence.prepare(1, 'missing.wav')), /HTTP 404/);
-    await assert.rejects(run(() => audioEvidence.prepare(1, 'index.html')), /DecodeError/);
+    // Faults supplement the real package requests. Redirect a catalog entry to
+    // a genuinely missing file, then to real non-audio bytes on the same server.
+    async function rejectReplacement(path, handler, reason) {
+      await page.route(`**/${path}`, handler, {times: 1});
+      await assert.rejects(run(() => audioEvidence.prepare(0)), reason);
+      assert.equal(await run(() => audioEvidence.sourceGenerations[0]), report.normal.sourceGeneration);
+    }
+    const catalog = JSON.parse(await readFile(join(directory, 'catalog.json'), 'utf8'));
+    const theme = JSON.parse(await readFile(join(directory, 'theme.json'), 'utf8'));
+    for (const [path, reason] of [['missing.wav', /HTTP 404/], ['index.html', /DecodeError/]]) {
+      const resources = catalog.resources.map(entry => entry.id === theme.source ? {...entry, path} : entry);
+      await rejectReplacement('catalog.json', route => route.fulfill({json: {...catalog, resources}}), reason);
+    }
+    await rejectReplacement('music.wav', route => route.abort(), /download failed/);
+    for (const change of [{id: 'music/other'}, {version: 2}, {source: 'sound/impact'}, {bus: 'unknown'}]) {
+      await rejectReplacement('theme.json', route => route.fulfill({json: {...theme, ...change}}), /Invalid theme.json/);
+    }
+    const documentLimit = await run(() => audioEvidence.engine._GetDocumentLimit());
+    await rejectReplacement('catalog.json', route => route.fulfill({body: ' '.repeat(documentLimit + 1)}), /exceeds/);
+    report.rollback = {sourceGeneration: report.normal.sourceGeneration, documentLimit};
 
     const stalled = await run(generation => {
       const before = audioEvidence.capture(generation, 4800);
@@ -182,7 +200,7 @@ async function testBrowser(name, isolated, unisolated, report) {
     await waitFrames(generation, rate / 8);
     report.workerStall = {frames: afterWorker.end - beforeWorker.end, sourceGeneration,
       gaps: afterWorker.gaps - beforeWorker.gaps, tone: secondWorker,
-      recovered: checkTone(await capture(generation), {rate, channel: 'right', frequency: 880, amplitude: 0.125})};
+      recovered: checkTone(await capture(generation), {rate, channel: 'right', frequency: 880, amplitude: 0.0625})};
 
     await run(() => audioEvidence.suspend());
     await until(() => audioEvidence.state() === 2);
@@ -194,7 +212,8 @@ async function testBrowser(name, isolated, unisolated, report) {
     await until(() => audioEvidence.state() === 1);
     await waitFrames(generation, rate / 10);
     checkTone(await capture(generation), {rate});
-    report.suspension = {frozen, resumed: await run(() => audioEvidence.getFrame())};
+    report.suspension = {frozen, resumed: await run(() => audioEvidence.getFrame()),
+      effect: checkTone(await capture(generation), {rate, channel: 'right', frequency: 880, amplitude: 0.0625})};
 
     const ringStart = await run(() => {
       const capacity = audioEvidence.commandCapacity();
@@ -306,7 +325,31 @@ async function testBrowser(name, isolated, unisolated, report) {
     assert.equal(await run(() => audioEvidence.status()), 'DeviceError');
     report.partialSetup = {generation: failedGeneration, events: partialEvents.filter(item => item.generation === failedGeneration)};
 
+    const fetching = await start(rate);
+    let releaseDownload;
+    const holdDownload = new Promise(resolve => { releaseDownload = resolve; });
+    const requested = page.waitForRequest('**/effect.flac', {timeout: normalTimeout});
+    await page.route('**/effect.flac', async route => {
+      await holdDownload;
+      await route.continue();
+    }, {times: 1});
+    await run(() => {
+      globalThis.cancelledDownload = audioEvidence.prepare(1).catch(error => error.message);
+    });
+    await requested;
+    await assert.rejects(run(() => audioEvidence.prepare(0)), /already being prepared/);
+    await close();
+    assert.match(await run(() => globalThis.cancelledDownload), /cancelled/);
+    releaseDownload();
+    assert.deepEqual(await run(() => audioEvidence.sourceGenerations), [0, 0]);
+    report.pendingFetchClose = {generation: fetching, retirement: verifyRetirement(await currentEvents(), fetching)};
+
     const retiringWorker = await start(rate);
+    const retry = await run(() => audioEvidence.prepare(1));
+    assert.equal(await run(() => audioEvidence.play(1, 1)), 'Ok');
+    await waitFrames(retiringWorker, rate / 8);
+    report.fetchRecovery = {generation: retiringWorker, sourceGeneration: retry,
+      tone: checkTone(await capture(retiringWorker), {rate, channel: 'right', frequency: 880, amplitude: 0.0625})};
     await run(() => {
       audioEvidence.holdWorker();
       globalThis.cancelledSource = audioEvidence.prepare(0).catch(error => error.message);
@@ -355,6 +398,17 @@ async function testBrowser(name, isolated, unisolated, report) {
         retirement: verifyRetirement(events, loadGeneration)});
     }
     report.maximumLoad = loadResults;
+    report.acquisitions = await run(() => audioEvidence.acquisitions);
+    const bytes = path => packageManifest.files.find(file => file.path === path).bytes;
+    for (const item of report.acquisitions) {
+      assert.equal(item.encodedBytes, bytes(item.source));
+      assert.equal(item.downloadBytes, bytes('catalog.json') + bytes(item.definition) + item.encodedBytes);
+      assert.ok(item.readyMs > 0 && item.sampledPeakBreakBytes > 0 && item.sampledPeakBreakBytes <= item.wasmBytes);
+      assert.ok(item.residentBytes > 0);
+      if (item.isStream) assert.ok(item.ringBytes > 0);
+    }
+    assert.ok(report.acquisitions.some(item => item.isStream && item.definition === 'theme.json'));
+    assert.ok(report.acquisitions.some(item => item.definition === 'impact.json' && item.sourceGeneration === retry));
     report.events = await currentEvents();
     assert.ok(!failures.some(message => /ReferenceError|WebAssembly|RuntimeError|assertion/i.test(message)), failures.join('\n'));
   } catch (error) {

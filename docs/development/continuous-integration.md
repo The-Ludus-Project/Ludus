@@ -1141,7 +1141,9 @@ The coordinator's API reads, which the retry, the failure watcher and the batch
 outcome share, repeat a request that GitHub answers with HTTP 500, 502, 503 or 504
 or that loses its connection, up to four attempts with a growing wait
 (`MAX_READ_ATTEMPTS` in `scripts/python/batch_ci.py`). Batch 46701580536's retry
-stopped on a single 502 while listing jobs. Writes such as a job re-run are never
+stopped on a single 502 while listing jobs. A connection that GitHub closes before or
+during its answer counts as lost: one such close ended batch 51922793372's failure
+watcher after 98 minutes. Writes such as a job re-run are never
 repeated, because a repeat could apply them twice, and other client errors fail at
 once.
 
@@ -1611,7 +1613,8 @@ changes with these scheduling allowances. Performance qualification remains in
 its own lane.
 
 Outside Windows ASan, the offscreen editor suite runs as four serial Catch2
-shards and the canvas configuration suite as two. Both use declaration order.
+shards (eight under macOS ASan) and the canvas configuration suite as two. Both
+use declaration order.
 The ordinary deadlines are 600 and 180 seconds per shard, respectively. CTest resource locking
 keeps those GPU and shader-worker owners serial even under a parallel CTest run.
 

@@ -466,6 +466,8 @@ void RigidWorldSolver::PrepareManifold(RigidWorld& inoutWorld, uint32 manifoldIn
         manifold.TangentsWorld[FIRST_TANGENT] = basis.Tangent;
         manifold.TangentsWorld[SECOND_TANGENT] = basis.Bitangent;
     }
+    bool hasClosingPoint = false;
+    bool hasCachedSupport = false;
     for (uint32 index = 0; index < patch.PointCount; ++index)
     {
         const RigidWorld::ContactPointRecord& record = current.Points[patch.FirstPoint + index];
@@ -500,6 +502,18 @@ void RigidWorldSolver::PrepareManifold(RigidWorld& inoutWorld, uint32 manifoldIn
         point.IsWarmStartClamped = friction.IsOnBound;
         point.IsWarmStarted = point.NormalImpulse != 0.0 || point.TangentImpulses[FIRST_TANGENT] != 0.0 ||
                               point.TangentImpulses[SECOND_TANGENT] != 0.0;
+        // A new corner on a supported patch is not a new impact. Conversely, a speculative point may
+        // persist for several ticks without applying an impulse before it reaches contact.
+        hasCachedSupport = hasCachedSupport == true || point.IsWarmStarted == true;
+        if (point.RelativeNormalSpeed < 0.0 &&
+            record.Point.SeparationMeters <= -point.RelativeNormalSpeed * world.mSettings.TickSeconds)
+        {
+            hasClosingPoint = true;
+        }
+    }
+    if (hasClosingPoint == true && hasCachedSupport == false && ShouldSolveManifold(world, manifold) == true)
+    {
+        ++world.mIslands[manifold.Island].ImpactManifoldCount;
     }
     world.mSolverPointCount += patch.PointCount;
 }
@@ -710,12 +724,35 @@ uint32 RigidWorldSolver::EvaluateManifold(const RigidWorld& world,
     return written;
 }
 
-void RigidWorldSolver::WarmStart(RigidWorld& inoutWorld) noexcept
+usize RigidWorldSolver::BeginSubstep(RigidWorld& inoutWorld) noexcept
 {
-    for (uint32 manifold = 0; manifold < inoutWorld.mSolverManifoldCount; ++manifold)
+    const uint32 iterations = inoutWorld.mSettings.Solver.IterationCount;
+    usize extraPassCount = 0;
+    uint32 first = 0;
+    while (first < inoutWorld.mSolverManifoldCount)
     {
-        WarmStartManifold(inoutWorld, manifold);
+        const RigidWorld::IslandRecord& island = inoutWorld.mIslands[inoutWorld.mSolverManifolds[first].Island];
+        const uint32 end = first + island.ManifoldCount;
+        for (uint32 manifold = first; manifold < end; ++manifold)
+        {
+            WarmStartManifold(inoutWorld, manifold);
+        }
+        // The next warm start reapplies the impact impulse. Resolve the coupled rows before integrating poses
+        // on both the impact and subsequent substeps: relaxation cannot undo separation once impulses reach zero.
+        if (island.ImpactManifoldCount > 1)
+        {
+            for (uint32 pass = iterations; pass < MIN_IMPACT_SOLVE_PASSES; ++pass)
+            {
+                for (uint32 manifold = first; manifold < end; ++manifold)
+                {
+                    SolveManifold(inoutWorld, manifold, true);
+                }
+                ++extraPassCount;
+            }
+        }
+        first = end;
     }
+    return extraPassCount;
 }
 
 void RigidWorldSolver::SolvePass(RigidWorld& inoutWorld, bool shouldUseBias) noexcept
