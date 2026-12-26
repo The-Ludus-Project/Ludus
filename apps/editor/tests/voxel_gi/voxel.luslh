@@ -1,0 +1,120 @@
+#pragma once
+#include "transport.luslh"
+
+// Study only. One untransformed 16^3 grid of metre cells. In the template's triangle and
+// barycentric fields store the X-fastest cell and entered face, plus two face coordinates.
+// The template's generation and extent check precedes any reconstruction from history.
+static const uint32 GRID_EDGE = 16;
+static const uint32 FACE_STRIDE = 8;
+static const float32 RAY_BIAS_METRES = 0.0001;
+static const float32 FAR_METRES = 100;
+
+SurfaceHit RestoreVoxelFace(in SceneContext scene, in uint32 key, in float32x2 coordinates)
+{
+    SurfaceHit hit = 0;
+    if (key == SCENE_INVALID_INDEX)
+    {
+        return hit;
+    }
+    uint32 index = key / FACE_STRIDE;
+    uint32 face = key % FACE_STRIDE;
+    uint32 axis = (face - 1) / 2;
+    float32x3 cornerWorld = float32x3(uint32x3(index % GRID_EDGE, (index / GRID_EDGE) % GRID_EDGE, index / (GRID_EDGE * GRID_EDGE)));
+    float32 plane = face % 2 == 0 ? 1.0 : 0.0;
+    float32 signValue = 2 * plane - 1;
+    hit.PositionWorld = axis == 0 ? float32x3(cornerWorld.x + plane, coordinates) :
+        axis == 1 ? float32x3(coordinates.x, cornerWorld.y + plane, coordinates.y) :
+        float32x3(coordinates, cornerWorld.z + plane);
+    hit.GeometricNormalWorld = axis == 0 ? float32x3(signValue, 0, 0) :
+        axis == 1 ? float32x3(0, signValue, 0) : float32x3(0, 0, signValue);
+    hit.ShadingNormalWorld = hit.GeometricNormalWorld;
+    hit.TriangleIndex = key;
+    hit.Barycentric = coordinates;
+    hit.IsValid = true;
+    return hit;
+}
+
+SurfaceHit TraceVoxelFace(in SceneContext scene, in Ray ray, inout RayQueryContext queries)
+{
+    SceneInteraction cell = 0;
+    SurfaceHit hit = 0;
+    if (TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => cell) != SceneQuery::Surface)
+    {
+        return hit;
+    }
+    if (cell.Primitive.Kind != ScenePrimitiveKind::Voxel || cell.Payload.w == 0)
+    {
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
+        return hit;
+    }
+    uint32 axis = (cell.Payload.w - 1) / 2;
+    float32x2 coordinates = axis == 0 ? cell.PositionWorld.yz : axis == 1 ? cell.PositionWorld.xz : cell.PositionWorld.xy;
+    hit = RestoreVoxelFace(scene, cell.Primitive.PrimitiveIndex * FACE_STRIDE + cell.Payload.w, coordinates);
+    hit.MaterialIndex = cell.MaterialIndex;
+    hit.IncomingRay = ray;
+    hit.DistanceWorld = cell.DistanceWorld;
+    return hit;
+}
+
+Ray MakeVoxelRay(in SurfaceHit hit, in float32x3 directionWorld)
+{
+    Ray ray = 0;
+    ray.OriginWorld = hit.PositionWorld + hit.GeometricNormalWorld * RAY_BIAS_METRES;
+    ray.DirectionWorld = directionWorld;
+    ray.MaxDistanceWorld = FAR_METRES;
+    return ray;
+}
+
+SceneQuery TestVoxelConnection(in SceneContext scene, inout RayQueryContext queries, in SurfaceHit receiver,
+                               in IncidentLightSample light)
+{
+    SurfaceHit endpoint = RestoreVoxelFace(scene, light.TriangleIndex, light.Barycentric);
+    if (dot(endpoint.GeometricNormalWorld, light.DirectionWorld) >= 0)
+    {
+        return SceneQuery::Surface;
+    }
+    Ray ray = MakeVoxelRay(receiver, light.DirectionWorld);
+    float32x3 offsetWorld = endpoint.PositionWorld + endpoint.GeometricNormalWorld * RAY_BIAS_METRES - ray.OriginWorld;
+    ray.MaxDistanceWorld = length(offsetWorld);
+    ray.DirectionWorld = NormalizeOrZero(offsetWorld);
+    return TestRayVisibility(scene = scene, queries <=> queries, segment = ray, exclusions = MakeScenePrimitiveExclusions());
+}
+
+bool MakeDiffusePoint(in SceneContext scene, in SurfaceHit hit, in float32x3 viewDirectionWorld,
+                      inout RayQueryContext queries, out ShadingPoint point)
+{
+    point = 0;
+    point.Hit = hit;
+    point.Material = GetMaterial(scene, hit.MaterialIndex);
+    point.ShadingNormalWorld = hit.GeometricNormalWorld;
+    point.ViewDirectionWorld = viewDirectionWorld;
+    if (point.Material.IsValid == false)
+    {
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
+    }
+    return point.Material.IsValid;
+}
+
+float32x3 ReadVoxelEmission(in SceneContext scene, in SurfaceHit hit, in float32x3 directionWorld)
+{
+    return GetMaterial(scene, hit.MaterialIndex).Emission;
+}
+
+float32x3 ShadeVoxelSun(in SceneContext scene, in RayLaunch launch, in ShadingPoint shadingPoint,
+                        in uint32 dimensionFirst, inout RayQueryContext queries)
+{
+    LightInfo sun = GetLightInfo(scene, 0);
+    if (sun.IsValid == false || sun.Kind != SceneLightKind::Directional)
+    {
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0);
+    }
+    float32 cosine = dot(shadingPoint.ShadingNormalWorld, -sun.DirectionWorld);
+    SceneInteraction blocker = 0;
+    if (cosine <= 0 || TraceClosestInteraction(scene = scene, queries <=> queries,
+                                               ray   = MakeVoxelRay(shadingPoint.Hit, -sun.DirectionWorld), outInteraction => blocker) != SceneQuery::Miss)
+    {
+        return float32x3(0);
+    }
+    return shadingPoint.Material.BaseColor * sun.Intensity * (cosine / PI);
+}

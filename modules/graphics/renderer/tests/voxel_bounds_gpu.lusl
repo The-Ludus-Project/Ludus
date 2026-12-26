@@ -1,0 +1,326 @@
+// Voxel V3 (#3787) GPU traversal benchmark and oracle parity kernel.
+// Compares Bare (mode 0), Chebyshev (mode 1) and Directional (mode 2) traversal over the exact
+// same packed 4^3 chunk/block/cell uint32 hierarchy (as uint32x4 words matching SceneVoxelGrid).
+//
+// Thanks to A. Ulschmid, M. Ott, J. Macho, M. Wimmer and S. Ohrhallinger (TU Wien),
+// "NAADF: Globally Illuminated Voxel Worlds Accelerated with Nested Axis-Aligned Distance Fields",
+// Computer Graphics Forum, 2026, e70413, doi:10.1111/cgf.70413 (§§3.1–3.3), and to
+// John Amanatides and Andrew Woo, "A Fast Voxel Traversal Algorithm for Ray Tracing",
+// Eurographics 1987, pp. 3–10.
+#include "foundation_math.luslh"
+
+#ifndef LUDUS_VOXEL_BOUND_MODE
+#    define LUDUS_VOXEL_BOUND_MODE 0
+#endif
+
+#ifndef LUDUS_VOXEL_SECONDARY
+#    define LUDUS_VOXEL_SECONDARY 0
+#endif
+
+#ifndef LUDUS_VOXEL_COUNT
+#    define LUDUS_VOXEL_COUNT 0
+#endif
+
+// Parameters layout (6 float4/uint4 words):
+//   [0]: (sizeX, sizeY, sizeZ, chunkX)
+//   [1]: (chunkY, chunkZ, width, height)
+//   [2]: asuint(originX, originY, originZ, maxDistance)
+//   [3]: asuint(forwardX, forwardY, forwardZ, halfTanFov)
+//   [4]: asuint(rightX, rightY, rightZ, 0)
+//   [5]: asuint(upX, upY, upZ, 0)
+StructuredBuffer<uint32x4> parameters;
+StructuredBuffer<uint32x4> nodes;
+#if LUDUS_VOXEL_SECONDARY != 0
+StructuredBuffer<uint32x4> primaryHits;
+#endif
+RWStructuredBuffer<uint32x4> outputHits;
+#if LUDUS_VOXEL_COUNT != 0
+RWStructuredBuffer<uint32x2> visitStats;
+#endif
+
+static const uint32 VOXEL_AXES = 3;
+static const uint32 VOXEL_EDGE = 4;
+static const uint32 VOXEL_CHUNK_EDGE = 16;
+static const uint32 VOXEL_LANES = 4;
+static const uint32 VOXEL_CHILD_BASE = 65536;
+static const uint32 VOXEL_TAG_MASK = 3;
+static const uint32 VOXEL_TAG_UNIFORM = 1;
+static const uint32 VOXEL_TAG_MIXED = 2;
+static const uint32 VOXEL_TAG_BITS = 2;
+static const uint32 VOXEL_CHEBYSHEV_MASK = 255;
+static const uint32 VOXEL_DIR_BITS = 5;
+static const uint32 VOXEL_DIR_MASK = 31;
+static const uint32 VOXEL_COORD_MASK = 4095;
+static const uint32 VOXEL_COORD_SHIFT = 12;
+static const uint32 VOXEL_FACE_MASK = 15;
+static const uint32 VOXEL_HIT_BIT = 65536;
+static const uint32 VOXEL_GROUP_SIZE = 8;
+
+uint32 GetLinearIndex(in uint32x3 coordinate, in uint32x3 size)
+{
+    return (coordinate.z * size.y + coordinate.y) * size.x + coordinate.x;
+}
+
+uint32 ReadNodeWord(in uint32 index)
+{
+    uint32x4 packed = nodes[index / VOXEL_LANES];
+    return packed[index % VOXEL_LANES];
+}
+
+uint32x4 PackHit(in bool isHit, in uint32x3 cell, in uint32 face, in uint32 material, in float32 distanceCell)
+{
+    if (isHit == false)
+    {
+        return uint32x4(0);
+    }
+    uint32 packedXY = (cell.x & VOXEL_COORD_MASK) | ((cell.y & VOXEL_COORD_MASK) << VOXEL_COORD_SHIFT);
+    uint32 packedZF = (cell.z & VOXEL_COORD_MASK) | ((face & VOXEL_FACE_MASK) << VOXEL_COORD_SHIFT) | VOXEL_HIT_BIT;
+    return uint32x4(packedXY, packedZF, material, asuint(distanceCell));
+}
+
+float32x3 MakePrimaryDirection(in uint32x2 pixel, in uint32x2 extent, in float32x3 forward, in float32x3 right, in float32x3 up, in float32 halfTan)
+{
+    float32 u = ((float32(pixel.x) + 0.5) / float32(extent.x)) * 2.0 - 1.0;
+    float32 v = 1.0 - ((float32(pixel.y) + 0.5) / float32(extent.y)) * 2.0;
+    return NormalizeOrZero(forward + right * (u * halfTan) + up * (v * halfTan));
+}
+
+float32x3 MakeSecondaryDirection(in uint32x2 pixel, in float32x3 normal)
+{
+    uint32 hash = pixel.x * 1973 + pixel.y * 9277 + 26699;
+    hash = hash ^ (hash >> 16);
+    hash = hash * 2146121005;
+    hash = hash ^ (hash >> 15);
+    hash = hash * 2221713035;
+    hash = hash ^ (hash >> 16);
+    float32 u1 = float32(hash & 65535) / 65536.0;
+    float32 u2 = float32((hash >> 16) & 65535) / 65536.0;
+    float32 phi = (2.0 * PI) * u1;
+    float32 radius = sqrt(u2);
+    float32 zLocal = sqrt(max(0.0, 1.0 - u2));
+    float32 xLocal = radius * cos(phi);
+    float32 yLocal = radius * sin(phi);
+    float32x3 helper = abs(normal.x) < 0.5 ? float32x3(1, 0, 0) : float32x3(0, 1, 0);
+    float32x3 tangent = NormalizeOrZero(cross(helper, normal));
+    float32x3 bitangent = cross(normal, tangent);
+    return NormalizeOrZero(tangent * xLocal + bitangent * yLocal + normal * zLocal);
+}
+
+uint32x4 TraceRay(in uint32x3 gridSize,
+                  in uint32x3 chunkCounts,
+                  in float32x3 originCell,
+                  in float32x3 directionCell,
+                  in float32 maxDistanceCell,
+                  in bool hasExcluded,
+                  in uint32x3 excludedCell,
+                  inout uint32 outSteps,
+                  inout uint32 outDescents)
+{
+    float32 distanceCell = 0.0;
+    float32 farCell = FLOAT32_MAX;
+    uint32 face = 0;
+    for (uint32 axis = 0; axis < VOXEL_AXES; ++axis)
+    {
+        float32 origin = originCell[axis];
+        float32 direction = directionCell[axis];
+        if (direction == 0.0)
+        {
+            if (origin < 0.0 || origin >= float32(gridSize[axis]))
+            {
+                return uint32x4(0);
+            }
+            continue;
+        }
+        float32 lower = -origin / direction;
+        float32 upper = (float32(gridSize[axis]) - origin) / direction;
+        float32 nearCell = min(lower, upper);
+        farCell = min(farCell, max(lower, upper));
+        if (nearCell > distanceCell || (nearCell == distanceCell && face == 0))
+        {
+            distanceCell = nearCell;
+            face = axis * 2 + (direction > 0.0 ? 1 : 2);
+        }
+    }
+    uint32 stepLimit = gridSize.x + gridSize.y + gridSize.z;
+    for (uint32 stepIndex = 0; stepIndex < stepLimit; ++stepIndex)
+    {
+        if (distanceCell >= farCell || distanceCell > maxDistanceCell)
+        {
+            return uint32x4(0);
+        }
+        uint32x3 cell = uint32x3(0);
+        for (uint32 axis = 0; axis < VOXEL_AXES; ++axis)
+        {
+            float32 direction = directionCell[axis];
+            float32 positionCell = originCell[axis] + distanceCell * direction;
+            float32 plane = floor(positionCell + 0.5);
+            if (direction != 0.0 && (plane - originCell[axis]) / direction == distanceCell)
+            {
+                positionCell = plane;
+                if (stepIndex != 0 && face == 0)
+                {
+                    face = axis * 2 + (direction > 0.0 ? 1 : 2);
+                }
+            }
+            float32 coordinate = direction < 0.0 ? -floor(-positionCell) - 1.0 : floor(positionCell);
+            if (coordinate < 0.0 || coordinate >= float32(gridSize[axis]))
+            {
+                return uint32x4(0);
+            }
+            cell[axis] = uint32(coordinate);
+        }
+#if LUDUS_VOXEL_COUNT != 0
+        outSteps += 1;
+#endif
+        uint32 edge = VOXEL_CHUNK_EDGE;
+        uint32 word = ReadNodeWord(GetLinearIndex(cell / edge, chunkCounts));
+#if LUDUS_VOXEL_COUNT != 0
+        outDescents += 1;
+#endif
+        uint32 material = 0;
+        uint32 payload = 0;
+#if LUDUS_VOXEL_BOUND_MODE == 0
+        for (uint32 level = 0; level < 2 && word >= VOXEL_CHILD_BASE; ++level)
+        {
+            edge /= VOXEL_EDGE;
+            uint32x3 local = (cell / edge) % VOXEL_EDGE;
+            word = ReadNodeWord(word - VOXEL_CHILD_BASE + GetLinearIndex(local, uint32x3(VOXEL_EDGE)));
+#    if LUDUS_VOXEL_COUNT != 0
+            outDescents += 1;
+#    endif
+        }
+        material = word;
+#else
+        for (uint32 level = 0; level < 2 && (word & VOXEL_TAG_MASK) == VOXEL_TAG_MIXED; ++level)
+        {
+            edge /= VOXEL_EDGE;
+            uint32x3 local = (cell / edge) % VOXEL_EDGE;
+            uint32 childOffset = word >> VOXEL_TAG_BITS;
+            word = ReadNodeWord(childOffset + GetLinearIndex(local, uint32x3(VOXEL_EDGE)));
+#    if LUDUS_VOXEL_COUNT != 0
+            outDescents += 1;
+#    endif
+        }
+        if ((word & VOXEL_TAG_MASK) == VOXEL_TAG_UNIFORM)
+        {
+            material = word >> VOXEL_TAG_BITS;
+        }
+        else
+        {
+            payload = word >> VOXEL_TAG_BITS;
+        }
+#endif
+        bool isExcluded = hasExcluded == true && all(cell == excludedCell) == true;
+        if (material != 0 && isExcluded == false)
+        {
+            return PackHit(true, cell, face, material, distanceCell);
+        }
+        if (material != 0)
+        {
+            edge = 1;
+        }
+        float32 nextCell = farCell;
+        for (uint32 axis = 0; axis < VOXEL_AXES; ++axis)
+        {
+            float32 direction = directionCell[axis];
+            if (direction != 0.0)
+            {
+                uint32 nodeCoordinate = cell[axis] / edge;
+                uint32 minNode = nodeCoordinate;
+                uint32 maxNode = nodeCoordinate + 1;
+#if LUDUS_VOXEL_BOUND_MODE == 1
+                if (material == 0)
+                {
+                    uint32 radius = payload & VOXEL_CHEBYSHEV_MASK;
+                    minNode = nodeCoordinate - radius;
+                    maxNode = nodeCoordinate + radius + 1;
+                }
+#elif LUDUS_VOXEL_BOUND_MODE == 2
+                if (material == 0)
+                {
+                    uint32 negativeBound = (payload >> ((axis * 2) * VOXEL_DIR_BITS)) & VOXEL_DIR_MASK;
+                    uint32 positiveBound = (payload >> ((axis * 2 + 1) * VOXEL_DIR_BITS)) & VOXEL_DIR_MASK;
+                    minNode = nodeCoordinate - negativeBound;
+                    maxNode = nodeCoordinate + positiveBound + 1;
+                }
+#endif
+                uint32 boundary = (direction > 0.0 ? maxNode : minNode) * edge;
+                nextCell = min(nextCell, (float32(boundary) - originCell[axis]) / direction);
+            }
+        }
+        if (nextCell <= distanceCell)
+        {
+            return uint32x4(0);
+        }
+        face = 0;
+        distanceCell = nextCell;
+    }
+    return uint32x4(0);
+}
+
+[stage(compute), threads(VOXEL_GROUP_SIZE, VOXEL_GROUP_SIZE, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32x4 p0 = parameters[0];
+    uint32x4 p1 = parameters[1];
+    uint32x2 extent = uint32x2(p1.z, p1.w);
+    if (dispatchThreadId.x >= extent.x || dispatchThreadId.y >= extent.y)
+    {
+        return;
+    }
+    uint32x3 gridSize = p0.xyz;
+    uint32x3 chunkCounts = uint32x3(p0.w, p1.x, p1.y);
+    float32x4 p2 = asfloat(parameters[2]);
+    float32x4 p3 = asfloat(parameters[3]);
+    float32x4 p4 = asfloat(parameters[4]);
+    float32x4 p5 = asfloat(parameters[5]);
+    float32x3 originCell = p2.xyz;
+    float32 maxDistanceCell = p2.w;
+    float32x3 directionCell = MakePrimaryDirection(dispatchThreadId.xy, extent, p3.xyz, p4.xyz, p5.xyz, p3.w);
+    bool hasExcluded = false;
+    uint32x3 excludedCell = uint32x3(0);
+    uint32 rayIndex = dispatchThreadId.y * extent.x + dispatchThreadId.x;
+#if LUDUS_VOXEL_SECONDARY != 0
+    uint32x4 primary = primaryHits[rayIndex];
+    if ((primary.y & VOXEL_HIT_BIT) == 0)
+    {
+        outputHits[rayIndex] = uint32x4(0);
+#    if LUDUS_VOXEL_COUNT != 0
+        visitStats[rayIndex] = uint32x2(0);
+#    endif
+        return;
+    }
+    excludedCell = uint32x3(primary.x & VOXEL_COORD_MASK,
+                            (primary.x >> VOXEL_COORD_SHIFT) & VOXEL_COORD_MASK,
+                            primary.y & VOXEL_COORD_MASK);
+    uint32 hitFace = (primary.y >> VOXEL_COORD_SHIFT) & VOXEL_FACE_MASK;
+    float32 hitDistance = asfloat(primary.w);
+    originCell = originCell + directionCell * hitDistance;
+    float32x3 normal = float32x3(0);
+    if (hitFace != 0)
+    {
+        uint32 normalAxis = (hitFace - 1) / 2;
+        normal[normalAxis] = (hitFace % 2 != 0) ? -1.0 : 1.0;
+    }
+    else
+    {
+        normal = -directionCell;
+    }
+    directionCell = MakeSecondaryDirection(dispatchThreadId.xy, normal);
+    hasExcluded = true;
+#endif
+    uint32 steps = 0;
+    uint32 descents = 0;
+    outputHits[rayIndex] = TraceRay(gridSize        = gridSize,
+                                    chunkCounts     = chunkCounts,
+                                    originCell      = originCell,
+                                    directionCell   = directionCell,
+                                    maxDistanceCell = maxDistanceCell,
+                                    hasExcluded     = hasExcluded,
+                                    excludedCell    = excludedCell,
+                                    outSteps       <=> steps,
+                                    outDescents    <=> descents);
+#if LUDUS_VOXEL_COUNT != 0
+    visitStats[rayIndex] = uint32x2(steps, descents);
+#endif
+}

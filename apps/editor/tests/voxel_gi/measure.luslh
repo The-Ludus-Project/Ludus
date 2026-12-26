@@ -1,0 +1,103 @@
+// Thanks to A. Ulschmid, M. Ott, J. Macho, M. Wimmer and S. Ohrhallinger,
+// "NAADF: Globally Illuminated Voxel Worlds Accelerated with Nested Axis-Aligned Distance Fields",
+// Computer Graphics Forum 45(2), sections 4.1-4.2, https://doi.org/10.1111/cgf.70413.
+// Test the window and sample gate separately. Keep linear RGB, exact cell/face and millimetre depth.
+// Camera, sun and grid changes start new jobs. Never read a slot older than the current job.
+static const uint32 SHORT_HISTORY = 8;
+static const uint32 MILLIMETRES = 1000;
+static const uint32 KEY_STRIDE = 65536;
+static const uint32 REFERENCE_PATHS = 64;
+static const uint32 REFERENCE_SEQUENCE = 1048576;
+
+float32x3 IntegrateVoxelReference(in SceneContext scene, in RayLaunch launch, in Receiver receiver,
+                                  inout RayQueryContext queries)
+{
+    // Cosine sampling cancels the Lambertian cosine / pi. No reservoirs, reconnections or filtering.
+    float32x3 sum = float32x3(0);
+    RayLaunch path = launch;
+    for (uint32 i = 0; i < REFERENCE_PATHS; ++i)
+    {
+        path.SampleIndex = REFERENCE_SEQUENCE + launch.SampleIndex * REFERENCE_PATHS + i;
+        SampleRecord bounce = SampleVoxelBounce(scene = scene, launch = path, receiver = receiver, queries <=> queries);
+        sum += bounce.Sample.RadianceOut;
+    }
+    return GetMaterial(scene, receiver.Hit.MaterialIndex).BaseColor * sum / float32(REFERENCE_PATHS);
+}
+
+float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                            in ShadeProductionGiResources resources)
+{
+    uint32 pixel = GetRayLaunchPixelIndex(launch);
+    uint32 pixels = launch.ExtentPixel.x * launch.ExtentPixel.y;
+    uint32 outputStart = RESERVOIR_RECORD_WORDS * PRODUCTION_HISTORY_BANK_COUNT * pixels;
+    uint32 historyStart = outputStart + pixels;
+    uint32 lengthFrames = HAS_HISTORY == true ? HISTORY_LENGTH : 0;
+    if (resources.History.Words.GetDimensions() < historyStart + lengthFrames * pixels)
+    {
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Receiver receiver = 0;
+    bool hasReceiver = TraceVoxelReceiver(scene = scene, launch = launch, queries <=> queries, receiver => receiver);
+    uint32 identity = hasReceiver == true ?
+        receiver.Hit.TriangleIndex * KEY_STRIDE + uint32(round(receiver.Hit.DistanceWorld * float32(MILLIMETRES))) : 0;
+    uint32 count = 0;
+    float32x3 sum = float32x3(0);
+    uint32 slot = launch.SampleIndex % HISTORY_LENGTH;
+    if (HAS_HISTORY == true && hasReceiver == true)
+    {
+        for (uint32 age = 1; age <= min(launch.SampleIndex, HISTORY_LENGTH - 1); ++age)
+        {
+            uint32 previous = (slot + HISTORY_LENGTH - age) % HISTORY_LENGTH;
+            uint32x4 value = resources.History.Words[historyStart + previous * pixels + pixel];
+            if (value.w == identity)
+            {
+                sum += asfloat(value.xyz);
+                ++count;
+            }
+        }
+    }
+    bool shouldGenerate = IS_GUIDED == false || count < SHORT_HISTORY;
+    float32x3 direct = float32x3(0);
+    float32x3 fresh = float32x3(0);
+    if (hasReceiver == true)
+    {
+        ShadingPoint point = 0;
+        if (MakeDiffusePoint(scene    = scene, hit = receiver.Hit, viewDirectionWorld = -receiver.Hit.IncomingRay.DirectionWorld,
+                             queries <=> queries, point => point) == true)
+        {
+            direct = point.Material.Emission + ShadeVoxelSun(scene          = scene, launch = launch, shadingPoint = point,
+                                                             dimensionFirst = 0, queries <=> queries);
+        }
+    }
+    if (IS_REFERENCE == true && hasReceiver == true)
+    {
+        fresh = IntegrateVoxelReference(scene = scene, launch = launch, receiver = receiver, queries <=> queries);
+    }
+    else if (shouldGenerate == true)
+    {
+        fresh = ResampleVoxelGi(scene = scene, launch = launch, queries <=> queries, resources = resources) - direct;
+    }
+    else
+    {
+        StoreProductionGiHistory(resources.History.Words, resources.History.Words, launch,
+                                 MakeEmptyReservoir(scene, launch), queries);
+    }
+    if (HAS_HISTORY == true)
+    {
+        resources.History.Words[historyStart + slot * pixels + pixel] = uint32x4(asuint(fresh), shouldGenerate == true ? identity : 0);
+    }
+    if (shouldGenerate == true)
+    {
+        sum += fresh;
+        ++count;
+    }
+    float32x3 indirect = sum / float32(count);
+    uint32 status = queries.HasFailed == true ? SCENE_INVALID_INDEX : (hasReceiver == true ? (shouldGenerate == true ? 1 : 2) : 0);
+    if (hasReceiver == true && direct.x == 0 && queries.HasFailed == false)
+    {
+        status += 4;
+    }
+    resources.History.Words[outputStart + pixel] = uint32x4(asuint(indirect), status);
+    return direct + indirect;
+}

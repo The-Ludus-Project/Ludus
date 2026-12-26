@@ -238,6 +238,25 @@ class DependencyDiagnosticsTests(unittest.TestCase):
         self.assert_failure(self.configure(self.shader_body(), f"-DLUDUS_SLANG_COMPILER={self.tool}"),
                             "Restore the shader source")
 
+    def test_shader_recipes_reuse_the_callers_python_until_it_changes(self):
+        # Count package searches, not interpreter subprocesses internal to
+        # FindPython3, which vary between CMake releases.
+        (self.root / "FindPython3.cmake").write_text(
+            'file(APPEND "${CMAKE_SOURCE_DIR}/probes.log" "Python3\\n")\n'
+            'include("${CMAKE_ROOT}/Modules/FindPython3.cmake")\n')
+        body = ('list(PREPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}")\n'
+                'find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)\n'
+                + self.shader_body() +
+                f'ludus_compile_shader(TARGET sample NAME second SOURCE "{self.shader}" '
+                'VERTEX vertexMain FRAGMENT fragmentMain)\n')
+        result = self.configure(body, f"-DLUDUS_SLANG_COMPILER={self.tool}")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.take_probes(), ["Python3"])
+        result = self.configure(body + 'set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/missing")\n'
+                                'ludus_require_python("updated interpreter")\n')
+        self.assert_failure(result, "updated interpreter", "Python 3.10")
+        self.assertEqual(self.take_probes(), ["Python3", "Python3"])
+
     def test_missing_python_has_recovery(self):
         self.assert_failure(self.configure('ludus_require_python("fixture generation")\n',
                             f"-DPython3_EXECUTABLE={self.root}/gone-python"), "Python 3.10", "Python3_EXECUTABLE")

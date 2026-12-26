@@ -322,6 +322,10 @@ installs `qt6-base-dev` and `qt6-wayland` on Ubuntu/Debian when missing, enables
 `LUDUS_BUILD_EDITOR`, and builds `ludus_editor` for the selected Debug or
 Development preset. `--no-system-install` uses your existing Qt 6.4+ installation
 instead. Launch it afterwards with `./scripts/editor --preset <preset>`.
+If a matching project engine install under `out/install/` is out of date,
+setup builds the editor and engine in one invocation. It checks the build's
+final revision and ABI before refreshing those installs. Use
+`--no-engine-refresh` to leave installed SDKs alone.
 Qt remains an optional editor dependency outside Conan and the installed SDK.
 See [the editor guide](editor-workspace.md).
 
@@ -698,9 +702,12 @@ LUDUS_INIT_FORCE=1 ./init.sh --with-editor
 `./scripts/build` and `./scripts/test` use the same record, so a build with
 nothing to do costs about as much as Ninja's own no-op check. They configure
 when the record is missing or any input above changed, and `LUDUS_INIT_FORCE=1`
-forces a configure there too. A build right after `./init.sh --with-editor`
-still configures once, because init passes its own editor arguments; so does
-the next `./init.sh --with-editor` after a build.
+forces a configure there too. Switching between `./init.sh --with-editor`,
+`./scripts/build` and `./scripts/test` reuses the same configuration when the
+saved editor and preview settings, shader tools and Qt paths still match.
+For an editor-only iteration after setup, use
+`./scripts/build macos-clang-development --target ludus_editor` (substitute
+your configured preset). Ninja builds the editor and the dependencies it needs.
 
 When ccache is installed and `LUDUS_ENABLE_CCACHE` isn't set, the editor setup
 turns ccache on for a new build tree, so removing `out/` or switching branches

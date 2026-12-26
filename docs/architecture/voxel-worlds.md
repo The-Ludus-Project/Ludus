@@ -80,6 +80,107 @@ Bounds are a cache. A cell without bounds is still empty, so traversal with
 bounds missing, reset or partly rebuilt returns the same first hit as the
 oracle. Bounds are only built after the cells they describe are published.
 
+### V3 empty-space bound trial
+
+Before running the V3 measurement ([#3787](https://github.com/The-Ludus-Project/Ludus/issues/3787)),
+Ludus declares the fixtures, traversal variants and acceptance thresholds below.
+The trial compares three traversals over the same three-level 4³ chunk/block/cell
+hierarchy (`VoxelAsset`):
+
+- **Bare:** no distance data (the existing V2 `TraceVoxelGrid` path).
+- **Chebyshev:** one symmetric empty-node radius `d ∈ [0, 255]` per empty node,
+  packed into the empty 32-bit node word (bits `[2, 10)`).
+- **Directional:** six axis-aligned empty-node distances `(−X, +X, −Y, +Y, −Z, +Z)`,
+  each 5 bits (`0..31`), packed into the 30 free bits `[2, 32)` of an empty 32-bit
+  node word (as in NAADF §3.3).
+
+Cell-level nodes inside shared mixed blocks clamp their empty boxes strictly inside
+their own 4³ block so block sharing stays valid; chunk-level and block-level nodes
+are unique per grid coordinate and may cross chunk seams. Zero bound bits mean
+"no bound" (skip only that node), so missing, reset and partly rebuilt caches are
+always valid.
+
+| Fixture | Dimensions (cells) | Chunks | Cell size | Layout |
+| --- | --- | --- | --- | --- |
+| Sparse courtyard | 256 × 128 × 256 (8,388,608) | 16 × 8 × 16 (2,048) | 0.25 m | Ground slab, perimeter walls with open bays, 4 × 4 colonnade, two elevated bridges, corner tower with hollow interior; long empty spans across many chunks |
+| Dense lattice (control) | 128 × 64 × 128 (1,048,576) | 8 × 4 × 8 (256) | 0.25 m | Staggered 3D porous lattice with 1–3 cell cavities and varied materials; most chunks and blocks are mixed with short empty spans |
+
+Each fixture runs two separate `512 × 512` (262,144-ray) workloads on GPU, with
+8 warmup and 32 timed dispatches via `rhi::ArmGpuPassTimings` / `rhi::GetGpuPassTimings`:
+**primary** rays from an elevated pinhole camera, and **secondary** rays launched
+from primary hit points along deterministic hemisphere directions with the hit cell
+excluded. Node/cell visit counts come from a separate counting dispatch so atomic
+writes do not perturb GPU timings.
+
+Thresholds to **keep** directional bounds:
+
+| Criterion | Keep threshold |
+| --- | --- |
+| Correctness | Exact match on cell, face and material vs `RaycastVoxelCells`; distance error ≤ 1e-10 m on CPU and ≤ 1e-5 m on GPU with bounds full, missing, reset and partly rebuilt |
+| Sparse GPU speedup | GPU p95 ≥ **1.50×** faster than Bare **and** ≥ **1.25×** faster than Chebyshev on both primary and secondary rays |
+| Dense control regression | GPU p95 ≤ **1.15×** Bare on both primary and secondary rays |
+| GPU resident bytes | ≤ **+25%** over Bare node-buffer bytes (inline 30-bit empty-node packing adds **0%**; side-table byte totals are also reported) |
+| CPU bound build time | ≤ **250 ms** on Sparse and ≤ **250 ms** on Dense (median of 5 single-threaded runs) |
+
+If all five criteria pass on the qualified physical adapter(s), directional bounds
+are kept; otherwise they are dropped in favor of the simpler winning variant.
+
+#### V3 results (Apple M5 Metal)
+
+Measured on **Apple M5** (macOS 26.6, `compute-storage` + `timestamp-queries`),
+`512 × 512` rays per workload (8 warmups + 32 timed dispatches), single-threaded CPU
+bound builds (median of 5 runs):
+
+| Fixture | Mode | Rays | Active | Mean steps (p95) | Mean descents | GPU p50 (ms) | GPU p95 (ms) | p95 speedup vs Bare / Cheb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Sparse courtyard | Bare | Primary | 262,144 | 31.42 (55) | 48.76 | 5.764 | 6.180 | 1.00× / — |
+| Sparse courtyard | Chebyshev | Primary | 262,144 | 23.91 (39) | 35.54 | 3.800 | 4.532 | 1.36× / 1.00× |
+| Sparse courtyard | **Directional** | Primary | 262,144 | **7.24 (14)** | **12.47** | **1.439** | **2.857** | **2.16× / 1.59×** |
+| Sparse courtyard | Bare | Secondary | 182,936 | 24.69 (47) | 48.57 | 6.382 | 7.150 | 1.00× / — |
+| Sparse courtyard | Chebyshev | Secondary | 182,936 | 18.59 (35) | 37.42 | 7.153 | 7.919 | 0.90× / 1.00× |
+| Sparse courtyard | **Directional** | Secondary | 182,936 | **5.71 (11)** | **12.72** | **1.677** | **3.472** | **2.06× / 2.28×** |
+| Dense lattice | Bare | Primary | 261,862 | 5.21 (14) | 15.62 | 1.815 | 2.317 | 1.00× / — |
+| Dense lattice | Chebyshev | Primary | 261,862 | 5.12 (14) | 15.37 | 1.719 | 2.239 | 1.04× / 1.00× |
+| Dense lattice | **Directional** | Primary | 261,862 | **3.06 (7)** | **9.18** | **1.542** | **2.223** | **1.04× / 1.01×** |
+| Dense lattice | Bare | Secondary | 232,551 | 4.74 (13) | 14.23 | 2.567 | 3.587 | 1.00× / — |
+| Dense lattice | Chebyshev | Secondary | 232,551 | 4.66 (12) | 13.97 | 4.236 | 5.359 | 0.67× / 1.00× |
+| Dense lattice | **Directional** | Secondary | 232,551 | **2.77 (6)** | **8.31** | **2.632** | **3.485** | **1.03× / 1.54×** |
+
+| Fixture | Mode | Cooked LUVOX (B) | Nodes | Inline GPU bytes | Hypothetical side-table bytes | CPU build median (ms) | Empty chunks / blocks / cells (nonzero bounds) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Sparse courtyard | Bare | 335,820 | 45,376 | 181,504 | 0 | — | — |
+| Sparse courtyard | Chebyshev | 335,820 | 45,376 | 181,504 (+0%) | 45,376 (+25%) | 10.29 | 1,442 / 29,879 / 2,213 (17,252) |
+| Sparse courtyard | **Directional** | 335,820 | 45,376 | **181,504 (+0%)** | 181,504 (+100%) | **41.69** | 1,442 / 29,879 / 2,213 (33,532) |
+| Dense lattice | Bare | 441,932 | 171,008 | 684,032 | 0 | — | — |
+| Dense lattice | Chebyshev | 441,932 | 171,008 | 684,032 (+0%) | 171,008 (+25%) | 2.29 | 0 / 0 / 123,336 (896) |
+| Dense lattice | **Directional** | 441,932 | 171,008 | **684,032 (+0%)** | 684,032 (+100%) | **25.36** | 0 / 0 / 123,336 (123,288) |
+
+All five pre-declared thresholds pass on Apple M5 Metal:
+
+- **Correctness:** 11,933 CPU assertions (`ludus_renderer_tests "[voxel-query]"`)
+  and 177,166 GPU assertions (`ludus_voxel_bounds_gpu_tests "[voxel-bounds][gpu]~[.benchmark]"`)
+  passed with full, missing, reset and partly rebuilt caches, including interior
+  starts, grazing faces, axis-aligned rays and chunk-seam crossings ending one cell later.
+- **Sparse GPU speedup:** Directional is **2.16×** faster than Bare and **1.59×**
+  faster than Chebyshev on primary p95 (**4.01×** / **2.64×** p50), and **2.06×**
+  faster than Bare and **2.28×** faster than Chebyshev on secondary p95 (**3.80×** /
+  **4.26×** p50), closely matching Ulschmid et al. Table 1 (2.1–4.4× vs Bare,
+  1.6–2.3× vs Chebyshev). Chebyshev actually regressed below Bare on incoherent
+  secondary rays (0.90× Sparse, 0.67× Dense) because its symmetric radius cut too
+  few steps to offset tag-decoding and branching overhead.
+- **Dense control regression:** Directional p95 is **0.96×** Bare (primary) and
+  **0.97×** Bare (secondary) — slightly faster than Bare even with 1–3 cell cavities.
+- **GPU resident bytes:** **+0%** with inline 30-bit empty-node packing in `VoxelAsset`.
+- **CPU build time:** **41.69 ms** Sparse and **25.36 ms** Dense (both well under 250 ms).
+
+**Decision: Keep directional empty-space bounds as an inline 30-bit runtime cache**
+in `VoxelAsset::Load`, `voxel_query.cpp` and `scene_query.lusl` (zero extra GPU bytes
+and zero bound-cache regression on dense grids). Canonical `LUVOX` v1 on disk stays
+unchanged: bounds remain derived after publication so cooking stays deterministic and
+minimal. Physical Vulkan, D3D12 and WebGPU runs remain tracked in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md) under
+[#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706).
+
 The voxel product implements the proposed
 [mixed geometry query contract](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
 as one provider in the [composition design](rendering-algorithms.md). A hit
@@ -143,6 +244,133 @@ which its authors can afford only because voxel positions and normals pack
 into 64 bits (§4.1, Table 4), and generating new samples only where that
 history is short (§4.2, Table 5). Voxel cone tracing for raster scenes stays
 with [#1636](https://github.com/The-Ludus-Project/Ludus/issues/1636).
+
+### V7 measurement contract
+
+The opt-in study uses a single 16³ grid of metre cells, a diffuse floor and
+back wall, a pillar, and two emissive blue cells. One directional light
+supplies red and green only. This separates the squared error due to small
+BSDF-only emitters (blue) from sunlight (red plus green). Add CPU and GPU
+emitter proposals if blue accounts for more than half the baseline squared
+error. The estimator measures one diffuse bounce at pixel centres in a
+black environment. Primary emission and direct sun appear in the displayed
+image and are excluded from the linear indirect measurements.
+
+Run the Production configuration of ReSTIR GI without progressive averaging
+at 160 × 96. Hold the initial camera for 40 frames, move it right in four
+half-metre steps (hold the last view for 40 frames), reverse the horizontal
+sun direction for 40 frames, then add a wall for 40 frames. The budget for
+this small replay is 8.33 ms p95 GPU frame time and 8 MiB of persistent
+history, including both reservoir banks. Record every physical pass and
+report diagnostic storage separately. Exclude pipeline preparation and
+readback. This measures the replay resolution only.
+
+Compare unfiltered ReSTIR GI, then a 32-frame mean, then the same mean
+with new samples only below eight retained estimates. Reject a different
+cell, face or millimetre depth. Start fresh on camera, lighting or edit
+changes. Skipped frames occupy no valid sample slot. This conservative
+adaptation of NAADF §§4.1–4.2 omits reprojection and compression.
+
+Use a disjoint sequence of at least 8192 cosine-weighted paths per pixel
+per distinct state, without reuse. Require the RMS difference of the two
+half estimates to be at most 5% of reference RMS. Independently check every
+sixteenth pixel in each dimension, starting at (8, 8). On primary hits,
+integrate the same bounce through the CPU voxel provider in double precision
+with 128 equal-area rings and 128 sectors on the tangent disk. Require GPU
+error at these probes to be at most 5% of CPU RMS in each state.
+
+Compare linear RGB
+RMSE over all frames and pixels and the RMS of consecutive differences
+of the error (flicker). Report signed mean error divided by mean reference
+radiance and the same ratio in shadow. Require both RMSE and flicker to
+decrease against the previous variant, absolute bias below 5% in both
+regions and both budgets on each surface. Adopt guided generation only
+if the history itself qualifies.
+
+#### Reproduce the comparison
+
+Use a clean native Development build with tests, the Editor and render
+preview enabled. Add `-DLUDUS_VOXEL_GI_STUDY=ON` at configure time and build
+`ludus_editor_tests`. On macOS, from the source root, with the initialized
+host tools on PATH and NumPy installed in the analysis environment, run
+
+```bash
+build=out/build/macos-clang-development
+study=apps/editor/tests/voxel_gi
+export LUDUS_VOXEL_GI="$PWD/out/voxel-gi"
+PYTHONPATH=scripts/python python3 "$study/stage.py" --output "$LUDUS_VOXEL_GI" \
+  --helper "$build/apps/first_person_player/ludus-graphs/ludus_player_renderer/player_raster/helper" \
+  --compiler out/shader-tools/slang/bin/slangc --luslc "$build/tools/luslc/luslc" \
+  --spirv-cross out/shader-tools/spirv-cross/bin/spirv-cross
+QT_QPA_PLATFORM=offscreen "$build/apps/editor/ludus_editor_tests" '[.voxel-gi]'
+python3 "$study/test_study.py"
+python3 "$study/analyze.py" "$LUDUS_VOXEL_GI"
+```
+
+The [study sources](../../apps/editor/tests/voxel_gi/) specialize the
+Production graph in the output directory. The face encoding is valid only for
+the study's single untransformed grid. The viewport presents each revision
+through `RenderGraphPreview`. The Play replay supplies that same extraction
+to `PlayerRenderer` at its scene input, bypassing the normal triangle-only
+snapshot. It exercises graph selection, scene update and presentation on
+the Play renderer. It does not qualify a standalone packaged game.
+
+Each variant writes per-frame nanoseconds and allocation sizes in JSON,
+linear RGB and diagnostic flags in a binary file, and viewport PNGs for
+inspection. The flag records miss, generated or reused, plus a shadow bit.
+A failed query invalidates the run. The diagnostic plane takes another 16
+bytes per pixel. For Vulkan use `--profile spirv --validator PATH` with the
+Linux build paths. Compare runs on the same physical adapter.
+
+### V7 results on Metal
+
+Keep the ReSTIR GI baseline. The 32-frame mean reduced RMSE by 35% and
+flicker by 56%, but required 9.375 MiB of history against the 8 MiB limit.
+Guided generation used the same memory and increased both errors relative
+to the mean. Emissive cells accounted for 12.02% of baseline squared error
+on each surface, below the 50% trigger for adding emitter proposals. Neither
+candidate changes the shipping templates.
+
+Measured on a physical Apple M5, macOS 26.6 (25G72), Development build
+`18fc263cd`, 2026-12-26. Each row covers one 163-frame replay at 160 × 96.
+The machine also had other workloads running. Read these timings as
+observations at this extent. GPU timings are median / p95 in milliseconds.
+Metal pass intervals can overlap. Use the measured frame interval for the
+budget instead of summing the columns.
+
+| Surface | Variant | Frame | GPU preview transport | GPU preview image | Play composite |
+| --- | --- | ---: | ---: | ---: | ---: |
+| World | Baseline | 3.348 / 7.823 | 3.216 / 4.359 | 2.729 / 4.332 | — |
+| World | 32 frames | 3.226 / 6.196 | 2.551 / 5.245 | 2.429 / 4.230 | — |
+| World | Guided | 1.420 / 4.349 | 0.807 / 3.436 | 0.794 / 3.316 | — |
+| Play | Baseline | 3.323 / 6.237 | 3.009 / 4.708 | 2.470 / 4.555 | 2.302 / 4.425 |
+| Play | 32 frames | 2.858 / 6.166 | 2.385 / 4.277 | 2.321 / 4.403 | 2.266 / 4.749 |
+| Play | Guided | 1.431 / 4.984 | 0.845 / 3.634 | 0.809 / 3.672 | 0.777 / 3.406 |
+
+World and Play returned byte-identical linear indirect RGB and flags for
+each variant. The table applies to both. Generated is the fraction of primary
+hits that requested a new sample. The shadow region includes hits with no
+red direct contribution. The diagnostic plane used 245,760 bytes in each run.
+
+| Variant | History bytes | Generated | RMSE | Flicker | Bias | Shadow bias |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1,966,080 | 100% | 0.123683 | 0.096463 | −0.18% | −3.55% |
+| 32 frames | 9,830,400 | 100% | 0.079951 | 0.042223 | −0.52% | −2.27% |
+| Guided | 9,830,400 | 41.10% | 0.088627 | 0.043865 | −0.51% | −1.40% |
+
+Across the seven states, the largest relative RMS differences were 3.78%
+between the two 4096-path reference halves and 2.83% between the full
+reference and the CPU probes. All states met both 5% limits. These results
+cover the single-grid, one-bounce specialization and the two renderer
+entry points above. Other backends remain [open in #4241](https://github.com/The-Ludus-Project/Ludus/issues/4241).
+
+The viewport images below show frame 40 at the final camera position,
+before the sun change. Look at the noise on the floor and pillar. These
+display images include direct light. The comparison uses the linear buffer.
+
+| Baseline | 32 frames | Guided |
+| --- | --- | --- |
+| ![Baseline voxel GI](../assets/voxel/gi-baseline.png) | ![32-frame voxel GI](../assets/voxel/gi-history.png) | ![Guided voxel GI](../assets/voxel/gi-guided.png) |
 
 ## Edit in the World
 

@@ -1,3 +1,5 @@
+#include "internal/voxel_bounds.h"
+
 #include <ludus/graphics/renderer/voxel_query.hpp>
 
 #include <ludus/content/voxel/voxel_cook.h>
@@ -21,6 +23,13 @@ static_assert(BLOCK == LUDUS_VOXEL_EDGE && CHILD == format::UINT16_VALUE_COUNT);
 using Triple = StaticArray<float64, AXES>;
 static_assert(static_cast<usize>(VoxelFace::PositiveZ) == 2 * AXES);
 static_assert(CHUNK == BLOCK * BLOCK);
+static_assert(LUDUS_VOXEL_NODE_TAG_BITS == internal::VOXEL_NODE_TAG_BITS &&
+              LUDUS_VOXEL_NODE_TAG_MASK == internal::VOXEL_NODE_TAG_MASK &&
+              LUDUS_VOXEL_NODE_TAG_EMPTY == internal::VOXEL_NODE_TAG_EMPTY &&
+              LUDUS_VOXEL_NODE_TAG_UNIFORM == internal::VOXEL_NODE_TAG_UNIFORM &&
+              LUDUS_VOXEL_NODE_TAG_MIXED == internal::VOXEL_NODE_TAG_MIXED &&
+              LUDUS_VOXEL_BOUND_BITS == internal::VOXEL_DIRECTIONAL_BITS &&
+              LUDUS_VOXEL_BOUND_MASK == internal::VOXEL_DIRECTIONAL_MASK);
 
 template <typename T>
 T ReadValidatedField(BorrowedView<const uint8> bytes, usize offset) noexcept
@@ -37,7 +46,14 @@ uint32 GetIndex(VoxelCoordinates cell, VoxelCoordinates size) noexcept
     return (cell[2] * size[1] + cell[1]) * size[0] + cell[0];
 }
 
-uint32 GetMaterial(const VoxelAsset& asset, VoxelCoordinates cell, uint32& outEdge) noexcept
+struct VoxelMaterialLookup final
+{
+    uint32 Material = 0;
+    uint32 Edge = 0;
+    uint32 Bounds = 0;
+};
+
+VoxelMaterialLookup LookupMaterial(const VoxelAsset& asset, VoxelCoordinates cell) noexcept
 {
     const VoxelCoordinates size = asset.GetSize();
     VoxelCoordinates chunks{};
@@ -49,18 +65,22 @@ uint32 GetMaterial(const VoxelAsset& asset, VoxelCoordinates cell, uint32& outEd
     }
     const Array<uint32>& nodes = asset.GetNodes();
     uint32 value = nodes[GetIndex(chunk, chunks)];
-    outEdge = CHUNK;
-    while (value >= CHILD)
+    uint32 edge = CHUNK;
+    while ((value & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_MIXED)
     {
-        outEdge /= BLOCK;
+        edge /= BLOCK;
         VoxelCoordinates local{};
         for (usize i = 0; i < AXES; ++i)
         {
-            local[i] = cell[i] / outEdge % BLOCK;
+            local[i] = cell[i] / edge % BLOCK;
         }
-        value = nodes[value - CHILD + GetIndex(local, {{BLOCK, BLOCK, BLOCK}})];
+        value = nodes[(value >> LUDUS_VOXEL_NODE_TAG_BITS) + GetIndex(local, {{BLOCK, BLOCK, BLOCK}})];
     }
-    return value;
+    if ((value & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_UNIFORM)
+    {
+        return { .Material = value >> LUDUS_VOXEL_NODE_TAG_BITS, .Edge = edge, .Bounds = 0 };
+    }
+    return { .Material = 0, .Edge = edge, .Bounds = value >> LUDUS_VOXEL_NODE_TAG_BITS };
 }
 
 math::Vector3d Widen(math::Vector3 value) noexcept
@@ -135,8 +155,10 @@ bool TraceGrid(const VoxelInstance& instance,
             }
             coordinates[i] = static_cast<uint32>(cell);
         }
-        uint32 edge = 0;
-        const uint32 material = GetMaterial(asset, coordinates, edge);
+        const VoxelMaterialLookup lookup = LookupMaterial(asset, coordinates);
+        const uint32 material = lookup.Material;
+        uint32 edge = lookup.Edge;
+        const uint32 bounds = lookup.Bounds;
         const uint32 feature = GetIndex(coordinates, size);
         const auto isExcluded = [instanceIndex, feature](VoxelCellReference reference) noexcept {
             return reference.InstanceIndex == instanceIndex && reference.PrimitiveIndex == feature;
@@ -171,7 +193,19 @@ bool TraceGrid(const VoxelInstance& instance,
         {
             if (direction[i] != 0)
             {
-                const uint32 plane = (coordinates[i] / edge + (direction[i] > 0 ? 1U : 0U)) * edge;
+                const uint32 nodeCoordinate = coordinates[i] / edge;
+                uint32 minNode = nodeCoordinate;
+                uint32 maxNode = nodeCoordinate + 1;
+                if (material == 0)
+                {
+                    const uint32 negativeBound =
+                        (bounds >> (static_cast<uint32>(i * 2) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    const uint32 positiveBound =
+                        (bounds >> (static_cast<uint32>(i * 2 + 1) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    minNode = nodeCoordinate - negativeBound;
+                    maxNode = nodeCoordinate + positiveBound + 1;
+                }
+                const uint32 plane = (direction[i] > 0 ? maxNode : minNode) * edge;
                 next = math::Min(next, (plane - origin[i]) / direction[i]);
             }
         }
@@ -257,9 +291,20 @@ content::voxel::VoxelResult VoxelAsset::Load(BorrowedView<const uint8> bytes) no
         nodes[i] = ReadValidatedField<uint16>(bytes, offset);
         offset += sizeof(uint16);
     }
-    mNodes = Move(nodes);
-    mSize = {{grid.SizeX, grid.SizeY, grid.SizeZ}};
-    mCellSize = static_cast<float64>(grid.CellSizeMicrometres) / format::CELL_SIZE_UNITS_PER_METRE;
+    const VoxelCoordinates size{{grid.SizeX, grid.SizeY, grid.SizeZ}};
+    const float64 cellSize = static_cast<float64>(grid.CellSizeMicrometres) / format::CELL_SIZE_UNITS_PER_METRE;
+    internal::VoxelBoundHierarchy bounded;
+    if (internal::TryBuildVoxelBoundHierarchyFromRawNodes({nodes.GetData(), nodes.GetSize()},
+                                                          size,
+                                                          cellSize,
+                                                          internal::VoxelBoundMode::Directional,
+                                                          bounded) == false)
+    {
+        return { .Status = content::voxel::VoxelStatus::AllocationFailed, .Field = "bounds" };
+    }
+    mNodes = Move(bounded.Nodes);
+    mSize = size;
+    mCellSize = cellSize;
     mPalette = Move(grid.Palette);
     return {};
 }
