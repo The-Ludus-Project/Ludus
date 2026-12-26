@@ -1,3 +1,5 @@
+#include "content.h"
+
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
@@ -10,14 +12,10 @@
 namespace
 {
 using namespace ludus::audio;
+using namespace browser_audio;
 using ludus::foundation::StaticArray;
 
 constexpr uint32 CLIP_COUNT = 2;
-constexpr uint32 MUSIC_BUS = 1;
-constexpr uint32 EFFECTS_BUS = 2;
-constexpr uint32 BUS_COUNT = EFFECTS_BUS + 1;
-constexpr uint32 GYM_GROUP = 1;
-constexpr uint32 GROUP_COUNT = GYM_GROUP + 1;
 constexpr uint32 GYM_VOICE_COUNT = 2;
 constexpr uint32 GYM_GROUP_ADMISSION = 4;
 constexpr uint8 HIGH_PRIORITY = 7;
@@ -30,10 +28,11 @@ constexpr StaticArray<BusConfig, BUS_COUNT> BUSES{{{0, kNoParent}, {1, 0}, {2, 0
 constexpr StaticArray<GroupConfig, GROUP_COUNT> GROUPS{{{}, {GYM_GROUP_ADMISSION, 1}}};
 
 ludus::foundation::core::UniquePtr<AudioSystem> gAudio;
-StaticArray<ClipHandle, CLIP_COUNT> gClips{};
+StaticArray<PlayParams, CLIP_COUNT> gClips{};
 StaticArray<VoiceHandle, GYM_VOICE_COUNT> gGymVoices{};
 ModifierHandle gModifier;
 StreamHandle gStream;
+PlayParams gStreamVoice;
 Status gCloseResult = Status::NotReady;
 Status gOwnerStatus = Status::NotReady;
 
@@ -62,6 +61,7 @@ EMSCRIPTEN_KEEPALIVE uint32 OpenAudio(uint32 outputRate) noexcept
         gGymVoices = {};
         gModifier = {};
         gStream = {};
+        gStreamVoice = {};
         gCloseResult = Status::NotReady;
         SystemConfig config;
         config.SystemMode = Mode::Device;
@@ -131,6 +131,26 @@ EMSCRIPTEN_KEEPALIVE uint32 GetEncodedLimit() noexcept
     return BROWSER_ENCODED_CAP_BYTES;
 }
 
+EMSCRIPTEN_KEEPALIVE uint32 GetResidentBytes() noexcept
+{
+    SystemSnapshot snapshot;
+    if (gAudio.Get() != nullptr)
+    {
+        gAudio->GetSystemSnapshot(snapshot);
+    }
+    return static_cast<uint32>(snapshot.ResidentPcmBytes);
+}
+
+EMSCRIPTEN_KEEPALIVE uint32 GetRingBytes() noexcept
+{
+    SystemSnapshot snapshot;
+    if (gAudio.Get() != nullptr)
+    {
+        gAudio->GetSystemSnapshot(snapshot);
+    }
+    return static_cast<uint32>(snapshot.StreamRingBytes);
+}
+
 EMSCRIPTEN_KEEPALIVE uint32 GetAudioFrame() noexcept
 {
     SystemSnapshot snapshot;
@@ -146,14 +166,13 @@ EMSCRIPTEN_KEEPALIVE const char* DescribeStatus(uint32 status) noexcept
     return ToString(static_cast<Status>(status));
 }
 
-EMSCRIPTEN_KEEPALIVE uint32 BeginClip(const uint8* bytesOrNull, uint32 size, uint32 shouldReadFlac) noexcept
+EMSCRIPTEN_KEEPALIVE uint32 BeginClip(const uint8* bytesOrNull, uint32 size) noexcept
 {
     if (gAudio.Get() == nullptr || bytesOrNull == nullptr)
     {
         return RecordStatus(Status::NotReady);
     }
-    ClipDescriptor descriptor;
-    descriptor.Format = shouldReadFlac != 0 ? SourceFormat::Flac : SourceFormat::Wav;
+    const ClipDescriptor& descriptor = browser_audio::GetCandidate().Source;
     return RecordStatus(gAudio->BeginPrepareBrowserClip({bytesOrNull, size}, descriptor));
 }
 
@@ -167,11 +186,12 @@ EMSCRIPTEN_KEEPALIVE uint32 PollClip(uint32 clipIndex) noexcept
     const Status status = gAudio->PollPreparedBrowserClip(clip);
     if (status == Status::Ok)
     {
-        if (gClips[clipIndex].IsValid() == true)
+        if (gClips[clipIndex].Clip.IsValid() == true)
         {
-            (void)gAudio->RetireClip(gClips[clipIndex]);
+            (void)gAudio->RetireClip(gClips[clipIndex].Clip);
         }
-        gClips[clipIndex] = clip;
+        gClips[clipIndex] = browser_audio::GetCandidate().Voice;
+        gClips[clipIndex].Clip = clip;
     }
     return RecordStatus(status);
 }
@@ -182,8 +202,12 @@ EMSCRIPTEN_KEEPALIVE uint32 BeginStream(const uint8* bytesOrNull, uint32 size) n
     {
         return RecordStatus(Status::NotReady);
     }
+    const browser_audio::Playback& candidate = browser_audio::GetCandidate();
     StreamDescriptor stream;
-    stream.Looping = true;
+    stream.Format = candidate.Source.Format;
+    stream.SourceLoopBegin = candidate.Source.SourceLoopBegin;
+    stream.SourceLoopEnd = candidate.Source.SourceLoopEnd;
+    stream.Looping = candidate.Voice.Looping;
     return RecordStatus(gAudio->BeginPrepareBrowserStream({bytesOrNull, size}, stream));
 }
 
@@ -202,6 +226,7 @@ EMSCRIPTEN_KEEPALIVE uint32 PollStream() noexcept
             (void)gAudio->RetireStream(gStream);
         }
         gStream = stream;
+        gStreamVoice = browser_audio::GetCandidate().Voice;
     }
     return RecordStatus(status);
 }
@@ -213,7 +238,8 @@ EMSCRIPTEN_KEEPALIVE uint32 PlayPreparedStream() noexcept
         return RecordStatus(Status::NotReady);
     }
     VoiceHandle voice;
-    return RecordStatus(gAudio->PlayStream(gStream, MUSIC_BUS, PRIORITY_MIN, 1.0F, voice));
+    return RecordStatus(
+        gAudio->PlayStream(gStream, gStreamVoice.BusIndex, gStreamVoice.Priority, gStreamVoice.Gain, voice));
 }
 
 EMSCRIPTEN_KEEPALIVE uint32 GetStreamStarvations() noexcept
@@ -226,19 +252,18 @@ EMSCRIPTEN_KEEPALIVE uint32 GetStreamStarvations() noexcept
     return static_cast<uint32>(snapshot.StreamStarvations);
 }
 
-EMSCRIPTEN_KEEPALIVE uint32 PlayClip(uint32 clipIndex, float32 pan, uint32 shouldLoop, float32 rate) noexcept
+EMSCRIPTEN_KEEPALIVE uint32 PlayClip(Slot slot, float32 pan, LoopMode loopMode, float32 rate) noexcept
 {
+    const uint32 clipIndex = static_cast<uint32>(slot);
     if (gAudio.Get() == nullptr || clipIndex >= CLIP_COUNT)
     {
         return RecordStatus(Status::NotReady);
     }
-    PlayParams parameters;
-    parameters.Clip = gClips[clipIndex];
-    parameters.BusIndex = clipIndex == 0 ? MUSIC_BUS : EFFECTS_BUS;
+    PlayParams parameters = gClips[clipIndex];
     parameters.ExplicitPan = pan;
-    parameters.Looping = shouldLoop != 0;
+    parameters.Looping = parameters.Looping == true && loopMode == LoopMode::Authored;
     parameters.Policy = VirtualPolicy::AdvanceWhenVirtual;
-    parameters.Rate = rate;
+    parameters.Rate *= rate;
     VoiceHandle voice;
     return RecordStatus(gAudio->PlayClip(parameters, voice));
 }
@@ -266,7 +291,7 @@ EMSCRIPTEN_KEEPALIVE uint32 GetCommandRoom() noexcept
     return gAudio.Get() != nullptr ? gAudio->GetCommandRoom() : 0;
 }
 
-EMSCRIPTEN_KEEPALIVE uint32 SetProbeGains(uint32 count, float32 lastGain, uint32 isMusic) noexcept
+EMSCRIPTEN_KEEPALIVE uint32 SetProbeGains(uint32 count, Slot slot, float32 lastGain) noexcept
 {
     if (gAudio.Get() == nullptr)
     {
@@ -281,7 +306,7 @@ EMSCRIPTEN_KEEPALIVE uint32 SetProbeGains(uint32 count, float32 lastGain, uint32
         {
             Command& command = commands[index];
             command.Kind = CommandKind::SetBusUserGain;
-            command.BusIndex = isMusic != 0 ? MUSIC_BUS : EFFECTS_BUS;
+            command.BusIndex = slot == Slot::Music ? MUSIC_BUS : EFFECTS_BUS;
             command.BusGain = index + 1 == batchCount ? lastGain : 1.0F;
         }
         const Status status = gAudio->TrySubmitBatch({commands.GetData(), batchCount}).Result;
@@ -301,7 +326,7 @@ EMSCRIPTEN_KEEPALIVE uint32 OpenStackLoad() noexcept
         return RecordStatus(Status::NotReady);
     }
     PlayParams voice;
-    voice.Clip = gClips[0];
+    voice.Clip = gClips[0].Clip;
     voice.Policy = VirtualPolicy::AdvanceWhenVirtual;
     voice.Looping = true;
     voice.Gain = MAXIMUM_LOAD_VOICE_GAIN;
@@ -375,7 +400,7 @@ EMSCRIPTEN_KEEPALIVE uint32 StartGym(uint32 shouldSeparateListener) noexcept
         return RecordStatus(pose.Result);
     }
     PlayParams voice;
-    voice.Clip = gClips[0];
+    voice.Clip = gClips[0].Clip;
     voice.GroupIndex = GYM_GROUP;
     voice.Positional = true;
     voice.MaxDistance = GYM_MAX_DISTANCE;

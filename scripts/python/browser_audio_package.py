@@ -13,12 +13,14 @@ import wave
 
 
 PAGE_ASSETS = ("index.html", "demo.js", "capture.js")
+DOCUMENTS = ("catalog.json", "theme.json", "impact.json")
 SOUNDS = ("music.wav", "effect.flac")
 MUSIC_RATE = 48000
+TONE_DIVISOR = 10
 EFFECT_RATE = 44100
 RUNTIME_ASSETS = ("browser-audio.js", "browser-audio.wasm")
-LICENSE_PATHS = ("licenses/Ludus.txt", "licenses/miniaudio.txt", "licenses/Emscripten.txt")
-PACKAGE_ASSETS = (*PAGE_ASSETS, *SOUNDS, *RUNTIME_ASSETS, *LICENSE_PATHS)
+LICENSE_PATHS = ("licenses/Ludus.txt", "licenses/miniaudio.txt", "licenses/Emscripten.txt", "licenses/yyjson.txt")
+PACKAGE_ASSETS = (*PAGE_ASSETS, *DOCUMENTS, *SOUNDS, *RUNTIME_ASSETS, *LICENSE_PATHS)
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PACKAGE = ROOT / "out/build/web-emscripten-audio-development/apps/browser_audio/package"
 HEADERS = {
@@ -34,7 +36,7 @@ def digest(path):
 
 def tone(rate, frequency, amplitude):
     return [round(amplitude * 32768 * math.sin(math.tau * frequency * frame / rate))
-            for frame in range(rate // 10)]
+            for frame in range(rate // TONE_DIVISOR)]
 
 
 def crc(data, width, polynomial):
@@ -73,8 +75,24 @@ def package(destination, source, toolchain, sdk_license):
         audio.setparams((1, 2, MUSIC_RATE, len(samples), "NONE", "not compressed"))
         audio.writeframes(struct.pack(f"<{len(samples)}h", *samples))
     write_effect(destination / "effect.flac")
+    catalog = {"version": 1, "resources": [
+        {"id": "music/theme", "kind": "music", "path": "theme.json"},
+        {"id": "sound/impact", "kind": "sound", "path": "impact.json"},
+        {"id": "source/theme", "kind": "audio-source", "path": "music.wav"},
+        {"id": "source/impact", "kind": "audio-source", "path": "effect.flac"},
+    ]}
+    music = {"version": 1, "id": "music/theme", "source": "source/theme", "bus": "music",
+             "priority": 6, "gain": 1, "loop": {"enabled": True, "begin_frame": 0, "end_frame": len(samples)}}
+    effect = {"version": 1, "id": "sound/impact", "variations": ["source/impact"], "bus": "sfx",
+              "priority": 4, "group": "default", "gain": 0.5, "rate": 1,
+              "loop": {"enabled": True, "begin_frame": 0, "end_frame": EFFECT_RATE // TONE_DIVISOR},
+              "spatial": {"mode": "none", "min_distance": 1, "max_distance": 100},
+              "policy": {"cooldown_ms": 0, "suppress_while_active": False}}
+    for name, document in zip(DOCUMENTS, (catalog, music, effect), strict=True):
+        (destination / name).write_text(json.dumps(document, indent=2) + "\n")
     (destination / "licenses").mkdir(exist_ok=True)
-    license_sources = (ROOT / "LICENSE", ROOT / "third_party/miniaudio/LICENSE-MIT-0.txt", sdk_license)
+    license_sources = (ROOT / "LICENSE", ROOT / "third_party/miniaudio/LICENSE-MIT-0.txt", sdk_license,
+                       ROOT / "third_party/yyjson/LICENSE")
     for path, origin in zip(LICENSE_PATHS, license_sources, strict=True):
         shutil.copyfile(origin, destination / path)
     lock = json.loads(toolchain.read_text())
@@ -84,6 +102,7 @@ def package(destination, source, toolchain, sdk_license):
         "sdkRevision": lock["sdk_revision"],
         "entry": "index.html",
         "roles": {
+            "catalog": "catalog.json",
             "page": "index.html",
             "main": "browser-audio.js",
             "worker": "browser-audio.js",

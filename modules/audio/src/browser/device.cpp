@@ -19,7 +19,7 @@ constexpr usize MAX_RENDER_FRAMES = CONTROL_QUANTUM_FRAMES * 4;
 constexpr usize STEREO_CHANNELS = 2;
 static_assert(std::atomic<uint32>::is_always_lock_free && std::atomic<uint64>::is_always_lock_free);
 
-enum class BrowserState : uint32
+enum class BrowserState : uint8
 {
     Pending,
     Ready,

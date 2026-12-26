@@ -1217,6 +1217,16 @@ class BrowserAnalysisTests(unittest.TestCase):
             self.assertNotIn("-c", command)
             self.assertNotIn("--use-port=emdawnwebgpu", command)
 
+    def test_audio_worker_setting_reaches_clang_as_shared_memory_features(self):
+        root = Path("/tmp/browser-analysis").resolve()
+        source = str(root / "apps/browser_audio/main.cpp")
+        entries = [{"file": source, "arguments": ["em++", "-sWASM_WORKERS=1", "-c", source]}]
+        command = web_build.analysis_commands(root, entries, CLANG_TIDY, root / "sysroot")[0]
+        self.assertNotIn("-sWASM_WORKERS=1", command)
+        for flag in ("-matomics", "-mbulk-memory", "-D__EMSCRIPTEN_SHARED_MEMORY__=1",
+                     "-D__EMSCRIPTEN_WASM_WORKERS__=1"):
+            self.assertIn(flag, command)
+
     def test_argument_arrays_and_paths_with_spaces_are_preserved(self):
         root = Path("/tmp/browser project").resolve()
         source = str(root / "modules/base/src/main.cpp")
