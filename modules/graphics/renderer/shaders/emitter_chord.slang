@@ -66,9 +66,9 @@ bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 
     float normalLengthSquared = dot(normalWorld, normalWorld);
     if ((triangle.IsValid == false) || (normalLengthSquared <= 0.0f))
     {
-#line 104 "emitter_chord.lusl"
         return false;
     }
+#line 108 "emitter_chord.lusl"
     float deltaB1 = dot(cross(alongWorld, edge2World), normalWorld) / normalLengthSquared;
     float deltaB2 = dot(cross(edge1World, alongWorld), normalWorld) / normalLengthSquared;
     float3 weights = float3((1.0f - barycentric.x) - barycentric.y, barycentric.x, barycentric.y);
@@ -79,25 +79,23 @@ bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 
     {
         if (deltas[k] > 0.0f)
         {
-#line 115 "emitter_chord.lusl"
             minimum = max(minimum, (-weights[k]) / deltas[k]);
         }
         else
         {
-#line 116 "emitter_chord.lusl"
+#line 120 "emitter_chord.lusl"
             if (deltas[k] < 0.0f)
             {
-#line 117 "emitter_chord.lusl"
                 maximum = min(maximum, (-weights[k]) / deltas[k]);
             }
         }
     }
-#line 119 "emitter_chord.lusl"
+#line 125 "emitter_chord.lusl"
     if (IsFiniteBits(float2(minimum, maximum)) == false)
     {
-#line 120 "emitter_chord.lusl"
         return false;
     }
+#line 130 "emitter_chord.lusl"
     maximum = max(maximum, minimum);
     outChord.StartBarycentric = barycentric + (float2(deltaB1, deltaB2) * minimum);
     outChord.EndBarycentric = barycentric + (float2(deltaB1, deltaB2) * maximum);
@@ -108,12 +106,12 @@ bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 
     outChord.LengthWorld = length(outChord.Segment.EndWorld - outChord.Segment.StartWorld);
     return true;
 }
-#line 139 "emitter_chord.lusl"
+#line 147 "emitter_chord.lusl"
 bool IsSceneEmitterChordQueryable(SceneEmitterChord chord)
 {
     return chord.LengthWorld >= SCENE_UNIT_TOLERANCE;
 }
-#line 145 "emitter_chord.lusl"
+#line 153 "emitter_chord.lusl"
 float2 GetSceneEmitterChordBarycentric(SceneEmitterChord chord, float t)
 {
     float2 barycentric = max(lerp(chord.StartBarycentric, chord.EndBarycentric, t), float2(0.0f));

@@ -146,6 +146,14 @@ TEST_CASE("LUSL formatter keeps output initializers", "[shader-language][formatt
                      "bool TryAccept(in Ray candidate, in float32 scale = 1.0, // input\n"
                      "               out Ray outRay = 0, /* fallback */ out uint32 outTriangle = NO_TRIANGLE,\n"
                      "               out Ray outUnit = { .Range = 1.0 })\n{\n    return false;\n}\n");
+    RequireFormatted("bool TryAcceptSample(in float32 scale=1, // defaulted input\n"
+                     "out Ray ray=0, /* entry value */ out float32 plain,\n"
+                     "inout RayQueryContext queries)\n{\n"
+                     "plain=scale; // body write\nreturn true;\n}\n",
+                     "bool TryAcceptSample(in float32 scale = 1, // defaulted input\n"
+                     "                     out Ray ray = 0, /* entry value */ out float32 plain,\n"
+                     "                     inout RayQueryContext queries)\n{\n"
+                     "    plain = scale; // body write\n    return true;\n}\n");
 }
 
 TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatter]")
@@ -247,6 +255,55 @@ TEST_CASE("LUSL formatter keeps comments, blank lines and directives", "[shader-
     RequireFormatted("#define LONG(a) a + \\\n    a\nx = LONG(1);\n", "#define LONG(a) a + \\\n    a\nx = LONG(1);\n");
     RequireFormatted("void F()\n{\n\n    x = 1;\n\n}\n", "void F()\n{\n    x = 1;\n}\n");
     RequireFormatted("", "");
+}
+
+TEST_CASE("LUSL formatter lays out braced control flow without blank lines between arms",
+          "[shader-language][formatter]")
+{
+    constexpr std::string_view INPUT = R"(void F(bool isUseTint, float32 distance, float32 maximumDistance)
+{
+if (distance <= 0.0) { return; } else if (distance > maximumDistance) { // limit
+return;
+} else { return; }
+[unroll] for (uint32 i = 0; i < COUNT; ++i) { sum += i; }
+#if HAS_TINT != 0
+if (isUseTint == true) { color = tint; }
+else
+#endif
+{ color = float32x3(1); }
+}
+)";
+    constexpr std::string_view EXPECTED = R"(void F(bool isUseTint, float32 distance, float32 maximumDistance)
+{
+    if (distance <= 0.0)
+    {
+        return;
+    }
+    else if (distance > maximumDistance)
+    { // limit
+        return;
+    }
+    else
+    {
+        return;
+    }
+    [unroll] for (uint32 i = 0; i < COUNT; ++i)
+    {
+        sum += i;
+    }
+#if HAS_TINT != 0
+    if (isUseTint == true)
+    {
+        color = tint;
+    }
+    else
+#endif
+    {
+        color = float32x3(1);
+    }
+}
+)";
+    RequireFormatted(INPUT, EXPECTED);
 }
 
 TEST_CASE("LUSL formatter survives a case label left open across its switch", "[shader-language][formatter]")

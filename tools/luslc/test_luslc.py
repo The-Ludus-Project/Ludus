@@ -366,12 +366,190 @@ void ComputeMain()
         self.assertEqual(over.returncode, 2)
         self.assertIn(f"at most {MAX_BYTE_ADDRESS_RECORDS} --byte-address-record names", over.stderr)
 
+    def test_style_chain_in_read_only_project(self):
+        self.write("Shaders/Water/Foam.lusl", "void Test(){return;}\n")
+        self.write(".clang-format", "---\nBasedOnStyle: LLVM\nColumnLimit: 140\nIndentWidth: 6\n"
+                   "SortIncludes: CaseSensitive\nAccessModifierOffset: -4\n"
+                   "AlignConsecutiveDeclarations: Consecutive\nFutureOption: true\n"
+                   "---\nLanguage: Java\nIndentWidth: 11\n---\nLanguage: Cpp\nIndentWidth: 4\n")
+        self.write("Shaders/.clang-format", "BasedOnStyle: InheritParentConfig\nBinPackArguments: false\n")
+        self.write("Shaders/.lusl-format", "BasedOnStyle: InheritClangFormat\nColumnLimit: 120\n"
+                   "Ludus:\n  Wrapping: {MaxAlignmentColumn: 74, PreferFewerLines: false}\n"
+                   "  Declarations: {LocalColumns: [Name, Assignment]}\n")
+        self.write("Shaders/Water/.lusl-format", "BasedOnStyle: InheritParentConfig\nIndentWidth: 2\n"
+                   "Ludus:\n  Wrapping:\n    PreferFewerLines: true\n  Declarations:\n    LocalColumns:\n      - Name\n")
+        source = "Shaders/Water/Foam.lusl"
+        files = list(self.root.rglob("*")) + [self.root]
+        before = {p: p.read_bytes() for p in files if p.is_file()}
+        try:
+            if sys.platform != "win32":
+                for path in files:
+                    path.chmod(0o555 if path.is_dir() else 0o444)
+            report = run("format", "--show-style", source, root=self.root)
+            self.assertEqual(report.returncode, 0, report.stderr)
+            self.assertIn(".clang-format:8: FutureOption", report.stderr)
+            self.assertEqual(report.stderr.count("FutureOption"), 1)
+            self.assertNotIn("AccessModifierOffset", report.stderr)
+            rows = report.stdout.splitlines()
+            self.assertEqual([r for r in rows if ": IndentWidth =" in r], [
+                "Ludus:0: IndentWidth = 4", ".clang-format:4: IndentWidth = 6",
+                ".clang-format:14: IndentWidth = 4", "Shaders/Water/.lusl-format:2: IndentWidth = 2"])
+            self.assertIn(".clang-format:3: ColumnLimit = 140", rows)
+            self.assertIn("Shaders/.lusl-format:2: ColumnLimit = 120", rows)
+            self.assertIn("Shaders/.lusl-format:4: Ludus.Wrapping.MaxAlignmentColumn = 74", rows)
+            self.assertIn("Shaders/Water/.lusl-format:5: Ludus.Wrapping.PreferFewerLines = true", rows)
+            self.assertIn("Shaders/Water/.lusl-format:7: Ludus.Declarations.LocalColumns = [Name]", rows)
+            self.assertIn("PackArguments.BinPack = OnePerLine [translated]", report.stdout)
+            self.assertIn("SortIncludes = CaseSensitive [protected]", report.stdout)
+            self.assertIn("AlignConsecutiveDeclarations = Consecutive [translated]", report.stdout)
+            self.assertIn("AccessModifierOffset = -4 [inapplicable]", report.stdout)
+            printed = run("format", source, root=self.root)
+            self.assertEqual(printed.stdout, "void Test()\n{\n  return;\n}\n", printed.stderr)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        finally:
+            if sys.platform != "win32":
+                for path in reversed(files):
+                    path.chmod(0o755 if path.is_dir() else 0o644)
+
+    def test_style_limits_and_dialect(self):
+        self.write("x.slang", "[shader]\n")
+        self.write(".lusl-format", "IndentWidth: 7\n")
+        original = (self.root / "x.slang").read_bytes()
+        inspected = run("format", "--show-style", "x.slang", root=self.root)
+        self.assertIn(".lusl-format:1: IndentWidth = 7", inspected.stdout)
+        self.assertEqual(run("format", "--write", "x.slang", root=self.root).returncode, 1)
+        self.assertEqual((self.root / "x.slang").read_bytes(), original)
+        self.write(".lusl-format", "Ludus: " + "{x: " * 9 + "true" + "}" * 9 + "\n")
+        self.assertEqual(run("format", "--show-style", "x.slang", root=self.root).returncode, 1)
+        deep = "a/" * 65 + "f.lusl"
+        self.write(deep, "void Test(){}\n")
+        self.assertIn("Shorten the source path", run("format", deep, root=self.root).stderr)
+        for depth in range(1, 18):
+            self.write("a/" * depth + ".lusl-format", "BasedOnStyle: InheritParentConfig\n")
+        self.write("a/" * 17 + "f.lusl", "void Test(){}\n")
+        self.assertIn("Too many inherited files", run("format", "a/" * 17 + "f.lusl", root=self.root).stderr)
+
+    def test_style_root_and_import_policy(self):
+        self.write(".lusl-format", "UnknownNative: stop\n")
+        self.write("sub/f.lusl", "void Test(){return;}\n")
+        self.write("sub/.lusl-format", "BasedOnStyle: InheritParentConfig\n")
+        root = self.root / "sub"
+        self.assertEqual(run("format", "f.lusl", root=root).returncode, 0)
+        self.assertEqual(run("format", "sub/f.lusl", root=self.root).returncode, 1)
+        self.write("sub/.lusl-format", "BasedOnStyle: Ludus\n")
+        self.assertEqual(run("format", "sub/f.lusl", root=self.root).returncode, 0)
+        self.write("sub/.lusl-format", "BasedOnStyle: InheritClangFormat\n")
+        self.assertIn("Missing .clang-format", run("format", "f.lusl", root=root).stderr)
+        self.write("sub/.clang-format", "BasedOnStyle: InheritParentConfig\n")
+        self.assertIn("Missing .clang-format", run("format", "f.lusl", root=root).stderr)
+        self.write("sub/.clang-format", "UnknownImport: 1\n")
+        for policy, status in (("Ignore", 0), ("Warn", 0), ("Error", 1)):
+            self.write("sub/.lusl-format", "BasedOnStyle: InheritClangFormat\n"
+                       f"Ludus: {{Inheritance: {{UnsupportedOptions: {policy}}}}}\n")
+            result = run("format", "f.lusl", root=root)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(".clang-format:1: UnknownImport" in result.stderr, policy != "Ignore")
+
+    def test_reject_bad_style_before_writing(self):
+        source = "void Test(){return;}\n"
+        self.write("f.lusl", source)
+        for invalid in ("IndentWidht: 2", "IndentWidth: 0", "IndentWidth: -1", "IndentWidth: 999999999999999999999",
+                        "IndentWidth: 2\nIndentWidth: 3", "Ludus: {Wrapping: {PreferFewerLines: maybe}}",
+                        "Ludus: {Wrapping: {}, Wrapping: {}}", "BasedOnStyle: Arbitrary", "ColumnLimit: [42]", "SortIncludes: {Enabled: bogus}",
+                        "Ludus: &cycle {Wrapping: *cycle}", "IndentWidth: !!int 4", "Ludus:\n\tWrapping: {}",
+                        "Ludus: {Overrides: {Enable: '// lusl-format off'}}", "Ludus: {Wrapping: [",
+                        "Ludus: {Declarations: {LocalColumns: [Name, Name]}}", "# " + "x" * 65536):
+            with self.subTest(invalid=invalid[:80]):
+                self.write(".lusl-format", invalid + "\n")
+                result = run("format", "--write", "f.lusl", root=self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(".lusl-format:", result.stderr)
+                if "IndentWidht" in invalid:
+                    self.assertIn("IndentWidth", result.stderr)
+                self.assertEqual((self.root / "f.lusl").read_text(encoding="utf-8"), source)
+        self.assertEqual(run("format", "--show-style", "--write", "f.lusl", root=self.root).returncode, 2)
+
+    @unittest.skipIf(sys.platform == "win32", "symlink creation can require elevation")
+    def test_style_symlink_cycle_and_escape(self):
+        self.write("project/f.lusl", "void Test(){return;}\n")
+        self.write("outside", "IndentWidth: 6\n")
+        root = self.root / "project"
+        config = root / ".lusl-format"
+        for target in (config, self.root / "outside"):
+            config.symlink_to(target)
+            result = run("format", "f.lusl", root=root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("symlinks", result.stderr)
+            config.unlink()
+
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 1)
         self.assertEqual(run("format", "--write", "format.lusl", root=self.root).returncode, 0)
         self.assertEqual((self.root / "format.lusl").read_text(encoding="utf-8"), "static const uint32 COUNT = 4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 0)
+
+    def test_control_flow_blocks_required_under_every_style(self):
+        self.write("valid.lusl", """static const uint32 LIMIT = 2;
+uint32 Compute(in bool isFirst, in bool isSecond)
+{
+    uint32 total = 0;
+    if (isFirst == true)
+    {
+        total = 1;
+    }
+    else if (isSecond == true)
+    {
+        total = 2;
+    }
+    else
+    {
+    }
+    [unroll] for (uint32 i = 0; i < LIMIT; ++i)
+    {
+        continue;
+    }
+    do
+    {
+        total += 1;
+    } while (total < LIMIT);
+    switch (total)
+    {
+        case 0:
+            return 0;
+        default:
+            break;
+    }
+    return total;
+}
+""")
+        self.assertEqual(run("check", "valid.lusl", root=self.root).returncode, 0)
+        self.assertEqual(run("format", "--check", "valid.lusl", root=self.root).returncode, 0)
+
+        self.write("unbraced.lusl", """uint32 Fail(in bool isOn)
+{
+    if (isOn == true)
+        return 1;
+    do
+        return 2;
+    while (isOn == true);
+    return 0;
+}
+""")
+        for style in ("strict", "warn", "off"):
+            result = run("check", "unbraced.lusl", "--style", style, root=self.root)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("unbraced.lusl:4:9: error LUSL0301 unexpected-token:", result.stderr)
+            self.assertIn("'if'", result.stderr)
+            self.assertIn("wrap the body in '{ ... }'", result.stderr)
+            self.assertIn("unbraced.lusl:6:9: error LUSL0301 unexpected-token:", result.stderr)
+            self.assertIn("'do'", result.stderr)
+
+        # Formatting stays whitespace-only and never inserts missing braces.
+        formatted = run("format", "--write", "unbraced.lusl", root=self.root)
+        self.assertEqual(formatted.returncode, 0, formatted.stderr)
+        self.assertIn("if (isOn == true)\n        return 1;\n", (self.root / "unbraced.lusl").read_text(encoding="utf-8"))
+        self.assertEqual(run("check", "unbraced.lusl", root=self.root).returncode, 1)
 
     def test_migrate_previews_then_writes_the_same_edits(self):
         header = ("#pragma once\nvoid Load(in uint32 index, out uint32 outWord)\n{\n    outWord = index;\n}\n")
@@ -574,6 +752,30 @@ class LanguageServerTests(unittest.TestCase):
         server.process.stdin.close()
         server.process.stdout.close()
         server.process.stderr.close()
+
+    def test_format_virtual_source_rechecks_missing_and_changed_styles(self):
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "virtual.lusl").as_uri()
+        server.notify("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "languageId": "lusl", "version": 1, "text": "void Test(){return;}\n"}})
+        server.diagnostics()
+
+        def request():
+            return server.request("textDocument/formatting", {
+                "textDocument": {"uri": uri}, "options": {"tabSize": 8, "insertSpaces": False}})
+
+        config = self.root / ".lusl-format"
+        self.assertIn("\n    return;", request()["result"][0]["newText"])
+        for width in (2, 3):
+            config.write_text(f"IndentWidth: {width}\n", encoding="utf-8")
+            self.assertEqual(request()["result"][0]["newText"], "void Test()\n{\n" + " " * width + "return;\n}\n")
+        config.write_text("IndentWidh: 2\n", encoding="utf-8")
+        self.assertIn(".lusl-format:1: IndentWidh", request()["error"]["message"])
+        config.unlink()
+        self.assertIn("\n    return;", request()["result"][0]["newText"])
+        self.assertFalse((self.root / "virtual.lusl").exists())
 
     def test_preprocesses_documents_with_selected_configuration(self):
         server = LanguageServer(self.root, "--define", "MODE=2")
@@ -1654,6 +1856,232 @@ class DirectionalServiceTests(unittest.TestCase):
         # Alone, the binding would select the enclosing overload, and LUSL has no recursion.
         self.assertEqual(self.complete(mix % ("inout uint32 queries", ""))[1], [])
         self.assertEqual(self.complete(mix % ("inout uint32 total", ", launch = 1"))[1], [])
+
+
+class OutputInitializerServiceTests(unittest.TestCase):
+    """Hover, signature help, completion, diagnostics and header refresh for output initializers."""
+
+    FIXTURE_HEADER = (
+        "#pragma once\n"
+        "static const uint32 NO_TRIANGLE = 0xffffffff;\n"
+        "struct Ray\n{\n    float32 Range;\n};\n"
+        "struct RayQueryContext\n{\n    uint32 Failures;\n};\n"
+        "/// Accept a candidate sample with a defaulted input, initialized output, plain output and inout state.\n"
+        "bool TryAcceptSample(in float32 scale = 1,\n"
+        "                     out Ray ray = 0,\n"
+        "                     out float32 plain,\n"
+        "                     inout RayQueryContext queries)\n{\n"
+        "    if (scale <= 0)\n    {\n        plain = 0;\n        return false;\n    }\n"
+        "    plain = scale;\n    queries.Failures += 1;\n    return true;\n}\n"
+        "bool TrySelectEmissiveTriangle(in uint32 total,\n"
+        "                               out uint32 triangle = NO_TRIANGLE,\n"
+        "                               out float32 pmf = 0)\n{\n"
+        "    if (total == 0)\n    {\n        return false;\n    }\n"
+        "    triangle = 0;\n    pmf = 1.0 / float32(total);\n    return true;\n}\n"
+        "struct EmitterCandidate\n{\n    uint32 Index;\n};\n"
+        "struct AuthoredProposal\n{\n    uint32 Count;\n"
+        "    bool TrySample(in uint32 seed, inout RayQueryContext queries, out EmitterCandidate drawnCandidate = 0)\n"
+        "    {\n        const uint32 ticket = seed + 1;\n"
+        "        if (ticket >= Count)\n        {\n            return false;\n        }\n"
+        "        EmitterCandidate local = { .Index = ticket };\n"
+        "        drawnCandidate = local;\n        return true;\n    }\n};\n"
+    )
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        self.header = self.root / "sampling_header.luslh"
+        self.header.write_text(self.FIXTURE_HEADER, encoding="utf-8")
+        self.uri = (self.root / "caller.lusl").as_uri()
+        self.version = 0
+
+    def start(self):
+        self.server = LanguageServer(self.root)
+        self.addCleanup(self.stop)
+        capabilities = {"textDocument": {"signatureHelp": {"signatureInformation": {
+            "parameterInformation": {"labelOffsetSupport": True}}}}}
+        self.server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                           "capabilities": capabilities})
+        self.server.notify("initialized", {})
+
+    def stop(self):
+        if self.server.process.poll() is None:
+            self.server.process.kill()
+        self.server.process.wait()
+        for stream in (self.server.process.stdin, self.server.process.stdout, self.server.process.stderr):
+            if stream is not None:
+                stream.close()
+
+    def show(self, text):
+        self.text = text
+        self.version += 1
+        document = {"uri": self.uri, "version": self.version}
+        if self.version == 1:
+            self.server.notify("textDocument/didOpen", {"textDocument": {**document, "languageId": "lusl",
+                                                                         "text": text}})
+        else:
+            self.server.notify("textDocument/didChange", {"textDocument": document, "contentChanges": [{"text": text}]})
+        return self.server.diagnostics()["diagnostics"]
+
+    def position(self, offset):
+        before = self.text[:offset]
+        line = before.split("\n")[-1]
+        return {"line": before.count("\n"), "character": len(line.encode("utf-16-le")) // 2}
+
+    def hover(self, marker):
+        position = self.position(self.text.index(marker))
+        return self.server.request("textDocument/hover", {
+            "textDocument": {"uri": self.uri}, "position": position})["result"]["contents"]["value"]
+
+    def signature(self, text):
+        source, position = split_caret(text)
+        self.show(source)
+        return self.server.request("textDocument/signatureHelp", {
+            "textDocument": {"uri": self.uri}, "position": position,
+            "context": {"triggerKind": 1, "isRetrigger": False}})["result"]
+
+    def test_distinguishes_all_four_parameter_kinds_in_hover_signature_and_completion(self):
+        self.start()
+        source = (
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout RayQueryContext queries)\n{\n'
+            '    float32 scale = 1;\n'
+            '    Ray ray;\n'
+            '    float32 plain;\n'
+            '    return TryAcceptSample(scale = scale, ray => ray, plain => plain, queries <=> queries);\n'
+            '}\n'
+        )
+        self.assertEqual(self.show(source), [])
+
+        # Hover on function call shows every initializer and requirement summary.
+        function_hover = self.hover("TryAcceptSample(")
+        self.assertIn("in float32 scale = 1", function_hover)
+        self.assertIn("out Ray ray = 0", function_hover)
+        self.assertIn("out float32 plain", function_hover)
+        self.assertIn("inout RayQueryContext queries", function_hover)
+        self.assertIn("Optional input. Omit it to use 1.", function_hover)
+        self.assertIn("Required destination. The function initializes ray to zero on entry.", function_hover)
+
+        # Hover on each call label distinguishes defaulted input, initialized output, plain output and inout.
+        self.assertIn("Optional input. Omit it to use 1.", self.hover("scale = scale"))
+        ray_hover = self.hover("ray => ray")
+        self.assertIn("out Ray ray = 0", ray_hover)
+        self.assertIn("Required destination. The function initializes ray to zero on entry.", ray_hover)
+        plain_hover = self.hover("plain => plain")
+        self.assertIn("out float32 plain", plain_hover)
+        self.assertIn("Required destination.", plain_hover)
+        self.assertNotIn("initializes", plain_hover)
+        self.assertIn("Required initialized writable destination.", self.hover("queries <=> queries"))
+
+        # Completion never omits the initialized output, even for an uninitialized local destination.
+        template = source.replace("ray => ray", "r|")
+        caret = template.index("|")
+        self.show(template.replace("|", "", 1))
+        items = self.server.request("textDocument/completion", {
+            "textDocument": {"uri": self.uri}, "position": self.position(caret)})["result"]
+        binding = next(item for item in items if item["label"] == "ray => ray")
+        self.assertEqual(binding["detail"], "out Ray ray = 0")
+        self.assertEqual(binding["documentation"],
+                         "Required destination. The function initializes ray to zero on entry.")
+
+        # Signature help includes initializers, parameter docs, and offsets on every parameter.
+        sig_result = self.signature(source.replace("ray => ray", "ray => " + CARET + "ray"))
+        sig = sig_result["signatures"][sig_result["activeSignature"]]
+        self.assertEqual(sig["label"],
+                         "bool TryAcceptSample(in float32 scale = 1, out Ray ray = 0, "
+                         "out float32 plain, inout RayQueryContext queries)")
+        self.assertEqual(sig["activeParameter"], 1)
+        self.assertEqual(parameter_label(sig, 0), "in float32 scale = 1")
+        self.assertEqual(parameter_label(sig, 1), "out Ray ray = 0")
+        self.assertEqual(parameter_label(sig, 2), "out float32 plain")
+        self.assertEqual(parameter_label(sig, 3), "inout RayQueryContext queries")
+        self.assertIn("Optional input. Omit it to use 1.", sig["parameters"][0]["documentation"])
+        self.assertIn("Required destination. The function initializes ray to zero on entry.",
+                      sig["parameters"][1]["documentation"])
+        self.assertIn("Required destination.", sig["parameters"][2]["documentation"])
+        self.assertIn("Required initialized writable destination.", sig["parameters"][3]["documentation"])
+
+        # Sentinel and method TrySample fixtures also show their initializers in signature help.
+        sentinel_sig = self.signature(
+            '#include "sampling_header.luslh"\n'
+            'bool Use()\n{\n    uint32 triangle;\n    float32 pmf;\n'
+            '    return TrySelectEmissiveTriangle(total = 4, triangle => ' + CARET + 'triangle, pmf => pmf);\n}\n'
+        )
+        active_sentinel = sentinel_sig["signatures"][sentinel_sig["activeSignature"]]
+        self.assertIn("out uint32 triangle = NO_TRIANGLE", active_sentinel["label"])
+        self.assertIn("Required destination. The function initializes triangle to NO_TRIANGLE on entry.",
+                      active_sentinel["parameters"][1]["documentation"])
+
+        method_sig = self.signature(
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout AuthoredProposal proposal, inout RayQueryContext queries)\n{\n'
+            '    EmitterCandidate drawnCandidate;\n'
+            '    return proposal.TrySample(seed = 2, queries <=> queries, drawnCandidate => ' + CARET +
+            'drawnCandidate);\n}\n'
+        )
+        active_method = method_sig["signatures"][method_sig["activeSignature"]]
+        self.assertIn("out EmitterCandidate drawnCandidate = 0", active_method["label"])
+        self.assertIn("Required destination. The function initializes drawnCandidate to zero on entry.",
+                      active_method["parameters"][2]["documentation"])
+
+    def test_missing_destination_diagnostic_active_parameter_header_refresh_and_format(self):
+        self.start()
+        complete = (
+            '#include "sampling_header.luslh"\n'
+            'bool Use(inout RayQueryContext queries)\n{\n'
+            '    float32 scale = 1; // keep comment\n'
+            '    Ray ray;\n'
+            '    float32 plain;\n'
+            '    return TryAcceptSample(scale = scale, ray => ray, plain => plain, queries <=> queries);\n'
+            '}\n'
+        )
+        self.assertEqual(self.show(complete), [])
+
+        # Removing the initialized output reports a local actionable diagnostic and active parameter 1.
+        removed = complete.replace("ray => ray, ", "")
+        diagnostics = self.show(removed)
+        self.assertEqual([item["code"] for item in diagnostics], ["LUSL0514"])
+        self.assertIn("needs a destination for parameter 'ray'", diagnostics[0]["message"])
+        self.assertIn("initialized on entry, still required", diagnostics[0]["message"])
+        self.assertIn("add 'ray => value'", diagnostics[0]["message"])
+        sig_missing = self.signature(removed.replace("scale = scale, plain => plain",
+                                                     "scale = scale, " + CARET + ", plain => plain"))
+        self.assertEqual(sig_missing["activeParameter"], 1)
+        self.assertEqual(parameter_label(sig_missing["signatures"][0], 1), "out Ray ray = 0")
+
+        # Restoring it clears the diagnostic.
+        self.assertEqual(self.show(complete), [])
+
+        # Editing the header on disk refreshes signature help and hover with no stale signature.
+        updated_header = self.FIXTURE_HEADER.replace("out Ray ray = 0,", "out Ray ray = { .Range = 3.0 },")
+        self.header.write_text(updated_header, encoding="utf-8")
+        _, caret_position = split_caret(complete.replace("ray => ray", "ray => " + CARET + "ray"))
+        refreshed = self.server.request("textDocument/signatureHelp", {
+            "textDocument": {"uri": self.uri}, "position": caret_position,
+            "context": {"triggerKind": 1, "isRetrigger": False}})["result"]
+        self.assertIn("out Ray ray = { .Range = 3.0 }", refreshed["signatures"][0]["label"])
+        self.assertIn("Required destination. The function initializes ray to { .Range = 3.0 } on entry.",
+                      refreshed["signatures"][0]["parameters"][1]["documentation"])
+        self.assertIn("out Ray ray = { .Range = 3.0 }", self.hover("ray => ray"))
+
+        # Formatting twice preserves comments and is idempotent.
+        messy = (
+            'bool TryAcceptSample(in float32 scale=1, // defaulted input\n'
+            'out Ray ray=0, /* entry value */ out float32 plain, inout RayQueryContext queries)\n'
+            '{\nplain=scale;\nreturn true;\n}\n'
+        )
+        self.show(messy)
+        first_edits = self.server.request("textDocument/formatting", {
+            "textDocument": {"uri": self.uri}, "options": {"tabSize": 4, "insertSpaces": True}})["result"]
+        self.assertEqual(len(first_edits), 1)
+        first_text = first_edits[0]["newText"]
+        self.assertIn("// defaulted input", first_text)
+        self.assertIn("/* entry value */", first_text)
+        self.show(first_text)
+        second_edits = self.server.request("textDocument/formatting", {
+            "textDocument": {"uri": self.uri}, "options": {"tabSize": 4, "insertSpaces": True}})["result"]
+        self.assertEqual(second_edits, [])
 
 
 if __name__ == "__main__":

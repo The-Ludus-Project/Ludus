@@ -122,7 +122,9 @@ uint32 SampleReuseCellIndex(RayLaunch launch, uint32 scope, uint32 dimension, ui
     RandomAddress address = MakeRandomAddress(uint32x2(pixel, scope), launch.SampleIndex, dimension);
     uint32 result = 0;
     if (TrySampleRandomBounded(key = launch.Seed, address = address, bound = bound, outValue => result) == false)
+    {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED);
+    }
     return result;
 }
 
@@ -155,20 +157,26 @@ uint32 SampleReuseCellNeighbor(RayLaunch launch,
         [loop] for (uint32 candidate = 0; candidate <= count; ++candidate)
         {
             if (candidate == canonicalSlot)
+            {
                 continue;
+            }
             float32 mass = ComputeReuseCellMass(launch, reader, candidate);
             if (mass > 0)
             {
                 slot = candidate;
                 if (position < mass)
+                {
                     break;
+                }
                 position -= mass;
             }
         }
     }
     probability = uniformProbability / float32(count);
     if (totalMass > 0)
+    {
         probability += (1 - uniformProbability) * ComputeReuseCellMass(launch, reader, slot) / totalMass;
+    }
     return slot;
 }
 

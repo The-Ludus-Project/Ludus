@@ -30,6 +30,9 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class CodeEditor;
+class CodeReferenceAssistance;
+class LuauReferenceHost;
+class LuauScriptReferences;
 class ScriptLanguageService;
 class CodeDocumentController;
 class PlayCapturePanel;
@@ -47,7 +50,18 @@ public:
     void Refresh();
     [[nodiscard]] QList<ErrorListEntry> GetCookEntries() const;
     [[nodiscard]] bool ActivateCookDiagnostic(foundation::int32 index);
-    [[nodiscard]] bool OpenAsset(const QString& asset, int line = 0);
+    [[nodiscard]] bool OpenAsset(const QString& asset, int line = 0, int column = 0);
+    /// Attach catalog, World entity, preview and Used By services for contract-typed Luau references.
+    void SetReferenceHost(LuauReferenceHost* hostOrNull);
+    /// The reference assistance attached to the script editor, or null when no reference host is set.
+    [[nodiscard]] CodeReferenceAssistance* GetReferenceAssistanceOrNull() const noexcept
+    {
+        return mReferenceAssistanceOrNull;
+    }
+    /// Show Used By for the asset or World entity reference at the script caret.
+    [[nodiscard]] bool ShowUsedByAtCaret(QString& outMessage);
+    /// Current draft text of the loaded script (including unsaved edits), or empty when none is open.
+    [[nodiscard]] QString GetCurrentText() const;
     /// Absolute source path of the loaded draft; empty when no program is selected.
     [[nodiscard]] QString GetPath() const;
     [[nodiscard]] bool ConfirmDiscard();
@@ -166,6 +180,10 @@ private:
     StateView* mEmptyState;
     CodeDocumentController* SourceController_;
     ScriptLanguageService* Assistance_;
+    LuauReferenceHost* mReferenceHostOrNull = nullptr;
+    LuauScriptReferences* mLuauReferencesOrNull = nullptr;
+    CodeReferenceAssistance* mReferenceAssistanceOrNull = nullptr;
+    QAction* mUsedByActionOrNull = nullptr;
     QToolButton* LanguageTools_;
     QTableWidget* Nodes_;
     DebugInspection* mDebugInspection;

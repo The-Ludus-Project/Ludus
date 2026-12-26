@@ -9,6 +9,7 @@
 #include <ludus/tooling/shader_language/limits.hpp>
 
 #include "internal/diagnostic_sink.hpp"
+#include "internal/format_style.hpp"
 #include "internal/keywords.hpp"
 #include "internal/lexer.hpp"
 
@@ -21,10 +22,12 @@ using foundation::uint32;
 using foundation::usize;
 using internal::ComposeMessage;
 
-/// Spaces per indentation level, matching the repository's IndentWidth.
-constexpr usize INDENT_WIDTH = 4;
-/// Extra indentation of a continued statement, matching ContinuationIndentWidth.
-constexpr usize CONTINUATION_WIDTH = 4;
+struct Indentation final
+{
+    usize Block;
+    usize Continuation;
+    usize Directive;
+};
 /// Most line breaks kept between two tokens: one blank line.
 constexpr uint32 MAX_LINE_BREAKS = 2;
 
@@ -89,8 +92,11 @@ struct AlignedBinding final
 class Formatter final
 {
 public:
-    Formatter(std::string_view text, BindingLayout& inoutLayout, FormatResult& outResult) noexcept
-        : mText(text), mLayout(inoutLayout), mResult(outResult),
+    Formatter(std::string_view text,
+              Indentation indentation,
+              BindingLayout& inoutLayout,
+              FormatResult& outResult) noexcept
+        : mText(text), mIndentation(indentation), mLayout(inoutLayout), mResult(outResult),
           mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
     {
     }
@@ -536,7 +542,7 @@ private:
         (void)append("#");
         if (end > start + 1)
         {
-            appendSpaces(mDirectiveDepth * INDENT_WIDTH);
+            appendSpaces(mDirectiveDepth * mIndentation.Directive);
             const usize from = mTokens[start + 1].SpellingOffset;
             const usize to = mTokens[last].SpellingOffset + mTokens[last].SpellingSize;
             (void)append(mText.substr(from, to - from));
@@ -572,11 +578,11 @@ private:
             {
                 continue;
             }
-            indent += INDENT_WIDTH;
+            indent += mIndentation.Block;
             const bool isLabelLine = isCaseLabel == true && i == innermostBlock;
             if (bracket.IsSwitchBody == true && bracket.IsInCaseBody == true && isLabelLine == false)
             {
-                indent += INDENT_WIDTH;
+                indent += mIndentation.Block;
             }
         }
         return indent;
@@ -632,10 +638,11 @@ private:
             const OpenBracket& bracket = mBrackets[mBrackets.GetSize() - 1];
             if (bracket.IsBlock == false)
             {
-                return bracket.HasContentAfter == true ? bracket.AlignColumn : bracket.LineIndent + CONTINUATION_WIDTH;
+                return bracket.HasContentAfter == true ? bracket.AlignColumn
+                                                       : bracket.LineIndent + mIndentation.Continuation;
             }
         }
-        return getStatementIndent(false) + CONTINUATION_WIDTH;
+        return getStatementIndent(false) + mIndentation.Continuation;
     }
 
     // ----- Tokens --------------------------------------------------------------------------------
@@ -1082,6 +1089,7 @@ private:
     static constexpr foundation::uint8 TEMPLATE_HEADER_CLOSE = 2;
 
     std::string_view mText;
+    Indentation mIndentation;
     BindingLayout& mLayout;
     FormatResult& mResult;
     internal::DiagnosticSink mSink;
@@ -1117,14 +1125,23 @@ private:
     bool mIsPreviousPrefix = false;
     bool mHasFailed = false;
 };
-} // namespace
 
-Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
+Status PrintSource(std::string_view text, const FormatStyle* styleOrNull, FormatResult& outResult) noexcept
 {
     outResult = FormatResult{};
+    const Indentation indentation =
+    {
+        .Block = internal::ReadStyleWidth(styleOrNull, "IndentWidth"),
+        .Continuation = internal::ReadStyleWidth(styleOrNull, "ContinuationIndentWidth"),
+        .Directive = internal::ReadStyleWidth(styleOrNull, "PPIndentWidth"),
+    };
+    if (indentation.Block == 0 || indentation.Continuation == 0 || indentation.Directive == 0)
+    {
+        return Status::InvalidRequest;
+    }
     BindingLayout layout;
     {
-        Formatter formatter(text, layout, outResult);
+        Formatter formatter(text, indentation, layout, outResult);
         const Status status = formatter.Run();
         bool isAligned = false;
         if (status == Status::Ready && formatter.ComputePaddings(isAligned) == false)
@@ -1139,7 +1156,27 @@ Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
         }
     }
     outResult = FormatResult{};
-    Formatter aligned(text, layout, outResult);
+    Formatter aligned(text, indentation, layout, outResult);
     return aligned.Run();
+}
+} // namespace
+
+Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
+{
+    return PrintSource(text, nullptr, outResult);
+}
+
+Status
+FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style, FormatResult& outResult) noexcept
+{
+    if (text.IsValid() == false || style.Outcome != Status::Ready || style.Dialect != ShaderDialect::Lusl)
+    {
+        outResult = FormatResult{};
+        return Status::InvalidRequest;
+    }
+    return PrintSource(text.IsEmpty() == true ? std::string_view{}
+                                              : std::string_view(text.GetDataOrNull(), text.GetSize()),
+                       &style,
+                       outResult);
 }
 } // namespace ludus::tooling::shader_language

@@ -56,7 +56,7 @@ which the import records. For third-party terms see the
 | `many_lights/many-emitter-room.luscene.json` | The Cornell room with its ceiling light replaced by a 4 × 4 grid of small emitters, each its own material, whose radiance spans a factor of 64. | The many-emitter room of the [RIS projected-solid-angle template](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling) and the polygonal-light-sampling template's triangle-budget check |
 | `many_lights/emitter-field-diffuse.luscene.json` | The Cornell room with a 40 × 40 field of small emitters (3200 emissive triangles) in four radiance levels and three tints; one object per level and tint; rough dielectric walls. | The diffuse variant of the hidden `[.ris-projected-solid-angle-benchmark]` |
 | `many_lights/emitter-field-specular.luscene.json` | The same field over glossy metal (roughness 0.2), which mirrors the emitters. | The specular variant of `[.ris-projected-solid-angle-benchmark]` |
-| `diffraction/single-slit.luscene.json` | A single slit for edge diffraction, such as the Uniform Theory of Diffraction (UTD): a [point light](#light) 0.5 m in front of an opaque black screen, an [aperture](#aperture) whose vertical slit is 80 cm long with a 5 cm opening, and a white Lambertian wall 1 m behind the screen. The slit's long edges are knife edges; in a default World its opening is an editable entity field. The camera stands between the screen and the wall. At a design wavelength of 5 mm and the 5 cm opening, the Fresnel number is 1.5; scale every length with the wavelength. | The import and aperture-deferral checks of `ludus_scene_import_tests` and the `[aperture]` import test of `ludus_editor_tests`; no renderer test yet |
+| `diffraction/single-slit.luscene.json` | A single slit for edge diffraction, such as the Uniform Theory of Diffraction (UTD): a [point light](#light) 0.5 m in front of an opaque black screen, an [aperture](#aperture) whose vertical slit is 80 cm long with a 5 cm opening, and a white Lambertian wall 1 m behind the screen. The slit's long edges are knife edges; in a default World its opening is an editable entity field. The camera stands between the screen and the wall. At a design wavelength of 5 mm and the 5 cm opening, the Fresnel number is 1.5; scale every length with the wavelength. | The import and aperture-deferral checks of `ludus_scene_import_tests`, the `[aperture]` import test of `ludus_editor_tests`, the `[single-slit]` CPU oracle check of `ludus_renderer_tests`, and the `[single-slit]` GPU parity tests of `ludus_render_graph_ray_tests` |
 | `diffraction/knife-edge.luscene.json` | A thin half-plane with one central straight edge, under a point light. The receiver crosses the geometric shadow boundary at x = 0. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/right-angle-wedge.luscene.json` | Two perpendicular faces with a shared vertical edge, under a point light. The receiver crosses the geometric shadow boundary at x = 1 m. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `diffraction/double-slit.luscene.json` | A thin screen with two fixed vertical openings, each 4 cm wide and 1 m tall, with their centres 20 cm apart, under a point light. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
@@ -309,6 +309,109 @@ declares. Its
 [Fraunhofer connection](../development/render-graph-authoring.md#fraunhofer-edge-diffraction-connections)
 reproduces the knife-edge and double-slit screens in `wave_fraunhofer_diffraction_tests.cpp`,
 against the Kirchhoff area integral of the connection's Gaussian beam.
+
+#### Analytic diffraction controls
+
+**Proposed** in [the UTD bench design](rendering-algorithms.md#reusable-utd-test-bench).
+Keep the finite `.luscene.json` inputs above for mesh import, endpoint and
+wall-radiance checks. Ship separate editable Worlds beside them. A detector
+is a measurement in the World. It needs no diffuse material or receiver
+triangles. This proposal adds no keys to the current scene source parser.
+
+Hold the point light at (0, 0, 0.5) m, screen at z = 0, wavelength at 5 mm
+and detector centre at (0, 0, −1) m. Use +X for columns, +Y for rows and
++Z for the detector normal. The thin absorbing mask extends along Y without
+end. The light-to-detector segment crosses the screen at one third of the
+detector x coordinate. These intervals predict **direct visibility only**.
+
+| World | Open x on the screen (m) | Boundary lines | Directly lit x on the detector (m) |
+| --- | --- | ---: | --- |
+| Knife edge | x > 0 | 1 | x > 0 |
+| Single slit | (−0.025, 0.025) | 2 | (−0.075, 0.075) |
+| Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) |
+
+For exact transitions, compare the limiting total field under the declared
+boundary convention. A blocked centre can still measure diffracted light.
+Check the quarter-power knife-edge reference with the matching absorbing
+plane-wave control. Keep that source change separate from the point-light
+series.
+
+Start with a 0.8 m square window. Test 121 × 121 and 120 × 120 centre
+samples so the knife boundary passes through a column and between columns.
+At fixed resolution change only the footprint, then refine at fixed extent.
+Record physical sample coordinates, raw centre fields, mean relative power,
+unresolved counts and area weights. Check symmetry with the centred source,
+then move it sideways to expose accidentally mirrored results. Use a
+matched independent reference and a negative control that drops the
+interference terms. Compare any finite mesh approximation only after
+matching source, material, units and detector support.
+
+The [first pair](https://github.com/The-Ludus-Project/Ludus/issues/4165)
+uses one and two half-planes. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
+adds an opaque central strip for the [third World](https://github.com/The-Ludus-Project/Ludus/issues/4167).
+The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
+can start with the first pair.
+
+##### Equivalent slit constructions
+
+**Proposed World fixtures for [planar CSG](rendering-algorithms.md#planar-csg-for-slit-screens).**
+Keep the source, detector and screen frame above fixed. These are alternative
+ways of authoring the same physical region in the
+[slit walkthrough](rendering-workflows.md#build-single-and-double-slits-in-the-viewport).
+They add no keys to version 1 scene source. Preserve the finite
+[aperture](#aperture) fixture separately.
+
+| Control | Direct opaque geometry | Subtract from the plane | Oriented lines in ascending local x (mm) |
+| --- | --- | --- | --- |
+| Single | Two outward half-planes | One 50 mm strip at zero | −25 (−X), +25 (+X) |
+| Double | Exterior half-planes ending at −120 and starting at +120 mm, plus a 160 mm strip at zero | Two 40 mm strips centred at ±100 mm or their centred array with 200 mm pitch | −120 (−X), −80 (+X), +80 (−X), +120 (+X) |
+
+Check interior probes separately from the exact transitions. For the double
+slit, detector x = 0 and ±0.39 m are in geometric shadow. At ±0.30 m the
+direct path is clear. Dropping the central strip would falsely illuminate
+the centre. Reversing its occupied sides can block both openings. Test a
+lateral source displacement to expose mirror errors.
+
+Use [the same coherent measurement](rendering-algorithms.md#what-a-comparison-measures)
+for every construction. Compare the raw field components, mean relative
+power and validity at identical cells against an independent reference.
+Keep an intentionally incoherent edge sum as a negative control. Removing a
+diffraction candidate must leave the direct probes unchanged. Record the
+input revision, model, tolerances and units with the detector plot.
+
+##### Rectangular aperture controls
+
+**Proposed World fixture for the [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).**
+Keep the point source, detector and axes from the
+[analytic controls](#analytic-diffraction-controls). Subtract a centred
+100 × 60 mm rectangle from the z = 0 plane. Retain a zero-thickness screen.
+Save the editable operands, local dimensions, poses and stable IDs. Derive
+the contours on evaluation. The existing [finite mesh aperture](#aperture)
+and version 1 parser stay unchanged.
+
+For the direct visibility control, count an exact rim hit as opaque.
+A detector position `(x, y, −1)` in metres crosses at `(x/3, y/3, 0)`.
+It is clear through the opening only when `abs(x) < 0.15` and
+`abs(y) < 0.09`. Test exact ties separately from probes on either side.
+This convention for direct hits says nothing about the limiting field.
+
+| Detector point in mm | Infinite screen | Finite 200 × 140 mm plate with the same hole |
+| --- | --- | --- |
+| (0, 0), (149, 89) | Clear | Clear |
+| (150, 0), (0, 90), (150, 90) | Opaque rim | Opaque rim |
+| (151, 0), (0, 91) | Blocked | Blocked |
+| (330, 0) | Blocked | Clear beyond the plate |
+
+Reflect the probes across each axis. Expect one inner loop with four
+segments and four corners on the infinite screen. The centred finite plate
+adds an opposite-winding outer loop with four of each. Rotate the cutter
+90° in its plane and expect the projected half-extents to exchange axes.
+
+For a clipping control, add a second cut spanning x = 30 to 70 mm and
+y = −10 to 10 mm on the original screen. The union of the openings has
+eight corners and eight sides on one loop. The original right edge survives
+only above and below the new opening. The second cut's left side disappears.
+A saved selection of the original right side needs repair after the split.
 
 ## Document layout
 

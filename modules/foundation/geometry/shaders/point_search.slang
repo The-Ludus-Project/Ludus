@@ -61,54 +61,45 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
         float minimumDistanceSquared = distanceStack[stackSize];
         if ((found == neighborCount) && (minimumDistanceSquared > outNeighbors[found - 1u].DistanceSquared))
         {
-#line 46 "point_search.lusl"
             continue;
         }
-#line 47 "point_search.lusl"
         if ((index >= nodeCount) || (visited >= nodeCount))
         {
-#line 48 "point_search.lusl"
             return false;
         }
-#line 49 "point_search.lusl"
         visited++;
         uint4 point = ReadPointSearchNodeWord(index * 2u);
         uint4 children = ReadPointSearchNodeWord((index * 2u) + 1u);
         if (children.z > 2u)
         {
-#line 53 "point_search.lusl"
             return false;
         }
-#line 54 "point_search.lusl"
         float3 nodePositionWorld = asfloat(point.xyz);
         if (((point.w >= nodeCount) || (all((asuint(nodePositionWorld) & uint3(2139095040u)) != uint3(2139095040u)) == false)) || (any(abs(nodePositionWorld) > float3(1000000.0f)) == true))
         {
+#line 64 "point_search.lusl"
             return false;
         }
-#line 58 "point_search.lusl"
         float3 offsetWorld = positionWorld - nodePositionWorld;
         PointNeighbor neighbor = LudusPointSearchInit2(point.w, dot(offsetWorld, offsetWorld));
         uint insertion = found;
         if (insertion < neighborCount)
         {
-#line 62 "point_search.lusl"
             found++;
         }
         else
         {
-#line 63 "point_search.lusl"
+#line 73 "point_search.lusl"
             if (IsPointNearer(neighbor, outNeighbors[insertion - 1u]) == true)
             {
-#line 64 "point_search.lusl"
                 insertion--;
             }
             else
             {
-#line 66 "point_search.lusl"
                 insertion = neighborCount;
             }
         }
-#line 67 "point_search.lusl"
+#line 81 "point_search.lusl"
         if (insertion < neighborCount)
         {
             while ((insertion > 0u) && (IsPointNearer(neighbor, outNeighbors[insertion - 1u]) == true))
@@ -125,10 +116,8 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
         {
             if (stackSize >= 32u)
             {
-#line 82 "point_search.lusl"
                 return false;
             }
-#line 83 "point_search.lusl"
             nodeStack[stackSize] = farNode;
             distanceStack[stackSize] = delta * delta;
             stackSize++;
@@ -137,10 +126,8 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
         {
             if (stackSize >= 32u)
             {
-#line 90 "point_search.lusl"
                 return false;
             }
-#line 91 "point_search.lusl"
             nodeStack[stackSize] = nearNode;
             distanceStack[stackSize] = 0.0f;
             stackSize++;

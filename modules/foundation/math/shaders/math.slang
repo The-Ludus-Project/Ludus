@@ -300,19 +300,17 @@ float ComputeErrorFunction(float value)
 {
     if (value == 0.0f)
     {
-#line 125 "math.lusl"
         return value;
     }
-#line 126 "math.lusl"
     float magnitude = abs(value);
     float t = 1.0f / (1.0f + (ERROR_FUNCTION_P * magnitude));
     float polynomial = ((((((((ERROR_FUNCTION_A5 * t) + ERROR_FUNCTION_A4) * t) + ERROR_FUNCTION_A3) * t) + ERROR_FUNCTION_A2) * t) + ERROR_FUNCTION_A1) * t;
-#line 132 "math.lusl"
+#line 134 "math.lusl"
     float result = 1.0f - (polynomial * exp((-magnitude) * magnitude));
     return (value < 0.0f) ? (-result) : result;
 }
 static const uint FLOAT_EXPONENT_BITS = 2139095040u;
-#line 137 "math.lusl"
+#line 139 "math.lusl"
 bool IsFiniteBits(float value)
 {
     return (asuint(value) & FLOAT_EXPONENT_BITS) != FLOAT_EXPONENT_BITS;
@@ -329,7 +327,7 @@ bool IsFiniteBits(float3 value)
 {
     return ((IsFiniteBits(value.x) == true) && (IsFiniteBits(value.y) == true)) && (IsFiniteBits(value.z) == true);
 }
-#line 154 "math.lusl"
+#line 156 "math.lusl"
 static const uint FLOAT_MAGNITUDE_BITS = 2147483647u;
 bool IsNanBits(float value)
 {
@@ -339,20 +337,20 @@ bool IsInfBits(float value)
 {
     return (asuint(value) & FLOAT_MAGNITUDE_BITS) == FLOAT_EXPONENT_BITS;
 }
-#line 166 "math.lusl"
+#line 168 "math.lusl"
 bool NearlyEqual(float first, float second, float absoluteTolerance, float relativeTolerance)
 {
     if ((((((IsFiniteBits(first) == false) || (IsFiniteBits(second) == false)) || (IsFiniteBits(absoluteTolerance) == false)) || (IsFiniteBits(relativeTolerance) == false)) || (absoluteTolerance < 0.0f)) || (relativeTolerance < 0.0f))
     {
-#line 171 "math.lusl"
+#line 173 "math.lusl"
         return false;
     }
-#line 174 "math.lusl"
+#line 176 "math.lusl"
     float difference = abs(first - second);
     float scale = max(abs(first), abs(second));
     if (IsFiniteBits(difference) == false)
     {
-#line 180 "math.lusl"
+#line 182 "math.lusl"
         if (relativeTolerance >= 2.0f)
         {
             return true;
@@ -363,15 +361,15 @@ bool NearlyEqual(float first, float second, float absoluteTolerance, float relat
     }
     return difference <= max(absoluteTolerance, relativeTolerance * scale);
 }
-#line 193 "math.lusl"
+#line 195 "math.lusl"
 bool NearlyEqual(float3 firstWorld, float3 secondWorld, float toleranceWorld)
 {
     if ((((IsFiniteBits(firstWorld) == false) || (IsFiniteBits(secondWorld) == false)) || (IsFiniteBits(toleranceWorld) == false)) || (toleranceWorld < 0.0f))
     {
-#line 198 "math.lusl"
+#line 200 "math.lusl"
         return false;
     }
-#line 201 "math.lusl"
+#line 203 "math.lusl"
     float3 differenceWorld = abs(firstWorld - secondWorld);
     if (any(differenceWorld > float3(toleranceWorld)) == true)
     {
@@ -381,17 +379,17 @@ bool NearlyEqual(float3 firstWorld, float3 secondWorld, float toleranceWorld)
     {
         return true;
     }
-#line 212 "math.lusl"
+#line 214 "math.lusl"
     float3 normalizedDifference = differenceWorld / toleranceWorld;
     return dot(normalizedDifference, normalizedDifference) <= 1.0f;
 }
-#line 216 "math.lusl"
+#line 218 "math.lusl"
 float3 NormalizeOrZero(float3 v)
 {
     float s = dot(v, v);
     return (s > 0.0f) ? (v * rsqrt(s)) : float3(0.0f);
 }
-#line 224 "math.lusl"
+#line 226 "math.lusl"
 static const uint THREE_QUARTER_TURN_QUADRANT = 3u;
 float2 ComputeUnitAzimuth(float angleTurns)
 {
@@ -409,45 +407,45 @@ float2 ComputeUnitAzimuth(float angleTurns)
     float angleRadians = (wrappedTurns - (QUARTER_TURN * float(nearestQuadrant))) * TAU;
     float square = angleRadians * angleRadians;
     float sine = angleRadians * (1.0f + (square * (SINE_CUBIC + (square * (SINE_QUINTIC + (square * (SINE_SEPTIC + (square * SINE_NONIC))))))));
-#line 242 "math.lusl"
+#line 244 "math.lusl"
     float cosine = 1.0f + (square * ((-0.5f) + (square * (COSINE_QUARTIC + (square * (COSINE_SEXTIC + (square * COSINE_OCTIC)))))));
     float2 pair = normalize(float2(cosine, sine));
     switch (nearestQuadrant)
     {
     case 1u:
         {
-#line 247 "math.lusl"
+#line 249 "math.lusl"
             return float2(-pair.y, pair.x);
         }
-#line 248 "math.lusl"
+#line 250 "math.lusl"
     case 2u:
         {
-#line 249 "math.lusl"
+#line 251 "math.lusl"
             return -pair;
         }
-#line 250 "math.lusl"
+#line 252 "math.lusl"
     case THREE_QUARTER_TURN_QUADRANT:
         {
-#line 251 "math.lusl"
+#line 253 "math.lusl"
             return float2(pair.y, -pair.x);
         }
-#line 252 "math.lusl"
+#line 254 "math.lusl"
     default:
         {
-#line 253 "math.lusl"
+#line 255 "math.lusl"
             return pair;
         }
     }
 }
-#line 256 "math.lusl"
+#line 258 "math.lusl"
 bool HasPositiveComponent(float3 v)
 {
     return any(v > float3(0.0f));
 }
-#line 266 "math.lusl"
+#line 268 "math.lusl"
 static const float ARCTANGENT_UPPER_REDUCTION = 2.414213562373095f;
 static const float ARCTANGENT_LOWER_REDUCTION = 0.4142135623730950f;
-#line 269 "math.lusl"
+#line 271 "math.lusl"
 static const float ARCTANGENT_COEFFICIENT_9 = 8.05374449538e-2f;
 static const float ARCTANGENT_COEFFICIENT_7 = -1.38776856032e-1f;
 static const float ARCTANGENT_COEFFICIENT_5 = 1.99777106478e-1f;
@@ -464,14 +462,14 @@ float ComputeArctangent(float x)
     }
     else
     {
-#line 283 "math.lusl"
+#line 285 "math.lusl"
         if (magnitude > ARCTANGENT_LOWER_REDUCTION)
         {
             offset = 0.25f * PI;
             reduced = (magnitude - 1.0f) / (magnitude + 1.0f);
         }
     }
-#line 288 "math.lusl"
+#line 290 "math.lusl"
     float square = reduced * reduced;
     float polynomial = (ARCTANGENT_COEFFICIENT_9 * square) + ARCTANGENT_COEFFICIENT_7;
     polynomial = (polynomial * square) + ARCTANGENT_COEFFICIENT_5;
@@ -479,7 +477,7 @@ float ComputeArctangent(float x)
     float result = offset + (((polynomial * square) * reduced) + reduced);
     return (x < 0.0f) ? (-result) : result;
 }
-#line 301 "math.lusl"
+#line 303 "math.lusl"
 float EvaluateQuantileCentralNumerator(float x)
 {
     float result = 2.5090809287301226727e+3f;
@@ -552,7 +550,7 @@ float EvaluateQuantileTailDenominator(float x)
     result = (result * x) + 1.0f;
     return result;
 }
-#line 376 "math.lusl"
+#line 378 "math.lusl"
 float ComputeStandardNormalQuantile(float probability)
 {
     float CENTRAL_LIMIT = 0.425f;
@@ -561,17 +559,15 @@ float ComputeStandardNormalQuantile(float probability)
     float INTERMEDIATE_OFFSET = 1.6f;
     if ((probability <= 0.0f) || (probability >= 1.0f))
     {
-#line 383 "math.lusl"
         return 0.0f;
     }
-#line 384 "math.lusl"
     float q = probability - 0.5f;
     if (abs(q) <= CENTRAL_LIMIT)
     {
         float r = CENTRAL_OFFSET - (q * q);
         return (q * EvaluateQuantileCentralNumerator(r)) / EvaluateQuantileCentralDenominator(r);
     }
-#line 391 "math.lusl"
+#line 395 "math.lusl"
     float tail = (q < 0.0f) ? probability : (1.0f - probability);
     float r = sqrt(-log(tail));
     float magnitude;
@@ -587,7 +583,7 @@ float ComputeStandardNormalQuantile(float probability)
     }
     return (q < 0.0f) ? (-magnitude) : magnitude;
 }
-#line 410 "math.lusl"
+#line 414 "math.lusl"
 float DecodeNormalizedSrgb(float value)
 {
     float LINEAR_THRESHOLD = .04045f;
@@ -597,27 +593,23 @@ float DecodeNormalizedSrgb(float value)
     float GAMMA = 2.4f;
     if ((value == 0.0f) || (value == 1.0f))
     {
-#line 418 "math.lusl"
         return value;
     }
-#line 419 "math.lusl"
     float linear = (value <= LINEAR_THRESHOLD) ? (value / LINEAR_SCALE) : pow((value + POWER_OFFSET) / POWER_SCALE, GAMMA);
     return clamp(linear, 0.0f, 1.0f);
 }
-#line 423 "math.lusl"
+#line 429 "math.lusl"
 float DecodeSrgb(float value)
 {
     uint INVALID_COLOR_BITS = 2143289344u;
-#line 429 "math.lusl"
+#line 435 "math.lusl"
     if (((IsFiniteBits(value) == false) || (value < 0.0f)) || (value > 1.0f))
     {
-#line 430 "math.lusl"
         return asfloat(asuint(value) | INVALID_COLOR_BITS);
     }
-#line 431 "math.lusl"
     return DecodeNormalizedSrgb(value);
 }
-#line 436 "math.lusl"
+#line 444 "math.lusl"
 void MultiplyWide(uint a, uint b, out uint outLow, out uint outHigh)
 {
     uint aLow = a & 65535u;
@@ -634,21 +626,21 @@ void MultiplyWide(uint a, uint b, out uint outLow, out uint outHigh)
     outHigh += (aHigh * bHigh) + (partial >> 16u);
     outLow = (partial << 16u) | lowest;
 }
-#line 459 "math.lusl"
+#line 467 "math.lusl"
 static const uint RANDOM_ADDRESS_LAYOUT_VERSION = 1u;
 static const uint RANDOM_BOUNDED_MAPPING_VERSION = 1u;
-#line 462 "math.lusl"
+#line 470 "math.lusl"
 static const uint RANDOM_MAX_DIMENSION = 65535u;
-#line 464 "math.lusl"
+#line 472 "math.lusl"
 static const uint RANDOM_ATTEMPT_COUNT = 65536u;
-#line 471 "math.lusl"
+#line 479 "math.lusl"
 struct RandomAddress
 {
     uint2 Scope;
     uint Event;
     uint Dimension;
 };
-#line 478 "math.lusl"
+#line 486 "math.lusl"
 RandomAddress MakeRandomAddress(uint2 scope, uint event, uint dimension)
 {
     RandomAddress address;
@@ -657,12 +649,12 @@ RandomAddress MakeRandomAddress(uint2 scope, uint event, uint dimension)
     address.Dimension = dimension;
     return address;
 }
-#line 487 "math.lusl"
+#line 495 "math.lusl"
 bool IsRandomAddressInRange(RandomAddress address)
 {
     return address.Dimension <= RANDOM_MAX_DIMENSION;
 }
-#line 497 "math.lusl"
+#line 505 "math.lusl"
 uint4 Philox4x32(uint4 counter, uint2 key)
 {
     for (uint roundIndex = 0u; roundIndex < 10u; roundIndex++)
@@ -678,44 +670,42 @@ uint4 Philox4x32(uint4 counter, uint2 key)
     }
     return counter;
 }
-#line 516 "math.lusl"
+#line 524 "math.lusl"
 uint4 PackRandomCounter(RandomAddress address, uint attempt)
 {
     return uint4(address.Scope.x, address.Scope.y, address.Event, ((address.Dimension & RANDOM_MAX_DIMENSION) >> 2u) | (attempt << 16u));
 }
-#line 525 "math.lusl"
+#line 533 "math.lusl"
 uint SampleRandomUInt32(uint2 key, RandomAddress address)
 {
     return Philox4x32(PackRandomCounter(address, 0u), key)[address.Dimension & 3u];
 }
-#line 531 "math.lusl"
+#line 539 "math.lusl"
 float RandomFloat01(uint bits)
 {
     return float(bits >> 8u) * (1.0f / 16777216.0f);
 }
-#line 536 "math.lusl"
+#line 544 "math.lusl"
 float SampleRandomFloat01(uint2 key, RandomAddress address)
 {
     return RandomFloat01(SampleRandomUInt32(key, address));
 }
-#line 554 "math.lusl"
+#line 562 "math.lusl"
 bool TrySampleRandomBounded(uint2 key, RandomAddress address, uint bound, out uint outValue)
 {
     outValue = 0u;
     if (IsRandomAddressInRange(address) == false)
     {
-#line 558 "math.lusl"
         return false;
     }
-#line 559 "math.lusl"
     AddressedRandomAttemptSource source;
     source.Key = key;
     source.Address = address;
     return TrySampleRandomBoundedFrom(source, bound, outValue);
 }
-#line 565 "math.lusl"
+#line 575 "math.lusl"
 static const uint FLOAT_MINIMUM_NORMAL_BITS = 8388608u;
-#line 567 "math.lusl"
+#line 577 "math.lusl"
 int ComputeWeightExponentOffset(uint largestWeightBits)
 {
     uint unitExponent = asuint(float(1.0f));
@@ -723,38 +713,34 @@ int ComputeWeightExponentOffset(uint largestWeightBits)
     uint scaleExponent = max((unitExponent + unitExponent) - largestExponent, FLOAT_MINIMUM_NORMAL_BITS);
     return LudusMathWrap0(int(scaleExponent), int(unitExponent));
 }
-#line 575 "math.lusl"
+#line 585 "math.lusl"
 float ComputeSubnormalWeightScale(int exponentOffset)
 {
-#line 578 "math.lusl"
+#line 588 "math.lusl"
     return (exponentOffset >= 0) ? asfloat(uint(exponentOffset) + FLOAT_MINIMUM_NORMAL_BITS) : 0.0f;
 }
-#line 581 "math.lusl"
+#line 591 "math.lusl"
 float ScaleNonnegativeWeight(float weight, int exponentOffset, float subnormalScale)
 {
     uint magnitudeBits = asuint(weight) & FLOAT_MAGNITUDE_BITS;
     if (magnitudeBits < FLOAT_MINIMUM_NORMAL_BITS)
     {
-#line 585 "math.lusl"
         return (float(magnitudeBits) / float(FLOAT_MINIMUM_NORMAL_BITS)) * subnormalScale;
     }
-#line 586 "math.lusl"
     int scaledBits = LudusMathWrap1(int(magnitudeBits), exponentOffset);
     return (scaledBits >= 8388608) ? asfloat(uint(scaledBits)) : 0.0f;
 }
-#line 597 "math.lusl"
+#line 609 "math.lusl"
 float3 ApplyNormalWorld(float3 normalWorld, float3 normalTangent, float3 edgeUWorld, float3 edgeVWorld, float2 edgeUUv, float2 edgeVUv)
 {
-#line 606 "math.lusl"
+#line 618 "math.lusl"
     float uvMagnitude = max(max(abs(edgeUUv.x), abs(edgeUUv.y)), max(abs(edgeVUv.x), abs(edgeVUv.y)));
     float worldMagnitude = max(max(max(abs(edgeUWorld.x), abs(edgeUWorld.y)), abs(edgeUWorld.z)), max(max(abs(edgeVWorld.x), abs(edgeVWorld.y)), abs(edgeVWorld.z)));
-#line 609 "math.lusl"
+#line 621 "math.lusl"
     if ((uvMagnitude <= 1e-30f) || (worldMagnitude <= 1e-30f))
     {
-#line 610 "math.lusl"
         return normalWorld;
     }
-#line 611 "math.lusl"
     edgeUUv /= uvMagnitude;
     edgeVUv /= uvMagnitude;
     edgeUWorld /= worldMagnitude;
@@ -762,19 +748,15 @@ float3 ApplyNormalWorld(float3 normalWorld, float3 normalTangent, float3 edgeUWo
     float determinant = (edgeUUv.x * edgeVUv.y) - (edgeUUv.y * edgeVUv.x);
     if (abs(determinant) <= (1e-6f * max(abs(edgeUUv.x * edgeVUv.y), abs(edgeUUv.y * edgeVUv.x))))
     {
-#line 617 "math.lusl"
         return normalWorld;
     }
-#line 618 "math.lusl"
     float3 tangentWorld = ((edgeUWorld * edgeVUv.y) - (edgeVWorld * edgeUUv.y)) / determinant;
     float3 bitangentWorld = ((edgeVWorld * edgeUUv.x) - (edgeUWorld * edgeVUv.x)) / determinant;
     tangentWorld -= normalWorld * dot(normalWorld, tangentWorld);
     if (dot(tangentWorld, tangentWorld) <= 1e-20f)
     {
-#line 622 "math.lusl"
         return normalWorld;
     }
-#line 623 "math.lusl"
     tangentWorld = NormalizeOrZero(tangentWorld);
     float handedness = (dot(cross(normalWorld, tangentWorld), bitangentWorld) < 0.0f) ? (-1.0f) : 1.0f;
     bitangentWorld = cross(normalWorld, tangentWorld) * handedness;

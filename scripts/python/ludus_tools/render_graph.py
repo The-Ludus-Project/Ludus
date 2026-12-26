@@ -241,7 +241,7 @@ def _validate_node(node, where):
     elif kind == "Buffer":
         if 'shader_struct' in node:
             record = node['shader_struct']
-            _keys(record, ('source', 'type', 'count'), where, ('access',))
+            _keys(record, ('source', 'type', 'count'), where, ('access', 'world_data'))
             if 'access' in record:
                 _enum(record['access'], ('Structured', 'PackedWords'), where + '/shader_struct/access')
             source = record['source']
@@ -251,6 +251,10 @@ def _validate_node(node, where):
             relative = Path(source)
             _require(not relative.is_absolute() and '..' not in relative.parts and relative.as_posix() == source,
                      'Source', where, 'the struct file must be inside the graph package')
+            if 'world_data' in record:
+                _boolean(record['world_data'], where + '/shader_struct/world_data')
+                _require(not record['world_data'] or (source.endswith('.luslh') and not buffers.is_native_record(record)),
+                         'Schema', where, 'World Data needs a shared .luslh record with PackedWords access.')
             name = _identifier(record['type'], where)
             _require('-' not in name, 'Schema', where, 'enter a shader struct identifier')
             _integer(record['count'], 1, ray.MAX_BUFFER_BYTES, where)

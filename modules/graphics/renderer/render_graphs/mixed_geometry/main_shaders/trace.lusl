@@ -13,15 +13,21 @@ float32 EvaluateShadowTint(in SceneContext scene, inout RayQueryContext queries,
         LightInfo source = GetLightInfo(scene, lightIndex);
         // The scene lists every directional, point and spot light before its mesh lights.
         if (IsSceneAnalyticLight(source) == false)
+        {
             break;
+        }
         if (source.Kind != SceneLightKind::Directional)
+        {
             continue;
+        }
         IncidentLightSample light = 0;
         light.DirectionWorld = -source.DirectionWorld;
         light.HasSample = true;
         float32 facing = dot(hit.GeometricNormalWorld, light.DirectionWorld);
         if ((hit.IsFrontFace == true ? facing : -facing) <= 0)
+        {
             return SHADOW_TINT;
+        }
         SceneQuery shadow = TestInteractionVisibility(scene      = scene, queries <=> queries, receiver = hit, light = light,
                                                       exclusions = MakeScenePrimitiveExclusions());
         return shadow == SceneQuery::Surface ? SHADOW_TINT : 1;
@@ -35,9 +41,13 @@ float32x3 TracePixel(in SceneContext scene, in RayLaunch launch, inout RayQueryC
     SceneInteraction hit;
     SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => hit);
     if (status == SceneQuery::Miss)
+    {
         return EvaluateEnvironment(scene, ray.DirectionWorld);
+    }
     if (status != SceneQuery::Surface)
+    {
         return float32x3(0);
+    }
     MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
     float32x3 emission = EvaluateInteractionEmission(scene              = scene, queries <=> queries, interaction = hit,
                                                      directionAwayWorld = -ray.DirectionWorld);

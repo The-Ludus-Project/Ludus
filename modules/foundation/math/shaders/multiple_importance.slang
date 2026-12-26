@@ -95,36 +95,31 @@ float RaiseMultipleImportanceTerm(float value, float exponent)
 #line 86 "multiple_importance.lusl"
     if (value <= 0.0f)
     {
-#line 87 "multiple_importance.lusl"
         return 0.0f;
     }
-#line 88 "multiple_importance.lusl"
     if (exponent == MULTIPLE_IMPORTANCE_DEFAULT_POWER_EXPONENT)
     {
-#line 89 "multiple_importance.lusl"
         return value * value;
     }
-#line 90 "multiple_importance.lusl"
     return pow(value, exponent);
 }
-#line 93 "multiple_importance.lusl"
+#line 97 "multiple_importance.lusl"
 float KeepMultipleImportanceAboveCutoff(float value, float threshold)
 {
     return (value < threshold) ? 0.0f : value;
 }
-#line 104 "multiple_importance.lusl"
+#line 108 "multiple_importance.lusl"
 float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampledDensity, float otherDensity0, float otherDensity1)
 {
-#line 109 "multiple_importance.lusl"
+#line 113 "multiple_importance.lusl"
     if (((((IsMultipleImportanceRuleValid(rule) == false) || (IsMultipleImportanceFinite(sampledDensity) == false)) || (sampledDensity <= 0.0f)) || (IsMultipleImportanceFinite(otherDensity0) == false)) || (IsMultipleImportanceFinite(otherDensity1) == false))
     {
-#line 112 "multiple_importance.lusl"
+#line 117 "multiple_importance.lusl"
         return 0.0f;
     }
-#line 113 "multiple_importance.lusl"
     float other0Density = max(otherDensity0, 0.0f);
     float other1Density = max(otherDensity1, 0.0f);
-#line 116 "multiple_importance.lusl"
+#line 122 "multiple_importance.lusl"
     float largestDensity = max(sampledDensity, max(other0Density, other1Density));
     float sampled = sampledDensity / largestDensity;
     float other0 = other0Density / largestDensity;
@@ -133,13 +128,13 @@ float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampled
     {
     case MultipleImportanceHeuristic::Power:
         {
-#line 123 "multiple_importance.lusl"
+#line 129 "multiple_importance.lusl"
             sampled = RaiseMultipleImportanceTerm(sampled, rule.Exponent);
             other0 = RaiseMultipleImportanceTerm(other0, rule.Exponent);
             other1 = RaiseMultipleImportanceTerm(other1, rule.Exponent);
             break;
         }
-#line 127 "multiple_importance.lusl"
+#line 133 "multiple_importance.lusl"
     case MultipleImportanceHeuristic::Cutoff:
         {
             sampled = KeepMultipleImportanceAboveCutoff(sampled, rule.CutoffThreshold);
@@ -147,7 +142,7 @@ float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampled
             other1 = KeepMultipleImportanceAboveCutoff(other1, rule.CutoffThreshold);
             break;
         }
-#line 133 "multiple_importance.lusl"
+#line 139 "multiple_importance.lusl"
     case MultipleImportanceHeuristic::Maximum:
         {
             sampled = (sampled == 1.0f) ? 1.0f : 0.0f;
@@ -155,28 +150,26 @@ float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampled
             other1 = (other1 == 1.0f) ? 1.0f : 0.0f;
             break;
         }
-#line 139 "multiple_importance.lusl"
+#line 145 "multiple_importance.lusl"
     default:
         {
-#line 140 "multiple_importance.lusl"
+#line 146 "multiple_importance.lusl"
             break;
         }
     }
-#line 142 "multiple_importance.lusl"
+#line 148 "multiple_importance.lusl"
     if (sampled <= 0.0f)
     {
-#line 143 "multiple_importance.lusl"
         return 0.0f;
     }
-#line 144 "multiple_importance.lusl"
     return sampled / ((sampled + other0) + other1);
 }
-#line 150 "multiple_importance.lusl"
+#line 158 "multiple_importance.lusl"
 float ComputeMultipleImportanceWeight(MultipleImportanceRule rule, float sampledDensity, float otherDensity)
 {
     return ComputeMultipleImportanceWeight(rule, sampledDensity, otherDensity, 0.0f);
 }
-#line 157 "multiple_importance.lusl"
+#line 165 "multiple_importance.lusl"
 float ComputeMultipleImportancePowerWeight(float sampledDensity, float otherDensity)
 {
     return ComputeMultipleImportanceWeight(MakeMultipleImportanceRule(MultipleImportanceHeuristic::Power), sampledDensity, otherDensity);

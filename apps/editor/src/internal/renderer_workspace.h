@@ -11,6 +11,7 @@
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
 #include "internal/graph_bindings.h"
+#include "internal/lusl_formatting.h"
 #include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_code_document.h"
@@ -1154,6 +1155,7 @@ private:
     CodeEditor* mSource;
     CodeDocumentController* mSourceController;
     CodeFormatter* mSourceFormatter;
+    LuslFormatCache mShaderFormatStyle;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
     /// On the interface page, which a code area adopts and may destroy before this workspace.

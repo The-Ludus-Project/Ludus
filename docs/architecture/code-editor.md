@@ -436,6 +436,11 @@ never silently replace an executable path.
 
 ### Formatting
 
+The [shader formatting proposal](shader-formatting.md) specifies selection
+boundaries, typing and save triggers, style inspection and latency targets
+for LUSL and Slang. The [current LUSL guide](../modules/tooling/shader-language.md#formatting)
+describes what ships today.
+
 Generalize the existing formatter adapter into profiles:
 
 - LSP `textDocument/formatting` and `rangeFormatting` when the server offers it;

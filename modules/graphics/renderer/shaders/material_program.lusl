@@ -114,8 +114,11 @@ struct MaterialProgramRegisters
 MaterialProgramRegisters RunMaterialProgram(uint32 offset, MaterialProgramInputs inputs)
 {
     MaterialProgramRegisters registers = void;
-    [unroll] for (uint32 index = 0; index < LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS; ++index) registers.Values[index] =
-        float32x3(0);
+    [unroll] for (uint32 index = 0; index < LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS; ++index)
+    {
+        registers.Values[index] =
+            float32x3(0);
+    }
     uint32 instructionCount = GetMaterialProgramInstructionCount(offset);
     uint32 constants = offset + LUDUS_GPU_PREVIEW_PROGRAM_HEADER_WORDS;
     uint32 instructions = constants + asuint(SceneValue(offset).z);
@@ -130,21 +133,35 @@ MaterialProgramRegisters RunMaterialProgram(uint32 offset, MaterialProgramInputs
         float32x3 third = registers.Values[operandC % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS];
         float32x3 result = float32x3(0);
         if (opcode == MaterialProgramOpcode::Constant)
+        {
             result = SceneValue(constants + word.z).xyz;
+        }
         else if (opcode == MaterialProgramOpcode::SurfaceInput)
+        {
             result = MaterialProgramInput(word.z) == MaterialProgramInput::BaseColor ? inputs.BaseColor
-            : MaterialProgramInput(word.z) == MaterialProgramInput::Roughness ? float32x3(inputs.Roughness)
-            : float32x3(inputs.Metallic);
+                : MaterialProgramInput(word.z) == MaterialProgramInput::Roughness ? float32x3(inputs.Roughness)
+                : float32x3(inputs.Metallic);
+        }
         else if (opcode == MaterialProgramOpcode::Add)
+        {
             result = first + second;
+        }
         else if (opcode == MaterialProgramOpcode::Multiply)
+        {
             result = first * second;
+        }
         else if (opcode == MaterialProgramOpcode::Lerp)
+        {
             result = first + (second - first) * third;
+        }
         else if (opcode == MaterialProgramOpcode::OneMinus)
+        {
             result = float32x3(1) - first;
+        }
         else if (opcode == MaterialProgramOpcode::Clamp)
+        {
             result = clamp(first, float32x3(0), float32x3(1));
+        }
         registers.Values[word.y % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS] =
             clamp(result, float32x3(-LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT), float32x3(LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT));
     }
@@ -179,8 +196,11 @@ float32 GetMaterialProgramSelectionTotal(uint32 offset, MaterialProgramRegisters
 {
     float32 total = 0;
     uint32 lobeCount = GetMaterialProgramLobeCount(offset);
-    [loop] for (uint32 lobe = 0; lobe < lobeCount; ++lobe) total +=
-        ReadMaterialProgramLobe(offset, lobe, registers).Selection;
+    [loop] for (uint32 lobe = 0; lobe < lobeCount; ++lobe)
+    {
+        total +=
+            ReadMaterialProgramLobe(offset, lobe, registers).Selection;
+    }
     return total;
 }
 
@@ -207,9 +227,13 @@ float32x4 EvaluateMaterialProgramLobe(MaterialProgramLobe lobe,
                                       float32 nl)
 {
     if (lobe.Operation == MaterialLobeOperation::Diffuse)
+    {
         return float32x4(float32x3(1 / PI), nl / PI);
+    }
     if (lobe.Operation == MaterialLobeOperation::OrenNayar)
+    {
         return float32x4(float32x3(EvaluateOrenNayar(lobe.Roughness, dot(viewWorld, lightWorld), nv, nl)), nl / PI);
+    }
     if (lobe.Operation == MaterialLobeOperation::Conductor)
     {
         float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
@@ -242,11 +266,15 @@ float32x4 EvaluateMaterialProgram(uint32 offset,
     float32 nv = dot(normalWorld, viewWorld);
     float32 nl = dot(normalWorld, lightWorld);
     if (nv <= 0 || nl <= 0)
+    {
         return float32x4(0);
+    }
     MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
     float32 total = GetMaterialProgramSelectionTotal(offset, registers);
     if (total <= 0)
+    {
         return float32x4(0);
+    }
     uint32 lobeCount = GetMaterialProgramLobeCount(offset);
     float32x3 value = float32x3(0);
     float32 pdf = 0;
@@ -269,11 +297,15 @@ float32x3 SampleMaterialProgramDirection(uint32 offset,
                                          float32x3 samples)
 {
     if (dot(normalWorld, viewWorld) <= 0)
+    {
         return float32x3(0);
+    }
     MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
     float32 total = GetMaterialProgramSelectionTotal(offset, registers);
     if (total <= 0)
+    {
         return float32x3(0);
+    }
     uint32 lobeCount = GetMaterialProgramLobeCount(offset);
     float32 selector = samples.x * total;
     float32 cumulative = 0;
@@ -287,7 +319,9 @@ float32x3 SampleMaterialProgramDirection(uint32 offset,
             selected = lobe;
             cumulative += selection;
             if (selector < cumulative)
+            {
                 break;
+            }
         }
     }
     MaterialProgramLobe chosen = ReadMaterialProgramLobe(offset, selected, registers);
@@ -302,7 +336,9 @@ float32x3 SampleMaterialProgramDirection(uint32 offset,
     float32x3 directionWorld;
     // Oren-Nayar declares the cosine-weighted proposal of the Lambertian lobe.
     if (chosen.Operation == MaterialLobeOperation::Diffuse || chosen.Operation == MaterialLobeOperation::OrenNayar)
+    {
         directionWorld = axisXWorld * diskX + axisYWorld * diskY + normalWorld * sqrt(max(0, 1 - samples.y));
+    }
     else if (chosen.Operation == MaterialLobeOperation::Conductor)
     {
         float32 alpha = chosen.Roughness * chosen.Roughness;

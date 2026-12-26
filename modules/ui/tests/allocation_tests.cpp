@@ -2,6 +2,7 @@
 // context suite because sanitizer runtimes replace global new/delete.
 
 #include <ludus/ui/context.h>
+#include <ludus/ui/virtual_list.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -155,5 +156,75 @@ TEST_CASE("UI every initialization allocation failure permits retry", "[ui][allo
         REQUIRE(status == Status::OutOfMemory);
         REQUIRE(ui.GetLayout().empty());
         REQUIRE(ui.TryInitialize(64) == Status::Ok);
+    }
+}
+
+TEST_CASE("VirtualList allocates nothing on hot paths after initialization", "[ui][u4][alloc]")
+{
+    VirtualList list;
+    REQUIRE(list.TryInitialize({256, 24, 4, 16}) == Status::Ok);
+    VirtualListOptions options;
+    options.ViewportWidth = 400.0f;
+    options.ViewportHeight = 240.0f;
+    options.RowGap = 2.0f;
+    options.TransitionDurationNanoseconds = 160000000;
+    options.Slowdown = BoundarySlowdownMode::OptInSectionSlowdown;
+    options.Overview = OverviewMode::OptInFastTraversal;
+    REQUIRE(list.TrySetOptions(options) == Status::Ok);
+
+    ListRow rows[256];
+    for (usize index = 0; index < 256; ++index)
+    {
+        rows[index].Id = index + 1;
+        rows[index].Height = 32.0f + static_cast<float32>((index % 4) * 8);
+        rows[index].TemplateKey = 1;
+        rows[index].ContentRevision = 1 + (index % 6);
+    }
+    const ListSection sections[4] = {
+        {1000, 0, 64, {"A", 1}},
+        {1001, 64, 64, {"B", 1}},
+        {1002, 128, 64, {"C", 1}},
+        {1003, 192, 64, {"D", 1}},
+    };
+    REQUIRE(list.TrySetItems(rows, sections) == Status::Ok);
+
+    Element elements[25];
+    usize written = 0;
+    gCounters = {};
+    gTracking = true;
+    bool isOk = true;
+    for (usize iteration = 0; iteration < 500; ++iteration)
+    {
+        const float32 offset = static_cast<float32>((iteration * 37) % 4000);
+        list.SetScrollOffset(offset);
+        isOk = isOk && list.Update(static_cast<int64>(iteration * 16000000)) == Status::Ok;
+        isOk = isOk && list.PopulateElements(9000, elements, written) == Status::Ok;
+        static_cast<void>(list.ApplyWheelScroll(static_cast<int64>(iteration * 16000000),
+                                                1.0,
+                                                WheelDeltaMode::Lines,
+                                                static_cast<uint64>(iteration)));
+        static_cast<void>(list.StepKineticScroll(0.016));
+        isOk = isOk && list.TrySetRowHeight(iteration % 16,
+                                            {40.0f + static_cast<float32>(iteration % 3), iteration + 2}) == Status::Ok;
+    }
+    gTracking = false;
+    REQUIRE(isOk);
+    CHECK(gCounters.news == 0);
+    CHECK(gCounters.deletes == 0);
+}
+
+TEST_CASE("VirtualList every initialization allocation failure permits retry", "[ui][u4][alloc]")
+{
+    // State + 11 internal arrays (rows, fenwick, row sections, hash, sections, section views,
+    // slots, prev slots, transitions, prev transitions, cache) = 12 allocations.
+    for (long failedAllocation = 0; failedAllocation < 12; ++failedAllocation)
+    {
+        VirtualList list;
+        gFailAfter = failedAllocation;
+        const Status status = list.TryInitialize({64, 16, 4, 8});
+        gFailAfter = -1;
+        REQUIRE(status == Status::OutOfMemory);
+        REQUIRE(list.GetRowCount() == 0);
+        REQUIRE(list.TryInitialize({64, 16, 4, 8}) == Status::Ok);
     }
 }

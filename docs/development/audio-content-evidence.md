@@ -204,6 +204,38 @@ package. A native output callback acknowledged a revised four-stream crossfade.
 Human listening acceptance remains open. The [SDK sample guide](../examples/audio-content.md)
 includes the commands to reproduce the capture.
 
+### C6 shared-clock layering and contract gap checks
+
+A follow-up validation pass for [#1226](https://github.com/The-Ludus-Project/Ludus/issues/1226)
+added a dual-run, four-stream shared-clock layering fixture
+(`examples/audio-content/shared_clock_layering.cpp`,
+`generate_layering_fixture.py`, `verify_layering_capture.py`) inside the existing
+C6 score and transition contract. Four distinct aligned stereo stems at 48 kHz
+(`explore-base`, `explore-layer`, `arrive-base`, `arrive-layer`) carry known
+right-channel transients, and a resident stinger (`sound/stinger`) carries a
+negative right-channel marker. Both runs apply an intensity update just before
+beat 1 (`23,999` → `24,000`, `layer_ramp_frames = 240`), transition to `arrive`
+at the same accepted beat-2 frame (`48,000`), and schedule one resident stinger
+at beat 3 (`72,000`).
+
+| Check | Result |
+| --- | --- |
+| Block partitions (512 and 173 frames) | `transition_applied_frame=48000`, `stinger_applied_frame=72000`, `held_frames=0` in both runs |
+| Independent WAV stem transients | Low run: `[12000, 28000, 48384]`; High run: `[12000, 28000, 30000, 48384, 54000]` (exact match to engine trace) |
+| Resident stinger marker | `[72513]` (`72000 + 512 + 1`; miniaudio's linear resampler adds 1 frame of unity-rate output latency) |
+| 240-frame intensity ramp & incoming continuity | `max_ramp_error=0.000003` over `[24000, 48000)`, `max_incoming_error=0.000003` over `[48000, 96000)` |
+| Retained PCM and trace | `layering-low-intensity.wav`, `layering-high-intensity.wav`, `layering-trace.json` |
+| `MusicScore` & `MusicDirector` contract gaps | 164,173 assertions in 7 Catch2 test cases passed (`ludus_audio_content_tests`) |
+| Optional phrase-identity check (`LUDUS_BUILD_AUDIO_PHRASE_IDENTITY=ON`, outside main gate) | 60 Hz (`800`-frame) and 30 Hz (`1600`-frame) cadences: `wrong_section_cues=0`, `duplicate_cues=0`, `max_audio_offset_frames=0`, negative control `control_wrong_section_cues=1` |
+| ThreadSanitizer (macOS) | 8/8 audio/C6 tests passed with zero data races |
+| Installed SDK consumer (macOS) | 7/7 tests passed (`audio_content_sample`, `audio_point_source_package`, `audio_transition_timing`, `audio_shared_clock_layering`) |
+| Package closure (`music/layered`) | All 4 distinct stems, stinger, catalog, score and manifest packaged cleanly under starter profile |
+
+This validation host reports no native audio output devices (`ludus_audio_device_tests`
+skipped). Human listening sign-off on the retained stereo WAVs, C3
+device-loss/soak qualification, and C5 World outbox binding
+([#2811](https://github.com/The-Ludus-Project/Ludus/issues/2811)) remain open.
+
 ## Delivered paths and contracts
 
 | Milestone | Implementation and exercised behavior |

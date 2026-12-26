@@ -1808,7 +1808,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         if (mSource->GetLanguage() == CodeLanguage::Lusl)
         {
             // LUSL formats in process with the compiler library's formatter.
-            mStatus->setText(FormatLuslDocument(*mSourceController));
+            mStatus->setText(FormatLuslDocument(*mSourceController,
+                                                mProjectRoot,
+                                                QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
+                                                mShaderFormatStyle));
             return;
         }
         const QString sourcePath = QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText());
@@ -7485,12 +7488,18 @@ void RendererWorkspace::ServicePreview()
                 else
                 {
                     RenderGraphExtraction extraction;
+                    renderer::WorldFeatureSupport voxelSupport = renderer::WorldFeatureSupport::NotRendered;
+                    const bool shouldOmitVoxelChunkMeshes =
+                        preview.GetWorldFeatureSupport(renderer::WorldFeature::VoxelGrids, voxelSupport) == true &&
+                        voxelSupport != renderer::WorldFeatureSupport::NotRendered;
                     if (MakeRenderGraphExtraction(mPreviewSourceOrNull->MakeSequencePreviewScene(),
                                                   view,
                                                   ++mPreviewRevision,
                                                   extraction,
                                                   error,
-                                                  surfaceBake) == true)
+                                                  surfaceBake,
+                                                  RenderGraphMaterialSource::Preview,
+                                                  shouldOmitVoxelChunkMeshes) == true)
                     {
                         setProblem(mExtractionProblem, {});
                         extraction.ContentRevision = mPreviewRevision;

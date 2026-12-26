@@ -2041,6 +2041,98 @@ Wire the Buffer into the
 producer and the producer's updated output into the consumer, with the same
 paired **Load**/**Store** resource as for a fixed-byte Buffer.
 
+### Pack World Data from typed host values
+
+Use this SDK path when a project already has typed rows and needs the bytes
+that a named shader `Load` reads. The [knife-edge example](../architecture/rendering-workflows.md#declare-and-pack-just-three-fields)
+defines `KnifeEdgeData` once in a shared LUSL header. Select that struct on
+an ordered Buffer and opt into the generated layout in the graph file.
+
+```json
+{
+  "id": "edges",
+  "kind": "Buffer",
+  "shader_struct": {
+    "source": "main_shaders/knife_edge.luslh",
+    "type": "KnifeEdgeData",
+    "access": "PackedWords",
+    "count": 16,
+    "world_data": true
+  }
+}
+```
+
+Connect the Buffer to a [named reader](#access-an-ordered-buffer-by-port-name).
+Build with `ludus_compile_render_graph`, link `Ludus::RenderScriptStaging`
+and include `<ludus/runtime/render_script_staging/world_record.hpp>` and
+the generated graph header. Select the `WORLD_RECORDS` entry by `Resource`
+(for example `Main/edges`) and `Key.Target` in the generated graph namespace.
+Only targets with a cooked scene kernel get entries. A manifest profile
+alone does not guarantee that kernel. Use the following code inside a
+function that receives the selected `layout` and a writable byte view
+`output` and returns `WorldRecordResult`.
+
+```cpp
+using namespace ludus::runtime::render_script_staging;
+constexpr ludus::foundation::usize LANES = 3;
+const WorldRecordInput inputs[] = {
+    {"Edge.Position", HostType::Float64, LANES, "m", "World"},
+    {"Edge.DirectionWorld", HostType::Float32, LANES, {}, "World"},
+};
+const HostValue covered[] = {{HostType::Float32, 1}, {HostType::Float32, 0}, {HostType::Float32, 0}};
+const WorldRecordMapping mappings[] = {
+    {.Destination = "OriginWorld", .Source = "Edge.Position", .Unit = "m", .Space = "World",
+     .Convert = Conversion::RoundToNearest},
+    {.Destination = "DirectionWorld", .Space = "World"},
+    {.Destination = "CoveredDirectionWorld", .Constant = covered, .Space = "World"},
+};
+WorldRecordPlan plan;
+const WorldRecordResult compiled = plan.Compile(layout, inputs, mappings);
+if (compiled.Code != Status::Ready)
+{
+    return compiled;
+}
+const HostValue row[] = {
+    {HostType::Float64, 0}, {HostType::Float64, 0}, {HostType::Float64, 0},
+    {HostType::Float32, 0}, {HostType::Float32, 1}, {HostType::Float32, 0},
+};
+return plan.Pack(layout.Key, 1, row, output);
+```
+
+Compile once and reuse the plan. Supply each row in input order, including
+unused columns. Automatic projection matches the final name after a dot.
+A missing or ambiguous name needs a full source ID or a typed constant.
+Each destination accepts one mapping. The mapping declares the destination
+unit and coordinate space because shader types alone carry neither.
+Both IDs must match exactly. Transform or rescale the source before mapping.
+Omitted annotations mean dimensionless and non-spatial. Constants use the
+destination unit and space.
+
+The first profile accepts up to `MAX_RECORD_FIELDS` source columns and
+as many destinations, each a scalar or a vector of two to four lanes.
+Use `float32`, `int32` or `uint32`. Float64 inputs require exact binary32
+representation unless the mapping opts into rounding. Integer conversions
+across types, nested records, arrays and native structured storage are
+outside this profile. The three vectors above start at bytes 0, 16 and 32
+and occupy a 48-byte stride. Use the generated offsets and stride in code.
+Packing writes little-endian lanes, clears padding in active rows and leaves
+unused capacity alone.
+
+On a failed compile keep the old plan. On a failed pack keep the old bytes.
+Inspect `Code`, `Repair`, `Field` and `Row` before retrying. Pass the active
+target key on every pack. Rebuild the host when the interface identity
+changes, even for a reorder that preserves stride. This operation ends at
+host bytes. Query scheduling, live upload and active-count ports have
+[separate delivery steps](../architecture/render-graph-authoring.md#world-data-delivery).
+
+The installed SDK regression in `tests/sdk_consumer/world_records` checks
+the exact bytes of two edges and a mixed record. After building that
+standalone CMake project, run `verify_loads.py <build-directory> <slangc> --target metal`
+with Swift on macOS or `--target wgsl` with Python's `wgpu` package.
+The probe dispatches the generated named views over those bytes and checks
+all 13 returned lanes. It tests the load functions independently of the
+graph's scene and presentation capabilities.
+
 ### Access an ordered Buffer by port name
 
 Connect a Buffer to a scene compute or radiance ray-generation shader. New
@@ -6435,6 +6527,65 @@ record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
 cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
+
+### Share primary interactions between hybrid visibility and ray-only paths
+
+A visibility-buffer graph (`scene_interface.visibility_buffer: true`) can
+resolve a mesh raster first hit alongside procedural representations (`Analytic`,
+`Voxel`, `Field`) over one closed camera ray interval and pass the resulting
+`SceneInteraction` to the same authored path estimator as a ray-only control:
+
+- `PrimaryVisibilityRoute` (`RayOnly`, `Hybrid`) and `PrimarySensorContract`
+  (`JitterPixel`, `HasThinLens`, `ShutterOffset`) name the first-hit route and
+  the sensor sample contract. `MakeCenterPinholeSensorContract()` constructs the
+  default center-sampled `(0.5, 0.5)`, pinhole, zero-shutter-offset contract.
+- `CanUseVisibilityPrimary(contract)` checks whether a raster visibility buffer
+  matches the sample. `SelectPrimaryVisibilityRoute(requested, contract)`
+  explicitly chooses `RayOnly` when jitter, thin-lens or shutter contracts do
+  not match, rather than silently reusing mismatched visibility data.
+- `GetSceneInteractionTieKey(interaction)` and
+  `IsSceneInteractionCloser(candidate, chosen)` compare world-metre distances
+  and break exact ties across representations by stable source identity,
+  instance and local feature key.
+- `TraceClosestProceduralInteraction(scene, queries, ray, exclusions, outInteraction)`
+  queries only non-triangle procedural providers (`Analytic`, `Voxel`, `Field`),
+  avoiding a redundant triangle BVH walk after rasterization. It charges zero surface
+  queries when the view admits no procedural representations.
+- `LoadVisibilityInteraction(scene, launch, queries, ray, outInteraction)`
+  reconstructs the rasterized triangle hit from `GraphVisibility` and
+  `GraphVisibilityDepth` into a v2 `SceneInteraction`, rejecting hits outside
+  the closed interval `[ray.MinDistanceWorld, ray.MaxDistanceWorld]` with
+  `StoredRecord`.
+- `ResolveHybridPrimaryInteraction(scene, launch, queries, route, contract, ray, outInteraction)`
+  selects `TraceClosestInteraction` for `RayOnly`, rejects mismatched contracts
+  on `Hybrid` with `InvalidArgument`, and otherwise resolves raster and
+  procedural hits into the single nearest `SceneInteraction`.
+
+The `shared_primary` fixture (`tests/sdk_consumer/rg2/shared_primary`) runs one
+shared estimator (`main_shaders/shared_path_tracer.slang`) with NEE,
+balance-heuristic MIS and continuation through both `ray_only` and `hybrid`
+graphs (opaque + masked raster producers), across `TriangleBvh`, `TriangleScan`
+and `Analytic`-first provider lists. On Apple M5 Metal (macOS 26.6), all 6,144
+pixels matched (`0` first-hit, continuation, direct-light and radiance
+mismatches; max distance error `1.43e-6 m`; mean linear radiance
+`(0.28724, 0.28604, 0.27552)` on both routes). Steady-state 10-frame render
+cost at 96 × 64 was `2.05 ms` (`RayOnly`) vs `2.58 ms` (`Hybrid`) on run 1
+and `2.61 ms` vs `3.82 ms` on run 2, so ray-only remains the default until
+larger workloads demonstrate a repeatable end-to-end gain.
+
+Limits of this release:
+
+- Only center-sampled `(0.5, 0.5)`, pinhole/orthographic, static-shutter
+  (`ShutterOffset == 0`) samples admit hybrid visibility reuse. Mismatched
+  jitter, lens or shutter contracts must select `RayOnly` or reject with
+  `InvalidArgument`.
+- Full transport visibility (off-camera mirror targets, off-camera shadow
+  casters and all continuation vertices) always uses `TraceClosestInteraction`
+  and `TestInteractionVisibility`; no second direct-light estimate is added
+  because the first hit came from rasterization.
+- Physical Vulkan, D3D12 and WebGPU runs remain gaps in the
+  [GPU coverage ledger](gpu-coverage-ledger.md), owned by
+  [#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706).
 
 ### Trace voxel grids
 
@@ -11230,6 +11381,14 @@ each analytic light in ascending source ID order. A light the scene does not hol
 draws black in `Light` and cyan in `ShadowCoverage`. A value outside the
 enumeration rejects the update and keeps the last image. Clustered forward profiles
 ignore the field.
+
+The renderer creates the lighting-view shader and its pipeline when a view first
+asks for one, so the first selection can take several updates to appear. The
+resolve that draws the final colour contains no view code. On an Intel UHD Graphics
+620 with Vulkan at 1280 × 720, that lowered its GPU p95 from about 32–35 ms to about
+10–11 ms with identical pixels. A renderer built without offline shader tools has no
+lighting-view shader and reports `Unsupported` for these views. `IndirectDiffuse`
+uses the ordinary resolve.
 
 ### Mesh-light shadows
 
@@ -16443,6 +16602,60 @@ structured Buffer for WebGPU and Direct3D 12, and a
 [browser probe](tools/web-browser-tests.md#edge-record-parity-on-webgpu) runs them on
 WebGPU. The [scene shader contract](../architecture/shared-scene-shader-contract.md#edge-visibility-for-diffraction)
 has the full rules.
+
+#### Regress the single-slit visibility fix and both UTD legs
+
+The `single_slit_visibility` fixture (`tests/sdk_consumer/rg2/single_slit_visibility`)
+exercises the `LUSL0561` quick fix and both diffraction legs together on
+`tests/scenes/diffraction/single-slit.luscene.json` (shipped point light at `(0, 0, 0.5)`,
+5 cm slit opening, 5 mm design wavelength, white wall at `z = -1`, and shipped camera):
+
+1. **Quick fix from the real language server.** At build time,
+   `scripts/python/apply_visibility_fix.py` opens `raw_named.lusl` in `luslc lsp`,
+   requires exactly one `LUSL0561` warning on `hit.PositionWorld`, requests the
+   `Use surface hit as visibility receiver` quick fix with `needsConfirmation: true`,
+   applies the returned UTF-16 LSP `documentChanges` edits, confirms zero diagnostics
+   and zero quick fixes remain, asserts byte equality with `handwritten_named.lusl`,
+   and emits `fixed_named.lusl`.
+2. **Visibility mask comparison.** The graph runs `raw_named.lusl`, `fixed_named.lusl`
+   and `handwritten_named.lusl` against the same `LoadVisibilitySurface` wall hit. Away
+   from the geometric shadow boundary (`|x| = 0.075 m ± 0.015 m`), the fixed and
+   handwritten calls must match the geometric direct mask (`Miss` inside, `Surface`
+   outside). Raw self-hits inside the lit strip are recorded without assuming every
+   backend reproduces shadow acne.
+3. **Independent legs, occlusion, offset invariance and failures.** For the same wall
+   hit and fixed point source `S`, the graph traces direct `S–R`, left and right
+   incident legs `S–Q`, and left and right sensor legs `Q–R` via `TestVisibility` and
+   `TestVisibilityToEdge`. Separate blocker scenes occlude each of the five legs alone
+   and verify only admitted fields survive. Fixed-geometry runs vary `SpawnSurfaceRay`
+   offsets (`0`, `1e-5`, `1e-4`, `1e-3 m`) and verify relative phase, complex field and
+   power stay invariant within `1e-5 rad`. Exhausted-budget, stale-generation, cleared
+   `EdgeHit` and pre-failed contexts verify `SceneQuery::Failure` with explicit reason
+   and zero extra query charge, never substituting shadow.
+4. **Declared CPU/GPU tolerances.** Complex field components match the binary64 CPU
+   oracle within `5e-4`, linear power within `1e-3`, and geometric-shadow diffraction
+   remains at least `1e-3`.
+
+Headless recipe from a configured source build:
+
+```bash
+python3 scripts/python/test_apply_visibility_fix.py -v
+./out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_tests "[single-slit]"
+./out/build/macos-clang-development/modules/graphics/renderer/ludus_render_graph_ray_tests "[single-slit]"
+```
+
+From a clean installed SDK, `tests/sdk_consumer/renderer` runs
+`scripts/python/apply_visibility_fix.py` with `<sdk>/bin/luslc` and
+`<sdk>/lib/cmake/Ludus/shaders`, verifies byte equality with `handwritten_named.lusl`,
+and cooks `rg2_single_slit_visibility` through `ludus_compile_render_graph`.
+
+In the Editor, import `tests/scenes/diffraction/single-slit.luscene.json`, open a
+visibility-buffer graph shader calling `TestVisibility` with `originWorld = hit.PositionWorld`,
+inspect the `LUSL0561` warning in the editor and Error List, trigger the
+**Use surface hit as visibility receiver** quick fix (Cancel is the default button in the
+preview dialog), accept to apply it as one undoable edit, and confirm the warning clears.
+The `[visibility-origin]` and `[visibility-fix]` cases in `ludus_editor_tests` cover this
+journey, and the `[aperture]` cases preserve the imported slit.
 
 #### Toggle RGB and Wave with a Graph setting
 

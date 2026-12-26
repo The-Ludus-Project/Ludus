@@ -196,3 +196,14 @@ owner. Use `SelectState` with the desired absolute session frame. `Pending`
 retains a plan outside the submission horizon. `TooLate` retains the sealed
 transition. Read `GetTransport().AppliedFrame` after service to observe where
 the replacement began. See the [music score grammar](../architecture/audio-authoring.md#dynamic-music-extension).
+
+To run the dual-run shared-clock layering check and retain both stereo WAVs and
+its trace JSON for listening review, run:
+
+```sh
+ctest --preset native-development -R audio_shared_clock_layering -V
+```
+
+The optional phrase-identity check (kept outside the main C6 validation gate)
+can be enabled during CMake configure with `-DLUDUS_BUILD_AUDIO_PHRASE_IDENTITY=ON`
+and run with `ctest -R ludus_audio_phrase_identity -V`.

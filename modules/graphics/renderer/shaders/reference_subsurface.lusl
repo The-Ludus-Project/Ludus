@@ -104,7 +104,9 @@ uint32 GetSubsurfaceRegion(uint32 triangle)
 {
     uint32 block = GetSubsurfaceBlock();
     if (block == 0)
+    {
         return LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
+    }
     uint32 word = block - 1 + asuint(Options.z) + triangle / LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD;
     return asuint(SceneValue(word)[triangle % LUDUS_REFERENCE_SUBSURFACE_REGIONS_PER_WORD]);
 }
@@ -115,7 +117,9 @@ float32 GetSubsurfaceCapturedEnergy()
 float32 EvaluateSubsurfaceChannelProfile(float32 distanceWorld, float32 radiusWorld)
 {
     if (distanceWorld <= 0 || radiusWorld <= 0 || radiusWorld >= SUBSURFACE_RADIUS_SCALE * distanceWorld)
+    {
         return 0;
+    }
     return (exp(-radiusWorld / distanceWorld) + exp(-radiusWorld / (SUBSURFACE_FAR_DISTANCE_SCALE * distanceWorld))) /
         (SUBSURFACE_PROFILE_DENOMINATOR_SCALE * PI * distanceWorld * radiusWorld * GetSubsurfaceCapturedEnergy());
 }
@@ -237,7 +241,9 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
     hit.HasExceededStack = false;
     uint32 visited = 0;
     if (Counts.y == 0 || ray.MaximumDistanceWorld <= 0)
+    {
         return visited;
+    }
     uint32 stack[REFERENCE_SUBSURFACE_REFERENCE_STACK_SIZE] = void;
     stack[0] = 0;
     uint32 pending = 1;
@@ -246,7 +252,9 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
         --pending;
         BvhNode node = LoadBvhNode(stack[pending]);
         if (IntersectBvhBox(ray, node.MinimumWorld, node.MaximumWorld, ray.MaximumDistanceWorld) == false)
+        {
             continue;
+        }
         if (node.Count == 0)
         {
             if (pending > BVH_MAXIMUM_PENDING)
@@ -267,7 +275,9 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
             float32x2 barycentric;
             if (GetSubsurfaceRegion(triangle) != region ||
                 IntersectBvhTriangle(triangle = triangle, ray = ray, limitWorld = ray.MaximumDistanceWorld, outDistanceWorld => distanceWorld, outBarycentric => barycentric) == false)
+            {
                 continue;
+            }
             bool isIndexedHit = mode == SubsurfaceProbeMode::Select && visited == stopIndex;
             bool isNearest = mode == SubsurfaceProbeMode::FindNearest &&
                 (distanceWorld < hit.DistanceWorld ||
@@ -278,7 +288,9 @@ uint32 VisitSubsurfaceHits(BvhRay ray, uint32 region, SubsurfaceProbeMode mode, 
                 hit.DistanceWorld = distanceWorld;
                 hit.Barycentric = barycentric;
                 if (isIndexedHit == true)
+                {
                     return visited;
+                }
             }
             ++visited;
         }
@@ -344,7 +356,9 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
         if (value > 0)
         {
             if (seen == selected)
+            {
                 channelDistanceWorld = value;
+            }
             ++seen;
         }
     }
@@ -367,7 +381,9 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
         return result;
     }
     if (count == 0)
+    {
         return result;
+    }
     uint32 chosen = min(uint32(randomsB.y * float32(count)), count - 1);
     VisitSubsurfaceHits(ray = probe, region = region, mode = SubsurfaceProbeMode::Select, stopIndex = chosen, hit => hit);
     if (hit.HasExceededStack == true || hit.Triangle == LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
@@ -391,12 +407,16 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
         float32x3 axisWorld = GetSubsurfaceAxis(entryNormalWorld, other);
         float32 cosine = abs(dot(exitNormalWorld, axisWorld));
         if (cosine == 0)
+        {
             continue;
+        }
         float32x3 otherRadialWorld = offsetWorld - axisWorld * dot(offsetWorld, axisWorld);
         float32x3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(otherRadialWorld));
         float32 channelDensity = (profile.x + profile.y + profile.z) / float32(channels);
         if (channelDensity <= 0)
+        {
             continue;
+        }
         uint32 otherCount = count;
         if (other != axis)
         {
@@ -414,8 +434,10 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
             }
         }
         if (otherCount != 0)
+        {
             density += (other == 0 ? SUBSURFACE_NORMAL_AXIS_PROBABILITY : SUBSURFACE_TANGENT_AXIS_PROBABILITY) *
-            cosine * channelDensity / float32(otherCount);
+                cosine * channelDensity / float32(otherCount);
+        }
     }
     float32x3 profile = EvaluateSubsurfaceProfile(distanceWorld, length(offsetWorld));
     if (IsFiniteBits(density) == false || IsFiniteBits(profile) == false)
@@ -424,7 +446,9 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
         return result;
     }
     if (density <= 0)
+    {
         return result;
+    }
     BvhRay thicknessProbe = void;
     thicknessProbe.OriginWorld = entryWorld;
     thicknessProbe.DirectionWorld = -entryNormalWorld;
@@ -444,7 +468,9 @@ SubsurfaceExit SampleSubsurfaceExit(uint32 entryTriangle,
             SceneValue(opposite.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD)
             .xyz;
         if (dot(oppositeNormalWorld, thicknessProbe.DirectionWorld) > LUDUS_REFERENCE_SUBSURFACE_SLAB_NORMAL_COSINE)
+        {
             thicknessWorld = opposite.DistanceWorld;
+        }
     }
     bool isTransmission = dot(exitNormalWorld, entryNormalWorld) < 0 && dot(offsetWorld, entryNormalWorld) < 0;
     float32 scaledThickness = thicknessWorld / largestDistanceWorld;

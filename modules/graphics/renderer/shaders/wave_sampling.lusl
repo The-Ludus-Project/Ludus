@@ -37,7 +37,9 @@ void AddWaveSamplingTerm(inout WaveSamplingTerms terms, float32x2 field, float32
 {
     float32 power = dot(field, field);
     if ((power > 0) == false || IsFiniteBits(power) == false || IsFiniteBits(pointWorld) == false)
+    {
         return;
+    }
     if (terms.Count < WAVE_SAMPLING_TERMS)
     {
         terms.Fields[terms.Count] = field;
@@ -50,7 +52,9 @@ void AddWaveSamplingTerm(inout WaveSamplingTerms terms, float32x2 field, float32
     {
         if (dot(terms.Fields[index], terms.Fields[index]) <
             dot(terms.Fields[weakest], terms.Fields[weakest]))
+        {
             weakest = index;
+        }
     }
     if (power > dot(terms.Fields[weakest], terms.Fields[weakest]))
     {
@@ -159,7 +163,9 @@ WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
 {
     WaveSamplingModel model = MakeClassicalWaveSamplingModel();
     if ((wavelengthWorld > 0) == false || IsFiniteBits(wavelengthWorld) == false)
+    {
         return model;
+    }
     float32 wavenumber = 2 * PI / wavelengthWorld;
     float32x3 centroidWorld = (corner0World + corner1World + corner2World) * WAVE_SAMPLING_CENTROID_WEIGHT;
     float32x3 firstEdgeWorld = corner1World - corner0World;
@@ -171,7 +177,9 @@ WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
         float32x3 offsetWorld = terms.PointsWorld[index] - centroidWorld;
         float32 distanceWorld = length(offsetWorld);
         if ((distanceWorld > 0) == false || IsFiniteBits(distanceWorld) == false)
+        {
             continue;
+        }
         float32x3 wavevector = offsetWorld * (wavenumber / distanceWorld);
         uint32 slot = model.Count;
         ++model.Count;
@@ -183,7 +191,9 @@ WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
     }
     model.Bound = magnitudeSum * magnitudeSum;
     if (model.Count < 2 || (model.Bound > 0) == false || IsFiniteBits(model.Bound) == false)
+    {
         return model;
+    }
     float32 mean = 0;
     for (uint32 first = 0; first < model.Count; ++first)
     {
@@ -199,7 +209,9 @@ WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
     }
     float32 acceptance = mean / model.Bound;
     if ((acceptance > 0) == false || IsFiniteBits(acceptance) == false)
+    {
         return model;
+    }
     model.Acceptance = min(acceptance, 1.0);
     model.IsRejecting = true;
     return model;
@@ -208,22 +220,30 @@ WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
 float32 EvaluateWaveSamplingAcceptance(WaveSamplingModel model, float32x2 barycentric)
 {
     if (model.IsRejecting == false)
+    {
         return 1;
+    }
     float32x2 field = float32x2(0);
     for (uint32 index = 0; index < model.Count; ++index)
+    {
         field += MultiplyWaveSamplingFields(
             model.Amplitudes[index],
             MakeWaveSamplingPhase(model.Alpha[index] * barycentric.x + model.Beta[index] * barycentric.y));
+    }
     return min(dot(field, field) / model.Bound, 1.0);
 }
 /// The sampled point's density relative to the area-uniform density: a (1 - (1 - P)^(K - 1)) / P + (1 - P)^(K - 1).
 float32 EvaluateWaveSamplingDensityRatio(WaveSamplingModel model, float32x2 barycentric)
 {
     if (model.IsRejecting == false)
+    {
         return 1;
+    }
     float32 remaining = 1;
     for (uint32 trial = 1; trial < WAVE_SAMPLING_TRIALS; ++trial)
+    {
         remaining *= 1 - model.Acceptance;
+    }
     return EvaluateWaveSamplingAcceptance(model, barycentric) * (1 - remaining) / model.Acceptance + remaining;
 }
 bool IsWaveSamplingRejecting(WaveSamplingModel model)
@@ -245,7 +265,9 @@ float32x2 SampleWaveTriangleBarycentric(float32 first, float32 second)
 float32x2 SampleWaveSamplingBarycentric(WaveSamplingModel model, float32x2 classical, float32 draws[WAVE_SAMPLING_DIMENSIONS])
 {
     if (model.IsRejecting == false)
+    {
         return classical;
+    }
     float32x2 barycentric = classical;
     bool isAccepted = false;
     for (uint32 trial = 0; trial < WAVE_SAMPLING_TRIALS; ++trial)
@@ -254,7 +276,9 @@ float32x2 SampleWaveSamplingBarycentric(WaveSamplingModel model, float32x2 class
         {
             uint32 test = WAVE_SAMPLING_TRIAL_DIMENSIONS * trial;
             if (trial > 0)
+            {
                 barycentric = SampleWaveTriangleBarycentric(draws[test - 2], draws[test - 1]);
+            }
             isAccepted =
                 trial + 1 == WAVE_SAMPLING_TRIALS || draws[test] < EvaluateWaveSamplingAcceptance(model, barycentric);
         }

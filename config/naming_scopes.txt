@@ -169,6 +169,8 @@ apps/editor/tests/geometry_document_tests.cpp
 apps/editor/tests/geometry_preview_tests.cpp
 modules/graphics/ui_render
 modules/graphics/ui_text
+modules/ui/include/ludus/ui/virtual_list.hpp
+modules/ui/src/virtual_list.cpp
 modules/runtime/render_callbacks
 apps/editor/src/internal/render_callback_dialogs.h
 apps/editor/src/internal/render_callback_generation.h

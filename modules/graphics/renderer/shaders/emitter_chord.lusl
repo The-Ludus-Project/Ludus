@@ -101,7 +101,9 @@ bool TryMakeSceneEmitterChord(TriangleData triangle,
     float32x3 normalWorld = cross(edge1World, edge2World);
     float32 normalLengthSquared = dot(normalWorld, normalWorld);
     if (triangle.IsValid == false || normalLengthSquared <= 0)
+    {
         return false;
+    }
     // alongWorld = deltaB1 * edge1 + deltaB2 * edge2, so the barycentric weights move by these deltas.
     float32 deltaB1 = dot(cross(alongWorld, edge2World), normalWorld) / normalLengthSquared;
     float32 deltaB2 = dot(cross(edge1World, alongWorld), normalWorld) / normalLengthSquared;
@@ -112,12 +114,18 @@ bool TryMakeSceneEmitterChord(TriangleData triangle,
     for (uint32 k = 0; k < 3; ++k)
     {
         if (deltas[k] > 0)
+        {
             minimum = max(minimum, -weights[k] / deltas[k]);
+        }
         else if (deltas[k] < 0)
+        {
             maximum = min(maximum, -weights[k] / deltas[k]);
+        }
     }
     if (IsFiniteBits(float32x2(minimum, maximum)) == false)
+    {
         return false;
+    }
     // In exact arithmetic maximum == minimum only for a chord of zero length; rounding can reverse them.
     maximum = max(maximum, minimum);
     chord.StartBarycentric = barycentric + float32x2(deltaB1, deltaB2) * minimum;

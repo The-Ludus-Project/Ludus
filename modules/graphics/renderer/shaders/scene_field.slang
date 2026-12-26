@@ -92,18 +92,14 @@ uint3 LoadSceneFieldDirectory(SceneContext scene)
     uint4 analytic = LoadSceneAnalyticHeader(scene);
     if (analytic.w == 0u)
     {
-#line 91 "scene_field.lusl"
         return uint3(0u);
     }
-#line 92 "scene_field.lusl"
     uint voxels = analytic.w + (analytic.z * 8u);
     uint offset = asuint(SceneValue(voxels)[2u]);
     if (offset == 0u)
     {
-#line 95 "scene_field.lusl"
         return uint3(0u);
     }
-#line 96 "scene_field.lusl"
     return uint3(voxels + offset, asuint(SceneValue(voxels + offset).xy));
 }
 SceneField LoadSceneField(uint3 directory, uint index)
@@ -134,12 +130,12 @@ SceneField LoadSceneField(uint3 directory, uint index)
     result.IsValid = true;
     return result;
 }
-#line 128 "scene_field.lusl"
+#line 132 "scene_field.lusl"
 uint GetSceneFieldCount(SceneContext scene)
 {
     return LoadSceneFieldDirectory(scene).y;
 }
-#line 133 "scene_field.lusl"
+#line 137 "scene_field.lusl"
 SceneField GetSceneField(SceneContext scene, uint index)
 {
     uint3 directory = LoadSceneFieldDirectory(scene);
@@ -150,7 +146,7 @@ SceneField GetSceneField(SceneContext scene, uint index)
     }
     return LoadSceneField(directory, index);
 }
-#line 144 "scene_field.lusl"
+#line 148 "scene_field.lusl"
 SceneFieldSample EvaluateSceneField(SceneField field, float3 positionLocal)
 {
     float3 offset = abs(positionLocal) - field.HalfExtentLocal;
@@ -158,68 +154,62 @@ SceneFieldSample EvaluateSceneField(SceneField field, float3 positionLocal)
     float outsideLength = length(outside);
     float nearest = max(offset.x, max(offset.y, offset.z));
     float3 magnitude = (offset.x == nearest) ? float3(1.0f, 0.0f, 0.0f) : ((offset.y == nearest) ? float3(0.0f, 1.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f));
-#line 153 "scene_field.lusl"
+#line 157 "scene_field.lusl"
     if (outsideLength > 0.0f)
     {
-#line 154 "scene_field.lusl"
         magnitude = outside / outsideLength;
     }
-#line 155 "scene_field.lusl"
     SceneFieldSample result;
     result.DistanceLocal = (outsideLength + min(nearest, 0.0f)) - field.RadiusLocal;
     result.GradientLocal = float3((positionLocal.x < 0.0f) ? (-magnitude.x) : magnitude.x, (positionLocal.y < 0.0f) ? (-magnitude.y) : magnitude.y, (positionLocal.z < 0.0f) ? (-magnitude.z) : magnitude.z);
-#line 160 "scene_field.lusl"
+#line 166 "scene_field.lusl"
     return result;
 }
-#line 165 "scene_field.lusl"
+#line 171 "scene_field.lusl"
 bool TryGetSceneFieldNormal(SceneField field, float3 positionLocal, out float3 outNormalLocal)
 {
     outNormalLocal = float3(0.0f);
     float3 gradient = EvaluateSceneField(field, positionLocal).GradientLocal;
     float probe = field.ToleranceLocal * 4.0f;
     float change = EvaluateSceneField(field, positionLocal + (gradient * probe)).DistanceLocal - EvaluateSceneField(field, positionLocal - (gradient * probe)).DistanceLocal;
-#line 172 "scene_field.lusl"
+#line 178 "scene_field.lusl"
     if ((change >= probe) == false)
     {
-#line 173 "scene_field.lusl"
         return false;
     }
-#line 174 "scene_field.lusl"
     outNormalLocal = gradient;
     return true;
 }
-#line 178 "scene_field.lusl"
+#line 186 "scene_field.lusl"
 uint4 GetSceneFieldTieKey(SceneField field)
 {
     return uint4(field.SourceId.y, field.SourceId.x, field.InstanceIndex, 0u);
 }
-#line 183 "scene_field.lusl"
+#line 191 "scene_field.lusl"
 enum class SceneFieldMarch : uint
 {
     Miss = 0u,
     Hit = 1u,
     Undecided = 2u,
 };
-#line 192 "scene_field.lusl"
+#line 200 "scene_field.lusl"
 SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistanceWorld, out float outDistanceWorld, out float3 outPositionLocal)
 {
-#line 198 "scene_field.lusl"
+#line 206 "scene_field.lusl"
     outDistanceWorld = 0.0f;
     outPositionLocal = float3(0.0f);
     float3 origin = mul(field.WorldToLocal, ray.OriginWorld - field.OriginWorld);
     float3 direction = mul(field.WorldToLocal, ray.DirectionWorld);
     float speed = length(direction);
     float3 extent = field.HalfExtentLocal + float3(field.RadiusLocal);
-#line 205 "scene_field.lusl"
+#line 213 "scene_field.lusl"
     float reach = (2.0f * length(origin)) + length(extent);
     float tolerance = max(field.ToleranceLocal, 0.000001f * reach);
     extent += float3(tolerance);
     if ((speed > 0.0f) == false)
     {
-#line 209 "scene_field.lusl"
         return SceneFieldMarch::Miss;
     }
-#line 210 "scene_field.lusl"
     float nearWorld = ray.MinDistanceWorld;
     float farWorld = FLOAT32_MAX;
     for (uint axis = 0u; axis < 3u; axis++)
@@ -228,10 +218,8 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
         {
             if (abs(origin[axis]) > extent[axis])
             {
-#line 217 "scene_field.lusl"
                 return SceneFieldMarch::Miss;
             }
-#line 218 "scene_field.lusl"
             continue;
         }
         float lower = ((-extent[axis]) - origin[axis]) / direction[axis];
@@ -241,12 +229,10 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
     }
     if (((nearWorld <= farWorld) && (nearWorld <= maximumDistanceWorld)) == false)
     {
-#line 226 "scene_field.lusl"
         return SceneFieldMarch::Miss;
     }
-#line 227 "scene_field.lusl"
     float current = nearWorld;
-#line 229 "scene_field.lusl"
+#line 243 "scene_field.lusl"
     float clearWorld = nearWorld;
     float side = 1.0f;
     SceneFieldSample sampled = EvaluateSceneField(field, origin + (direction * current));
@@ -254,24 +240,22 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
     bool isEvaluated = true;
     if (sampled.DistanceLocal < (-tolerance))
     {
-#line 237 "scene_field.lusl"
+#line 251 "scene_field.lusl"
         clearWorld = nearWorld - (sampled.DistanceLocal / speed);
         current = farWorld;
         side = (-1.0f);
         isEvaluated = false;
     }
     bool hasConverged = false;
-#line 244 "scene_field.lusl"
+#line 258 "scene_field.lusl"
     for (uint turn = 0u; (turn <= field.MaximumSteps) && (hasConverged == false); turn++)
     {
         if (isEvaluated == false)
         {
             if (steps >= field.MaximumSteps)
             {
-#line 249 "scene_field.lusl"
                 break;
             }
-#line 250 "scene_field.lusl"
             sampled = EvaluateSceneField(field, origin + (direction * current));
             steps += 1u;
         }
@@ -279,13 +263,11 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
         float slope = dot(sampled.GradientLocal, direction) * side;
         if ((sampled.DistanceLocal > 0.0f) && (slope >= 0.0f))
         {
-#line 259 "scene_field.lusl"
+#line 275 "scene_field.lusl"
             if (side > 0.0f)
             {
-#line 260 "scene_field.lusl"
                 return SceneFieldMarch::Miss;
             }
-#line 261 "scene_field.lusl"
             break;
         }
         if (sampled.DistanceLocal <= tolerance)
@@ -299,18 +281,16 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
             clearWorld = current;
             if (((current <= farWorld) && (current <= maximumDistanceWorld)) == false)
             {
-#line 273 "scene_field.lusl"
                 return SceneFieldMarch::Miss;
             }
         }
     }
-#line 276 "scene_field.lusl"
     if (hasConverged == false)
     {
         outDistanceWorld = clearWorld;
         return SceneFieldMarch::Undecided;
     }
-#line 282 "scene_field.lusl"
+#line 302 "scene_field.lusl"
     float slope = dot(sampled.GradientLocal, direction) * side;
     if (slope < 0.0f)
     {
@@ -324,18 +304,16 @@ SceneFieldMarch MarchSceneField(SceneField field, Ray ray, float maximumDistance
     }
     if (current > maximumDistanceWorld)
     {
-#line 294 "scene_field.lusl"
         return SceneFieldMarch::Miss;
     }
-#line 295 "scene_field.lusl"
     outDistanceWorld = current;
     outPositionLocal = (origin + (direction * current)) - (sampled.GradientLocal * sampled.DistanceLocal);
     return SceneFieldMarch::Hit;
 }
-#line 301 "scene_field.lusl"
+#line 323 "scene_field.lusl"
 SceneFieldHit TraceSceneFields(SceneContext scene, Ray ray, float maximumDistanceWorld, bool isVisibility, uint2 excluded)
 {
-#line 304 "scene_field.lusl"
+#line 326 "scene_field.lusl"
     SceneFieldHit result = LudusSceneFieldZero1();
     result.Index = SCENE_INVALID_INDEX;
     float closestWorld = maximumDistanceWorld;
@@ -345,10 +323,8 @@ SceneFieldHit TraceSceneFields(SceneContext scene, Ray ray, float maximumDistanc
     {
         if (any(uint2(index) == excluded) == true)
         {
-#line 312 "scene_field.lusl"
             continue;
         }
-#line 313 "scene_field.lusl"
         SceneField field = LoadSceneField(directory, index);
         float distanceWorld;
         float3 positionLocal;
@@ -360,16 +336,14 @@ SceneFieldHit TraceSceneFields(SceneContext scene, Ray ray, float maximumDistanc
         }
         if (march != SceneFieldMarch::Hit)
         {
-#line 323 "scene_field.lusl"
             continue;
         }
-#line 324 "scene_field.lusl"
         uint4 key = GetSceneFieldTieKey(field);
         if (((result.Index != SCENE_INVALID_INDEX) && (distanceWorld == closestWorld)) && (IsSceneTieKeyBefore(key, chosenKey) == false))
         {
+#line 354 "scene_field.lusl"
             continue;
         }
-#line 328 "scene_field.lusl"
         closestWorld = distanceWorld;
         chosenKey = key;
         result.Index = index;
@@ -377,11 +351,9 @@ SceneFieldHit TraceSceneFields(SceneContext scene, Ray ray, float maximumDistanc
         result.PointLocal = positionLocal;
         if (isVisibility == true)
         {
-#line 334 "scene_field.lusl"
             return result;
         }
     }
-#line 336 "scene_field.lusl"
     return result;
 }
 // clang-format on

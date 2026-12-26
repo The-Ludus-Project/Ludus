@@ -380,43 +380,73 @@ MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 posi
 float32x3 GetMeshLightShadowForward(uint32 face)
 {
     if (face == 0)
+    {
         return float32x3(1, 0, 0);
+    }
     if (face == 1)
+    {
         return float32x3(-1, 0, 0);
+    }
     if (face == 2)
+    {
         return float32x3(0, 1, 0);
+    }
     if (face == 3)
+    {
         return float32x3(0, -1, 0);
+    }
     if (face == 4)
+    {
         return float32x3(0, 0, 1);
+    }
     return float32x3(0, 0, -1);
 }
 float32x3 GetMeshLightShadowRight(uint32 face)
 {
     if (face == 0)
+    {
         return float32x3(0, 0, 1);
+    }
     if (face == 1)
+    {
         return float32x3(0, 0, -1);
+    }
     if (face == 2)
+    {
         return float32x3(-1, 0, 0);
+    }
     if (face == 3)
+    {
         return float32x3(-1, 0, 0);
+    }
     if (face == 4)
+    {
         return float32x3(-1, 0, 0);
+    }
     return float32x3(1, 0, 0);
 }
 float32x3 GetMeshLightShadowUp(uint32 face)
 {
     if (face == 0)
+    {
         return float32x3(0, 1, 0);
+    }
     if (face == 1)
+    {
         return float32x3(0, 1, 0);
+    }
     if (face == 2)
+    {
         return float32x3(0, 0, -1);
+    }
     if (face == 3)
+    {
         return float32x3(0, 0, 1);
+    }
     if (face == 4)
+    {
         return float32x3(0, 1, 0);
+    }
     return float32x3(0, 1, 0);
 }
 // Search the receiver direction, then wide rings for blockers near the light and compact rings for

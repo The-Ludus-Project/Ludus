@@ -95,7 +95,9 @@ ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrim
     ReferenceStrandIntersection result = TraceReferenceStrandScene(firstWord = Tile.y, ray = strandRay, outHit => hit, excludedPrimitive = excludedPrimitive);
     step.Status = uint32(result);
     if (result != ReferenceStrandIntersection::Hit || hit.IsCap == true)
+    {
         return step;
+    }
     float32x4 absorptionIndex = asfloat(sceneWords[Tile.z]);
     float32x4 optics = asfloat(sceneWords[Tile.z + 1]);
     ReferenceFiberParameters material = void;
@@ -108,7 +110,9 @@ ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrim
     float32x3 transverseWorld = viewWorld - hit.TangentWorld * dot(viewWorld, hit.TangentWorld);
     float32x3 facingWorld;
     if (dot(transverseWorld, transverseWorld) != 0)
+    {
         facingWorld = normalize(transverseWorld);
+    }
     else
     {
         float32x3 unusedWorld;

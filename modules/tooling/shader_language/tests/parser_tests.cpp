@@ -363,3 +363,231 @@ TEST_CASE("LUSL parser needs a successful preprocessing result", "[shader-langua
     const SyntaxTree& expandedTree = expanded.GetTree();
     CHECK(expandedTree.Nodes[expandedTree.Nodes[0].FirstChild].Kind == SyntaxKind::VariableDeclaration);
 }
+
+TEST_CASE("LUSL parser accepts braced control flow in every form", "[shader-language][parser]")
+{
+    CHECK(ParseBody("if (a == true) {} else if (b == true) {} else {}") ==
+          "(block (if-statement (binary-expression == (name a) (boolean-literal true)) (block) (if-statement "
+          "(binary-expression == (name b) (boolean-literal true)) (block) (block))))");
+    CHECK(ParseBody("if constexpr (false) {} else if constexpr (true) {} else {}") ==
+          "(block (if-statement (boolean-literal false) (block) (if-statement (boolean-literal true) (block) "
+          "(block))))");
+    CHECK(ParseBody("if (a == true) { if (b == true) { return; } else { continue; } }") ==
+          "(block (if-statement (binary-expression == (name a) (boolean-literal true)) (block (if-statement "
+          "(binary-expression == (name b) (boolean-literal true)) (block (return-statement return)) (block "
+          "(continue-statement continue))))))");
+    CHECK(ParseBody("[branch] if (a == true) { return; } [unroll] for (;;) {} [loop] while (a == true) {} "
+                    "do {} while (a == true);") ==
+          "(block (if-statement (attribute branch) (binary-expression == (name a) (boolean-literal true)) (block "
+          "(return-statement return))) (for-statement (attribute unroll) (empty) (empty) (empty) (block)) "
+          "(while-statement (attribute loop) (binary-expression == (name a) (boolean-literal true)) (block)) "
+          "(do-statement (block) (binary-expression == (name a) (boolean-literal true))))");
+    CHECK(ParseBody("switch (mode) { case 0: return; case 1: [[fallthrough]]; default: break; }") ==
+          "(block (switch-statement (name mode) (case-clause case (number-literal 0) (return-statement return)) "
+          "(case-clause case (number-literal 1) (fallthrough-statement fallthrough)) (case-clause default "
+          "(break-statement break))))");
+
+    const ParsedSource macroBraced("#define RETURN_BLOCK { return; }\nvoid F(bool isOn) { if (isOn == true) "
+                                   "RETURN_BLOCK }\n");
+    INFO(macroBraced.Dump());
+    CHECK(macroBraced.GetStatus() == Status::Ready);
+}
+
+TEST_CASE("LUSL parser requires braced branch and loop bodies", "[shader-language][parser]")
+{
+    struct Case
+    {
+        std::string_view Source;
+        std::string_view Construct;
+        std::string_view Found;
+        ludus::foundation::uint32 Line;
+        ludus::foundation::uint32 Column;
+    };
+
+    constexpr Case CASES[] = {
+        {
+            .Source = "void F(bool isOn)\n{\n    if (isOn == true)\n        return;\n}\n",
+            .Construct = "'if'",
+            .Found = "'return'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    if (isOn == true)\n        ;\n}\n",
+            .Construct = "'if'",
+            .Found = "';'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F()\n{\n    if constexpr (false)\n        return;\n}\n",
+            .Construct = "'if constexpr'",
+            .Found = "'return'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F()\n{\n    if constexpr (true)\n    {\n    }\n    else\n        ;\n}\n",
+            .Construct = "'else'",
+            .Found = "';'",
+            .Line = 7,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn, bool isOff)\n{\n    if (isOn == true)\n    {\n    }\n"
+                      "    else if (isOff == true)\n        return;\n}\n",
+            .Construct = "'if'",
+            .Found = "'return'",
+            .Line = 7,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    if (isOn == true)\n    {\n    }\n    else\n        return;\n}\n",
+            .Construct = "'else'",
+            .Found = "'return'",
+            .Line = 7,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn, bool isOff)\n{\n    if (isOn == true)\n    {\n    }\n"
+                      "    else [branch] if (isOff == true)\n    {\n    }\n}\n",
+            .Construct = "'else'",
+            .Found = "'['",
+            .Line = 6,
+            .Column = 10,
+        },
+        {
+            .Source = "void F()\n{\n    [unroll] for (uint32 i = 0; i < COUNT; ++i)\n        continue;\n}\n",
+            .Construct = "'for'",
+            .Found = "'continue'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F()\n{\n    for (;;)\n        ;\n}\n",
+            .Construct = "'for'",
+            .Found = "';'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    while (isOn == true)\n        continue;\n}\n",
+            .Construct = "'while'",
+            .Found = "'continue'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    while (isOn == true)\n        ;\n}\n",
+            .Construct = "'while'",
+            .Found = "';'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    do\n        return;\n    while (isOn == true);\n}\n",
+            .Construct = "'do'",
+            .Found = "'return'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn)\n{\n    do\n        ;\n    while (isOn == true);\n}\n",
+            .Construct = "'do'",
+            .Found = "';'",
+            .Line = 4,
+            .Column = 9,
+        },
+        {
+            .Source = "void F(bool isOn, bool isOff)\n{\n    if (isOn == true)\n    {\n        if (isOff == true)\n"
+                      "            return;\n    }\n}\n",
+            .Construct = "'if'",
+            .Found = "'return'",
+            .Line = 6,
+            .Column = 13,
+        },
+    };
+
+    for (const Case& test : CASES)
+    {
+        const ParsedSource parsed{std::string(test.Source)};
+        INFO(test.Source);
+        REQUIRE(parsed.GetPreprocessStatus() == Status::Ready);
+        CHECK(parsed.GetStatus() == Status::Failed);
+        REQUIRE(parsed.GetTree().Diagnostics.GetSize() == 1);
+        const Diagnostic& diagnostic = parsed.GetTree().Diagnostics[0];
+        CHECK(diagnostic.Code == DiagnosticCode::UnexpectedToken);
+        CHECK(diagnostic.Location.Line == test.Line);
+        CHECK(diagnostic.Location.Column == test.Column);
+        CHECK(diagnostic.Message.GetView().find("expected '{'") != std::string_view::npos);
+        CHECK(diagnostic.Message.GetView().find(test.Construct) != std::string_view::npos);
+        CHECK(diagnostic.Message.GetView().find(test.Found) != std::string_view::npos);
+        CHECK(diagnostic.Message.GetView().find("wrap the body in '{ ... }'") != std::string_view::npos);
+    }
+
+    // Macro expansions are checked after preprocessing and report both definition and call site.
+    const ParsedSource macroUnbraced("#define GUARD(condition, statement) if (condition) statement\n"
+                                     "void F(bool isOn)\n{\n    GUARD(isOn == true, return;)\n}\n");
+    CHECK(macroUnbraced.GetStatus() == Status::Failed);
+    REQUIRE(macroUnbraced.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& macroDiagnostic = macroUnbraced.GetTree().Diagnostics[0];
+    CHECK(macroDiagnostic.Code == DiagnosticCode::UnexpectedToken);
+    CHECK(macroDiagnostic.Message.GetView().find("'if'") != std::string_view::npos);
+    CHECK(macroDiagnostic.Message.GetView().find("wrap the body in '{ ... }'") != std::string_view::npos);
+    CHECK(macroDiagnostic.ExpansionLocation.IsValid() == true);
+    CHECK(macroDiagnostic.ExpansionLocation.Line == 4);
+}
+
+TEST_CASE("LUSL parser recovers cleanly after missing control-flow braces", "[shader-language][parser]")
+{
+    const ParsedSource doWhile(
+        "void F(uint32 step)\n{\n    do\n        step += 1;\n    while (step < 4);\n    x = (float32)y;\n}\n");
+    CHECK(doWhile.GetStatus() == Status::Failed);
+    REQUIRE(doWhile.GetTree().Diagnostics.GetSize() == 2);
+    CHECK(doWhile.GetTree().Diagnostics[0].Code == DiagnosticCode::UnexpectedToken);
+    CHECK(doWhile.GetTree().Diagnostics[0].Message.GetView().find("'do'") != std::string_view::npos);
+    CHECK(doWhile.GetTree().Diagnostics[1].Code == DiagnosticCode::CStyleCast);
+
+    const ParsedSource loneSemicolon(
+        "void F(bool isOn)\n{\n    if (isOn == true)\n        ;\n    else\n    {\n        Stop();\n    }\n"
+        "    x = (float32)y;\n}\n");
+    CHECK(loneSemicolon.GetStatus() == Status::Failed);
+    REQUIRE(loneSemicolon.GetTree().Diagnostics.GetSize() == 2);
+    CHECK(loneSemicolon.GetTree().Diagnostics[0].Code == DiagnosticCode::UnexpectedToken);
+    CHECK(loneSemicolon.GetTree().Diagnostics[1].Code == DiagnosticCode::CStyleCast);
+
+    const ParsedSource nestedIf(
+        "void F(bool isOn, bool isOff)\n{\n    if (isOn == true)\n        if (isOff == true)\n            return;\n"
+        "    x = (float32)y;\n}\n");
+    CHECK(nestedIf.GetStatus() == Status::Failed);
+    REQUIRE(nestedIf.GetTree().Diagnostics.GetSize() == 3);
+    CHECK(nestedIf.GetTree().Diagnostics[0].Code == DiagnosticCode::UnexpectedToken);
+    CHECK(nestedIf.GetTree().Diagnostics[0].Location.Line == 4);
+    CHECK(nestedIf.GetTree().Diagnostics[1].Code == DiagnosticCode::UnexpectedToken);
+    CHECK(nestedIf.GetTree().Diagnostics[1].Location.Line == 5);
+    CHECK(nestedIf.GetTree().Diagnostics[2].Code == DiagnosticCode::CStyleCast);
+
+    const ParsedSource elseChain(
+        "void F(bool isOn)\n{\n    if (isOn == true)\n        return;\n    else\n        return;\n"
+        "    x = (float32)y;\n}\n");
+    CHECK(elseChain.GetStatus() == Status::Failed);
+    REQUIRE(elseChain.GetTree().Diagnostics.GetSize() == 3);
+    CHECK(elseChain.GetTree().Diagnostics[0].Message.GetView().find("'if'") != std::string_view::npos);
+    CHECK(elseChain.GetTree().Diagnostics[1].Message.GetView().find("'else'") != std::string_view::npos);
+    CHECK(elseChain.GetTree().Diagnostics[2].Code == DiagnosticCode::CStyleCast);
+
+    const ParsedSource missingBeforeElse(
+        "void F(bool isOn)\n{\n    if (isOn == true)\n    else\n    {\n        x = (float32)y;\n    }\n}\n");
+    CHECK(missingBeforeElse.GetStatus() == Status::Failed);
+    REQUIRE(missingBeforeElse.GetTree().Diagnostics.GetSize() == 2);
+    CHECK(missingBeforeElse.GetTree().Diagnostics[0].Message.GetView().find("'if'") != std::string_view::npos);
+    CHECK(missingBeforeElse.GetTree().Diagnostics[1].Code == DiagnosticCode::CStyleCast);
+
+    const ParsedSource missingBeforeClose(
+        "void F(bool isOn)\n{\n    if (isOn == true)\n    {\n    }\n    else\n}\nuint32 after = 1;\n");
+    CHECK(missingBeforeClose.GetStatus() == Status::Failed);
+    REQUIRE(missingBeforeClose.GetTree().Diagnostics.GetSize() == 1);
+    CHECK(missingBeforeClose.GetTree().Diagnostics[0].Message.GetView().find("'else'") != std::string_view::npos);
+    CHECK(missingBeforeClose.Dump().find("(variable-declaration after (type uint32) (number-literal 1))") !=
+          std::string::npos);
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -41,4 +42,12 @@ struct FormatResult final
 /// Failed when the source does not lex (an unterminated comment or string, for example) or the
 /// formatted text would exceed the byte bound.
 [[nodiscard]] Status FormatSource(std::string_view text, FormatResult& outResult) noexcept;
+
+struct FormatStyle;
+/// Format a borrowed UTF-8 source with a resolved LUSL style. The current printer consumes block,
+/// continuation and directive indentation. Other layout choices remain available for inspection.
+/// The same input limits and result guarantees as FormatSource apply. An unresolved or non-LUSL
+/// style returns InvalidRequest and clears the output. The caller retains both inputs until return.
+[[nodiscard]] Status
+FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style, FormatResult& outResult) noexcept;
 } // namespace ludus::tooling::shader_language

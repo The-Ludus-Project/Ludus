@@ -175,3 +175,46 @@ class StructuredBufferTests(unittest.TestCase):
         program['bindings'][0]['slot'] = 5
         with self.assertRaises(ToolingError):
             build.validate_manifest(manifest)
+
+
+class WorldRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.record = {'type': 'Edge', 'source': 'edges.luslh', 'count': 2, 'world_data': True}
+        self.fields = [{'name': name, 'scalar': 'float32', 'lanes': 3, 'offset': offset}
+                       for name, offset in [('OriginWorld', 0), ('DirectionWorld', 16)]]
+        self.value = {'shader_struct': {**self.record, 'stride': 32}, 'world_fields': self.fields, 'extent': [64, 1]}
+
+    def layouts(self):
+        return execution._world_records({'resources': {'Main/edges': self.value}},
+                                        [{'profile': target} for target in ('metal', 'spirv', 'wgsl', 'dxil')])
+
+    def test_world_data_uses_shared_packed_word_declarations(self):
+        graph._validate_node({'kind': 'Buffer', 'id': 'edges', 'shader_struct': self.record}, 'edges')
+        for change in ({'access': 'Structured'}, {'source': 'inline.slang'}, {'world_data': 1}):
+            with self.subTest(change=change), self.assertRaises(ToolingError):
+                graph._validate_node({'kind': 'Buffer', 'id': 'edges', 'shader_struct': {**self.record, **change}}, 'edges')
+        self.value['shader_struct'].pop('world_data')
+        self.assertEqual(self.layouts(), [])
+
+    def test_keys_change_with_target_member_type_order_and_capacity(self):
+        keys = self.layouts()[0]['keys']
+        self.assertEqual(len(set(keys.values())), 4)
+        for change in ({'name': 'Other'}, {'scalar': 'uint32'}, {'lanes': 2}):
+            with self.subTest(change=change):
+                self.value['world_fields'] = [{**self.fields[0], **change}, self.fields[1]]
+                self.assertTrue(set(keys.values()).isdisjoint(self.layouts()[0]['keys'].values()))
+        self.value['world_fields'] = self.fields
+        self.value['shader_struct']['count'] = 1
+        self.value['extent'][0] = 32
+        self.assertNotEqual(keys, self.layouts()[0]['keys'])
+
+    def test_rejects_corrupt_saved_fields_and_inconsistent_allocation(self):
+        for change in ({'offset': 12}, {'offset': 32}, {'offset': -16}, {'lanes': 0}, {'lanes': 5},
+                       {'name': 'OriginWorld'}, {'scalar': 'float64'}, {'name': '"'}):
+            self.value['world_fields'] = [self.fields[0], {**self.fields[1], **change}]
+            with self.subTest(change=change), self.assertRaises(ToolingError):
+                self.layouts()
+        self.value['world_fields'] = self.fields
+        self.value['extent'][0] -= 1
+        with self.assertRaisesRegex(ToolingError, 'allocation'):
+            self.layouts()

@@ -5,6 +5,8 @@
 // DeferredSkinLightingMain separates the skin diffuse for the diffusion passes, to 0 or 1 (recipes.json "defines").
 // The Atmosphere recipes also set LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: their resolves read the reduced-resolution sky
 // lighting that renderer_atmosphere_sky_visibility's DeferredSkyVisibilityMain writes.
+// The diagnostic lighting views (DeferredLightingView) are a recipe of their own, LUDUS_DEFERRED_LIGHTING_VIEW 1. They
+// keep every lighting term live and repeat the shadow and sky lookups, which made the shipping resolve spill registers.
 #include "deferred_layout.luslh"
 #include "renderer_atmosphere_layout.luslh"
 #include "renderer_deferred_fullscreen.luslh"
@@ -303,8 +305,13 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     // The G-buffer keeps no strand: a hair card resolves with its facing normal and the ordinary lobes.
     surface.StrandWorld = float32x3(0);
     input.NormalWorld = surface.NormalWorld;
+#if LUDUS_DEFERRED_LIGHTING_VIEW != 0
     int32 lightingView = int32(deferredView.LightingView.x + 0.5);
     int32 isolatedLight = int32(deferredView.LightingView.y + 0.5) - 1;
+#else
+    const int32 lightingView = int32(DEFERRED_LIGHTING_VIEW_FINAL);
+    const int32 isolatedLight = -1;
+#endif
     bool isFinalView = lightingView == int32(DEFERRED_LIGHTING_VIEW_FINAL);
     bool shouldSeparate = shouldSeparateSkin == true && isSkin == true && isFinalView == true;
 #if LUDUS_DEFERRED_SCREEN_SPACE_GI != 0

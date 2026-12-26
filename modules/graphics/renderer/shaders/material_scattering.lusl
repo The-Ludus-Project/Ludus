@@ -102,7 +102,9 @@ float32x3 SampleDirectionalGgxReflection(float32x2 widths,
 float32 ComputeConductorFresnel(float32 cosine, float32 eta, float32 extinction)
 {
     if (eta == 1 && extinction == 0)
+    {
         return 0;
+    }
     float32 cosineSquared = cosine * cosine;
     float32 sineSquared = 1 - cosineSquared;
     float32 etaSquared = eta * eta;
@@ -149,7 +151,9 @@ SmoothConductorSample SampleSmoothConductor(float32x3 eta, float32x3 extinction,
     SmoothConductorSample result = 0;
     float32 cosine = dot(normalWorld, viewWorld);
     if (cosine <= 0)
+    {
         return result;
+    }
     result.DirectionWorld = normalize(normalWorld * (2 * cosine) - viewWorld);
     result.Weight = ComputeConductorFresnelRgb(cosine, eta, extinction);
     result.HasSample = true;
@@ -158,9 +162,13 @@ SmoothConductorSample SampleSmoothConductor(float32x3 eta, float32x3 extinction,
 float32 ComputeMaterialSpecularProbability(MaterialModel model, float32 metallic)
 {
     if (model == MaterialModel::Diffuse)
+    {
         return 0;
+    }
     if (model == MaterialModel::DiffuseConductorMix)
+    {
         return metallic;
+    }
     return model == MaterialModel::Conductor || model == MaterialModel::AnisotropicMetal || metallic == 1 ? 1 : 0.5;
 }
 bool HasRoughConductorLobe(MaterialModel model)
@@ -201,7 +209,9 @@ float32x3 SampleProjectBrdfDirection(float32 roughness,
                                      float32x3 samples)
 {
     if (dot(normalWorld, viewWorld) <= 0)
+    {
         return float32x3(0);
+    }
     float32 firstTwoWeights = weights.x + weights.y;
     float32 selector = samples.x * (firstTwoWeights + weights.z);
     bool shouldSelectFirst = selector < weights.x || (weights.y == 0 && weights.z == 0);

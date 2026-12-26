@@ -6,6 +6,7 @@
 #include "internal/code_reference_assistance.h"
 #include "internal/content_browser.h"
 #include "internal/content_world_usages.h"
+#include "internal/luau_script_references.h"
 
 #include <QImage>
 #include <QJsonObject>
@@ -22,6 +23,7 @@ class CodeEditor;
 class ContentThumbnailCache;
 class ContentWorkspace;
 class ProjectExplorer;
+class ScriptWorkspace;
 
 /// Logical side, in pixels, of the thumbnail a World reference hover shows.
 inline constexpr int WORLD_REFERENCE_PREVIEW_SIZE = 96;
@@ -133,7 +135,10 @@ private:
 /// each from its open code tab, or from its saved file when no tab has it open; unsaved changes
 /// in the World editor are not read. The content workspace must outlive this object. GUI thread
 /// only.
-class WorldReferenceService final : public QObject, public WorldReferenceHost, public ContentWorldUsageHost
+class WorldReferenceService final : public QObject,
+                                    public WorldReferenceHost,
+                                    public LuauReferenceHost,
+                                    public ContentWorldUsageHost
 {
     Q_OBJECT
 public:
@@ -152,9 +157,18 @@ public:
     void SetProjectExplorer(ProjectExplorer& inoutExplorer);
     /// Show Used By results in `windowOrNull`, which may be destroyed first; null disables Used By.
     void SetUsagesWindow(ContentWorldUsagesWindow* windowOrNull);
-    /// List the Worlds that use catalog resource `id` in the Used By window.
+    /// Read unsaved text of the active Luau script from `workspaceOrNull`, which may be destroyed first.
+    void SetScriptWorkspace(ScriptWorkspace* workspaceOrNull);
+    /// Register a Luau script's reference assistance so catalog and World updates refresh it.
+    void AttachScriptAssistance(CodeReferenceAssistance& inoutAssistance);
+    /// List the Worlds and scripts that use catalog resource `id` in the Used By window.
     /// @return False, with the reason in outMessage, when no window is attached or `id` is empty.
-    [[nodiscard]] bool ShowContentUsages(const QString& id, QString& outMessage);
+    [[nodiscard]] bool ShowContentUsages(const QString& id, QString& outMessage) override;
+    /// List the scripts that name World entity `id` in the Used By window.
+    /// @return False, with the reason in outMessage, when no window is attached or `id` is empty.
+    [[nodiscard]] bool ShowEntityUsages(const QString& id, QString& outMessage) override;
+    /// List the scripts that name World entity `id`.
+    [[nodiscard]] ContentWorldUsages FindEntityUsages(const QString& id) const;
     /// Why the schema in effect could not be loaded, or empty.
     [[nodiscard]] LUDUS_INLINE const QString& GetSchemaProblem() const noexcept
     {
@@ -163,8 +177,11 @@ public:
 
     [[nodiscard]] const QVector<ContentRow>& GetCatalogRows() const override;
     [[nodiscard]] const QJsonObject& GetWorldSchema() const override;
+    [[nodiscard]] QList<WorldEntityLocation> FindWorldEntities() const override;
+    [[nodiscard]] bool HasProjectWorlds() const override;
     [[nodiscard]] QImage FindPreview(const ContentRow& row) override;
     [[nodiscard]] bool RevealContent(const QString& id, QString& outMessage) override;
+    [[nodiscard]] bool OpenWorldEntity(const QString& id, QString& outMessage) override;
     [[nodiscard]] bool OpenSchemaAsset(const QString& id, QString& outMessage) override;
 
     [[nodiscard]] ContentWorldUsages FindContentWorldUsages(const QString& id) override;
@@ -176,6 +193,8 @@ Q_SIGNALS:
     void ContentRevealed();
     /// Open project file `path` as text at one-based `line` and `column`.
     void FileOpenRequested(const QString& path, foundation::int32 line, foundation::int32 column);
+    /// Open behavior script program `asset` in Scripts at one-based `line` and `column`.
+    void ScriptOpenRequested(const QString& asset, foundation::int32 line, foundation::int32 column);
 
 private:
     void loadSchema();
@@ -183,6 +202,8 @@ private:
     /// The current text of World `path`: its open code tab's, else its saved file's.
     /// @return False, with the reason and its repair in outMessage, when it cannot be read.
     [[nodiscard]] bool readWorld(const QString& path, QString& outText, QString& outMessage) const;
+    /// The current text of script `path`: its open Scripts draft's, else its saved file's.
+    [[nodiscard]] bool readScript(const QString& path, QString& outText, QString& outMessage) const;
     /// `path` relative to the project, as Used By shows it.
     [[nodiscard]] QString getWorldName(const QString& path) const;
 
@@ -197,6 +218,7 @@ private:
     /// Open code tabs of World files, whose text Used By reads in place of the saved file.
     QList<QPointer<CodeDocumentTab>> mWorldTabs;
     QPointer<ProjectExplorer> mExplorer;
+    QPointer<ScriptWorkspace> mScriptWorkspace;
     QPointer<ContentWorldUsagesWindow> mUsagesWindow;
 };
 } // namespace ludus::editor

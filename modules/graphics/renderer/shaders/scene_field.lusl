@@ -88,11 +88,15 @@ uint32x3 LoadSceneFieldDirectory(SceneContext scene)
 {
     uint32x4 analytic = LoadSceneAnalyticHeader(scene);
     if (analytic.w == 0)
+    {
         return uint32x3(0);
+    }
     uint32 voxels = analytic.w + analytic.z * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
     uint32 offset = asuint(SceneValue(voxels)[LUDUS_FIELD_DIRECTORY_COMPONENT]);
     if (offset == 0)
+    {
         return uint32x3(0);
+    }
     return uint32x3(voxels + offset, asuint(SceneValue(voxels + offset).xy));
 }
 SceneField LoadSceneField(uint32x3 directory, uint32 index)
@@ -151,7 +155,9 @@ SceneFieldSample EvaluateSceneField(SceneField field, float32x3 positionLocal)
         : offset.y == nearest ? float32x3(0, 1, 0)
         : float32x3(0, 0, 1);
     if (outsideLength > 0)
+    {
         magnitude = outside / outsideLength;
+    }
     SceneFieldSample result = void;
     result.DistanceLocal = outsideLength + min(nearest, 0) - field.RadiusLocal;
     result.GradientLocal = float32x3(positionLocal.x < 0 ? -magnitude.x : magnitude.x,
@@ -170,7 +176,9 @@ bool TryGetSceneFieldNormal(SceneField field, float32x3 positionLocal, out float
     float32 change = EvaluateSceneField(field, positionLocal + gradient * probe).DistanceLocal -
         EvaluateSceneField(field, positionLocal - gradient * probe).DistanceLocal;
     if ((change >= probe) == false)
+    {
         return false;
+    }
     normalLocal = gradient;
     return true;
 }
@@ -206,7 +214,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
     float32 tolerance = max(field.ToleranceLocal, LUDUS_FIELD_RELATIVE_ROUNDING * reach);
     extent += float32x3(tolerance);
     if ((speed > 0) == false)
+    {
         return SceneFieldMarch::Miss;
+    }
     float32 nearWorld = ray.MinDistanceWorld;
     float32 farWorld = FLOAT32_MAX;
     for (uint32 axis = 0; axis < 3; ++axis)
@@ -214,7 +224,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
         if (direction[axis] == 0)
         {
             if (abs(origin[axis]) > extent[axis])
+            {
                 return SceneFieldMarch::Miss;
+            }
             continue;
         }
         float32 lower = (-extent[axis] - origin[axis]) / direction[axis];
@@ -223,7 +235,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
         farWorld = min(farWorld, max(lower, upper));
     }
     if ((nearWorld <= farWorld && nearWorld <= maximumDistanceWorld) == false)
+    {
         return SceneFieldMarch::Miss;
+    }
     float32 current = nearWorld;
     // Everything on the ray before this distance is certified to hold no surface.
     float32 clearWorld = nearWorld;
@@ -246,7 +260,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
         if (isEvaluated == false)
         {
             if (steps >= field.MaximumSteps)
+            {
                 break;
+            }
             sampled = EvaluateSceneField(field, origin + direction * current);
             steps += 1;
         }
@@ -257,7 +273,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
             // The field along the ray is convex and already rising, so it never returns to zero. Marching back from the
             // bounds cannot get here, because the ray starts inside; only lost precision could, and it decides nothing.
             if (side > 0)
+            {
                 return SceneFieldMarch::Miss;
+            }
             break;
         }
         if (sampled.DistanceLocal <= tolerance)
@@ -270,7 +288,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
         {
             clearWorld = current;
             if ((current <= farWorld && current <= maximumDistanceWorld) == false)
+            {
                 return SceneFieldMarch::Miss;
+            }
         }
     }
     if (hasConverged == false)
@@ -291,7 +311,9 @@ SceneFieldMarch MarchSceneField(SceneField field,
         }
     }
     if (current > maximumDistanceWorld)
+    {
         return SceneFieldMarch::Miss;
+    }
     distanceWorld = current;
     positionLocal = origin + direction * current - sampled.GradientLocal * sampled.DistanceLocal;
     return SceneFieldMarch::Hit;
@@ -309,7 +331,9 @@ SceneFieldHit
     for (uint32 index = 0; index < directory.y; ++index)
     {
         if (any(uint32x2(index) == excluded) == true)
+        {
             continue;
+        }
         SceneField field = LoadSceneField(directory, index);
         float32 distanceWorld;
         float32x3 positionLocal;
@@ -320,18 +344,24 @@ SceneFieldHit
             result.IsUndecided = true;
         }
         if (march != SceneFieldMarch::Hit)
+        {
             continue;
+        }
         uint32x4 key = GetSceneFieldTieKey(field);
         if (result.Index != SCENE_INVALID_INDEX && distanceWorld == closestWorld &&
             IsSceneTieKeyBefore(key, chosenKey) == false)
+        {
             continue;
+        }
         closestWorld = distanceWorld;
         chosenKey = key;
         result.Index = index;
         result.DistanceWorld = distanceWorld;
         result.PointLocal = positionLocal;
         if (isVisibility == true)
+        {
             return result;
+        }
     }
     return result;
 }

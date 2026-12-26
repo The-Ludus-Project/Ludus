@@ -326,12 +326,17 @@ Parsing enforces LUSL's syntactic rules:
 - positional arguments before named ones;
 - `=>` and `<=>` only after an argument's parameter name, and both sides of
   every named argument, also when they have the same name;
-- only calls, assignments and `++`/`--` as statements.
+- only calls, assignments and `++`/`--` as statements;
+- braced bodies for every `if` (including `if constexpr`), final `else`, `for`,
+  `while` and `do` after preprocessing. Conventional `else if` chains and the
+  terminating `while (condition);` of `do`-`while` are accepted, and `switch`
+  clause rules are unchanged. A missing `{` is `LUSL0301` under every style
+  setting (`strict`, `warn` and `off`), points at the first body token, names
+  the construct, tells you to wrap the body in `{ ... }` and recovers for later
+  diagnostics. The Editor Tree-sitter grammar enforces the same rule.
 
-The parser currently accepts unbraced branch and loop bodies. Use
-[braced blocks](../../architecture/shading-language.md#control-flow-blocks)
-now to prepare for the planned grammar change. The built-in templates and
-engine shaders already use them.
+See [control-flow blocks](../../architecture/shading-language.md#control-flow-blocks)
+for the design and examples.
 
 ### Brace copied shaders
 
@@ -344,7 +349,7 @@ if (light.HasSample == false)
     return float32x3(0);
 ```
 
-They compile today and will stop compiling when the parser requires blocks.
+They now fail to compile with `LUSL0301` until each body is wrapped in braces.
 To update a project:
 
 1. Commit or back up the package, then save and close its graph in the Editor.
@@ -437,6 +442,53 @@ Both sides stay explicit, also when they match.
 - Directive lines are kept as written after the `#`.
 - A source that does not lex, such as one with an unterminated comment, is not
   formatted.
+
+### Inspect project formatting
+
+Run `luslc format --root Project --show-style Shaders/Water/Foam.lusl` with
+the same project root the editor opens. The command reads the project without
+writing it. It prints the preset version and each assignment in application
+order, with the file and one-based line. Line zero means a built-in default.
+The last compatible or translated assignment wins. Protected, inapplicable
+and unsupported requests leave the previous value in force. The command can
+also inspect Slang sources. The Slang printer remains separate.
+
+For example, put this in `Project/.lusl-format` to give the project two-space
+blocks while keeping the remaining Ludus defaults.
+
+```yaml
+BasedOnStyle: Ludus
+IndentWidth: 2
+```
+
+A nearer `.lusl-format` starts over unless it says
+`BasedOnStyle: InheritParentConfig`. Use `BasedOnStyle: InheritClangFormat`
+to import the nearest explicit `.clang-format` within the project. Use the
+LLVM base or inherit a parent in the imported file. Common settings apply
+before the C++ section. See the [inheritance example and preset](../../architecture/shader-formatting.md#configuration-resolution)
+for nested mappings and the shader-specific options.
+
+The editor, language service and CLI use the same `ResolveFormatStyle` in
+`format_style.hpp`. The current LUSL printer applies `IndentWidth`,
+`ContinuationIndentWidth` and `PPIndentWidth` (1–32 spaces). The other
+properties describe the resolved style for inspection and future layout
+passes. In particular, setting `ColumnLimit` does not yet wrap a call.
+A configuration error stops formatting of that source. Correct the indicated
+file and line and request formatting again. The resolver rereads searched
+paths on demand, including missing candidates. A virtual file uses its
+authored path and an untitled buffer uses Ludus.
+
+Version 1 accepts UTF-8 block mappings with space indentation, single-line
+flow mappings, simple scalars, quoted strings without escapes and column
+lists in brackets or indented with dashes. Use one mapping in a shader file and separate clang language
+sections with `---`. Duplicate keys, tags, anchors, aliases and merge keys
+are rejected. The workspace root can have symlink ancestry. Under it, use
+regular files and directories without symlinks, as required by the
+[filesystem](../../architecture/filesystem.md). The search admits 64
+candidate paths and 16 files of up to 64 KiB each. A file can have eight
+mapping levels, 32 sections and 1,024 entries. The combined history holds
+1,024 properties and at most 32 diagnostics. Dotted names take up to 128
+UTF-8 bytes and values up to 256.
 
 ## Checking
 
@@ -633,6 +685,29 @@ bool TryFindTriangle(in float32 distance, out uint32 outTriangle = NO_TRIANGLE, 
   [assigned on every path](#flow-rules).
 - **Repeated declarations:** write the initializer on the definition. An
   earlier declaration without a body cannot have one.
+- **Runtime values and publishing together:** move only constant entry values
+  into the signature (such as `NO_TRIANGLE` and `0` in `TrySelectEmissiveTriangle`
+  or `drawnCandidate = 0` in `AuthoredEmitterProposal::TrySample`). Keep
+  runtime computations (such as a drawn `ticket` or an input-derived ray origin)
+  in the body. Because returning `false` never rolls back an earlier write,
+  compute fallible results in locals and assign the outputs together after the
+  last possible failure:
+
+```c
+bool TrySelectEmissiveTriangle(in uint32 total, in uint32 ticket,
+                               out uint32 triangle = NO_TRIANGLE, out float32 pmf = 0)
+{
+    if (total == 0 || ticket >= total)
+    {
+        return false;
+    }
+    uint32 selectedTriangle = ticket;
+    float32 selectedPmf = 1.0 / float32(total);
+    triangle = selectedTriangle;
+    pmf = selectedPmf;
+    return true;
+}
+```
 
 | Rejected | Diagnostic | Repair |
 | --- | --- | --- |
@@ -1600,6 +1675,7 @@ normal build Metal with shader debug off.
 ```bash
 luslc check  --root shaders main/shade.lusl
 luslc lower  --root shaders --define SHADOW_MODE=2 --bounds-checks --output out/shade.lusl.slang main/shade.lusl
+luslc format --root shaders --show-style main/shade.lusl
 luslc format --root shaders --check main/shade.lusl main/common.luslh
 luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 ```
@@ -1635,6 +1711,7 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 - **`lower`** writes the Slang module to `--output`, or to standard output.
   The output file is replaced atomically.
 - **`format`** formats each file:
+  - `--show-style` [lists resolved properties and origins](#inspect-project-formatting) without formatting.
   - by default it prints the result;
   - `--check` fails for files that would change;
   - `--write` rewrites them in place.
