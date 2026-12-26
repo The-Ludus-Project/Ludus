@@ -21,6 +21,13 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME luslc_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_luslc.py"
         --luslc "$<TARGET_FILE:luslc>" --repository "${PROJECT_SOURCE_DIR}")
     set_tests_properties(luslc_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 60)
+    # Trusted, repository-owned inputs only. No graphics adapter or installed runtime compiler.
+    if(LUDUS_SLANG_COMPILER AND NOT CMAKE_CROSSCOMPILING AND CMAKE_HOST_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+        add_test(NAME ludus_cpu_shader_probe COMMAND "${Python3_EXECUTABLE}" -O
+            "${PROJECT_SOURCE_DIR}/tools/shader-probe/test_cpu_shader.py"
+            --luslc "$<TARGET_FILE:luslc>" --slangc "${LUDUS_SLANG_COMPILER}")
+        set_tests_properties(ludus_cpu_shader_probe PROPERTIES LABELS "probe;shader;tooling" TIMEOUT 180)
+    endif()
     add_test(NAME luslc_package_migration_tests COMMAND "${Python3_EXECUTABLE}" -m unittest test_shader_migration -v
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
     set_tests_properties(luslc_package_migration_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 60

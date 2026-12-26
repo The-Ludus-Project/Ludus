@@ -1,0 +1,13 @@
+// Exercise the same FoundationMath imports as a graph on a device with binary64.
+#include "foundation_math.luslh"
+
+StructuredBuffer<float64x2> samples;
+RWStructuredBuffer<float64x2> products;
+
+[stage(compute), threads(2, 1, 1)]
+void ComputeMain(in uint32x3 index : DispatchThreadId)
+{
+    float64x2 value = samples[index.x];
+    Complex64 product = MultiplyComplex64(MakeComplex64(value.x, value.y), MakeComplex64(1.0, 1.0));
+    products[index.x] = float64x2(product.Real, product.Imaginary);
+}

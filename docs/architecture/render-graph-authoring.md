@@ -47,8 +47,10 @@ assignments, pipeline state and invocation description. A shader function is the
 smallest programmable unit inside that pipeline; graph connections describe
 resource flow and dependencies between invocations.
 Compile the authored documents into immutable shader packages and an inspectable
-execution plan. The runtime executes that plan through the existing RHI instead
-of traversing editor objects or generating shaders during a draw.
+execution plan. The GPU runtime executes that plan through the existing RHI. The proposed
+[CPU](#cpu-execution-of-a-graph) and [multi-device](#heterogeneous-multi-device-execution)
+paths consume the same graph without traversing editor objects or generating
+shaders during a draw.
 
 **Authors define the legal compilation space. Users select within it. Connecting
 or disconnecting a port never creates a shader configuration.** The compiler can
@@ -76,6 +78,247 @@ costs. We retain complete immutable inputs and move interpretation into cooking;
 his context-stack traversal is not our resource-hazard graph. The
 [follow-up review](renderer-systems-gems-review.md#render-graph-and-shader-authoring-follow-up)
 records source evidence and explicit departures.
+
+## CPU execution of a graph
+
+[Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
+headless jobs and debugging. This is the proposed execution contract. Only the
+[compiler probe](../development/tools/shader-probe.md#cpu-shader-execution) is available today.
+There is no CPU device selector in the shipping player, CLI or Editor yet.
+
+### One graph across devices
+
+Every supported device that meets the selected configuration's requirements must execute
+the same graph, stage sources, settings and resource contracts. A caller chooses a device
+outside the asset. A graph never names a CPU replacement function. Native binary64 can
+make a wave calculation practical on a machine whose GPU lacks it. Both the precision
+and the algorithm still come from the shader. Replacing binary64 with two floats, changing
+a reduction order specified by the program or switching devices silently is invalid.
+
+Start with one executor for the whole configuration. Share the immutable plan, frozen
+World extraction, camera, query budgets, sample addresses and output declarations.
+The GPU executor retains its RHI commands. The CPU executor consumes the same ordered
+passes with host-owned storage, without bootstrapping a graphics device. Both paths must
+also implement the built-ins between programmable stages. A headless caller can read the
+outputs without presentation. An Editor display upload is a separate consumer.
+
+### Compiler choice
+
+Keep the [typed LUSL front end](shading-language.md#compiler-architecture) and existing Slang
+modules. At the offline build boundary, branch on the requested artifact **before** GPU
+profile validation, using the same source snapshot, include closure, manifest schemas,
+settings and selected programs. Split GPU-specific checks out of
+`render_graph_build.prepare_sources` before admitting a CPU package. Avoid compiling
+unused drafts or demanding compilation for a GPU the caller will never use.
+
+| Route | Decision and test that could change it |
+| --- | --- |
+| Slang compute ABI via `host-callable` | First choice for testing execution. The pinned compiler exports workgroup-range functions and target reflection for both languages. Start offline packaging experiments with `shader-sharedlib` and the same checked ABI. Qualify dependencies on each OS before shipping. |
+| Slang-generated C++ | Keep as an offline option for native debugging and compiler control. It shares Slang's shader semantics and limitations. Qualify prelude headers, flags and source mapping with the pinned host compiler before selecting it. |
+| Emit C++ from typed LUSL IR | Revisit if required group operations remain unavailable. Demonstrate ordered evaluation, signed wrapping, masked shifts, bounds checks, diagnostics and interoperation with existing Slang modules before adopting a second emitter. Similar syntax alone does not supply these semantics. |
+| SPIR-V then translate | Do not require this round trip. GPU resource layouts and stage built-ins would still need translation. SPIRV-Cross marks its C++ backend deprecated. Reconsider a maintained translator if it demonstrates correct synchronization and both fixture languages at comparable build cost. |
+
+Thanks to the Slang contributors, [*Slang CPU Target Support*, v2026.1.2](https://github.com/shader-slang/slang/blob/v2026.1.2/docs/cpu-target.md)
+(Features, Limitations, Host callable and the compute invocation ABI), for the range
+dispatch and target-layout model. Thanks to the Khronos Group,
+[*SPIRV-Cross*, Features](https://github.com/KhronosGroup/SPIRV-Cross/blob/2275d0efc4f2fa46851035d9d3c67c105bc8b99e/README.md#features), for
+documenting the status of C++ output. The shader compiler supplies neither a software
+rasterizer nor the graph scheduler.
+
+### Admission and native boundary
+
+1. Resolve the requested configuration and derive per-node operations, limits and precision
+   from declared requirements and reachable shader use. Match semantics, not language
+   keywords in unused functions. Check every pass and built-in before any work starts.
+   A portable ray query can use equivalent software traversal. A hardware-only query
+   cannot. Report configuration, node, program and mapped source, required and available
+   capability or limit, and a repair such as selecting a capable device. Track missing
+   baseline operations as implementation gaps.
+2. Include the source and settings digests, compiler and prelude identities, adapter
+   version, optimization and floating-point flags, host OS, architecture, ISA and ABI
+   in the artifact key. Keep the portable plan separate from executable bytes. Reject
+   mismatched targets, symbols, versions and layout digests. Compile only in a trusted
+   build. Native shader code has the authority of the host process. A matching hash
+   does not establish trust. Never load executable bytes from an arbitrary graph or
+   project cache. Require trusted application linkage or authenticated deployment and
+   isolate authoring execution from the Editor. Establish that boundary before opening
+   execution to user inputs.
+3. Ludus owns a versioned dispatch record with fixed-width group bounds, typed resource
+   indices, access, counts, strides and byte extents. A private adapter resolves leased
+   resources into Slang's reflected globals and entry parameters. The native call takes
+   half-open XYZ group ranges, entry parameters and globals. Structured buffers carry
+   a pointer and element count, constant buffers a pointer to host-layout data. Validate
+   field offsets, scalar types, alignment, array stride and access independently of GPU
+   reflection. Repack by field where necessary. No serialized pointers, exceptions,
+   standard-library objects or compiler types cross the Ludus boundary.
+4. Check dimension products, byte ranges, binding counts, scratch, history and peak live
+   storage against explicit budgets before allocation. Own color, depth, sampled and
+   storage textures with format, row and slice pitch, mip range and sample count.
+   Implement sampler filtering, addressing, LOD and format conversion according to the
+   graph contract. Preserve read-only scene views for the dispatch lifetime. Validation
+   of bindings alone does not bound shader indexing. Require checked accesses and
+   propagated failures for authoring, including raw Slang.
+
+### Execution and publication
+
+- **Compute.** Start with a deterministic single-worker reference schedule. Split independent
+  group ranges into FoundationThreading jobs. Keep scratch private to each group.
+  A barrier requires all participating lanes to reach a phase before any can continue.
+  A serial loop over whole invocations or a fence between jobs cannot emulate it.
+  Require a verified phased lowering with live lane state or reject before dispatch.
+  Preserve the specified atomic scope and ordering. Test tail groups and multiple workers.
+- **Raster.** Wrap the ordinary vertex and fragment functions as callable kernels. Run
+  vertices, clip in homogeneous space, transform to the selected viewport, bin triangles
+  in draw order and give each tile one writer. Apply winding, culling, top-left coverage,
+  perspective and flat interpolation, depth and blend state. Preserve fragment discard
+  and depth semantics. Use 2×2 quads including helper lanes for derivatives and implicit
+  LOD, or reject these operations while unavailable. Passing stage tests alone proves
+  neither coverage nor interpolation.
+- **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
+  launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
+  as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+- **Frames.** Join producers before consumers and reuse storage only after the final reader.
+  Implement operations such as Accumulate and ToneMap with the specified formats. Stage
+  next-frame writes separately from committed history. Cancel between bounded chunks,
+  join jobs before releasing leases, and publish history and outputs together only on
+  success. Preserve the previous drawable on failure. Respect reset and resize semantics.
+
+### Acceptance and delivery
+
+[CPU1](https://github.com/The-Ludus-Project/Ludus/issues/4170) tests compilation.
+[CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
+[CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies dispatch and resources
+for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
+[scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
+[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
+installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
+and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
+exercise that same operation.
+
+Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
+depth, ray results, history and final outputs. Specify edge masks and error bounds before
+comparison. Check native binary64 with values that lose information at binary32 and verify
+rejection on incompatible targets. Record matched timing and
+[physical backend evidence](../development/gpu-coverage-ledger.md) separately.
+An executor running the same shader cannot replace the independent CPU reference path tracer.
+
+## Heterogeneous multi-device execution
+
+[Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
+starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
+runs a whole configuration on one CPU through the CLI and installed SDK.
+The design below is proposed. A caller can eventually select a CPU, multiple
+GPUs or a mixture on one host. Placement and scheduling belong to the execution
+request. The graph, configuration, settings and shader sources stay unchanged.
+
+### Keep the first CPU delivery small
+
+Preserve the [selected dependency graph](#pipeline-readiness-and-execution)
+alongside its stable serial order. Within the frame instance, bind each live
+pass to an executor and each logical input version to a local resource lease.
+A single-device request can represent the binding once for the entire plan.
+The CPU path needs no adapter discovery, GPU packages, inter-device copies or
+multi-device scheduler. Existing GPU callers keep their selected owner.
+
+| Milestone | What to preserve for later placement |
+| --- | --- |
+| [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) | Keep requirements, source mappings and artifact keys per live program and pass. Check all of them against the one selected CPU. |
+| [CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) | Separate logical resource versions from host addresses. Retain each binding through its last completed use. |
+| [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) | Resolve one executor outside the asset. Preserve semantic edges, imported readiness, output ownership and a single frame commit. |
+
+### Placement and admission
+
+The graph planner resolves the caller's allowed executors against a frozen
+inventory. Each GPU executor uses an [independent RHI owner](rhi-gdi.md#linked-adapters-and-multi-gpu-work).
+Record enabled features, artifact target, memory limits, identity and generation.
+Two owners can share a physical adapter and its failure domain. Distinguish them
+from two GPUs. RHI retains sole responsibility for native handles, barriers,
+queues, submission and completion within each GPU owner.
+
+1. **Select a policy.** A single-device request pins every pass. Explicit placement
+   maps stable invocation paths and pass IDs to allowed devices, with a named default
+   for remaining passes. Reject stale, ambiguous or conflicting pins. Automatic
+   placement is opt-in and respects hard pins. A request can choose a serial or
+   concurrent schedule independently of placement.
+2. **Find eligible executors.** Enforce configuration-wide constraints first.
+   For each live pass, including built-ins, check its reachable operations, exact
+   precision, limits and compatible trusted artifacts on each candidate. A CPU
+   cannot supply FP64 to a shader executing on a GPU. A CPU can run the entire
+   FP64 pass if allowed. A required hardware query still needs a capable executor.
+   A raster pass stays intact. Co-locate users of non-transferable resources or
+   reject the assignment. Pin presentation to the surface owner.
+3. **Validate the entire assignment.** Insert transfers and waits for versioned
+   inputs. Preserve explicit order, side effects, read/write hazards and imported
+   readiness. A stable ordinal breaks ties without creating a dependency. Check
+   cycles, routes, pitches, layouts, staging capacity and peak live storage on
+   each owner and shared heap, including simultaneous copies and history.
+   Before submitting any work, reject infeasible plans with the configuration,
+   pass or edge, requested owner, unmet condition and a repair. Never silently
+   widen the allowed set, change precision or discard work.
+4. **Freeze and inspect.** For automatic placement compare a bounded set of legal
+   assignments, including single-device controls. Estimate the critical path with
+   queue waits, computation, transfer latency and bytes, and synchronization.
+   Report unknown costs and use a stable tie break. Record reasons, routes, planned
+   bytes and joins. Key the schedule by graph and artifact digests, policy, device
+   profiles, topology and resource compatibility. Replay fixes assignments and
+   order, then revalidates current generations, imports and budgets. A changed
+   inventory invalidates the binding. Replan only at an explicit frame boundary.
+
+### Copies, overlap and failure
+
+Each write produces one logical version. Track its producer, range, resident
+copies by owner and generation, pending completions and outstanding readers.
+Reuse a ready copy for fan-out. An overwrite creates a new version even when
+storage can later be reused. Freeze the frame's view, settings, scene and
+history reads across all executors. Retain backing until every reader and
+outbound copy finishes. Respect the existing transient pool and export rules.
+
+A CPU-to-GPU edge uploads. A GPU-to-CPU edge waits for readback. Between GPUs,
+start with bounded host staging through both operations. Validate the declared
+representation and repack rows or fields without losing information. Reject a
+format or opaque resource with no legal route. A destination becomes readable
+only after its own completion. Never share handles or compare completion ordinals
+across owners. Shared memory or peer copies need separate qualification.
+
+For example, consider an optical graph with independent ray branches.
+The following is one possible execution request for that graph.
+
+| Pass | Placement | Inputs that must be ready |
+| --- | --- | --- |
+| Visibility | GPU A | Frozen scene and camera |
+| Direct rays | GPU A | Local visibility and depth |
+| Secondary rays | GPU B | Visibility and depth copied from A, local scene bindings |
+| FP64 diffraction | CPU | Readbacks of both ray outputs |
+| Accumulation and presentation | GPU A | Uploaded diffraction result and committed local history |
+
+The serial control runs the same placements and copies in topological order.
+The concurrent schedule may overlap direct rays with the transfer to B and
+then with secondary rays. Each branch can start its readback independently.
+Diffraction waits for both. Release work from completion notifications without
+blocking workers needed for progress. Keep merge order stable. Restrict overlap
+when storage leases or hazards require serialization.
+
+Keep history on its chosen owner across frames. Changing ownership requires an
+admitted migration or an explicit reset. On cancellation or loss, stop releasing
+work, drain or retire submitted operations under each owner's loss rules, and
+ignore stale callbacks. Publish outputs and next history together only on success.
+Keep the last drawable where still valid and report lost history explicitly.
+Retry requires a new admitted request.
+
+### Qualification
+
+Compare serial and concurrent runs of the same placement against each eligible
+single-device control. Check exact identity data, declared floating-point
+tolerances, edge masks, history and final images. Exercise late transfers,
+unavailable devices, cancellation and loss. Record the plan, actual device
+identities, raw outputs, transferred bytes, peak memory, end-to-end latency,
+throughput and measured overlap. Concurrent submission alone cannot prove
+overlap. Qualify CPU plus one GPU and CPU plus two distinct GPUs separately in
+the [coverage ledger](../development/gpu-coverage-ledger.md). Synthetic owners
+exercise scheduling without establishing hardware coverage.
+
+This milestone distributes whole passes and co-located groups. Splitting one
+dispatch, alternating frames and linked-adapter APIs remain separate decisions.
 
 ## Owners and representations
 
