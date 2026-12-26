@@ -24,7 +24,7 @@ SurfaceHit RestoreVoxelFace(in SceneContext scene, in uint32 key, in float32x2 c
     float32 signValue = 2 * plane - 1;
     hit.PositionWorld = axis == 0 ? float32x3(cornerWorld.x + plane, coordinates) :
         axis == 1 ? float32x3(coordinates.x, cornerWorld.y + plane, coordinates.y) :
-                    float32x3(coordinates, cornerWorld.z + plane);
+        float32x3(coordinates, cornerWorld.z + plane);
     hit.GeometricNormalWorld = axis == 0 ? float32x3(signValue, 0, 0) :
         axis == 1 ? float32x3(0, signValue, 0) : float32x3(0, 0, signValue);
     hit.ShadingNormalWorld = hit.GeometricNormalWorld;
@@ -112,7 +112,7 @@ float32x3 ShadeVoxelSun(in SceneContext scene, in RayLaunch launch, in ShadingPo
     float32 cosine = dot(shadingPoint.ShadingNormalWorld, -sun.DirectionWorld);
     SceneInteraction blocker = 0;
     if (cosine <= 0 || TraceClosestInteraction(scene = scene, queries <=> queries,
-            ray = MakeVoxelRay(shadingPoint.Hit, -sun.DirectionWorld), outInteraction => blocker) != SceneQuery::Miss)
+                                               ray   = MakeVoxelRay(shadingPoint.Hit, -sun.DirectionWorld), outInteraction => blocker) != SceneQuery::Miss)
     {
         return float32x3(0);
     }

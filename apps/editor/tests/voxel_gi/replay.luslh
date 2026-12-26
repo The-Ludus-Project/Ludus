@@ -14,20 +14,20 @@ SampleRecord SampleVoxelBounce(in SceneContext scene, in RayLaunch launch, in Re
     record.Sample.TriangleIndex = SCENE_INVALID_INDEX;
     float32x3 directionWorld = float32x3(0);
     record.SourcePdf = SampleSourceDirection(receiver = receiver,
-        random = float32x2(SampleGiRandom(launch, 0), SampleGiRandom(launch, 1)), directionWorld => directionWorld);
+                                             random   = float32x2(SampleGiRandom(launch, 0), SampleGiRandom(launch, 1)), directionWorld => directionWorld);
     if (record.SourcePdf <= 0)
     {
         return record;
     }
     SurfaceHit hit = TraceVoxelFace(scene = scene, ray = MakeVoxelRay(receiver.Hit, directionWorld), queries <=> queries);
     ShadingPoint point = 0;
-    if (hit.IsValid == true && MakeDiffusePoint(scene = scene, hit = hit, viewDirectionWorld = -directionWorld,
-                                               queries <=> queries, point => point) == true)
+    if (hit.IsValid == true && MakeDiffusePoint(scene    = scene, hit = hit, viewDirectionWorld = -directionWorld,
+                                                queries <=> queries, point => point) == true)
     {
         record.Sample.TriangleIndex = hit.TriangleIndex;
         record.Sample.Barycentric = hit.Barycentric;
-        record.Sample.RadianceOut = point.Material.Emission + ShadeVoxelSun(scene = scene, launch = launch,
-            shadingPoint = point, dimensionFirst = 0, queries <=> queries);
+        record.Sample.RadianceOut = point.Material.Emission + ShadeVoxelSun(scene        = scene, launch = launch,
+                                                                            shadingPoint = point, dimensionFirst = 0, queries <=> queries);
     }
     return record;
 }

@@ -25,7 +25,7 @@ float32x3 IntegrateVoxelReference(in SceneContext scene, in RayLaunch launch, in
 }
 
 float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
-                           in ShadeProductionGiResources resources)
+                            in ShadeProductionGiResources resources)
 {
     uint32 pixel = GetRayLaunchPixelIndex(launch);
     uint32 pixels = launch.ExtentPixel.x * launch.ExtentPixel.y;
@@ -63,11 +63,11 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
     if (hasReceiver == true)
     {
         ShadingPoint point = 0;
-        if (MakeDiffusePoint(scene = scene, hit = receiver.Hit, viewDirectionWorld = -receiver.Hit.IncomingRay.DirectionWorld,
+        if (MakeDiffusePoint(scene    = scene, hit = receiver.Hit, viewDirectionWorld = -receiver.Hit.IncomingRay.DirectionWorld,
                              queries <=> queries, point => point) == true)
         {
-            direct = point.Material.Emission + ShadeVoxelSun(scene = scene, launch = launch, shadingPoint = point,
-                                                            dimensionFirst = 0, queries <=> queries);
+            direct = point.Material.Emission + ShadeVoxelSun(scene          = scene, launch = launch, shadingPoint = point,
+                                                             dimensionFirst = 0, queries <=> queries);
         }
     }
     if (IS_REFERENCE == true && hasReceiver == true)
