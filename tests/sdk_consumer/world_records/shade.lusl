@@ -2,7 +2,7 @@
 #include "graph_resources.luslh"
 
 float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
-                          in ShadeRecordedHitResources resources)
+                           in ShadeRecordedHitResources resources)
 {
     KnifeEdgeData edge = resources.Hits.Load(1);
     Measurement sampleValue = resources.Samples.Load(0);
