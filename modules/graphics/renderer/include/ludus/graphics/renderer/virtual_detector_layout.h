@@ -29,7 +29,10 @@
 // on, or a fixture that holds the source, does not block it through rounding.
 #define LUDUS_DETECTOR_SEGMENT_MARGIN 0.00001
 
-// Scene words of the detector, at the offset that word 0 of the voxel directory holds in z (zero: no detector).
+// Component of the voxel directory's first word that holds the relative offset of the detector's scene words; zero for
+// a scene without a detector. LUDUS_FIELD_DIRECTORY_COMPONENT (scene_query_layout.h) is the word's other offset.
+#define LUDUS_DETECTOR_DIRECTORY_COMPONENT 2U
+// Scene words of the detector, at that offset.
 // 0: centre.xyz, wavelength; 1: axis X.xyz, width; 2: axis Y.xyz, height, in metres.
 // 3: columns, rows, footprint samples per axis, options; 4: detector and light identities, each low then high.
 // 5: point light position, or the unit propagation direction of a directional light.
@@ -61,7 +64,8 @@
 #define LUDUS_DETECTOR_STATUS_NEAR_EDGE 10U
 #define LUDUS_DETECTOR_STATUS_PHASE_PRECISION 11U
 #define LUDUS_DETECTOR_STATUS_QUERY_FAILURE 12U
-#define LUDUS_DETECTOR_STATUS_COUNT 13U
+#define LUDUS_DETECTOR_STATUS_FIELD_GEOMETRY 13U
+#define LUDUS_DETECTOR_STATUS_COUNT 14U
 
 // Record header: bits [0, 8) hold the layout revision and [8, 16) the status. Bit 16 marks a visible direct path and
 // bit 17 a path that geometry without a diffraction model blocked.

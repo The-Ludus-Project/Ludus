@@ -16,6 +16,7 @@
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
@@ -237,6 +238,16 @@ struct PreviewVoxel final
     foundation::uint64 Revision = 1;
 };
 
+/// One enabled distance field of the World, drawn by the Field provider.
+struct PreviewField final
+{
+    QString Id;                                   ///< Entity key.
+    QString Name;                                 ///< Entity name, for messages.
+    graphics::renderer::BoundedField Instance;    ///< Admitted shape; MaterialIndex is set by the extraction.
+    foundation::math::Vector3 BaseColor{1, 1, 1}; ///< Linear reflectance in [0,1].
+    foundation::float32 Metallic = 0;             ///< [0,1].
+    foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
+};
 /// The World's enabled virtual detector: a passive measurement window that only the Detector tab and render graphs with
 /// detector passes read. No raster graph or ray meets it.
 struct PreviewVirtualDetector final
@@ -310,6 +321,8 @@ struct RenderScene final
     /// Merge keeps the authored snapshot's. Bounds include spheres and never planes, which have no extent.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces;
     QVector<PreviewVoxel> Voxels;
+    /// Enabled distance fields, at most MAX_BOUNDED_FIELDS. Merge keeps the authored snapshot's.
+    QVector<PreviewField> DistanceFields;
     /// The World's virtual detector; absent unless an authored entity declares one. Merge keeps the authored
     /// snapshot's.
     PreviewVirtualDetector Detector;

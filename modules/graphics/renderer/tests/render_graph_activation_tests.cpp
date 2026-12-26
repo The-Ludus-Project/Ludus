@@ -1654,13 +1654,14 @@ TEST_CASE("runtime packages carry scene domains and reject words that contradict
     renderer::RenderGraphPackage rejected;
     CHECK(rejected.Decode({truncated.GetData(), truncated.GetSize() - sizeof(uint32)}) ==
           renderer::RenderGraphPackageStatus::Malformed);
-    // A class without its declared role, a quality without a served class, and a bit outside the words.
+    // A class without its declared role, a quality without a served class, and a role without a model.
     options.SceneIntent = OPAQUE_BLOCKER;
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
     options.SceneIntent = OPAQUE_RECEIVER | DECLARED_RECEIVER;
     options.SceneService = OPAQUE_RECEIVER | format::GetSceneApproximateBit(format::SceneRole::Blocker);
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
-    options.SceneService = uint32{1} << (format::SCENE_UNPROVED_SHIFT + format::SCENE_ROLE_COUNT);
+    // Bounded fields have no edge feature model, so neither word may claim their boundaries.
+    options.SceneService = format::GetSceneClassBit(format::SceneRole::Boundary, format::SceneClass::Field);
     CHECK(DecodeBytes(MakePackageBytes(options)) == renderer::RenderGraphPackageStatus::Malformed);
     // Earlier versions declare nothing, so a query derives the service instead.
     options.Version = format::SPATIAL_ANTIALIASING_PACKAGE_VERSION;

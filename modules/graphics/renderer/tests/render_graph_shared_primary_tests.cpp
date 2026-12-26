@@ -15,6 +15,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_query_layout.h>
@@ -692,6 +693,36 @@ TEST_CASE("Hybrid visibility and ray-only path tracing share primary interaction
             CompareRoutes(rayOnlyReloaded42, hybridReloaded42, SHARED_PRIMARY_PIXEL_COUNT);
         CHECK(reload42Summary.FirstHitMismatches == 0);
         CHECK(reload42Summary.RadianceMismatches == 0);
+    }
+
+    SECTION("Hybrid visibility keeps a distance field among the rasterized meshes")
+    {
+        renderer::BoundedField field;
+        field.SourceId = SHARED_PRIMARY_SOURCE_FIELD;
+        field.FieldToWorld.Translation = {0.4F, 2.6F, 1.8F};
+        field.HalfExtent = {0.25F, 0.1F, 0.2F};
+        field.Radius = 0.1F;
+        field.MaterialIndex = testing::SharedPrimaryScene::Wall;
+        renderer::SceneShaderInputs inputs = scene.Inputs;
+        inputs.Fields = {&field, 1};
+        const renderer::ViewDescription view =
+            testing::SharedPrimaryScene::MakePerspectiveView({0.0F, -4.0F, 1.5F}, {0.0F, 2.0F, 1.5F}, WIDTH, HEIGHT);
+        const RouteOutput rayOnly = RunRoute(device, surface, rayOnlyPackage, meshes, items, view, inputs, false);
+        const RouteOutput hybrid = RunRoute(device, surface, hybridBvhPackage, meshes, items, view, inputs, true);
+        usize fieldPixels = 0;
+        usize frontPixels = 0;
+        for (usize pixel = 0; pixel < SHARED_PRIMARY_PIXEL_COUNT; ++pixel)
+        {
+            const uint32 sourceId = RecordView{hybrid.Paths.GetData() + pixel * RECORD_WORDS}.GetUint(2, 1);
+            fieldPixels += sourceId == SHARED_PRIMARY_SOURCE_FIELD ? 1U : 0U;
+            frontPixels += sourceId == SHARED_PRIMARY_SOURCE_FRONT_QUAD ? 1U : 0U;
+        }
+        CHECK(fieldPixels > 0);
+        CHECK(frontPixels > 0);
+        const ParitySummary summary = CompareRoutes(rayOnly, hybrid, SHARED_PRIMARY_PIXEL_COUNT);
+        CHECK(summary.FirstHitMismatches <= MAXIMUM_DIVERGED_PIXELS);
+        CHECK(summary.RadianceMismatches <= MAXIMUM_DIVERGED_PIXELS);
+        CheckMeanAgreement(summary.RayOnlyMean, summary.HybridMean);
     }
 
     SECTION("Exact ties resolve identically both ways and background misses stay clear")

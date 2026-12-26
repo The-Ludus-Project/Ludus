@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/voxel_query.hpp>
 
 namespace ludus::graphics::renderer::internal
@@ -55,6 +56,10 @@ uint32 DeriveRayService(const format::Pass& pass, const RenderGraphPrograms& pro
     if (programs.HasVoxelQueries == true)
     {
         service |= format::GetSceneClassBit(format::SceneRole::Receiver, format::SceneClass::Voxel);
+    }
+    if (programs.HasFieldQueries == true)
+    {
+        service |= format::GetSceneClassBit(format::SceneRole::Receiver, format::SceneClass::Field);
     }
     return service;
 }
@@ -137,7 +142,7 @@ ClassifyMember(const SceneRoleRules& rules, const SceneMember& member, format::S
         record.Pass = NO_SCENE_PASS;
         record.IsApproximate = false;
     };
-    if (member.IsExcluded == true)
+    if (member.IsExcluded == true || (member.IsBoundaryExcluded == true && role == format::SceneRole::Boundary))
     {
         setStatus(SceneParticipation::IntentionallyExcluded);
     }
@@ -261,6 +266,15 @@ SceneParticipationRecord SceneRoleRules::Classify(format::SceneRole role, format
             unproved = pass;
         }
     }
+    if (format::HasSceneRoleModel(role, sceneClass) == false)
+    {
+        // No pass can supply this class, whatever it declares, so the capability is missing rather than unproven. A
+        // Scene that lists the role's classes leaves this one out.
+        record.Pass = NO_SCENE_PASS;
+        record.Status =
+            record.IsDeclared == true ? SceneParticipation::IntentionallyExcluded : SceneParticipation::Unsupported;
+        return record;
+    }
     if (IsExcludedByIntent(mIntent, role, sceneClass) == true)
     {
         // Ray passes share one scene. They still hit a class that another of their roles keeps.
@@ -304,8 +318,12 @@ bool TryMakeSceneMembers(BorrowedView<const RenderGraphMesh> meshes,
         inputsOrNull != nullptr ? inputsOrNull->PendingMembers : BorrowedView<const ScenePendingMember>{};
     const usize surfaceCount = surfaces.IsValid() == true ? surfaces.GetSize() : 0;
     const usize gridCount = grids.IsValid() == true ? grids.GetSize() : 0;
+    const BorrowedView<const BoundedField> fields =
+        inputsOrNull != nullptr ? inputsOrNull->Fields : BorrowedView<const BoundedField>{};
+    const usize fieldCount = fields.IsValid() == true ? fields.GetSize() : 0;
     const usize pendingCount = pending.IsValid() == true ? pending.GetSize() : 0;
-    if (table->Members.TryEnsureCapacity(items.GetSize() + surfaceCount + gridCount + pendingCount) == false)
+    if (table->Members.TryEnsureCapacity(items.GetSize() + surfaceCount + gridCount + fieldCount + pendingCount) ==
+        false)
     {
         return false;
     }
@@ -379,6 +397,21 @@ bool TryMakeSceneMembers(BorrowedView<const RenderGraphMesh> meshes,
             member.HasBounds =
                 math::TryTransformAabb(grid.ObjectToWorld, gridBounds, member.BoundsWorld) == math::MathStatus::Success;
         }
+        if (table->Members.TryAdd(member) == false)
+        {
+            return false;
+        }
+    }
+    for (usize index = 0; index < fieldCount; ++index)
+    {
+        const BoundedField& field = fields[index];
+        const math::Vector3 extent = GetBoundedFieldExtent(field);
+        SceneMember member;
+        member.SourceId = field.SourceId;
+        member.Class = format::SceneClass::Field;
+        member.IsBoundaryExcluded = field.IsBoundaryExcluded;
+        member.HasBounds = math::TryTransformAabb(field.FieldToWorld, {-extent, extent}, member.BoundsWorld) ==
+                           math::MathStatus::Success;
         if (table->Members.TryAdd(member) == false)
         {
             return false;

@@ -104,6 +104,8 @@ struct WorldSunPlacement final
 [[nodiscard]] QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world);
 /// Built-in component key of a cooked voxel grid.
 [[nodiscard]] QString GetVoxelComponentId();
+/// Built-in component key of a bounded distance field.
+[[nodiscard]] QString GetDistanceFieldComponentId();
 /// Built-in component key of an analytic sphere or unbounded plane.
 [[nodiscard]] QString GetAnalyticSurfaceComponentId();
 /// Built-in Atmosphere component key.

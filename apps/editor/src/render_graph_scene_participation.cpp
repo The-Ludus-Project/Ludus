@@ -59,7 +59,7 @@ QString DescribeStatus(const RenderGraphParticipationRow& row)
 /// Whether changing the Scene's domains can repair the row, and in which direction.
 bool FindRepair(const renderer::SceneParticipationRecord& record, bool& outIsIncluded) noexcept
 {
-    if (record.IsDeclared == false)
+    if (record.IsDeclared == false || format::HasSceneRoleModel(record.Role, record.Class) == false)
     {
         return false;
     }
@@ -115,6 +115,21 @@ QString DescribeSceneParticipation(const renderer::SceneParticipationRecord& rec
     const QString role = GetSceneRoleName(record.Role);
     const QString sceneClass = GetSceneClassName(record.Class);
     const QString passName = pass.isEmpty() == true ? QStringLiteral("a pass") : pass;
+    if (format::HasSceneRoleModel(record.Role, record.Class) == false)
+    {
+        if (record.Status == renderer::SceneParticipation::IntentionallyExcluded)
+        {
+            return QStringLiteral("This distance field supplies no diffracting edges, as its Exclude from diffraction "
+                                  "property or the Scene's Boundary role states. It still blocks light where the "
+                                  "Blocker role covers it.");
+        }
+        if (record.Status == renderer::SceneParticipation::Unsupported)
+        {
+            return QStringLiteral("Distance fields have no edge feature model, so no graph can diffract light at this "
+                                  "object. Its other roles are unaffected: it still blocks light. Turn on Exclude from "
+                                  "diffraction on its Distance Field, or use a mesh where edges must diffract.");
+        }
+    }
     switch (record.Status)
     {
         case renderer::SceneParticipation::Covered: {

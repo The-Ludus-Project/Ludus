@@ -74,6 +74,8 @@ class SceneDomainTests(unittest.TestCase):
             self.assertEqual(values, [line.split(',')[0].strip() for line in body.splitlines() if '///<' in line])
         self.assertEqual(0x00300021, domains.intent_word(RECEIVERS))
         self.assertEqual(1 << 22, domains.intent_word({'surface': []}))
+        # Field's bits follow the flags, so the words of earlier packages keep their meaning.
+        self.assertEqual(1 << 21 | 1 << 29, domains.intent_word({'blocker': ['Field']}))
         self.assertEqual(0x08200021, domains.service_word({
             'receiver': {'classes': ['Opaque'], 'quality': 'Exact'},
             'blocker': {'classes': ['Opaque'], 'quality': 'Approximate'},
@@ -119,12 +121,25 @@ class SceneDomainTests(unittest.TestCase):
 
     def test_a_query_provider_serves_its_class(self):
         self.create('mixed-geometry', profiles=('metal',))
-        served = ['Opaque', 'Analytic', 'Voxel']
+        served = ['Opaque', 'Analytic', 'Voxel', 'Field']
         self.declare({'receiver': served})
         tracing = next(operation for operation in self.prepare()['passes'] if operation['kind'] == 'RayTracing')
         self.assertEqual({'classes': served, 'quality': 'Exact'}, tracing['scene_service']['receiver'])
-        self.reject({'receiver': ['Opaque', 'Analytic']}, 'conflicting receiver coverage', 'Voxel',
+        self.reject({'receiver': ['Opaque', 'Analytic', 'Field']}, 'conflicting receiver coverage', 'Voxel',
                     'remove the Voxel scene query provider')
+        self.reject({'receiver': ['Opaque', 'Analytic', 'Voxel']}, 'conflicting receiver coverage', 'Field',
+                    'remove the Field scene query provider')
+
+    def test_diffraction_from_fields_is_rejected_without_losing_their_other_roles(self):
+        self.create('mixed-geometry', profiles=('metal',))
+        receivers = ['Opaque', 'Analytic', 'Voxel', 'Field']
+        # Every pass leaves the boundary role Unproved, which accepts any class that some pass could supply.
+        self.reject({'receiver': receivers, 'blocker': receivers, 'boundary': ['Opaque', 'Field']},
+                    'missing boundary coverage',
+                    'no edge feature model', "Remove Field from the Scene's Boundary role", 'keep blocking light')
+        self.declare({'receiver': receivers, 'blocker': receivers, 'boundary': ['Opaque']})
+        tracing = next(operation for operation in self.prepare()['passes'] if operation['kind'] == 'RayTracing')
+        self.assertEqual({'classes': receivers, 'quality': 'Exact'}, tracing['scene_service']['blocker'])
 
     def test_a_missing_query_provider_is_named(self):
         self.create('hybrid-shadows', profiles=('metal',))

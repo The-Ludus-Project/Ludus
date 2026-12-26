@@ -178,6 +178,9 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_VOXEL_QUERIES = 64U;
 /// Scene resource bit: the linked "Analytic" provider intersects half-planes. Every package with
 /// SCENE_RESOURCE_ANALYTIC_QUERIES sets it since half-planes exist. An earlier kernel would trace one as a sphere.
 inline constexpr foundation::uint32 SCENE_RESOURCE_HALF_PLANE_QUERIES = 128U;
+/// Scene resource bit: the package declares the "Field" scene query provider, so interface v2 queries march the scene's
+/// bounded distance fields. Admitted like SCENE_RESOURCE_ANALYTIC_QUERIES, without a package version of its own.
+inline constexpr foundation::uint32 SCENE_RESOURCE_FIELD_QUERIES = 256U;
 /// First generation carrying each pass's buffer-only scene dispatch work item count.
 inline constexpr foundation::uint32 SCENE_WORK_ITEMS_PACKAGE_VERSION = 39;
 /// First package whose deferred resolve blends a stabilized near directional region with its whole-scene region.

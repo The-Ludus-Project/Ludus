@@ -890,6 +890,15 @@ void ViewportObjectInteraction::SetVoxelsShown(bool areShown)
         Q_EMIT Changed();
     }
 }
+void ViewportObjectInteraction::SetFieldsShown(bool areShown)
+{
+    if (mAreFieldsShown != areShown)
+    {
+        mAreFieldsShown = areShown;
+        mAnalyticSurfacePick = {};
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
 {
     if (mAreAnalyticSurfacesShown != areShown)
@@ -909,7 +918,7 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
-    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false) ||
+    if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false && mAreFieldsShown == false) ||
         framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
@@ -919,7 +928,8 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
                                clipToWorld,
                                mAnalyticSurfacePick,
                                mAreAnalyticSurfacesShown,
-                               mAreVoxelsShown) == false)
+                               mAreVoxelsShown,
+                               mAreFieldsShown) == false)
     {
         return meshId;
     }
@@ -1072,15 +1082,28 @@ void ViewportObjectInteraction::appendOutlineSegments(ViewportObjectOverlay& ino
 void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
 {
     const RenderScene& scene = mPreviewOrNull->Scene();
+    const math::Affine3 placementToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
     for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
     {
         if (surface.Id != mSelected || mPlacement.isEmpty() == true)
         {
             continue;
         }
-        const math::Affine3 shapeToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
         mOutlineSegments.Clear();
-        if (AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments) == false)
+        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
+    }
+    for (const PreviewField& field : scene.DistanceFields)
+    {
+        if (field.Id != mSelected || mPlacement.isEmpty() == true)
+        {
+            continue;
+        }
+        mOutlineSegments.Clear();
+        if (AppendFieldOutline(field.Instance, placementToWorld, mWorldToClip, mOutlineSegments) == false)
         {
             return;
         }
@@ -1088,11 +1111,10 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
     }
     if (scene.Detector.IsPresent() == true && scene.Detector.Id == mSelected && mPlacement.isEmpty() == false)
     {
-        const math::Affine3 windowToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
         mOutlineSegments.Clear();
         if (AppendVirtualDetectorOutline(scene.Detector.WindowWidth,
                                          scene.Detector.WindowHeight,
-                                         windowToWorld,
+                                         placementToWorld,
                                          mWorldToClip,
                                          mOutlineSegments) == false)
         {
