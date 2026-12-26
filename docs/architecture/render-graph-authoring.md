@@ -47,8 +47,10 @@ assignments, pipeline state and invocation description. A shader function is the
 smallest programmable unit inside that pipeline; graph connections describe
 resource flow and dependencies between invocations.
 Compile the authored documents into immutable shader packages and an inspectable
-execution plan. The runtime executes that plan through the existing RHI instead
-of traversing editor objects or generating shaders during a draw.
+execution plan. The GPU runtime executes that plan through the existing RHI. The proposed
+[CPU](#cpu-execution-of-a-graph) and [multi-device](#heterogeneous-multi-device-execution)
+paths consume the same graph without traversing editor objects or generating
+shaders during a draw.
 
 **Authors define the legal compilation space. Users select within it. Connecting
 or disconnecting a port never creates a shader configuration.** The compiler can
@@ -199,6 +201,124 @@ comparison. Check native binary64 with values that lose information at binary32 
 rejection on incompatible targets. Record matched timing and
 [physical backend evidence](../development/gpu-coverage-ledger.md) separately.
 An executor running the same shader cannot replace the independent CPU reference path tracer.
+
+## Heterogeneous multi-device execution
+
+[Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
+starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
+runs a whole configuration on one CPU through the CLI and installed SDK.
+The design below is proposed. A caller can eventually select a CPU, multiple
+GPUs or a mixture on one host. Placement and scheduling belong to the execution
+request. The graph, configuration, settings and shader sources stay unchanged.
+
+### Keep the first CPU delivery small
+
+Preserve the [selected dependency graph](#pipeline-readiness-and-execution)
+alongside its stable serial order. Within the frame instance, bind each live
+pass to an executor and each logical input version to a local resource lease.
+A single-device request can represent the binding once for the entire plan.
+The CPU path needs no adapter discovery, GPU packages, inter-device copies or
+multi-device scheduler. Existing GPU callers keep their selected owner.
+
+| Milestone | What to preserve for later placement |
+| --- | --- |
+| [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) | Keep requirements, source mappings and artifact keys per live program and pass. Check all of them against the one selected CPU. |
+| [CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) | Separate logical resource versions from host addresses. Retain each binding through its last completed use. |
+| [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) | Resolve one executor outside the asset. Preserve semantic edges, imported readiness, output ownership and a single frame commit. |
+
+### Placement and admission
+
+The graph planner resolves the caller's allowed executors against a frozen
+inventory. Each GPU executor uses an [independent RHI owner](rhi-gdi.md#linked-adapters-and-multi-gpu-work).
+Record enabled features, artifact target, memory limits, identity and generation.
+Two owners can share a physical adapter and its failure domain. Distinguish them
+from two GPUs. RHI retains sole responsibility for native handles, barriers,
+queues, submission and completion within each GPU owner.
+
+1. **Select a policy.** A single-device request pins every pass. Explicit placement
+   maps stable invocation paths and pass IDs to allowed devices, with a named default
+   for remaining passes. Reject stale, ambiguous or conflicting pins. Automatic
+   placement is opt-in and respects hard pins. A request can choose a serial or
+   concurrent schedule independently of placement.
+2. **Find eligible executors.** Enforce configuration-wide constraints first.
+   For each live pass, including built-ins, check its reachable operations, exact
+   precision, limits and compatible trusted artifacts on each candidate. A CPU
+   cannot supply FP64 to a shader executing on a GPU. A CPU can run the entire
+   FP64 pass if allowed. A required hardware query still needs a capable executor.
+   A raster pass stays intact. Co-locate users of non-transferable resources or
+   reject the assignment. Pin presentation to the surface owner.
+3. **Validate the entire assignment.** Insert transfers and waits for versioned
+   inputs. Preserve explicit order, side effects, read/write hazards and imported
+   readiness. A stable ordinal breaks ties without creating a dependency. Check
+   cycles, routes, pitches, layouts, staging capacity and peak live storage on
+   each owner and shared heap, including simultaneous copies and history.
+   Before submitting any work, reject infeasible plans with the configuration,
+   pass or edge, requested owner, unmet condition and a repair. Never silently
+   widen the allowed set, change precision or discard work.
+4. **Freeze and inspect.** For automatic placement compare a bounded set of legal
+   assignments, including single-device controls. Estimate the critical path with
+   queue waits, computation, transfer latency and bytes, and synchronization.
+   Report unknown costs and use a stable tie break. Record reasons, routes, planned
+   bytes and joins. Key the schedule by graph and artifact digests, policy, device
+   profiles, topology and resource compatibility. Replay fixes assignments and
+   order, then revalidates current generations, imports and budgets. A changed
+   inventory invalidates the binding. Replan only at an explicit frame boundary.
+
+### Copies, overlap and failure
+
+Each write produces one logical version. Track its producer, range, resident
+copies by owner and generation, pending completions and outstanding readers.
+Reuse a ready copy for fan-out. An overwrite creates a new version even when
+storage can later be reused. Freeze the frame's view, settings, scene and
+history reads across all executors. Retain backing until every reader and
+outbound copy finishes. Respect the existing transient pool and export rules.
+
+A CPU-to-GPU edge uploads. A GPU-to-CPU edge waits for readback. Between GPUs,
+start with bounded host staging through both operations. Validate the declared
+representation and repack rows or fields without losing information. Reject a
+format or opaque resource with no legal route. A destination becomes readable
+only after its own completion. Never share handles or compare completion ordinals
+across owners. Shared memory or peer copies need separate qualification.
+
+For example, consider an optical graph with independent ray branches.
+The following is one possible execution request for that graph.
+
+| Pass | Placement | Inputs that must be ready |
+| --- | --- | --- |
+| Visibility | GPU A | Frozen scene and camera |
+| Direct rays | GPU A | Local visibility and depth |
+| Secondary rays | GPU B | Visibility and depth copied from A, local scene bindings |
+| FP64 diffraction | CPU | Readbacks of both ray outputs |
+| Accumulation and presentation | GPU A | Uploaded diffraction result and committed local history |
+
+The serial control runs the same placements and copies in topological order.
+The concurrent schedule may overlap direct rays with the transfer to B and
+then with secondary rays. Each branch can start its readback independently.
+Diffraction waits for both. Release work from completion notifications without
+blocking workers needed for progress. Keep merge order stable. Restrict overlap
+when storage leases or hazards require serialization.
+
+Keep history on its chosen owner across frames. Changing ownership requires an
+admitted migration or an explicit reset. On cancellation or loss, stop releasing
+work, drain or retire submitted operations under each owner's loss rules, and
+ignore stale callbacks. Publish outputs and next history together only on success.
+Keep the last drawable where still valid and report lost history explicitly.
+Retry requires a new admitted request.
+
+### Qualification
+
+Compare serial and concurrent runs of the same placement against each eligible
+single-device control. Check exact identity data, declared floating-point
+tolerances, edge masks, history and final images. Exercise late transfers,
+unavailable devices, cancellation and loss. Record the plan, actual device
+identities, raw outputs, transferred bytes, peak memory, end-to-end latency,
+throughput and measured overlap. Concurrent submission alone cannot prove
+overlap. Qualify CPU plus one GPU and CPU plus two distinct GPUs separately in
+the [coverage ledger](../development/gpu-coverage-ledger.md). Synthetic owners
+exercise scheduling without establishing hardware coverage.
+
+This milestone distributes whole passes and co-located groups. Splitting one
+dispatch, alternating frames and linked-adapter APIs remain separate decisions.
 
 ## Owners and representations
 
