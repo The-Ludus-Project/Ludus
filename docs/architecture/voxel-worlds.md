@@ -80,6 +80,107 @@ Bounds are a cache. A cell without bounds is still empty, so traversal with
 bounds missing, reset or partly rebuilt returns the same first hit as the
 oracle. Bounds are only built after the cells they describe are published.
 
+### V3 empty-space bound trial
+
+Before running the V3 measurement ([#3787](https://github.com/The-Ludus-Project/Ludus/issues/3787)),
+Ludus declares the fixtures, traversal variants and acceptance thresholds below.
+The trial compares three traversals over the same three-level 4³ chunk/block/cell
+hierarchy (`VoxelAsset`):
+
+- **Bare:** no distance data (the existing V2 `TraceVoxelGrid` path).
+- **Chebyshev:** one symmetric empty-node radius `d ∈ [0, 255]` per empty node,
+  packed into the empty 32-bit node word (bits `[2, 10)`).
+- **Directional:** six axis-aligned empty-node distances `(−X, +X, −Y, +Y, −Z, +Z)`,
+  each 5 bits (`0..31`), packed into the 30 free bits `[2, 32)` of an empty 32-bit
+  node word (as in NAADF §3.3).
+
+Cell-level nodes inside shared mixed blocks clamp their empty boxes strictly inside
+their own 4³ block so block sharing stays valid; chunk-level and block-level nodes
+are unique per grid coordinate and may cross chunk seams. Zero bound bits mean
+"no bound" (skip only that node), so missing, reset and partly rebuilt caches are
+always valid.
+
+| Fixture | Dimensions (cells) | Chunks | Cell size | Layout |
+| --- | --- | --- | --- | --- |
+| Sparse courtyard | 256 × 128 × 256 (8,388,608) | 16 × 8 × 16 (2,048) | 0.25 m | Ground slab, perimeter walls with open bays, 4 × 4 colonnade, two elevated bridges, corner tower with hollow interior; long empty spans across many chunks |
+| Dense lattice (control) | 128 × 64 × 128 (1,048,576) | 8 × 4 × 8 (256) | 0.25 m | Staggered 3D porous lattice with 1–3 cell cavities and varied materials; most chunks and blocks are mixed with short empty spans |
+
+Each fixture runs two separate `512 × 512` (262,144-ray) workloads on GPU, with
+8 warmup and 32 timed dispatches via `rhi::ArmGpuPassTimings` / `rhi::GetGpuPassTimings`:
+**primary** rays from an elevated pinhole camera, and **secondary** rays launched
+from primary hit points along deterministic hemisphere directions with the hit cell
+excluded. Node/cell visit counts come from a separate counting dispatch so atomic
+writes do not perturb GPU timings.
+
+Thresholds to **keep** directional bounds:
+
+| Criterion | Keep threshold |
+| --- | --- |
+| Correctness | Exact match on cell, face and material vs `RaycastVoxelCells`; distance error ≤ 1e-10 m on CPU and ≤ 1e-5 m on GPU with bounds full, missing, reset and partly rebuilt |
+| Sparse GPU speedup | GPU p95 ≥ **1.50×** faster than Bare **and** ≥ **1.25×** faster than Chebyshev on both primary and secondary rays |
+| Dense control regression | GPU p95 ≤ **1.15×** Bare on both primary and secondary rays |
+| GPU resident bytes | ≤ **+25%** over Bare node-buffer bytes (inline 30-bit empty-node packing adds **0%**; side-table byte totals are also reported) |
+| CPU bound build time | ≤ **250 ms** on Sparse and ≤ **250 ms** on Dense (median of 5 single-threaded runs) |
+
+If all five criteria pass on the qualified physical adapter(s), directional bounds
+are kept; otherwise they are dropped in favor of the simpler winning variant.
+
+#### V3 results (Apple M5 Metal)
+
+Measured on **Apple M5** (macOS 26.6, `compute-storage` + `timestamp-queries`),
+`512 × 512` rays per workload (8 warmups + 32 timed dispatches), single-threaded CPU
+bound builds (median of 5 runs):
+
+| Fixture | Mode | Rays | Active | Mean steps (p95) | Mean descents | GPU p50 (ms) | GPU p95 (ms) | p95 speedup vs Bare / Cheb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Sparse courtyard | Bare | Primary | 262,144 | 31.42 (55) | 48.76 | 5.764 | 6.180 | 1.00× / — |
+| Sparse courtyard | Chebyshev | Primary | 262,144 | 23.91 (39) | 35.54 | 3.800 | 4.532 | 1.36× / 1.00× |
+| Sparse courtyard | **Directional** | Primary | 262,144 | **7.24 (14)** | **12.47** | **1.439** | **2.857** | **2.16× / 1.59×** |
+| Sparse courtyard | Bare | Secondary | 182,936 | 24.69 (47) | 48.57 | 6.382 | 7.150 | 1.00× / — |
+| Sparse courtyard | Chebyshev | Secondary | 182,936 | 18.59 (35) | 37.42 | 7.153 | 7.919 | 0.90× / 1.00× |
+| Sparse courtyard | **Directional** | Secondary | 182,936 | **5.71 (11)** | **12.72** | **1.677** | **3.472** | **2.06× / 2.28×** |
+| Dense lattice | Bare | Primary | 261,862 | 5.21 (14) | 15.62 | 1.815 | 2.317 | 1.00× / — |
+| Dense lattice | Chebyshev | Primary | 261,862 | 5.12 (14) | 15.37 | 1.719 | 2.239 | 1.04× / 1.00× |
+| Dense lattice | **Directional** | Primary | 261,862 | **3.06 (7)** | **9.18** | **1.542** | **2.223** | **1.04× / 1.01×** |
+| Dense lattice | Bare | Secondary | 232,551 | 4.74 (13) | 14.23 | 2.567 | 3.587 | 1.00× / — |
+| Dense lattice | Chebyshev | Secondary | 232,551 | 4.66 (12) | 13.97 | 4.236 | 5.359 | 0.67× / 1.00× |
+| Dense lattice | **Directional** | Secondary | 232,551 | **2.77 (6)** | **8.31** | **2.632** | **3.485** | **1.03× / 1.54×** |
+
+| Fixture | Mode | Cooked LUVOX (B) | Nodes | Inline GPU bytes | Hypothetical side-table bytes | CPU build median (ms) | Empty chunks / blocks / cells (nonzero bounds) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Sparse courtyard | Bare | 335,820 | 45,376 | 181,504 | 0 | — | — |
+| Sparse courtyard | Chebyshev | 335,820 | 45,376 | 181,504 (+0%) | 45,376 (+25%) | 10.29 | 1,442 / 29,879 / 2,213 (17,252) |
+| Sparse courtyard | **Directional** | 335,820 | 45,376 | **181,504 (+0%)** | 181,504 (+100%) | **41.69** | 1,442 / 29,879 / 2,213 (33,532) |
+| Dense lattice | Bare | 441,932 | 171,008 | 684,032 | 0 | — | — |
+| Dense lattice | Chebyshev | 441,932 | 171,008 | 684,032 (+0%) | 171,008 (+25%) | 2.29 | 0 / 0 / 123,336 (896) |
+| Dense lattice | **Directional** | 441,932 | 171,008 | **684,032 (+0%)** | 684,032 (+100%) | **25.36** | 0 / 0 / 123,336 (123,288) |
+
+All five pre-declared thresholds pass on Apple M5 Metal:
+
+- **Correctness:** 11,933 CPU assertions (`ludus_renderer_tests "[voxel-query]"`)
+  and 177,166 GPU assertions (`ludus_voxel_bounds_gpu_tests "[voxel-bounds][gpu]~[.benchmark]"`)
+  passed with full, missing, reset and partly rebuilt caches, including interior
+  starts, grazing faces, axis-aligned rays and chunk-seam crossings ending one cell later.
+- **Sparse GPU speedup:** Directional is **2.16×** faster than Bare and **1.59×**
+  faster than Chebyshev on primary p95 (**4.01×** / **2.64×** p50), and **2.06×**
+  faster than Bare and **2.28×** faster than Chebyshev on secondary p95 (**3.80×** /
+  **4.26×** p50), closely matching Ulschmid et al. Table 1 (2.1–4.4× vs Bare,
+  1.6–2.3× vs Chebyshev). Chebyshev actually regressed below Bare on incoherent
+  secondary rays (0.90× Sparse, 0.67× Dense) because its symmetric radius cut too
+  few steps to offset tag-decoding and branching overhead.
+- **Dense control regression:** Directional p95 is **0.96×** Bare (primary) and
+  **0.97×** Bare (secondary) — slightly faster than Bare even with 1–3 cell cavities.
+- **GPU resident bytes:** **+0%** with inline 30-bit empty-node packing in `VoxelAsset`.
+- **CPU build time:** **41.69 ms** Sparse and **25.36 ms** Dense (both well under 250 ms).
+
+**Decision: Keep directional empty-space bounds as an inline 30-bit runtime cache**
+in `VoxelAsset::Load`, `voxel_query.cpp` and `scene_query.lusl` (zero extra GPU bytes
+and zero bound-cache regression on dense grids). Canonical `LUVOX` v1 on disk stays
+unchanged: bounds remain derived after publication so cooking stays deterministic and
+minimal. Physical Vulkan, D3D12 and WebGPU runs remain tracked in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md) under
+[#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706).
+
 The voxel product implements the proposed
 [mixed geometry query contract](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
 as one provider in the [composition design](rendering-algorithms.md). A hit

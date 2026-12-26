@@ -28,8 +28,17 @@
 #define LUDUS_VOXEL_SIZE_WORD 4U
 // Source identity, low then high.
 #define LUDUS_VOXEL_SOURCE_WORD 5U
-// Nodes below this value are palette indices. Larger nodes encode relative child offsets.
+// Nodes below this value are palette indices. Larger nodes encode relative child offsets (legacy untagged layout).
 #define LUDUS_VOXEL_CHILD_BASE 65536U
+// Tagged 32-bit voxel node encoding (V3): bits [0, 2) hold the node kind; empty nodes store six 5-bit
+// directional empty-node bounds (-X, +X, -Y, +Y, -Z, +Z) in bits [2, 32). Zero bound bits mean "this node only".
+#define LUDUS_VOXEL_NODE_TAG_BITS 2U
+#define LUDUS_VOXEL_NODE_TAG_MASK 3U
+#define LUDUS_VOXEL_NODE_TAG_EMPTY 0U
+#define LUDUS_VOXEL_NODE_TAG_UNIFORM 1U
+#define LUDUS_VOXEL_NODE_TAG_MIXED 2U
+#define LUDUS_VOXEL_BOUND_BITS 5U
+#define LUDUS_VOXEL_BOUND_MASK 31U
 // Child count per axis in a mixed chunk or block.
 #define LUDUS_VOXEL_EDGE 4U
 // Scalar node entries in each float4.

@@ -62,7 +62,7 @@ target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:C
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_capture_tiles.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/scene_participation.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/scene_participation.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
@@ -451,7 +451,7 @@ if(LUDUS_BUILD_TESTS)
         tests/result_readback_tests.cpp
         tests/scene_shader_tests.cpp
         tests/scene_query_oracle_tests.cpp
-        tests/analytic_surface_tests.cpp tests/voxel_query_tests.cpp
+        tests/analytic_surface_tests.cpp tests/voxel_query_tests.cpp tests/voxel_bounds_tests.cpp
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/single_slit_visibility_tests.cpp
@@ -3316,6 +3316,45 @@ if(TARGET ludus_rhi_render_tests)
     endif()
     add_test(NAME ludus_point_neighbors_render_tests COMMAND ludus_point_neighbors_render_tests)
     set_tests_properties(ludus_point_neighbors_render_tests PROPERTIES LABELS "renderer;gpu;compute")
+    # Voxel V3 (#3787): Bare vs Chebyshev vs Directional empty-space bound parity and GPU benchmark.
+    add_executable(ludus_voxel_bounds_gpu_tests tests/voxel_bounds_gpu_tests.cpp)
+    target_link_libraries(ludus_voxel_bounds_gpu_tests PRIVATE Ludus::GraphicsRenderer Ludus::ContentVoxel
+        Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
+    target_include_directories(ludus_voxel_bounds_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ludus_apply_project_defaults(ludus_voxel_bounds_gpu_tests)
+    ludus_enable_test_exceptions(ludus_voxel_bounds_gpu_tests)
+    set(voxel_bounds_includes "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
+    foreach(voxel_mode_entry IN ITEMS "bare:0" "chebyshev:1" "directional:2")
+        string(REPLACE ":" ";" voxel_mode_parts "${voxel_mode_entry}")
+        list(GET voxel_mode_parts 0 voxel_mode_name)
+        list(GET voxel_mode_parts 1 voxel_mode_value)
+        foreach(voxel_ray_entry IN ITEMS "primary:0" "secondary:1")
+            string(REPLACE ":" ";" voxel_ray_parts "${voxel_ray_entry}")
+            list(GET voxel_ray_parts 0 voxel_ray_name)
+            list(GET voxel_ray_parts 1 voxel_ray_value)
+            ludus_compile_shader(TARGET ludus_voxel_bounds_gpu_tests
+                NAME "voxel_bounds_${voxel_mode_name}_${voxel_ray_name}"
+                COMPUTE ComputeMain
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/voxel_bounds_gpu.lusl"
+                INCLUDES "${voxel_bounds_includes}"
+                DEFINES "LUDUS_VOXEL_BOUND_MODE=${voxel_mode_value}"
+                        "LUDUS_VOXEL_SECONDARY=${voxel_ray_value}"
+                        "LUDUS_VOXEL_COUNT=0")
+            ludus_compile_shader(TARGET ludus_voxel_bounds_gpu_tests
+                NAME "voxel_bounds_${voxel_mode_name}_${voxel_ray_name}_count"
+                COMPUTE ComputeMain
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/voxel_bounds_gpu.lusl"
+                INCLUDES "${voxel_bounds_includes}"
+                DEFINES "LUDUS_VOXEL_BOUND_MODE=${voxel_mode_value}"
+                        "LUDUS_VOXEL_SECONDARY=${voxel_ray_value}"
+                        "LUDUS_VOXEL_COUNT=1")
+        endforeach()
+    endforeach()
+    if(APPLE)
+        target_compile_definitions(ludus_voxel_bounds_gpu_tests PRIVATE LUDUS_TEST_METAL=1)
+    endif()
+    add_test(NAME ludus_voxel_bounds_gpu_tests COMMAND ludus_voxel_bounds_gpu_tests)
+    set_tests_properties(ludus_voxel_bounds_gpu_tests PROPERTIES LABELS "renderer;gpu;compute")
     # RS4: staged render-script writes, an optional two-level sum branch and later-render feedback
     # against a static control (docs/development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work).
     add_executable(ludus_render_script_work_tests tests/render_script_work_tests.cpp)

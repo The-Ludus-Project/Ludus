@@ -418,9 +418,10 @@ extern slang "scene_analytic.slang"
     SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
 };
 
-// Thanks to Ulschmid et al., NAADF §§3.1–3.2 (doi:10.1111/cgf.70413), for the shared three-level
-// hierarchy and to Amanatides and Woo, "A Fast Voxel Traversal Algorithm for Ray Tracing", Eurographics
-// 1987, pp. 3–10, for grid stepping. As in voxel_query.cpp we jump across empty nodes without a cache.
+// Thanks to Ulschmid et al., NAADF §§3.1–3.3 (doi:10.1111/cgf.70413), for the shared three-level
+// hierarchy and inline 30-bit directional empty-space bounds, and to Amanatides and Woo, "A Fast
+// Voxel Traversal Algorithm for Ray Tracing", Eurographics 1987, pp. 3–10, for grid stepping.
+// Zero bound bits always mean "skip only this node" so bounds remain a derived cache.
 struct SceneVoxelGrid
 {
     uint32x3 Size;
@@ -463,18 +464,24 @@ uint32 GetVoxelNode(SceneVoxelGrid grid, uint32 index)
     return nodes[index % LUDUS_VOXEL_LANES];
 }
 
-uint32 GetVoxelMaterial(SceneVoxelGrid grid, uint32x3 cell, out uint32 edge)
+uint32 GetVoxelMaterial(SceneVoxelGrid grid, uint32x3 cell, out uint32 edge, out uint32 bounds)
 {
     edge = LUDUS_VOXEL_EDGE * LUDUS_VOXEL_EDGE;
     uint32x3 chunks = (grid.Size + uint32x3(edge - 1)) / edge;
     uint32 node = GetVoxelNode(grid, GetVoxelLinearIndex(cell / edge, chunks));
-    for (uint32 level = 0; level < 2 && node >= LUDUS_VOXEL_CHILD_BASE; ++level)
+    for (uint32 level = 0; level < 2 && (node & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_MIXED; ++level)
     {
         edge /= LUDUS_VOXEL_EDGE;
         uint32x3 local = (cell / edge) % LUDUS_VOXEL_EDGE;
-        node = GetVoxelNode(grid, node - LUDUS_VOXEL_CHILD_BASE + GetVoxelLinearIndex(local, uint32x3(LUDUS_VOXEL_EDGE)));
+        node = GetVoxelNode(grid, (node >> LUDUS_VOXEL_NODE_TAG_BITS) + GetVoxelLinearIndex(local, uint32x3(LUDUS_VOXEL_EDGE)));
     }
-    return node;
+    if ((node & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_UNIFORM)
+    {
+        bounds = 0;
+        return node >> LUDUS_VOXEL_NODE_TAG_BITS;
+    }
+    bounds = node >> LUDUS_VOXEL_NODE_TAG_BITS;
+    return 0;
 }
 
 bool IsVoxelPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
@@ -509,7 +516,8 @@ bool IsVoxelHitValid(SceneContext scene, ScenePrimitive primitive, float32 dista
         return false;
     }
     uint32 edge;
-    return GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge) != 0;
+    uint32 bounds;
+    return GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge, bounds => bounds) != 0;
 }
 
 SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint32x4 payload, Ray ray,
@@ -519,7 +527,8 @@ SceneInteraction MakeVoxelInteraction(SceneContext scene, uint32 instance, uint3
     uint32 directory = GetVoxelDirectory(scene);
     SceneVoxelGrid grid = GetSceneVoxelGrid(directory, instance - asuint(SceneValue(directory).y));
     uint32 edge;
-    uint32 material = GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge);
+    uint32 bounds;
+    uint32 material = GetVoxelMaterial(grid = grid, cell = payload.xyz, edge => edge, bounds => bounds);
     result.IncomingRay = ray;
     result.Primitive.Kind = ScenePrimitiveKind::Voxel;
     result.Primitive.InstanceIndex = instance;
@@ -785,7 +794,8 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
             cell[axis] = uint32(coordinate);
         }
         uint32 edge;
-        uint32 material = GetVoxelMaterial(grid = grid, cell = cell, edge => edge);
+        uint32 bounds;
+        uint32 material = GetVoxelMaterial(grid = grid, cell = cell, edge => edge, bounds => bounds);
         uint32 feature = GetVoxelLinearIndex(cell, grid.Size);
         uint32x2 identity = uint32x2(instance, feature);
         if (material != 0 && all(excluded.FirstVoxel == identity) == false && all(excluded.SecondVoxel == identity) == false)
@@ -812,7 +822,17 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint32 instance, Ra
             float32 direction = directionCell[axis];
             if (direction != 0)
             {
-                uint32 boundary = (cell[axis] / edge + (direction > 0 ? 1 : 0)) * edge;
+                uint32 nodeCoordinate = cell[axis] / edge;
+                uint32 minNode = nodeCoordinate;
+                uint32 maxNode = nodeCoordinate + 1;
+                if (material == 0)
+                {
+                    uint32 negativeBound = (bounds >> ((axis * 2) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    uint32 positiveBound = (bounds >> ((axis * 2 + 1) * LUDUS_VOXEL_BOUND_BITS)) & LUDUS_VOXEL_BOUND_MASK;
+                    minNode = nodeCoordinate - negativeBound;
+                    maxNode = nodeCoordinate + positiveBound + 1;
+                }
+                uint32 boundary = (direction > 0 ? maxNode : minNode) * edge;
                 nextWorld = min(nextWorld, (float32(boundary) - originCell[axis]) / direction);
             }
         }
