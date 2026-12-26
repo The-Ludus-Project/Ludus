@@ -27,6 +27,62 @@ Include the header you use:
 | `sweep.hpp` | `SweepRequest`, `TryPlanSweepMesh`, `SweepMeshPlan`, `TryEmitSweepMesh` |
 | `surface.hpp` | `SurfaceSource`, `TryPrepareSurface`, `PreparedSurface`, `SurfaceView`, patch/edge/corner records, surface evaluation and normals, `TryMapEdgeParameter` |
 | `tessellation.hpp` | `SurfaceMeshProfile`, `TryBuildSurfaceMesh`, `SurfaceMesh`, `SurfaceMeshView`, `SurfaceMeshReport` |
+| `planar_csg.hpp` | `PlanarConstruction`, `TryEvaluatePlanarRegion`, `PlanarRegion` and `IsPlanarOccupied` |
+
+## Evaluate a parallel slit screen
+
+Use [planar CSG](../../architecture/rendering-algorithms.md#planar-csg-for-slit-screens)
+for regions that extend indefinitely along one common direction. Link
+`Ludus::FoundationGeometry` and include `<ludus/foundation/geometry/planar_csg.hpp>`.
+Keep the table of `PlanarNode` values in the caller. Edit dimensions or
+references there and evaluate again into the same owner. For the
+[double slit](../../architecture/scene-source-format.md#equivalent-slit-constructions)
+use this table in the default frame.
+
+| Index | Stable ID | Operation | Inputs and values in metres |
+| --- | --- | --- | --- |
+| 0 | 1 | Plane | Full support |
+| 1 | 2 | Strip | `CentreU = 0`, `Width = 0.04` |
+| 2 | 3 | LinearArray | `First = 1`, `Count = 2`, `Pitch = 0.2`, `IsCentred = true` |
+| 3 | 4 | Difference | `First = 0`, `Second = 2` |
+
+Set `Nodes` to a view of the table, `Root = 3` and `MaxBytes` to the
+available scratch and output payload budget. Call `TryEvaluatePlanarRegion`.
+The result has three opaque intervals and four lines. The middle interval
+runs from −80 to +80 mm. `IsPlanarOccupied(region, 0)` is true and
+`IsPlanarOccupied(region, 0.1)` is false. Query the returned coordinates
+for exact rim hits, since decimal inputs round in binary64.
+
+- Each interval includes its finite ends. An infinite end has no coordinate.
+  Zero intervals means empty. One interval with two infinite ends means full.
+  Neither emits a line. A touching intersection with no interior is empty.
+- A boundary stores the local coordinate and occupied side. Follow each
+  `PlanarSource` through `Instances` to root index zero. Record the leaf ID,
+  original side and enclosing modifier IDs and copy numbers across edits.
+  Instance indices are local to this result. A coincident leaf contributes
+  only when every ancestor on its path also changes membership. Contributors
+  follow operand order and then copy order. A disabled modifier evaluates
+  only its first input.
+- Set `IsStrictSlitScreen` for a plane minus a strip, union of strips or
+  nested arrays of those cutters. Contact, overlap and duplicates fail with
+  `InvalidDomain`. Increase pitch or reduce width. General evaluation
+  simplifies these cases. Rotate the shared frame for oblique screens.
+  Each axis squared length must be within 1e-12 of one and the absolute
+  dot product at most 1e-12. Relative rotation requires another evaluator.
+- The table admits 256 unique nonzero IDs. The active expression admits
+  32 levels and 65,536 expanded node visits, including repeated subtrees.
+  Lower `MaxDepth` or `MaxInstances` for smaller consumers. Preflight checks
+  the active references, cycles, dimensions, translations and storage before
+  heap allocation. A budget diagnostic reports the request and limit in
+  `RangeStart` and `RangeEnd`. The byte count includes reserved candidate
+  and scratch array payloads, excluding allocator overhead, the source table
+  and the previous result. Failure preserves the previous result.
+- Coordinates use compensated binary64 arithmetic. The sweep groups equal
+  coordinates without an epsilon. A collapsed strip or unequal residuals
+  at a rounded tie give `UnsupportedPrecision`. Set `ShouldCheckFloat32`
+  to reject overflow or lost ordering of surviving lines before narrowing.
+  Move the local origin closer or retain higher precision. The result itself
+  stays in binary64.
 
 ## Contracts
 
