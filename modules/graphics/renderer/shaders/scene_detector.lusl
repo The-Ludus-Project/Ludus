@@ -133,6 +133,7 @@ enum class SceneDetectorStatus : uint32
     NearEdge = LUDUS_DETECTOR_STATUS_NEAR_EDGE, ///< kL is below LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER.
     PhasePrecision = LUDUS_DETECTOR_STATUS_PHASE_PRECISION, ///< Binary32 cannot resolve an edge path's phase.
     QueryFailure = LUDUS_DETECTOR_STATUS_QUERY_FAILURE, ///< A visibility query failed.
+    FieldGeometry = LUDUS_DETECTOR_STATUS_FIELD_GEOMETRY, ///< The scene has a distance field, which no path tests.
 };
 /// The scene's detector (graphics::renderer::VirtualDetector). Lengths are in metres.
 struct SceneDetector
@@ -173,7 +174,7 @@ bool TryGetSceneDetector(SceneContext scene, out SceneDetector detector)
         return false;
     }
     uint32 directory = GetVoxelDirectory(scene);
-    uint32 offset = asuint(SceneValue(directory).z);
+    uint32 offset = asuint(SceneValue(directory)[LUDUS_DETECTOR_DIRECTORY_COMPONENT]);
     if (offset == 0)
     {
         return false;

@@ -85,6 +85,13 @@ RenderGraphSceneDomainsEditor::RenderGraphSceneDomainsEditor(uint32 intent,
             connect(included, &QCheckBox::clicked, this, [this, role, sceneClass](bool isIncluded) {
                 edit(IncludeSceneClass(mIntent, role, sceneClass, isIncluded));
             });
+            if (format::HasSceneRoleModel(role, sceneClass) == false)
+            {
+                included->setEnabled(false);
+                included->setToolTip(QStringLiteral("Distance fields have no edge feature model, so no graph can "
+                                                    "diffract light at them. Include them as Blocker to keep their "
+                                                    "shadows."));
+            }
             classes->addWidget(included);
             mClasses[roleIndex][classIndex] = included;
         }

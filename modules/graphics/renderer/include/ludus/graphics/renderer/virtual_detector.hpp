@@ -86,13 +86,14 @@ enum class VirtualDetectorStatus : foundation::uint32
     /// Binary32 world coordinates cannot resolve the phase of an edge path. Only the GPU reports it: the CPU reference
     /// measures the same sample in binary64.
     PhasePrecision = LUDUS_DETECTOR_STATUS_PHASE_PRECISION,
-    QueryFailure = LUDUS_DETECTOR_STATUS_QUERY_FAILURE, ///< A visibility query failed.
+    QueryFailure = LUDUS_DETECTOR_STATUS_QUERY_FAILURE,   ///< A visibility query failed.
+    FieldGeometry = LUDUS_DETECTOR_STATUS_FIELD_GEOMETRY, ///< The scene has a distance field, which no path tests.
 };
 /// The one coherent source that a detector measures.
 struct VirtualDetectorSource final
 {
-    /// Measured, or the reason that leaves every cell unresolved: SourceCount, SourceKind, SourceExtent, EdgeCapacity
-    /// or VoxelGeometry.
+    /// Measured, or the reason that leaves every cell unresolved: SourceCount, SourceKind, SourceExtent, EdgeCapacity,
+    /// VoxelGeometry or FieldGeometry.
     VirtualDetectorStatus Status = VirtualDetectorStatus::SourceCount;
     /// Identity of the light, and so of the coherence group that all cells share. Zero unless Status is Measured.
     foundation::uint64 LightId = 0;

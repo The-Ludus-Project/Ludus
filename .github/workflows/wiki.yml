@@ -235,6 +235,10 @@ jobs:
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: out/wiki
+          # The action keeps the artifact for one day, but a batch whose lost job is
+          # re-run later publishes this same artifact after promotion.
+          # docs/development/continuous-integration.md#recover-a-failed-batch
+          retention-days: 14
 
   macos-documentation-tools:
     # Pull requests build the wiki on Linux; the macOS tool checks run in

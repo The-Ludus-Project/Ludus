@@ -167,6 +167,7 @@ extern slang
         Sphere = 2,
         Plane = 3,
         Voxel = 4,
+        Field = 5,
     };
     enum class SceneHitCodec : uint32
     {
@@ -175,6 +176,7 @@ extern slang
         Sphere = 2,
         Plane = 3,
         Voxel = 4,
+        Field = 5,
     };
     enum class PrimaryVisibilityRoute : uint32
     {

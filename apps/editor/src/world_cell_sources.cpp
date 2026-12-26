@@ -173,6 +173,14 @@ public:
                 mSceneBounds.insert(surface.Id, boundsWorld);
             }
         }
+        for (const PreviewField& field : scene.DistanceFields)
+        {
+            math::Aabb3 boundsWorld;
+            if (scene.TryGetBounds(field.Id, boundsWorld) == true)
+            {
+                mSceneBounds.insert(field.Id, boundsWorld);
+            }
+        }
         for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
         {
             const QJsonObject entity = value.toObject();

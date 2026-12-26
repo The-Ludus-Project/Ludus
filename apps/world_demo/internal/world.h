@@ -2,8 +2,10 @@
 #include "addressed_mailbox.h"
 #include "cancellation.h"
 #include "level.h"
+#include "player_rig.h"
 #include "room_water.h"
 #include "session_flow.h"
+#include <ludus/animation/status.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -172,6 +174,7 @@ enum class Phase : uint8
     BeginTick,
     Intent,
     Motion,
+    PlayerPose,
     Gameplay,
     Commit,
     Idle,
@@ -189,6 +192,8 @@ struct TickTrace final
     usize Completions = 0;
     /// Water work of the tick's Motion phase; a tick that faulted there reports its partial progress.
     WaterTickProgress Water{};
+    /// NotEvaluated when Motion failed or there was no active player.
+    animation::AnimationStatus PoseResult = animation::AnimationStatus::NotEvaluated;
 };
 /// Fixed default session seed; a session records the seed it actually used.
 inline constexpr uint64 DEFAULT_WORLD_SEED = 0x4c75647573000001ULL;
@@ -525,6 +530,11 @@ public:
     {
         return mDroppedPresentation;
     }
+    /// Last committed weapon tip and playback cursor. Tick zero means no player pose has been evaluated.
+    [[nodiscard]] LUDUS_INLINE const PlayerPose& GetPlayerPose() const noexcept
+    {
+        return mPlayerPose;
+    }
     /// The room's water: advanced once per tick in Motion, after bodies move and before Gameplay.
     [[nodiscard]] LUDUS_INLINE const RoomWater& GetWater() const noexcept
     {
@@ -567,7 +577,7 @@ private:
     void MoveAndCollide() noexcept;
     /// Motion's water step: wake forcing from each moving body's tick displacement, then one fixed-tick advance.
     [[nodiscard]] Status advanceWater(WaterTickProgress& outProgress) noexcept;
-    [[nodiscard]] Status Gameplay(TickInput input, Name& nextLevel) noexcept;
+    [[nodiscard]] Status applyGameplay(TickInput input, const PlayerPose& pose, Name& inoutNextLevel) noexcept;
     void Stage(EventKind kind, Vec2 anchor) noexcept;
     [[nodiscard]] Status Damage(EntityId entity) noexcept;
     /// Deliver the captured damage batch in key order and stage one outcome per command.
@@ -615,6 +625,8 @@ private:
     uint64 mTick = 0;
     uint64 mStaleCompletions = 0;
     uint64 mDroppedPresentation = 0;
+    PlayerRig mPlayerRig;
+    PlayerPose mPlayerPose;
     RoomWater mWater;
     WaterSample mPlayerWater;
     Phase mPhase = Phase::Construction;

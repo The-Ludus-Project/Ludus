@@ -16,6 +16,7 @@ struct RenderGraphWorldMembers final
     QVector<PreviewObject> Objects;                   ///< Items; the SourceId of entry i is i + 1.
     QVector<PreviewAnalyticSurface> AnalyticSurfaces; ///< Analytic surfaces with their own SourceId.
     QVector<PreviewVoxel> Voxels;                     ///< Voxel grids with their Instance's SourceId.
+    QVector<PreviewField> Fields;                     ///< Distance fields with their Instance's SourceId.
 
     /// SourceIds of every member that belongs to a World object, including a terrain's water, in extraction order;
     /// empty when it has none.

@@ -689,7 +689,9 @@ publication after successful promotion. Failed, skipped or cancelled promotion
 must never publish a candidate's artifact. Confirm both jobs succeed, then open
 the deployed site and check the changed content before declaring publication proven.
 
-Rerun a failed publication job while its validated artifact is available. GitHub
+Rerun a failed publication job while its validated artifact is available. The
+`github-pages` artifact is kept for 14 days, so a batch completed by a later re-run
+of a lost job can still publish. GitHub
 [reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 use the original workflow revision; a coordinator repair therefore needs promotion
 and a later batch to verify its new behavior. To rebuild and publish the current

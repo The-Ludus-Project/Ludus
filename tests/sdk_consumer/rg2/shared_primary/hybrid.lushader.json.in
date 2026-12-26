@@ -270,7 +270,8 @@
         "visibility_buffer": true,
         "scene_query_providers": [
           "TriangleBvh",
-          "Analytic"
+          "Analytic",
+          "Field"
         ]
       }
     }

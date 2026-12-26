@@ -48,6 +48,7 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/primary_hit_record.slang"),
                                             QStringLiteral(":/shader-api/scene_query.slang"),
                                             QStringLiteral(":/shader-api/scene_analytic.slang"),
+                                            QStringLiteral(":/shader-api/scene_field.slang"),
                                             QStringLiteral(":/shader-api/emitter_chord.slang"),
                                             QStringLiteral(":/shader-api/spectral_sensor.slang"),
                                             QStringLiteral(":/shader-api/wave_field.slang"),
