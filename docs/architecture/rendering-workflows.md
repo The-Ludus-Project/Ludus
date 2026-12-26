@@ -65,6 +65,135 @@ The first review needs reproducible saved inputs and numerical results.
 and [specialized optical sampling](https://github.com/The-Ludus-Project/Ludus/issues/3690)
 can build on those controls separately.
 
+## Send tagged knife edges to LUSL
+
+**Proposed Editor journey for [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).**
+The goal is to turn a knife into a slit by duplicating and moving a World
+entity, keeping the shader and its bindings unchanged. The Editor already
+[creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
+and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
+The tag creation, World Data controls, passive plane binding and active-count
+access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
+separately. This example uses one record per half-plane.
+
+### Place the experiment in the viewport
+
+1. Choose **Project → New Project**, create a native project, then **World →
+   New World**. Save as `KnifeEdge`. Place a main camera where you can see
+   the experiment. It controls inspection only.
+2. Place one isotropic point light at (0, 0, 0.5) m. Use a single coherent
+   source with 5 mm wavelength and zero initial phase. Start with relative
+   power. The [bench convention](rendering-algorithms.md#what-the-world-owns)
+   resolves the wavelength once.
+3. Place an analytic plane named `Sensor`. Drag and rotate it using the
+   viewport handles. Refine its centre to (0, 0, −1) m with local X and Y
+   along the World axes and the front facing the source. Use it only as a
+   measurement frame. Bind a 0.8 m square window with 121 × 121 centre
+   samples in the measurement settings. A grid and resize handles show the
+   finite window on the infinite plane. No special sensor component is required.
+4. Place an analytic half-plane named `Knife` through the origin, facing +Z.
+   Drag the edge and rotate the plane. Show the line, front normal and a
+   shaded occupied side even when the surface is selected edge-on. **Flip
+   Covered Side** switches the occupied region independently of the front.
+   The screen blocks rays. Its editor outline never bounds the physical line.
+   Return to local +Y along the edge and local +X covered for the packing test.
+5. In **Project → Components → New Tag Component**, create `Optics.KnifeEdge`
+   with no fields. Select `Knife`, choose **Add Component → Optics → KnifeEdge**
+   and save. Only the project assigns meaning to the tag.
+
+### Declare and pack just three fields
+
+Create a render graph named `UTD` and add a scene compute pass named
+`Measure`. In Code choose **Source → New Shared Shader File** and save
+`main_shaders/knife_edge.luslh` in the graph package.
+
+```c
+#pragma once
+
+struct KnifeEdgeData
+{
+    float32x3 OriginWorld;
+    float32x3 DirectionWorld;
+    float32x3 CoveredDirectionWorld;
+};
+```
+
+Choose **Rendering → World Data → New** and name the resource `KnifeEdges`.
+From the canvas, **Add Node → World Data → New** opens the same document.
+
+| Tab | Action | Check before applying |
+| --- | --- | --- |
+| Selection | Match enabled analytic half-planes carrying `Optics.KnifeEdge`. | One match. **Locate** and **Highlight** identify `Knife`. Remove only the tag predicate to select all eligible half-planes. |
+| Extraction | Keep **Read Component**, world space and all elements. | One half-plane yields one element. The [extraction pipeline](render-graph-authoring.md#world-data-extraction-pipeline) can also enumerate multiple elements before mapping. |
+| Output Layout | Choose **Array → From shader struct**, the shared header and `KnifeEdgeData`. Choose automatic storage and a maximum of 16 records for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
+| Mapping | Choose **Field Mapping**. Drag the three sources below or review **Auto Map**. | Every destination has one compatible source. Locate and fix missing or ambiguous rows here. |
+| Scheduling | Keep **World**, **Inputs Changed**, automatic dependencies. | Check membership and resolved transforms, including parents. The inspection camera should be absent. |
+
+| Destination | Source on the analytic half-plane | Expected first record |
+| --- | --- | --- |
+| `OriginWorld` | World position of the local edge origin, metres | (0, 0, 0) |
+| `DirectionWorld` | Unit tangent along local +Y | (0, 1, 0) |
+| `CoveredDirectionWorld` | Unit in-plane direction into the occupied side | (1, 0, 0) |
+
+Open **Preview Records**. Rotate the knife +90° about World Z. Expect
+(−1, 0, 0) for the tangent and (0, 1, 0) for the covered direction.
+Undo, **Apply** and **Save**. Compare the draft preview with the version
+actually bound to the render. The inspector identifies the source entity,
+changed fields, last update reason, bytes transferred and pending work.
+
+### Read the array and test motion
+
+Drag `KnifeEdges` to the canvas. Connect its array output to a read-only
+`knifeEdges` port on `Measure`. The connection carries its populated count.
+Bind `Source` and `Sensor` as exactly-one inputs by picking the light and
+plane in this World's graph configuration. Keep the visibility scene separate.
+Use **Shader API → Add Buffer Access** if the callback lacks the generated
+`MeasureResources resources` parameter and `graph_resources.luslh` include.
+For a first check, route the pass
+colour to the display and use this proposed LUSL callback body.
+
+```c
+uint32 count = resources.KnifeEdges.GetActiveCount();
+if (count == 0)
+{
+    return float32x3(0.0);
+}
+KnifeEdgeData edge = resources.KnifeEdges.Load(0);
+return edge.CoveredDirectionWorld * 0.5 + 0.5;
+```
+
+**Compile Shaders**. Check the raw colour (1, 0.5, 0.5) before display
+conversion. Repeat the rotation and expect (0.5, 1, 0.5). Removing the tag
+turns the diagnostic black. Undo both edits, save and reopen. If the count is
+zero, inspect **Selection**. If the direction is wrong, inspect **Mapping**
+and the World axes before debugging diffraction.
+
+Replace the diagnostic with the [bench estimator](rendering-algorithms.md#reusable-utd-test-bench).
+Launch one work item per physical sample. Iterate `Load(i)` for all
+`i < GetActiveCount()`. [GetCount](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
+still reports capacity. Resolve each record's owner for endpoint visibility.
+Sum the direct field once and the admitted complex edge fields before
+squaring. A zero count removes edge contributions only. An untagged screen
+still blocks rays. Mark this deliberate omission in the measurement.
+
+- **Match the control.** Cover negative X for the
+  [knife control](scene-source-format.md#analytic-diffraction-controls).
+  Move and spin the knife, move its parent, pause, then translate and rotate
+  the sensor. Inspect a row's positions, complex fields, relative power and
+  status. Orbit the camera and resize the viewport without moving any samples.
+- **Make a slit.** Restore the original source and sensor poses and remove
+  any animation. Put the left edge at x = −0.025 m covering negative X.
+  Duplicate it at x = +0.025 m and cover positive X. Verify two records,
+  an open centre and direct light for −0.075 m < x < +0.075 m on the original
+  detector. Undo and redo. Removing one tag must leave the direct opening
+  unchanged. Keep the [double-slit mask](rendering-algorithms.md#one-screen-answers-two-questions)
+  separate because its opaque centre has two boundaries.
+- **Check synchronization.** Move both knife and sensor while delaying one
+  upload. Follow the [snapshot rules](render-graph-authoring.md#publish-a-consistent-render)
+  in two views and a frozen capture. Compare the saved and reopened graph
+  with a clean installed project using identical inputs.
+
 ## Workflows by contributor
 
 ### Visibility and scene optimization
