@@ -689,6 +689,39 @@ a checked index view for the same generation. Share only identical selections,
 mappings, versions and compatible placements. Account for copies across
 devices in the [execution plan](#heterogeneous-multi-device-execution).
 
+#### Publish related projections together
+
+A consumer can require several outputs of one evaluated source. For the
+[rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+select the screen once logically. Share its immutable
+[boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
+between two extraction operations. **Enumerate Boundaries** supplies
+finite segments. **Enumerate Corners** visits turning vertices once each.
+Deduplicate evaluation by source and revision even when the canvas shows
+two nodes. Each projection owns its filter, layout, count, capacity and
+row-to-element map. A corner retains both incident directions when one
+edge is filtered out. Never zip the arrays by row.
+
+Use self-contained records first. Projects can omit unused fields.
+A future indexed projection would need explicit vertex and segment tables,
+checked remapping for retained references and a policy for removed targets.
+Stable source keys remain independent of storage in either representation.
+
+| Changed input | Work before the next compatible publication |
+| --- | --- |
+| Sensor or light only | Refresh the measurement inputs. Reuse both geometry arrays. |
+| Rigid screen pose | Reuse local topology. Transform points, directions and normals once, rerun affected predicates and refresh visibility. |
+| Cutter dimensions, pose or Boolean order | Reevaluate the region and incidence. Refresh both projections and their ownership even if counts stay fixed. |
+| Edge subset only | Repack that selection. Reuse compatible corner and scene data. Mark any incomplete coverage. |
+
+Stage the scene, required arrays, counts and ownership maps against one
+source snapshot. Validate bounds, layouts and upload readiness for the
+whole set before exposing it to a pass. Reuse unchanged storage with
+checked revision dependencies. A late or failed corner upload must never
+pair new edges with old corners. Retain the last complete view with its
+revision and report the pending or failed replacement. A frozen capture
+keeps its original bindings until its last reader finishes.
+
 ### Schedule construction and updates
 
 Default to **World** (the existing `Target` activation), **Inputs Changed**
