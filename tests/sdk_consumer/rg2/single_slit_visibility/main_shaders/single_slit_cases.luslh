@@ -1,0 +1,63 @@
+#pragma once
+// Shared constants for the single-slit visibility fix and UTD edge-visibility regression (issue 3943).
+// Matches tests/scenes/diffraction/single-slit.luscene.json exactly: point light at (0, 0, 0.5),
+// 5 cm opening in a 3 m x 3 m screen at z = 0 with 80 cm slit length, white wall at z = -1,
+// 5 mm design wavelength, and the shipped camera looking down -z from (0, 0, -0.1).
+
+// Visibility-buffer dimensions and probed horizontal sensor row.
+#define SINGLE_SLIT_WIDTH 96
+#define SINGLE_SLIT_HEIGHT 64
+#define SINGLE_SLIT_SENSOR_ROW 32
+
+// Shipped point light position in world metres.
+#define SINGLE_SLIT_LIGHT_X 0.0
+#define SINGLE_SLIT_LIGHT_Y 0.0
+#define SINGLE_SLIT_LIGHT_Z 0.5
+
+// Design wavelength in world metres (5 mm).
+#define SINGLE_SLIT_WAVELENGTH_WORLD 0.005
+
+// Slit geometry in world metres (5 cm opening, 80 cm length, 3 m screen, wall at z = -1).
+#define SINGLE_SLIT_HALF_OPENING_WORLD 0.025
+#define SINGLE_SLIT_WALL_Z_WORLD -1.0
+
+// Geometric direct-strip half-width at z = -1: 0.025 * (0.5 + 1.0) / 0.5 = 0.075 m.
+#define SINGLE_SLIT_SHADOW_BOUNDARY_X_WORLD 0.075
+// Pixels further than this from |x| = 0.075 m are checked strictly against the geometric direct mask.
+#define SINGLE_SLIT_BOUNDARY_MARGIN_WORLD 0.015
+
+// SourceId values assigned to the slit screen and its two knife-edge faces (wall = 1, left = 2, right = 3,
+// top bridge = 4, bottom bridge = 5, optional blocker = 6).
+#define SINGLE_SLIT_SOURCE_WALL 1
+#define SINGLE_SLIT_SOURCE_LEFT_SCREEN 2
+#define SINGLE_SLIT_SOURCE_RIGHT_SCREEN 3
+#define SINGLE_SLIT_SOURCE_TOP_BRIDGE 4
+#define SINGLE_SLIT_SOURCE_BOTTOM_BRIDGE 5
+#define SINGLE_SLIT_SOURCE_BLOCKER 6
+
+// Number of offset variants tested at fixed geometry for relative phase invariance.
+#define SINGLE_SLIT_OFFSET_VARIANT_COUNT 4
+#define SINGLE_SLIT_TOTAL_OFFSET_RECORDS 384
+
+// SceneQuery enum values matching scene_shader.slang.
+#define SINGLE_SLIT_QUERY_MISS 0
+#define SINGLE_SLIT_QUERY_SURFACE 1
+#define SINGLE_SLIT_QUERY_FAILURE 2
+
+// Numerical spawn bias offsets (metres) used to verify phase and power invariance at fixed geometry.
+#define SINGLE_SLIT_OFFSET_0_WORLD 0.0
+#define SINGLE_SLIT_OFFSET_1_WORLD 0.00001
+#define SINGLE_SLIT_OFFSET_2_WORLD 0.0001
+#define SINGLE_SLIT_OFFSET_3_WORLD 0.001
+
+// Maximum visibility queries allocated per traced leg check.
+#define SINGLE_SLIT_EDGE_QUERY_BUDGET 16
+#define SINGLE_SLIT_MAX_SURFACE_QUERIES 4
+#define SINGLE_SLIT_BUDGET_FAILURE_QUERY_COUNT 0
+
+// Declared CPU-vs-GPU tolerances for complex field components, linear power, and relative phase (radians).
+#define SINGLE_SLIT_FIELD_TOLERANCE 0.0005
+#define SINGLE_SLIT_POWER_TOLERANCE 0.001
+#define SINGLE_SLIT_PHASE_TOLERANCE_RADIANS 0.001
+#define SINGLE_SLIT_OFFSET_PHASE_TOLERANCE_RADIANS 0.00001
+#define SINGLE_SLIT_SHADOW_MIN_POWER 0.001

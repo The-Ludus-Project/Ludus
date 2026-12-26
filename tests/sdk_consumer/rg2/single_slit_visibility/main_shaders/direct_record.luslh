@@ -1,0 +1,10 @@
+#pragma once
+
+// Direct visibility result for one sensor column on SINGLE_SLIT_SENSOR_ROW.
+// Identity: x LoadVisibilitySurface status, y TestVisibility status, z FailureReason, w visibility queries charged.
+// HitPosition: xyz reconstructed SurfaceHit.PositionWorld, w 1 when valid else 0.
+struct SingleSlitDirectRecord
+{
+    uint32x4 Identity;
+    float32x4 HitPosition;
+};

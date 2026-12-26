@@ -1,0 +1,1 @@
+void WriteDepth(RasterVarying input) {}
