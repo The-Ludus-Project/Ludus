@@ -1,0 +1,942 @@
+"""CPU2 offline artifact build, whole-plan admission, reflection and trust tests (#4171)."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ludus_tools import render_graph_build as build
+from ludus_tools import render_graph_cpu as cpu
+from ludus_tools.cli import main
+from ludus_tools.errors import ToolingError
+import test_render_graph_ray as ray_fixtures
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK_FIXTURES = ROOT / 'tests/sdk_consumer/rg2'
+MATH_SHADERS = ROOT / 'modules/foundation/math/shaders'
+CPU_HEADER = ROOT / 'modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h'
+TEST_SIGNING_KEY = b'ludus-cpu2-test-key-0123456789ab'
+ALT_SIGNING_KEY = b'ludus-cpu2-alt-key-fedcba987654321'
+
+
+def _copy_helpers(destination):
+    return ray_fixtures.stage_helper(destination)
+
+
+def _find_pinned_slangc():
+    candidates = [
+        Path(os.environ['LUDUS_SLANG_COMPILER']) if os.environ.get('LUDUS_SLANG_COMPILER') else None,
+        ROOT / 'out/shader-tools/slang/bin/slangc',
+        ROOT.parents[2] / 'out/shader-tools/slang/bin/slangc',
+    ]
+    pin = json.loads((ROOT / 'config/shader_toolchain.json').read_text())['slang']['version']
+    for candidate in candidates:
+        if candidate is not None and candidate.is_file():
+            try:
+                version = subprocess.check_output([str(candidate), '-version'], stderr=subprocess.STDOUT, text=True).strip()
+            except (OSError, subprocess.CalledProcessError):
+                continue
+            if version == pin:
+                return candidate
+    return None
+
+
+def _find_luslc():
+    candidates = [
+        Path(os.environ['LUDUS_LUSLC']) if os.environ.get('LUDUS_LUSLC') else None,
+        ROOT / 'out/build/host-luslc/tools/luslc/luslc',
+    ]
+    install_root = ROOT.parents[2] / 'out/install'
+    if install_root.is_dir():
+        for entry in sorted(install_root.iterdir()):
+            candidates.append(entry / 'bin/luslc')
+    for candidate in candidates:
+        if candidate is not None and candidate.is_file():
+            return candidate
+    return None
+
+
+def _make_fake_reflection(entry, workgroup_size, *, parameters=None, stage='compute', pointer_bytes=8):
+    if parameters is None:
+        parameters = [
+            {
+                'name': 'inputValues',
+                'binding': {'kind': 'uniform', 'offset': 0, 'size': pointer_bytes * 2, 'elementStride': 0},
+                'type': {
+                    'kind': 'resource',
+                    'baseShape': 'structuredBuffer',
+                    'resultType': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+                },
+            },
+            {
+                'name': 'outputValues',
+                'binding': {'kind': 'uniform', 'offset': pointer_bytes * 2, 'size': pointer_bytes * 2, 'elementStride': 0},
+                'type': {
+                    'kind': 'resource',
+                    'baseShape': 'structuredBuffer',
+                    'access': 'readWrite',
+                    'resultType': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+                },
+            },
+        ]
+    return {
+        'parameters': parameters,
+        'entryPoints': [{
+            'name': entry,
+            'stage': stage,
+            'parameters': [{
+                'name': 'index',
+                'semanticName': 'SV_DISPATCHTHREADID',
+                'type': {'kind': 'vector', 'elementCount': 3, 'elementType': {'kind': 'scalar', 'scalarType': 'uint32'}},
+            }],
+            'threadGroupSize': list(workgroup_size),
+            'bindings': [{'name': item['name'], 'binding': copy.deepcopy(item['binding'])} for item in parameters],
+        }],
+    }
+
+
+def _material_reflection(pointer_bytes=8):
+    return _make_fake_reflection('EvaluateStage', [1, 1, 1], pointer_bytes=pointer_bytes, parameters=[
+        {
+            'name': 'material',
+            'binding': {'kind': 'uniform', 'offset': 0, 'size': pointer_bytes, 'elementStride': 0},
+            'type': {
+                'kind': 'constantBuffer',
+                'elementType': {
+                    'kind': 'struct',
+                    'name': 'Material',
+                    'fields': [
+                        {
+                            'name': 'Tint',
+                            'binding': {'kind': 'uniform', 'offset': 0, 'size': 12, 'elementStride': 0},
+                            'type': {'kind': 'vector', 'elementCount': 3, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+                        },
+                        {
+                            'name': 'Gain',
+                            'binding': {'kind': 'uniform', 'offset': 12, 'size': 4, 'elementStride': 0},
+                            'type': {'kind': 'scalar', 'scalarType': 'float32'},
+                        },
+                    ],
+                },
+            },
+        },
+        {
+            'name': 'inputValues',
+            'binding': {'kind': 'uniform', 'offset': pointer_bytes, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'resultType': {
+                    'kind': 'struct',
+                    'name': 'RasterVarying',
+                    'fields': [
+                        {
+                            'name': 'PositionClip',
+                            'binding': {'kind': 'uniform', 'offset': 0, 'size': 16, 'elementStride': 0},
+                            'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+                        },
+                        {
+                            'name': 'Color',
+                            'binding': {'kind': 'uniform', 'offset': 16, 'size': 16, 'elementStride': 0},
+                            'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+                        },
+                    ],
+                },
+            },
+        },
+        {
+            'name': 'outputValues',
+            'binding': {'kind': 'uniform', 'offset': pointer_bytes * 3, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'access': 'readWrite',
+                'resultType': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}},
+            },
+        },
+    ])
+
+
+def _vertex_reflection(pointer_bytes=8):
+    return _make_fake_reflection('EvaluateStage', [1, 1, 1], pointer_bytes=pointer_bytes, parameters=[
+        {
+            'name': 'inputValues',
+            'binding': {'kind': 'uniform', 'offset': 0, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'resultType': {
+                    'kind': 'struct',
+                    'name': 'RendererStatic',
+                    'fields': [
+                        {'name': 'PositionMesh', 'binding': {'kind': 'uniform', 'offset': 0, 'size': 12, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 3, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'MeshToClipRow0', 'binding': {'kind': 'uniform', 'offset': 16, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'MeshToClipRow1', 'binding': {'kind': 'uniform', 'offset': 32, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'MeshToClipRow2', 'binding': {'kind': 'uniform', 'offset': 48, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'MeshToClipRow3', 'binding': {'kind': 'uniform', 'offset': 64, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'Color', 'binding': {'kind': 'uniform', 'offset': 80, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                    ],
+                },
+            },
+        },
+        {
+            'name': 'outputValues',
+            'binding': {'kind': 'uniform', 'offset': pointer_bytes * 2, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'access': 'readWrite',
+                'resultType': {
+                    'kind': 'struct',
+                    'name': 'RasterVarying',
+                    'fields': [
+                        {'name': 'PositionClip', 'binding': {'kind': 'uniform', 'offset': 0, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'Color', 'binding': {'kind': 'uniform', 'offset': 16, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                    ],
+                },
+            },
+        },
+    ])
+
+
+def _depth_reflection(pointer_bytes=8):
+    return _make_fake_reflection('EvaluateStage', [1, 1, 1], pointer_bytes=pointer_bytes, parameters=[
+        {
+            'name': 'inputValues',
+            'binding': {'kind': 'uniform', 'offset': 0, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'resultType': {
+                    'kind': 'struct',
+                    'name': 'RasterVarying',
+                    'fields': [
+                        {'name': 'PositionClip', 'binding': {'kind': 'uniform', 'offset': 0, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                        {'name': 'Color', 'binding': {'kind': 'uniform', 'offset': 16, 'size': 16, 'elementStride': 0},
+                         'type': {'kind': 'vector', 'elementCount': 4, 'elementType': {'kind': 'scalar', 'scalarType': 'float32'}}},
+                    ],
+                },
+            },
+        },
+        {
+            'name': 'outputValues',
+            'binding': {'kind': 'uniform', 'offset': pointer_bytes * 2, 'size': pointer_bytes * 2, 'elementStride': 0},
+            'type': {
+                'kind': 'resource',
+                'baseShape': 'structuredBuffer',
+                'access': 'readWrite',
+                'resultType': {'kind': 'scalar', 'scalarType': 'uint32'},
+            },
+        },
+    ])
+
+
+class CpuArtifactContractTests(unittest.TestCase):
+    def test_abi_constants_match_cpp_header(self):
+        text = CPU_HEADER.read_text(encoding='utf-8')
+        for name, expected in (
+            ('CPU_ARTIFACT_VERSION', cpu.CPU_ARTIFACT_VERSION),
+            ('CPU_ADAPTER_VERSION', cpu.CPU_ADAPTER_VERSION),
+            ('CPU_DISPATCH_VERSION', cpu.CPU_DISPATCH_VERSION),
+            ('CPU_GROUP_RANGE_DIMENSIONS', cpu.CPU_GROUP_RANGE_DIMENSIONS),
+            ('MAX_CPU_BINDINGS', cpu.MAX_CPU_BINDINGS),
+        ):
+            match = re.search(rf'inline constexpr foundation::uint32 {name}\s*=\s*(\d+);', text)
+            self.assertIsNotNone(match, name)
+            self.assertEqual(int(match[1]), expected, name)
+        self.assertIn('MAX_CPU_ARTIFACT_BYTES = MAX_ARTIFACT_BYTES;', text)
+        self.assertEqual(cpu.MAX_CPU_ARTIFACT_BYTES, build.MAX_ARTIFACT_BYTES)
+
+
+class CpuArtifactBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.helper = self.root / 'sdk'
+        _copy_helpers(self.helper)
+        self.compiler = self.root / 'slangc'
+        self.compiler.write_text('fake slangc 1')
+        self.output = self.root / 'cpu-build'
+        self.compile_calls = []
+        self.compile_hook = None
+        self.host = cpu.host_profile(os_name='darwin', architecture='arm64', isa='aarch64-neon', pointer_bytes=8)
+
+        # Copy the SDK bound fixture with WGSL-only profile so GPU compilation cannot satisfy FP64.
+        self.package_root = self.root / 'bound'
+        shutil.copytree(SDK_FIXTURES / 'bound', self.package_root)
+        self.manifest = self.package_root / 'main.lushader.json'
+        self.manifest.write_text(
+            (self.package_root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["wgsl"]'),
+            encoding='utf-8',
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _fake_compile(self, program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
+                      host, cancel):
+        self.compile_calls.append((program['id'], program['stage'], entry, host['fp_mode'], host['optimization']))
+        if self.compile_hook is not None:
+            self.compile_hook(program, wrapper_source, host, cancel)
+        build.checkpoint(cancel)
+        output_dir = work / 'artifact'
+        output_dir.mkdir(parents=True)
+        artifact_name = 'stage' + cpu.library_suffix(host['os'])
+        payload = f"cpu-lib:{program['id']}:{host['os']}:{host['architecture']}:{host['fp_mode']}:{host['optimization']}:{wrapper_source}"
+        (output_dir / artifact_name).write_bytes(payload.encode('utf-8'))
+        if program['stage'] == 'vertex':
+            reflection = _vertex_reflection(host['pointer_bytes'])
+        elif program['stage'] == 'fragment' and program['output'] == 'Color':
+            reflection = _material_reflection(host['pointer_bytes'])
+        else:
+            reflection = _depth_reflection(host['pointer_bytes'])
+        reflection_path = output_dir / 'reflection.json'
+        reflection_path.write_bytes(build.encoded(reflection))
+        (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
+        return output_dir, artifact_name, reflection_path
+
+    def _run_build(self, **kwargs):
+        options = {'helper': self.helper, 'compiler': self.compiler, 'host': self.host}
+        options.update(kwargs)
+        with patch.object(cpu, '_compile_cpu_stage', side_effect=self._fake_compile):
+            return cpu.build_cpu_package(self.manifest, self.output, **options)
+
+    def test_build_separates_portable_plan_and_caches_deterministically(self):
+        first = self._run_build()
+        self.assertEqual(first['cache_misses'], 2)
+        self.assertEqual(first['cache_hits'], 0)
+        self.assertEqual(sorted(first['artifact_keys']), ['Color', 'Geometry'])
+
+        # Separate portable plan carries requirements, source mappings and artifact keys with no machine paths.
+        generation = Path(first['package'])
+        plan = cpu.verify_cpu_package(generation)
+        self.assertEqual(plan['kind'], cpu.CPU_PACKAGE_KIND)
+        self.assertEqual(plan['target'], 'cpu')
+        self.assertEqual(plan['configuration'], 'Default')
+        self.assertEqual(plan['host_target'], cpu.host_target_identity(self.host))
+        self.assertNotIn(str(self.root), (generation / 'plan.json').read_text(encoding='utf-8'))
+        self.assertEqual({item['id'] for item in plan['programs']}, {'Color', 'Geometry'})
+        for item in plan['programs']:
+            self.assertIn('source_map', item)
+            self.assertIn('requirements', item)
+            self.assertIn('layout_digest', item)
+        for pass_item in plan['passes']:
+            self.assertIn('artifact_keys', pass_item)
+            self.assertIn('requirements', pass_item)
+            self.assertEqual(pass_item['requirements']['float64'], False)
+
+        # Warm build hits every stage cache entry without invoking the compiler.
+        self.compile_calls.clear()
+        second = self._run_build()
+        self.assertEqual(self.compile_calls, [])
+        self.assertEqual(second['cache_hits'], 2)
+        self.assertEqual(second['cache_misses'], 0)
+        self.assertEqual(second['artifact_keys'], first['artifact_keys'])
+        self.assertEqual(second['generation'], first['generation'])
+
+    def test_cache_identity_tracks_flags_host_settings_sources_and_tools(self):
+        base = self._run_build()
+
+        # Different floating-point mode invalidates cache keys.
+        fast_host = cpu.host_profile(os_name='darwin', architecture='arm64', isa='aarch64-neon',
+                                     pointer_bytes=8, fp_mode='fast')
+        fast = self._run_build(host=fast_host)
+        self.assertNotEqual(fast['artifact_keys'], base['artifact_keys'])
+
+        # Different optimization level invalidates cache keys.
+        opt0_host = cpu.host_profile(os_name='darwin', architecture='arm64', isa='aarch64-neon',
+                                     pointer_bytes=8, optimization='0')
+        opt0 = self._run_build(host=opt0_host)
+        self.assertNotEqual(opt0['artifact_keys'], base['artifact_keys'])
+
+        # Different ISA / ABI / OS invalidates cache keys.
+        linux_host = cpu.host_profile(os_name='linux', architecture='x86_64', isa='x86_64-avx2', pointer_bytes=8)
+        linux = self._run_build(host=linux_host)
+        self.assertNotEqual(linux['artifact_keys'], base['artifact_keys'])
+
+        # Manifest setting change invalidates cache keys.
+        manifest_data = json.loads(self.manifest.read_text(encoding='utf-8'))
+        manifest_data['settings'] = [{'id': 'GAIN_SCALE', 'label': 'Gain Scale', 'type': 'Float32',
+                                      'minimum': 0.0, 'value': 1.5, 'maximum': 4.0}]
+        self.manifest.write_text(json.dumps(manifest_data), encoding='utf-8')
+        settings_report = self._run_build()
+        self.assertNotEqual(settings_report['artifact_keys'], base['artifact_keys'])
+
+        # Authored source change invalidates only the affected stage.
+        color_source = self.package_root / 'main_shaders/color.slang'
+        color_source.write_text(color_source.read_text(encoding='utf-8') + '\n// edit\n', encoding='utf-8')
+        source_report = self._run_build()
+        self.assertEqual(source_report['artifact_keys']['Geometry'], settings_report['artifact_keys']['Geometry'])
+        self.assertNotEqual(source_report['artifact_keys']['Color'], settings_report['artifact_keys']['Color'])
+        self.assertEqual(source_report['cache_hits'], 1)
+        self.assertEqual(source_report['cache_misses'], 1)
+
+        # Tool binary change invalidates cache keys.
+        self.compiler.write_text('fake slangc 2')
+        tool_report = self._run_build()
+        self.assertNotEqual(tool_report['artifact_keys']['Geometry'], source_report['artifact_keys']['Geometry'])
+
+    def test_fp64_semantic_reachability_rejects_live_use_and_ignores_dead_code(self):
+        color_source = self.package_root / 'main_shaders/color.slang'
+        original = color_source.read_text(encoding='utf-8')
+
+        # Comments, strings and unreachable helper functions mentioning double/float64 do NOT require FP64.
+        color_source.write_text(
+            original + '\n// double ignoredComment = 1.0;\n'
+            'double UnusedHelper(double x)\n{\n    return x * 2.0;\n}\n',
+            encoding='utf-8',
+        )
+        no_fp64_host = cpu.host_profile(os_name='darwin', architecture='arm64', pointer_bytes=8, float64=False)
+        report = self._run_build(host=no_fp64_host)
+        self.assertFalse(report['requirements']['float64'])
+
+        # Reachable FP64 call fails whole-plan admission BEFORE any stage compiles.
+        self.compile_calls.clear()
+        color_source.write_text(
+            'double PhaseFactor(double x)\n{\n    return x + 1.0;\n}\n'
+            + original.replace('return ', 'double phase = PhaseFactor(1.0); return float4(float(phase - 1.0), 0.0, 0.0, 0.0) + '),
+            encoding='utf-8',
+        )
+        with self.assertRaises(ToolingError) as caught:
+            self._run_build(host=no_fp64_host)
+        self.assertEqual(self.compile_calls, [])
+        self.assertEqual(caught.exception.code, 'RenderGraphCpuAdmission')
+        self.assertIn('float64', caught.exception.message)
+        self.assertIn('Color', caught.exception.message)
+        self.assertIn('color.slang', caught.exception.message)
+        self.assertIn('Repair:', caught.exception.message)
+        violation = caught.exception.diagnostics[0]
+        self.assertEqual(violation['missing_requirement'], 'float64')
+        self.assertEqual(violation['program'], 'Color')
+        self.assertTrue(violation['node'])
+        self.assertTrue(violation['repair'])
+
+    def test_rejects_barriers_atomics_and_derivatives_before_compile(self):
+        color_source = self.package_root / 'main_shaders/color.slang'
+        original = color_source.read_text(encoding='utf-8')
+        cases = (
+            ('group_barriers', 'GroupMemoryBarrierWithGroupSync();'),
+            ('group_atomics', 'uint prev; InterlockedAdd(prev, 1u, prev);'),
+            ('derivatives', 'float dx = ddx(value.Color.x);'),
+        )
+        for expected_feature, snippet in cases:
+            with self.subTest(feature=expected_feature):
+                self.compile_calls.clear()
+                color_source.write_text(
+                    original.replace('return ', snippet + ' return '),
+                    encoding='utf-8',
+                )
+                with self.assertRaises(ToolingError) as caught:
+                    self._run_build()
+                self.assertEqual(self.compile_calls, [])
+                self.assertEqual(caught.exception.diagnostics[0]['missing_requirement'], expected_feature)
+                self.assertIn('color.slang', caught.exception.message)
+                self.assertIn('Repair:', caught.exception.message)
+
+    def test_rejects_hardware_ray_queries_and_resource_limits_without_fallback(self):
+        snapshot = build.Snapshot(self.package_root)
+        snapshot.files = {'main_shaders/ray.slang': b'float3 Shade() { return float3(0, 0, 0); }\n'}
+        programs = {
+            'RayProg': {'id': 'RayProg', 'stage': 'ray_generation', 'source': 'main_shaders/ray.slang',
+                        'function': 'Shade', 'input': 'RayLaunch', 'output': 'Radiance', 'bindings': []},
+        }
+        closures = {'RayProg': ['main_shaders/ray.slang']}
+        techniques = {
+            'RendererTriangles.RayTracing': {
+                'id': 'RendererTriangles.RayTracing',
+                'configuration': 'RayTracing',
+                'scene_interface': {'version': 1, 'surface_queries': 20000, 'visibility_queries': 4, 'local_payload_bytes': 8192},
+                'recipes': [{'id': 'Triangles'}],
+            }
+        }
+        plan = {
+            'configuration': 'Default',
+            'asset': 'main.lurender.json',
+            'resources': {
+                'HugeColor': {'type': 'ColorTexture', 'width': 32768, 'height': 1024},
+                'HugeBuffer': {'type': 'Buffer', 'width': 512 * 1024 * 1024},
+            },
+            'passes': [
+                {
+                    'id': 'HwInlinePass',
+                    'kind': 'RayTracing',
+                    'source': 'main.lurender.json',
+                    'technique': 'RendererTriangles.RayTracing',
+                    'pipeline': {
+                        'kind': 'ComputePipeline',
+                        'invocation': {'type': 'Compute', 'traversal': 'NativeQuery'},
+                        'state': {'group_size': [16, 16, 1]},
+                        'shaders': [{'stage': 'compute', 'program': 'RayProg'}],
+                    },
+                },
+                {
+                    'id': 'HwPipelinePass',
+                    'kind': 'RayTracing',
+                    'source': 'main.lurender.json',
+                    'technique': 'RendererTriangles.RayTracing',
+                    'pipeline': {
+                        'kind': 'RayTracingPipeline',
+                        'invocation': {'type': 'RayTracing'},
+                        'state': {},
+                        'shaders': [{'stage': 'ray_generation', 'program': 'RayProg'}],
+                    },
+                },
+                {
+                    'id': 'MetalFxPass',
+                    'kind': 'Upscale',
+                    'source': 'main.lurender.json',
+                    'technique': 'MetalFxSpatialUpscale',
+                },
+            ],
+        }
+        analysis = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)
+        missing = {item['missing_requirement'] for item in analysis['violations']}
+        self.assertIn('hardware_ray_queries', missing)
+        self.assertIn('hardware_ray_pipeline', missing)
+        self.assertIn('metalfx_spatial', missing)
+        self.assertIn('resource_limit.max_texture_extent', missing)
+        self.assertIn('resource_limit.max_storage_bytes', missing)
+        self.assertIn('resource_limit.max_workgroup_invocations', missing)
+        self.assertIn('resource_limit.max_local_payload_bytes', missing)
+        self.assertIn('resource_limit.max_surface_queries', missing)
+        for item in analysis['violations']:
+            self.assertEqual(item['configuration'], 'Default')
+            self.assertTrue(item['node'])
+            self.assertTrue(item['source'])
+            self.assertTrue(item['repair'])
+
+        # Portable ComputeBvh / TriangleLoop passes are admitted cleanly.
+        plan['resources'] = {'OkColor': {'type': 'ColorTexture', 'width': 512, 'height': 512}}
+        techniques['RendererTriangles.RayTracing']['scene_interface'] = {
+            'version': 1, 'surface_queries': 4, 'visibility_queries': 4, 'local_payload_bytes': 64
+        }
+        plan['passes'] = [{
+            'id': 'PortableRay',
+            'kind': 'RayTracing',
+            'source': 'main.lurender.json',
+            'technique': 'RendererTriangles.RayTracing',
+            'pipeline': {
+                'kind': 'ComputePipeline',
+                'invocation': {'type': 'Compute', 'traversal': 'ComputeBvh'},
+                'state': {'group_size': [64, 1, 1]},
+                'shaders': [{'stage': 'compute', 'program': 'RayProg'}],
+            },
+        }]
+        portable = cpu.analyze_plan(plan, programs, techniques, {}, closures, snapshot, host=self.host)
+        self.assertEqual(portable['violations'], [])
+        self.assertTrue(portable['requirements']['software_ray_queries'])
+        self.assertFalse(portable['requirements']['hardware_ray_queries'])
+
+    def test_checked_host_reflection_rejects_mismatches(self):
+        schemas = {
+            'Material': {'id': 'Material', 'role': 'Uniform', 'fields': [
+                {'id': 'Tint', 'type': 'Float3'}, {'id': 'Gain', 'type': 'Float32'}]},
+            'RasterVarying': {'id': 'RasterVarying', 'role': 'Varying', 'fields': [
+                {'id': 'PositionClip', 'type': 'Float4'}, {'id': 'Color', 'type': 'Float4'}]},
+        }
+        program = {
+            'id': 'Color', 'stage': 'fragment', 'input': 'RasterVarying', 'output': 'Color',
+            'bindings': [{'id': 'material', 'schema': 'Material', 'slot': 0}],
+        }
+        layout, digest = cpu.verify_host_reflection(
+            _material_reflection(), entry='EvaluateStage', workgroup_size=[1, 1, 1],
+            schemas=schemas, program=program, host=self.host)
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(layout['parameters'][0]['access'], 'constant')
+
+        # Wrong field offset.
+        bad_offset = _material_reflection()
+        bad_offset['parameters'][0]['type']['elementType']['fields'][1]['binding']['offset'] = 8
+        with self.assertRaisesRegex(ToolingError, 'overlap|mismatch'):
+            cpu.verify_host_reflection(bad_offset, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+
+        # Wrong scalar size and wrong scalar type.
+        bad_size = _material_reflection()
+        bad_size['parameters'][0]['type']['elementType']['fields'][1]['type']['scalarType'] = 'float64'
+        with self.assertRaisesRegex(ToolingError, 'size/offset mismatch'):
+            cpu.verify_host_reflection(bad_size, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+
+        bad_type = _material_reflection()
+        bad_type['parameters'][0]['type']['elementType']['fields'][1]['binding']['offset'] = 16
+        bad_type['parameters'][0]['type']['elementType']['fields'][1]['binding']['size'] = 8
+        bad_type['parameters'][0]['type']['elementType']['fields'][1]['type']['scalarType'] = 'float64'
+        with self.assertRaisesRegex(ToolingError, 'float32'):
+            cpu.verify_host_reflection(bad_type, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+
+        # Wrong entry name / workgroup size / stage.
+        bad_entry = _material_reflection()
+        bad_entry['entryPoints'][0]['threadGroupSize'] = [8, 1, 1]
+        with self.assertRaisesRegex(ToolingError, 'threadGroupSize'):
+            cpu.verify_host_reflection(bad_entry, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+
+        # Disagreeing entry point bindings.
+        bad_bindings = copy.deepcopy(_material_reflection())
+        bad_bindings['entryPoints'][0]['bindings'][0]['binding']['offset'] = 99
+        with self.assertRaisesRegex(ToolingError, 'disagree'):
+            cpu.verify_host_reflection(bad_bindings, entry='EvaluateStage', workgroup_size=[1, 1, 1],
+                                       schemas=schemas, program=program, host=self.host)
+
+        # Pointer width mismatch (32-bit host vs 64-bit reflection).
+        host32 = cpu.host_profile(os_name='linux', architecture='x86', pointer_bytes=4)
+        with self.assertRaisesRegex(ToolingError, 'constant buffer global'):
+            cpu.verify_host_reflection(_material_reflection(pointer_bytes=8), entry='EvaluateStage',
+                                       workgroup_size=[1, 1, 1], schemas=schemas, program=program, host=host32)
+
+    def test_trust_authentication_stale_incompatible_and_last_good_preservation(self):
+        first = self._run_build()
+        generation = Path(first['package'])
+        policy = {'mode': 'authenticated', 'trusted_keys': {'release-1': TEST_SIGNING_KEY}}
+        state = cpu.CpuAdmissionState()
+
+        # Default deny_all and untrusted_project reject even intact packages.
+        with self.assertRaisesRegex(ToolingError, 'denied by default'):
+            cpu.admit_cpu_package(generation, host=self.host)
+        with self.assertRaisesRegex(ToolingError, 'untrusted project'):
+            cpu.admit_cpu_package(generation, host=self.host, trust_policy={'mode': 'untrusted_project'})
+        with self.assertRaisesRegex(ToolingError, 'missing trust.json'):
+            cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy)
+
+        # Authenticate package for project A and admit cleanly.
+        cpu.sign_cpu_package(generation, key_id='release-1', signing_key=TEST_SIGNING_KEY, project_id='project-a')
+        admitted = state.admit_and_replace(generation, host=self.host, trust_policy=policy, expected_project_id='project-a')
+        self.assertEqual(admitted['generation'], first['generation'])
+        self.assertTrue(admitted['authentication']['verified'])
+
+        # Project trust replacement rejects old project's package and preserves last-good.
+        with self.assertRaisesRegex(ToolingError, 'project trust mismatch'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=policy, expected_project_id='project-b')
+        self.assertEqual(state.current['generation'], first['generation'])
+
+        # Revoked key is rejected and preserves last-good.
+        revoked_policy = {'mode': 'authenticated', 'trusted_keys': {'release-1': TEST_SIGNING_KEY},
+                          'revoked_key_ids': ['release-1']}
+        with self.assertRaisesRegex(ToolingError, 'unknown or revoked'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=revoked_policy, expected_project_id='project-a')
+        self.assertEqual(state.current['generation'], first['generation'])
+
+        # Forged signature is rejected and preserves last-good.
+        trust_path = generation / cpu.TRUST_FILE_NAME
+        envelope = json.loads(trust_path.read_text(encoding='utf-8'))
+        tampered_envelope = dict(envelope, signature='0' * 64)
+        trust_path.write_text(json.dumps(tampered_envelope), encoding='utf-8')
+        with self.assertRaisesRegex(ToolingError, 'invalid trust envelope signature'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=policy, expected_project_id='project-a')
+        self.assertEqual(state.current['generation'], first['generation'])
+
+        # Restore valid envelope, verify wrong signing key fails.
+        trust_path.write_text(json.dumps(envelope), encoding='utf-8')
+        wrong_key_policy = {'mode': 'authenticated', 'trusted_keys': {'release-1': ALT_SIGNING_KEY}}
+        with self.assertRaisesRegex(ToolingError, 'invalid trust envelope signature'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=wrong_key_policy, expected_project_id='project-a')
+
+        # Stale plan digest and stale source digest are rejected.
+        with self.assertRaisesRegex(ToolingError, 'plan digest'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=policy,
+                                    expected_project_id='project-a', expected_plan_digest='0' * 64)
+        with self.assertRaisesRegex(ToolingError, 'stale'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=policy,
+                                    expected_project_id='project-a',
+                                    expected_sources={'main_shaders/color.slang': '0' * 64})
+
+        # Incompatible host target is rejected.
+        other_host = cpu.host_profile(os_name='linux', architecture='x86_64', pointer_bytes=8)
+        with self.assertRaisesRegex(ToolingError, 'host target mismatch'):
+            state.admit_and_replace(generation, host=other_host, trust_policy=policy, expected_project_id='project-a')
+
+        # Tampered artifact bytes fail integrity check.
+        stage_key = first['artifact_keys']['Color']
+        artifact = generation / 'programs' / stage_key / ('stage' + cpu.library_suffix(self.host['os']))
+        original_bytes = artifact.read_bytes()
+        artifact.write_bytes(original_bytes + b'corrupt')
+        with self.assertRaisesRegex(ToolingError, 'digest mismatch'):
+            state.admit_and_replace(generation, host=self.host, trust_policy=policy, expected_project_id='project-a')
+        self.assertEqual(state.current['generation'], first['generation'])
+        artifact.write_bytes(original_bytes)
+
+        # Symlink inside package is rejected.
+        link = generation / 'evil-link'
+        link.symlink_to(artifact)
+        with self.assertRaisesRegex(ToolingError, 'symlink'):
+            cpu.verify_cpu_package(generation)
+        link.unlink()
+
+    def test_cancellation_and_build_failure_preserve_last_good_pointer(self):
+        first = self._run_build()
+        prior_pointer = (self.output / 'current.json').read_bytes()
+
+        # Modify source so next build compiles.
+        color_source = self.package_root / 'main_shaders/color.slang'
+        color_source.write_text(color_source.read_text(encoding='utf-8') + '\n// cancel test\n', encoding='utf-8')
+
+        # Cancel mid-build.
+        ticks = {'count': 0}
+
+        def cancel_later():
+            ticks['count'] += 1
+            return ticks['count'] >= 3
+
+        with self.assertRaises(ToolingError) as caught:
+            self._run_build(cancel=cancel_later)
+        self.assertEqual(caught.exception.code, 'RenderGraphBuildCancelled')
+        self.assertEqual((self.output / 'current.json').read_bytes(), prior_pointer)
+
+        # Compiler failure preserves last-good.
+        def fail_compile(program, wrapper_source, host, cancel):
+            raise ToolingError('RenderGraphCpuCompiler', 'simulated failure')
+
+        self.compile_hook = fail_compile
+        with self.assertRaisesRegex(ToolingError, 'simulated failure'):
+            self._run_build()
+        self.compile_hook = None
+        self.assertEqual((self.output / 'current.json').read_bytes(), prior_pointer)
+
+        # Previous generation stays intact and verifiable.
+        verified = cpu.verify_cpu_package(self.output)
+        self.assertEqual(verified['configuration'], 'Default')
+        self.assertEqual(cpu.resolve_cpu_generation(self.output).name, first['generation'])
+
+    def test_cli_build_and_verify_cpu_package(self):
+        first = self._run_build()
+        verify_stdout = io.StringIO()
+        with contextlib.redirect_stdout(verify_stdout):
+            code = main(['--json', 'render-graph', 'verify-cpu-package', first['package']])
+        self.assertEqual(code, 0)
+        verify_payload = json.loads(verify_stdout.getvalue())
+        self.assertEqual(verify_payload['cpu_package']['configuration'], 'Default')
+
+        cli_output = self.root / 'cli-cpu-out'
+        build_stdout = io.StringIO()
+        with patch.object(cpu, '_compile_cpu_stage', side_effect=self._fake_compile), \
+                patch.object(cpu, 'host_profile', return_value=self.host), \
+                contextlib.redirect_stdout(build_stdout):
+            build_code = main([
+                '--json', 'render-graph', 'build-cpu', str(self.manifest), str(cli_output),
+                '--helper', str(self.helper), '--compiler', str(self.compiler),
+                '--configuration', 'Default',
+            ])
+        self.assertEqual(build_code, 0)
+        build_payload = json.loads(build_stdout.getvalue())
+        self.assertEqual(build_payload['cpu_build']['generation'], first['generation'])
+        self.assertTrue((cli_output / 'current.json').is_file())
+
+    def test_multi_configuration_selection_ignores_unreachable_hardware_ray_config(self):
+        # scene_compute carries Default (NativeQuery hardware ray) alongside Raster (portable).
+        scene_root = self.root / 'scene_compute'
+        shutil.copytree(SDK_FIXTURES / 'scene_compute', scene_root)
+        scene_manifest = scene_root / 'main.lushader.json'
+        scene_manifest.write_text(
+            (scene_root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["wgsl"]'),
+            encoding='utf-8',
+        )
+        scene_output = self.root / 'scene-cpu-out'
+        # Selecting the portable Raster config builds cleanly without touching Default's hardware ray pass.
+        with patch.object(cpu, '_compile_cpu_stage', side_effect=self._fake_compile):
+            report = cpu.build_cpu_package(
+                scene_manifest, scene_output, helper=self.helper, compiler=self.compiler,
+                configuration='Raster', host=self.host)
+        self.assertEqual(report['configuration'], 'Raster')
+        self.assertEqual(sorted(report['artifact_keys']), ['Color', 'Geometry'])
+
+        # Selecting Default rejects hardware_ray_queries before any stage compiles.
+        self.compile_calls.clear()
+        luslc = _find_luslc()
+        if luslc is None:
+            stand_in = ray_fixtures.stand_in_luslc(self.root)
+            luslc = Path(stand_in['LUDUS_LUSLC']) if stand_in is not None else None
+        with patch.object(cpu, '_compile_cpu_stage', side_effect=self._fake_compile):
+            with self.assertRaises(ToolingError) as caught:
+                cpu.build_cpu_package(
+                    scene_manifest, scene_output, helper=self.helper, compiler=self.compiler,
+                    luslc=luslc, configuration='Default', host=self.host)
+        self.assertEqual(self.compile_calls, [])
+        self.assertEqual(caught.exception.code, 'RenderGraphCpuAdmission')
+        self.assertTrue(any(item['missing_requirement'] == 'hardware_ray_queries'
+                            for item in caught.exception.diagnostics))
+
+    def test_module_never_loads_native_code_or_enumerates_gpu_devices(self):
+        source = (ROOT / 'scripts/python/ludus_tools/render_graph_cpu.py').read_text(encoding='utf-8')
+        for forbidden in ('import ctypes', 'CDLL(', 'dlopen(', 'MTLCreateSystemDefaultDevice', 'vkEnumeratePhysicalDevices'):
+            self.assertNotIn(forbidden, source)
+
+    def test_late_tool_change_discards_cache_and_preserves_last_good(self):
+        first = self._run_build()
+        prior_pointer = (self.output / 'current.json').read_bytes()
+        prior_cache_keys = {entry.name for entry in (self.output / 'cache').iterdir()}
+        color_source = self.package_root / 'main_shaders/color.slang'
+        color_source.write_text(color_source.read_text(encoding='utf-8') + '\n// stale tool\n', encoding='utf-8')
+
+        def mutate_tool(program, wrapper_source, host, cancel):
+            self.compiler.write_text('fake slangc mutated mid-build')
+
+        self.compile_hook = mutate_tool
+        with self.assertRaisesRegex(ToolingError, 'toolchain changed'):
+            self._run_build()
+        self.compile_hook = None
+        self.assertEqual((self.output / 'current.json').read_bytes(), prior_pointer)
+        self.assertEqual({entry.name for entry in (self.output / 'cache').iterdir()}, prior_cache_keys)
+
+    def test_extra_file_and_admit_time_fp64_incompatibility(self):
+        color_source = self.package_root / 'main_shaders/color.slang'
+        original = color_source.read_text(encoding='utf-8')
+        color_source.write_text(
+            'double ComputePhase(double x)\n{\n    return x + 1.0;\n}\n'
+            + original.replace('return ', 'double phase = ComputePhase(1.0); return float4(float(phase - 1.0), 0.0, 0.0, 0.0) + '),
+            encoding='utf-8',
+        )
+        first = self._run_build()
+        generation = Path(first['package'])
+        policy = {'mode': 'authenticated', 'trusted_keys': {'release-1': TEST_SIGNING_KEY}}
+        cpu.sign_cpu_package(generation, key_id='release-1', signing_key=TEST_SIGNING_KEY)
+
+        # Admitting an FP64 package on a CPU without FP64 rejects without fallback.
+        no_fp64_host = cpu.host_profile(os_name='darwin', architecture='arm64', isa='aarch64-neon',
+                                        pointer_bytes=8, float64=False)
+        with self.assertRaises(ToolingError) as caught:
+            cpu.admit_cpu_package(generation, host=no_fp64_host, trust_policy=policy)
+        self.assertEqual(caught.exception.diagnostics[0]['missing_requirement'], 'float64')
+
+        # Extra unindexed file fails package integrity verification.
+        extra = generation / 'unexpected.bin'
+        extra.write_bytes(b'injected')
+        with self.assertRaisesRegex(ToolingError, 'inventory mismatch'):
+            cpu.verify_cpu_package(generation)
+        extra.unlink()
+
+        # Unknown key ID and stale settings/tools are rejected.
+        with self.assertRaisesRegex(ToolingError, 'unknown or revoked'):
+            cpu.admit_cpu_package(generation, host=self.host,
+                                  trust_policy={'mode': 'authenticated', 'trusted_keys': {'other': TEST_SIGNING_KEY}})
+        with self.assertRaisesRegex(ToolingError, 'settings digest'):
+            cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy,
+                                  expected_settings_digest='0' * 64)
+        with self.assertRaisesRegex(ToolingError, 'changed since CPU package'):
+            cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy,
+                                  expected_tools={'tool/slangc': '0' * 64})
+
+
+class CpuArtifactRealToolchainTests(unittest.TestCase):
+    def setUp(self):
+        self.slangc = _find_pinned_slangc()
+        if self.slangc is None:
+            self.skipTest('pinned slangc 2026.1.2 not available locally')
+        self.luslc = _find_luslc()
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.helper = self.root / 'sdk'
+        _copy_helpers(self.helper)
+        self.host = cpu.host_profile()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_real_bound_slang_and_lusl_build_without_gpu_compilation(self):
+        packages = ['bound']
+        if self.luslc is not None:
+            packages.append('bound_lusl')
+        for package in packages:
+            with self.subTest(package=package):
+                package_root = self.root / package
+                shutil.copytree(SDK_FIXTURES / package, package_root)
+                manifest = package_root / 'main.lushader.json'
+                manifest.write_text(
+                    (package_root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["wgsl"]'),
+                    encoding='utf-8',
+                )
+                output = self.root / (package + '-out')
+                report = cpu.build_cpu_package(
+                    manifest, output, helper=self.helper, compiler=self.slangc,
+                    luslc=self.luslc, host=self.host)
+                self.assertEqual(report['cache_misses'], 2)
+                self.assertEqual(sorted(report['artifact_keys']), ['Color', 'Geometry'])
+
+                generation = Path(report['package'])
+                plan = cpu.verify_cpu_package(generation)
+                self.assertEqual(plan['target'], 'cpu')
+                for item in plan['programs']:
+                    stage_json = generation / 'programs' / item['key'] / 'stage.json'
+                    descriptor = json.loads(stage_json.read_text(encoding='utf-8'))
+                    library = generation / 'programs' / item['key'] / descriptor['artifact']
+                    self.assertTrue(library.is_file())
+                    self.assertGreater(library.stat().st_size, 0)
+
+                # Sign and admit with real reflection verification.
+                policy = {'mode': 'authenticated', 'trusted_keys': {'ci': TEST_SIGNING_KEY}}
+                cpu.sign_cpu_package(generation, key_id='ci', signing_key=TEST_SIGNING_KEY, project_id=package)
+                admitted = cpu.admit_cpu_package(
+                    generation, host=self.host, trust_policy=policy, expected_project_id=package)
+                self.assertEqual(len(admitted['programs']), 2)
+
+                # Warm rebuild hits cache deterministically.
+                warm = cpu.build_cpu_package(
+                    manifest, output, helper=self.helper, compiler=self.slangc,
+                    luslc=self.luslc, host=self.host)
+                self.assertEqual(warm['cache_hits'], 2)
+                self.assertEqual(warm['cache_misses'], 0)
+                self.assertEqual(warm['artifact_keys'], report['artifact_keys'])
+
+    def test_real_float64_builds_for_cpu_even_when_manifest_profile_is_wgsl(self):
+        package_root = self.root / 'bound_fp64'
+        shutil.copytree(SDK_FIXTURES / 'bound', package_root)
+        manifest = package_root / 'main.lushader.json'
+        manifest.write_text(
+            (package_root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["wgsl"]'),
+            encoding='utf-8',
+        )
+        color_source = package_root / 'main_shaders/color.slang'
+        color_source.write_text(
+            'double PhaseResidual(double value)\n{\n    double a = value + 1.0;\n    return a - 1.0;\n}\n\n'
+            + color_source.read_text(encoding='utf-8').replace(
+                'return float4(',
+                'double residual = PhaseResidual(double(0.0009765625));\n    return float4(float(residual) + ',
+            ),
+            encoding='utf-8',
+        )
+        # Note: preserve exact valid return expression.
+        color_source.write_text(
+            'double PhaseResidual(double value)\n{\n    double a = value + 1.0;\n    return a - 1.0;\n}\n\n'
+            'float4 PSMain(RasterVarying value)\n{\n'
+            '    double residual = PhaseResidual(1.0 / 1048576.0);\n'
+            '    return float4(material.Tint * material.Gain + float3(float(residual), 0.0, 0.0), value.Color.a);\n}\n',
+            encoding='utf-8',
+        )
+        output = self.root / 'fp64-out'
+        # Rejected on a CPU without FP64.
+        no_fp64 = cpu.host_profile(float64=False)
+        with self.assertRaises(ToolingError) as caught:
+            cpu.build_cpu_package(manifest, output, helper=self.helper, compiler=self.slangc, host=no_fp64)
+        self.assertEqual(caught.exception.diagnostics[0]['missing_requirement'], 'float64')
+
+        # Built and admitted cleanly on a CPU with FP64 despite WGSL-only manifest profile.
+        report = cpu.build_cpu_package(manifest, output, helper=self.helper, compiler=self.slangc, host=self.host)
+        self.assertTrue(report['requirements']['float64'])
+        generation = Path(report['package'])
+        policy = {'mode': 'authenticated', 'trusted_keys': {'ci': TEST_SIGNING_KEY}}
+        cpu.sign_cpu_package(generation, key_id='ci', signing_key=TEST_SIGNING_KEY)
+        admitted = cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy)
+        self.assertTrue(admitted['requirements']['float64'])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
