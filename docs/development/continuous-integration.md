@@ -5,7 +5,8 @@ This guide records the implemented workflows. The proposed
 additional tooling and evidence improvements; its
 [reference review](../architecture/engineering-quality-gems-review.md) records
 the Game Programming Gems ideas incorporated after the initial design.
-Q0 failure semantics and Q1 analysis remain described below.
+For the December 2026 failure analysis, proposed changes and open work, see the
+[CI reliability review](../architecture/engineering-quality.md#ci-reliability-review).
 
 ## Integrate changes and promote a validated batch
 
@@ -22,8 +23,9 @@ documentation-only, they also compile: the **Editor, shader worker and unit test
 job checks that each source compiles once, builds every default target with the
 Editor and shader worker and warnings as errors, checks the
 [checked-in generated sources](#generated-sources) that build produces tools for,
-and analyzes the Editor document sources, without running its other tests or
-journeys. Both **Clang static analysis**
+runs the [quick unit and Editor tests](#quick-pull-request-tests) and
+analyzes the Editor document sources. The remaining tests and journeys run in
+the batch. Both **Clang static analysis**
 shards analyze every translation unit, and shard 0 checks changed lines with the
 naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
 runs **macOS Objective-C++ analysis**, because the Linux compile database has no
@@ -54,7 +56,9 @@ skipped. The installed
 host-tooling and public API checks remain separate required checks. No label
 expands an integration PR into a full run; dispatch a batch on `main` when
 earlier platform qualification is needed. A pull request targeting any other
-branch runs the full tier. No workflow triggers on `push` or `merge_group`.
+branch runs the full tier. `ci.yml` has no `push` or `merge_group` trigger.
+A push to `develop` can wake the [batch starter](#start-the-next-batch)
+and refresh the [compiler cache](#develop-compiler-cache).
 
 The advisory RenderGraph camera pilot runs three named Catch2 tests from the existing Linux Editor
 build when a PR touches camera admission, raster capture or their pilot fixtures. The classification
@@ -94,8 +98,8 @@ failure to fix. Promotion is unchanged: the `Ubuntu Clang` gate still requires
 the source/tooling job to succeed. Like every coordinator edit, this takes effect
 for batches only after it reaches `main`.
 
-PR checks establish that the Linux development configuration with the Editor
-compiles and passes analysis, not test or platform readiness. Another platform's
+A passing native integration PR establishes Linux development compilation,
+analysis and the selected quick tests. Another platform's
 compile failure, a test failure or a runtime regression can still enter `develop`;
 the batch must reject it before `main` advances. Inspect failed batch diagnostics and submit a focused fix or
 revert through a `develop` PR, as described in [recovery](#recover-a-failed-batch).
@@ -545,9 +549,11 @@ a missing permission or denied push fails rather than weakening the protections.
 
 ## Develop health
 
-A red batch closes `develop` to everything except proven fixes. Without this,
-later changes merge while the batch is already failing, and new breakage hides
-behind the existing failure until the batch can no longer be repaired in one step.
+While a batch is red, follow the admission table below. **Develop health**
+reports that decision. GitHub enforces it only when the check is required.
+The [December review](../architecture/engineering-quality.md#ci-reliability-review)
+found it advisory. Until enforcement is verified, maintainers should check the
+latest batch and refresh a stale result before accepting a PR.
 
 The **Develop health** job in `develop-health-gate.yml` runs on every pull
 request targeting `develop`, alone in its workflow (see
@@ -621,7 +627,9 @@ To submit a fix while develop is red:
    **Packaged browser tests (software GPU)** uses `-f browser_tests_only=true`, which runs
    compile-and-package with the batch's checks and then the packaged tests. A full dispatch
    also runs the advisory analyzer review, which batches skip, and no longer fits the
-   compile-and-package job's 40-minute limit.
+   compile-and-package job's original 40-minute limit. Check the timeout in the
+   workflow revision used for the run. [PR #4237](https://github.com/The-Ludus-Project/Ludus/pull/4237)
+   raises it to 50 minutes after promotion.
 
    Batches use `main`'s job names. When `develop` has merged a batch job into
    another one that runs the same tests, a branch dispatch runs only the new
@@ -644,11 +652,10 @@ in this repository, since fork dispatches do not run here.
 batch completes, when that batch is red or turned develop green. It skips ticks
 that validated nothing and green-after-green results. A pull request whose latest
 gate run is still in progress is listed in that job's summary; re-run its gate
-after the run completes. Until this change reaches `main`, the re-evaluation runs
-`main`'s script, which looks for the gate in `ci.yml` and reports that a pull
-request's run has none; push, or re-run **Develop health** by hand, instead. `workflow_run` uses the default branch's definition, so
-automatic re-evaluation starts once this workflow reaches `main`. Until then,
-dispatch **Develop health re-evaluation** on `develop` to re-check every open PR.
+after the run completes. An earlier green result can predate a failure in a
+still-running batch. Re-run **Develop health** on the current PR head to
+read the latest state. A maintainer can dispatch **Develop health re-evaluation**
+on `main` without a run ID to refresh open PRs.
 
 For an infrastructure failure, a maintainer can set the repository variable
 `DEVELOP_HEALTH_WAIVER` to the failed batch run ID, then dispatch the
@@ -656,9 +663,20 @@ re-evaluation. The waiver opens develop only for that run; the next red batch
 closes it again. Dispatch the coordinator with **retry** as described below, and
 clear the variable once a batch passes. Agents never set waivers.
 
-Make **Develop health** a required check on `develop` once a batch passes. Until
-then it reports the failing batch without blocking acceptance, so the existing
-backlog can be cleared with fix and revert PRs first.
+After a passing batch, the branch administrator can verify readiness for
+[required Develop health](https://github.com/The-Ludus-Project/Ludus/issues/4267).
+Read the effective rules for `develop` with repository access.
+
+```bash
+gh api repos/The-Ludus-Project/Ludus/rules/branches/develop \
+  --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | [.context,.integration_id]'
+```
+
+Compare the contexts and provider IDs with the three checks in
+[activation](#activate-the-process-once) and the intended status of **Develop health**.
+Also check any classic branch protection and the PR merge box. A missing
+permission leaves enforcement unverified. A check appearing on a PR alone
+does not establish that it is required.
 
 ## Recover a failed batch
 
@@ -689,9 +707,9 @@ publication after successful promotion. Failed, skipped or cancelled promotion
 must never publish a candidate's artifact. Confirm both jobs succeed, then open
 the deployed site and check the changed content before declaring publication proven.
 
-Rerun a failed publication job while its validated artifact is available. The
-`github-pages` artifact is kept for 14 days, so a batch completed by a later re-run
-of a lost job can still publish. GitHub
+Rerun a failed publication job while its validated artifact is available. Check the artifact's actual expiry. The
+[14-day retention change](https://github.com/The-Ludus-Project/Ludus/pull/4246)
+applies to new uploads once the trusted workflow includes it. GitHub
 [reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 use the original workflow revision; a coordinator repair therefore needs promotion
 and a later batch to verify its new behavior. To rebuild and publish the current
@@ -897,8 +915,9 @@ met only in the batch, even when that test took a fraction of a second. Batch
 0.06 s, and it failed on every platform.
 
 `config/pull_request_tests.txt` lists the unit and Editor CTest entries that
-finished in under a second in the batch's Linux Editor job: 98 entries, about 7 s
-together. Its **Run quick unit and Editor tests** step runs them on every tier,
+were selected for short runtimes in the batch's Linux Editor job.
+Use the file for current membership and CTest output for observed cost.
+The **Run quick unit and Editor tests** step runs them on every tier,
 right after the generated-source check, with `--tests-from-file` and a `--timeout`
 of 120 s for entries that declare none. The batch's full unit and Editor run passes
 `--exclude-from-file` with the same list, so each test still runs once there.
