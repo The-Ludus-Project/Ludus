@@ -1,6 +1,6 @@
 #pragma once
 
-#include "human_body_model.h"
+#include "human_body_cook.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -171,12 +171,18 @@ void RankFaceContributions(const FaceModel& model,
 /// Parsed inputs shared by the face cook, transient poses and the H3 appearance cook.
 struct FaceInputs final
 {
-    FamilyModel Family;
+    BodyRequest Body;
+    bool HasBody = false;
     FaceModel Model;
     FaceValues Identity{};
 };
 
-/// Validate the family, face, targets and recipe of a face cook. Fills outReport on a domain failure.
+/// Read both recipes against one family without evaluating the surface before the cache lookup.
+GenerationStatus
+TryReadFacePlan(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept;
+/// Bind facial features and offsets to the H1 geometry, taking ownership of its points.
+GenerationStatus TryBindFace(BodySurface&& surface, FaceModel& inoutModel) noexcept;
+/// Validate and reconstruct the model for a transient pose or a downstream consumer of an accepted identity.
 GenerationStatus
 TryReadFaceInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept;
 /// SHA-256 of positions encoded like the family's positionsSha256; zero on allocation failure.

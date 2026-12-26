@@ -602,7 +602,7 @@ ConnectLibrary(BorrowedView<const HumanHairFile> files, HairInputs& inoutParsed,
 
 bool IsAuthoredFor(const HairModel& model, const FaceInputs& face, const SurfaceModel& surface) noexcept
 {
-    return model.Family.View() == face.Family.Family && model.FamilyRevision == face.Family.Revision &&
+    return model.Family.View() == face.Body.Family.Family && model.FamilyRevision == face.Body.Family.Revision &&
            model.Face.View() == face.Model.Face.View() && model.FaceRevision == face.Model.Revision &&
            model.Surface.View() == surface.Surface.View() && model.SurfaceRevision == surface.Revision &&
            model.SurfaceLayout == surface.Layout;

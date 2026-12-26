@@ -579,7 +579,7 @@ GenerationStatus TryReadSurface(Input surface,
     {
         return status;
     }
-    if (outModel.Family.View() != face.Family.Family || outModel.FamilyRevision != face.Family.Revision ||
+    if (outModel.Family.View() != face.Body.Family.Family || outModel.FamilyRevision != face.Body.Family.Revision ||
         outModel.Face.View() != face.Model.Face.View() || outModel.FaceRevision != face.Model.Revision ||
         outModel.Topology != face.Model.Topology)
     {
