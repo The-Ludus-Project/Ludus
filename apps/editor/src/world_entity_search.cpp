@@ -9,6 +9,7 @@
 #include "internal/world_aperture.h"
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_virtual_detector.h"
 #include "internal/world_visibility.h"
 
 #include <QAction>
@@ -326,7 +327,8 @@ WorldEntityKind GetWorldEntityKind(const QJsonObject& entity)
     }
     if (components.contains(GetGiProbeVolumeComponentId()) == true ||
         components.contains(GetApertureComponentId()) == true ||
-        components.contains(GetAbsorbingMediumComponentId()) == true)
+        components.contains(GetAbsorbingMediumComponentId()) == true ||
+        components.contains(GetVirtualDetectorComponentId()) == true)
     {
         return WorldEntityKind::Volume;
     }

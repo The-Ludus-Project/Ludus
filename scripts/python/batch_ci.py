@@ -6,6 +6,7 @@ import argparse
 import base64
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+import http.client
 import json
 import os
 from pathlib import Path
@@ -148,7 +149,9 @@ class GitHub:
                 if error.code not in TRANSIENT_HTTP_STATUSES or attempt == attempts:
                     raise BatchError(f"GitHub {method} {path} failed with HTTP {error.code}.") from None
                 reason = f"HTTP {error.code}"
-            except (urllib.error.URLError, TimeoutError) as error:
+            except (OSError, http.client.HTTPException) as error:
+                # urllib wraps only a failure to send in URLError. A connection that closes
+                # before or during the answer raises http.client's own errors.
                 if attempt == attempts:
                     raise BatchError(f"GitHub {method} {path} failed: {error}.") from None
                 reason = str(error)

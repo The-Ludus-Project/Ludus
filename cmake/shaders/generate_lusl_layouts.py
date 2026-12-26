@@ -13,6 +13,7 @@ OWNERS = (
     (Path('modules/content/scene_format/include/ludus/content/scene_format/material_program.h'), ()),
     (Path('modules/content/scene_format/include/ludus/content/scene_format/terrain_layer_layout.h'), ()),
     (RENDERER_HEADERS / 'scene_query_layout.h', ()),
+    (RENDERER_HEADERS / 'virtual_detector_layout.h', ()),
     (RENDERER_SHADERS / 'ltc_table_layout.h', ()),
     (RENDERER_SHADERS / 'geometry_sampling_layout.h', ()),
     (RENDERER_SHADERS / 'metropolis_layout.h', ()),

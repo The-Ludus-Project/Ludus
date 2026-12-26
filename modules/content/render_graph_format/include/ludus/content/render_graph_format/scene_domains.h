@@ -29,7 +29,7 @@ enum class SceneClass : foundation::uint32
     Opaque,      ///< Solid triangles.
     Masked,      ///< Triangles with an authored coverage function.
     Transparent, ///< Blended triangles.
-    Analytic,    ///< Spheres and unbounded planes.
+    Analytic,    ///< Spheres, unbounded planes and half-planes.
     Voxel,       ///< Cells of placed voxel grids.
     Field,       ///< Bounded signed-distance fields. No feature model exists, so no word names it for Boundary.
 };

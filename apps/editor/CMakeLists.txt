@@ -272,6 +272,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources src/internal/render_graph_preview.h src/render_graph_preview.cpp
          src/internal/render_graph_world_members.h src/render_graph_world_members.cpp
          src/internal/render_graph_result_reader.h src/render_graph_result_reader.cpp
+         src/internal/graph_buffer_reader.h src/graph_buffer_reader.cpp
         src/internal/graph_preview_size.h src/graph_preview_size.cpp
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
         src/internal/viewport_raster_capture.h src/viewport_raster_capture.cpp
@@ -418,6 +419,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_visibility.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_detector.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"
@@ -469,6 +471,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/render.preview.json"
@@ -505,7 +508,7 @@ function(ludus_editor_add_default_render_graph target)
         FILES "${restir_template}/library.lurender.json" "${restir_template}/main.lushader.json.in"
               ${restir_template_shaders})
     foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
-            simple_compute_ray_tracing mixed_geometry veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
+            simple_compute_ray_tracing mixed_geometry virtual_detector veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         string(REPLACE "_" "-" template_identity "${template_directory}")
         set(visibility_template "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/${template_directory}")
@@ -1129,6 +1132,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
     src/world_aperture.cpp
+    src/internal/world_virtual_detector.h
+    src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h
     src/world_absorbing_medium.cpp
     src/internal/world_demo_support.h
@@ -1266,6 +1271,7 @@ target_link_libraries(ludus_editor_application
         Ludus::Resources
         Ludus::FoundationParsingJson
         Ludus::Platform
+        Ludus::Input
         # Scene import, save and assembly run in process (no Python scene backend),
         # including the browser Editor's MEMFS copies.
         Ludus::SceneCook
@@ -1332,6 +1338,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/wave_power_scene.cpp
         src/wave_power_view.cpp
         src/internal/wave_power.h
+        src/detector_measurement.cpp
+        src/detector_view.cpp
+        src/internal/detector_measurement.h
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
         src/internal/reference_power_view.h
@@ -1501,12 +1510,14 @@ if(NOT EMSCRIPTEN)
     list(APPEND editor_application_objects ludus_editor_ui_settings)
     ludus_editor_add_objects(ludus_editor_biome
         src/internal/biome_workflow.h src/biome_workflow.cpp
+        src/internal/environment_graph_document.h src/environment_graph_document.cpp
+        src/internal/environment_graph.h src/environment_graph.cpp
         src/internal/habitat_planning.h src/habitat_planning.cpp
         src/internal/habitat_report.h src/habitat_report.cpp
         src/internal/habitat_map_view.h src/habitat_map_view.cpp
         src/internal/habitat_workflow.h src/habitat_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers
-        Ludus::FoundationMath ludus_editor_biome_files)
+        Ludus::FoundationMath Ludus::FoundationParsingJson ludus_editor_biome_files)
     list(APPEND editor_application_objects ludus_editor_biome)
     target_sources(ludus_editor_application PRIVATE src/main_window_habitat.cpp)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::ProceduralBiome)
@@ -1719,6 +1730,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # (88% of 180 s) in batch 45442382423.
         set(graph_configuration_timeout 300)
     endif()
+    if(APPLE AND LUDUS_ENABLE_ASAN)
+        # With four Editor shards the slowest took 428 s on hosted macOS (batch 51922793372) and passed
+        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. Halve the
+        # cases per shard and keep declaration order.
+        set(editor_shard_count 8)
+    endif()
     if(WIN32 AND LUDUS_ENABLE_ASAN)
         # The instrumented content scan took 57 seconds on the hosted runner;
         # keep the process deadlines distinct from the tests' own assertions.
@@ -1877,7 +1894,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}")
     endif()
     if(TARGET ludus_editor_biome)
-        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp tests/habitat_workflow_tests.cpp
+            tests/environment_graph_tests.cpp)
         target_include_directories(ludus_editor_biome_tests PRIVATE src)
         target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
             LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
@@ -1970,6 +1988,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_aperture_tests.cpp
         tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
+        tests/world_virtual_detector_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
         tests/material_inspection_tests.cpp
@@ -2041,6 +2060,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/project_setup_dialog_tests.cpp
         tests/first_person_starter_tests.cpp
         tests/first_play_fixture_tests.cpp
+        tests/first_play_study_tests.cpp
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp
@@ -2404,6 +2424,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${mixed_declared_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_MIXED_GEOMETRY_DECLARED_FIXTURE=\"${editor_mixed_geometry_declared_RUNTIME_PACKAGE}\"")
+        # The World's virtual detector, measured by its graph and compared in the Detector tab (#3689).
+        set(virtual_detector_staged "${CMAKE_CURRENT_BINARY_DIR}/virtual-detector-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector" "${virtual_detector_staged}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_virtual_detector
+            MANIFEST "${virtual_detector_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_VIRTUAL_DETECTOR_FIXTURE=\"${editor_virtual_detector_RUNTIME_PACKAGE}\"")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
@@ -2667,9 +2694,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "[reference-compute][skin-bust]" --durations yes)
         add_test(NAME ludus_editor_reference_aperture_power COMMAND ludus_editor_tests
             "[reference-compute][aperture]" --durations yes)
+        add_test(NAME ludus_editor_reference_virtual_detector COMMAND ludus_editor_tests
+            "[reference-compute][virtual-detector]" --durations yes)
         set_tests_properties(ludus_editor_reference_emissive_patches ludus_editor_reference_oracle_parity
             ludus_editor_reference_sample_presets ludus_editor_reference_project_provider
             ludus_editor_reference_skin_bust ludus_editor_reference_aperture_power
+            ludus_editor_reference_virtual_detector
             PROPERTIES LABELS "unit;editor;gpu" TIMEOUT "${editor_reference_case_timeout}" SKIP_RETURN_CODE 4
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()

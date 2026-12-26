@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
+#include "internal/world_virtual_detector.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -1067,27 +1068,8 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
     }
     return result;
 }
-void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
+void ViewportObjectInteraction::appendOutlineSegments(ViewportObjectOverlay& inoutOverlay)
 {
-    const RenderScene& scene = mPreviewOrNull->Scene();
-    mOutlineSegments.Clear();
-    const math::Affine3 placementToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
-    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
-    {
-        if (surface.Id == mSelected && mPlacement.isEmpty() == false &&
-            AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
-        {
-            return;
-        }
-    }
-    for (const PreviewField& field : scene.DistanceFields)
-    {
-        if (field.Id == mSelected && mPlacement.isEmpty() == false &&
-            AppendFieldOutline(field.Instance, placementToWorld, mWorldToClip, mOutlineSegments) == false)
-        {
-            return;
-        }
-    }
     for (const SilhouetteSegment& segment : mOutlineSegments)
     {
         QLineF linePixel;
@@ -1095,6 +1077,50 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
         {
             inoutOverlay.OutlineLinesPixel.Add(linePixel);
         }
+    }
+}
+void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverlay& inoutOverlay)
+{
+    const RenderScene& scene = mPreviewOrNull->Scene();
+    const math::Affine3 placementToWorld = makeTransform(mDragTarget.IsValid() == true ? mCandidate : mPlacement);
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (surface.Id != mSelected || mPlacement.isEmpty() == true)
+        {
+            continue;
+        }
+        mOutlineSegments.Clear();
+        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
+    }
+    for (const PreviewField& field : scene.DistanceFields)
+    {
+        if (field.Id != mSelected || mPlacement.isEmpty() == true)
+        {
+            continue;
+        }
+        mOutlineSegments.Clear();
+        if (AppendFieldOutline(field.Instance, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
+    }
+    if (scene.Detector.IsPresent() == true && scene.Detector.Id == mSelected && mPlacement.isEmpty() == false)
+    {
+        mOutlineSegments.Clear();
+        if (AppendVirtualDetectorOutline(scene.Detector.WindowWidth,
+                                         scene.Detector.WindowHeight,
+                                         placementToWorld,
+                                         mWorldToClip,
+                                         mOutlineSegments) == false)
+        {
+            return;
+        }
+        appendOutlineSegments(inoutOverlay);
     }
     if (IsDragging() == true || mAnalyticSurfacePick.Id.isEmpty() == true || mAnalyticSurfacePick.Id != mSelected ||
         mAnalyticSurfacePickIdentity != scene.Identity)

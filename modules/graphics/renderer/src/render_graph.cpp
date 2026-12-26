@@ -4706,6 +4706,20 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
+        if (state.Programs.HasHalfPlaneQueries == false && isAnalyticExcluded == false)
+        {
+            for (const AnalyticSurface& surface : sceneInputsOrNull->AnalyticSurfaces)
+            {
+                if (surface.Kind == AnalyticSurfaceKind::HalfPlane)
+                {
+                    state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
+                    state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::StaleProvider;
+                    state.Report.SceneDiagnostics.ErrorSourceId = surface.SourceId;
+                    outReport = state.Report;
+                    return Status::Unsupported;
+                }
+            }
+        }
     }
     if (sceneInputsOrNull != nullptr && hasRayPasses == true && sceneInputsOrNull->Fields.IsEmpty() == false &&
         state.Programs.HasFieldQueries == false && isFieldExcluded == false)
@@ -5076,6 +5090,14 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         rayScene.Inputs = state.WorldTables.GetInputs();
         rayScene.AtmosphereSkyTable = state.WorldTables.GetSkyTable();
         rayScene.AerialPerspectiveTable = state.WorldTables.GetAerialPerspectiveTable();
+    }
+    // A detector measures the whole scene. Without a class that has members its field would be another scene's, so it
+    // stays unmeasured and its records Unwritten.
+    if ((isAnalyticExcluded == true && rayScene.Inputs.AnalyticSurfaces.IsEmpty() == false) ||
+        (isVoxelExcluded == true && rayScene.Inputs.Voxels.IsEmpty() == false) ||
+        (isFieldExcluded == true && rayScene.Inputs.Fields.IsEmpty() == false))
+    {
+        rayScene.Inputs.DetectorOrNull = nullptr;
     }
     if (isAnalyticExcluded == true)
     {

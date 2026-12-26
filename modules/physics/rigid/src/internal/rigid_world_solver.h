@@ -129,7 +129,7 @@ struct FrictionBasis final
 
 /// @brief The serial contact solver of RigidWorld, kept out of the public header.
 ///
-/// The phase drivers (Plan, Prepare, WarmStart, SolvePass, ApplyRestitution, Finish) traverse manifolds in a fixed
+/// The phase drivers (Plan, Prepare, BeginSubstep, SolvePass, ApplyRestitution, Finish) traverse manifolds in a fixed
 /// serial order; the per-manifold kernels do the row math. A benchmark may call the kernels in another order.
 class RigidWorldSolver final
 {
@@ -163,8 +163,8 @@ public:
     /// Prepare every row after Commit: materials, friction bases, anchors, effective masses and warm-start values.
     static void Prepare(RigidWorld& inoutWorld) noexcept;
 
-    /// Apply every point's accumulated impulses: the start of each substep.
-    static void WarmStart(RigidWorld& inoutWorld) noexcept;
+    /// Warm start each island and return the number of extra contact passes run for coupled impacts.
+    [[nodiscard]] static usize BeginSubstep(RigidWorld& inoutWorld) noexcept;
 
     /// One solve (`shouldUseBias`) or relaxation pass over every manifold.
     static void SolvePass(RigidWorld& inoutWorld, bool shouldUseBias) noexcept;

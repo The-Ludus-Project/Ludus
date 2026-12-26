@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import http.client
 import json
 import os
 import re
@@ -373,6 +374,25 @@ class GitHubTests(unittest.TestCase):
             self.assertEqual(client.request("actions/runs/1/jobs"), jobs)
         self.assertEqual(request.call_count, batch_ci.MAX_READ_ATTEMPTS)
         self.assertEqual(delays, [batch_ci.READ_RETRY_DELAY_SECONDS * attempt for attempt in (1, 2, 3)])
+
+    def test_a_connection_closed_before_or_during_the_answer_is_retried(self):
+        # Batch 51922793372 lost its watcher to the first of these.
+        truncated = mock.MagicMock()
+        truncated.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"{", 10)
+        reset = mock.MagicMock()
+        reset.__enter__.return_value.read.side_effect = ConnectionResetError("reset by peer")
+        closed = http.client.RemoteDisconnected("Remote end closed connection without response")
+        client = batch_ci.GitHub("example/engine", "test-token", sleep=lambda seconds: None)
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=[closed, truncated, reset, self.respond_with({"jobs": []})]) as request:
+            self.assertEqual(client.request("actions/runs/1/jobs"), {"jobs": []})
+        self.assertEqual(request.call_count, 4)
+        # Without an answer the caller gets the error it handles, and a write is sent once.
+        for method, attempts in (("GET", batch_ci.MAX_READ_ATTEMPTS), ("POST", 1)):
+            with self.subTest(method=method), mock.patch("urllib.request.urlopen", side_effect=closed) as request:
+                with self.assertRaisesRegex(batch_ci.BatchError, "Remote end closed"):
+                    client.request("actions/jobs/1/rerun", method=method)
+                self.assertEqual(request.call_count, attempts)
 
     def test_reads_stop_after_bounded_attempts(self):
         delays = []

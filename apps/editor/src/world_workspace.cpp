@@ -1460,6 +1460,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Distance Field"),
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
+                                  QStringLiteral("Analytic Half-Plane"),
                                   QStringLiteral("Point Light"),
                                   QStringLiteral("Spot Light"),
                                   QStringLiteral("Directional Light"),
@@ -1469,10 +1470,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("GI Probe Volume"),
                                   QStringLiteral("First Person Player"),
                                   QStringLiteral("Aperture Slit"),
-                                  QStringLiteral("Absorbing Medium")})
+                                  QStringLiteral("Absorbing Medium"),
+                                  QStringLiteral("Virtual Detector")})
     {
         QAction* action = objectMenu->addAction(preset);
-        action->setObjectName(QStringLiteral("worldCreate") + QString(preset).remove(QLatin1Char(' ')));
+        action->setObjectName(QStringLiteral("worldCreate") +
+                              QString(preset).remove(QLatin1Char(' ')).remove(QLatin1Char('-')));
         connect(objectMenu, &QMenu::aboutToShow, action, [this, action]() {
             action->setEnabled(mAddEntity->isEnabled() == true && IsBuiltInWorld(Document_) == true);
             // No tooltip: a tip beside the open menu would cover the viewport. The status line says it instead.

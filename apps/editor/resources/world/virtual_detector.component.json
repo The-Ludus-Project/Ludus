@@ -1,0 +1,88 @@
+{
+  "id": "virtualDetector",
+  "label": "Virtual Detector",
+  "help": "A passive window that measures the field of one light behind analytic half-planes. The Transform places its centre, its local X and Y axes are the columns and rows, and its scale multiplies the window size. Read it in Reference capture → Detector, or draw it with the Virtual detector graph. It neither blocks light nor appears in raster graphs or Play.",
+  "required": false,
+  "properties": [
+    {
+      "id": "enabled",
+      "label": "Enabled",
+      "type": "boolean",
+      "default": true,
+      "help": "Measure this detector.",
+      "unit": ""
+    },
+    {
+      "id": "width",
+      "label": "Width",
+      "type": "number",
+      "default": 1.2,
+      "help": "Window size along local X, before the Transform scale.",
+      "unit": "m",
+      "min": 0.000000001,
+      "max": 1000000
+    },
+    {
+      "id": "height",
+      "label": "Height",
+      "type": "number",
+      "default": 0.3,
+      "help": "Window size along local Y, before the Transform scale.",
+      "unit": "m",
+      "min": 0.000000001,
+      "max": 1000000
+    },
+    {
+      "id": "columns",
+      "label": "Columns",
+      "type": "integer",
+      "default": 128,
+      "help": "Cells along local X. Columns × Rows is at most 16384.",
+      "unit": "",
+      "min": 1,
+      "max": 16384
+    },
+    {
+      "id": "rows",
+      "label": "Rows",
+      "type": "integer",
+      "default": 32,
+      "help": "Cells along local Y. Columns × Rows is at most 16384.",
+      "unit": "",
+      "min": 1,
+      "max": 16384
+    },
+    {
+      "id": "footprint",
+      "label": "Footprint samples",
+      "type": "integer",
+      "default": 1,
+      "help": "Samples along each side of a cell. 1 measures the power at the cell's centre; N averages the power of N × N points over the cell's area. All cells together take at most 65536 samples.",
+      "unit": "",
+      "min": 1,
+      "max": 4
+    },
+    {
+      "id": "wavelength",
+      "label": "Wavelength",
+      "type": "number",
+      "default": 0.005,
+      "help": "Wavelength of the measured field.",
+      "unit": "m",
+      "min": 0.000000001,
+      "max": 1000
+    },
+    {
+      "id": "geometry",
+      "label": "Other geometry",
+      "type": "enum",
+      "choices": [
+        "reject",
+        "blockOnly"
+      ],
+      "default": "reject",
+      "help": "Treatment of a path that meets a mesh, sphere or plane, whose diffraction is not modelled. Reject: the cell is unresolved. Block Only: the path is blocked and the missing edge field is marked.",
+      "unit": ""
+    }
+  ]
+}

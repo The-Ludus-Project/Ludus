@@ -251,8 +251,12 @@ TEST_CASE("Rendering Workspace opens, pins and returns to a nested shader stage 
     QDockWidget& libraryDock = Find<QDockWidget>(window, QStringLiteral("algorithmLibraryDock"));
     CHECK(libraryDock.isVisible() == true);
     RenderGraphProviderLibraryWindow& library = Find<RenderGraphProviderLibraryWindow>(libraryDock, QString());
-    // This window has no render-graph tool, so the library says so instead of listing nothing.
-    CHECK(library.GetStatus().contains(QStringLiteral("Repair project setup")) == true);
+    // This window has no render-graph tool, so the library says so instead of listing nothing. A draft change
+    // while the library opens delays its first read, so wait for the message.
+    const bool hasSetupMessage = QTest::qWaitFor(
+        [&library]() { return library.GetStatus().contains(QStringLiteral("Repair project setup")) == true; });
+    INFO("library status: " << library.GetStatus().toStdString());
+    CHECK(hasSetupMessage == true);
     CHECK(library.BindCurrent() == false);
     Capture(window, QStringLiteral("rw3-algorithm-library"));
 }

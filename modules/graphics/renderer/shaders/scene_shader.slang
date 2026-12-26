@@ -34,6 +34,7 @@
 // The spectral camera of the spectral templates and the wave-tracing template's spectral profile.
 // Scalar optical connections share this immutable scene and its fixed-mip material coverage.
 // Checked diffraction points on mesh edges, built on the UTD edge helpers above.
+// The virtual detector: the measured field of one coherent source behind the scene's analytic half-planes.
 // Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
 // Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
@@ -153,6 +154,7 @@ uint SampleSceneWeightedIndex(inout RayQueryContext queries, in float4 weights)
 #include "wave_connection.slang"
 #include "scene_edge_hit.slang"
 #include "scene_edge_visibility.slang"
+#include "scene_detector.slang"
 /// Atomically update a component of a writable graph word and return its prior value.
 /// The caller checks the word index and supplies a component in [0, 4).
 void CompareExchangeGraphWord(RWStructuredBuffer<uint4> words,
@@ -2788,11 +2790,11 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 #line 2956 "scene_shader.lusl"
     return (material.IsValid == true) && ((material.Model == MaterialModel::Conductor) || (material.Model == MaterialModel::AnisotropicMetal));
 }
-#line 2972 "scene_shader.lusl"
+#line 2976 "scene_shader.lusl"
 static const float SCENE_DIELECTRIC_REFLECTANCE = 0.04f;
-#line 2974 "scene_shader.lusl"
-static const float SCENE_CHANNEL_MEAN_WEIGHT = 1.0f / 3.0f;
 #line 2978 "scene_shader.lusl"
+static const float SCENE_CHANNEL_MEAN_WEIGHT = 1.0f / 3.0f;
+#line 2982 "scene_shader.lusl"
 float2 GetStandardBsdfWaveIndex(MaterialSample material, float wavelengthNanometers)
 {
     if (HasRoughConductorLobe(material.Model) == true)
@@ -2800,13 +2802,13 @@ float2 GetStandardBsdfWaveIndex(MaterialSample material, float wavelengthNanomet
         return SelectConductorSpectrumIndex(material.IndexSpectrum, wavelengthNanometers, material.Eta, material.K);
     }
     float3 reflectance = (material.Model == MaterialModel::AnisotropicMetal) ? material.BaseColor : ((SCENE_DIELECTRIC_REFLECTANCE * (1.0f - material.Metallic)) + (material.BaseColor * material.Metallic));
-#line 2988 "scene_shader.lusl"
+#line 2992 "scene_shader.lusl"
     return ConvertWaveReflectanceToIndex(dot(reflectance, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
 }
-#line 2994 "scene_shader.lusl"
+#line 2998 "scene_shader.lusl"
 void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, float3 value, float wavelengthNanometers)
 {
-#line 3001 "scene_shader.lusl"
+#line 3005 "scene_shader.lusl"
     float3 halfWorld = NormalizeOrZero(viewDirectionWorld + lightDirectionWorld);
     float4 mueller = float4(1.0f, 0.0f, 1.0f, 0.0f);
     float weight = 0.0f;
@@ -2819,36 +2821,36 @@ void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState, 
         weight = dot(lobe, float3(1.0f)) / total;
         mueller = MakeWaveConductorMueller(dot(viewDirectionWorld, halfWorld), GetStandardBsdfWaveIndex(material, wavelengthNanometers));
     }
-#line 3014 "scene_shader.lusl"
+#line 3018 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -lightDirectionWorld, halfWorld, mueller, weight);
 }
-#line 3017 "scene_shader.lusl"
+#line 3021 "scene_shader.lusl"
 void ScatterStandardBsdfPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 lightDirectionWorld, float3 value)
 {
-#line 3023 "scene_shader.lusl"
+#line 3027 "scene_shader.lusl"
     ScatterStandardBsdfSpectralPolarization(inoutState, material, viewDirectionWorld, lightDirectionWorld, value, 0.0f);
 }
-#line 3028 "scene_shader.lusl"
+#line 3032 "scene_shader.lusl"
 void ScatterDielectricPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 sampledDirectionWorld, float wavelengthNanometers)
 {
-#line 3034 "scene_shader.lusl"
+#line 3038 "scene_shader.lusl"
     float3 normalWorld = OrientDielectricNormal(material, viewDirectionWorld);
     float4 mueller = MakeWaveDielectricMueller(dot(normalWorld, viewDirectionWorld), GetDielectricIndex(material, wavelengthNanometers), material.Model == MaterialModel::ThinDielectric, dot(material.ShadingNormalWorld, viewDirectionWorld) < 0.0f, dot(normalWorld, sampledDirectionWorld) > 0.0f);
-#line 3040 "scene_shader.lusl"
+#line 3044 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, normalWorld, mueller, 1.0f);
 }
-#line 3045 "scene_shader.lusl"
+#line 3049 "scene_shader.lusl"
 void ScatterSmoothConductorPolarization(inout WavePolarization inoutState, MaterialSample material, float3 viewDirectionWorld, float3 sampledDirectionWorld, float wavelengthNanometers)
 {
-#line 3051 "scene_shader.lusl"
+#line 3055 "scene_shader.lusl"
     float4 mueller = MakeWaveConductorMueller(dot(material.ShadingNormalWorld, viewDirectionWorld), GetStandardBsdfWaveIndex(material, wavelengthNanometers));
-#line 3053 "scene_shader.lusl"
+#line 3057 "scene_shader.lusl"
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, material.ShadingNormalWorld, mueller, 1.0f);
 }
-#line 3062 "scene_shader.lusl"
+#line 3066 "scene_shader.lusl"
 bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, IncidentLightSample light, out WaveConnectionChain outChain)
 {
-#line 3067 "scene_shader.lusl"
+#line 3071 "scene_shader.lusl"
 #if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
     outChain = LudusSceneShaderZero18();
 #else
@@ -2859,7 +2861,7 @@ bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, Inci
         return false;
     }
     float3 centroidWorld = ((PositionWorld(light.TriangleIndex, float2(0.0f, 0.0f)) + PositionWorld(light.TriangleIndex, float2(1.0f, 0.0f))) + PositionWorld(light.TriangleIndex, float2(0.0f, 1.0f))) * WAVE_SAMPLING_CENTROID_WEIGHT;
-#line 3076 "scene_shader.lusl"
+#line 3080 "scene_shader.lusl"
     float3 towardWorld = NormalizeOrZero(centroidWorld - receiver.PositionWorld);
     Ray shadow = SpawnSurfaceRay(receiver, towardWorld, 0.0f);
     float3 sourceWorld = OffsetPositionWorld(centroidWorld, light.TriangleIndex, -towardWorld);
@@ -2872,10 +2874,10 @@ bool TryMakeWaveSamplingConnection(SceneContext scene, SurfaceHit receiver, Inci
     outChain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
     return true;
 }
-#line 3091 "scene_shader.lusl"
+#line 3095 "scene_shader.lusl"
 WaveSamplingModel MakeWaveTriangleSamplingModel(SceneContext scene, uint triangleIndex, WaveSamplingTerms terms, float wavelengthWorld)
 {
-#line 3094 "scene_shader.lusl"
+#line 3098 "scene_shader.lusl"
     if (triangleIndex == SCENE_INVALID_INDEX)
     {
         return MakeClassicalWaveSamplingModel();

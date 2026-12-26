@@ -229,7 +229,7 @@ existing cooks. These examples show where to change a result.
 | Populate slopes and valleys | Material, foliage and rock composition [EG3](https://github.com/The-Ludus-Project/Ludus/issues/3461), water and bank constraints [EG4](https://github.com/The-Ludus-Project/Ludus/issues/3462) |
 | Choose a season and inspect the weather | [Generated seasonal climates](../modules/gameplay/weather.md#generate-a-seasonal-climate) ([EG5](https://github.com/The-Ludus-Project/Ludus/issues/3463)) and winter surface response [EG9](https://github.com/The-Ludus-Project/Ludus/issues/3467) |
 | Change the terrain under a hand-edited clearing | Coordinated regeneration [EG6](https://github.com/The-Ludus-Project/Ludus/issues/3464) and an inspectable preview [EG8](https://github.com/The-Ludus-Project/Ludus/issues/3466) |
-| Reuse a custom rule or refine a single area | Recipe graph [EG7](https://github.com/The-Ludus-Project/Ludus/issues/3465) and integrated viewport editing [LA2](https://github.com/The-Ludus-Project/Ludus/issues/3473) |
+| Reuse a custom rule or refine a single area | [Recipe graph](environment-generation.md#edit-a-biome-recipe-as-a-graph) [EG7](https://github.com/The-Ludus-Project/Ludus/issues/3465) and integrated viewport editing [LA2](https://github.com/The-Ludus-Project/Ludus/issues/3473) |
 
 In the viewport keep the current camera, selected area and undo history when
 switching among sculpt, materials, foliage, water and environment controls.

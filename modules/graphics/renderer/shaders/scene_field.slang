@@ -95,7 +95,7 @@ uint3 LoadSceneFieldDirectory(SceneContext scene)
         return uint3(0u);
     }
     uint voxels = analytic.w + (analytic.z * 8u);
-    uint offset = asuint(SceneValue(voxels)[2u]);
+    uint offset = asuint(SceneValue(voxels)[3u]);
     if (offset == 0u)
     {
         return uint3(0u);

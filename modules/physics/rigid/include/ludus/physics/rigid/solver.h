@@ -50,6 +50,9 @@ inline constexpr float64 DEFAULT_RESTITUTION_THRESHOLD_METERS_PER_SECOND = 1.0;
 /// Default solve iterations per substep.
 inline constexpr uint32 DEFAULT_SOLVER_ITERATION_COUNT = 1;
 
+/// Minimum biased contact passes per substep for an island with multiple incoming impacts.
+inline constexpr uint32 MIN_IMPACT_SOLVE_PASSES = 4;
+
 /// Default relaxation iterations per substep.
 inline constexpr uint32 DEFAULT_RELAX_ITERATION_COUNT = 1;
 
@@ -100,6 +103,8 @@ struct ContactSolverSettings final
 {
     ContactResponse Response = ContactResponse::Solve; ///< Whether contacts push bodies apart.
     /// Solve iterations per substep, with the soft position bias, in [1, MAX_SOLVER_ITERATION_COUNT].
+    /// Islands with multiple closing manifolds without cached support get at least MIN_IMPACT_SOLVE_PASSES
+    /// contact passes per substep for that tick. Joint and relaxation counts are unchanged.
     uint32 IterationCount = DEFAULT_SOLVER_ITERATION_COUNT;
     /// Relaxation iterations per substep, without the bias, in [1, MAX_SOLVER_ITERATION_COUNT]. They remove the
     /// velocity the bias added, so pushed-apart bodies do not keep flying apart.
@@ -153,5 +158,7 @@ struct SolverDiagnostics final
     float64 RmsFrictionResidualNewtonSeconds = 0.0; ///< Root mean square of friction-row residuals.
     usize RowHighWater = 0;    ///< Largest row count any tick needed since initialization, including failed ones.
     usize IslandHighWater = 0; ///< Largest island count any tick needed since initialization, including failed ones.
+    /// Additional biased contact passes summed over impact islands and substeps of this tick.
+    usize ExtraImpactPassCount = 0;
 };
 } // namespace ludus::physics::rigid

@@ -12,13 +12,15 @@
 // Representation tags of a ScenePrimitive. Zero names no primitive: a miss, a failure or an unwritten record.
 #define LUDUS_SCENE_PRIMITIVE_KIND_NONE 0U
 #define LUDUS_SCENE_PRIMITIVE_KIND_TRIANGLE 1U
-// Analytic surfaces (AnalyticSurfaceKind): the unit sphere and the unbounded plane z = 0 of a shape's local space.
+// Analytic surfaces (AnalyticSurfaceKind): the unit sphere, the unbounded plane z = 0 and the half-plane z = 0, x >= 0
+// of a shape's local space.
 #define LUDUS_SCENE_PRIMITIVE_KIND_SPHERE 2U
 #define LUDUS_SCENE_PRIMITIVE_KIND_PLANE 3U
 // One occupied cell, indexed X fastest within the grid instance.
 #define LUDUS_SCENE_PRIMITIVE_KIND_VOXEL 4U
+#define LUDUS_SCENE_PRIMITIVE_KIND_HALF_PLANE 5U
 // A bounded signed-distance field (BoundedField), marched within a finite step budget.
-#define LUDUS_SCENE_PRIMITIVE_KIND_FIELD 5U
+#define LUDUS_SCENE_PRIMITIVE_KIND_FIELD 6U
 
 // Grid descriptor in float4 words, followed by packed groups of four node indices.
 #define LUDUS_VOXEL_GRID_WORDS 6U
@@ -36,9 +38,10 @@
 #define LUDUS_VOXEL_EDGE 4U
 // Scalar node entries in each float4.
 #define LUDUS_VOXEL_LANES 4U
-// Component of the voxel directory's first word (count, first instance) that holds the relative offset of the field
-// directory; zero for a scene without fields. The field directory starts with its own count and first instance.
-#define LUDUS_FIELD_DIRECTORY_COMPONENT 2U
+// Component of the voxel directory's first word (count, first instance, detector offset) that holds the relative offset
+// of the field directory; zero for a scene without fields. LUDUS_DETECTOR_DIRECTORY_COMPONENT holds the detector's. The
+// field directory starts with its own count and first instance.
+#define LUDUS_FIELD_DIRECTORY_COMPONENT 3U
 
 // Field descriptor in float4 words: three rows of the linear world-to-field map with the half extents in w, three rows
 // of the field-to-world map with the world origin in w, then the scalar and identity words below.
@@ -60,7 +63,7 @@
 // SceneContext.Representations bits: the representations a pass's query view admits. A v1 (triangle-only)
 // query rejects a view with any other bit, and a v2 query rejects a bit none of the kernel's providers serves.
 #define LUDUS_SCENE_REPRESENTATION_TRIANGLES 1U
-// Analytic spheres and unbounded planes, admitted by the package's "Analytic" scene query provider.
+// Analytic spheres, unbounded planes and half-planes, admitted by the package's "Analytic" scene query provider.
 #define LUDUS_SCENE_REPRESENTATION_ANALYTIC 2U
 // Voxel provider bit of the scene query view.
 #define LUDUS_SCENE_REPRESENTATION_VOXEL 4U
@@ -74,15 +77,16 @@
 #define LUDUS_SCENE_HIT_CODEC_PLANE 3U
 // Cell coordinates and entered face in VoxelFace order.
 #define LUDUS_SCENE_HIT_CODEC_VOXEL 4U
+#define LUDUS_SCENE_HIT_CODEC_HALF_PLANE 5U
 // Position in the field's local space, in field units.
-#define LUDUS_SCENE_HIT_CODEC_FIELD 5U
+#define LUDUS_SCENE_HIT_CODEC_FIELD 6U
 // Revision of the record layout below; zero marks memory no producer wrote.
 #define LUDUS_SCENE_HIT_RECORD_REVISION 1U
 // uint4 words in one record and its size in bytes.
 #define LUDUS_SCENE_HIT_RECORD_WORDS 3U
 #define LUDUS_SCENE_HIT_RECORD_BYTES 48U
 // 32-bit payload words the v2 profile admits, and the words each codec uses: two barycentrics, a sphere's unit
-// local position, or a plane's local x and y.
+// local position, or a plane's or half-plane's local x and y.
 #define LUDUS_SCENE_HIT_PAYLOAD_CAPACITY 4U
 #define LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS 2U
 #define LUDUS_SCENE_HIT_SPHERE_PAYLOAD_WORDS 3U

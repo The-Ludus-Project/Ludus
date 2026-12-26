@@ -1,0 +1,235 @@
+{
+  "version": 2,
+  "id": "VirtualDetectorLibrary",
+  "default": "VirtualDetector",
+  "configurations": [
+    {
+      "id": "VirtualDetector",
+      "inputs": [
+        {
+          "id": "scene",
+          "type": "Scene"
+        },
+        {
+          "id": "view",
+          "type": "View"
+        },
+        {
+          "id": "color",
+          "type": "ColorTexture"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "color",
+          "type": "ColorTexture",
+          "source": "display.color",
+          "required": true
+        }
+      ],
+      "nodes": [
+        {
+          "id": "samples",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/detector_records.luslh",
+            "type": "DetectorSampleRecord",
+            "count": 65536
+          }
+        },
+        {
+          "id": "cells",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/detector_records.luslh",
+            "type": "DetectorCellRecord",
+            "count": 16384
+          }
+        },
+        {
+          "id": "measure",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "samples",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "samples",
+              "type": "Buffer",
+              "target": "samples",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "Measure"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "work_items": 65536,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "resolve",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "samples",
+              "type": "Buffer",
+              "required": true
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "samples",
+              "type": "Buffer",
+              "target": "samples",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "target": "cells",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "Resolve"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "work_items": 16384,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "display",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            },
+            {
+              "id": "cells",
+              "type": "Buffer",
+              "target": "cells",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "Display"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "dimensions": "ColorTarget",
+            "traversal": "ComputeBvh"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "input.scene",
+          "to": "measure.scene"
+        },
+        {
+          "from": "samples.buffer",
+          "to": "measure.samples"
+        },
+        {
+          "from": "input.scene",
+          "to": "resolve.scene"
+        },
+        {
+          "from": "measure.samples",
+          "to": "resolve.samples"
+        },
+        {
+          "from": "cells.buffer",
+          "to": "resolve.cells"
+        },
+        {
+          "from": "input.scene",
+          "to": "display.scene"
+        },
+        {
+          "from": "input.view",
+          "to": "display.view"
+        },
+        {
+          "from": "input.color",
+          "to": "display.color"
+        },
+        {
+          "from": "resolve.cells",
+          "to": "display.cells"
+        }
+      ]
+    }
+  ]
+}
