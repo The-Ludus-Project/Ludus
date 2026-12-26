@@ -366,6 +366,122 @@ void ComputeMain()
         self.assertEqual(over.returncode, 2)
         self.assertIn(f"at most {MAX_BYTE_ADDRESS_RECORDS} --byte-address-record names", over.stderr)
 
+    def test_style_chain_in_read_only_project(self):
+        self.write("Shaders/Water/Foam.lusl", "void Test(){return;}\n")
+        self.write(".clang-format", "---\nBasedOnStyle: LLVM\nColumnLimit: 140\nIndentWidth: 6\n"
+                   "SortIncludes: CaseSensitive\nAccessModifierOffset: -4\n"
+                   "AlignConsecutiveDeclarations: Consecutive\nFutureOption: true\n"
+                   "---\nLanguage: Java\nIndentWidth: 11\n---\nLanguage: Cpp\nIndentWidth: 4\n")
+        self.write("Shaders/.clang-format", "BasedOnStyle: InheritParentConfig\nBinPackArguments: false\n")
+        self.write("Shaders/.lusl-format", "BasedOnStyle: InheritClangFormat\nColumnLimit: 120\n"
+                   "Ludus:\n  Wrapping: {MaxAlignmentColumn: 74, PreferFewerLines: false}\n"
+                   "  Declarations: {LocalColumns: [Name, Assignment]}\n")
+        self.write("Shaders/Water/.lusl-format", "BasedOnStyle: InheritParentConfig\nIndentWidth: 2\n"
+                   "Ludus:\n  Wrapping:\n    PreferFewerLines: true\n  Declarations:\n    LocalColumns:\n      - Name\n")
+        source = "Shaders/Water/Foam.lusl"
+        files = list(self.root.rglob("*")) + [self.root]
+        before = {p: p.read_bytes() for p in files if p.is_file()}
+        try:
+            if sys.platform != "win32":
+                for path in files:
+                    path.chmod(0o555 if path.is_dir() else 0o444)
+            report = run("format", "--show-style", source, root=self.root)
+            self.assertEqual(report.returncode, 0, report.stderr)
+            self.assertIn(".clang-format:8: FutureOption", report.stderr)
+            self.assertEqual(report.stderr.count("FutureOption"), 1)
+            self.assertNotIn("AccessModifierOffset", report.stderr)
+            rows = report.stdout.splitlines()
+            self.assertEqual([r for r in rows if ": IndentWidth =" in r], [
+                "Ludus:0: IndentWidth = 4", ".clang-format:4: IndentWidth = 6",
+                ".clang-format:14: IndentWidth = 4", "Shaders/Water/.lusl-format:2: IndentWidth = 2"])
+            self.assertIn(".clang-format:3: ColumnLimit = 140", rows)
+            self.assertIn("Shaders/.lusl-format:2: ColumnLimit = 120", rows)
+            self.assertIn("Shaders/.lusl-format:4: Ludus.Wrapping.MaxAlignmentColumn = 74", rows)
+            self.assertIn("Shaders/Water/.lusl-format:5: Ludus.Wrapping.PreferFewerLines = true", rows)
+            self.assertIn("Shaders/Water/.lusl-format:7: Ludus.Declarations.LocalColumns = [Name]", rows)
+            self.assertIn("PackArguments.BinPack = OnePerLine [translated]", report.stdout)
+            self.assertIn("SortIncludes = CaseSensitive [protected]", report.stdout)
+            self.assertIn("AlignConsecutiveDeclarations = Consecutive [translated]", report.stdout)
+            self.assertIn("AccessModifierOffset = -4 [inapplicable]", report.stdout)
+            printed = run("format", source, root=self.root)
+            self.assertEqual(printed.stdout, "void Test()\n{\n  return;\n}\n", printed.stderr)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        finally:
+            if sys.platform != "win32":
+                for path in reversed(files):
+                    path.chmod(0o755 if path.is_dir() else 0o644)
+
+    def test_style_limits_and_dialect(self):
+        self.write("x.slang", "[shader]\n")
+        self.write(".lusl-format", "IndentWidth: 7\n")
+        original = (self.root / "x.slang").read_bytes()
+        inspected = run("format", "--show-style", "x.slang", root=self.root)
+        self.assertIn(".lusl-format:1: IndentWidth = 7", inspected.stdout)
+        self.assertEqual(run("format", "--write", "x.slang", root=self.root).returncode, 1)
+        self.assertEqual((self.root / "x.slang").read_bytes(), original)
+        self.write(".lusl-format", "Ludus: " + "{x: " * 9 + "true" + "}" * 9 + "\n")
+        self.assertEqual(run("format", "--show-style", "x.slang", root=self.root).returncode, 1)
+        deep = "a/" * 65 + "f.lusl"
+        self.write(deep, "void Test(){}\n")
+        self.assertIn("Shorten the source path", run("format", deep, root=self.root).stderr)
+        for depth in range(1, 18):
+            self.write("a/" * depth + ".lusl-format", "BasedOnStyle: InheritParentConfig\n")
+        self.write("a/" * 17 + "f.lusl", "void Test(){}\n")
+        self.assertIn("Too many inherited files", run("format", "a/" * 17 + "f.lusl", root=self.root).stderr)
+
+    def test_style_root_and_import_policy(self):
+        self.write(".lusl-format", "UnknownNative: stop\n")
+        self.write("sub/f.lusl", "void Test(){return;}\n")
+        self.write("sub/.lusl-format", "BasedOnStyle: InheritParentConfig\n")
+        root = self.root / "sub"
+        self.assertEqual(run("format", "f.lusl", root=root).returncode, 0)
+        self.assertEqual(run("format", "sub/f.lusl", root=self.root).returncode, 1)
+        self.write("sub/.lusl-format", "BasedOnStyle: Ludus\n")
+        self.assertEqual(run("format", "sub/f.lusl", root=self.root).returncode, 0)
+        self.write("sub/.lusl-format", "BasedOnStyle: InheritClangFormat\n")
+        self.assertIn("Missing .clang-format", run("format", "f.lusl", root=root).stderr)
+        self.write("sub/.clang-format", "BasedOnStyle: InheritParentConfig\n")
+        self.assertIn("Missing .clang-format", run("format", "f.lusl", root=root).stderr)
+        self.write("sub/.clang-format", "UnknownImport: 1\n")
+        for policy, status in (("Ignore", 0), ("Warn", 0), ("Error", 1)):
+            self.write("sub/.lusl-format", "BasedOnStyle: InheritClangFormat\n"
+                       f"Ludus: {{Inheritance: {{UnsupportedOptions: {policy}}}}}\n")
+            result = run("format", "f.lusl", root=root)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(".clang-format:1: UnknownImport" in result.stderr, policy != "Ignore")
+
+    def test_reject_bad_style_before_writing(self):
+        source = "void Test(){return;}\n"
+        self.write("f.lusl", source)
+        for invalid in ("IndentWidht: 2", "IndentWidth: 0", "IndentWidth: -1", "IndentWidth: 999999999999999999999",
+                        "IndentWidth: 2\nIndentWidth: 3", "Ludus: {Wrapping: {PreferFewerLines: maybe}}",
+                        "Ludus: {Wrapping: {}, Wrapping: {}}", "BasedOnStyle: Arbitrary", "ColumnLimit: [42]", "SortIncludes: {Enabled: bogus}",
+                        "Ludus: &cycle {Wrapping: *cycle}", "IndentWidth: !!int 4", "Ludus:\n\tWrapping: {}",
+                        "Ludus: {Overrides: {Enable: '// lusl-format off'}}", "Ludus: {Wrapping: [",
+                        "Ludus: {Declarations: {LocalColumns: [Name, Name]}}", "# " + "x" * 65536):
+            with self.subTest(invalid=invalid[:80]):
+                self.write(".lusl-format", invalid + "\n")
+                result = run("format", "--write", "f.lusl", root=self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(".lusl-format:", result.stderr)
+                if "IndentWidht" in invalid:
+                    self.assertIn("IndentWidth", result.stderr)
+                self.assertEqual((self.root / "f.lusl").read_text(encoding="utf-8"), source)
+        self.assertEqual(run("format", "--show-style", "--write", "f.lusl", root=self.root).returncode, 2)
+
+    @unittest.skipIf(sys.platform == "win32", "symlink creation can require elevation")
+    def test_style_symlink_cycle_and_escape(self):
+        self.write("project/f.lusl", "void Test(){return;}\n")
+        self.write("outside", "IndentWidth: 6\n")
+        root = self.root / "project"
+        config = root / ".lusl-format"
+        for target in (config, self.root / "outside"):
+            config.symlink_to(target)
+            result = run("format", "f.lusl", root=root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("symlinks", result.stderr)
+            config.unlink()
+
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 1)
@@ -636,6 +752,30 @@ class LanguageServerTests(unittest.TestCase):
         server.process.stdin.close()
         server.process.stdout.close()
         server.process.stderr.close()
+
+    def test_format_virtual_source_rechecks_missing_and_changed_styles(self):
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "virtual.lusl").as_uri()
+        server.notify("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "languageId": "lusl", "version": 1, "text": "void Test(){return;}\n"}})
+        server.diagnostics()
+
+        def request():
+            return server.request("textDocument/formatting", {
+                "textDocument": {"uri": uri}, "options": {"tabSize": 8, "insertSpaces": False}})
+
+        config = self.root / ".lusl-format"
+        self.assertIn("\n    return;", request()["result"][0]["newText"])
+        for width in (2, 3):
+            config.write_text(f"IndentWidth: {width}\n", encoding="utf-8")
+            self.assertEqual(request()["result"][0]["newText"], "void Test()\n{\n" + " " * width + "return;\n}\n")
+        config.write_text("IndentWidh: 2\n", encoding="utf-8")
+        self.assertIn(".lusl-format:1: IndentWidh", request()["error"]["message"])
+        config.unlink()
+        self.assertIn("\n    return;", request()["result"][0]["newText"])
+        self.assertFalse((self.root / "virtual.lusl").exists())
 
     def test_preprocesses_documents_with_selected_configuration(self):
         server = LanguageServer(self.root, "--define", "MODE=2")

@@ -329,7 +329,10 @@ void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
     {
         editor.SetCanFormat(true);
         connect(&editor, &CodeEditor::FormatRequested, &inoutTab, [this, &inoutTab]() {
-            mSourceStatus->setText(FormatLuslDocument(inoutTab.GetController()));
+            mSourceStatus->setText(FormatLuslDocument(inoutTab.GetController(),
+                                                      mProjectRoot,
+                                                      QDir(mDocument.GetPackageRoot()).filePath(inoutTab.GetPath()),
+                                                      mShaderFormatStyle));
         });
         return;
     }

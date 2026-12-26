@@ -443,6 +443,53 @@ Both sides stay explicit, also when they match.
 - A source that does not lex, such as one with an unterminated comment, is not
   formatted.
 
+### Inspect project formatting
+
+Run `luslc format --root Project --show-style Shaders/Water/Foam.lusl` with
+the same project root the editor opens. The command reads the project without
+writing it. It prints the preset version and each assignment in application
+order, with the file and one-based line. Line zero means a built-in default.
+The last compatible or translated assignment wins. Protected, inapplicable
+and unsupported requests leave the previous value in force. The command can
+also inspect Slang sources. The Slang printer remains separate.
+
+For example, put this in `Project/.lusl-format` to give the project two-space
+blocks while keeping the remaining Ludus defaults.
+
+```yaml
+BasedOnStyle: Ludus
+IndentWidth: 2
+```
+
+A nearer `.lusl-format` starts over unless it says
+`BasedOnStyle: InheritParentConfig`. Use `BasedOnStyle: InheritClangFormat`
+to import the nearest explicit `.clang-format` within the project. Use the
+LLVM base or inherit a parent in the imported file. Common settings apply
+before the C++ section. See the [inheritance example and preset](../../architecture/shader-formatting.md#configuration-resolution)
+for nested mappings and the shader-specific options.
+
+The editor, language service and CLI use the same `ResolveFormatStyle` in
+`format_style.hpp`. The current LUSL printer applies `IndentWidth`,
+`ContinuationIndentWidth` and `PPIndentWidth` (1–32 spaces). The other
+properties describe the resolved style for inspection and future layout
+passes. In particular, setting `ColumnLimit` does not yet wrap a call.
+A configuration error stops formatting of that source. Correct the indicated
+file and line and request formatting again. The resolver rereads searched
+paths on demand, including missing candidates. A virtual file uses its
+authored path and an untitled buffer uses Ludus.
+
+Version 1 accepts UTF-8 block mappings with space indentation, single-line
+flow mappings, simple scalars, quoted strings without escapes and column
+lists in brackets or indented with dashes. Use one mapping in a shader file and separate clang language
+sections with `---`. Duplicate keys, tags, anchors, aliases and merge keys
+are rejected. The workspace root can have symlink ancestry. Under it, use
+regular files and directories without symlinks, as required by the
+[filesystem](../../architecture/filesystem.md). The search admits 64
+candidate paths and 16 files of up to 64 KiB each. A file can have eight
+mapping levels, 32 sections and 1,024 entries. The combined history holds
+1,024 properties and at most 32 diagnostics. Dotted names take up to 128
+UTF-8 bytes and values up to 256.
+
 ## Checking
 
 `Check` (in `semantic.hpp`) takes the Ready preprocessing and parsing results
@@ -1628,6 +1675,7 @@ normal build Metal with shader debug off.
 ```bash
 luslc check  --root shaders main/shade.lusl
 luslc lower  --root shaders --define SHADOW_MODE=2 --bounds-checks --output out/shade.lusl.slang main/shade.lusl
+luslc format --root shaders --show-style main/shade.lusl
 luslc format --root shaders --check main/shade.lusl main/common.luslh
 luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 ```
@@ -1663,6 +1711,7 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 - **`lower`** writes the Slang module to `--output`, or to standard output.
   The output file is replaced atomically.
 - **`format`** formats each file:
+  - `--show-style` [lists resolved properties and origins](#inspect-project-formatting) without formatting.
   - by default it prints the result;
   - `--check` fails for files that would change;
   - `--write` rewrites them in place.

@@ -1626,9 +1626,28 @@ private:
         const usize document = getDocument(parameters);
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, id);
+        const std::string_view path = document != MAX_DOCUMENTS && mDocuments[document].IsInsideRoot == true
+                                          ? GetView(mDocuments[document].Path)
+                                          : std::string_view{};
+        if (language::ResolveFormatStyle(mRoot, MakeView(path), language::ShaderDialect::Lusl, mFormatStyle) !=
+            language::Status::Ready)
+        {
+            Line reason;
+            if (mFormatStyle.Diagnostics.IsEmpty() == false)
+            {
+                reason = DescribeStyleProperty(mFormatStyle.Diagnostics[0]);
+            }
+            else
+            {
+                reason.Append("Cannot resolve shader style. Free memory and retry.");
+            }
+            respondError(id, ErrorCode::InvalidRequest, reason.GetView());
+            return;
+        }
         language::FormatResult result;
         if (document == MAX_DOCUMENTS ||
-            language::FormatSource(GetView(mDocuments[document].Text), result) != language::Status::Ready)
+            language::FormatSource(MakeView(GetView(mDocuments[document].Text)), mFormatStyle, result) !=
+                language::Status::Ready)
         {
             // A source that does not lex is left alone; its diagnostics say why.
             writer.Raw("[]}");
@@ -3293,6 +3312,7 @@ private:
     const LanguageServiceOptions mOptions;
     MessageSink& mSink;
     filesystem::Directory mRoot;
+    language::FormatStyle mFormatStyle;
     Array<char> mRootPath;
     bool mHasRoot = false;
     bool mHasShutDown = false;

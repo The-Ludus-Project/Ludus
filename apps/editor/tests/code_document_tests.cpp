@@ -21,6 +21,8 @@
 #include "internal/language_client.h"
 #include "internal/lusl_formatting.h"
 
+#include <ludus/tooling/shader_language/format_style.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -43,6 +45,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -3312,4 +3315,81 @@ TEST_CASE("LUSL formats in process as one undoable edit", "[editor][text][lusl]"
     controller.Bind(&broken);
     CHECK(FormatLuslDocument(controller).contains(QStringLiteral("source was retained")) == true);
     CHECK(broken.GetState().Text == QByteArrayLiteral("/* unterminated\n"));
+}
+
+TEST_CASE("LUSL editor and luslc share style origins and revalidate the authored path", "[editor][text][lusl][style]")
+{
+    namespace language = ludus::tooling::shader_language;
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    REQUIRE(QDir(project.path()).mkpath(QStringLiteral("Shaders/Water")) == true);
+    const QString relative = QStringLiteral("Shaders/Water/Foam.lusl");
+    const QString path = project.filePath(relative);
+    const auto write = [&project](const QString& name, const QByteArray& bytes) {
+        QFile file(project.filePath(name));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+    };
+    write(QStringLiteral(".clang-format"), QByteArrayLiteral("ColumnLimit: 140\nIndentWidth: 4\n"));
+    write(QStringLiteral(".lusl-format"), QByteArrayLiteral("BasedOnStyle: InheritClangFormat\nColumnLimit: 120\n"));
+    write(QStringLiteral("Shaders/Water/.lusl-format"), QByteArrayLiteral("BasedOnStyle: InheritParentConfig\n"));
+    const QByteArray draft = QByteArrayLiteral("void Test(){return;}\n");
+    CodeEditor editor;
+    MemoryCodeDocument document(draft);
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    LuslFormatCache cache;
+    const auto format = [&]() { return FormatLuslDocument(controller, project.path(), path, cache); };
+    // The source is still virtual. The authored path determines the ancestor chain.
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(document.GetState().Text.contains("    return;") == true);
+    REQUIRE(cache.StyleOrNull.Get() != nullptr);
+    const language::FormatStyle& style = *cache.StyleOrNull;
+    const Sha256Digest first = style.Revision;
+    const QString parent = QStringLiteral("Shaders/.lusl-format");
+    write(parent, QByteArrayLiteral("BasedOnStyle: InheritParentConfig\nIndentWidth: 2\n"));
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(style.Revision != first);
+    CHECK(document.GetState().Text == QByteArrayLiteral("void Test()\n{\n  return;\n}\n"));
+    write(relative, draft);
+    const QString program = qEnvironmentVariable("LUDUS_LUSLC");
+    if (program.isEmpty() == false)
+    {
+        QProcess headless;
+        headless.start(program,
+                       {QStringLiteral("format"),
+                        QStringLiteral("--root"),
+                        project.path(),
+                        QStringLiteral("--show-style"),
+                        relative});
+        REQUIRE(headless.waitForFinished() == true);
+        REQUIRE(headless.exitCode() == 0);
+        const QByteArray report = headless.readAllStandardOutput();
+        for (const language::StyleProperty& property : style.Properties)
+        {
+            const QByteArray row = QByteArray(property.Path.GetData()) + ':' +
+                                   QByteArray::number(static_cast<qulonglong>(property.Line)) + ": " +
+                                   property.Key.GetData() + " = " + property.Value.GetData() + '\n';
+            CHECK(report.contains(row) == true);
+        }
+        headless.start(program, {QStringLiteral("format"), QStringLiteral("--root"), project.path(), relative});
+        REQUIRE(headless.waitForFinished() == true);
+        REQUIRE(headless.exitCode() == 0);
+        CHECK(headless.readAllStandardOutput() == document.GetState().Text);
+    }
+    const Sha256Digest second = style.Revision;
+    write(parent, QByteArrayLiteral("BasedOnStyle: InheritParentConfig\nIndentWidth: 3\n"));
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(style.Revision != second);
+    const QByteArray accepted = document.GetState().Text;
+    CHECK(accepted.contains("   return;") == true);
+    write(parent, QByteArrayLiteral("IndentWidht: 2\n"));
+    const QString error = format();
+    CHECK(error.contains(QStringLiteral("Shaders/.lusl-format:1")) == true);
+    CHECK(error.contains(QStringLiteral("IndentWidth")) == true);
+    CHECK(document.GetState().Text == accepted);
+    REQUIRE(QFile::remove(project.filePath(parent)) == true);
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(style.Revision == first);
 }

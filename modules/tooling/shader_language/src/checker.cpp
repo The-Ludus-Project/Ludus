@@ -17,6 +17,7 @@
 #include "internal/diagnostic_sink.hpp"
 #include "internal/fix_builder.hpp"
 #include "internal/intrinsics.hpp"
+#include "internal/name_style.hpp"
 #include "internal/parameter_name.hpp"
 #include "internal/scope_table.hpp"
 #include "internal/slang_names.hpp"
@@ -69,8 +70,6 @@ constexpr usize MAX_CONSTRAINT_ATOMS = 64;
 constexpr usize MAX_CONSTRAINT_CLAUSES = 64;
 /// Specialization index that names none.
 constexpr uint32 NO_INDEX = 0xffffffffU;
-/// Longest parameter name considered for spelling suggestions in overload diagnostics.
-constexpr usize MAX_PARAMETER_SUGGESTION_LENGTH = 64;
 /// Maximum edit distance accepted when suggesting a misspelled parameter name.
 constexpr uint32 MAX_PARAMETER_SPELLING_DISTANCE = 3;
 /// Overload rank of a label with a dropped prefix: above every sum of constant adaptations.
@@ -81,11 +80,6 @@ constexpr usize PARAMETER_SPELLING_RATIO_DIVISOR = 3;
 [[nodiscard]] bool IsUpperAscii(char character) noexcept
 {
     return character >= 'A' && character <= 'Z';
-}
-
-[[nodiscard]] char ToLowerAscii(char character) noexcept
-{
-    return IsUpperAscii(character) == true ? static_cast<char>(character - 'A' + 'a') : character;
 }
 
 /// Strip a leading LUSL parameter direction prefix (`inout`, `out`, `in`) followed by an uppercase letter.
@@ -112,42 +106,6 @@ constexpr usize PARAMETER_SPELLING_RATIO_DIVISOR = 3;
     return name;
 }
 
-/// Case-insensitive Levenshtein distance between two bounded identifier spellings.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): edit distance is symmetric in its two strings.
-[[nodiscard]] uint32 EditDistanceIgnoreCase(std::string_view left, std::string_view right) noexcept
-{
-    if (left.size() > MAX_PARAMETER_SUGGESTION_LENGTH || right.size() > MAX_PARAMETER_SUGGESTION_LENGTH)
-    {
-        return static_cast<uint32>(MAX_PARAMETER_SUGGESTION_LENGTH + 1);
-    }
-    foundation::StaticArray<uint32, MAX_PARAMETER_SUGGESTION_LENGTH + 1> previous{};
-    foundation::StaticArray<uint32, MAX_PARAMETER_SUGGESTION_LENGTH + 1> current{};
-    for (usize j = 0; j <= right.size(); ++j)
-    {
-        previous[j] = static_cast<uint32>(j);
-    }
-    for (usize i = 1; i <= left.size(); ++i)
-    {
-        current[0] = static_cast<uint32>(i);
-        const char leftChar = ToLowerAscii(left[i - 1]);
-        for (usize j = 1; j <= right.size(); ++j)
-        {
-            const uint32 substitutionCost = leftChar == ToLowerAscii(right[j - 1]) ? 0U : 1U;
-            const uint32 deletion = previous[j] + 1U;
-            const uint32 insertion = current[j - 1] + 1U;
-            const uint32 substitution = previous[j - 1] + substitutionCost;
-            uint32 best = deletion < insertion ? deletion : insertion;
-            if (substitution < best)
-            {
-                best = substitution;
-            }
-            current[j] = best;
-        }
-        previous = current;
-    }
-    return previous[right.size()];
-}
-
 /// True when `argumentName` is a plausible misspelling (or direction-prefix omission) of `parameterName`.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): argument name and parameter name are both string views.
 [[nodiscard]] bool
@@ -157,9 +115,9 @@ IsCloseParameterSpelling(std::string_view argumentName, std::string_view paramet
     {
         return false;
     }
-    const uint32 fullDistance = EditDistanceIgnoreCase(argumentName, parameterName);
+    const uint32 fullDistance = internal::EditDistanceIgnoreCase(argumentName, parameterName);
     const uint32 strippedDistance =
-        EditDistanceIgnoreCase(StripDirectionPrefix(argumentName), StripDirectionPrefix(parameterName));
+        internal::EditDistanceIgnoreCase(StripDirectionPrefix(argumentName), StripDirectionPrefix(parameterName));
     const uint32 distance = fullDistance < strippedDistance ? fullDistance : strippedDistance;
     const usize maxLength = argumentName.size() > parameterName.size() ? argumentName.size() : parameterName.size();
     const usize scaledLimit = maxLength / PARAMETER_SPELLING_RATIO_DIVISOR;
@@ -7363,7 +7321,7 @@ private:
             }
         }
         std::string_view bestName;
-        uint32 bestDistance = static_cast<uint32>(MAX_PARAMETER_SUGGESTION_LENGTH + 1);
+        uint32 bestDistance = static_cast<uint32>(internal::MAX_SUGGESTION_LENGTH + 1);
         bool isBestTypeMatch = false;
         bool isAmbiguous = false;
         const auto considerParameter =
