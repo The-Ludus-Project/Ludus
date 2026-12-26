@@ -44,22 +44,22 @@ struct WorldRecordLayout
 /// A typed source column. Rows concatenate the lanes of all columns in schema order.
 struct WorldRecordInput
 {
-    BorrowedView<const char> Name;    ///< Unique source ID. Auto projection matches the part after the last dot.
-    HostType Type{};                  ///< Required HostValue tag for each lane.
-    usize Lanes = 1;                  ///< Scalar or vector width.
-    BorrowedView<const char> Unit{};  ///< Exact unit ID, empty for dimensionless values.
-    BorrowedView<const char> Space{}; ///< Exact coordinate space ID, empty for non-spatial values.
+    BorrowedView<const char> Name; ///< Unique source ID. Auto projection matches the part after the last dot.
+    HostType Type{};               ///< Required HostValue tag for each lane.
+    usize Lanes = 1;               ///< Scalar or vector width.
+    BorrowedView<const char> Unit{nullptr, 0};  ///< Exact unit ID, empty for dimensionless values.
+    BorrowedView<const char> Space{nullptr, 0}; ///< Exact coordinate space ID, empty for non-spatial values.
 };
 
 /// Optional destination annotation. Without an entry, auto-project a dimensionless, non-spatial field.
 struct WorldRecordMapping
 {
-    BorrowedView<const char> Destination;     ///< One reflected member. At most one entry per member.
-    BorrowedView<const char> Source{};        ///< Full source ID. Empty requests automatic projection or a constant.
-    BorrowedView<const HostValue> Constant{}; ///< Exactly one typed value per lane, in the destination unit and space.
-    BorrowedView<const char> Unit{};          ///< Required unit. Convert the source before packing if different.
-    BorrowedView<const char> Space{};         ///< Required space. Apply transforms before packing.
-    Conversion Convert = Conversion::Exact;   ///< Only Float64 to Float32 may opt into rounding.
+    BorrowedView<const char> Destination;        ///< One reflected member. At most one entry per member.
+    BorrowedView<const char> Source{nullptr, 0}; ///< Full source ID. Leave empty for automatic mapping or a constant.
+    BorrowedView<const HostValue> Constant{nullptr, 0}; ///< One typed value per lane in destination units and space.
+    BorrowedView<const char> Unit{nullptr, 0};  ///< Required unit. Convert the source before packing if different.
+    BorrowedView<const char> Space{nullptr, 0}; ///< Required space. Apply transforms before packing.
+    Conversion Convert = Conversion::Exact;     ///< Only Float64 to Float32 may opt into rounding.
 };
 
 /// Ready on success. On failure use Repair and the zero-based field or row index where applicable.
