@@ -1611,7 +1611,8 @@ changes with these scheduling allowances. Performance qualification remains in
 its own lane.
 
 Outside Windows ASan, the offscreen editor suite runs as four serial Catch2
-shards and the canvas configuration suite as two. Both use declaration order.
+shards (eight under macOS ASan) and the canvas configuration suite as two. Both
+use declaration order.
 The ordinary deadlines are 600 and 180 seconds per shard, respectively. CTest resource locking
 keeps those GPU and shader-worker owners serial even under a parallel CTest run.
 

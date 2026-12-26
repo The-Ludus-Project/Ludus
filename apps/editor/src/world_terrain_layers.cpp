@@ -203,7 +203,7 @@ void MeasureTile(LayerTile& inoutTile)
     tile.Color.resize(static_cast<qsizetype>(TILE_BYTES));
     tile.Surface.resize(static_cast<qsizetype>(TILE_BYTES));
     const auto getNoise = [&noise](uint32 column, uint32 row) {
-        return noise[qsizetype{row % TILE_TEXELS} * TILE_TEXELS + column % TILE_TEXELS];
+        return noise[static_cast<qsizetype>(row % TILE_TEXELS * TILE_TEXELS + column % TILE_TEXELS)];
     };
     for (uint32 row = 0; row < TILE_TEXELS; ++row)
     {

@@ -42,7 +42,7 @@ These experiments used Slang 2026.1.2 on macOS arm64. The acceptance criterion i
   produced two visible offsets and the indexed command `[6, 2, 0, 0, 0]`.
 - `precision.lusl` imports FoundationMath and multiplies complex pairs. For
   `(1 + 2^-40 + i) * (1 + i)` the real component must be exactly `2^-40`.
-  Both `host-callable` and `shader-sharedlib` preserve it. Running disjoint two-lane
+  `shader-sharedlib` preserves it. Running disjoint two-lane
   groups in reverse order leaves the intervening records untouched. Bad ranges, offsets,
   sizes, element types and write access are negative controls.
 - The SDK `rg2/bound_lusl` and `rg2/bound` fixtures go through the graph build's

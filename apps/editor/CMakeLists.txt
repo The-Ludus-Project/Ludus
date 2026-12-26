@@ -1717,6 +1717,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # (88% of 180 s) in batch 45442382423.
         set(graph_configuration_timeout 300)
     endif()
+    if(APPLE AND LUDUS_ENABLE_ASAN)
+        # With four Editor shards the slowest took 428 s on hosted macOS (batch 51922793372) and passed
+        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. Halve the
+        # cases per shard and keep declaration order.
+        set(editor_shard_count 8)
+    endif()
     if(WIN32 AND LUDUS_ENABLE_ASAN)
         # The instrumented content scan took 57 seconds on the hosted runner;
         # keep the process deadlines distinct from the tests' own assertions.
