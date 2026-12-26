@@ -546,10 +546,13 @@ void LogFaceMeasurements(const HumanFaceMeasurements& m, const HumanFaceQuality&
                    q.NewIntersections);
 }
 
-int InspectFace(const char* directory,
-                const char* recipePath,
-                const char* posePathOrNull,
-                const char* bodyPathOrNull) noexcept
+struct FaceOptions final
+{
+    const char* PosePathOrNull = nullptr;
+    const char* BodyPathOrNull = nullptr;
+};
+
+int InspectFace(const char* directory, const char* recipePath, const FaceOptions& options) noexcept
 {
     Bytes family;
     Bytes mesh;
@@ -560,16 +563,16 @@ int InspectFace(const char* directory,
     Bytes body;
     Bytes bodyTargets;
     Bytes bodyRecipe;
-    if (bodyPathOrNull != nullptr &&
+    if (options.BodyPathOrNull != nullptr &&
         (ReadFile(directory, "body.json", MAX_HUMAN_BODY_BYTES, body) != Status::Ok ||
          ReadFile(directory, "targets.json", MAX_HUMAN_TARGETS_BYTES, bodyTargets) != Status::Ok ||
-         ReadFile(directory, bodyPathOrNull, MAX_HUMAN_RECIPE_BYTES, bodyRecipe) != Status::Ok ||
+         ReadFile(directory, options.BodyPathOrNull, MAX_HUMAN_RECIPE_BYTES, bodyRecipe) != Status::Ok ||
          body.Data().empty() == true || bodyTargets.Data().empty() == true || bodyRecipe.Data().empty() == true))
     {
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "Check {} contains body.json, targets.json and {} with nonempty body data.",
                         directory,
-                        bodyPathOrNull);
+                        options.BodyPathOrNull);
         return 1;
     }
     if (ReadFile(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, family) != Status::Ok ||
@@ -577,8 +580,8 @@ int InspectFace(const char* directory,
         ReadFile(directory, "face.json", MAX_HUMAN_FACE_BYTES, face) != Status::Ok ||
         ReadFile(directory, "face-targets.json", MAX_HUMAN_FACE_TARGETS_BYTES, targets) != Status::Ok ||
         ReadFile(directory, recipePath, MAX_HUMAN_FACE_RECIPE_BYTES, recipe) != Status::Ok ||
-        (posePathOrNull != nullptr &&
-         ReadFile(directory, posePathOrNull, MAX_HUMAN_FACE_POSE_BYTES, pose) != Status::Ok))
+        (options.PosePathOrNull != nullptr &&
+         ReadFile(directory, options.PosePathOrNull, MAX_HUMAN_FACE_POSE_BYTES, pose) != Status::Ok))
     {
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "Check {} holds family.json, mesh.json, face.json (up to {} bytes), face-targets.json (up "
@@ -612,9 +615,12 @@ int InspectFace(const char* directory,
         ReportFaceFailure(status, report);
         return 1;
     }
-    if (bodyPathOrNull != nullptr)
+    if (options.BodyPathOrNull != nullptr)
     {
-        LUDUS_LOG_INFO(HUMAN_LOG, "Body {} with stature {} m", bodyPathOrNull, identity.Body.Measurements.Stature);
+        LUDUS_LOG_INFO(HUMAN_LOG,
+                       "Body {} with stature {} m",
+                       options.BodyPathOrNull,
+                       identity.Body.Measurements.Stature);
     }
     LogFaceMeasurements(identity.Measurements, identity.Quality);
     for (usize i = 0; i < identity.ControlCount; ++i)
@@ -627,7 +633,7 @@ int InspectFace(const char* directory,
         LUDUS_LOG_INFO(HUMAN_LOG, "Pose test '{}' passed:", result.PoseTest.View());
         LogFaceMeasurements(result.Measurements, result.Quality);
     }
-    if (posePathOrNull == nullptr)
+    if (options.PosePathOrNull == nullptr)
     {
         return 0;
     }
@@ -638,7 +644,7 @@ int InspectFace(const char* directory,
         ReportFaceFailure(status, report);
         return 1;
     }
-    LUDUS_LOG_INFO(HUMAN_LOG, "Pose {}:", posePathOrNull);
+    LUDUS_LOG_INFO(HUMAN_LOG, "Pose {}:", options.PosePathOrNull);
     LogFaceMeasurements(posed.Measurements, posed.Quality);
     return 0;
 }
@@ -666,9 +672,12 @@ int main(int argumentCount, char** arguments)
     else if ((faceArguments == FACE_ARGUMENT_COUNT || faceArguments == POSE_ARGUMENT_COUNT) &&
              std::string_view(arguments[2]) == FACE_OPTION)
     {
-        const char* posePathOrNull = faceArguments == POSE_ARGUMENT_COUNT ? arguments[POSE_ARGUMENT] : nullptr;
-        const char* bodyPathOrNull = hasBody == true ? arguments[argumentCount - 1] : nullptr;
-        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], posePathOrNull, bodyPathOrNull);
+        const FaceOptions options
+        {
+            .PosePathOrNull = faceArguments == POSE_ARGUMENT_COUNT ? arguments[POSE_ARGUMENT] : nullptr,
+            .BodyPathOrNull = hasBody == true ? arguments[argumentCount - 1] : nullptr,
+        };
+        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], options);
     }
     else if ((argumentCount == RIG_ARGUMENT_COUNT || argumentCount == MOTION_ARGUMENT_COUNT) &&
              std::string_view(arguments[2]) == human::RIG_OPTION)

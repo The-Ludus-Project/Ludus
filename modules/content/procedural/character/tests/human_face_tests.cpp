@@ -490,12 +490,12 @@ struct CombinedFace : NeutralFace
         return recipe;
     }
 
-    [[nodiscard]] HumanFaceInputs Combine(std::string_view build, std::string_view recipe) const
+    [[nodiscard]] HumanFaceInputs Combine(const Bytes& build, std::string_view recipe) const
     {
         HumanFaceInputs inputs = GetInputs(recipe);
         inputs.Body = Borrow(View(Body));
         inputs.BodyTargets = Borrow(View(BodyTargets));
-        inputs.BodyRecipe = Borrow(build);
+        inputs.BodyRecipe = Borrow(View(build));
         return inputs;
     }
 
@@ -523,7 +523,7 @@ TEST_CASE_METHOD(CombinedFace, "Body and face share one surface through identity
     const auto check = [&](std::string_view buildName, const ExpectedFace& expected, float64 stature) {
         const Bytes build = ReadBuild(buildName);
         const Bytes recipe = ReadRecipe(expected.Name);
-        const HumanFaceInputs inputs = Combine(View(build), View(recipe));
+        const HumanFaceInputs inputs = Combine(build, View(recipe));
         REQUIRE(Cook(inputs) == GenerationStatus::Success);
         const HumanFace& face = Session.Face;
         CHECK(face.Topology == ParseDigest(NEUTRAL_TRIANGLES));
@@ -562,13 +562,13 @@ TEST_CASE_METHOD(CombinedFace, "Zero controls reproduce each separate cook and l
     const Bytes recipe = ReadRecipe("a");
     REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
     const HumanFace saved = Session.Face;
-    REQUIRE(Cook(Combine(View(neutral), View(recipe))) == GenerationStatus::Success);
+    REQUIRE(Cook(Combine(neutral, View(recipe))) == GenerationStatus::Success);
     CHECK(Session.Face.Identity == saved.Identity);
     CHECK(Session.Face.Poses == saved.Poses);
     CHECK(Session.Face.Positions == saved.Positions);
 
     const Bytes mixed = ReadBuild("held-out");
-    REQUIRE(Cook(Combine(View(mixed), View(ReadRecipe("neutral")))) == GenerationStatus::Success);
+    REQUIRE(Cook(Combine(mixed, View(ReadRecipe("neutral")))) == GenerationStatus::Success);
     const HumanBodyInputs bodyInputs{Borrow(View(Family)),
                                      Borrow(View(Mesh)),
                                      Borrow(View(Body)),
@@ -584,7 +584,7 @@ TEST_CASE_METHOD(CombinedFace, "Zero controls reproduce each separate cook and l
     CHECK(Session.Face.Body.Definition == body.Definition);
     CHECK(Session.Face.Quality.MaximumTransitionStretch == 0);
 
-    REQUIRE(Cook(Combine(View(mixed), View(recipe))) == GenerationStatus::Success);
+    REQUIRE(Cook(Combine(mixed, View(recipe))) == GenerationStatus::Success);
     const float64 scale = 1.86 / NEUTRAL_STATURE;
     CheckScaledFace(Session.Face.Measurements, A_NEUTRAL, scale);
     const float64 translation = 0.75 * 0.08 * scale;
@@ -599,7 +599,7 @@ TEST_CASE_METHOD(CombinedFace, "Combined recipes replay cold and warm and materi
 {
     const Bytes build = ReadBuild("held-out");
     const Bytes recipe = ReadRecipe("a");
-    REQUIRE(Cook(Combine(View(build), View(recipe))) == GenerationStatus::Success);
+    REQUIRE(Cook(Combine(build, View(recipe))) == GenerationStatus::Success);
     const GenerationDigest digest = Session.Coordinator.GetAccepted().Digest;
     StaticArray<Array<uint8>, COMBINED_STAGES> original{};
     REQUIRE(Session.Coordinator.GetAccepted().Products.GetSize() == COMBINED_STAGES);
@@ -607,9 +607,11 @@ TEST_CASE_METHOD(CombinedFace, "Combined recipes replay cold and warm and materi
     {
         REQUIRE(original[i].TryAddRange(Session.Coordinator.GetAccepted().Products[i].Bytes.AsView()) == true);
     }
+    const Bytes reorderedBuild =
+        Copy(R"({"measurements":{},"controls":{"soft-tissue":0.6,"muscularity":0.4,"shoulder-breadth":-0.5,)"
+             R"("arm-length":-0.5,"leg-length":0.75,"height":0.5},"schema":1})");
     HumanFaceInputs reordered =
-        Combine(R"({"measurements":{},"controls":{"soft-tissue":0.6,"muscularity":0.4,"shoulder-breadth":-0.5,)"
-                R"("arm-length":-0.5,"leg-length":0.75,"height":0.5},"schema":1})",
+        Combine(reorderedBuild,
                 R"({"controls":{"lip-fullness":0.5,"cheek-fullness":0.2,"jaw-width":-0.5,"nose-length":0.6,)"
                 R"("eye-opening":0.3,"eye-spacing":0.8},"schema":1})");
     const auto replay = [&](FaceCook& inoutCook, GenerationStageOutcome expected) {
@@ -654,7 +656,7 @@ TEST_CASE_METHOD(CombinedFace, "A failed body or shaped neck check preserves the
 {
     const Bytes build = ReadBuild("short");
     const Bytes recipe = ReadRecipe("b");
-    HumanFaceInputs inputs = Combine(View(build), View(recipe));
+    HumanFaceInputs inputs = Combine(build, View(recipe));
     REQUIRE(Cook(inputs) == GenerationStatus::Success);
     const GenerationDigest accepted = Session.Coordinator.GetAccepted().Digest;
     const HumanFace saved = Session.Face;

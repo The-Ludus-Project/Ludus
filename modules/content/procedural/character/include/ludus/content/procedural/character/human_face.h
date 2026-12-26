@@ -286,11 +286,11 @@ struct HumanFaceInputs final
     /// Recipe with identity control values, at most MAX_HUMAN_FACE_RECIPE_BYTES.
     foundation::BorrowedView<const uint8> Recipe;
     /// Optional H1 manifest (MAX_HUMAN_BODY_BYTES). Supply all three body views or leave all empty for H2 alone.
-    foundation::BorrowedView<const uint8> Body{};
+    foundation::BorrowedView<const uint8> Body{nullptr, 0};
     /// H1 target displacements for the same family and mesh, up to MAX_HUMAN_TARGETS_BYTES.
-    foundation::BorrowedView<const uint8> BodyTargets{};
+    foundation::BorrowedView<const uint8> BodyTargets{nullptr, 0};
     /// H1 controls and measurement requests, up to MAX_HUMAN_RECIPE_BYTES.
-    foundation::BorrowedView<const uint8> BodyRecipe{};
+    foundation::BorrowedView<const uint8> BodyRecipe{nullptr, 0};
 };
 
 /// The accepted, persistent facial identity: shaped at the neutral expression and checked in every pose test.
