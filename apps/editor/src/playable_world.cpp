@@ -787,7 +787,7 @@ bool LoadSavedProjectWorld(const QString& root,
     if ((hasSchema == true
              ? ProjectFiles::Read(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
              : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
-        world.LoadSchema(schema, outError) == false ||
+        world.LoadSchema(schema, outError, projectRoot) == false ||
         ProjectFiles::Read(projectRoot, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
         world.Load(bytes, outError) == false)
     {

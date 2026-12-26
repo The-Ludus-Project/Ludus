@@ -602,6 +602,44 @@ Today those pieces do not automatically select, pack or publish World records.
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
+### Resolve a World query
+
+WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
+and through `Ludus::ContentIdentity`. Extraction, scheduling and GPU publication
+below remain separate delivery steps.
+
+Include `<ludus/content/identity_records/world_query.h>` and use
+`ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
+`foundation::parsing::JsonValue` roots for the active validated World and
+its matching effective schema. For each project tag, include a component
+definition with its stable `id` and an empty `properties` array. The Editor
+performs this extension when it loads the project. Keep all JSON documents
+alive during the call. The result owns its keys and revisions.
+
+| WorldQuery source | Binding |
+| --- | --- |
+| `Component` | Set `Component` to a declared component ID. Each entity carrying it is a candidate. |
+| `Entities` | Set `Bindings` to a JSON array of scoped IDs for version 1 or UUIDs for version 2. |
+| `Collection` | Set `Collection` to a name and `Bindings` to an object such as `{"cast":["left","right"]}`. |
+
+For explicit and collection bindings, supplying `Component` requires that
+type on every target. The optional `Tag` predicate tests for a zero-field
+component. `Enabled` filters a boolean `enabled` property. `Kind` filters
+a declared enum choice in `kind` or, if absent, `shape`. Unknown definitions
+fail even for empty lists. Repeated keys collapse into one match, ordered
+by key bytes. A successful array can be empty. Set a positive `Capacity`
+or request `ExactlyOne`. On error the caller retains the previous result
+and receives an `IdentityRecordError` with a repair.
+
+Compare `MembershipRevision` within one World and query. Compare each
+`FieldRevision` by stable key. These are content digests, so undoing an
+edit can recover the original revision. A field digest covers the selected
+component, transform and inherited scene placement inputs. A tag-only
+query therefore tracks pose. A display rename or an unrelated camera edit
+does not affect membership. Changes to object field order may conservatively
+invalidate a field digest. The window displays shortened digests for inspection.
+Use the full digests for comparisons.
+
 ### Select, project and bind
 
 | Owner | Contract |

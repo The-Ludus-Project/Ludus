@@ -407,7 +407,8 @@ QStringList WorldWorkspace::getComponentTargets(const QString& component) const
 {
     QStringList targets;
     const bool isCollider = component == GetStaticColliderComponentId();
-    if (Document_.HasBuiltInSchema() == false || (isCollider == false && component != GetAlwaysLoadedComponentId()))
+    if (Document_.GetProjectTags().contains(component) == false &&
+        (Document_.HasBuiltInSchema() == false || (isCollider == false && component != GetAlwaysLoadedComponentId())))
     {
         return targets;
     }

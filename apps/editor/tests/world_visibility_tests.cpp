@@ -4,6 +4,7 @@
 #include "internal/world_document.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_query.h"
 #include "internal/world_renderable.h"
 #include "internal/world_visibility.h"
 #include "internal/world_workspace.h"
@@ -619,4 +620,46 @@ TEST_CASE("The entity list eye and context menu hide an imported mesh from the W
     CHECK(PresentsObject(levelOrNull->PreviewScene(), keptMesh) == false);
     CHECK(workspace.Save() == true);
     workspace.StopPreview();
+}
+
+TEST_CASE("Parent motion revises only the tagged child fields across both placement records", "[editor][world-query]")
+{
+    for (const bool isLegacy : {false, true})
+    {
+        WorldDocument document;
+        LoadShaftWorld(document);
+        const QString parent = QStringLiteral("shaft");
+        const QString child = QStringLiteral("grate");
+        if (isLegacy == true)
+        {
+            MakeLegacySlots(document, {parent, child});
+        }
+        QString error;
+        const QString tag = QStringLiteral("Stage.Marker");
+        REQUIRE(document.AddProjectTag(tag, error) == true);
+        REQUIRE(document.Attach(child, error, tag) == true);
+        ludus::content::identity_records::WorldQuery query;
+        REQUIRE(query.Component.Set("Stage.Marker") == true);
+        ludus::content::identity_records::WorldQueryResult result;
+        REQUIRE(ResolveEditorWorldQuery(document, query, result, error) == true);
+        REQUIRE(result.Members.GetSize() == 1);
+        const ludus::content::Digest fields = result.Members[0].FieldRevision;
+        const ludus::content::Digest membership = result.MembershipRevision;
+        const QJsonObject entity = document.Entity(parent);
+        QJsonObject placement = ReadWorldSceneSlot(entity);
+        placement.insert(QStringLiteral("position"), QJsonArray{2, 1, 0});
+        REQUIRE(document.Edit(parent,
+                              entity.value(QStringLiteral("components")).toObject(),
+                              entity.value(QStringLiteral("name")).toString(),
+                              error,
+                              &placement) == true);
+        REQUIRE(ResolveEditorWorldQuery(document, query, result, error) == true);
+        REQUIRE(result.MembershipRevision == membership);
+        CHECK(result.Members[0].FieldRevision != fields);
+        REQUIRE(document.Undo() == true);
+        REQUIRE(ResolveEditorWorldQuery(document, query, result, error) == true);
+        REQUIRE(result.MembershipRevision == membership);
+        CHECK(result.Members[0].FieldRevision == fields);
+        CHECK(ReadWorldSceneSlot(document.Entity(child)).value(QStringLiteral("parent")).toString() == parent);
+    }
 }

@@ -15,6 +15,7 @@
 #include "internal/world_map.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_project_tags.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
 #include "internal/world_visibility.h"
@@ -670,8 +671,9 @@ QString GetMappedMaterialId(const QJsonObject& placement, const QJsonObject& lev
     return level.value(QStringLiteral("material_mappings")).toObject().value(source).toString(source);
 }
 } // namespace
-bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
+bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const QString& projectRoot)
 {
+    QString& error = outError;
     if (Loaded_)
     {
         return Fail(error, QStringLiteral("Close the current world before loading another schema."));
@@ -1078,9 +1080,65 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
             }
         }
     }
-    Schema_ = foundation::Move(schema);
+    QByteArray tagBytes;
+    if (ReadProjectTags(projectRoot, tagBytes, outError) == false)
+    {
+        return false;
+    }
+    WorldDocument definition;
+    definition.Schema_ = foundation::Move(schema);
+    if (tagBytes.isEmpty() == false)
+    {
+        QJsonObject tags;
+        if (Decode(tagBytes, MAX_SCHEMA_BYTES, tags, outError) == false ||
+            Fields(tags, {QStringLiteral("version"), QStringLiteral("tags")}) == false ||
+            tags.value(QStringLiteral("version")) != QJsonValue(1) ||
+            tags.value(QStringLiteral("tags")).isArray() == false)
+        {
+            return Fail(outError, QStringLiteral("Restore authoring/world.tags.json with version 1 and a tags array."));
+        }
+        for (const QJsonValue tag : tags.value(QStringLiteral("tags")).toArray())
+        {
+            if (definition.AddProjectTag(tag.toString(), outError) == false)
+            {
+                return false;
+            }
+        }
+    }
+    Schema_ = foundation::Move(definition.Schema_);
+    mProjectTags = foundation::Move(definition.mProjectTags);
     mIsBuiltInSchema = isBuiltInSchema;
     error.clear();
+    return true;
+}
+bool WorldDocument::AddProjectTag(const QString& id, QString& outError)
+{
+    QJsonArray components = Schema_.value(QStringLiteral("components")).toArray();
+    if (HasSchema() == false || Id(id) == false || id.startsWith(QLatin1Char('.')) == true ||
+        id.endsWith(QLatin1Char('.')) == true || id.contains(QStringLiteral("..")) == true ||
+        id.contains(QLatin1Char(':')) == true || Component(id).isEmpty() == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("Choose a unique tag ID of 1–%1 letters, digits, underscores or hyphens. "
+                                   "Separate groups with dots. Check “%2”.")
+                        .arg(identity_records::MAX_LEGACY_ID_BYTES)
+                        .arg(id));
+    }
+    if (components.size() >= MAX_SCHEMA_COMPONENTS)
+    {
+        return Fail(
+            outError,
+            QStringLiteral("This schema already has %1 components. Reuse an existing tag.").arg(MAX_SCHEMA_COMPONENTS));
+    }
+    components.append(QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("label"), id},
+        {QStringLiteral("help"), QStringLiteral("Project tag. Remove this component to leave the match set.")},
+        {QStringLiteral("required"), false},
+        {QStringLiteral("properties"), QJsonArray{}}});
+    Schema_.insert(QStringLiteral("components"), components);
+    mProjectTags.append(id);
+    outError.clear();
     return true;
 }
 QJsonObject WorldDocument::Component(const QString& id) const
@@ -2074,6 +2132,7 @@ void WorldDocument::Clear()
     Draft_ = {};
     Saved_ = {};
     Schema_ = {};
+    mProjectTags.clear();
     mIsBuiltInSchema = false;
     Loaded_ = false;
     mHistory.Reset();

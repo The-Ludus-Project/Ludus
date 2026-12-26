@@ -5,6 +5,7 @@
 #include "internal/editor_identity.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
+#include "internal/world_query.h"
 #include "internal/world_workspace.h"
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
@@ -528,4 +529,31 @@ TEST_CASE("Schema display hints name one sibling enum and list its choices", "[e
           false);
     CHECK(loadWithHint(QStringLiteral("unit_for"), QJsonObject{{kind, QJsonObject{{point, QJsonValue(1)}}}}) == false);
     CHECK(loadWithHint(QStringLiteral("show_if"), QJsonObject{{kind, QJsonArray{point}}}) == false);
+}
+
+TEST_CASE("Project tags preserve a custom schema and bind UUIDs instead of labels", "[editor][world-query]")
+{
+    QTemporaryDir directory;
+    const QString path = WriteStarterProject(directory, StarterVersion2());
+    WorldWorkspace workspace;
+    workspace.SetProject(directory.path(), 1);
+    QString error;
+    REQUIRE(workspace.CreateProjectTag(QStringLiteral("Stage.Marker"), error) == true);
+    REQUIRE(workspace.Open(path) == true);
+    REQUIRE(workspace.SelectEntity(QString::fromLatin1(STARTER_CUBE)) == true);
+    QAction* attachOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAttach:Stage.Marker"));
+    REQUIRE(attachOrNull != nullptr);
+    attachOrNull->trigger();
+    REQUIRE(workspace.Save() == true);
+    CHECK(Read(directory.filePath(QStringLiteral("authoring/world.schema.json"))) == StarterSchema());
+    WorldWorkspace reopened;
+    reopened.SetProject(directory.path(), 1);
+    REQUIRE(reopened.Open(path) == true);
+    identity_records::WorldQuery query;
+    REQUIRE(query.Component.Set("Stage.Marker") == true);
+    query.Cardinality = identity_records::WorldQueryCardinality::ExactlyOne;
+    identity_records::WorldQueryResult result;
+    REQUIRE(ResolveEditorWorldQuery(reopened.Document(), query, result, error) == true);
+    REQUIRE(result.Members.GetSize() == 1);
+    CHECK(result.Members[0].Key.View() == STARTER_CUBE);
 }
