@@ -1,9 +1,11 @@
 #include "internal/application.h"
 #include "internal/hosted_producer.h"
+#include "internal/room_shot.h"
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/sequencer/time.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/input/actions.h>
@@ -72,6 +74,18 @@ bool Application::Start(rhi::BackendSelection selection,
     Shutdown();
     mSession = Session{};
     mCameraDirector.Reset();
+    if (mCameraMode == CameraMode::Sequence)
+    {
+        const gameplay::sequencer::SequenceStatus status = mRoomShot.Prepare();
+        if (status != gameplay::sequencer::SequenceStatus::Success)
+        {
+            LUDUS_LOG_ERROR(logging::LOG_CORE,
+                            "Cannot prepare the room sequence (status {}). Restart with the fixed camera.",
+                            static_cast<uint32>(status));
+            mState = AppState::Failed;
+            return false;
+        }
+    }
     mFrame = {};
     mInputFrame = 0;
     mPresentedFrames = 0;
@@ -634,10 +648,24 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     mSpawnDust.Update(world);
     if (mSession.Driver.GetMode() != TickMode::Faulted)
     {
-        if (world.ExtractPresentation(mSession.Driver, mInputFrame, mShouldFollowPlayer, mCameraDirector, mFrame) ==
-            false)
+        const TickDriver& driver = mSession.Driver;
+        const bool hasFrame = mCameraMode == CameraMode::Sequence
+                                  ? mRoomShot.Extract(world,
+                                                      driver,
+                                                      mInputFrame,
+                                                      RoomShot::GetPlayhead(world.GetTick(), driver),
+                                                      mCameraDirector,
+                                                      mFrame)
+                                  : world.ExtractPresentation(driver,
+                                                              mInputFrame,
+                                                              mCameraMode == CameraMode::Follow,
+                                                              mCameraDirector,
+                                                              mFrame);
+        if (hasFrame == false)
         {
-            LUDUS_LOG_WARN(logging::LOG_CORE, "Camera extraction failed; retaining previous frame");
+            LUDUS_LOG_WARN(logging::LOG_CORE,
+                           "View unavailable at tick {}. Keeping the last frame. Press R to restart.",
+                           world.GetTick());
         }
         else if (mSpawnDustFixture != SpawnDustFixture::Baseline)
         {
