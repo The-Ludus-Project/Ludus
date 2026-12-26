@@ -11,9 +11,10 @@ implemented in `modules/animation`; see
 is still no blend, mesh renderer, or editor. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
-Component pose evaluation runs in module and SDK tests. The planned World Demo
-integration evaluates gameplay poses on the fixed tick after Motion and before
-Gameplay consequences consume joints or sockets. Cosmetic sampling belongs in
+[World Demo](../examples/world-demo.md#player-melee-pose) (`ludus_world_demo`)
+advances the active player's prepared clip by 1/60 second in each fixed
+`GameWorld::RunTick`. After Motion it evaluates the component pose so Gameplay
+can read the weapon tip for that tick's attack. Cosmetic sampling belongs in
 [presentation](frame-update.md#presentation-and-rendering).
 
 ## Recommendation

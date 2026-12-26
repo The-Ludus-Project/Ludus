@@ -11,6 +11,11 @@ struct WorldTestAccess final
     {
         inoutWorld.mTick = tick;
     }
+    /// Remove only the FK destination so advancement and local sampling succeed before evaluation fails.
+    static void InvalidateComponentPose(GameWorld& inoutWorld) noexcept
+    {
+        inoutWorld.mPlayerRig.mComponent = {};
+    }
     /// Prepare the room's water again with another policy, before the world runs a tick.
     [[nodiscard]] static Status PrepareWater(GameWorld& inoutWorld, const WaterPolicy& policy) noexcept
     {
