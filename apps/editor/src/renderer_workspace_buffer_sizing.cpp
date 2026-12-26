@@ -859,6 +859,19 @@ void RendererWorkspace::editBufferSizing(QWidget& inoutParent, const BufferSizin
                     {
                         shaderStruct.insert(QStringLiteral("access"), QStringLiteral("Structured"));
                     }
+                    // A sizing edit must not silently remove the SDK host layout.
+                    const QJsonObject previous = node.value(QStringLiteral("shader_struct")).toObject();
+                    if (previous.value(QStringLiteral("world_data")).toBool() == true)
+                    {
+                        if (mode->currentIndex() == 2 ||
+                            source->currentText().endsWith(QStringLiteral(".luslh")) == false)
+                        {
+                            hint->setText(QStringLiteral("World Data needs a shared .luslh file and packed words. "
+                                                         "Select both before applying."));
+                            return;
+                        }
+                        shaderStruct.insert(QStringLiteral("world_data"), true);
+                    }
                     candidate.insert(QStringLiteral("shader_struct"), shaderStruct);
                 }
                 else
