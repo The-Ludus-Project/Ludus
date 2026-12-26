@@ -93,19 +93,27 @@ struct IndexBox final
     VoxelCoordinates Max{};
 };
 
-// True when every node in [box.Min, box.Max] (inclusive) is empty.
-bool IsBoxEmptyPrefix(const Array<uint32>& prefix, VoxelCoordinates size, IndexBox box) noexcept
+struct OccupiedPrefix final
 {
+    const Array<uint32>* SumsOrNull = nullptr;
+    VoxelCoordinates Size{};
+};
+
+// True when every node in [box.Min, box.Max] (inclusive) is empty.
+bool IsBoxEmptyPrefix(const OccupiedPrefix& prefix, IndexBox box) noexcept
+{
+    const Array<uint32>& sums = *prefix.SumsOrNull;
+    const VoxelCoordinates size = prefix.Size;
     const uint32 x0 = box.Min[0];
     const uint32 x1 = box.Max[0] + 1;
     const uint32 y0 = box.Min[1];
     const uint32 y1 = box.Max[1] + 1;
     const uint32 z0 = box.Min[2];
     const uint32 z1 = box.Max[2] + 1;
-    const uint32 sum = prefix[ComputePrefixIndex(x1, y1, z1, size)] - prefix[ComputePrefixIndex(x0, y1, z1, size)] -
-                       prefix[ComputePrefixIndex(x1, y0, z1, size)] - prefix[ComputePrefixIndex(x1, y1, z0, size)] +
-                       prefix[ComputePrefixIndex(x0, y0, z1, size)] + prefix[ComputePrefixIndex(x0, y1, z0, size)] +
-                       prefix[ComputePrefixIndex(x1, y0, z0, size)] - prefix[ComputePrefixIndex(x0, y0, z0, size)];
+    const uint32 sum = sums[ComputePrefixIndex(x1, y1, z1, size)] - sums[ComputePrefixIndex(x0, y1, z1, size)] -
+                       sums[ComputePrefixIndex(x1, y0, z1, size)] - sums[ComputePrefixIndex(x1, y1, z0, size)] +
+                       sums[ComputePrefixIndex(x0, y0, z1, size)] + sums[ComputePrefixIndex(x0, y1, z0, size)] +
+                       sums[ComputePrefixIndex(x1, y0, z0, size)] - sums[ComputePrefixIndex(x0, y0, z0, size)];
     return sum == 0;
 }
 
@@ -208,9 +216,9 @@ bool TryComputeChebyshevField(const Array<uint8>& isOccupied, VoxelCoordinates s
 }
 
 // Grow a guaranteed-empty axis-aligned box round-robin across the six faces (-X, +X, -Y, +Y, -Z, +Z).
-BoundsArray
-GrowDirectionalBoundsPrefix(const Array<uint32>& prefix, VoxelCoordinates size, VoxelCoordinates origin) noexcept
+BoundsArray GrowDirectionalBoundsPrefix(const OccupiedPrefix& prefix, VoxelCoordinates origin) noexcept
 {
+    const VoxelCoordinates size = prefix.Size;
     uint32 minX = origin[0];
     uint32 maxX = origin[0];
     uint32 minY = origin[1];
@@ -223,42 +231,42 @@ GrowDirectionalBoundsPrefix(const Array<uint32>& prefix, VoxelCoordinates size, 
     {
         hasGrown = false;
         if (bounds[FACE_NEGATIVE_X] < VOXEL_DIRECTIONAL_MAX_BOUND && minX > 0 &&
-            IsBoxEmptyPrefix(prefix, size, {{{minX - 1, minY, minZ}}, {{minX - 1, maxY, maxZ}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{minX - 1, minY, minZ}}, {{minX - 1, maxY, maxZ}}}) == true)
         {
             --minX;
             ++bounds[FACE_NEGATIVE_X];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_X] < VOXEL_DIRECTIONAL_MAX_BOUND && maxX + 1 < size[0] &&
-            IsBoxEmptyPrefix(prefix, size, {{{maxX + 1, minY, minZ}}, {{maxX + 1, maxY, maxZ}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{maxX + 1, minY, minZ}}, {{maxX + 1, maxY, maxZ}}}) == true)
         {
             ++maxX;
             ++bounds[FACE_POSITIVE_X];
             hasGrown = true;
         }
         if (bounds[FACE_NEGATIVE_Y] < VOXEL_DIRECTIONAL_MAX_BOUND && minY > 0 &&
-            IsBoxEmptyPrefix(prefix, size, {{{minX, minY - 1, minZ}}, {{maxX, minY - 1, maxZ}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{minX, minY - 1, minZ}}, {{maxX, minY - 1, maxZ}}}) == true)
         {
             --minY;
             ++bounds[FACE_NEGATIVE_Y];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_Y] < VOXEL_DIRECTIONAL_MAX_BOUND && maxY + 1 < size[1] &&
-            IsBoxEmptyPrefix(prefix, size, {{{minX, maxY + 1, minZ}}, {{maxX, maxY + 1, maxZ}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{minX, maxY + 1, minZ}}, {{maxX, maxY + 1, maxZ}}}) == true)
         {
             ++maxY;
             ++bounds[FACE_POSITIVE_Y];
             hasGrown = true;
         }
         if (bounds[FACE_NEGATIVE_Z] < VOXEL_DIRECTIONAL_MAX_BOUND && minZ > 0 &&
-            IsBoxEmptyPrefix(prefix, size, {{{minX, minY, minZ - 1}}, {{maxX, maxY, minZ - 1}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{minX, minY, minZ - 1}}, {{maxX, maxY, minZ - 1}}}) == true)
         {
             --minZ;
             ++bounds[FACE_NEGATIVE_Z];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_Z] < VOXEL_DIRECTIONAL_MAX_BOUND && maxZ + 1 < size[2] &&
-            IsBoxEmptyPrefix(prefix, size, {{{minX, minY, maxZ + 1}}, {{maxX, maxY, maxZ + 1}}}) == true)
+            IsBoxEmptyPrefix(prefix, {{{minX, minY, maxZ + 1}}, {{maxX, maxY, maxZ + 1}}}) == true)
         {
             ++maxZ;
             ++bounds[FACE_POSITIVE_Z];
@@ -645,7 +653,12 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                 }
                 else
                 {
-                    const BoundsArray bounds = GrowDirectionalBoundsPrefix(chunkPrefix, chunkCounts, {{cx, cy, cz}});
+                    const BoundsArray bounds = GrowDirectionalBoundsPrefix(
+                        {
+                            .SumsOrNull = &chunkPrefix,
+                            .Size = chunkCounts,
+                        },
+                        {{cx, cy, cz}});
                     hierarchy.Nodes[chunkIndex] = PackDirectionalVoxelNode(bounds);
                     if (HasAnyBound(bounds) == true)
                     {
@@ -705,7 +718,8 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                                 else
                                 {
                                     const BoundsArray bounds =
-                                        GrowDirectionalBoundsPrefix(blockPrefix, blockCounts, {{gx, gy, gz}});
+                                        GrowDirectionalBoundsPrefix({ .SumsOrNull = &blockPrefix, .Size = blockCounts },
+                                                                    {{gx, gy, gz}});
                                     hierarchy.Nodes[nodeIndex] = PackDirectionalVoxelNode(bounds);
                                     if (HasAnyBound(bounds) == true)
                                     {

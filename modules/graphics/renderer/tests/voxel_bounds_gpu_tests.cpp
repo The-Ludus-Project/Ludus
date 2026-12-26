@@ -265,6 +265,18 @@ void ExecuteGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, rhi::Ord
     REQUIRE(rhi::GetStatus(device, completion) == Status::Ready);
 }
 
+struct WorkloadBufferIndices final
+{
+    usize Hit = 0;
+    usize Stats = 0;
+};
+
+struct TimingReportTarget final
+{
+    usize StatsBufferIndex = 0;
+    uint32 Extent = 0;
+};
+
 rhi::ComputeWorkload BuildWorkload(rhi::DeviceHandle device,
                                    const StaticArray<uint32, PARAMETER_VECTORS * 4>& parameters,
                                    const Array<uint32>& paddedNodes,
@@ -274,8 +286,7 @@ rhi::ComputeWorkload BuildWorkload(rhi::DeviceHandle device,
                                    const char* passNameOrNull,
                                    bool isSecondary,
                                    bool isCounted,
-                                   usize& outHitBufferIndex,
-                                   usize& outStatsBufferIndex)
+                                   WorkloadBufferIndices& outIndices)
 {
     const usize rayCount = static_cast<usize>(extent) * static_cast<usize>(extent);
     const usize parameterBytes = parameters.GetSize() * sizeof(uint32);
@@ -302,11 +313,11 @@ rhi::ComputeWorkload BuildWorkload(rhi::DeviceHandle device,
         bindings[count] = {static_cast<uint32>(count), static_cast<uint32>(count), 0, primaryBytes, false};
         ++count;
     }
-    outHitBufferIndex = count;
+    outIndices.Hit = count;
     buffers[count] = {hitBytes, {}, false, {}};
     bindings[count] = {static_cast<uint32>(count), static_cast<uint32>(count), 0, hitBytes, true};
     ++count;
-    outStatsBufferIndex = count;
+    outIndices.Stats = count;
     if (isCounted == true)
     {
         buffers[count] = {statsBytes, {}, false, {}};
@@ -392,8 +403,7 @@ void ReportTimingAndCounts(DeviceSession& inoutSession,
                            const char* rayKindOrNull,
                            rhi::ComputeWorkload& inoutTimingWorkload,
                            rhi::ComputeWorkload& inoutCountWorkload,
-                           usize statsBufferIndex,
-                           uint32 extent)
+                           const TimingReportTarget& target)
 {
     for (usize warmup = 0; warmup < WARMUP_DISPATCHES; ++warmup)
     {
@@ -429,11 +439,11 @@ void ReportTimingAndCounts(DeviceSession& inoutSession,
     }
     // Count visits in a separate pass with no timing perturbation.
     ExecuteWorkloadOnce(inoutSession.Device, inoutSession.Surface, inoutCountWorkload);
-    const usize rayCount = static_cast<usize>(extent) * static_cast<usize>(extent);
+    const usize rayCount = static_cast<usize>(target.Extent) * static_cast<usize>(target.Extent);
     Array<VisitCount> counts;
     REQUIRE(counts.TryResize(rayCount) == true);
     rhi::BufferHandle statsBuffer;
-    REQUIRE(inoutCountWorkload.GetBuffer(statsBufferIndex, statsBuffer) == Status::Ready);
+    REQUIRE(inoutCountWorkload.GetBuffer(target.StatsBufferIndex, statsBuffer) == Status::Ready);
     ReadBuffer(inoutSession.Device, statsBuffer, counts.GetData(), rayCount * sizeof(VisitCount));
     uint64 totalSteps = 0;
     uint64 totalDescents = 0;
@@ -511,8 +521,7 @@ TEST_CASE("GPU voxel empty-space bounds match V1 oracle when full, reset and par
                                               { .FirstNode = 0, .NodeCount = hierarchy.Nodes.GetSize(), .Stride = 2 });
             }
             const Array<uint32> paddedNodes = PadNodesToVec4(hierarchy.Nodes);
-            usize hitIndex = 0;
-            usize statsIndex = 0;
+            WorkloadBufferIndices indices;
             rhi::ComputeWorkload workload = BuildWorkload(session.Device,
                                                           parameters,
                                                           paddedNodes,
@@ -522,15 +531,14 @@ TEST_CASE("GPU voxel empty-space bounds match V1 oracle when full, reset and par
                                                           "VoxelBoundsParity",
                                                           false,
                                                           false,
-                                                          hitIndex,
-                                                          statsIndex);
+                                                          indices);
             rhi::OrderedGraph graph;
             REQUIRE(workload.BuildGraph(graph) == Status::Ready);
             rhi::GraphReport report;
             REQUIRE(rhi::CompileOrderedGraph(session.Device, graph, report) == Status::Ready);
             ExecuteGraph(session.Device, session.Surface, graph);
             rhi::BufferHandle hitBuffer;
-            REQUIRE(workload.GetBuffer(hitIndex, hitBuffer) == Status::Ready);
+            REQUIRE(workload.GetBuffer(indices.Hit, hitBuffer) == Status::Ready);
             ReadBuffer(session.Device, hitBuffer, hits.GetData(), hits.GetSize() * sizeof(PackedHit));
             CheckHitsAgainstOracle(grid, camera, hits, PARITY_EXTENT, shaders.NameOrNull);
         }
@@ -591,8 +599,7 @@ TEST_CASE("Measure GPU voxel empty-space bounds on Sparse courtyard and Dense la
                                      << buildStats.EmptyBlockCount << " empty_cells=" << buildStats.EmptyCellCount
                                      << " nonzero_bounds=" << buildStats.NonZeroBoundCount);
 
-            usize primaryHitIndex = 0;
-            usize primaryStatsIndex = 0;
+            WorkloadBufferIndices primaryIndices;
             rhi::ComputeWorkload primaryTiming = BuildWorkload(session.Device,
                                                                parameters,
                                                                paddedNodes,
@@ -602,8 +609,7 @@ TEST_CASE("Measure GPU voxel empty-space bounds on Sparse courtyard and Dense la
                                                                "VoxelPrimary",
                                                                false,
                                                                false,
-                                                               primaryHitIndex,
-                                                               primaryStatsIndex);
+                                                               primaryIndices);
             rhi::ComputeWorkload primaryCount = BuildWorkload(session.Device,
                                                               parameters,
                                                               paddedNodes,
@@ -613,25 +619,22 @@ TEST_CASE("Measure GPU voxel empty-space bounds on Sparse courtyard and Dense la
                                                               "VoxelPrimaryCount",
                                                               false,
                                                               true,
-                                                              primaryHitIndex,
-                                                              primaryStatsIndex);
+                                                              primaryIndices);
             ReportTimingAndCounts(session,
                                   fixtureLabel,
                                   shaders.NameOrNull,
                                   "primary",
                                   primaryTiming,
                                   primaryCount,
-                                  primaryStatsIndex,
-                                  BENCH_EXTENT);
+                                  { .StatsBufferIndex = primaryIndices.Stats, .Extent = BENCH_EXTENT });
             rhi::BufferHandle primaryHitBuffer;
-            REQUIRE(primaryTiming.GetBuffer(primaryHitIndex, primaryHitBuffer) == Status::Ready);
+            REQUIRE(primaryTiming.GetBuffer(primaryIndices.Hit, primaryHitBuffer) == Status::Ready);
             ReadBuffer(session.Device,
                        primaryHitBuffer,
                        primaryHits.GetData(),
                        primaryHits.GetSize() * sizeof(PackedHit));
 
-            usize secondaryHitIndex = 0;
-            usize secondaryStatsIndex = 0;
+            WorkloadBufferIndices secondaryIndices;
             rhi::ComputeWorkload secondaryTiming = BuildWorkload(session.Device,
                                                                  parameters,
                                                                  paddedNodes,
@@ -641,8 +644,7 @@ TEST_CASE("Measure GPU voxel empty-space bounds on Sparse courtyard and Dense la
                                                                  "VoxelSecondary",
                                                                  true,
                                                                  false,
-                                                                 secondaryHitIndex,
-                                                                 secondaryStatsIndex);
+                                                                 secondaryIndices);
             rhi::ComputeWorkload secondaryCount = BuildWorkload(session.Device,
                                                                 parameters,
                                                                 paddedNodes,
@@ -652,16 +654,14 @@ TEST_CASE("Measure GPU voxel empty-space bounds on Sparse courtyard and Dense la
                                                                 "VoxelSecondaryCount",
                                                                 true,
                                                                 true,
-                                                                secondaryHitIndex,
-                                                                secondaryStatsIndex);
+                                                                secondaryIndices);
             ReportTimingAndCounts(session,
                                   fixtureLabel,
                                   shaders.NameOrNull,
                                   "secondary",
                                   secondaryTiming,
                                   secondaryCount,
-                                  secondaryStatsIndex,
-                                  BENCH_EXTENT);
+                                  { .StatsBufferIndex = secondaryIndices.Stats, .Extent = BENCH_EXTENT });
         }
     }
 }
