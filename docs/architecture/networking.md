@@ -5,10 +5,10 @@ and an opt-in native transport qualification. N3 adds portable replication and
 headless multi-client qualification. N4 adds bounded latency compensation to the
 installed replication target. N5 adds an opt-in browser interoperability fixture,
 a Session inspector, and separate headless workload gates.
-The link simulator runs in core, session, replication and installed SDK tests.
-The planned headless consumer of the shared GameplayWorld driver drains due
-messages at BeginTick and queues outbound messages after EndTick using time
-derived from the fixed tick. See the [simulation phases](frame-update.md#simulation-phase-contract).
+The native [headless link session](#run-the-headless-link-session) drives
+two in-process peers with GameplayWorld’s fixed-tick driver. It drains both
+links at BeginTick and sends after EndTick, using microseconds derived from
+the absolute tick number. See the [simulation phases](frame-update.md#simulation-phase-contract).
 
 ## Goals and initial design
 
@@ -478,6 +478,35 @@ send-buffer saturation, then requires ordered reliable delivery after the
 link recovers. A new connection must reject an old-epoch frame and accept the
 first frame of its new generation. The deterministic session tests also drive
 N1's fault simulator and check budget and failure behavior.
+
+## Run the headless link session
+
+From a native Linux checkout, build the sample and run the replay tests with
+
+```bash
+./init.sh --cli linux-clang-development --with-smoke-app --with-tests
+./scripts/build linux-clang-development --target ludus_link_session ludus_link_session_tests
+out/build/linux-clang-development/apps/link_session/ludus_link_session
+out/host-tools/venv/bin/ctest --preset linux-clang-development -R '^ludus_link_session_tests$' --output-on-failure
+```
+
+Running this sample opts into two independent simulated links. It needs no
+window, socket or transport service. The application owns both links and
+advances one shared `TickDriver` for two seconds of synthetic frame time.
+At tick `n` both links use `floor(n × 1,000,000 / 60)` microseconds, including
+when several ticks run in one frame.
+
+The first peer serves. Each peer returns the highest new volley in its inbox
+and ignores stale or duplicate volleys. After each of the first 80 ticks the
+peers send their current rally numbers and the sending tick. Even a zero-delay
+message waits until the next BeginTick. The final 40 ticks drain the queues.
+
+The control delivers each snapshot once. The adverse run uses seeds 1 and 2,
+540 ms of delay, up to 100 ms of jitter, 10% loss and a 30% duplication chance.
+Each direction can hold 32 messages. A full queue refuses the new snapshot
+and the next tick sends fresh state. The sample reports each direction’s
+counters and peak depth. The tests compare delivery order, tick numbers,
+payloads and counters across 10 ms and 50 ms frames.
 
 ## Debuggability and performance gates
 
