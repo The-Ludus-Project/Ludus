@@ -1402,28 +1402,38 @@ def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler
     return stride
 
 
-def select_graph_programs(plans, techniques):
-    """Return the callback variants and program IDs needed by the plans and all manifest techniques."""
+def select_graph_programs(plans, techniques, *, reachable_only=False):
+    """Return the callback variants and program IDs needed by the plans and manifest techniques."""
     variants = sorted({ray.program_tuple(operation['pipeline']) for plan in plans
                        for operation in plan['passes'] if operation['kind'] == 'RayTracing'})
-    selected_programs = {technique[stage] for technique in techniques.values()
+    if reachable_only:
+        active_techniques = {operation['technique'] for plan in plans
+                             for operation in plan['passes'] if 'technique' in operation}
+        selected_techniques = {identity: techniques[identity] for identity in active_techniques
+                               if identity in techniques}
+    else:
+        selected_techniques = techniques
+    selected_programs = {technique[stage] for technique in selected_techniques.values()
                          for stage in (ray.STAGES if technique['id'] == ray.TECHNIQUE else ('vertex', 'fragment'))
                          if stage in technique}
     selected_programs.update(identity for variant in variants for identity in ray.callback_programs(variant))
-    if any(forward.is_deferred(technique) for technique in techniques.values()):
+    if any(forward.is_deferred(technique) for technique in selected_techniques.values()):
         selected_programs.add('DeferredLighting')
     return variants, selected_programs
 
 
 def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capture_profile=False, luslc=None,
                     lusl_style='strict', bounds_checks=False, compiler=None, cancel=None, allow_resource_upgrades=False,
-                    inline_layout_source=None, saved_buffer_layouts=()):
+                    inline_layout_source=None, saved_buffer_layouts=(), check_gpu_profiles=True, configuration=None):
     """Capture and lower the same immutable shader contexts for compilation and editing.
 
     Reflects any LUSL-facing Buffer layouts but does not publish outputs. Returns package metadata, exact
     generated wrappers, their captured include closures and the grouped ray profiles
     (empty without a ray technique) that select linked ray kernels. All normal graph,
     schema and capacity validation remains authoritative here.
+    When check_gpu_profiles is False (for offline CPU artifact builds), GPU-only profile
+    checks are skipped so portable sources can be lowered and admitted without a GPU target.
+    When configuration is set, only that root configuration plan is checked and linked.
     """
     helper = Path(helper).resolve()
     snapshot, value, schemas, programs, techniques, counts, plans, library, graph_path, named_resources = (
@@ -1431,10 +1441,15 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                                     luslc=luslc, lusl_style=lusl_style, check_ray_targets=False,
                                     allow_resource_upgrades=allow_resource_upgrades,
                                     saved_buffer_layouts=saved_buffer_layouts))
+    if configuration is not None:
+        selected_plans = [plan for plan in plans if plan['configuration'] == configuration]
+        require(len(selected_plans) == 1, 'Configuration', str(configuration),
+                f"unknown root configuration '{configuration}'")
+        plans = selected_plans
     if inline_layout_source is not None:
         # Keep the namespace for a selected declaration even before a Buffer adopts it.
         snapshot.inline_buffer_sources.add(inline_layout_source)
-    if ray.TECHNIQUE in techniques:
+    if check_gpu_profiles and ray.TECHNIQUE in techniques:
         # A build can report an unsupported invocation at its graph node rather than its manifest.
         ray.validate_native_invocations(plans, value['profiles'], techniques[ray.TECHNIQUE], sys.modules[__name__])
         require(any(target in ('metal', 'spirv', 'wgsl', 'dxil') for target in value['profiles']), 'Capability', 'profiles',
@@ -1515,7 +1530,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
             if 'scene' in operation:
                 operation['scene_service'] = domains.derive_service(operation, techniques[operation['technique']])
         domains.check(plan, sys.modules[__name__])
-    variants, selected_programs = select_graph_programs(plans, techniques)
+    variants, selected_programs = select_graph_programs(plans, techniques, reachable_only=configuration is not None)
     require(len(variants) <= ray.MAX_RAY_PROGRAMS, 'Capacity', 'ray programs',
             f'{len(variants)} distinct ray callback sets exceed the package limit {ray.MAX_RAY_PROGRAMS}; '
             'reuse existing callback sets or move configurations into another graph package')
@@ -1544,7 +1559,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     require(not (capture_profile and ray_path_capture), 'Capability', 'capture profile',
             'a capture profile and a ray path capture are separate builds')
     ray_profiles = []
-    if ray.TECHNIQUE in techniques:
+    has_ray_pass = any(operation['kind'] == 'RayTracing' for plan in plans for operation in plan['passes'])
+    if ray.TECHNIQUE in techniques and (configuration is None or has_ray_pass):
         ray_profiles = ray.group_profiles(plans, techniques[ray.TECHNIQUE], sys.modules[__name__])
         authored_programs = programs
         linked_programs = {}
@@ -1620,11 +1636,12 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     list(profile['native_slots']), profile['persistent'], schemas, profile['native_compute'],
                     True, ray_path_capture, native_slots=profile['native_slots'], workgroup=profile['workgroup'],
                     named_resources=named_resources, luslc=luslc, lusl_style=lusl_style))
-        require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
-                'Capability', 'profiles',
-                'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer and software '
-                'traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
-                'Set every scene pass to ComputeBvh or select a raster configuration.')
+        if check_gpu_profiles:
+            require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
+                    'Capability', 'profiles',
+                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer and software '
+                    'traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
+                    'Set every scene pass to ComputeBvh or select a raster configuration.')
         programs = linked_programs
         for program_identity in programs:
             if 'ray_wrapper' in programs[program_identity]:
