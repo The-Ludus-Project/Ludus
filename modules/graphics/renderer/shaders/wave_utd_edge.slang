@@ -19,7 +19,18 @@ UtdEdgeField LudusWaveUtdEdgeZero0()
     value.IsDiffracting = false;
     return value;
 }
-LudusWaveUtdEdgeArray139 LudusWaveUtdEdgeZero1()
+UtdUnboundedEdgeField LudusWaveUtdEdgeZero1()
+{
+    UtdUnboundedEdgeField value;
+    value.Field = float2(0.0f);
+    value.PointWorld = float3(0.0f);
+    value.DistanceWavenumber = 0.0f;
+    value.PathPhase = 0.0f;
+    value.IsDirectVisible = false;
+    value.IsValid = false;
+    return value;
+}
+LudusWaveUtdEdgeArray139 LudusWaveUtdEdgeZero2()
 {
     LudusWaveUtdEdgeArray139 value;
     for (uint i = 0u; i < 2u; ++i)
@@ -28,16 +39,16 @@ LudusWaveUtdEdgeArray139 LudusWaveUtdEdgeZero1()
     }
     return value;
 }
-UtdEdge LudusWaveUtdEdgeZero2()
+UtdEdge LudusWaveUtdEdgeZero3()
 {
     UtdEdge value;
     value.BeginWorld = float3(0.0f);
     value.EndWorld = float3(0.0f);
-    value.FaceDirectionsWorld = LudusWaveUtdEdgeZero1();
+    value.FaceDirectionsWorld = LudusWaveUtdEdgeZero2();
     value.FaceCount = 0u;
     return value;
 }
-WaveConnectionField LudusWaveUtdEdgeZero3()
+WaveConnectionField LudusWaveUtdEdgeZero4()
 {
     WaveConnectionField value;
     value.Field = float2(0.0f);
@@ -342,11 +353,105 @@ UtdEdgeField EvaluateUtdEdgeField(UtdEdge edge, float3 sourceWorld, float3 recei
 {
     return EvaluateUtdIncidentEdgeField(edge, sourceWorld, float3(0.0f), false, receiverWorld, wavelengthWorld);
 }
-#line 403 "wave_utd_edge.lusl"
+#line 398 "wave_utd_edge.lusl"
+struct UtdUnboundedEdge
+{
+    float3 PointWorld;
+    float3 TangentWorld;
+    float3 FaceDirectionWorld;
+};
+#line 405 "wave_utd_edge.lusl"
+struct UtdUnboundedEdgeField
+{
+#line 408 "wave_utd_edge.lusl"
+    float2 Field;
+#line 410 "wave_utd_edge.lusl"
+    float3 PointWorld;
+#line 412 "wave_utd_edge.lusl"
+    float DistanceWavenumber;
+#line 414 "wave_utd_edge.lusl"
+    float PathPhase;
+#line 417 "wave_utd_edge.lusl"
+    bool IsDirectVisible;
+#line 419 "wave_utd_edge.lusl"
+    bool IsValid;
+};
+#line 424 "wave_utd_edge.lusl"
+UtdUnboundedEdgeField EvaluateUtdUnboundedEdgeField(UtdUnboundedEdge edge, float3 sourceWorld, float3 propagationWorld, bool isPlaneWave, float3 receiverWorld, float wavelengthWorld)
+{
+#line 431 "wave_utd_edge.lusl"
+    UtdUnboundedEdgeField result = LudusWaveUtdEdgeZero1();
+    float3 tangent = edge.TangentWorld;
+    float3 receiverOffsetWorld = receiverWorld - edge.PointWorld;
+    float receiverAlongWorld = dot(receiverOffsetWorld, tangent);
+    float3 receiverRadialWorld = receiverOffsetWorld - (tangent * receiverAlongWorld);
+    float receiverRadiusWorld = length(receiverRadialWorld);
+    float3 sourceOffsetWorld = sourceWorld - edge.PointWorld;
+    float sourceAlongWorld = dot(sourceOffsetWorld, tangent);
+    float propagationAlong = dot(propagationWorld, tangent);
+#line 441 "wave_utd_edge.lusl"
+    float3 sourceRadial = (isPlaneWave == true) ? ((tangent * propagationAlong) - propagationWorld) : (sourceOffsetWorld - (tangent * sourceAlongWorld));
+#line 443 "wave_utd_edge.lusl"
+    float sourceRadius = length(sourceRadial);
+    if ((((sourceRadius > 0.0f) == false) || ((receiverRadiusWorld > 0.0f) == false)) || ((wavelengthWorld > 0.0f) == false))
+    {
+        return result;
+    }
+    float3 sourceDirection = sourceRadial / sourceRadius;
+    float3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
+    float pointAlongWorld;
+    float distanceParameterWorld;
+    float pathScaleWorld;
+    float spreading;
+    if (isPlaneWave == true)
+    {
+        pointAlongWorld = receiverAlongWorld - ((receiverRadiusWorld * propagationAlong) / sourceRadius);
+        distanceParameterWorld = receiverRadiusWorld * sourceRadius;
+        pathScaleWorld = distanceParameterWorld * 0.5f;
+        spreading = 1.0f;
+    }
+    else
+    {
+        float radiusSumWorld = sourceRadius + receiverRadiusWorld;
+        float alongWorld = receiverAlongWorld - sourceAlongWorld;
+        pointAlongWorld = sourceAlongWorld + ((alongWorld * sourceRadius) / radiusSumWorld);
+#line 467 "wave_utd_edge.lusl"
+        float pathWorld = sqrt((radiusSumWorld * radiusSumWorld) + (alongWorld * alongWorld));
+        float directWorld = length(receiverWorld - sourceWorld);
+        distanceParameterWorld = (sourceRadius * receiverRadiusWorld) / pathWorld;
+        pathScaleWorld = (sourceRadius * receiverRadiusWorld) / (pathWorld + directWorld);
+        spreading = directWorld / pathWorld;
+    }
+    float sourceAngle = MeasureWaveAngleAbout(tangent, edge.FaceDirectionWorld, sourceDirection);
+    float receiverAngle = MeasureWaveAngleAbout(tangent, edge.FaceDirectionWorld, receiverDirection);
+    if ((((sourceAngle <= 0.0f) || (sourceAngle >= (2.0f * PI))) || (receiverAngle <= 0.0f)) || (receiverAngle >= (2.0f * PI)))
+    {
+        return result;
+    }
+    float3 directionSum = sourceDirection + receiverDirection;
+    float pathDifferenceWorld = pathScaleWorld * dot(directionSum, directionSum);
+    UtdEdge halfPlane = LudusWaveUtdEdgeZero3();
+    halfPlane.BeginWorld = edge.PointWorld;
+    halfPlane.FaceDirectionsWorld[0u] = edge.FaceDirectionWorld;
+    halfPlane.FaceCount = 1u;
+    float2 unusedSlope;
+    float2 unusedReflectionSlope;
+    UtdEdgeField diffracted = ComposeUtdEdgeField(halfPlane, tangent, sourceDirection, receiverDirection, pointAlongWorld, distanceParameterWorld, pathDifferenceWorld, spreading, wavelengthWorld, false, false, unusedSlope, unusedReflectionSlope);
+#line 500 "wave_utd_edge.lusl"
+    float wavenumber = (2.0f * PI) / wavelengthWorld;
+    result.Field = diffracted.Field;
+    result.PointWorld = diffracted.PointWorld;
+    result.DistanceWavenumber = wavenumber * distanceParameterWorld;
+    result.PathPhase = wavenumber * pathDifferenceWorld;
+    result.IsDirectVisible = abs(receiverAngle - sourceAngle) <= PI;
+    result.IsValid = diffracted.IsDiffracting;
+    return result;
+}
+#line 516 "wave_utd_edge.lusl"
 bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorld, float3 secondOppositeWorld, uint faceCount, out UtdEdge outEdge)
 {
-#line 410 "wave_utd_edge.lusl"
-    outEdge = LudusWaveUtdEdgeZero2();
+#line 523 "wave_utd_edge.lusl"
+    outEdge = LudusWaveUtdEdgeZero3();
     if ((faceCount == 0u) || (faceCount > WAVE_UTD_MAX_EDGE_FACES))
     {
         return false;
@@ -358,7 +463,7 @@ bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorl
         return false;
     }
     float3 tangent = edgeWorld / lengthWorld;
-    UtdEdge preparedEdge = LudusWaveUtdEdgeZero2();
+    UtdEdge preparedEdge = LudusWaveUtdEdgeZero3();
     preparedEdge.BeginWorld = beginWorld;
     preparedEdge.EndWorld = endWorld;
     preparedEdge.FaceCount = faceCount;
@@ -376,46 +481,46 @@ bool TryMakeUtdEdge(float3 beginWorld, float3 endWorld, float3 firstOppositeWorl
     outEdge = preparedEdge;
     return true;
 }
-#line 448 "wave_utd_edge.lusl"
+#line 561 "wave_utd_edge.lusl"
 struct WaveConnectionField
 {
-#line 451 "wave_utd_edge.lusl"
+#line 564 "wave_utd_edge.lusl"
     float2 Field;
-#line 453 "wave_utd_edge.lusl"
+#line 566 "wave_utd_edge.lusl"
     float3 SourceWorld;
-#line 455 "wave_utd_edge.lusl"
+#line 568 "wave_utd_edge.lusl"
     float3 PropagationWorld;
     float3 ReceiverWorld;
     float WavelengthWorld;
     bool IsPlaneWave;
-#line 460 "wave_utd_edge.lusl"
+#line 573 "wave_utd_edge.lusl"
     uint DiffractingEdgeCount;
 };
-#line 464 "wave_utd_edge.lusl"
+#line 577 "wave_utd_edge.lusl"
 WaveConnectionField BeginWaveConnectionField(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld, bool isVisible)
 {
-#line 467 "wave_utd_edge.lusl"
-    WaveConnectionField connection = LudusWaveUtdEdgeZero3();
+#line 580 "wave_utd_edge.lusl"
+    WaveConnectionField connection = LudusWaveUtdEdgeZero4();
     connection.Field = float2((isVisible == true) ? 1.0f : 0.0f, 0.0f);
     connection.SourceWorld = sourceWorld;
     connection.ReceiverWorld = receiverWorld;
     connection.WavelengthWorld = wavelengthWorld;
     return connection;
 }
-#line 476 "wave_utd_edge.lusl"
+#line 589 "wave_utd_edge.lusl"
 WaveConnectionField BeginDistantWaveConnectionField(float3 propagationWorld, float3 receiverWorld, float wavelengthWorld, bool isVisible)
 {
-#line 479 "wave_utd_edge.lusl"
+#line 592 "wave_utd_edge.lusl"
     WaveConnectionField connection = BeginWaveConnectionField(float3(0.0f), receiverWorld, wavelengthWorld, isVisible);
     connection.PropagationWorld = propagationWorld;
     connection.IsPlaneWave = true;
     return connection;
 }
-#line 488 "wave_utd_edge.lusl"
+#line 601 "wave_utd_edge.lusl"
 bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField inoutConnection, UtdEdge edge)
 {
     UtdEdgeField diffracted = EvaluateUtdIncidentEdgeField(edge, inoutConnection.SourceWorld, inoutConnection.PropagationWorld, inoutConnection.IsPlaneWave, inoutConnection.ReceiverWorld, inoutConnection.WavelengthWorld);
-#line 496 "wave_utd_edge.lusl"
+#line 609 "wave_utd_edge.lusl"
     if (diffracted.IsDiffracting == false)
     {
         return false;
@@ -424,12 +529,12 @@ bool AddUtdEdgeToWaveConnectionField(inout WaveConnectionField inoutConnection, 
     inoutConnection.DiffractingEdgeCount++;
     return true;
 }
-#line 505 "wave_utd_edge.lusl"
+#line 618 "wave_utd_edge.lusl"
 float GetWaveConnectionPower(WaveConnectionField connection)
 {
     return dot(connection.Field, connection.Field);
 }
-#line 516 "wave_utd_edge.lusl"
+#line 629 "wave_utd_edge.lusl"
 float2 EvaluateWaveFreeSpaceField(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
 {
     float distanceWorld = length(receiverWorld - sourceWorld);
@@ -440,7 +545,7 @@ float2 EvaluateWaveFreeSpaceField(float3 sourceWorld, float3 receiverWorld, floa
     float cycles = distanceWorld / wavelengthWorld;
     return MakeWavePhase(((-2.0f) * PI) * (cycles - floor(cycles))) / distanceWorld;
 }
-#line 530 "wave_utd_edge.lusl"
+#line 643 "wave_utd_edge.lusl"
 float2 EvaluateWaveFreeSpaceFieldDoubleFloat(float3 sourceWorld, float3 receiverWorld, float wavelengthWorld)
 {
     if ((wavelengthWorld <= 0.0f) || (IsFiniteBits(wavelengthWorld) == false))

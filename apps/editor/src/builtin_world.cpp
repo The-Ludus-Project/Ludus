@@ -7,6 +7,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_virtual_detector.h"
 #include "internal/world_visibility.h"
 
 #include "internal/material_inspection.h"
@@ -735,6 +736,46 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
             QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
                         {component, MakeDefaultValues(inoutWorld, component)}},
             "Add Voxel Grid");
+    }
+    if (preset == QStringLiteral("Virtual Detector"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Use the default World schema to place a Virtual Detector.");
+            return false;
+        }
+        // One metre behind the Analytic Half-Plane preset, where the window crosses the shadow boundary of the
+        // Directional Light and Point Light presets.
+        const QString component = GetVirtualDetectorComponentId();
+        QJsonObject transform = MakeDefaultValues(inoutWorld, QStringLiteral("transform"));
+        transform.insert(QStringLiteral("z"), -1);
+        return inoutWorld.CreateEntity(entropy,
+                                       outError,
+                                       preset,
+                                       outId,
+                                       QJsonObject{{QStringLiteral("transform"), transform},
+                                                   {component, MakeDefaultValues(inoutWorld, component)}},
+                                       "Add Virtual Detector");
+    }
+    if (preset == QStringLiteral("Analytic Half-Plane"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Analytic surface presets require the default World schema.");
+            return false;
+        }
+        // Upright at the origin: the edge is vertical, the surface covers positive X and its front faces +Z.
+        const QString component = GetAnalyticSurfaceComponentId();
+        QJsonObject surface = MakeDefaultValues(inoutWorld, component);
+        surface.insert(QStringLiteral("shape"), QStringLiteral("halfPlane"));
+        return inoutWorld.CreateEntity(
+            entropy,
+            outError,
+            preset,
+            outId,
+            QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
+                        {component, surface}},
+            "Add Analytic Half-Plane");
     }
     if (preset == QStringLiteral("Analytic Sphere") || preset == QStringLiteral("Analytic Plane"))
     {

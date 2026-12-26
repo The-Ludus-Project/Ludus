@@ -230,6 +230,15 @@ if(NOT EMSCRIPTEN)
             NAME rg2_mixed_query_${mixed_query_variant} MANIFEST "${mixed_query_staged}/main.lushader.json"
             RUNTIME_PACKAGE)
     endforeach()
+    # The installed virtual detector template (issue 3689) cooks unchanged against the installed scene helper.
+    set(virtual_detector_source "${Ludus_DIR}/render_graph/templates/virtual_detector")
+    set(virtual_detector_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/virtual_detector")
+    file(COPY "${virtual_detector_source}/" DESTINATION "${virtual_detector_staged}" PATTERN "*.in" EXCLUDE)
+    set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${RG2_TEST_PROFILES}")
+    configure_file("${virtual_detector_source}/main.lushader.json.in" "${virtual_detector_staged}/main.lushader.json"
+        @ONLY)
+    ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_virtual_detector
+        MANIFEST "${virtual_detector_staged}/main.lushader.json" RUNTIME_PACKAGE)
     # Shared primary interactions between hybrid visibility and ray-only path tracing (issue 3687).
     set(shared_primary_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/shared_primary")
     foreach(shared_primary_route IN ITEMS ray_only hybrid)

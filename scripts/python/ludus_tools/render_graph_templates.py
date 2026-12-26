@@ -19,6 +19,7 @@ TEMPLATES = {
     'hybrid-indirect-diffuse': ('hybrid_indirect_diffuse', 'Hybrid indirect diffuse', 'native-ray-tracing'),
     'tiled-vbuffer-nee': ('tiled_vbuffer_nee', 'Tiled visibility-buffer NEE', 'native-ray-tracing'),
     'mixed-geometry': ('mixed_geometry', 'Mixed geometry', 'compute-ray-tracing'),
+    'virtual-detector': ('virtual_detector', 'Virtual detector', 'compute-ray-tracing'),
     'simple-compute-ray-tracing': ('simple_compute_ray_tracing', 'Simple compute ray tracing', 'native-ray-tracing'),
     'compute-ray-tracing': ('compute_ray_tracing', 'Compute ray tracing', 'native-ray-tracing'),
     'veach-guibas-mis': ('veach_guibas_mis', 'Veach and Guibas MIS', 'native-ray-tracing'),

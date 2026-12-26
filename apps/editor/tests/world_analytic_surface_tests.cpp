@@ -245,7 +245,7 @@ TEST_CASE("An Analytic Surface needs an entity of its own and an authored range"
     const QByteArray applied = world.Encode();
     QString error;
     CHECK(EditComponent(world, cubeId, GetAnalyticSurfaceComponentId(), surface, error) == false);
-    CHECK(error.contains(QStringLiteral("Analytic Sphere or Analytic Plane")) == true);
+    CHECK(error.contains(QStringLiteral("Analytic Sphere, Analytic Plane or Analytic Half-Plane")) == true);
     CHECK(
         EditComponent(world, sphereId, GetAnalyticSurfaceComponentId(), {{QStringLiteral("roughness"), 0.01}}, error) ==
         false);
@@ -386,6 +386,14 @@ TEST_CASE("A graph without the Analytic provider is refused with the missing rol
     const QString unnamed =
         DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported, diagnostics, {});
     CHECK(unnamed.contains(QStringLiteral("source 0000000000000abc")) == true);
+    diagnostics.AnalyticError = renderer::AnalyticSurfaceError::StaleProvider;
+    const QString stale = DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus::Unsupported,
+                                                               diagnostics,
+                                                               {},
+                                                               QStringLiteral("Knife edge"));
+    CHECK(stale.contains(QStringLiteral("built before half-planes")) == true);
+    CHECK(stale.contains(QStringLiteral("Build the graph again")) == true);
+    CHECK(stale.contains(QStringLiteral("'Knife edge'")) == true);
 }
 
 TEST_CASE("A cooked grid in the reopened mixed World exposes the nearest cell in the ray view",

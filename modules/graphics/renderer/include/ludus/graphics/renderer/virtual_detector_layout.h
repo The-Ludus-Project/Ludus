@@ -1,0 +1,81 @@
+/// \file virtual_detector_layout.h
+/// The virtual detector's shared limits, its scene words and the records that a graph writes for it, shared by native
+/// consumers and scene_detector.slang. docs/development/render-graph-authoring.md, "Measure a field on a virtual
+/// detector", owns the contract.
+#pragma once
+
+// Most cells, and most field samples over all cells, of one detector. A buffer-only scene pass launches one work item
+// per sample, so both are also the capacities of the graph's buffers.
+#define LUDUS_DETECTOR_MAX_CELLS 16384U
+#define LUDUS_DETECTOR_MAX_SAMPLES 65536U
+// Most midpoint samples per axis of a cell's footprint. One samples the cell's centre only.
+#define LUDUS_DETECTOR_MAX_FOOTPRINT_SAMPLES 4U
+// Most half-planes whose edges one measurement adds, and the visibility queries that one sample then spends: the
+// direct path and two legs per edge.
+#define LUDUS_DETECTOR_MAX_EDGES 4U
+#define LUDUS_DETECTOR_VISIBILITY_QUERIES 9U
+
+// Validity of the field model, applied alike by the shader and the CPU oracle.
+// Smallest kL of a point source's edge field. Against the exact point-source half-plane solution the field's error is
+// at most 0.012 / kL of the unobstructed field, so 0.0012 here. A plane wave's half-plane field is exact at every kL.
+#define LUDUS_DETECTOR_MINIMUM_DISTANCE_WAVENUMBER 10.0
+// Largest admitted bound, in radians, on the binary32 rounding of an edge path's phase, and the bound's factors: unit
+// roundoffs per direction and per path length.
+#define LUDUS_DETECTOR_MAXIMUM_PHASE_ERROR_RADIANS 0.005
+#define LUDUS_DETECTOR_UNIT_ROUNDOFF 0.000000119209290
+#define LUDUS_DETECTOR_DIRECTION_ROUNDOFFS 2.0
+#define LUDUS_DETECTOR_PATH_ROUNDOFFS 4.0
+// A visibility segment leaves out this share of the largest coordinate at both ends, so a wall that the detector lies
+// on, or a fixture that holds the source, does not block it through rounding.
+#define LUDUS_DETECTOR_SEGMENT_MARGIN 0.00001
+
+// Scene words of the detector, at the offset that word 0 of the voxel directory holds in z (zero: no detector).
+// 0: centre.xyz, wavelength; 1: axis X.xyz, width; 2: axis Y.xyz, height, in metres.
+// 3: columns, rows, footprint samples per axis, options; 4: detector and light identities, each low then high.
+// 5: point light position, or the unit propagation direction of a directional light.
+#define LUDUS_DETECTOR_SCENE_WORDS 6U
+#define LUDUS_DETECTOR_AXIS_X_WORD 1U
+#define LUDUS_DETECTOR_AXIS_Y_WORD 2U
+#define LUDUS_DETECTOR_GRID_WORD 3U
+#define LUDUS_DETECTOR_IDENTITY_WORD 4U
+#define LUDUS_DETECTOR_SOURCE_WORD 5U
+// Options: bit 0 lets geometry without a diffraction model block paths, bit 1 marks a plane wave, and bits [8, 16)
+// hold the status that a scene without a supported source or geometry gives every cell (zero: supported).
+#define LUDUS_DETECTOR_OPTION_BLOCK_ONLY 1U
+#define LUDUS_DETECTOR_OPTION_PLANE_WAVE 2U
+#define LUDUS_DETECTOR_OPTION_STATUS_SHIFT 8U
+#define LUDUS_DETECTOR_OPTION_STATUS_MASK 0xffU
+
+// Status of a sample or cell. Zero is memory that no pass wrote; every value above Measured is unresolved and carries
+// no field.
+#define LUDUS_DETECTOR_STATUS_UNWRITTEN 0U
+#define LUDUS_DETECTOR_STATUS_MEASURED 1U
+#define LUDUS_DETECTOR_STATUS_SOURCE_COUNT 2U
+#define LUDUS_DETECTOR_STATUS_SOURCE_KIND 3U
+#define LUDUS_DETECTOR_STATUS_SOURCE_EXTENT 4U
+#define LUDUS_DETECTOR_STATUS_EDGE_CAPACITY 5U
+#define LUDUS_DETECTOR_STATUS_VOXEL_GEOMETRY 6U
+#define LUDUS_DETECTOR_STATUS_UNMODELLED_GEOMETRY 7U
+#define LUDUS_DETECTOR_STATUS_MULTIPLE_DIFFRACTION 8U
+#define LUDUS_DETECTOR_STATUS_EDGE_PLANE 9U
+#define LUDUS_DETECTOR_STATUS_NEAR_EDGE 10U
+#define LUDUS_DETECTOR_STATUS_PHASE_PRECISION 11U
+#define LUDUS_DETECTOR_STATUS_QUERY_FAILURE 12U
+#define LUDUS_DETECTOR_STATUS_COUNT 13U
+
+// Record header: bits [0, 8) hold the layout revision and [8, 16) the status. Bit 16 marks a visible direct path and
+// bit 17 a path that geometry without a diffraction model blocked.
+#define LUDUS_DETECTOR_RECORD_REVISION 1U
+#define LUDUS_DETECTOR_HEADER_REVISION_MASK 0xffU
+#define LUDUS_DETECTOR_HEADER_STATUS_SHIFT 8U
+#define LUDUS_DETECTOR_HEADER_STATUS_MASK 0xffU
+#define LUDUS_DETECTOR_HEADER_DIRECT 0x10000U
+#define LUDUS_DETECTOR_HEADER_BLOCKED 0x20000U
+// One field sample, two uint4 words: field.xy and diffracted field.xy as float bits; header and three zeros.
+#define LUDUS_DETECTOR_SAMPLE_BYTES 32U
+// One cell, three uint4 words. 0: field.xy at the centre, relative power over the footprint, header. 1: centre
+// position in metres, columns | rows << 16. 2: diffracted field.xy at the centre, scene generation low and high.
+#define LUDUS_DETECTOR_CELL_WORDS 3U
+#define LUDUS_DETECTOR_CELL_BYTES 48U
+#define LUDUS_DETECTOR_EXTENT_ROWS_SHIFT 16U
+#define LUDUS_DETECTOR_EXTENT_MASK 0xffffU

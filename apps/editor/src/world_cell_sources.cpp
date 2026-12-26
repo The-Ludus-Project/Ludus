@@ -296,8 +296,8 @@ bool IsWorldWide(const WorldDocument& world, const QJsonObject& entity)
     const bool isDirectional =
         components.contains(LIGHT_COMPONENT) == true &&
         components.value(LIGHT_COMPONENT).toObject().value("kind"_L1).toString() == "directional"_L1;
-    const bool isUnboundedPlane =
-        components.value(GetAnalyticSurfaceComponentId()).toObject().value("shape"_L1).toString() == "plane"_L1;
+    const QString shape = components.value(GetAnalyticSurfaceComponentId()).toObject().value("shape"_L1).toString();
+    const bool isUnboundedPlane = shape == "plane"_L1 || shape == "halfPlane"_L1;
     return isDirectional == true || isUnboundedPlane == true ||
            components.contains(GetWorldAtmosphereComponentId()) == true ||
            components.contains(GetGiProbeVolumeComponentId()) == true ||

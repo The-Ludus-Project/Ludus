@@ -74,7 +74,7 @@ reads the saved file. Neither changes the World.
 
 | Object | Residency |
 | --- | --- |
-| Atmosphere, directional light, GI Probe Volume, terrain, analytic plane, First Person Player, entity without a position | World-wide. They describe the whole World or have no bounded location. Terrain streams through its own pages. |
+| Atmosphere, directional light, GI Probe Volume, terrain, analytic plane or half-plane, First Person Player, entity without a position | World-wide. They describe the whole World or have no bounded location. Terrain streams through its own pages. |
 | Environment and lights of an imported scene | World-wide, as one object per import. |
 | Entity with **Always Loaded** | Pinned |
 | Entity that an always-loaded object requires | Always loaded, recorded as required by it |

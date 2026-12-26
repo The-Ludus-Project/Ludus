@@ -121,7 +121,7 @@ entry per binding and checks conformance, role, stage, profiles, declared
 resources against reflected engine calls, and the specialization budget. The
 pass cooks as a `Custom` traversal, so the runtime format is unchanged. Collections with
 reducers and other stages remain proposed. Engine-owned providers for analytic
-spheres and planes use a separate manifest list, `scene_query_providers`
+spheres, planes and half-planes use a separate manifest list, `scene_query_providers`
 ([Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)).
 
 Here is a proposed slot binding for the worked example. The names are local
@@ -298,6 +298,10 @@ and diffraction. Within a coherence group, sum the complex direct and
 diffracted fields before measuring power. Add powers across independent
 groups. Convert to a common sensor response, units and linear color space
 before any image combination. Apply display conversion once.
+
+The [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+ships this example for one coherent light and absorbing half-planes, as a separate
+output in relative units. It does not combine with camera radiance.
 
 For Uniform Theory of Diffraction (UTD), a mesh supplies adjacency and an
 analytic half-plane supplies one unbounded line. A finite wedge and an
