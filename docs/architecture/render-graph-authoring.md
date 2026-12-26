@@ -616,30 +616,72 @@ the saved contract explicitly. Loading older projects without declarations
 adds no producer or transfer. Preview upgrades and incompatible binding changes
 before saving. Keep saved and live versions intact on failure.
 
-1. **Select.** Resolve stable component and field IDs from a predicate,
-   collection or explicit list. A zero-field tag tests membership only.
-   Deduplicate by stable instance identity, define deterministic order and
-   retain an identity-to-row map. Never persist compacted indices. Reject
-   missing explicit references with **Rebind**. An empty collection is valid.
-   An exactly-one input reports zero or multiple matches and offers a picker.
-2. **Project.** Start with a built-in geometry representation or map individual
-   fields and constants into a shared shader record. Derive spaces, units and
-   dependencies from the resolved properties. Require a reviewed conversion
-   for precision loss. Diagnose duplicate, ambiguous or missing assignments
-   at the affected row. Never infer compatibility from a name alone.
-3. **Pack.** Compile the mapping against the reflected field types, offsets,
-   stride and target layout fingerprint. A visual struct creator must generate
-   the same single source. Check ranges and total bytes before allocation,
-   write fields explicitly and initialize padding deterministically. Test
-   sentinel records through actual shader loads. Three vectors need not have
-   the host struct's stride. Reject unsupported layouts before activation.
-4. **Bind.** Publish one immutable version with element type, active count,
+### World Data extraction pipeline
+
+One matching entity need not mean one shader record. The knife uses
+**Read Component**. A double-slit screen uses **Enumerate Boundaries**
+and yields four lines. The same typed port can consume either result.
+Compile these six operations into one plan. They describe data dependencies
+and need no separate GPU pass or intermediate buffer per step.
+
+1. **Select** entities by component predicate, collection or explicit list.
+   Resolve stable IDs and deduplicate instances. A zero-field tag tests
+   membership only. Reject a missing explicit reference with **Rebind**.
+2. **Extract** zero or more elements per source. A provider declares its
+   supported operations, input geometry, output schema, coordinate space,
+   ordering, revision sources and expansion bound. List compatible choices
+   in the Editor. Read the evaluated surface after Boolean operations.
+   A missing enumeration capability is an error even if no rows are returned.
+3. **Transform** positions and directions into the requested space once.
+   Apply the resolved parent pose to local geometry. Translation affects
+   points only. Preserve unit directions and orientation, and reject
+   unsupported transforms. Pass world-space properties through unchanged.
+4. **Filter** elements by their typed properties or a saved subset. Entity
+   selection happens before expansion. Element filtering cannot edit
+   visibility. If complete coverage is required, reject unsupported domains
+   or missing contributions. Mark intentional omissions for partial coverage.
+5. **Pack** each retained element into a built-in or project record. Map
+   element fields, declared source properties and constants. Check units,
+   spaces, explicit precision conversions and exactly one assignment per
+   destination. Use target reflection for types, offsets, stride and layout
+   identity. Generate one authoritative declaration from a visual layout.
+   Write fields explicitly, initialize padding and test sentinel values
+   through shader loads. Never infer compatibility from host size or names.
+6. **Publish** one immutable version with element type, active count,
    capacity, packed storage and source identities. The proposed
    `GetActiveCount()` travels with the binding. `GetCount()` remains allocated
    capacity. Bound loops and checked loads by the active range. For an empty
    set, bind a valid empty view with zero active elements. Reject overflow
    without truncation and offer to narrow the selection or explicitly raise
    the bound. Expose identity separately for checked geometry queries.
+
+Check expansion work and temporary storage **before** filtering, then
+check the retained count and total packed bytes before allocation. Apply
+exactly-one cardinality to the final rows. Offer a picker if that contract
+receives zero or many. A compatible empty array is a successful publication.
+
+#### Keep identity across expansion
+
+Order by stable source identity, then the provider's deterministic local
+order. Carry the source instance and provider element key through filtering
+and compaction. Resolve an active row to that pair in the frozen scene
+generation. Never persist an array offset as identity. For example, hiding
+the first of four lines shifts the other three rows. Rebuild the affected
+indices together with the records. Do the same if the count stays four but
+one owner changes. A removed or ambiguously merged saved element needs
+**Rebind**. An outdated generation fails the checked lookup.
+
+Track query membership, local expansion, pose and predicate revisions
+separately. A count edit invalidates expansion without a membership change.
+Rigid motion can reuse local elements but must refresh world-space filters
+and mapped values. A filter edit can reuse the transformed set. Declare
+every field read by a custom operation. If the provider exposes only a
+coarse revision, reevaluate conservatively.
+
+Show **Matched entities → Extracted elements → Active records → Capacity**
+and explain any reduction. Keep a **Locate** path from a packed row to the
+source and generating element. Compare incremental results with a full
+rebuild after a reorder, empty result, error and recovery.
 
 Use the existing named view over structured storage or packed words according
 to the compiled profile. A compatible resident scene table can instead supply
@@ -731,7 +773,9 @@ host transfer.
 ### World Data delivery
 
 The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
-prerequisites. WD9 and WD10 are independent extensions to the basic workflow.
+prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
+expansion for the [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
+without requiring a custom script.
 
 | Issue | Review boundary |
 | --- | --- |
@@ -745,6 +789,7 @@ prerequisites. WD9 and WD10 are independent extensions to the basic workflow.
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
 | [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | Share prepared results and compare measured costs |
+| [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text
 
