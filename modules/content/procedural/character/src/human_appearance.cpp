@@ -736,7 +736,7 @@ GenerationDigest DigestRig(const AppearanceInputs& parsed) noexcept
 {
     GenerationByteWriter writer;
     writer.WriteDigest(parsed.Face.Model.Topology);
-    for (const FamilyGuide& guide : parsed.Face.Family.Guides)
+    for (const FamilyGuide& guide : parsed.Face.Body.Family.Guides)
     {
         WriteText(guide.Name, writer);
         writer.WriteUInt32(guide.Parent);
@@ -814,7 +814,7 @@ void WriteDefinitionParameters(const AppearanceInputs& parsed,
                                GenerationByteWriter& outWriter) noexcept
 {
     const SurfaceModel& surface = parsed.Surface;
-    const FamilyModel& family = parsed.Face.Family;
+    const FamilyModel& family = parsed.Face.Body.Family;
     for (std::string_view text : {family.Family,
                                   family.Attribution,
                                   family.License,

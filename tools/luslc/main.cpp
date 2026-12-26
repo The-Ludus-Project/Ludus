@@ -43,13 +43,14 @@ const std::string_view USAGE =
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--max-specializations N] [--bounds-checks] [--byte-address-record STRUCT]...\n"
     "                    [--output FILE] [--report FILE] SOURCE\n"
-    "       luslc format [--root DIR] [--check | --write] FILE...\n"
+    "       luslc format [--root DIR] [--check | --write | --show-style] FILE...\n"
     "       luslc migrate [--root DIR] [--argument-bindings compatible|directional] [--all-callers]\n"
     "                    [--check | --write] GROUP [--group GROUP]...\n"
     "                    GROUP: [--define NAME=VALUE]... [--include-directory DIR]... SOURCE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--argument-bindings compatible|directional] [--define NAME=VALUE]...\n"
     "                    [--translation-unit SOURCE]\n"
+    "--show-style lists the Ludus preset and inherited shader properties with their origins, without edits.\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). Calls with an out or inout parameter name every argument: 'name = input',\n"
     "'name => output', 'name <=> state'. --argument-bindings compatible also accepts the positional and\n"
@@ -78,6 +79,7 @@ struct Options final
     language::LoweringOptions Lowering;
     bool ShouldCheck = false;
     bool ShouldWrite = false;
+    bool ShouldShowStyle = false;
     StaticArray<language::ConfigurationValue, MAX_DEFINES> Defines{};
     usize DefineCount = 0;
     StaticArray<std::string_view, compiler::MAX_SOURCE_FILES> Paths{};
@@ -270,6 +272,10 @@ struct Options final
             outOptions.ByteAddressRecords[outOptions.ByteAddressRecordCount] = MakeView(name);
             ++outOptions.ByteAddressRecordCount;
         }
+        else if (argument == "--show-style" && outOptions.Command == "format")
+        {
+            outOptions.ShouldShowStyle = true;
+        }
         else if (argument == "--check")
         {
             outOptions.ShouldCheck = true;
@@ -298,7 +304,10 @@ struct Options final
         }
     }
     const bool hasPaths = outOptions.Command == "lsp" ? outOptions.PathCount == 0 : outOptions.PathCount > 0;
-    return hasPaths == true && (outOptions.ShouldCheck == false || outOptions.ShouldWrite == false);
+    return hasPaths == true &&
+           (outOptions.ShouldShowStyle == false ||
+            (outOptions.ShouldCheck == false && outOptions.ShouldWrite == false)) &&
+           (outOptions.ShouldCheck == false || outOptions.ShouldWrite == false);
 }
 
 [[nodiscard]] bool AppendText(std::string_view text, Array<char>& inoutText) noexcept
@@ -531,6 +540,7 @@ int RunLowering(const Options& options, const filesystem::Directory& root) noexc
 int RunFormat(const Options& options, const filesystem::Directory& root) noexcept
 {
     int exitCode = EXIT_OK;
+    language::FormatStyle style;
     for (usize i = 0; i < options.PathCount; ++i)
     {
         Snapshot snapshot;
@@ -538,9 +548,56 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         {
             return EXIT_FAILED;
         }
+        const std::string_view path = options.Paths[i];
+        const bool isSlang = path.ends_with(".slang") == true || path.ends_with(".slangh") == true;
+        const language::ShaderDialect dialect =
+            isSlang == true ? language::ShaderDialect::Slang : language::ShaderDialect::Lusl;
+        const language::Status resolved = language::ResolveFormatStyle(root, MakeView(path), dialect, style);
+        for (const language::StyleProperty& diagnostic : style.Diagnostics)
+        {
+            const Line line = DescribeStyleProperty(diagnostic);
+            WriteError(line.GetView());
+            WriteError("\n");
+        }
+        if (resolved != language::Status::Ready)
+        {
+            if (style.Diagnostics.IsEmpty() == true)
+            {
+                WriteError("Cannot resolve the style. Free memory and retry.\n");
+            }
+            exitCode = EXIT_FAILED;
+            continue;
+        }
+        if (options.ShouldShowStyle == true)
+        {
+            Line header;
+            header.Append(path);
+            header.Append(" Ludus v");
+            header.AppendUnsigned(language::FORMAT_STYLE_VERSION);
+            header.Append("\n");
+            if (WriteAll(STANDARD_OUTPUT, header.GetView()) == false)
+            {
+                return EXIT_FAILED;
+            }
+            for (const language::StyleProperty& property : style.Properties)
+            {
+                Line line = DescribeStyleProperty(property);
+                line.Append("\n");
+                if (WriteAll(STANDARD_OUTPUT, line.GetView()) == false)
+                {
+                    return EXIT_FAILED;
+                }
+            }
+            continue;
+        }
+        if (isSlang == true)
+        {
+            WriteError("Use --show-style to inspect Slang. luslc formats LUSL only.\n");
+            return EXIT_FAILED;
+        }
         const std::string_view text = ViewText(snapshot.GetFiles()[0].Text);
         language::FormatResult result;
-        if (language::FormatSource(text, result) != language::Status::Ready)
+        if (language::FormatSource(MakeView(text), style, result) != language::Status::Ready)
         {
             for (const language::Diagnostic& diagnostic : result.Diagnostics)
             {

@@ -465,9 +465,10 @@ cmake --build out/layers-player
 #### Layered terrain results
 
 **Keep layered terrain opt-in.** It draws correctly on an Intel UHD Graphics 620
-with Vulkan, WebGPU and WebGL 2, but its Vulkan cost exceeds the
-[declared limits](../../architecture/terrain.md#declared-limits).
-The runs below used a Wayland desktop session on Ubuntu 26.04.1 that also had
+with Vulkan, WebGPU and WebGL 2, and every World holds the 33.33 ms frame limit
+there. Cliff layers and the default mix still add more raster time than the
+[declared limit](../../architecture/terrain.md#declared-limits).
+The timing runs below used a Wayland desktop session on Ubuntu 26.04.1 with little
 other work running. Metal, Direct3D 12 and browser timing are
 [still to be qualified](https://github.com/The-Ludus-Project/Ludus/issues/4145).
 
@@ -484,25 +485,54 @@ Images:
   tint and tile baseline therefore stays, and the average-centred and
   feature-weighted blends were not needed.
 
-GPU p95 at 1280 × 720 follows, in milliseconds. Each cell is the median of three
-interleaved runs, for three separate trials:
+GPU p95 at 1280 × 720 follows, in milliseconds, for three interleaved runs of one
+trial. Added raster compares each World with the baked World of the same run:
 
 | World | Frame | Raster sum | Added raster | Limit |
 | --- | --- | --- | --- | --- |
-| Baked | 37.7 / 43.0 / 40.9 | 36.2 / 40.5 / 38.7 | – | 33.33 frame |
-| Planar | 44.0 / 51.2 / 50.7 | 42.5 / 48.1 / 48.2 | 6.3 / 7.6 / 9.5 | 5 added |
-| Cliff | 45.7 / 53.3 / 53.3 | 44.5 / 50.3 / 50.6 | 8.3 / 9.8 / 11.9 | 5 added |
-| Default mix | 44.7 / 52.0 / 52.1 | 43.1 / 49.1 / 49.3 | 6.9 / 8.5 / 10.6 | 5 added |
+| Baked | 15.8 / 16.8 / 15.5 | 14.1 / 14.9 / 14.2 | – | 33.33 frame |
+| Planar | 21.8 / 21.8 / 21.0 | 19.2 / 19.2 / 18.8 | 5.1 / 4.3 / 4.6 | 5 added |
+| Cliff | 23.7 / 23.0 / 23.1 | 20.8 / 20.9 / 20.6 | 6.7 / 6.0 / 6.4 | 5 added |
+| Default mix | 22.0 / 22.0 / 21.6 | 20.0 / 19.6 / 19.4 | 5.9 / 4.8 / 5.3 | 5 added |
 
-Both time limits are **missed**. The baked World already exceeds the frame limit
-on this adapter. The cost has [its own follow-up](https://github.com/The-Ludus-Project/Ludus/issues/4146).
+The frame limit **holds** in every run. The added-raster limit is **missed** by cliff
+in every run and by the default mix in two of three. Planar exceeds it in one run,
+and its median holds. [Issue 4146](https://github.com/The-Ludus-Project/Ludus/issues/4146)
+owns the rest.
+
+Two changes since the first trials, whose frames took 38–53 ms, account for the
+difference. Neither changes a pixel in the baked, planar, cliff and default mix Worlds:
+
+- The shipping lighting resolve no longer compiles the diagnostic
+  [lighting views](../../development/render-graph-authoring.md#lighting-views). This
+  helps every deferred World, not only terrain: the resolve fell from about 32–35 ms
+  to about 10–11 ms.
+- A layer reads its stored mean only while it fades, and the shader stops once it has
+  visited all the weight. The material pass fell by about 1.1–1.6 ms.
+
+The remaining cost is per pixel in the material pass: the ground is one layer of
+large triangles, so there is no hidden shading to remove. Further candidates were
+measured in the same Worlds and not adopted:
+
+| Candidate | Result |
+| --- | --- |
+| One shared read site for all three projection planes | No gain |
+| Drop planes below a 10% share instead of 1% | Under 1 ms on cliff, still over the limit |
+| Read the nearest mip instead of blending two | 0.5–0.9 ms on cliff, still over the limit |
+| The last two together | Added raster 4.5 / 4.2 / 5.2 ms on cliff and 4.0 / 3.6 / 4.7 ms on the default mix |
+
+The combined candidate meets the limit at the median, but it lowers quality. In a
+still cliff frame 0.9% of pixels changed by more than 8 of 255 codes, at most 26.
+Nearest-mip reads can also show bands where the level changes, which was not judged
+in motion. Adopting it, or accepting the present cost for integrated GPUs, is a
+[maintainer decision](https://github.com/The-Ludus-Project/Ludus/issues/4146).
 
 The other limits hold:
 
 | Quantity | Measured | Limit |
 | --- | --- | --- |
 | Raster passes | 3 in every World | 0 added |
-| Raster p95 at four times the area, same view | +8.3% / +9.1% / +8.4% | +10% |
+| Raster p95 at four times the area, same view | +6.8% / +9.0% / +9.1% | +10% |
 | Layer textures with mips, 24 × 24 m | 8.4 MiB | 10 MiB |
 | Layer textures with mips, 48 × 48 m | 8.5 MiB | 10 MiB |
 | Peak device bytes over the baked World | 8.3 MiB, 8.7 MiB at four times the area | 10 MiB |

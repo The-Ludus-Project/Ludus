@@ -103,7 +103,9 @@ SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index)
     SceneAnalyticSurface result = 0;
     uint32x4 header = LoadSceneAnalyticHeader(scene);
     if (index >= header.z)
+    {
         return result;
+    }
     uint32 base = header.w + index * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
     uint32x4 identity = asuint(SceneValue(base + LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD));
     uint32x4 material = asuint(SceneValue(base + LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD));
@@ -138,22 +140,30 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
     if (surface.Kind == SceneAnalyticKind::Plane)
     {
         if (directionLocal.z == 0)
+        {
             return false;
+        }
         float32 planeWorld = -originLocal.z / directionLocal.z;
         if ((planeWorld >= ray.MinDistanceWorld && planeWorld <= maximumDistanceWorld) == false)
+        {
             return false;
+        }
         distanceWorld = planeWorld;
         positionLocal = float32x3(originLocal.xy + directionLocal.xy * planeWorld, 0);
         return true;
     }
     float32 quadratic = dot(directionLocal, directionLocal);
     if ((quadratic > 0) == false)
+    {
         return false;
+    }
     float32 halfLinear = -dot(originLocal, directionLocal);
     float32x3 closestLocal = originLocal + directionLocal * (halfLinear / quadratic);
     float32 discriminant = 1 - dot(closestLocal, closestLocal);
     if ((discriminant >= 0) == false)
+    {
         return false;
+    }
     float32 root = sqrt(quadratic * discriminant);
     float32 sum = halfLinear + (halfLinear < 0 ? -root : root);
     float32 originLength = length(originLocal);
@@ -167,7 +177,9 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
     if ((nearWorld >= ray.MinDistanceWorld && nearWorld <= maximumDistanceWorld) == false)
     {
         if ((farWorld >= ray.MinDistanceWorld && farWorld <= maximumDistanceWorld) == false)
+        {
             return false;
+        }
         chosenWorld = farWorld;
     }
     distanceWorld = chosenWorld;
@@ -183,11 +195,17 @@ uint32x4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface)
 bool IsSceneTieKeyBefore(uint32x4 candidate, uint32x4 chosen)
 {
     if (candidate.x != chosen.x)
+    {
         return candidate.x < chosen.x;
+    }
     if (candidate.y != chosen.y)
+    {
         return candidate.y < chosen.y;
+    }
     if (candidate.z != chosen.z)
+    {
         return candidate.z < chosen.z;
+    }
     return candidate.w < chosen.w;
 }
 // Scan every analytic surface over [ray.MinDistanceWorld, maximumDistanceWorld]: the closest hit with stable ties, or
@@ -203,23 +221,31 @@ SceneAnalyticHit
     for (uint32 index = 0; index < count; ++index)
     {
         if (any(uint32x2(index) == excluded) == true)
+        {
             continue;
+        }
         SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
         float32 distanceWorld;
         float32x3 positionLocal;
         if (IntersectAnalyticSurface(surface = surface, ray = ray, maximumDistanceWorld = closestWorld, distanceWorld => distanceWorld, positionLocal => positionLocal) == false)
+        {
             continue;
+        }
         uint32x4 key = GetSceneAnalyticTieKey(surface);
         if (result.Index != SCENE_INVALID_INDEX && distanceWorld == closestWorld &&
             IsSceneTieKeyBefore(key, chosenKey) == false)
+        {
             continue;
+        }
         closestWorld = distanceWorld;
         chosenKey = key;
         result.Index = index;
         result.DistanceWorld = distanceWorld;
         result.PointLocal = positionLocal;
         if (isVisibility == true)
+        {
             return result;
+        }
     }
     return result;
 }

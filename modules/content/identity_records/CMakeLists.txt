@@ -2,15 +2,16 @@
 # migration manifest that maps version-1 World IDs to committed UUIDs
 # (docs/architecture/object-handles-uuid.md, stage 3). Also installed as a
 # static link dependency of the WorldRestore bridge.
-add_library(ludus_content_identity STATIC src/migration_manifest.cpp src/record_json.cpp src/world_records.cpp)
+add_library(ludus_content_identity STATIC src/migration_manifest.cpp src/record_json.cpp src/world_records.cpp src/world_query.cpp)
 add_library(Ludus::ContentIdentity ALIAS ludus_content_identity)
 set_target_properties(ludus_content_identity PROPERTIES EXPORT_NAME ContentIdentity)
 target_sources(ludus_content_identity PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/content/identity_records/migration_manifest.h
-          include/ludus/content/identity_records/world_records.h)
+          include/ludus/content/identity_records/world_records.h
+          include/ludus/content/identity_records/world_query.h)
 target_link_libraries(ludus_content_identity
     PUBLIC Ludus::Content Ludus::FoundationContainers Ludus::FoundationIdentity
-    PRIVATE Ludus::FoundationParsingJson)
+           Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_content_identity)
 install(TARGETS ludus_content_identity EXPORT LudusTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

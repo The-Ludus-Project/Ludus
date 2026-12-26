@@ -660,6 +660,39 @@ def define_record_views(program, layouts, build, *, lusl_record_layouts):
     return wrapper
 
 
+def world_record_fields(shape, stride, build, where):
+    """Project the very same storage probe used by define_record_views, never a host struct."""
+    fields = []
+    for member in shape.get('fields', ()):
+        kind = member['type']
+        scalar = kind.get('elementType', {}) if kind['kind'] == 'vector' else kind
+        fields.append({'name': member['name'], 'offset': member.get('binding', {}).get('offset'),
+                       'scalar': scalar.get('scalarType') if scalar.get('kind') == 'scalar' else None,
+                       'lanes': kind['elementCount'] if kind['kind'] == 'vector' else 1})
+    validate_world_fields(fields, stride, build, where)
+    return fields
+
+
+def validate_world_fields(fields, stride, build, where):
+    """Check reflected input and saved metadata before publishing a package or generating C++."""
+    limit = build.graph.endpoints.MAX_FIELDS
+    build.require(type(fields) is list and 0 < len(fields) <= limit and type(stride) is int and stride > 0,
+                  'ShaderInterface', where, f'Select a sized World Data struct with 1 to {limit} fields.')
+    end, names = 0, set()
+    for field in fields:
+        name, offset, lanes = field['name'], field['offset'], field['lanes']
+        build.require(type(name) is str and build.NAME.fullmatch(name) and name not in names,
+                      'ShaderInterface', where, 'Give each World Data field a unique identifier.')
+        names.add(name)
+        build.require(field['scalar'] in RECORD_SCALARS and type(lanes) is int and 1 <= lanes <= 4,
+                      'ShaderInterface', where, f'{name}: select a float32, int32 or uint32 scalar or vector.')
+        alignment = VECTOR3_STRIDE if lanes == 3 else lanes * WORD_BYTES
+        build.require(type(offset) is int and end <= offset and offset % alignment == stride % alignment == 0
+                      and offset + lanes * WORD_BYTES <= stride, 'ShaderInterface', where,
+                      f'{name}: rebuild the shared header. Expected aligned, disjoint fields inside the stride.')
+        end = offset + lanes * WORD_BYTES
+
+
 def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, programs, closures, schemas):
     """Use the same SPIR-V storage layout that the ordered Metal/Vulkan shaders use."""
     records, layouts = dict(snapshot.buffer_record_layouts), []
@@ -678,7 +711,7 @@ def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, pro
                         source, type_name, snapshot, directory, compiler, cancel, build, programs, closures, schemas)
                 else:
                     records[key] = reflect_record(source, type_name, snapshot, directory, compiler, cancel, build)
-            stride, _ = records[key]
+            stride, shape = records[key]
             bytes_total = stride * record['count']
             word_bytes = build.ray.BUFFER_WORD_BYTES
             capacity = ((bytes_total + word_bytes - 1) // word_bytes) * word_bytes
@@ -687,6 +720,8 @@ def size_persistent_structs(plans, snapshot, stage, compiler, cancel, build, pro
                           'Reduce the element capacity or the shader struct size.')
             resource['extent'][0] = capacity
             resource['shader_struct'] = {**record, 'stride': stride}
+            if record.get('world_data'):
+                resource['world_fields'] = world_record_fields(shape, stride, build, identity)
             prefix, node = identity.rsplit('/', 1)
             context = instances[prefix]
             layouts.append({'node': node, 'graph': context['source'], 'configuration': context['configuration'],

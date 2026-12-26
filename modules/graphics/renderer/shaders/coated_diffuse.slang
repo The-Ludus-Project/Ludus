@@ -187,42 +187,40 @@ float ComputeCoatingDistribution(float alpha, float3 halfTangent)
     float cosineSquared = halfTangent.z * halfTangent.z;
     if ((cosineSquared * cosineSquared) < COATING_MIN_NORMAL_COSINE_FOURTH)
     {
-#line 152 "coated_diffuse.lusl"
         return 0.0f;
     }
-#line 153 "coated_diffuse.lusl"
     float alphaSquared = alpha * alpha;
     float denominator = ((halfTangent.x * halfTangent.x) + (halfTangent.y * halfTangent.y)) + ((alphaSquared * halfTangent.z) * halfTangent.z);
-#line 156 "coated_diffuse.lusl"
+#line 158 "coated_diffuse.lusl"
     return alphaSquared / ((PI * denominator) * denominator);
 }
 float ComputeCoatingProjectedLength(float alpha, float3 directionTangent)
 {
     return sqrt((directionTangent.z * directionTangent.z) + ((alpha * alpha) * ((directionTangent.x * directionTangent.x) + (directionTangent.y * directionTangent.y))));
 }
-#line 163 "coated_diffuse.lusl"
+#line 165 "coated_diffuse.lusl"
 float ComputeCoatingGeometry(float alpha, float3 viewTangent, float3 lightTangent)
 {
     float viewCosine = abs(viewTangent.z);
     float lightCosine = abs(lightTangent.z);
     return ((2.0f * viewCosine) * lightCosine) / ((ComputeCoatingProjectedLength(alpha, viewTangent) * lightCosine) + (ComputeCoatingProjectedLength(alpha, lightTangent) * viewCosine));
 }
-#line 171 "coated_diffuse.lusl"
+#line 173 "coated_diffuse.lusl"
 float ComputeCoatingNormalPdf(float alpha, float3 viewTangent, float3 halfTangent)
 {
     return ((2.0f * ComputeCoatingDistribution(alpha, halfTangent)) * abs(dot(viewTangent, halfTangent))) / (abs(viewTangent.z) + ComputeCoatingProjectedLength(alpha, viewTangent));
 }
-#line 176 "coated_diffuse.lusl"
+#line 178 "coated_diffuse.lusl"
 float3 SampleCoatingNormal(float alpha, float3 viewTangent, float2 samples)
 {
     float3 stretchedTangent = NormalizeCoatingVector(float3(alpha * viewTangent.x, alpha * viewTangent.y, viewTangent.z));
-#line 180 "coated_diffuse.lusl"
+#line 182 "coated_diffuse.lusl"
     if (stretchedTangent.z < 0.0f)
     {
         stretchedTangent = -stretchedTangent;
     }
     float3 firstTangent = (stretchedTangent.z < COATING_BASIS_SWITCH_COSINE) ? NormalizeCoatingVector(cross(float3(0.0f, 0.0f, 1.0f), stretchedTangent)) : float3(1.0f, 0.0f, 0.0f);
-#line 187 "coated_diffuse.lusl"
+#line 189 "coated_diffuse.lusl"
     float3 secondTangent = cross(stretchedTangent, firstTangent);
     float radius = sqrt(samples.x);
     float angle = (2.0f * PI) * samples.y;
@@ -234,10 +232,10 @@ float3 SampleCoatingNormal(float alpha, float3 viewTangent, float2 samples)
     float3 projectedTangent = ((firstTangent * diskX) + (secondTangent * warpedY)) + (stretchedTangent * projectedZ);
     return NormalizeCoatingVector(float3(alpha * projectedTangent.x, alpha * projectedTangent.y, max(COATING_MIN_NORMAL_Z, projectedTangent.z)));
 }
-#line 199 "coated_diffuse.lusl"
+#line 201 "coated_diffuse.lusl"
 float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTangent, float3 lightTangent, float3 halfTangent, bool isRadiance, uint choices, out float outPdf)
 {
-#line 208 "coated_diffuse.lusl"
+#line 210 "coated_diffuse.lusl"
     outPdf = 0.0f;
     if ((viewTangent.z == 0.0f) || (lightTangent.z == 0.0f))
     {
@@ -269,10 +267,10 @@ float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTange
     if (isReflection == true)
     {
         outPdf = (normalPdf * reflectionProbability) / ((COATING_REFLECTION_JACOBIAN * abs(viewDotHalf)) * totalProbability);
-#line 240 "coated_diffuse.lusl"
+#line 242 "coated_diffuse.lusl"
         return ((distribution * geometry) * reflectance) / abs((COATING_REFLECTION_JACOBIAN * viewTangent.z) * lightTangent.z);
     }
-#line 243 "coated_diffuse.lusl"
+#line 245 "coated_diffuse.lusl"
     float halfSum = lightDotHalf + (viewDotHalf / relativeEta);
     float denominator = halfSum * halfSum;
     if (denominator == 0.0f)
@@ -281,18 +279,18 @@ float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTange
     }
     outPdf = (((normalPdf * abs(lightDotHalf)) / denominator) * transmissionProbability) / totalProbability;
     float value = (((1.0f - reflectance) * distribution) * geometry) * abs((viewDotHalf * lightDotHalf) / ((viewTangent.z * lightTangent.z) * denominator));
-#line 252 "coated_diffuse.lusl"
+#line 254 "coated_diffuse.lusl"
     return (isRadiance == true) ? (value / (relativeEta * relativeEta)) : value;
 }
 float ComputeCoatingInterface(float alpha, float eta, float3 viewTangent, float3 lightTangent, bool isRadiance, uint choices, out float outPdf)
 {
-#line 262 "coated_diffuse.lusl"
+#line 264 "coated_diffuse.lusl"
     bool isReflection = (viewTangent.z * lightTangent.z) > 0.0f;
     float relativeEta = (isReflection == true) ? 1.0f : ((viewTangent.z > 0.0f) ? eta : (1.0f / eta));
     float3 halfTangent = NormalizeCoatingVector(viewTangent + (lightTangent * relativeEta));
     return ComputeCoatingInterfaceWithNormal(alpha, eta, viewTangent, lightTangent, halfTangent, isRadiance, choices, outPdf);
 }
-#line 274 "coated_diffuse.lusl"
+#line 276 "coated_diffuse.lusl"
 struct CoatingInterfaceSample
 {
     float3 DirectionTangent;
@@ -303,7 +301,7 @@ struct CoatingInterfaceSample
 };
 CoatingInterfaceSample SampleCoatingInterface(float alpha, float eta, float3 viewTangent, float3 samples, bool isRadiance, uint choices)
 {
-#line 285 "coated_diffuse.lusl"
+#line 287 "coated_diffuse.lusl"
     CoatingInterfaceSample result = LudusCoatedDiffuseZero0();
     if (viewTangent.z == 0.0f)
     {
@@ -343,7 +341,7 @@ CoatingInterfaceSample SampleCoatingInterface(float alpha, float eta, float3 vie
             return result;
         }
         result.DirectionTangent = ((-viewTangent) / relativeEta) + (halfTangent * ((cosine / relativeEta) - sqrt(1.0f - sineSquared)));
-#line 325 "coated_diffuse.lusl"
+#line 327 "coated_diffuse.lusl"
         if ((result.DirectionTangent.z * viewTangent.z) >= 0.0f)
         {
             return result;
@@ -351,32 +349,28 @@ CoatingInterfaceSample SampleCoatingInterface(float alpha, float eta, float3 vie
         result.IsTransmission = true;
     }
     result.Value = ComputeCoatingInterfaceWithNormal(alpha, eta, viewTangent, result.DirectionTangent, distributionNormalTangent, isRadiance, choices, result.Pdf);
-#line 339 "coated_diffuse.lusl"
+#line 341 "coated_diffuse.lusl"
     result.HasSample = ((result.Value > 0.0f) && (result.Pdf > 0.0f)) && (result.DirectionTangent.z != 0.0f);
     return result;
 }
-#line 344 "coated_diffuse.lusl"
+#line 346 "coated_diffuse.lusl"
 DielectricSample SampleGlassInterface(MaterialModel model, float eta, bool isViewerInside, float3 normalWorld, float3 viewWorld, float alpha, float3 samples)
 {
-#line 352 "coated_diffuse.lusl"
+#line 354 "coated_diffuse.lusl"
     if (((model == MaterialModel::ThinDielectric) || (alpha < LUDUS_SMOOTH_INTERFACE_ALPHA)) || (eta == 1.0f))
     {
-#line 353 "coated_diffuse.lusl"
         return SampleDielectric(model, eta, isViewerInside, normalWorld, viewWorld, samples.x);
     }
-#line 354 "coated_diffuse.lusl"
     DielectricSample result = LudusCoatedDiffuseZero1();
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     float relativeEta = (isViewerInside == true) ? (1.0f / eta) : eta;
     CoatingInterfaceSample sampled = SampleCoatingInterface(alpha, relativeEta, viewTangent, samples, true, COATING_ALL);
-#line 360 "coated_diffuse.lusl"
+#line 364 "coated_diffuse.lusl"
     if (sampled.HasSample == false)
     {
-#line 361 "coated_diffuse.lusl"
         return result;
     }
-#line 362 "coated_diffuse.lusl"
     result.DirectionWorld = TransformCoatingToWorld(frame, sampled.DirectionTangent);
     result.Weight = float3((sampled.Value * abs(sampled.DirectionTangent.z)) / sampled.Pdf);
     result.HasSample = true;
@@ -400,7 +394,7 @@ float GetCoatingMaximum(float3 value)
 {
     return max(value.x, max(value.y, value.z));
 }
-#line 386 "coated_diffuse.lusl"
+#line 392 "coated_diffuse.lusl"
 CoatingMaterial MakeCoatingLayer(CoatingMaterial bsdf)
 {
     CoatingMaterial layer = bsdf;
@@ -411,12 +405,12 @@ CoatingMaterial MakeCoatingLayer(CoatingMaterial bsdf)
     }
     return layer;
 }
-#line 397 "coated_diffuse.lusl"
+#line 403 "coated_diffuse.lusl"
 bool HasCoatingSubstrate(CoatingMaterial layer)
 {
     return (layer.IsConductor == true) || (GetCoatingMaximum(layer.BaseColor) > 0.0f);
 }
-#line 403 "coated_diffuse.lusl"
+#line 409 "coated_diffuse.lusl"
 struct CoatingSubstrateConnection
 {
     float3 Reflectance;
@@ -425,7 +419,7 @@ struct CoatingSubstrateConnection
 };
 CoatingSubstrateConnection ConnectCoatingSubstrate(CoatingMaterial layer, float3 outgoingTangent, float3 incidentTangent)
 {
-#line 412 "coated_diffuse.lusl"
+#line 418 "coated_diffuse.lusl"
     CoatingSubstrateConnection result = LudusCoatedDiffuseZero2();
     if (layer.IsConductor == false)
     {
@@ -437,28 +431,24 @@ CoatingSubstrateConnection ConnectCoatingSubstrate(CoatingMaterial layer, float3
     }
     if ((outgoingTangent.z <= 0.0f) || (incidentTangent.z <= 0.0f))
     {
-#line 422 "coated_diffuse.lusl"
         return result;
     }
-#line 423 "coated_diffuse.lusl"
     float3 halfTangent = NormalizeCoatingVector(outgoingTangent + incidentTangent);
     float outgoingDotHalf = dot(outgoingTangent, halfTangent);
     if ((halfTangent.z <= 0.0f) || (outgoingDotHalf <= 0.0f))
     {
-#line 426 "coated_diffuse.lusl"
         return result;
     }
-#line 427 "coated_diffuse.lusl"
     float alpha = layer.ConductorAlpha;
     float distribution = ComputeCoatingDistribution(alpha, halfTangent);
     float geometry = ComputeCoatingGeometry(alpha, outgoingTangent, incidentTangent);
     result.Reflectance = ComputeConductorFresnelRgb(outgoingDotHalf, layer.ConductorEta, layer.ConductorK);
     result.Scale = (distribution * geometry) / (COATING_REFLECTION_JACOBIAN * outgoingTangent.z);
     result.Pdf = ComputeCoatingNormalPdf(alpha, outgoingTangent, halfTangent) / (COATING_REFLECTION_JACOBIAN * outgoingDotHalf);
-#line 434 "coated_diffuse.lusl"
+#line 444 "coated_diffuse.lusl"
     return result;
 }
-#line 437 "coated_diffuse.lusl"
+#line 447 "coated_diffuse.lusl"
 struct CoatingSubstrateSample
 {
     float3 DirectionTangent;
@@ -480,26 +470,20 @@ CoatingSubstrateSample SampleCoatingSubstrate(CoatingMaterial layer, float3 outg
     }
     if (outgoingTangent.z <= 0.0f)
     {
-#line 457 "coated_diffuse.lusl"
         return result;
     }
-#line 458 "coated_diffuse.lusl"
     float3 normalTangent = SampleCoatingNormal(layer.ConductorAlpha, outgoingTangent, float2(samples.y, samples.z));
     float3 directionTangent = (normalTangent * (2.0f * dot(outgoingTangent, normalTangent))) - outgoingTangent;
-#line 461 "coated_diffuse.lusl"
+#line 473 "coated_diffuse.lusl"
     if (directionTangent.z <= 0.0f)
     {
-#line 462 "coated_diffuse.lusl"
         return result;
     }
-#line 463 "coated_diffuse.lusl"
     result.Connection = ConnectCoatingSubstrate(layer, outgoingTangent, directionTangent);
     if (result.Connection.Pdf <= 0.0f)
     {
-#line 465 "coated_diffuse.lusl"
         return result;
     }
-#line 466 "coated_diffuse.lusl"
     result.DirectionTangent = directionTangent;
     result.Pdf = result.Connection.Pdf;
     result.Weight = result.Connection.Reflectance * (result.Connection.Scale / result.Pdf);
@@ -516,22 +500,22 @@ float EvaluateCoatingPdf(CoatingMaterial layer, float3 viewTangent, float3 light
     {
         CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_PDF_DOMAIN);
         CoatingInterfaceSample entrance = SampleCoatingInterface(alpha, eta, viewTangent, NextCoatingThree(stream), true, COATING_TRANSMISSION);
-#line 483 "coated_diffuse.lusl"
+#line 499 "coated_diffuse.lusl"
         CoatingInterfaceSample exit = SampleCoatingInterface(alpha, eta, lightTangent, NextCoatingThree(stream), false, COATING_TRANSMISSION);
-#line 485 "coated_diffuse.lusl"
+#line 501 "coated_diffuse.lusl"
         if ((entrance.HasSample == true) && (exit.HasSample == true))
         {
-#line 488 "coated_diffuse.lusl"
+#line 504 "coated_diffuse.lusl"
             CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -entrance.DirectionTangent, NextCoatingThree(stream));
-#line 490 "coated_diffuse.lusl"
+#line 506 "coated_diffuse.lusl"
             if (base.HasSample == true)
             {
                 float reversePdf = ConnectCoatingSubstrate(layer, -entrance.DirectionTangent, -exit.DirectionTangent).Pdf;
-#line 494 "coated_diffuse.lusl"
+#line 510 "coated_diffuse.lusl"
                 sum += ComputeCoatingPowerWeight(exit.Pdf, reversePdf) * reversePdf;
                 float exitPdf = 0.0f;
                 ComputeCoatingInterface(alpha, eta, -base.DirectionTangent, lightTangent, true, COATING_TRANSMISSION, exitPdf);
-#line 503 "coated_diffuse.lusl"
+#line 519 "coated_diffuse.lusl"
                 sum += ComputeCoatingPowerWeight(base.Pdf, exitPdf) * exitPdf;
             }
         }
@@ -548,15 +532,13 @@ float3 EvaluateCoatingValue(CoatingMaterial layer, float3 viewTangent, float3 li
     float3 result = float3(reflection, reflection, reflection);
     if (HasCoatingSubstrate(layer) == false)
     {
-#line 518 "coated_diffuse.lusl"
         return result;
     }
-#line 519 "coated_diffuse.lusl"
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_EVALUATION_DOMAIN);
     CoatingInterfaceSample entrance = SampleCoatingInterface(alpha, eta, viewTangent, NextCoatingThree(stream), true, COATING_TRANSMISSION);
-#line 522 "coated_diffuse.lusl"
+#line 540 "coated_diffuse.lusl"
     CoatingInterfaceSample exit = SampleCoatingInterface(alpha, eta, lightTangent, NextCoatingThree(stream), false, COATING_TRANSMISSION);
-#line 524 "coated_diffuse.lusl"
+#line 542 "coated_diffuse.lusl"
     if ((entrance.HasSample == false) || (exit.HasSample == false))
     {
         return result;
@@ -585,7 +567,7 @@ float3 EvaluateCoatingValue(CoatingMaterial layer, float3 viewTangent, float3 li
         if (isAtTop == true)
         {
             CoatingInterfaceSample reflected = SampleCoatingInterface(alpha, eta, -directionTangent, NextCoatingThree(stream), true, COATING_REFLECTION);
-#line 557 "coated_diffuse.lusl"
+#line 575 "coated_diffuse.lusl"
             if (reflected.HasSample == false)
             {
                 break;
@@ -595,12 +577,12 @@ float3 EvaluateCoatingValue(CoatingMaterial layer, float3 viewTangent, float3 li
         }
         else
         {
-#line 567 "coated_diffuse.lusl"
+#line 585 "coated_diffuse.lusl"
             CoatingSubstrateConnection connection = ConnectCoatingSubstrate(layer, -directionTangent, -exit.DirectionTangent);
-#line 569 "coated_diffuse.lusl"
+#line 587 "coated_diffuse.lusl"
             float connectionWeight = ComputeCoatingPowerWeight(exit.Pdf, connection.Pdf);
             result = result + ((weight * connection.Reflectance) * ((((connection.Scale * connectionWeight) * ComputeCoatingTransmittance(thickness, exit.DirectionTangent)) * exit.Value) / exit.Pdf));
-#line 574 "coated_diffuse.lusl"
+#line 592 "coated_diffuse.lusl"
             CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -directionTangent, NextCoatingThree(stream));
             if (base.HasSample == false)
             {
@@ -610,46 +592,42 @@ float3 EvaluateCoatingValue(CoatingMaterial layer, float3 viewTangent, float3 li
             weight = weight * base.Weight;
             float unusedExitPdf = 0.0f;
             float exitValue = ComputeCoatingInterface(alpha, eta, -directionTangent, lightTangent, true, COATING_TRANSMISSION, unusedExitPdf);
-#line 589 "coated_diffuse.lusl"
+#line 607 "coated_diffuse.lusl"
             if (exitValue > 0.0f)
             {
-#line 593 "coated_diffuse.lusl"
+#line 611 "coated_diffuse.lusl"
                 float exitProposalPdf = 0.0f;
                 ComputeCoatingInterface(alpha, eta, lightTangent, -directionTangent, false, COATING_TRANSMISSION, exitProposalPdf);
-#line 601 "coated_diffuse.lusl"
+#line 619 "coated_diffuse.lusl"
                 result = result + (weight * ((ComputeCoatingTransmittance(thickness, directionTangent) * exitValue) * ComputeCoatingPowerWeight(base.Pdf, exitProposalPdf)));
             }
         }
     }
-#line 606 "coated_diffuse.lusl"
+#line 624 "coated_diffuse.lusl"
     return result;
 }
-#line 610 "coated_diffuse.lusl"
+#line 628 "coated_diffuse.lusl"
 CoatingEvaluation EvaluateCoating(CoatingMaterial bsdf, float3 normalWorld, float3 viewWorld, float3 lightWorld, CoatingRandomContext random)
 {
-#line 616 "coated_diffuse.lusl"
+#line 634 "coated_diffuse.lusl"
     CoatingEvaluation result = LudusCoatedDiffuseZero4();
     if (random.Address.Dimension > COATING_MAX_EVENT)
     {
-#line 618 "coated_diffuse.lusl"
         return result;
     }
-#line 619 "coated_diffuse.lusl"
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     float3 lightTangent = TransformCoatingToTangent(frame, lightWorld);
     if ((viewTangent.z <= 0.0f) || (lightTangent.z <= 0.0f))
     {
-#line 623 "coated_diffuse.lusl"
         return result;
     }
-#line 624 "coated_diffuse.lusl"
     CoatingMaterial layer = MakeCoatingLayer(bsdf);
     if (layer.Eta == 1.0f)
     {
-#line 628 "coated_diffuse.lusl"
+#line 650 "coated_diffuse.lusl"
         float transmittance = ComputeCoatingTransmittance(layer.Thickness, viewTangent) * ComputeCoatingTransmittance(layer.Thickness, lightTangent);
-#line 630 "coated_diffuse.lusl"
+#line 652 "coated_diffuse.lusl"
         if (layer.IsConductor == true)
         {
             CoatingSubstrateConnection connection = ConnectCoatingSubstrate(layer, viewTangent, lightTangent);
@@ -665,25 +643,21 @@ CoatingEvaluation EvaluateCoating(CoatingMaterial bsdf, float3 normalWorld, floa
     result.Pdf = EvaluateCoatingPdf(layer, viewTangent, lightTangent, random);
     return result;
 }
-#line 646 "coated_diffuse.lusl"
+#line 668 "coated_diffuse.lusl"
 CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 viewWorld, float3 samples, CoatingRandomContext random)
 {
-#line 649 "coated_diffuse.lusl"
+#line 671 "coated_diffuse.lusl"
     CoatingSample result = LudusCoatedDiffuseZero5();
     if (random.Address.Dimension > COATING_MAX_EVENT)
     {
-#line 651 "coated_diffuse.lusl"
         return result;
     }
-#line 652 "coated_diffuse.lusl"
     CoatingFrame frame = MakeCoatingFrame(normalWorld);
     float3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
     if (viewTangent.z <= 0.0f)
     {
-#line 655 "coated_diffuse.lusl"
         return result;
     }
-#line 656 "coated_diffuse.lusl"
     CoatingMaterial layer = MakeCoatingLayer(bsdf);
     float alpha = layer.Alpha;
     float eta = layer.Eta;
@@ -693,12 +667,10 @@ CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 vie
         CoatingSubstrateSample base = SampleCoatingSubstrate(layer, viewTangent, samples);
         if (base.HasSample == false)
         {
-#line 664 "coated_diffuse.lusl"
             return result;
         }
-#line 665 "coated_diffuse.lusl"
         float transmittance = ComputeCoatingTransmittance(thickness, viewTangent) * ComputeCoatingTransmittance(thickness, base.DirectionTangent);
-#line 667 "coated_diffuse.lusl"
+#line 695 "coated_diffuse.lusl"
         result.DirectionWorld = TransformCoatingToWorld(frame, base.DirectionTangent);
         result.Weight = base.Weight * transmittance;
         result.MisPdf = base.Pdf;
@@ -710,7 +682,7 @@ CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 vie
         float3 directionTangent = SampleCoatingBase(samples);
         result.DirectionWorld = TransformCoatingToWorld(frame, directionTangent);
         result.Weight = bsdf.BaseColor * (ComputeCoatingTransmittance(thickness, viewTangent) * ComputeCoatingTransmittance(thickness, directionTangent));
-#line 679 "coated_diffuse.lusl"
+#line 707 "coated_diffuse.lusl"
         result.MisPdf = directionTangent.z / PI;
         result.Accepted = result.MisPdf > 0.0f;
         return result;
@@ -718,10 +690,8 @@ CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 vie
     CoatingInterfaceSample sampled = SampleCoatingInterface(alpha, eta, viewTangent, samples, true, COATING_ALL);
     if ((sampled.HasSample == false) || ((sampled.IsTransmission == true) && (HasCoatingSubstrate(layer) == false)))
     {
-#line 685 "coated_diffuse.lusl"
         return result;
     }
-#line 686 "coated_diffuse.lusl"
     CoatingRandomStream stream = MakeCoatingRandomStream(random, COATING_SAMPLE_DOMAIN);
     float entranceWeight = (sampled.Value * abs(sampled.DirectionTangent.z)) / sampled.Pdf;
     float3 weight = float3(entranceWeight);
@@ -733,18 +703,14 @@ CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 vie
         float maximum = GetCoatingMaximum(weight);
         if ((maximum == 0.0f) || (directionTangent.z == 0.0f))
         {
-#line 696 "coated_diffuse.lusl"
             return result;
         }
-#line 697 "coated_diffuse.lusl"
         if ((depth > COATING_ROULETTE_START) && (maximum < COATING_ROULETTE_THRESHOLD))
         {
             if (NextCoatingFloat(stream) >= maximum)
             {
-#line 700 "coated_diffuse.lusl"
                 return result;
             }
-#line 701 "coated_diffuse.lusl"
             weight = weight / maximum;
         }
         weight *= ComputeCoatingTransmittance(thickness, directionTangent);
@@ -754,23 +720,19 @@ CoatingSample SampleCoating(CoatingMaterial bsdf, float3 normalWorld, float3 vie
             CoatingSubstrateSample base = SampleCoatingSubstrate(layer, -directionTangent, NextCoatingThree(stream));
             if (base.HasSample == false)
             {
-#line 709 "coated_diffuse.lusl"
                 return result;
             }
-#line 710 "coated_diffuse.lusl"
             directionTangent = base.DirectionTangent;
             weight *= base.Weight;
         }
         else
         {
             sampled = SampleCoatingInterface(alpha, eta, -directionTangent, NextCoatingThree(stream), true, COATING_ALL);
-#line 717 "coated_diffuse.lusl"
+#line 753 "coated_diffuse.lusl"
             if (sampled.HasSample == false)
             {
-#line 718 "coated_diffuse.lusl"
                 return result;
             }
-#line 719 "coated_diffuse.lusl"
             weight *= (sampled.Value * abs(sampled.DirectionTangent.z)) / sampled.Pdf;
             directionTangent = sampled.DirectionTangent;
             hasExited = sampled.IsTransmission;

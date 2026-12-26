@@ -370,7 +370,8 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     QAction* complete = new QAction(QStringLiteral("Complete Symbol (Ctrl+Space)"), this);
     mCompleteAction = complete;
     connect(complete, &QAction::triggered, this, [this]() {
-        if (usesReferences() == true)
+        if (usesReferences() == true ||
+            (mHasReferenceAssistance == true && isReferenceAt(textCursor().position(), true) == true))
         {
             Q_EMIT ReferenceCompletionRequested();
             return;
@@ -1231,12 +1232,16 @@ void CodeEditor::updateAssistanceActions()
         mCodeActionsAction->setEnabled(false);
         return;
     }
-    mCompleteAction->setEnabled(hasService == true && availability.CompletionUnavailableReason.isEmpty() == true);
-    mCompleteAction->setToolTip(availability.CompletionUnavailableReason);
+    mCompleteAction->setEnabled((hasService == true && availability.CompletionUnavailableReason.isEmpty() == true) ||
+                                (mHasReferenceAssistance == true && isReadOnly() == false));
+    mCompleteAction->setToolTip(mHasReferenceAssistance == true && isReadOnly() == false
+                                    ? QString()
+                                    : availability.CompletionUnavailableReason);
     mSignatureAction->setEnabled(hasService == true && availability.SignatureUnavailableReason.isEmpty() == true);
     mSignatureAction->setToolTip(availability.SignatureUnavailableReason);
-    mHoverAction->setEnabled(hasService == true && availability.HoverUnavailableReason.isEmpty() == true);
-    mHoverAction->setToolTip(availability.HoverUnavailableReason);
+    mHoverAction->setEnabled((hasService == true && availability.HoverUnavailableReason.isEmpty() == true) ||
+                             mHasReferenceAssistance == true);
+    mHoverAction->setToolTip(mHasReferenceAssistance == true ? QString() : availability.HoverUnavailableReason);
     mRenameAction->setEnabled(hasService == true && isReadOnly() == false &&
                               availability.RenameUnavailableReason.isEmpty() == true);
     mRenameAction->setToolTip(availability.RenameUnavailableReason);
@@ -1919,6 +1924,7 @@ void CodeEditor::SetDiagnostics(const QList<CodeDiagnostic>& diagnostics, bool i
             .Range = QTextCursor(document()),
             .Severity = diagnostic.Severity,
             .Message = diagnostic.Message,
+            .Source = {},
             .IsLineOnly = diagnostic.Column < 1,
         };
         int32 start = GetIndentLength(text);
@@ -1944,8 +1950,18 @@ void CodeEditor::SetDiagnostics(const QList<CodeDiagnostic>& diagnostics, bool i
 
 void CodeEditor::SetAnalysisDiagnostics(const QList<CodeAnalysisDiagnostic>& diagnostics, const QString& source)
 {
-    mAnalysis.clear();
-    mAnalysisSource = source;
+    if (source.isEmpty() == true && diagnostics.isEmpty() == true)
+    {
+        mAnalysisBySource.clear();
+        mAnalysis.clear();
+        mAnalysisSource.clear();
+        updateOverviewDiagnostics();
+        mGutter->update();
+        mSelectionUpdate.start(0);
+        Q_EMIT AnalysisDiagnosticsChanged();
+        return;
+    }
+    QList<DiagnosticMarker> markers;
     const int32 limit = document()->characterCount() - 1;
     for (const CodeAnalysisDiagnostic& diagnostic : diagnostics)
     {
@@ -1958,10 +1974,48 @@ void CodeEditor::SetAnalysisDiagnostics(const QList<CodeAnalysisDiagnostic>& dia
             .Range = QTextCursor(document()),
             .Severity = diagnostic.Severity,
             .Message = diagnostic.Message,
+            .Source = source,
         };
         marker.Range.setPosition(diagnostic.Start);
         marker.Range.setPosition(diagnostic.End, QTextCursor::KeepAnchor);
-        mAnalysis.append(marker);
+        markers.append(marker);
+    }
+    qsizetype existingIndex = -1;
+    for (qsizetype index = 0; index < mAnalysisBySource.size(); ++index)
+    {
+        if (mAnalysisBySource.at(index).Source == source)
+        {
+            existingIndex = index;
+            break;
+        }
+    }
+    if (markers.isEmpty() == true)
+    {
+        if (existingIndex >= 0)
+        {
+            mAnalysisBySource.removeAt(existingIndex);
+        }
+    }
+    else if (existingIndex >= 0)
+    {
+        mAnalysisBySource[existingIndex].Markers = markers;
+    }
+    else
+    {
+        mAnalysisBySource.append({ .Source = source, .Markers = markers });
+    }
+    mAnalysis.clear();
+    for (const AnalysisSourceGroup& group : mAnalysisBySource)
+    {
+        mAnalysis.append(group.Markers);
+    }
+    if (source.isEmpty() == false && (markers.isEmpty() == false || mAnalysisBySource.isEmpty() == true))
+    {
+        mAnalysisSource = source;
+    }
+    else if (mAnalysisBySource.isEmpty() == false)
+    {
+        mAnalysisSource = mAnalysisBySource.last().Source;
     }
     updateOverviewDiagnostics();
     mGutter->update();
@@ -2105,7 +2159,7 @@ QString CodeEditor::describeDiagnostics(int32 position, int32 blockNumber) const
             (blockNumber >= 0 && document()->findBlock(start).blockNumber() == blockNumber))
         {
             lines.append(QStringLiteral("Analysis (%1) %2: %3")
-                             .arg(mAnalysisSource,
+                             .arg(marker.Source.isEmpty() == true ? mAnalysisSource : marker.Source,
                                   marker.Severity == CodeDiagnosticSeverity::Error ? QStringLiteral("error")
                                                                                    : QStringLiteral("warning"),
                                   marker.Message));
@@ -3091,9 +3145,17 @@ void CodeEditor::GoToLine(int32 line, int32 column, bool shouldRemember)
 
 QTextCursor CodeEditor::getDefinitionLinkAt(const QPoint& position) const
 {
+    if (mHasReferenceAssistance == true)
+    {
+        const QTextCursor referenceLink = getReferenceRangeAt(cursorForPosition(position).position());
+        if (referenceLink.hasSelection() == true)
+        {
+            return referenceLink;
+        }
+    }
     if (usesReferences() == true)
     {
-        return getReferenceRangeAt(cursorForPosition(position).position());
+        return {};
     }
     if (isReadOnly() == true || HasCodeLanguageService(mLanguage) == false)
     {
@@ -3200,7 +3262,8 @@ void CodeEditor::mousePressEvent(QMouseEvent* event)
         RevealTextCursor(cursorForPosition(position));
         mIsDefinitionClick = true;
         updateDefinitionLink(position, Qt::NoModifier);
-        if (usesReferences() == true)
+        if (usesReferences() == true ||
+            (mHasReferenceAssistance == true && getReferenceRangeAt(textCursor().position()).hasSelection() == true))
         {
             Q_EMIT ReferenceActivated(textCursor().position());
             event->accept();
@@ -3476,8 +3539,9 @@ void CodeEditor::handleKeyPress(QKeyEvent* event)
         event->accept();
         return;
     }
-    if (usesReferences() == true && isReadOnly() == false && event->key() == Qt::Key_Space &&
-        event->modifiers() == ASSISTANCE_MODIFIER)
+    if (isReadOnly() == false && event->key() == Qt::Key_Space && event->modifiers() == ASSISTANCE_MODIFIER &&
+        (usesReferences() == true ||
+         (mHasReferenceAssistance == true && isReferenceAt(textCursor().position(), true) == true)))
     {
         Q_EMIT ReferenceCompletionRequested();
         event->accept();
@@ -3790,6 +3854,25 @@ bool CodeEditor::usesReferences() const
     return mHasReferenceAssistance == true && HasCodeLanguageService(mLanguage) == false;
 }
 
+bool CodeEditor::isReferenceAt(int32 position, bool shouldAllowEmpty)
+{
+    if (mHasReferenceAssistance == false)
+    {
+        return false;
+    }
+    bool isReference = false;
+    Q_EMIT ReferencePositionQueried(position, isReference);
+    if (isReference == false)
+    {
+        return false;
+    }
+    if (shouldAllowEmpty == true)
+    {
+        return true;
+    }
+    return getReferenceRangeAt(position).hasSelection() == true;
+}
+
 QTextCursor CodeEditor::getReferenceRangeAt(int32 position) const
 {
     if (mReferenceRevision != document()->revision())
@@ -3811,7 +3894,7 @@ QTextCursor CodeEditor::getReferenceRangeAt(int32 position) const
 
 void CodeEditor::requestHover(int32 position)
 {
-    if (usesReferences() == true)
+    if (usesReferences() == true || (mHasReferenceAssistance == true && isReferenceAt(position, false) == true))
     {
         Q_EMIT ReferenceHoverRequested(position);
         return;

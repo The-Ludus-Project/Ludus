@@ -21,13 +21,11 @@ SurfaceParameters DecodeSurfaceParameters(float4 texel, float metallic, float ro
     float square = dot(xy, xy);
     if (square > 1.0f)
     {
-#line 18 "renderer_surface_functions.lusl"
         xy /= sqrt(square);
     }
-#line 19 "renderer_surface_functions.lusl"
     SurfaceParameters result;
     result.NormalTangent = (normalScale == 0.0f) ? float3(0.0f, 0.0f, 1.0f) : NormalizeOrZero(float3(xy * normalScale, sqrt(max(0.0f, 1.0f - square))));
-#line 22 "renderer_surface_functions.lusl"
+#line 24 "renderer_surface_functions.lusl"
     result.Metallic = metallic * texel.w;
     result.Roughness = max(0.045f, roughness * texel.z);
     return result;

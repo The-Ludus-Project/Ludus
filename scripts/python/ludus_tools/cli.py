@@ -798,6 +798,17 @@ def cmd_render_graph(args) -> int:
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
+    elif args.graph_action in ("build-cpu", "verify-cpu-package"):
+        from . import render_graph_cpu
+        if args.graph_action == "verify-cpu-package":
+            payload = {"cpu_package": render_graph_cpu.verify_cpu_package(Path(args.package))}
+        else:
+            if not args.helper or not args.compiler:
+                raise ToolingError("RenderGraphTools", "CPU build requires explicit --helper and --compiler paths.")
+            options = dict(helper=args.helper, compiler=args.compiler, configuration=args.configuration,
+                           root=args.root, bounds_checks=getattr(args, 'bounds_checks', False))
+            payload = {"cpu_build": render_graph_cpu.build_cpu_package(args.manifest, args.output, **options)}
+        human = _json.dumps(payload, indent=2)
     elif args.graph_action in ("new-build", "build", "verify-package", "emit-runtime", "cook-runtime", "ray-path-capture",
                                "capture-profile", "capture-library"):
         from . import render_graph_build
@@ -1440,6 +1451,19 @@ def build_parser() -> argparse.ArgumentParser:
     verify_graph = graphs.add_parser("verify-package", help="verify complete generation inventory without shader tools")
     verify_graph.add_argument("package")
     verify_graph.set_defaults(func=cmd_render_graph)
+    build_cpu_graph = graphs.add_parser("build-cpu", help="build offline CPU shader artifacts for one selected configuration")
+    build_cpu_graph.add_argument("manifest", help=".lushader.json manifest; sibling .lurender.json root")
+    build_cpu_graph.add_argument("output", help="owned CPU build tree, cache and immutable generations")
+    build_cpu_graph.add_argument("--configuration", default="Default")
+    build_cpu_graph.add_argument("--root", help="source package root (default: manifest directory)")
+    build_cpu_graph.add_argument("--helper", required=True, help="installed SDK shader helper directory")
+    build_cpu_graph.add_argument("--compiler", required=True, help="pinned Slang executable")
+    build_cpu_graph.add_argument("--bounds-checks", action="store_true",
+                                 help="report development LUSL ray invocation bounds failures")
+    build_cpu_graph.set_defaults(func=cmd_render_graph)
+    verify_cpu_graph = graphs.add_parser("verify-cpu-package", help="verify CPU artifact package integrity without trusting or loading code")
+    verify_cpu_graph.add_argument("package")
+    verify_cpu_graph.set_defaults(func=cmd_render_graph)
     emit_graph = graphs.add_parser("emit-runtime", help="emit a numeric Renderer header from a verified static package")
     emit_graph.add_argument("package", help="immutable generation or build tree with current.json")
     emit_graph.add_argument("output", help="generated .h destination")

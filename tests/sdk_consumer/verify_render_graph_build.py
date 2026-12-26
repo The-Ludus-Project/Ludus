@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 from verify_argument_migration import qualify as qualify_argument_migration
+from verify_output_initializers import qualify as qualify_output_initializers
 from verify_resource_contract import qualify as qualify_resource_contract
 from verify_sampled_resource_limit import qualify as qualify_sampled_limit
 
@@ -122,6 +123,8 @@ def main():
     qualify_argument_migration(cli, flags[:MIGRATION_FLAG_COUNT], output / 'argument-migration', sdk=sdk,
                                compiler=Path(args.slang).resolve(), profiles=args.profiles,
                                build_flags=flags[MIGRATION_FLAG_COUNT:])
+    qualify_output_initializers(output / 'output-initializers', sdk=sdk, compiler=Path(args.slang).resolve(),
+                                profiles=args.profiles)
     if 'spirv' in args.profiles:
         qualify_sampled_limit(cli, flags, output / 'sampled-resource-limit', luslc=sdk / 'bin/luslc')
         qualify_resource_contract(cli, flags, output / 'resource-contract', sdk=sdk)

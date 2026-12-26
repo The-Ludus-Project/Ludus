@@ -103,10 +103,8 @@ float ComputeConductorFresnel(float cosine, float eta, float extinction)
 {
     if ((eta == 1.0f) && (extinction == 0.0f))
     {
-#line 105 "material_scattering.lusl"
         return 0.0f;
     }
-#line 106 "material_scattering.lusl"
     float cosineSquared = cosine * cosine;
     float sineSquared = 1.0f - cosineSquared;
     float etaSquared = eta * eta;
@@ -126,29 +124,27 @@ float3 ComputeConductorFresnelRgb(float cosine, float3 eta, float3 extinction)
 {
     return float3(ComputeConductorFresnel(cosine, eta.x, extinction.x), ComputeConductorFresnel(cosine, eta.y, extinction.y), ComputeConductorFresnel(cosine, eta.z, extinction.z));
 }
-#line 134 "material_scattering.lusl"
+#line 136 "material_scattering.lusl"
 bool IsSmoothConductorModel(MaterialModel model, float alphaU, float alphaV)
 {
     return (model == MaterialModel::Conductor) && (max(alphaU, alphaV) < LUDUS_SMOOTH_INTERFACE_ALPHA);
 }
-#line 139 "material_scattering.lusl"
+#line 141 "material_scattering.lusl"
 struct SmoothConductorSample
 {
     float3 DirectionWorld;
     float3 Weight;
     bool HasSample;
 };
-#line 147 "material_scattering.lusl"
+#line 149 "material_scattering.lusl"
 SmoothConductorSample SampleSmoothConductor(float3 eta, float3 extinction, float3 normalWorld, float3 viewWorld)
 {
     SmoothConductorSample result = LudusMaterialScatteringZero0();
     float cosine = dot(normalWorld, viewWorld);
     if (cosine <= 0.0f)
     {
-#line 152 "material_scattering.lusl"
         return result;
     }
-#line 153 "material_scattering.lusl"
     result.DirectionWorld = normalize((normalWorld * (2.0f * cosine)) - viewWorld);
     result.Weight = ComputeConductorFresnelRgb(cosine, eta, extinction);
     result.HasSample = true;
@@ -158,36 +154,32 @@ float ComputeMaterialSpecularProbability(MaterialModel model, float metallic)
 {
     if (model == MaterialModel::Diffuse)
     {
-#line 161 "material_scattering.lusl"
         return 0.0f;
     }
-#line 162 "material_scattering.lusl"
     if (model == MaterialModel::DiffuseConductorMix)
     {
-#line 163 "material_scattering.lusl"
         return metallic;
     }
-#line 164 "material_scattering.lusl"
     return (((model == MaterialModel::Conductor) || (model == MaterialModel::AnisotropicMetal)) || (metallic == 1.0f)) ? 1.0f : 0.5f;
 }
 bool HasRoughConductorLobe(MaterialModel model)
 {
     return (model == MaterialModel::Conductor) || (model == MaterialModel::DiffuseConductorMix);
 }
-#line 171 "material_scattering.lusl"
+#line 179 "material_scattering.lusl"
 bool IsCoatedModel(MaterialModel model)
 {
     return (model == MaterialModel::CoatedDiffuse) || (model == MaterialModel::CoatedConductor);
 }
-#line 176 "material_scattering.lusl"
+#line 184 "material_scattering.lusl"
 float ComputeMaterialAlpha(MaterialModel model, float roughness, float conductorAlpha)
 {
     return (HasRoughConductorLobe(model) == true) ? conductorAlpha : (roughness * roughness);
 }
-#line 182 "material_scattering.lusl"
+#line 190 "material_scattering.lusl"
 float4 EvaluateProjectBrdf(float3 color, float roughness, float3 weights, float3 powers, float viewCosine, float lightCosine)
 {
-#line 185 "material_scattering.lusl"
+#line 193 "material_scattering.lusl"
     float viewLightCosine = min(1.0f, viewCosine * lightCosine);
     float clampedLightCosine = min(1.0f, lightCosine);
     float3 exponents = (1.0f - roughness) * powers;
@@ -197,16 +189,14 @@ float4 EvaluateProjectBrdf(float3 color, float roughness, float3 weights, float3
     float total = (weights.x + weights.y) + weights.z;
     return float4(color * (dot(scales, viewLightPowers) / total), dot(scales, pow(clampedLightCosine, exponents + 1.0f)) / total);
 }
-#line 196 "material_scattering.lusl"
+#line 204 "material_scattering.lusl"
 float3 SampleProjectBrdfDirection(float roughness, float3 weights, float3 powers, float3 normalWorld, float3 viewWorld, float3 samples)
 {
-#line 203 "material_scattering.lusl"
+#line 211 "material_scattering.lusl"
     if (dot(normalWorld, viewWorld) <= 0.0f)
     {
-#line 204 "material_scattering.lusl"
         return float3(0.0f);
     }
-#line 205 "material_scattering.lusl"
     float firstTwoWeights = weights.x + weights.y;
     float selector = samples.x * (firstTwoWeights + weights.z);
     bool shouldSelectFirst = (selector < weights.x) || ((weights.y == 0.0f) && (weights.z == 0.0f));
@@ -215,7 +205,7 @@ float3 SampleProjectBrdfDirection(float roughness, float3 weights, float3 powers
     float cosine = pow(1.0f - samples.y, 1.0f / (exponent + 2.0f));
     float radius = sqrt(max(0.0f, 1.0f - (cosine * cosine)));
     float angle = (2.0f * PI) * samples.z;
-#line 214 "material_scattering.lusl"
+#line 224 "material_scattering.lusl"
     float PROJECT_BRDF_BASIS_POLE_COSINE = 0.999f;
     float3 poleWorld = (abs(normalWorld.z) < PROJECT_BRDF_BASIS_POLE_COSINE) ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
     float3 axisXWorld = NormalizeOrZero(cross(poleWorld, normalWorld));

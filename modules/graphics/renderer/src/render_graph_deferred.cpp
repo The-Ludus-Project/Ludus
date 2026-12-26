@@ -20,6 +20,10 @@
 #    include "renderer_skin_composite.h"
 #    include "renderer_skin_deferred.h"
 #endif
+#if defined(LUDUS_RENDERER_LIGHTING_VIEW_SHADERS)
+#    include "renderer_atmosphere_deferred_view.h"
+#    include "renderer_deferred_lighting_view.h"
+#endif
 #include "renderer_skin_blur_slots.h"
 #include "renderer_skin_composite_slots.h"
 
@@ -259,6 +263,13 @@ RenderGraphDeferredProgram::~RenderGraphDeferredProgram() noexcept
         static_cast<void>(rhi::Destroy(mDevice, stage.Pipeline));
         static_cast<void>(rhi::Destroy(mDevice, stage.Layout));
         static_cast<void>(rhi::Destroy(mDevice, stage.Shader));
+    }
+    for (LightingViewResources& view : mLightingViews)
+    {
+        static_cast<void>(rhi::Destroy(mDevice, view.Stage.Pipeline));
+        static_cast<void>(rhi::Destroy(mDevice, view.Stage.Layout));
+        static_cast<void>(rhi::Destroy(mDevice, view.Stage.Shader));
+        static_cast<void>(rhi::Destroy(mDevice, view.Vertex));
     }
     static_cast<void>(rhi::Destroy(mDevice, mSkinVertex));
     static_cast<void>(rhi::Destroy(mDevice, mSkinKernel));
@@ -541,6 +552,79 @@ Status RenderGraphDeferredProgram::PrepareSkin() noexcept
         }
     }
     return mSkinStatus = Status::Ready;
+}
+Status RenderGraphDeferredProgram::PrepareLightingView([[maybe_unused]] LightingViewStage stage) noexcept
+{
+    if (mIsInitialized == false || mStatus != Status::Ready)
+    {
+        return Status::InvalidState;
+    }
+#if defined(LUDUS_RENDERER_LIGHTING_VIEW_SHADERS)
+    LightingViewResources& view = mLightingViews[static_cast<usize>(stage)];
+    if (view.HasResources == false)
+    {
+        view.HasResources = true;
+        const bool isAtmosphere = stage == LightingViewStage::AtmosphereSurface;
+        const rhi::RasterShaderDescription vertex = isAtmosphere == true
+                                                        ? shaders::renderer_atmosphere_deferred_view::Vertex()
+                                                        : shaders::renderer_deferred_lighting_view::Vertex();
+        const rhi::RasterShaderDescription fragment = isAtmosphere == true
+                                                          ? shaders::renderer_atmosphere_deferred_view::Fragment()
+                                                          : shaders::renderer_deferred_lighting_view::Fragment();
+        view.Stage.Bindings = fragment.Bindings;
+        view.Status = rhi::CreateRasterShader(mDevice, vertex, view.Vertex);
+        if (IsAccepted(view.Status) == true)
+        {
+            view.Status = rhi::CreateRasterShader(mDevice, fragment, view.Stage.Shader);
+        }
+        if (IsAccepted(view.Status) == true)
+        {
+            view.Status = rhi::CreateBindingLayout(mDevice, fragment.Bindings, view.Stage.Layout);
+        }
+    }
+    if (IsAccepted(view.Status) == false)
+    {
+        return view.Status;
+    }
+    Status ready = rhi::GetStatus(mDevice, view.Vertex);
+    ready = ready == Status::Ready ? rhi::GetStatus(mDevice, view.Stage.Shader) : ready;
+    ready = ready == Status::Ready ? rhi::GetStatus(mDevice, view.Stage.Layout) : ready;
+    if (ready != Status::Ready)
+    {
+        return view.Status = ready;
+    }
+    if (view.HasPipeline == false)
+    {
+        view.HasPipeline = true;
+        const StaticArray<rhi::RasterVertexStream, QUAD_STREAM_COUNT> streams{{{sizeof(math::Vector4), false}}};
+        const StaticArray<rhi::RasterVertexAttribute, QUAD_STREAM_COUNT> attributes{
+            {{0, 0, 0, rhi::RasterVertexFormat::Float4}}};
+        rhi::RasterPipelineDescription description{view.Vertex,
+                                                   view.Stage.Shader,
+                                                   view.Stage.Layout,
+                                                   {streams.GetData(), streams.GetSize()},
+                                                   {attributes.GetData(), attributes.GetSize()}};
+        // The view replaces the shipping resolve, so it draws into that resolve's target.
+        description.Target =
+            stage == LightingViewStage::ClearGlass ? rhi::RasterTarget::Rgba16Float : rhi::RasterTarget::Rgba8Unorm;
+        description.Depth = true;
+        description.DepthCompare = rhi::RasterDepthCompare::Always;
+        view.Status = rhi::CreateRasterPipeline(mDevice, description, view.Stage.Pipeline);
+        if (IsAccepted(view.Status) == false)
+        {
+            return view.Status;
+        }
+    }
+    return view.Status = rhi::GetStatus(mDevice, view.Stage.Pipeline);
+#else
+    // Builds without offline shader tools have no built-in lighting-view shaders.
+    return Status::Unsupported;
+#endif
+}
+const RenderGraphDeferredProgram::ResolveStageResources&
+RenderGraphDeferredProgram::getLightingViewStage(LightingViewStage stage) const noexcept
+{
+    return mLightingViews[static_cast<usize>(stage)].Stage;
 }
 const RenderGraphDeferredProgram::SkinStageResources&
 RenderGraphDeferredProgram::getSkinStage(SkinStage stage) const noexcept
@@ -1213,6 +1297,32 @@ Status RenderGraphDeferredPass::Poll() noexcept
         if (mIsAtmosphereLit == false)
         {
             mResolveResources = bindings;
+        }
+        if (mCamera.LightingView != DeferredLightingView::Final &&
+            mCamera.LightingView != DeferredLightingView::IndirectDiffuse)
+        {
+            // The shipping resolves draw only the final colour. IndirectDiffuse isolates its bounce in the composite.
+            using ViewStage = RenderGraphDeferredProgram::LightingViewStage;
+            const ViewStage surfaceStage = mHasClearGlass == true ? ViewStage::ClearGlass : ViewStage::Surface;
+            const ViewStage viewStage = mIsAtmosphereLit == true ? ViewStage::AtmosphereSurface : surfaceStage;
+            const Status prepared = program.PrepareLightingView(viewStage);
+            if (prepared != Status::Ready)
+            {
+                return mStatus = prepared;
+            }
+            const RenderGraphDeferredProgram::ResolveStageResources& stage = program.getLightingViewStage(viewStage);
+            StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> selected{};
+            const Status selection = SelectBindings(stage.Bindings,
+                                                    {mResolveResources.GetData(), mResolveResources.GetSize()},
+                                                    selected,
+                                                    bindingCount);
+            if (selection != Status::Ready)
+            {
+                return mStatus = selection;
+            }
+            bindings = selected;
+            layout = stage.Layout;
+            mLightingPipeline = stage.Pipeline;
         }
         Status status = rhi::CreateBindingSet(program.mDevice, layout, {bindings.GetData(), bindingCount}, mBindings);
         if (IsAccepted(status) == true && mHasSkyVisibility == true)

@@ -61,7 +61,13 @@ public:
     using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, QVector<WorldPropertyChange>>;
     /// Largest world schema accepted from a project or the built-in adapter.
     static constexpr foundation::int64 MAX_SCHEMA_BYTES = 65536;
-    [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& error);
+    [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& outError, const QString& projectRoot = {});
+    /// Extend only the effective schema. Does not replace the current World or its history.
+    [[nodiscard]] bool AddProjectTag(const QString& id, QString& outError);
+    [[nodiscard]] LUDUS_INLINE const QStringList& GetProjectTags() const noexcept
+    {
+        return mProjectTags;
+    }
     [[nodiscard]] bool Load(const QByteArray& bytes, QString& error);
     [[nodiscard]] bool New(QString& error);
     void Clear();
@@ -324,6 +330,7 @@ private:
                                        QJsonObject& outCandidate,
                                        QString& outError) const;
     QSharedPointer<const WorldPropertySession> mPropertySession;
+    QStringList mProjectTags;
     QJsonObject Schema_;
     QJsonObject Draft_;
     QJsonObject Saved_;

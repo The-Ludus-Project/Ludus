@@ -75,7 +75,9 @@ bool IntersectMediumTriangle(float32x3 cornersWorld[MEDIUM_TRIANGLE_CORNERS],
     for (uint32 axis = 1; axis < 3; ++axis)
     {
         if (abs(directionWorld[axis]) > abs(directionWorld[z]))
+        {
             z = axis;
+        }
     }
     uint32 x = (z + 1) % 3;
     uint32 y = (x + 1) % 3;
@@ -102,19 +104,27 @@ bool IntersectMediumTriangle(float32x3 cornersWorld[MEDIUM_TRIANGLE_CORNERS],
                                ComputeBvhEdgeFunction(sheared[0], sheared[2]),
                                ComputeBvhEdgeFunction(sheared[1], sheared[0]));
     if (any(edge < float32x3(0)) == true && any(edge > float32x3(0)) == true)
+    {
         return false;
+    }
     float32 determinant = edge.x + edge.y + edge.z;
     if (determinant == 0)
+    {
         return false;
+    }
     for (uint32 i = 0; i < 3; ++i)
     {
         if (edge[i] == 0 &&
             IsZeroMediumEdgeAdmitted(sheared[(i + 1) % 3], sheared[(i + 2) % 3], determinant > 0) == false)
+        {
             return false;
+        }
     }
     float32 hitDistanceWorld = (edge.x * depth.x + edge.y * depth.y + edge.z * depth.z) / determinant;
     if (IsFiniteBits(hitDistanceWorld) == false || hitDistanceWorld <= 0)
+    {
         return false;
+    }
     distanceWorld = hitDistanceWorld;
     return true;
 }
@@ -130,7 +140,9 @@ bool AttenuateMediumSegment(float32x3 originWorld,
 {
     transmittance = float32x3(1);
     if (HasMedium() == false)
+    {
         return true;
+    }
     // Inside length over [0, L] is w(L) L - sum s_i t_i for crossing signs s_i at distances t_i < L.
     int32 totalSign = 0;
     int32 segmentSign = 0;
@@ -139,13 +151,19 @@ bool AttenuateMediumSegment(float32x3 originWorld,
     {
         float32x3 cornersWorld[MEDIUM_TRIANGLE_CORNERS] = void;
         for (uint32 corner = 0; corner < 3; ++corner)
+        {
             cornersWorld[corner] = GetMediumCornerWorld(triangle, corner);
+        }
         float32 distanceWorld;
         if (IntersectMediumTriangle(cornersWorld = cornersWorld, originWorld = originWorld, directionWorld = directionWorld, distanceWorld => distanceWorld) == false)
+        {
             continue;
+        }
         float32 facing = dot(cross(cornersWorld[1] - cornersWorld[0], cornersWorld[2] - cornersWorld[0]), directionWorld);
         if (facing == 0)
+        {
             continue;
+        }
         // Moving against the outward normal enters the medium.
         int32 sign = facing < 0 ? 1 : -1;
         totalSign += sign;
@@ -158,7 +176,9 @@ bool AttenuateMediumSegment(float32x3 originWorld,
     int32 start = shouldDeriveStart == true ? -totalSign : int32(inside);
     int32 end = start + segmentSign;
     if (start < 0 || start > 1 || end < 0 || end > 1)
+    {
         return false;
+    }
     float32 insideWorld = max(0.0, float32(end) * lengthWorld - signedDistance);
     // A zero scattering coefficient keeps the extinction, and so every absorbing capture, bit for bit.
     float32x3 extinctionPerWorld = GetMediumAbsorptionPerWorld() + GetMediumScatteringPerWorld();
@@ -187,13 +207,19 @@ bool FindMediumSpan(float32x3 originWorld,
     {
         float32x3 cornersWorld[MEDIUM_TRIANGLE_CORNERS] = void;
         for (uint32 corner = 0; corner < 3; ++corner)
+        {
             cornersWorld[corner] = GetMediumCornerWorld(triangle, corner);
+        }
         float32 distanceWorld;
         if (IntersectMediumTriangle(cornersWorld = cornersWorld, originWorld = originWorld, directionWorld = directionWorld, distanceWorld => distanceWorld) == false)
+        {
             continue;
+        }
         float32 facing = dot(cross(cornersWorld[1] - cornersWorld[0], cornersWorld[2] - cornersWorld[0]), directionWorld);
         if (facing == 0)
+        {
             continue;
+        }
         int32 sign = facing < 0 ? 1 : -1;
         totalSign += sign;
         if (distanceWorld < lengthWorld)
@@ -206,11 +232,15 @@ bool FindMediumSpan(float32x3 originWorld,
     int32 start = shouldDeriveStart == true ? -totalSign : int32(startInside);
     int32 end = start + segmentSign;
     if (start < 0 || start > 1 || end < 0 || end > 1)
+    {
         return false;
+    }
     spanStartInside = uint32(start);
     spanStartWorld = start == 1 ? 0 : firstWorld;
     spanEndWorld = end == 1 ? lengthWorld : lastWorld;
     if (spanEndWorld < spanStartWorld)
+    {
         spanEndWorld = spanStartWorld; // No crossing and outside: the segment never enters the medium.
+    }
     return true;
 }

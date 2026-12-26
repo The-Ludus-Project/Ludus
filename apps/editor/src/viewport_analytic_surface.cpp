@@ -136,10 +136,23 @@ QString FormatAnalyticSurfaceReadout(const AnalyticSurfacePick& pick)
         using content::voxel::VoxelFace;
         constexpr usize FACE_COUNT = static_cast<usize>(VoxelFace::PositiveZ) + 1;
         constexpr StaticArray<const char*, FACE_COUNT> FACES{{"inside", "-X", "+X", "-Y", "+Y", "-Z", "+Z"}};
-        return QStringLiteral("Cell (%1, %2, %3) · face %4 · material %5 · %6 m")
+        const uint32 blockX = pick.Cell.CellX / content::voxel_format::BLOCK_EDGE_CELLS;
+        const uint32 blockY = pick.Cell.CellY / content::voxel_format::BLOCK_EDGE_CELLS;
+        const uint32 blockZ = pick.Cell.CellZ / content::voxel_format::BLOCK_EDGE_CELLS;
+        const uint32 chunkX = pick.Cell.CellX / content::voxel_format::CHUNK_EDGE_CELLS;
+        const uint32 chunkY = pick.Cell.CellY / content::voxel_format::CHUNK_EDGE_CELLS;
+        const uint32 chunkZ = pick.Cell.CellZ / content::voxel_format::CHUNK_EDGE_CELLS;
+        return QStringLiteral(
+                   "Cell (%1, %2, %3) · block (%4, %5, %6) · chunk (%7, %8, %9) · face %10 · material %11 · %12 m")
             .arg(pick.Cell.CellX)
             .arg(pick.Cell.CellY)
             .arg(pick.Cell.CellZ)
+            .arg(blockX)
+            .arg(blockY)
+            .arg(blockZ)
+            .arg(chunkX)
+            .arg(chunkY)
+            .arg(chunkZ)
             .arg(QString::fromLatin1(FACES[static_cast<usize>(pick.Cell.EnteredFace)]))
             .arg(pick.Cell.Material)
             .arg(FormatComponent(pick.DistanceWorld));

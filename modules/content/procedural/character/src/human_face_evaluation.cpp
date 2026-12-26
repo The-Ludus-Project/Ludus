@@ -74,6 +74,26 @@ Vector3d ComputeAttachment(const Array<Vector3d>& points, const FaceFeature& fea
     return sum * (1.0 / static_cast<float64>(feature.AttachmentCount));
 }
 
+Vector3d ComputeNeckCentre(const Array<Vector3d>& points, const Array<uint32>& neck) noexcept
+{
+    Vector3d sum{};
+    for (uint32 vertex : neck)
+    {
+        sum = sum + points[vertex];
+    }
+    return sum * (1.0 / static_cast<float64>(neck.GetSize()));
+}
+
+float64 MeasureHeadHeight(const Array<Vector3d>& points, const Array<uint32>& region, Vector3d neck) noexcept
+{
+    float64 height = 0;
+    for (uint32 vertex : region)
+    {
+        height = Max(height, points[vertex].Y - neck.Y);
+    }
+    return height;
+}
+
 bool Contains(BorrowedView<const uint32> elements, uint32 index) noexcept
 {
     for (uint32 element : elements)
@@ -114,6 +134,66 @@ bool IsOpeningMet(FaceOpening opening, float64 gap, float64 contact) noexcept
     }
 }
 } // namespace
+
+GenerationStatus TryBindFace(BodySurface&& surface, FaceModel& inoutModel) noexcept
+{
+    if (surface.Points.GetSize() != inoutModel.Points.GetSize() || inoutModel.Neck.IsEmpty() == true)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    // Measure the head itself. Longer legs translate both ends, including the stature × leg corrective.
+    const Vector3d neutralNeck = ComputeNeckCentre(inoutModel.Points, inoutModel.Neck);
+    const Vector3d shapedNeck = ComputeNeckCentre(surface.Points, inoutModel.Neck);
+    const float64 neutralHeight = MeasureHeadHeight(inoutModel.Points, inoutModel.Region, neutralNeck);
+    const float64 shapedHeight = MeasureHeadHeight(surface.Points, inoutModel.Region, shapedNeck);
+    if (neutralHeight <= 0 || shapedHeight <= 0)
+    {
+        return GenerationStatus::ConstraintFailed;
+    }
+    const float64 scale = shapedHeight / neutralHeight;
+    // Keep the original bits on an unchanged body. Unattached features follow the head about the neck.
+    for (FaceFeature& feature : inoutModel.Features)
+    {
+        const Vector3d neutral =
+            feature.AttachmentCount == 0 ? neutralNeck : ComputeAttachment(inoutModel.Points, feature);
+        const Vector3d shaped = feature.AttachmentCount == 0 ? shapedNeck : ComputeAttachment(surface.Points, feature);
+        if (scale != 1 || neutral != shaped)
+        {
+            feature.Position = shaped + (feature.Position - neutral) * scale;
+        }
+    }
+    for (Array<ShapeOffset>* offsets : {&inoutModel.VertexOffsets, &inoutModel.FeatureOffsets})
+    {
+        for (ShapeOffset& entry : *offsets)
+        {
+            entry.Offset = entry.Offset * scale;
+        }
+    }
+    inoutModel.Points = foundation::Move(surface.Points);
+    return GenerationStatus::Success;
+}
+
+GenerationStatus
+TryReadFaceInputs(const HumanFaceInputs& inputs, FaceInputs& outInputs, HumanFaceReport& outReport) noexcept
+{
+    GenerationStatus status = TryReadFacePlan(inputs, outInputs, outReport);
+    if (status != GenerationStatus::Success || outInputs.HasBody == false)
+    {
+        return status;
+    }
+    BodySurface surface;
+    if (TryEvaluateBody(outInputs.Body.Model, outInputs.Body.Values, surface) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    status = TryBindFace(foundation::Move(surface), outInputs.Model);
+    if (status == GenerationStatus::ConstraintFailed)
+    {
+        outReport.Document = HumanFaceDocument::Face;
+        outReport.Issue = HumanFaceIssue::InvalidHeadHeight;
+    }
+    return status;
+}
 
 bool TryEvaluateFace(const FaceModel& model, const FaceValues& values, FaceSurface& outSurface) noexcept
 {

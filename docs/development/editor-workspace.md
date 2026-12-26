@@ -1352,17 +1352,26 @@ collide in Play.
    **Enabled** checkbox leaves the grid out of the view.
 3. Use **Transform** to position the corner at cell (0, 0, 0). You can rotate
    the grid and scale each axis independently. Keep all three scales nonzero.
-4. Use the **Mixed geometry** ray template for the viewport. Click a visible
-   cell to select its entity and read the cell coordinates, local entry face,
-   palette index and camera distance in metres. A nearer mesh or analytic
-   surface can hide a cell.
-5. Save and reopen the World. Click the same cell again to inspect it. The
-   World stores the asset path and placement. The label belongs to the current pick.
+4. Click a visible cell to select its entity and read the cell coordinates,
+   enclosing 4³ block, enclosing 16³ chunk, local entry face, palette index and
+   camera distance in metres. A nearer mesh or analytic surface can hide a cell.
+5. Choose **Edit Voxels…** in the **Voxel Grid** section to add, remove or paint
+   single cells or inclusive box regions, undo and redo edits, inspect the cell,
+   block, chunk, material and bounds status (none in LUVOX v1), and import a
+   `.vox` or `.luvox.json` source into the cooked asset. Each edit rebuilds only
+   the touched chunks and their face-adjacent seam neighbors and reports the
+   rebuilt chunk count; while a rebuild is pending or fails, the viewport keeps
+   the previously published revision, and rejected edits report their cause and
+   fix directly in the panel.
+6. Save and reopen the World. Saving writes the edited cells atomically back to
+   the cooked `.luvox` asset so reopening restores the exact edited grid.
 
-The template displays base color plus emission. See
-[Trace voxel grids](render-graph-authoring.md#trace-voxel-grids) for query
-limits and material behavior. Raster and Play omit the **Voxel Grid** component.
-To draw voxels there, [import the source file as meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world).
+The **Mixed geometry** ray template traces the grid natively and displays base
+color plus emission; see [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
+for query limits and material behavior. Raster graphs draw the same grid from
+its cached chunk meshes (without duplicating geometry in graphs that trace
+`VoxelGrids` natively). Play collision for edited voxels remains tracked in
+[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
 
 ### Absorbing media
 
@@ -2111,6 +2120,42 @@ shipped gameplay remains driven by its existing tuning adapter. World previews a
 A game adapter must explicitly
 read world data and map it to its typed component pools before it can affect
 play. Do not assume Build and Run consumes a World document automatically.
+
+### Create a project tag and inspect matches
+
+Choose **Project → Components → New Tag Component**. Enter a unique ID such
+as `Stage.Marker` and choose **Create Tag**. Use 1–64 ASCII letters, digits,
+underscores or hyphens, with optional dots between groups. The project saves
+the definition immediately in `authoring/world.tags.json`. Commit that file
+alongside the World. For example, a project with one tag stores
+`{"version":1,"tags":["Stage.Marker"]}`.
+
+The Editor adds each ID to the effective schema as an optional component with
+zero properties. The base schema, including bundled extensions, stays intact.
+The combined schema accepts up to 32 components. No project binary runs.
+To attach the tag, select one or more entities and choose **Add Component →
+Stage → Marker**. To detach it, use **⋯ → Remove Component** on the tag.
+Undo and Redo change membership. **Save World** persists each attachment as
+`"Stage.Marker": {}` in that entity's components.
+
+Open **Project → Components → World Query** alongside the World. Pick a
+component, optionally require a second tag and filter by **State** or **Kind
+or shape** when the component declares those fields. Select **Current
+selection** to bind specific entities. To keep inspecting them as you work,
+enter a collection name and choose **Capture selection**. Captured keys
+last until you close the query window or switch Worlds. If a member is
+deleted, undo the deletion or capture a new collection. Reusing its display
+name creates no binding.
+
+**Array limit** permits zero matches. **Exactly one** requires one match.
+An incompatible explicit target or overflow reports an error. The table
+shows the parent path, stable key and a short field revision per member.
+Move a parent and watch the child's revision change while **Membership**
+stays fixed. Duplicate a tagged entity to see a second key. See the
+[installed query contract](../architecture/render-graph-authoring.md#resolve-a-world-query)
+for SDK inputs and revision semantics.
+
+![Two World entities with the Stage.Marker tag and distinct stable keys](images/world-query.png)
 
 ### Use cases and review criteria
 

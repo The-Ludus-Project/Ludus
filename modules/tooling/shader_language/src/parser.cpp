@@ -1811,6 +1811,51 @@ private:
         return condition;
     }
 
+    /// Parse the required braced body of an `if`, `else`, `for`, `while` or `do` statement.
+    /// On a missing `{`, report at the first body token and consume the lone statement (or `;`)
+    /// so later diagnostics, `else` arms and `do ... while (...)` still parse cleanly.
+    [[nodiscard]] uint32 parseControlBody(std::string_view construct) noexcept
+    {
+        if (isPunctuator(Punctuator::LeftBrace) == true)
+        {
+            return parseBlock();
+        }
+        if (mIsRecovering == true)
+        {
+            return createErrorNode();
+        }
+        report(DiagnosticCode::UnexpectedToken,
+               ComposeMessage("expected '{' to start the '",
+                              construct,
+                              "' body, found '",
+                              spellCurrent(),
+                              "'; wrap the body in '{ ... }'"));
+        const uint32 errorNode = createNode(SyntaxKind::Error);
+        if (isAtEnd() == false && isPunctuator(Punctuator::RightBrace) == false && isWord("else") == false &&
+            isWord("case") == false && isWord("default") == false)
+        {
+            // Keep parsing independent diagnostics after this missing-brace error.
+            mIsRecovering = false;
+            if (isPunctuator(Punctuator::Semicolon) == true)
+            {
+                ++mPosition;
+            }
+            else
+            {
+                addChild(errorNode, parseStatement());
+            }
+        }
+        else if (isAtEnd() == false &&
+                 (isPunctuator(Punctuator::RightBrace) == true || isWord("case") == true || isWord("default") == true ||
+                  (isWord("else") == true && (construct == "if" || construct == "if constexpr"))))
+        {
+            // Leave the closing brace, switch label or `else` for the enclosing construct.
+            mIsRecovering = false;
+        }
+        finish(errorNode);
+        return errorNode;
+    }
+
     [[nodiscard]] uint32 parseIf(const Array<uint32>& attributes) noexcept
     {
         const uint32 node = createNode(SyntaxKind::IfStatement);
@@ -1826,11 +1871,23 @@ private:
         {
             return node;
         }
-        addChild(node, parseStatement());
+        addChild(node, parseControlBody(mTree.Nodes[node].IsConstexpr == true ? "if constexpr" : "if"));
         if (mIsRecovering == false && isWord("else") == true)
         {
             ++mPosition;
-            addChild(node, parseStatement());
+            if (isWord("if") == true)
+            {
+                if (enter() == true)
+                {
+                    Array<uint32> none;
+                    addChild(node, parseIf(none));
+                    leave();
+                }
+            }
+            else
+            {
+                addChild(node, parseControlBody("else"));
+            }
         }
         finish(node);
         return node;
@@ -1872,7 +1929,7 @@ private:
         {
             return node;
         }
-        addChild(node, parseStatement());
+        addChild(node, parseControlBody("for"));
         finish(node);
         return node;
     }
@@ -1895,7 +1952,7 @@ private:
         addChild(node, parseCondition("while"));
         if (mIsRecovering == false)
         {
-            addChild(node, parseStatement());
+            addChild(node, parseControlBody("while"));
         }
         finish(node);
         return node;
@@ -1906,7 +1963,7 @@ private:
         const uint32 node = createNode(SyntaxKind::DoStatement);
         ++mPosition;
         addChildren(node, attributes);
-        addChild(node, parseStatement());
+        addChild(node, parseControlBody("do"));
         if (mIsRecovering == true)
         {
             return node;

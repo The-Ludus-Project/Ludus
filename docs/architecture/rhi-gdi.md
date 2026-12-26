@@ -1378,9 +1378,12 @@ no resources or synchronization, and the RHI rejects a handle from another
 owner. Linked-adapter APIs instead present several GPUs as one logical device
 and address each resource, update and command with a per-GPU mask: Vulkan
 device groups, Direct3D 12 node masks, and Metal peer groups with remote buffer
-and texture views. WebGPU has no equivalent. Ludus does not expose them. No
-current consumer needs more than one GPU for a frame or view, and the three
-native APIs differ in what a mask addresses and which copies stay on the GPUs.
+and texture views. WebGPU has no equivalent. Ludus does not expose them. The
+[proposed heterogeneous graph executor](render-graph-authoring.md#heterogeneous-multi-device-execution)
+will schedule whole passes across independent owners, with explicit staged
+transfers. One graph can then use two GPUs without requiring a linked device.
+The three native APIs differ in what a mask addresses and which copies stay
+on the GPUs.
 
 Tobias Persson's *Explicit Multi-GPU Programming* (Our Machinery blog,
 22 January 2018, sections "Render Backends & Devices" through "Scheduling,

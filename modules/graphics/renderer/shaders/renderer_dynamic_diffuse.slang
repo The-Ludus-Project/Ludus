@@ -75,13 +75,11 @@ float3 ComputeBinDirection(uint index)
     float3 directionWorld = float3(xy, (1.0f - abs(xy.x)) - abs(xy.y));
     if (directionWorld.z < 0.0f)
     {
-#line 37 "renderer_dynamic_diffuse.lusl"
         directionWorld.xy = (1.0f - abs(xy.yx)) * float2(sign(xy));
     }
-#line 38 "renderer_dynamic_diffuse.lusl"
     return normalize(directionWorld);
 }
-#line 41 "renderer_dynamic_diffuse.lusl"
+#line 43 "renderer_dynamic_diffuse.lusl"
 [noinline]
 float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, uint lights, out float outDistanceWorld)
 {
@@ -89,26 +87,22 @@ float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, u
     float2 barycentric;
     if (TraceProbeHit(originWorld, directionWorld, rangeWorld, outDistanceWorld, primitive, barycentric) == false)
     {
-#line 47 "renderer_dynamic_diffuse.lusl"
         return float3(0.0f);
     }
-#line 48 "renderer_dynamic_diffuse.lusl"
     float3 hitWorld = originWorld + (directionWorld * outDistanceWorld);
     uint triangle = (3u + (lights * 3u)) + (primitive * 4u);
-#line 51 "renderer_dynamic_diffuse.lusl"
+#line 55 "renderer_dynamic_diffuse.lusl"
     float4 normalAndOffset = probeInputs[triangle];
     float3 normalWorld = normalAndOffset.xyz;
     if (dot(normalWorld, directionWorld) > 0.0f)
     {
-#line 54 "renderer_dynamic_diffuse.lusl"
         normalWorld = -normalWorld;
     }
-#line 55 "renderer_dynamic_diffuse.lusl"
     float4 colorAndWidth = probeInputs[triangle + 1u];
     float4 firstPair = probeInputs[triangle + 2u];
     float4 lastPair = probeInputs[(triangle + 4u) - 1u];
     float2 uv = (firstPair.xy + (barycentric.x * (firstPair.zw - firstPair.xy))) + (barycentric.y * (lastPair.xy - firstPair.xy));
-#line 60 "renderer_dynamic_diffuse.lusl"
+#line 66 "renderer_dynamic_diffuse.lusl"
     uint width = uint(colorAndWidth.w);
     uint2 texel = min(uint2(frac(uv) * float(width)), uint2(width - 1u));
     float3 albedo = colorAndWidth.rgb * probeInputs[(uint(normalAndOffset.w) + (texel.y * width)) + texel.x].rgb;
@@ -124,55 +118,47 @@ float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, u
         float lightDistanceWorld = (isDistant == true) ? rangeWorld : length(deltaWorld);
         if ((lightDistanceWorld <= (2.0f * RAY_BIAS_METRES)) || ((isDistant == false) && (lightDistanceWorld >= positionRange.w)))
         {
-#line 74 "renderer_dynamic_diffuse.lusl"
             continue;
         }
-#line 75 "renderer_dynamic_diffuse.lusl"
         float3 lightWorld = (isDistant == true) ? (-directionOuter.xyz) : (deltaWorld / lightDistanceWorld);
         float cosine = dot(lightWorld, normalWorld);
         if (cosine <= 0.0f)
         {
-#line 78 "renderer_dynamic_diffuse.lusl"
             continue;
         }
-#line 79 "renderer_dynamic_diffuse.lusl"
         float ratio = (isDistant == true) ? 0.0f : (lightDistanceWorld / positionRange.w);
         float window = saturate(1.0f - (((ratio * ratio) * ratio) * ratio));
         if (directionOuter.w > (-1.0f))
         {
-#line 82 "renderer_dynamic_diffuse.lusl"
             window *= saturate((dot(-lightWorld, directionOuter.xyz) - directionOuter.w) / (intensityInner.w - directionOuter.w));
         }
+#line 96 "renderer_dynamic_diffuse.lusl"
         if (window <= 0.0f)
         {
-#line 85 "renderer_dynamic_diffuse.lusl"
             continue;
         }
-#line 86 "renderer_dynamic_diffuse.lusl"
         if (IsProbeLightVisible(hitWorld + (normalWorld * RAY_BIAS_METRES), lightWorld, lightDistanceWorld - RAY_BIAS_METRES) == true)
         {
-#line 87 "renderer_dynamic_diffuse.lusl"
             sum += intensityInner.rgb * (((cosine * window) * window) / ((isDistant == true) ? 1.0f : max(lightDistanceWorld * lightDistanceWorld, MIN_DISTANCE_SQUARED)));
         }
     }
+#line 106 "renderer_dynamic_diffuse.lusl"
     return (sum * albedo) * (DIFFUSE_FRACTION / PI);
 }
-#line 93 "renderer_dynamic_diffuse.lusl"
+#line 109 "renderer_dynamic_diffuse.lusl"
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void ComputeMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-#line 96 "renderer_dynamic_diffuse.lusl"
+#line 112 "renderer_dynamic_diffuse.lusl"
     uint probe = group.x;
     float4 lower = probeInputs[0u];
     float4 spacing = probeInputs[1u];
     uint3 counts = uint3(probeInputs[2u].xyz);
     if ((probe == 0u) && (lane < 3u))
     {
-#line 101 "renderer_dynamic_diffuse.lusl"
         probeField[lane] = probeInputs[lane];
     }
-#line 102 "renderer_dynamic_diffuse.lusl"
     uint3 cell = uint3(probe % counts.x, (probe / counts.x) % counts.y, probe / (counts.x * counts.y));
     float3 originWorld = lower.xyz + ((float3(cell) + 0.5f) * spacing.xyz);
     float z = 1.0f - ((2.0f * (float(lane) + 0.5f)) / 128.0f);
@@ -185,10 +171,8 @@ void ComputeMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     if (lane >= 64u)
     {
-#line 113 "renderer_dynamic_diffuse.lusl"
         return;
     }
-#line 114 "renderer_dynamic_diffuse.lusl"
     float3 axisWorld = ComputeBinDirection(lane);
     float3 sum = float3(0.0f);
     float2 moments = float2(0.0f);

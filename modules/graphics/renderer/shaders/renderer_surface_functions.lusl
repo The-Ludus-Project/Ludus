@@ -15,7 +15,9 @@ SurfaceParameters DecodeSurfaceParameters(float32x4 texel, float32 metallic, flo
     float32x2 xy = texel.xy * 2 - 1;
     float32 square = dot(xy, xy);
     if (square > 1)
+    {
         xy /= sqrt(square);
+    }
     SurfaceParameters result = void;
     result.NormalTangent =
         normalScale == 0 ? float32x3(0, 0, 1) : NormalizeOrZero(float32x3(xy * normalScale, sqrt(max(0, 1 - square))));

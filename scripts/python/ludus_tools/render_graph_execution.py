@@ -867,6 +867,9 @@ def _runtime_contents(path, configuration, dropped_exports=()):
     interface = {'version': 2, 'scene_shader': 'SceneShaderInputsV1',
                  **_cpu_vertex_interface(vertex_schemas[0], stages),
                  'uniform_schemas': uniform_interface}
+    world_records = _world_records(plan, ray_recipes)
+    if world_records:
+        interface['world_records'] = world_records
     scene_versions = {r.get('scene_interface_version', 0) for r in ray_recipes}
     build.require(all(type(version) is int for version in scene_versions) and scene_versions <= {0, 1} and len(scene_versions) <= 1, 'Package', 'ray interface', 'inconsistent scene callback profile')
     warmup_profiles = [recipe.get('capture_warmup_samples', [0] * len(recipe.get('ray_programs', [None])))
@@ -954,6 +957,7 @@ def _runtime_contents(path, configuration, dropped_exports=()):
             'native_record_stride': next(iter(record_strides), 0),
             'record_reader_mask': reader_mask,
             'program_compute_mask': program_compute_mask,
+            'world_records': world_records,
             'interface_identity': build.identity(interface),
             # The same interface without uniform schemas, for hosts that fill uniform values by name.
             'vertex_interface_identity': build.identity({**interface, 'uniform_schemas': []}),
@@ -1039,6 +1043,50 @@ def _format_plan_field(field, value, kinds):
     return 'format::ABSENT' if value == ABSENT else str(value)
 
 
+def _world_records(plan, recipes):
+    """Bind the packed ABI to the targets that actually cook this configuration's named loads."""
+    records = []
+    targets = sorted({recipe['profile'] for recipe in recipes}, key=TARGET_CODES.get)
+    for resource, value in sorted(plan['resources'].items()):
+        record = value.get('shader_struct', {})
+        if not record.get('world_data'):
+            continue
+        stride, count = record['stride'], record['count']
+        build.require(targets and not buffers.is_native_record(record) and record['source'].endswith('.luslh'),
+                      'Package', resource, 'Rebuild the World Data buffer with a shared PackedWords declaration.')
+        buffers.validate_world_fields(value['world_fields'], stride, build, resource)
+        word = ray.BUFFER_WORD_BYTES
+        build.require(type(count) is int and 0 < count * stride <= ray.MAX_BUFFER_BYTES and
+                      value['extent'][0] == (count * stride + word - 1) // word * word,
+                      'Package', resource, 'Rebuild the World Data buffer with matching count and allocation.')
+        layout = {'resource': resource, 'source': record['source'], 'type': record['type'],
+                  'count': count, 'stride': stride, 'fields': value['world_fields']}
+        records.append({**layout, 'keys': {target: build.identity({'target': target, **layout}) for target in targets}})
+    return records
+
+
+def _world_record_constants(records):
+    if not records:
+        return []
+    lines = ['namespace staging = runtime::render_script_staging;']
+    scalars = {'float32': 'Float32', 'uint32': 'UInt32', 'int32': 'Int32'}
+    layouts = []
+    for index, record in enumerate(records):
+        fields = f'WORLD_FIELDS_{index}'
+        lines += [f'inline constexpr foundation::StaticArray<staging::WorldRecordField, {len(record["fields"])}> {fields}',
+                  '{', '    {']
+        for field in record['fields']:
+            lines.append('        {' + json.dumps(field['name']) + ', staging::ValueType::' +
+                         scalars[field['scalar']] + f', {field["lanes"]}, {field["offset"]}' + '},')
+        lines += ['    },', '};']
+        for target, digest in record['keys'].items():
+            key = '{format::ShaderTarget::' + TARGET_NAMES[target] + ', {{' + ', '.join(map(str, bytes.fromhex(digest))) + '}}}'
+            layouts.append('        {' + json.dumps(record['resource']) + ', ' + key +
+                           f', {record["stride"]}, {record["count"]}, {fields}' + '},')
+    return lines + [f'inline constexpr foundation::StaticArray<staging::WorldRecordLayout, {len(layouts)}> WORLD_RECORDS',
+                    '{', '    {', *layouts, '    },', '};']
+
+
 def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGraph'):
     """Atomically emit a compiled header from a fully integrity-checked generation.
 
@@ -1064,6 +1112,9 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
              f'inline constexpr foundation::usize UNIFORM_BINDING_COUNT = {len(contents["bindings"])};',
              f'inline constexpr foundation::usize UNIFORM_BLOCK_COUNT = {len(contents["blocks"])};',
              f'inline constexpr foundation::usize UNIFORM_FIELD_COUNT = {len(contents["fields"])};']
+    if contents.get('world_records'):
+        lines.insert(5, '#include <ludus/runtime/render_script_staging/world_record.hpp>')
+        lines += _world_record_constants(contents['world_records'])
     pass_names = [operation['id'] for operation in runtime_operations(plan)]
     for label in pass_names:
         build.require(0 < len(label.encode('utf-8')) <= MAX_PASS_NAME_BYTES and '\0' not in label,

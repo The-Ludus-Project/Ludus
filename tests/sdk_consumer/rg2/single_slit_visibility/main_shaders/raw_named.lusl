@@ -1,0 +1,42 @@
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+#include "single_slit_cases.luslh"
+
+// Intentionally passes hit.PositionWorld to trigger LUSL0561. The build generates fixed_named.lusl by applying
+// the actual luslc language-server quick fix to this file and compares it against handwritten_named.lusl.
+float32x3 RunSingleSlitDirect(in SceneContext scene,
+                              in RayLaunch launch,
+                              inout RayQueryContext queries,
+                              in RunSingleSlitDirectResources resources)
+{
+    if (launch.PositionPixel.y != SINGLE_SLIT_SENSOR_ROW || launch.PositionPixel.x >= SINGLE_SLIT_WIDTH)
+    {
+        return float32x3(0.0);
+    }
+    SingleSlitDirectRecord record = 0;
+    SurfaceHit hit = void;
+    SceneQuery loadStatus =
+        LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit);
+    if (loadStatus != SceneQuery::Surface)
+    {
+        record.Identity = uint32x4(uint32(loadStatus), uint32(SceneQuery::Failure), queries.FailureReason, 0);
+        resources.DirectRecords.Store(launch.PositionPixel.x, record);
+        return float32x3(0.0);
+    }
+    IncidentLightSample light = 0;
+    light.TriangleIndex = SCENE_INVALID_INDEX;
+    light.PositionWorld = float32x3(SINGLE_SLIT_LIGHT_X, SINGLE_SLIT_LIGHT_Y, SINGLE_SLIT_LIGHT_Z);
+    light.HasFiniteEndpoint = true;
+    light.HasSample = true;
+    RayQueryContext caseQueries = queries;
+    uint32 visibilityBefore = caseQueries.VisibilityQueries;
+    SceneQuery directQuery =
+        TestVisibility(scene = scene, queries <=> caseQueries, originWorld = hit.PositionWorld, light = light);
+    record.Identity = uint32x4(uint32(loadStatus),
+                               uint32(directQuery),
+                               caseQueries.FailureReason,
+                               caseQueries.VisibilityQueries - visibilityBefore);
+    record.HitPosition = float32x4(hit.PositionWorld, hit.IsValid == true ? 1.0 : 0.0);
+    resources.DirectRecords.Store(launch.PositionPixel.x, record);
+    return float32x3(0.0);
+}

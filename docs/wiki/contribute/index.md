@@ -236,3 +236,26 @@ For a documentation-only correction:
 [report a reproducible issue](https://github.com/The-Ludus-Project/Ludus/issues).
 Explain the resulting behavior, why it helps, what was validated and any remaining
 acceptance limits. Keep secrets and machine-specific settings out of commits.
+
+### Show visual results
+
+If reviewers need to see the result, post a representative render or screenshot
+from the build you tested. Embed it in the pull request description or a
+comment by review time. If you already posted it on the issue, link directly
+to that comment from the PR. Make the image reachable from the issue too.
+Skip this step for nonvisual work such as a build script fix.
+
+- For a new human generator, show a few outputs together if the change concerns
+  variation. Include the seeds so reviewers can reproduce them.
+- For a terrain or lighting fix, label **Before** and **After** and keep the
+  scene, seed, camera and other settings fixed where practical.
+- For a rendered frame, use the native editor's
+  [Save screenshot](../../development/editor-workspace.md#save-a-screenshot-of-the-viewport)
+  command. For controls or overlays, capture the editor window instead.
+
+Caption each image with what to look for and the inputs that matter, such as
+the scene and renderer backend. Check for private content before uploading
+and verify the image opens from GitHub. A local path or test log alone leaves
+reviewers unable to see the result. Update the image if the output changes.
+If capture or upload fails, say what is missing and why, then add the image
+when available. Keep running the usual tests and interactive checks.

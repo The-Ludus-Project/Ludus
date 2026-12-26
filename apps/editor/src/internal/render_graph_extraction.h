@@ -66,5 +66,6 @@ MakeRenderGraphExtraction(const RenderScene& scene,
                           RenderGraphExtraction& outExtraction,
                           QString& outError,
                           const QSharedPointer<const WorldSurfaceBake>& surfaceBake = {},
-                          RenderGraphMaterialSource materialSource = RenderGraphMaterialSource::Preview);
+                          RenderGraphMaterialSource materialSource = RenderGraphMaterialSource::Preview,
+                          bool shouldOmitVoxelChunkMeshes = false);
 } // namespace ludus::editor

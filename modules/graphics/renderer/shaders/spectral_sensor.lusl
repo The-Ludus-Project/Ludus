@@ -118,9 +118,13 @@ float32 EvaluateUpliftedSpectrum(float32x3 linearRgb, float32 wavelengthNanomete
 {
     float32x3 band = SPECTRUM_UPLIFT_BLUE_BAND;
     if (wavelengthNanometers >= SPECTRUM_RED_BAND_MINIMUM_NANOMETERS)
+    {
         band = SPECTRUM_UPLIFT_RED_BAND;
+    }
     else if (wavelengthNanometers >= SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS)
+    {
         band = SPECTRUM_UPLIFT_GREEN_BAND;
+    }
     return max(dot(band, linearRgb), 0);
 }
 

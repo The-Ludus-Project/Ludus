@@ -47,8 +47,10 @@ assignments, pipeline state and invocation description. A shader function is the
 smallest programmable unit inside that pipeline; graph connections describe
 resource flow and dependencies between invocations.
 Compile the authored documents into immutable shader packages and an inspectable
-execution plan. The runtime executes that plan through the existing RHI instead
-of traversing editor objects or generating shaders during a draw.
+execution plan. The GPU runtime executes that plan through the existing RHI. The proposed
+[CPU](#cpu-execution-of-a-graph) and [multi-device](#heterogeneous-multi-device-execution)
+paths consume the same graph without traversing editor objects or generating
+shaders during a draw.
 
 **Authors define the legal compilation space. Users select within it. Connecting
 or disconnecting a port never creates a shader configuration.** The compiler can
@@ -76,6 +78,247 @@ costs. We retain complete immutable inputs and move interpretation into cooking;
 his context-stack traversal is not our resource-hazard graph. The
 [follow-up review](renderer-systems-gems-review.md#render-graph-and-shader-authoring-follow-up)
 records source evidence and explicit departures.
+
+## CPU execution of a graph
+
+[Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
+headless jobs and debugging. This is the proposed execution contract. Only the
+[compiler probe](../development/tools/shader-probe.md#cpu-shader-execution) is available today.
+There is no CPU device selector in the shipping player, CLI or Editor yet.
+
+### One graph across devices
+
+Every supported device that meets the selected configuration's requirements must execute
+the same graph, stage sources, settings and resource contracts. A caller chooses a device
+outside the asset. A graph never names a CPU replacement function. Native binary64 can
+make a wave calculation practical on a machine whose GPU lacks it. Both the precision
+and the algorithm still come from the shader. Replacing binary64 with two floats, changing
+a reduction order specified by the program or switching devices silently is invalid.
+
+Start with one executor for the whole configuration. Share the immutable plan, frozen
+World extraction, camera, query budgets, sample addresses and output declarations.
+The GPU executor retains its RHI commands. The CPU executor consumes the same ordered
+passes with host-owned storage, without bootstrapping a graphics device. Both paths must
+also implement the built-ins between programmable stages. A headless caller can read the
+outputs without presentation. An Editor display upload is a separate consumer.
+
+### Compiler choice
+
+Keep the [typed LUSL front end](shading-language.md#compiler-architecture) and existing Slang
+modules. At the offline build boundary, branch on the requested artifact **before** GPU
+profile validation, using the same source snapshot, include closure, manifest schemas,
+settings and selected programs. Split GPU-specific checks out of
+`render_graph_build.prepare_sources` before admitting a CPU package. Avoid compiling
+unused drafts or demanding compilation for a GPU the caller will never use.
+
+| Route | Decision and test that could change it |
+| --- | --- |
+| Slang compute ABI via `host-callable` | First choice for testing execution. The pinned compiler exports workgroup-range functions and target reflection for both languages. Start offline packaging experiments with `shader-sharedlib` and the same checked ABI. Qualify dependencies on each OS before shipping. |
+| Slang-generated C++ | Keep as an offline option for native debugging and compiler control. It shares Slang's shader semantics and limitations. Qualify prelude headers, flags and source mapping with the pinned host compiler before selecting it. |
+| Emit C++ from typed LUSL IR | Revisit if required group operations remain unavailable. Demonstrate ordered evaluation, signed wrapping, masked shifts, bounds checks, diagnostics and interoperation with existing Slang modules before adopting a second emitter. Similar syntax alone does not supply these semantics. |
+| SPIR-V then translate | Do not require this round trip. GPU resource layouts and stage built-ins would still need translation. SPIRV-Cross marks its C++ backend deprecated. Reconsider a maintained translator if it demonstrates correct synchronization and both fixture languages at comparable build cost. |
+
+Thanks to the Slang contributors, [*Slang CPU Target Support*, v2026.1.2](https://github.com/shader-slang/slang/blob/v2026.1.2/docs/cpu-target.md)
+(Features, Limitations, Host callable and the compute invocation ABI), for the range
+dispatch and target-layout model. Thanks to the Khronos Group,
+[*SPIRV-Cross*, Features](https://github.com/KhronosGroup/SPIRV-Cross/blob/2275d0efc4f2fa46851035d9d3c67c105bc8b99e/README.md#features), for
+documenting the status of C++ output. The shader compiler supplies neither a software
+rasterizer nor the graph scheduler.
+
+### Admission and native boundary
+
+1. Resolve the requested configuration and derive per-node operations, limits and precision
+   from declared requirements and reachable shader use. Match semantics, not language
+   keywords in unused functions. Check every pass and built-in before any work starts.
+   A portable ray query can use equivalent software traversal. A hardware-only query
+   cannot. Report configuration, node, program and mapped source, required and available
+   capability or limit, and a repair such as selecting a capable device. Track missing
+   baseline operations as implementation gaps.
+2. Include the source and settings digests, compiler and prelude identities, adapter
+   version, optimization and floating-point flags, host OS, architecture, ISA and ABI
+   in the artifact key. Keep the portable plan separate from executable bytes. Reject
+   mismatched targets, symbols, versions and layout digests. Compile only in a trusted
+   build. Native shader code has the authority of the host process. A matching hash
+   does not establish trust. Never load executable bytes from an arbitrary graph or
+   project cache. Require trusted application linkage or authenticated deployment and
+   isolate authoring execution from the Editor. Establish that boundary before opening
+   execution to user inputs.
+3. Ludus owns a versioned dispatch record with fixed-width group bounds, typed resource
+   indices, access, counts, strides and byte extents. A private adapter resolves leased
+   resources into Slang's reflected globals and entry parameters. The native call takes
+   half-open XYZ group ranges, entry parameters and globals. Structured buffers carry
+   a pointer and element count, constant buffers a pointer to host-layout data. Validate
+   field offsets, scalar types, alignment, array stride and access independently of GPU
+   reflection. Repack by field where necessary. No serialized pointers, exceptions,
+   standard-library objects or compiler types cross the Ludus boundary.
+4. Check dimension products, byte ranges, binding counts, scratch, history and peak live
+   storage against explicit budgets before allocation. Own color, depth, sampled and
+   storage textures with format, row and slice pitch, mip range and sample count.
+   Implement sampler filtering, addressing, LOD and format conversion according to the
+   graph contract. Preserve read-only scene views for the dispatch lifetime. Validation
+   of bindings alone does not bound shader indexing. Require checked accesses and
+   propagated failures for authoring, including raw Slang.
+
+### Execution and publication
+
+- **Compute.** Start with a deterministic single-worker reference schedule. Split independent
+  group ranges into FoundationThreading jobs. Keep scratch private to each group.
+  A barrier requires all participating lanes to reach a phase before any can continue.
+  A serial loop over whole invocations or a fence between jobs cannot emulate it.
+  Require a verified phased lowering with live lane state or reject before dispatch.
+  Preserve the specified atomic scope and ordering. Test tail groups and multiple workers.
+- **Raster.** Wrap the ordinary vertex and fragment functions as callable kernels. Run
+  vertices, clip in homogeneous space, transform to the selected viewport, bin triangles
+  in draw order and give each tile one writer. Apply winding, culling, top-left coverage,
+  perspective and flat interpolation, depth and blend state. Preserve fragment discard
+  and depth semantics. Use 2×2 quads including helper lanes for derivatives and implicit
+  LOD, or reject these operations while unavailable. Passing stage tests alone proves
+  neither coverage nor interpolation.
+- **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
+  launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
+  as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+- **Frames.** Join producers before consumers and reuse storage only after the final reader.
+  Implement operations such as Accumulate and ToneMap with the specified formats. Stage
+  next-frame writes separately from committed history. Cancel between bounded chunks,
+  join jobs before releasing leases, and publish history and outputs together only on
+  success. Preserve the previous drawable on failure. Respect reset and resize semantics.
+
+### Acceptance and delivery
+
+[CPU1](https://github.com/The-Ludus-Project/Ludus/issues/4170) tests compilation.
+[CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
+[CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies dispatch and resources
+for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
+[scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
+[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
+installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
+and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
+exercise that same operation.
+
+Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
+depth, ray results, history and final outputs. Specify edge masks and error bounds before
+comparison. Check native binary64 with values that lose information at binary32 and verify
+rejection on incompatible targets. Record matched timing and
+[physical backend evidence](../development/gpu-coverage-ledger.md) separately.
+An executor running the same shader cannot replace the independent CPU reference path tracer.
+
+## Heterogeneous multi-device execution
+
+[Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
+starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
+runs a whole configuration on one CPU through the CLI and installed SDK.
+The design below is proposed. A caller can eventually select a CPU, multiple
+GPUs or a mixture on one host. Placement and scheduling belong to the execution
+request. The graph, configuration, settings and shader sources stay unchanged.
+
+### Keep the first CPU delivery small
+
+Preserve the [selected dependency graph](#pipeline-readiness-and-execution)
+alongside its stable serial order. Within the frame instance, bind each live
+pass to an executor and each logical input version to a local resource lease.
+A single-device request can represent the binding once for the entire plan.
+The CPU path needs no adapter discovery, GPU packages, inter-device copies or
+multi-device scheduler. Existing GPU callers keep their selected owner.
+
+| Milestone | What to preserve for later placement |
+| --- | --- |
+| [CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) | Keep requirements, source mappings and artifact keys per live program and pass. Check all of them against the one selected CPU. |
+| [CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) | Separate logical resource versions from host addresses. Retain each binding through its last completed use. |
+| [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) | Resolve one executor outside the asset. Preserve semantic edges, imported readiness, output ownership and a single frame commit. |
+
+### Placement and admission
+
+The graph planner resolves the caller's allowed executors against a frozen
+inventory. Each GPU executor uses an [independent RHI owner](rhi-gdi.md#linked-adapters-and-multi-gpu-work).
+Record enabled features, artifact target, memory limits, identity and generation.
+Two owners can share a physical adapter and its failure domain. Distinguish them
+from two GPUs. RHI retains sole responsibility for native handles, barriers,
+queues, submission and completion within each GPU owner.
+
+1. **Select a policy.** A single-device request pins every pass. Explicit placement
+   maps stable invocation paths and pass IDs to allowed devices, with a named default
+   for remaining passes. Reject stale, ambiguous or conflicting pins. Automatic
+   placement is opt-in and respects hard pins. A request can choose a serial or
+   concurrent schedule independently of placement.
+2. **Find eligible executors.** Enforce configuration-wide constraints first.
+   For each live pass, including built-ins, check its reachable operations, exact
+   precision, limits and compatible trusted artifacts on each candidate. A CPU
+   cannot supply FP64 to a shader executing on a GPU. A CPU can run the entire
+   FP64 pass if allowed. A required hardware query still needs a capable executor.
+   A raster pass stays intact. Co-locate users of non-transferable resources or
+   reject the assignment. Pin presentation to the surface owner.
+3. **Validate the entire assignment.** Insert transfers and waits for versioned
+   inputs. Preserve explicit order, side effects, read/write hazards and imported
+   readiness. A stable ordinal breaks ties without creating a dependency. Check
+   cycles, routes, pitches, layouts, staging capacity and peak live storage on
+   each owner and shared heap, including simultaneous copies and history.
+   Before submitting any work, reject infeasible plans with the configuration,
+   pass or edge, requested owner, unmet condition and a repair. Never silently
+   widen the allowed set, change precision or discard work.
+4. **Freeze and inspect.** For automatic placement compare a bounded set of legal
+   assignments, including single-device controls. Estimate the critical path with
+   queue waits, computation, transfer latency and bytes, and synchronization.
+   Report unknown costs and use a stable tie break. Record reasons, routes, planned
+   bytes and joins. Key the schedule by graph and artifact digests, policy, device
+   profiles, topology and resource compatibility. Replay fixes assignments and
+   order, then revalidates current generations, imports and budgets. A changed
+   inventory invalidates the binding. Replan only at an explicit frame boundary.
+
+### Copies, overlap and failure
+
+Each write produces one logical version. Track its producer, range, resident
+copies by owner and generation, pending completions and outstanding readers.
+Reuse a ready copy for fan-out. An overwrite creates a new version even when
+storage can later be reused. Freeze the frame's view, settings, scene and
+history reads across all executors. Retain backing until every reader and
+outbound copy finishes. Respect the existing transient pool and export rules.
+
+A CPU-to-GPU edge uploads. A GPU-to-CPU edge waits for readback. Between GPUs,
+start with bounded host staging through both operations. Validate the declared
+representation and repack rows or fields without losing information. Reject a
+format or opaque resource with no legal route. A destination becomes readable
+only after its own completion. Never share handles or compare completion ordinals
+across owners. Shared memory or peer copies need separate qualification.
+
+For example, consider an optical graph with independent ray branches.
+The following is one possible execution request for that graph.
+
+| Pass | Placement | Inputs that must be ready |
+| --- | --- | --- |
+| Visibility | GPU A | Frozen scene and camera |
+| Direct rays | GPU A | Local visibility and depth |
+| Secondary rays | GPU B | Visibility and depth copied from A, local scene bindings |
+| FP64 diffraction | CPU | Readbacks of both ray outputs |
+| Accumulation and presentation | GPU A | Uploaded diffraction result and committed local history |
+
+The serial control runs the same placements and copies in topological order.
+The concurrent schedule may overlap direct rays with the transfer to B and
+then with secondary rays. Each branch can start its readback independently.
+Diffraction waits for both. Release work from completion notifications without
+blocking workers needed for progress. Keep merge order stable. Restrict overlap
+when storage leases or hazards require serialization.
+
+Keep history on its chosen owner across frames. Changing ownership requires an
+admitted migration or an explicit reset. On cancellation or loss, stop releasing
+work, drain or retire submitted operations under each owner's loss rules, and
+ignore stale callbacks. Publish outputs and next history together only on success.
+Keep the last drawable where still valid and report lost history explicitly.
+Retry requires a new admitted request.
+
+### Qualification
+
+Compare serial and concurrent runs of the same placement against each eligible
+single-device control. Check exact identity data, declared floating-point
+tolerances, edge masks, history and final images. Exercise late transfers,
+unavailable devices, cancellation and loss. Record the plan, actual device
+identities, raw outputs, transferred bytes, peak memory, end-to-end latency,
+throughput and measured overlap. Concurrent submission alone cannot prove
+overlap. Qualify CPU plus one GPU and CPU plus two distinct GPUs separately in
+the [coverage ledger](../development/gpu-coverage-ledger.md). Synthetic owners
+exercise scheduling without establishing hardware coverage.
+
+This milestone distributes whole passes and co-located groups. Splitting one
+dispatch, alternating frames and linked-adapter APIs remain separate decisions.
 
 ## Owners and representations
 
@@ -341,6 +584,284 @@ Test a denied request for Menu in Gallery even when both packages are present.
 WB2, WB3 and WB4 can proceed independently after WB1. WB5 consumes WB4's
 table. Record GPU evidence per backend and capability in the
 [coverage ledger](../development/gpu-coverage-ledger.md).
+
+## World Data inputs
+
+**Proposed in [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201).**
+A World Data declaration selects entities, maps fields to one typed value
+or a bounded array, and supplies a read-only version to named graph inputs.
+[Send tagged knife edges to LUSL](rendering-workflows.md#send-tagged-knife-edges-to-lusl)
+walks through the first consumer. A spinning knife keeps its query membership
+while changing its record. An unrelated camera edit changes neither.
+
+Reuse [graph assignments](#world-and-scene-graph-bindings),
+[variable scheduling](#dependency-tracking),
+[staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
+WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
+Automatic extraction and publication remain planned.
+A resource grant authorizes access. A variable can name a revision, but it
+cannot carry an RHI handle into project code.
+
+### Resolve a World query
+
+WD1 provides selection in the [World Query window](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
+and through `Ludus::ContentIdentity`. Extraction, scheduling and GPU publication
+below remain separate delivery steps.
+
+Include `<ludus/content/identity_records/world_query.h>` and use
+`ludus::content::identity_records::ResolveWorldQuery`. Supply borrowed
+`foundation::parsing::JsonValue` roots for the active validated World and
+its matching effective schema. For each project tag, include a component
+definition with its stable `id` and an empty `properties` array. The Editor
+performs this extension when it loads the project. Keep all JSON documents
+alive during the call. The result owns its keys and revisions.
+
+| WorldQuery source | Binding |
+| --- | --- |
+| `Component` | Set `Component` to a declared component ID. Each entity carrying it is a candidate. |
+| `Entities` | Set `Bindings` to a JSON array of scoped IDs for version 1 or UUIDs for version 2. |
+| `Collection` | Set `Collection` to a name and `Bindings` to an object such as `{"cast":["left","right"]}`. |
+
+For explicit and collection bindings, supplying `Component` requires that
+type on every target. The optional `Tag` predicate tests for a zero-field
+component. `Enabled` filters a boolean `enabled` property. `Kind` filters
+a declared enum choice in `kind` or, if absent, `shape`. Unknown definitions
+fail even for empty lists. Repeated keys collapse into one match, ordered
+by key bytes. A successful array can be empty. Set a positive `Capacity`
+or request `ExactlyOne`. On error the caller retains the previous result
+and receives an `IdentityRecordError` with a repair.
+
+Compare `MembershipRevision` within one World and query. Compare each
+`FieldRevision` by stable key. These are content digests, so undoing an
+edit can recover the original revision. A field digest covers the selected
+component, transform and inherited scene placement inputs. A tag-only
+query therefore tracks pose. A display rename or an unrelated camera edit
+does not affect membership. Changes to object field order may conservatively
+invalidate a field digest. The window displays shortened digests for inspection.
+Use the full digests for comparisons.
+
+### Select, project and bind
+
+| Owner | Contract |
+| --- | --- |
+| Project | Save a versioned declaration with stable ID, selection, cardinality, mapped fields, producer, scope, triggers and budgets. Resolve explicit entity assignments per target using the existing binding resolver. Keep World IDs out of reusable graph packages. |
+| World | Own component schemas, tag membership, object identities, source revisions and the resolved transforms used by visibility. Keep templates independent of project tag names. |
+| Graph package | Declare a named read port, shared record type, capacity bound and permitted access. Check compatibility at Apply and cook. Two graphs can read the same compatible publication. |
+| Renderer and RHI | Own device placement, imports, transfers, barriers, bindings and completion. Retain one resource lifetime ledger. |
+
+Use the same compiled plan in preview, Play and installed consumers. Extend
+the saved contract explicitly. Loading older projects without declarations
+adds no producer or transfer. Preview upgrades and incompatible binding changes
+before saving. Keep saved and live versions intact on failure.
+
+### World Data extraction pipeline
+
+One matching entity need not mean one shader record. The knife uses
+**Read Component**. A double-slit screen uses **Enumerate Boundaries**
+and yields four lines. The same typed port can consume either result.
+Compile these six operations into one plan. They describe data dependencies
+and need no separate GPU pass or intermediate buffer per step.
+
+1. **Select** entities by component predicate, collection or explicit list.
+   Resolve stable IDs and deduplicate instances. A zero-field tag tests
+   membership only. Reject a missing explicit reference with **Rebind**.
+2. **Extract** zero or more elements per source. A provider declares its
+   supported operations, input geometry, output schema, coordinate space,
+   ordering, revision sources and expansion bound. List compatible choices
+   in the Editor. Read the evaluated surface after Boolean operations.
+   A missing enumeration capability is an error even if no rows are returned.
+3. **Transform** positions and directions into the requested space once.
+   Apply the resolved parent pose to local geometry. Translation affects
+   points only. Preserve unit directions and orientation, and reject
+   unsupported transforms. Pass world-space properties through unchanged.
+4. **Filter** elements by their typed properties or a saved subset. Entity
+   selection happens before expansion. Element filtering cannot edit
+   visibility. If complete coverage is required, reject unsupported domains
+   or missing contributions. Mark intentional omissions for partial coverage.
+5. **Pack** each retained element into a built-in or project record. Map
+   element fields, declared source properties and constants. Check units,
+   spaces, explicit precision conversions and exactly one assignment per
+   destination. Use target reflection for types, offsets, stride and layout
+   identity. Generate one authoritative declaration from a visual layout.
+   Write fields explicitly, initialize padding and test sentinel values
+   through shader loads. Never infer compatibility from host size or names.
+6. **Publish** one immutable version with element type, active count,
+   capacity, packed storage and source identities. The proposed
+   `GetActiveCount()` travels with the binding. `GetCount()` remains allocated
+   capacity. Bound loops and checked loads by the active range. For an empty
+   set, bind a valid empty view with zero active elements. Reject overflow
+   without truncation and offer to narrow the selection or explicitly raise
+   the bound. Expose identity separately for checked geometry queries.
+
+Check expansion work and temporary storage **before** filtering, then
+check the retained count and total packed bytes before allocation. Apply
+exactly-one cardinality to the final rows. Offer a picker if that contract
+receives zero or many. A compatible empty array is a successful publication.
+
+#### Keep identity across expansion
+
+Order by stable source identity, then the provider's deterministic local
+order. Carry the source instance and provider element key through filtering
+and compaction. Resolve an active row to that pair in the frozen scene
+generation. Never persist an array offset as identity. For example, hiding
+the first of four lines shifts the other three rows. Rebuild the affected
+indices together with the records. Do the same if the count stays four but
+one owner changes. A removed or ambiguously merged saved element needs
+**Rebind**. An outdated generation fails the checked lookup.
+
+Track query membership, local expansion, pose and predicate revisions
+separately. A count edit invalidates expansion without a membership change.
+Rigid motion can reuse local elements but must refresh world-space filters
+and mapped values. A filter edit can reuse the transformed set. Declare
+every field read by a custom operation. If the provider exposes only a
+coarse revision, reevaluate conservatively.
+
+Show **Matched entities → Extracted elements → Active records → Capacity**
+and explain any reduction. Keep a **Locate** path from a packed row to the
+source and generating element. Compare incremental results with a full
+rebuild after a reorder, empty result, error and recovery.
+
+Use the existing named view over structured storage or packed words according
+to the compiled profile. A compatible resident scene table can instead supply
+a checked index view for the same generation. Share only identical selections,
+mappings, versions and compatible placements. Account for copies across
+devices in the [execution plan](#heterogeneous-multi-device-execution).
+
+#### Publish related projections together
+
+A consumer can require several outputs of one evaluated source. For the
+[rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+select the screen once logically. Share its immutable
+[boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
+between two extraction operations. **Enumerate Boundaries** supplies
+finite segments. **Enumerate Corners** visits turning vertices once each.
+Deduplicate evaluation by source and revision even when the canvas shows
+two nodes. Each projection owns its filter, layout, count, capacity and
+row-to-element map. A corner retains both incident directions when one
+edge is filtered out. Never zip the arrays by row.
+
+Use self-contained records first. Projects can omit unused fields.
+A future indexed projection would need explicit vertex and segment tables,
+checked remapping for retained references and a policy for removed targets.
+Stable source keys remain independent of storage in either representation.
+
+| Changed input | Work before the next compatible publication |
+| --- | --- |
+| Sensor or light only | Refresh the measurement inputs. Reuse both geometry arrays. |
+| Rigid screen pose | Reuse local topology. Transform points, directions and normals once, rerun affected predicates and refresh visibility. |
+| Cutter dimensions, pose or Boolean order | Reevaluate the region and incidence. Refresh both projections and their ownership even if counts stay fixed. |
+| Edge subset only | Repack that selection. Reuse compatible corner and scene data. Mark any incomplete coverage. |
+
+Stage the scene, required arrays, counts and ownership maps against one
+source snapshot. Validate bounds, layouts and upload readiness for the
+whole set before exposing it to a pass. Reuse unchanged storage with
+checked revision dependencies. A late or failed corner upload must never
+pair new edges with old corners. Retain the last complete view with its
+revision and report the pending or failed replacement. A frozen capture
+keeps its original bindings until its last reader finishes.
+
+### Schedule construction and updates
+
+Default to **World** (the existing `Target` activation), **Inputs Changed**
+and automatic dependencies. Use [the narrowest scope](#scope-and-lifetime)
+covering all consumers. Share World records across views and graphs using
+a target-owned producer. A graph instance owns its binding. Re-entering a
+World creates a fresh activation. Keep preview, Play and captures isolated.
+
+Compile predicates, watches, layout and reverse dependencies on Apply or
+cook. Run first extraction before admitting the first dependent render.
+At [presentation](frame-update.md#presentation-and-rendering), coalesce
+committed edits and completed ticks, resolve parent and interpolated transforms
+once, then evaluate affected producers before render admission. Use the same
+presented pose for visibility. A paused view uses the inspected tick. Only a
+producer reading time watches a clock. Simulation-driven motion already
+changes its transform.
+
+| Change | Selection and extraction | Upload or reuse |
+| --- | --- | --- |
+| Static frame, other view, camera orbit, viewport resize | Skip a clean World query. A view-sized texture can separately watch extent. | Reuse the published version. |
+| Move a knife or its parent | Reevaluate affected world-space fields. Retest membership only for predicates reading those fields. | Compare packed values and mark changed rows. |
+| Add or remove a tag, change shape, duplicate, delete or undo | Update membership, moved rows and identities. Preserve unaffected records. | Publish changed data, remap and count together, including the last removal. |
+| Move the sensor or light | Update those inputs. Revisit knives only if a mapping reads the changed field, such as distance to the source. | Invalidate dependent measurement history. |
+| Edit a mapping, producer or record layout | Revalidate the affected plan and rebuild derived data. Recompile shader bindings only for changes that require it. | Prepare a compatible replacement before switching. |
+
+Allow activation, per-presentation, per-view render and explicit Run through
+the [operation schedule](#when-code-runs). A requested lower cadence needs
+a declared age and missing-result policy. Never silently throttle a required
+physical input. Coarse source revisions must invalidate conservatively and
+appear in the inspector. Skip publication when values, layout, count and
+identity are unchanged. Record the accepted input revisions even on reuse.
+
+### Publish a consistent render
+
+Freeze a snapshot of all required inputs for each logical execution,
+including retries and bands. For example, World revision 42 may reuse light
+v2 and require knife v8, sensor v4 and visibility v16. Check that each
+version represents the frozen inputs. If the sensor finishes first, do not
+combine it with an earlier knife or its earlier visibility geometry.
+
+1. Keep a bounded CPU shadow and track which revision each physical backing
+   contains. Choose a full copy or coalesced ranges by measured cost. If the
+   free buffer holds v10 and the next publication is v12, replay changes
+   from both v11 and v12, copy a current base then patch, or refresh in full.
+   A v11-to-v12 patch alone loses edits.
+2. Use [completion-scoped replacements](renderer-systems.md#implemented-l2-mutable-versions-and-overlays).
+   Only mutate storage released by CPU bindings, graph imports, transfers
+   and GPU consumers. Retain in-flight versions through actual completion.
+   Grow within the declared peak budget. Use upload tickets and import ready
+   versions, or order GPU generation before consumption in the graph.
+   Never block the normal editor loop on device-wide completion.
+3. Commit the complete candidate atomically. During motion, bound work in
+   flight. Reserve one frozen input set for preparation and coalesce queued
+   changes into the newest pending request. Finish the reserved set even as
+   newer poses arrive. Validate results against that set's versions and
+   reject late results for superseded jobs or a retired activation.
+   Do not cancel every frame on the next animation tick.
+4. On pressure or failure retain the last drawable view with its actual
+   revision. Report the pending resource or error and repair. A requested
+   capture holds its exact inputs until completion or explicit failure.
+   Reset accumulation when a physical input or estimator changes. Display
+   and diagnostic reads leave it intact.
+
+### Extend the producer
+
+A custom CPU function receives only declared typed snapshot fields and
+bounded output writers. Support one record per match first, then a collection
+operation for variable output counts, reductions or related buffers. Keep
+one writer per version and commit related outputs together. Reuse the
+isolated C++ worker and installed host boundary. Luau and visual transforms
+can later implement that same contract. Reject hidden reads and cycles.
+
+For expensive dynamic data, compare CPU packing with a GPU preparation
+subgraph that reads static local geometry and changing transforms. Schedule
+the producer at a declared boundary and persist only its explicit outputs.
+Keep transient passes inside the subgraph. A later texture producer needs
+its own format, extent, access and initialization checks. Use
+[ordered readback](#resource-access-and-ownership) for requested host results
+and explicit later-render feedback. Reading the array in LUSL causes no
+host transfer.
+
+### World Data delivery
+
+The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
+prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
+expansion for the [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
+without requiring a custom script.
+
+| Issue | Review boundary |
+| --- | --- |
+| [WD1 · Tags and queries](https://github.com/The-Ludus-Project/Ludus/issues/4202) | Stable membership through edits and reload |
+| [WD2 · Record layout](https://github.com/The-Ludus-Project/Ludus/issues/4203) | Checked packing and reflected shader round trip |
+| [WD3 · Incremental extraction](https://github.com/The-Ludus-Project/Ludus/issues/4204) | Compare dirty updates to full extraction, including one move among 10,000 records |
+| [WD4 · Snapshot publication](https://github.com/The-Ludus-Project/Ludus/issues/4205) | Lagged readers, stale backing, bounded memory and sustained motion |
+| [WD5 · Named ports](https://github.com/The-Ludus-Project/Ludus/issues/4206) | Count and read-only binding in two graphs |
+| [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
+| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | Oriented half-plane and passive plane with known physical coordinates |
+| [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
+| [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
+| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | Share prepared results and compare measured costs |
+| [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text
 

@@ -206,10 +206,8 @@ ReferenceFiberSample SampleReferenceFiber(ReferenceFiberParameters parameters, f
             selected = i;
             if (remaining < mass)
             {
-#line 220 "reference_fiber.lusl"
                 break;
             }
-#line 221 "reference_fiber.lusl"
             remaining -= mass;
         }
     }
@@ -221,7 +219,7 @@ ReferenceFiberSample SampleReferenceFiber(ReferenceFiberParameters parameters, f
     float elevationCosine = ComputeFiberCosine(elevationSine);
     float quantile = distribution.AzimuthTail + (draws.w * (1.0f - (2.0f * distribution.AzimuthTail)));
     float azimuth = (selected == 3u) ? ((2.0f * PI) * draws.w) : (order.AzimuthRadians + (distribution.Scale * (log(quantile) - log(1.0f - quantile))));
-#line 234 "reference_fiber.lusl"
+#line 236 "reference_fiber.lusl"
     ReferenceFiberSample result;
     result.DirectionTangent = float3(elevationSine, elevationCosine * cos(azimuth), elevationCosine * sin(azimuth));
     ReferenceFiberEvaluation evaluation = EvaluateFiberDistribution(distribution, result.DirectionTangent);

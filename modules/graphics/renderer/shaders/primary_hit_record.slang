@@ -176,22 +176,19 @@ bool TryLoadPrimaryHitRecord(RWStructuredBuffer<uint4> hits, SceneContext scene,
     outRecord.HasFailed = sampleWord.w != (sampleWord.w & PRIMARY_HIT_RECORD_FLAG_FRONT_FACE);
     if (((((outRecord.HasFailed == true) || (outRecord.SampleIndex != launch.SampleIndex)) || (IsFiniteBits(outRecord.JitterPixel) == false)) || (any(outRecord.JitterPixel < float2(0.0f)) == true)) || (any(outRecord.JitterPixel >= float2(1.0f)) == true))
     {
-#line 316 "primary_hit_record.lusl"
+#line 317 "primary_hit_record.lusl"
         return false;
     }
-#line 317 "primary_hit_record.lusl"
     if (outRecord.IsHit == false)
     {
-#line 318 "primary_hit_record.lusl"
         return true;
     }
-#line 319 "primary_hit_record.lusl"
     return ((outRecord.TriangleIndex < GetSceneInfo(scene).TriangleCount) && (IsFiniteBits(outRecord.DistanceWorld) == true)) && (outRecord.DistanceWorld >= 0.0f);
 }
-#line 327 "primary_hit_record.lusl"
+#line 331 "primary_hit_record.lusl"
 SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint4> hits, SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, uint jitterDimensionFirst)
 {
-#line 333 "primary_hit_record.lusl"
+#line 337 "primary_hit_record.lusl"
     if (HasPrimaryHitRecordCapacity(hits, launch) == false)
     {
         FailSceneQuery(inoutQueries, 11u);
@@ -199,7 +196,7 @@ SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint4> hits, SceneContext 
     }
     PrimaryHitRecord record = LudusPrimaryHitRecordZero1();
     record.JitterPixel = float2(SampleUniformFloat01(launch, jitterDimensionFirst), SampleUniformFloat01(launch, jitterDimensionFirst + 1u));
-#line 341 "primary_hit_record.lusl"
+#line 345 "primary_hit_record.lusl"
     record.SampleIndex = launch.SampleIndex;
     SurfaceHit hit;
     SceneQuery status = TraceClosest(scene, inoutQueries, MakeCameraRay(launch, record.JitterPixel), hit);
@@ -215,10 +212,10 @@ SceneQuery TraceAndStorePrimaryHit(RWStructuredBuffer<uint4> hits, SceneContext 
     StorePrimaryHitRecord(hits, launch, record);
     return status;
 }
-#line 362 "primary_hit_record.lusl"
+#line 366 "primary_hit_record.lusl"
 SceneQuery LoadPrimaryHitSurface(RWStructuredBuffer<uint4> hits, SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, out SurfaceHit outHit)
 {
-#line 368 "primary_hit_record.lusl"
+#line 372 "primary_hit_record.lusl"
     outHit = LudusPrimaryHitRecordZero3();
     if (HasPrimaryHitRecordCapacity(hits, launch) == false)
     {
@@ -248,7 +245,7 @@ SceneQuery LoadPrimaryHitSurface(RWStructuredBuffer<uint4> hits, SceneContext sc
     outHit.IsFrontFace = record.IsFrontFace;
     return SceneQuery::Surface;
 }
-#line 399 "primary_hit_record.lusl"
+#line 403 "primary_hit_record.lusl"
 struct PrimaryShadingPoint
 {
     SurfaceHit Hit;
@@ -258,37 +255,33 @@ struct PrimaryShadingPoint
     float3 Throughput;
     uint Bounce;
 };
-#line 416 "primary_hit_record.lusl"
+#line 420 "primary_hit_record.lusl"
 bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits, SceneContext scene, RayLaunch launch, uint specularChainDimensionFirst, inout RayQueryContext inoutQueries, out PrimaryShadingPoint outPoint, out float3 outRadiance)
 {
-#line 424 "primary_hit_record.lusl"
+#line 428 "primary_hit_record.lusl"
     outPoint = LudusPrimaryHitRecordZero5();
     outRadiance = float3(0.0f);
     SceneQuery recordStatus = LoadPrimaryHitSurface(hits, scene, launch, inoutQueries, outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
     {
-#line 428 "primary_hit_record.lusl"
         return false;
     }
-#line 429 "primary_hit_record.lusl"
     if (recordStatus == SceneQuery::Miss)
     {
-#line 432 "primary_hit_record.lusl"
+#line 438 "primary_hit_record.lusl"
         outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
         RecordPathDecision(0u, RayPathTerm::Environment, RayPathDecision::Accepted, float3(1.0f), outRadiance, RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 445 "primary_hit_record.lusl"
+#line 451 "primary_hit_record.lusl"
         RecordPathDecision(0u, RayPathTerm::Termination, RayPathDecision::Miss, float3(1.0f), float3((-1.0f)), RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 457 "primary_hit_record.lusl"
+#line 463 "primary_hit_record.lusl"
         return false;
     }
     SpecularChain chain = FollowSpecularChain(scene, launch, inoutQueries, outPoint.Hit, specularChainDimensionFirst);
     outRadiance = chain.Radiance;
     if (chain.IsSurface == false)
     {
-#line 462 "primary_hit_record.lusl"
         return false;
     }
-#line 463 "primary_hit_record.lusl"
     outPoint.Hit = chain.Hit;
     outPoint.Throughput = chain.Throughput;
     outPoint.Bounce = chain.Events;
@@ -304,7 +297,7 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits, SceneContext sce
     float3 emission = outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
     outRadiance += emission;
     RecordPathDecision(chain.Events, RayPathTerm::Emission, RayPathDecision::Accepted, chain.Throughput, emission, RayPathLobe::Unavailable, RayPathMeasure::Unavailable, (-1.0f), (-1.0f), (-1.0f), SCENE_INVALID_INDEX, (-1.0f));
-#line 489 "primary_hit_record.lusl"
+#line 497 "primary_hit_record.lusl"
     return true;
 }
 // clang-format on

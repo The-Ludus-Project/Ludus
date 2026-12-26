@@ -17,9 +17,9 @@ float3 ClipShadingNormalToOutgoingHemisphere(float3 normalWorld, float3 outgoing
     float cosine = dot(normalWorld, outgoingDirectionWorld);
     if (cosine >= SHADING_NORMAL_MINIMUM_OUTGOING_COSINE)
     {
-#line 24 "shading_normal.lusl"
         return normalWorld;
     }
+#line 28 "shading_normal.lusl"
     return normalize(normalWorld + ((SHADING_NORMAL_MINIMUM_OUTGOING_COSINE - cosine) * outgoingDirectionWorld));
 }
 // clang-format on

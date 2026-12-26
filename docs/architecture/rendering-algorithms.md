@@ -384,6 +384,379 @@ Require [paired CPU and GPU evidence](renderer-systems.md#cpu-and-gpu-reference-
 on raw linear output and repeat the capture with the saved Editor graph and
 its independently cooked SDK counterpart.
 
+## Reusable UTD test bench
+
+**Proposed in [#4164](https://github.com/The-Ludus-Project/Ludus/issues/4164).**
+The first experiment changes one thing at a time. Measure a knife edge,
+swap in a slit, then change only the detector. Run a different estimator
+on the same physical samples. The [control scenes](scene-source-format.md#analytic-diffraction-controls)
+specify the sizes and expected shadow locations. The first implementation
+depends on [the half-plane and virtual detector](https://github.com/The-Ludus-Project/Ludus/issues/3689).
+Keep the existing finite scenes available throughout.
+
+### What the World owns
+
+| Owner | Saved inputs | What another graph can ask for |
+| --- | --- | --- |
+| Source | Pose, emission and coherence group | One incident complex field with a declared phase convention |
+| Screen | Rigid frame, open regions, boundary condition and stable identity | Segment visibility, oriented boundaries and the domain of each edge |
+| Detector | Centre, axes, physical window, resolution, footprint, wavelength and response | A sample position and area weight, or the cell containing a landing |
+| Graph | Estimator, proposal, solver tolerances, random dimensions and draw budget | A separate measurement output with validity and provenance |
+| Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
+
+Start with one coherent point light, one wavelength, a thin absorbing mask
+and a passive planar detector. The virtual detector control stores the
+wavelength on the detector. In the proposed [World Data experiment](rendering-workflows.md#send-tagged-knife-edges-to-lusl),
+take it from the monochromatic source and record the resolved wavelength
+with the measurement. Bind it to the incident field and every path. Reject
+conflicting source, detector or graph values and name the fields to reconcile.
+For relative power use the same medium in both fields. An absolute electric
+field conversion must declare the medium's wave impedance and amplitude
+convention. A soft conducting screen has a different coefficient and reference.
+Changing that law is an explicit experiment change.
+
+Resolve query implementations at graph build time. At World preparation,
+bind the selected source, screen and detector records from one generation.
+Require the graph to declare blocking, diffraction and measurement roles.
+An ordinary mesh can block a path outside the detector view. A graph that
+omits diffraction from a blocker must declare that approximation or mark
+the result unresolved. The passive detector never blocks a segment.
+Preserve diagnostics for missing providers, unknown geometry, exhausted
+budgets and unsupported boundary laws. Keep the last accepted result
+identified by its revision while a replacement is pending or rejected.
+
+### Select diffraction candidates independently of blocking
+
+Use a query over all eligible boundaries or a selected subset. For the
+first project, one tagged half-plane yields one line. Keep a checked mapping
+from each row to its owning primitive and scene generation for endpoint
+visibility. Two coincident instances have different owners. Exclude only
+proved contact at the owned endpoint. Test both legs against other geometry.
+A passive plane supplies the detector frame and never joins the blocker set.
+
+For an analytic mask derive membership and oriented boundaries from the same
+parameters before tessellation. Mesh selection can later use cooked local
+adjacency and instance transforms. Preserve finite endpoints and incident
+faces, and flag ambiguous seams or unsupported topology. A stored subset
+needs stable source identities and repair on incompatible reimport. Selection
+only supplies candidates. The solver still checks the diffraction point,
+silhouette, coverage and visibility per connection. Compare any acceleration
+against exhaustive enumeration before claiming a speedup.
+
+### One screen answers two questions
+
+Use a screen-local frame with coordinates `u,v` in metres and normal
+`n`. For the initial family the mask is invariant along `v`. Store
+ordered, non-overlapping open intervals along `u`. A knife has one semi-infinite
+opening, a slit one bounded opening, and a double slit two. Derive both queries
+from those same regions.
+
+1. **Does this segment cross opaque material?** Intersect the supporting
+   plane in the caller's ray interval. Transform the crossing to local
+   coordinates and test membership once. The gap between two openings
+   remains opaque. Specify parallel, coplanar and exact-edge cases in the
+   provider, with a consistent limiting convention in the field solver.
+2. **Which boundaries diffract?** Each finite endpoint supplies a line
+   along `v`, its opaque side, condition and identity derived from the
+   screen, opening and endpoint. Preserve orientation after a transform.
+   For a point source, let `r_s,r_d` be perpendicular distances to that
+   line. The stationary coordinate is
+   `v_s + (v_d - v_s) * r_s / (r_s + r_d)`. Treat degenerate incidence explicitly.
+   Check both path legs against the scene, excluding only the owned endpoint.
+   Keep segment endpoints and mesh adjacency for finite representations.
+
+Two outward-facing half-planes suffice for one slit. Four independent
+opaque half-planes would cover the openings of a double slit. Its centre
+strip has **two boundaries and one opaque interior**. Do not compose
+visibility by treating each local edge face as an independent blocker.
+Avoid artificial endpoints, bounding boxes for infinite lines and
+additional seams from tessellation. Reject overlapping, touching or
+inverted openings in a supplied interval list. For constructed screens,
+[evaluate the operands first](#evaluate-the-region-before-enumerating-edges).
+
+### One detector supports two directions
+
+The plane is unbounded. Its active window and sample count are finite.
+For unit column and row axes `U,V`, centre `C`, width `W`, height
+`H` and `N_x,N_y` cells, the centre of cell `(i,j)` is
+
+```text
+P = C + W ((i + 0.5) / Nx - 0.5) U + H ((j + 0.5) / Ny - 0.5) V
+cell area = W H / (Nx Ny)
+```
+
+A sensor-driven estimator samples within that cell. An edge-driven estimator
+first intersects the full plane, including during root finding, then maps a
+landing back through the same frame. Use a half-open window to give every
+accepted point one owner. Reject out-of-window deposits without renormalizing
+away misses. A camera move or viewport resize changes display only.
+
+A forward sampler needs finite probability mass even on an unbounded line.
+For this point source the stationary coordinate lies between the source
+and detector coordinates along the line. Project the full window onto the
+line and include the source projection for a conservative interval. Prove
+coverage before tightening it. This proposal bound never clips the geometry.
+Count edge selection, roots, branch probability, the landing area Jacobian
+and null draws in the estimator. For multiple proposals reaching a cell,
+account for their combined density or prove a partition of the integral.
+A provider that supports field evaluation may still lack a sampling map.
+Reject that sampler with a supported alternative before the first draw.
+
+### What a comparison measures
+
+For each sample and coherence group, evaluate the direct term once and
+sum its complex field with all supported edge fields at that point.
+Use one phase origin, wavelength, normalization and boundary convention.
+For relative field `F`, relative power is `abs(F)^2`. For an isotropic
+point source of radiant intensity `I`, distance `r` and detector
+incidence cosine `c`, the benchmark irradiance is
+`I * max(0,c) * abs(F)^2 / r^2`. State whether intensity is calibrated or in
+relative units. Weight power by area to integrate the window. Average
+power over finite footprints separately from retaining a centre field.
+Add powers across independent groups.
+
+Keep the untransformed complex field, measured quantity, units, coherence
+group, validity, frame, footprint and source revision with each result.
+Keep intercepted power in a separate channel. A window total cannot establish
+global flux conservation. Compare only matched measures before display.
+Record a failure reason for each unresolved cell and exclude it from claims
+of complete coverage. Never treat missing contributions as measured zeros.
+
+Start with a sensor-driven reference summing all edges. Sampling one edge
+and squaring its weighted field loses interference or biases self-products.
+A new stochastic method must show its target integral, support, unbiased
+power construction and convergence against the reference. Reset accumulation
+when inputs, grid, response or estimator change. Keep a fixed seed for replay
+and independent trials for uncertainty.
+
+### Extension tests
+
+- **New aperture.** Replace interval membership and boundary enumeration
+  together. For example, a rectangular opening has finite sides and corners.
+  Require explicit endpoint, corner and multiple-diffraction support or a
+  labelled limitation. An unsupported feature must never silently become
+  four infinitely long edges.
+- **New sensor.** First vary sensitivity on the same grid and test it with
+  a uniform field and a gradient. A curved detector also needs a position,
+  local normal, area measure, valid domain and inverse landing map for
+  forward sampling. Expose unsupported directions independently.
+- **New estimator.** Reuse the saved World and measured quantity. Replace
+  only the proposal or field evaluation in the graph. Report whether a
+  discrepancy is geometric, a boundary-law mismatch, numerical or statistical.
+
+The [Editor workflow](rendering-workflows.md#compare-utd-experiments) and
+[control suite](scene-source-format.md#analytic-diffraction-controls) define
+the first deliverables. Complex apertures and detector responses can evolve
+independently after the same simple scenes pass.
+
+## Planar CSG for slit screens
+
+[FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
+in plane coordinates. World persistence, viewport editing, provider integration
+and bounded contours remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
+
+The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
+uses constructive solid geometry (CSG) operations on regions of a common
+supporting plane. The result is a zero-thickness surface. Subtracting a
+rectangle makes an opening with no side walls. A thick plate with a tunnel
+requires a solid model and a different boundary description.
+
+### Keep the construction editable
+
+Save the supporting frame, stable operand and modifier IDs, local parameters,
+enabled flags, order and operand references in a versioned World document.
+Keep the analytic half-plane available on its own. Accept opaque strips
+as geometry and strips as cutters. The operation determines their role.
+Union includes points in either region. Intersection keeps their common
+part. Ordered difference keeps the first region outside the second.
+Only the evaluated root participates in the scene. Its operands
+remain editable without also becoming independent blockers or edges.
+
+For parallel slits use a rigid orthonormal frame with coordinate `u` across
+the openings and `v` along them, in metres. An infinite strip centred at
+`c` with width `w` spans `c − w/2` to `c + w/2` for every `v`. A centred
+linear array unions copies of the operand before the parent operation.
+For count `N`, pitch `d` and zero-based index `i` use
+
+```text
+centre(i) = c + (i − (N − 1)/2) d
+gap       = d − w                     for equal adjacent widths
+screen    = Plane − Union(Strip(centre(i), w) for i in [0, N))
+```
+
+Use real division, including the half step for even counts. Pitch is centre
+spacing. For an uncentred array start at `c` and advance by `d`. Require a
+positive integer count, finite centre, positive finite width and positive
+finite pitch for repeats. Check tree depth, cycles, expanded copies,
+endpoint arithmetic, storage and provider budgets before expansion. Treat
+a count above the negotiated limit as an error with the supported count.
+Do not silently truncate or create a large finite surrogate for infinity.
+
+### Evaluate the region before enumerating edges
+
+1. Resolve the expression in plane coordinates. When all operands are
+   invariant along the same axis, reduce the problem to one dimension.
+   A common in-plane rotation preserves this property. A separately tilted
+   strip requires a two-dimensional evaluator. Reject unsupported input
+   with **Align to strip frame** or a compatible provider choice.
+2. Evaluate membership on the spans between ordered endpoint coordinates,
+   including both unbounded tails. Group simultaneous events before
+   comparing the result on either side. In general Boolean mode discard
+   isolated zero-width remnants. Touching cuts merge, duplicate cuts
+   produce one opening and a nested cut inside an opening adds no edge.
+   A fully covered and a fully open plane both have zero edges but opposite
+   membership. Keep that distinction explicit.
+3. **Strict slits** additionally requires disjoint openings separated by
+   positive opaque gaps. Validate the requested copies before simplification.
+   Reject contact and overlap here. The [planar mask provider](https://github.com/The-Ludus-Project/Ludus/issues/4166)
+   still accepts only canonical, ordered, disjoint open intervals. Never
+   repair malformed direct interval input by merging it. Check that packing
+   preserves endpoint order and gaps. Report precision loss instead of
+   deleting a thin strip with a tolerance.
+4. Emit a boundary only where the evaluated membership changes. For each
+   finite opening endpoint use the line along `v`, a point on it and the
+   occupied direction (−`u` at the lower end, +`u` at the upper end).
+   Apply the [screen convention](#one-screen-answers-two-questions) for
+   exact hits, tangencies and both legs. A ray crosses one supporting
+   plane and tests the evaluated region. Two boundaries of a central strip
+   must never act like two independently opaque half-planes.
+
+Preserve the root identity, generating operand, array copy and endpoint
+side for inspection. Keep contributing sources at coincident transitions.
+Use a stable copy key across placement and pitch edits. A packed ordinal
+is local to one publication. If a merge, split or removal makes a saved
+selection ambiguous, mark it unresolved and offer **Rebind**. A suppressed
+seam contributes no diffraction even if its original operand is selected.
+
+### Publish the evaluated result
+
+Reuse local intervals for a rigid screen transform. Recompute the affected
+expression when width, pitch, count or operand order changes. One selected
+entity can yield a different number of records without any tag change.
+Feed [World Data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221)
+with the evaluated boundary domain. The [double-slit binding](rendering-workflows.md#send-the-double-slit-from-csg-to-lusl)
+uses one screen as follows.
+
+| Stage | Double-slit result |
+| --- | --- |
+| Select | One tagged root. The two cutter copies are private operands. |
+| Extract | Enumerate four surviving lines in ascending local `u` with stable side and copy keys. |
+| Transform | Apply the root frame once to the point, tangent and occupied direction. Preserve local order as the screen rotates. |
+| Filter | Keep the four infinite lines or a deliberate subset. A missing capability fails a complete measurement. |
+| Pack | Map each retained line to the shared `KnifeEdgeData` record. Carry checked scene identities alongside the mapped values. |
+| Publish | Import the immutable array, active count and ownership map with the corresponding visibility generation. |
+
+Use explicit oriented lines for the first estimator. A project that prefers
+intervals or a parametric array can declare a different projection and pay
+the reconstruction cost in its shader. Neither representation changes the
+opaque region. Test the direct path and both legs of each diffracted path
+against the full geometry. Exclude only proved contact with the owning
+boundary. A stale lookup or unsupported domain cannot count as a clear ray.
+
+Freeze visibility, oriented records, checked ownership, active count and
+sensor inputs together for a render. Never mix old line positions with
+new openings. Retain the previous identified view on rejected edits or
+pending transfers, and retire old storage after its last reader completes.
+Only admitted physical changes invalidate measurement accumulation.
+Measure local evaluation, changed rows, transferred bytes and update latency
+separately from the estimator.
+
+### Bounded openings and other representations
+
+Plane minus rectangle has four finite segments. A larger finite rectangular
+screen minus a strictly interior rectangle also has four outer segments.
+Preserve endpoints, contour orientation, corners and provenance. Clip
+segments to the surviving contours of overlapping cuts. Never send a
+finite side to an infinite-line solver. A disk has a curved boundary and
+an annulus has two. Exact geometry does not imply a supported diffraction
+coefficient or sampler.
+
+Keep intersection, region membership, boundary enumeration and boundary
+sampling as separate capabilities. A mesh or signed distance field might
+support visibility without exact analytic edges. Require a declared
+approximation or reject an unsupported request. Curves, general polygon
+arrangements, solid mesh or field CSG and mixed-dimensional sectioning
+are outside the parallel-strip evaluator.
+
+#### Boundary topology for rectangular openings
+
+**Proposed in [#4219](https://github.com/The-Ludus-Project/Ludus/issues/4219).**
+A rectangular cut varies along both screen axes. Evaluate membership in
+the supporting plane and keep the **oriented contours of the result**.
+The [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+uses this topology twice, once for segments and once for corners.
+
+1. Intersect and split coplanar operand sides in screen coordinates.
+   Classify the open spans on both sides against the final Boolean
+   expression. Discard hidden seams, retain a coincident transition once
+   with its contributors, and join straight continuations where compatible.
+   Carry provenance over the joined spans. Bound intersections, temporary
+   storage and output before publication. Reject unresolved precision,
+   zero-length sides and point contacts with ambiguous incidence.
+2. Connect surviving spans by their construction and intersection keys.
+   Each simple loop has a closed sequence of directed segments. Each
+   vertex has one incoming and one outgoing segment on that loop.
+   Classify a change of direction as one corner. A straight subdivision
+   can carry ownership information without producing a corner. Never weld
+   nearby positions in a shader or infer adjacency from compacted rows.
+3. Use a right-handed local frame. Viewed from the positive normal, walk
+   with opaque material on the **right**. An opening runs counterclockwise
+   and the outside of a finite plate runs clockwise. For unit tangent
+   `t = normalize(end - begin)` and unit normal `n`, the covered direction
+   is `cross(t, n)`. At a corner emit the outgoing tangent first and the
+   negated incoming tangent second. Both point away from the vertex.
+   The positive sweep about `n` from first to second spans the open sector.
+   It measures 90° at a rectangular hole and 270° at a plate's outer corner.
+4. Preserve the root, contributing operands, sides, intersections and
+   incidence in stable element keys. Choose a deterministic local loop
+   start and traversal order that survive rigid motion. A topology edit
+   can split or remove a selection. Resolve it by provenance or request
+   **Rebind**. A world-space sort would change identities on rotation.
+
+Expose **Enumerate Boundary Loops** for contour ranges, **Enumerate
+Boundaries** for individual segments, **Enumerate Vertices** for incidence
+and **Enumerate Corners** for the turning vertices. Advertise each supported
+operation separately. For visibility, intersect the supporting plane once
+and classify the crossing against the whole region. A segment's covered
+direction only describes its local side. Keep the outer contour in the
+scene even when a project selects only the inner loop for diffraction.
+
+#### Separate finite geometry from diffraction support
+
+Check the [bounded opening controls](scene-source-format.md#rectangular-aperture-controls)
+before evaluating a field. A side from `a` to `b` has domain
+`a + t * (b - a)` with `0 ≤ t ≤ 1`. An interior stationary-point solver
+must establish that the whole numerical interval lies strictly between
+the endpoints. An outside point gives no interior stationary event.
+An interval touching an endpoint needs the model's endpoint treatment.
+Never clamp a line solution onto a corner.
+
+Declare support for finite sides, endpoint treatment, corner terms and
+higher diffraction orders separately. A model that includes endpoint
+effects must identify any overlap before adding a separate corner term.
+Reject an incompatible complete measurement. Label intentional omissions
+in a partial experiment. A corner can still be inspected with no corner
+solver. A checked visibility query may exclude only the owned contact
+in the frozen generation, leaving unrelated blockers in force.
+
+### Planar geometry delivery
+
+Keep [the original optical controls](scene-source-format.md#analytic-diffraction-controls)
+usable without the modifier editor. The [tracking issue](https://github.com/The-Ludus-Project/Ludus/issues/4213)
+links the implementation dependencies.
+
+| Issue | Acceptance boundary |
+| --- | --- |
+| [Parallel strip evaluation](https://github.com/The-Ludus-Project/Ludus/issues/4214) | Independent membership checks, centred arrays and surviving oriented lines |
+| [World and provider integration](https://github.com/The-Ludus-Project/Ludus/issues/4215) | Editable saved expression and one evaluated visibility and boundary provider |
+| [Viewport authoring](https://github.com/The-Ludus-Project/Ludus/issues/4216) | Handles, numeric edits, provenance, repair and undo |
+| [World Data projection](https://github.com/The-Ludus-Project/Ludus/issues/4217) | Variable-length output and coherent publication under motion |
+| [Slit qualification](https://github.com/The-Ludus-Project/Ludus/issues/4218) | Editor and installed SDK reproduce the independent controls |
+| [Boundary topology](https://github.com/The-Ludus-Project/Ludus/issues/4219) | After #4214, clipped segments, oriented loops and unique turning vertices |
+| [Rectangular cutters](https://github.com/The-Ludus-Project/Ludus/issues/4222) | After #4219 and #4216, editable saved cuts and evaluated visibility |
+| [Finite data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4223) | After #4219 and #4217, two typed arrays from one evaluation |
+| [Rectangular aperture qualification](https://github.com/The-Ludus-Project/Ludus/issues/4224) | After #4222, #4223 and #4207, installed Editor and LUSL controls |
+
 ## Delivery and evidence
 
 Track implementation and dependency edges on the

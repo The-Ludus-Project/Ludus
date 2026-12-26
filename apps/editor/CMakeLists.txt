@@ -1094,6 +1094,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_sequence.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
+    src/world_project_tags.cpp
+    src/world_query.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
     src/internal/world_visibility.h src/world_visibility.cpp
     src/world_properties.cpp
@@ -1105,6 +1107,10 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_analysis.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/internal/world_voxel_panel.h
+    src/world_voxel_panel.cpp
+    src/internal/voxel_edit_session.h
+    src/voxel_edit_session.cpp
     src/internal/world_terrain_geography.h
     src/world_terrain_geography.cpp
     src/internal/world_terrain_stroke.h
@@ -1148,6 +1154,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_workspace_switch.cpp src/world_workspace_variables.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
+    src/internal/luau_script_references.h
+    src/luau_script_references.cpp
     src/internal/content_world_usages.h
     src/content_world_usages.cpp
     src/world_viewport_editing.cpp
@@ -1258,6 +1266,7 @@ target_link_libraries(ludus_editor_application
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
+        Ludus::ContentVoxel
         Ludus::GraphicsRenderer
         # Explore as Player uses the same walking controller as the built-in player.
         Ludus::GameplayTraversal
@@ -2018,6 +2027,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_frame_source_tests.cpp
         tests/viewport_screenshot_tests.cpp
         tests/world_identity_tests.cpp
+        tests/world_query_tests.cpp
         tests/browser_import_tests.cpp
         tests/configuration_workspace_tests.cpp
         tests/audio_content_tests.cpp
@@ -2035,6 +2045,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_import_gate_tests.cpp
         tests/content_browser_tests.cpp
         tests/world_json_references_tests.cpp
+        tests/luau_script_references_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_person_starter_tests.cpp
         tests/first_play_fixture_tests.cpp
@@ -2185,7 +2196,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         target_sources(ludus_editor_tests PRIVATE tests/world_lighting_latency_tests.cpp
             tests/world_depth_separation_tests.cpp
-            tests/voxel_world_tests.cpp)
+            tests/voxel_world_tests.cpp
+            tests/voxel_edit_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
@@ -2551,7 +2563,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]~[world-cells]~[world-query]")
+    add_test(NAME ludus_editor_world_query COMMAND ludus_editor_tests "[world-query]")
+    set_tests_properties(ludus_editor_world_query PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

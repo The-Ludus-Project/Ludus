@@ -82,10 +82,21 @@ def compare_packages(old, new):
     layout_changes = [{'program': pid, 'profile': profile}
                       for pid, profile in sorted(old_layouts.keys() | new_layouts.keys())
                       if old_layouts.get((pid, profile)) != new_layouts.get((pid, profile))]
+
+    def world_layouts(package):
+        return {(plan['configuration'], resource): (value['shader_struct'], value['world_fields'])
+                for plan in package.get('plans', ()) for resource, value in plan['resources'].items()
+                if value.get('shader_struct', {}).get('world_data')}
+
+    old_world, new_world = world_layouts(old_package), world_layouts(new_package)
+    world_changes = [{'configuration': config, 'resource': resource}
+                     for config, resource in sorted(old_world.keys() | new_world.keys())
+                     if old_world.get((config, resource)) != new_world.get((config, resource))]
     cpu_changed = any(s['role'] in ('Uniform', 'Vertex') and s['status'] != 'Unchanged' for s in schemas)
     return {'version': 1, 'stage': 'RG3', 'from': old_package['id'], 'to': new_package['id'],
             'schemas': schemas, 'layout_changes': layout_changes,
-            'cpu_interface': 'RestartRequired' if cpu_changed or layout_changes else 'Compatible'}
+            **({'world_record_changes': world_changes} if world_changes else {}),
+            'cpu_interface': 'RestartRequired' if cpu_changed or layout_changes or world_changes else 'Compatible'}
 
 
 def _vector(value, width, where):

@@ -313,9 +313,13 @@ bool TryLoadPrimaryHitRecord(RWStructuredBuffer<uint32x4> hits,
     if (record.HasFailed == true || record.SampleIndex != launch.SampleIndex ||
         IsFiniteBits(record.JitterPixel) == false || any(record.JitterPixel < float32x2(0)) == true ||
         any(record.JitterPixel >= float32x2(1)) == true)
+    {
         return false;
+    }
     if (record.IsHit == false)
+    {
         return true;
+    }
     return record.TriangleIndex < GetSceneInfo(scene).TriangleCount && IsFiniteBits(record.DistanceWorld) == true &&
         record.DistanceWorld >= 0;
 }
@@ -425,7 +429,9 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint32x4> hits,
     radiance = float32x3(0);
     const SceneQuery recordStatus = LoadPrimaryHitSurface(hits = hits, scene = scene, launch = launch, queries <=> queries, hit => point.Hit);
     if (recordStatus == SceneQuery::Failure)
+    {
         return false;
+    }
     if (recordStatus == SceneQuery::Miss)
     {
         // The primary pass traced this exact ray: same launch, camera and stored jitter.
@@ -459,7 +465,9 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint32x4> hits,
     SpecularChain chain = FollowSpecularChain(scene = scene, launch = launch, queries <=> queries, hit = point.Hit, firstDimension = specularChainDimensionFirst);
     radiance = chain.Radiance;
     if (chain.IsSurface == false)
+    {
         return false;
+    }
     point.Hit = chain.Hit;
     point.Throughput = chain.Throughput;
     point.Bounce = chain.Events;

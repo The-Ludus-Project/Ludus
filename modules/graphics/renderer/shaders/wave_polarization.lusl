@@ -52,7 +52,9 @@ float32x3 MakeWavePolarizationAxis(float32x3 directionWorld, float32x3 axisWorld
     float32x3 projectedWorld = ProjectWavePolarizationAxis(directionWorld, axisWorld);
     float32 lengthSquared = dot(projectedWorld, projectedWorld);
     if (lengthSquared > WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         return projectedWorld / sqrt(lengthSquared);
+    }
     float32x3 helperWorld = abs(directionWorld.y) < WAVE_POLARIZATION_HELPER_COSINE ? float32x3(0, 1, 0) : float32x3(1, 0, 0);
     return normalize(cross(helperWorld, directionWorld));
 }
@@ -105,7 +107,9 @@ float32x2 ComputeWavePrincipalSquareRoot(float32x2 value)
 float32x2 DivideWavePolarizationField(float32x2 numerator, float32x2 denominator)
 {
     if (all(denominator == float32x2(0)) == true)
+    {
         return float32x2(0, 0);
+    }
     return DivideWaveField(numerator, denominator);
 }
 /// cos_t of an interface with relative index eta at the clamped incident cosine: the principal square root of
@@ -171,7 +175,9 @@ float32x4 ApplyWaveFresnelMueller(float32x4 coefficients, float32x4 stokes)
 float32x4 NormalizeWaveMueller(float32 a, float32 b, float32 c, float32 d)
 {
     if ((a > 0) == false || IsFiniteBits(a) == false)
+    {
         return float32x4(1, 0, 1, 0);
+    }
     return float32x4(1, b / a, c / a, d / a);
 }
 /// The normalized Mueller matrix of a reflection with Fresnel coefficients (f_ss.xy, f_pp.xy).
@@ -204,16 +210,20 @@ float32x4 MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bo
     float32 relativeEta = isThin == false && isViewerInside == true ? 1 / eta : eta;
     float32x4 coefficients = ComputeWaveFresnelCoefficients(cosine, float32x2(relativeEta, 0));
     if (isThin == false && isReflected == true)
+    {
         return MakeWaveReflectionMueller(coefficients);
+    }
     // Every transmitted term below carries the factor WAVE_POLARIZATION_TRANSMITTANCE_SCALE cos_i of the
     // transmittances, which the normalization removes.
     float32 clampedCosine = clamp(cosine, 0.0, 1.0);
     float32x2 reduced = ComputeWaveReducedTransmittances(clampedCosine, float32x2(relativeEta, 0));
     if (isThin == false)
+    {
         return NormalizeWaveMueller(0.5 * (reduced.y + reduced.x),
                                     0.5 * (reduced.y - reduced.x),
                                     sqrt(reduced.x * reduced.y),
                                     0);
+    }
     float32 perpendicularTransmittance = WAVE_POLARIZATION_TRANSMITTANCE_SCALE * clampedCosine * reduced.x;
     float32 parallelTransmittance = WAVE_POLARIZATION_TRANSMITTANCE_SCALE * clampedCosine * reduced.y;
     // 1 - R_s R_p, and T_s T_p / (1 - R_s R_p), both divided by WAVE_POLARIZATION_TRANSMITTANCE_SCALE cos_i.
@@ -266,11 +276,17 @@ WavePolarization MakeWaveSensorPolarization(float32x3 propagationWorld, float32x
     result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
     float32x3 projectedWorld = ProjectWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
     if (hasAnalyzer == false)
+    {
         result.Covector = float32x4(1, 0, 0, 0);
+    }
     else if (dot(projectedWorld, projectedWorld) > WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         result.Covector = float32x4(0.5, 0.5, 0, 0);
+    }
     else
+    {
         result.Covector = float32x4(0.5, 0, 0, 0);
+    }
     return result;
 }
 /// The measurement of a camera ray whose light travels along propagationWorld behind an ideal elliptical analyzer: a
@@ -290,9 +306,13 @@ WavePolarization
     float32x4 linearAnalyzer = float32x4(1, cos(2 * ellipticity), sin(2 * ellipticity), 0) * 0.5;
     // An axis along the propagation: the analyzer averaged over its orientations keeps only its circular part.
     if (dot(projectedWorld, projectedWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         result.Covector = float32x4(0.5, 0, 0, linearAnalyzer.z);
+    }
     else
+    {
         result.Covector = ApplyWaveQuarterWaveRetarderToCovector(linearAnalyzer);
+    }
     return result;
 }
 /// Scatter the measurement backward through one event at which light travelling along incidentWorld leaves along the
@@ -311,9 +331,13 @@ void ScatterWavePolarization(inout WavePolarization state,
     float32x3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
     float32x3 perpendicularWorld = cross(incidentWorld, normalWorld);
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         perpendicularWorld = cross(incidentWorld, state.PropagationWorld);
+    }
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         perpendicularWorld = axisYWorld;
+    }
     perpendicularWorld = normalize(perpendicularWorld);
     float32x3 parallelOutWorld = cross(perpendicularWorld, state.PropagationWorld);
     float32x4 covector =
@@ -351,7 +375,9 @@ float32 ScatterWaveJonesPolarization(inout WavePolarization state, WaveJonesMatr
     float32 power = dot(jones.Isotropic, jones.Isotropic) + dot(jones.Linear, jones.Linear) +
         dot(jones.Diagonal, jones.Diagonal) + dot(jones.Rotation, jones.Rotation);
     if ((power > 0) == false || IsFiniteBits(power) == false)
+    {
         return 0;
+    }
     float32x3 axisWorld = MakeWavePolarizationAxis(state.PropagationWorld, axisXWorld);
     float32x3 stateYWorld = cross(state.PropagationWorld, state.AxisWorld);
     float32x4 covector = RotateWaveStokesToAxis(state.Covector,
@@ -404,7 +430,9 @@ static const float32 WAVE_RAYLEIGH_PHASE_SCALE = 0.1875 * INV_PI;
 float32 EvaluateWavePhase(WavePhaseModel model, float32 cosine)
 {
     if (model == WavePhaseModel::Rayleigh)
+    {
         return WAVE_RAYLEIGH_PHASE_SCALE * (1 + cosine * cosine);
+    }
     return WAVE_ISOTROPIC_PHASE;
 }
 /// The normalized Mueller matrix (1, b, c, d) (NormalizeWaveMueller) of `model` at the cosine mu of the scattering
@@ -416,7 +444,9 @@ float32 EvaluateWavePhase(WavePhaseModel model, float32 cosine)
 float32x4 MakeWavePhaseMueller(WavePhaseModel model, float32 cosine)
 {
     if (model != WavePhaseModel::Rayleigh)
+    {
         return float32x4(1, 0, 1, 0);
+    }
     float32 cosineSquared = cosine * cosine;
     return NormalizeWaveMueller(1 + cosineSquared, cosineSquared - 1, 2 * cosine, 0);
 }
@@ -451,7 +481,9 @@ float32 MeasureWaveLinearPolarizer(WavePolarization state, float32x3 axisWorld)
     float32x3 projectedWorld = ProjectWavePolarizationAxis(state.PropagationWorld, axisWorld);
     float32 lengthSquared = dot(projectedWorld, projectedWorld);
     if (lengthSquared <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         return max(0.5 * state.Covector.x, 0.0);
+    }
     float32 x = dot(projectedWorld, state.AxisWorld);
     float32 y = dot(projectedWorld, cross(state.PropagationWorld, state.AxisWorld));
     float32x4 stokes = float32x4(1, (x * x - y * y) / lengthSquared, 2 * x * y / lengthSquared, 0) * 0.5;
@@ -528,7 +560,9 @@ float32 MeasureWaveEllipticalPolarizer(WavePolarization state, float32x3 axisWor
     float32x3 projectedWorld = ProjectWavePolarizationAxis(state.PropagationWorld, axisWorld);
     float32 lengthSquared = dot(projectedWorld, projectedWorld);
     if (lengthSquared <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+    {
         return max(0.5 * (state.Covector.x + sin(2 * ellipticity) * state.Covector.w), 0.0);
+    }
     float32x2 axis = float32x2(dot(projectedWorld, state.AxisWorld),
                                dot(projectedWorld, cross(state.PropagationWorld, state.AxisWorld))) /
         sqrt(lengthSquared);

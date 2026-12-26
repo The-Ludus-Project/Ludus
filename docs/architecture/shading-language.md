@@ -243,16 +243,14 @@ LUSL keeps a C preprocessor, run before parsing:
 
 #### Control flow blocks
 
-**Planned syntax.** The current parser still accepts unbraced statements. The
-shaders, templates and fixtures in this repository already use blocks. The
-[compiler and Editor change](https://github.com/The-Ludus-Project/Ludus/issues/4005)
-will reject unbraced bodies. For shaders in your own project, see
+Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
+requires a braced body. Both the compiler parser and the Editor's Tree-sitter
+grammar enforce this rule. For shaders copied from older templates, see
 [Brace copied shaders](../modules/tooling/shader-language.md#brace-copied-shaders).
 
-Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
-requires a braced body. This makes the extent of a branch explicit even when
-it contains only a `return` or `continue`. An `else` can introduce another
-`if` directly. Each arm of the chain still has its own block.
+This makes the extent of a branch explicit even when it contains only a `return`
+or `continue`. An `else` can introduce another `if` directly. Each arm of the
+chain still has its own block.
 
 ```c
 if (distance <= 0.0)
@@ -269,9 +267,10 @@ Use an empty block for an intentionally empty body. A lone semicolon is
 invalid. In a `do` loop the trailing `while (condition);` closes the loop
 and takes no second body. The rules for `switch` cases stay unchanged.
 
-After preprocessing, the parser reports a missing block at the first token
-where it expected `{` and tells the author to wrap the body in braces.
-This is a syntax error under every [style setting](#style-rules).
+After preprocessing, the parser reports `LUSL0301` at the first token where it
+expected `{`, names the construct and tells the author to wrap the body in
+braces. It recovers from the missing braces so later diagnostics are still
+reported. This is a syntax error under every [style setting](#style-rules).
 The [formatter](#tooling) changes whitespace only. Put braces on their own
 lines, keep expressions on one line when they fit and leave no blank lines
 between arms. For C++ and Slang, the equivalent convention belongs in
@@ -583,9 +582,11 @@ such as the original position in `TryOffsetOrigin` in the body.
 Target tests compare the artifacts and reflection of initialized outputs with
 those of equivalent body assignments. A GPU test compares early failure, success
 and failure after a write with explicit Slang assignments.
-[#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016) covers the
-[Editor display](code-editor.md#lusl-output-initializers), the missing-destination
-diagnostic there and an installed SDK shader.
+[#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016) adds the
+[Editor display](code-editor.md#lusl-output-initializers), the actionable
+missing-destination diagnostic, header refresh on edit, and the installed SDK
+verification (`tests/sdk_consumer/verify_output_initializers.py`). Widespread
+migration of existing renderer and SDK shaders remains outside #4016.
 
 #### Directional argument bindings
 
@@ -1121,7 +1122,13 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
 
 ## Tooling
 
-- **Formatter:** `luslc --format` formats in the repository's style.
+The [shader formatting proposal](shader-formatting.md) extends the current
+whitespace contract with a shared style resolver, measured line wrapping
+and a separately validated comment pass. See the
+[current formatting limits](../modules/tooling/shader-language.md#formatting)
+before relying on proposed behavior.
+
+- **Formatter:** `luslc format` formats in the repository's style.
   - It works on tokens and comments before preprocessing, like clang-format, so
     macros, conditional groups and comments survive. A formatter driven by the
     syntax tree could not keep them.
@@ -1813,7 +1820,9 @@ authored configuration and adds the probe and surface-chart packings (`LUDUS_GRA
 `LUDUS_GRAPH_SURFACE_CHART`). The four resolve recipes share `renderer_deferred_lighting.lusl`: with
 `LUDUS_DEFERRED_MESH_LIGHTS` the lit body shades a G-buffer sample with the near directional cascades, sky visibility
 and the Atmosphere (`LUDUS_ATMOSPHERE_SURFACE`), and `LUDUS_DEFERRED_SKIN` adds the skin resolve's
-`DeferredSkinLightingMain`. LUSL allows one stage interface per module, so the lit body's forward vertex and depth
+`DeferredSkinLightingMain`. `LUDUS_DEFERRED_LIGHTING_VIEW` compiles the diagnostic
+[lighting views](../development/render-graph-authoring.md#lighting-views) and is set only in the two `_view` recipes, which
+have no Slang originals of their own. LUSL allows one stage interface per module, so the lit body's forward vertex and depth
 entries are left out of the resolve, which draws a full-screen triangle. The mesh-light and Atmosphere libraries
 (`renderer_mesh_lights.slang`, `renderer_atmosphere_surface.slang` and the cloud, aurora and transport files they
 include) stay Slang. They read the resolve's bindings, `material` and the lit body's `SurfaceSample` and

@@ -1,5 +1,6 @@
 #include <ludus/content/procedural/character/human_face.h>
 
+#include "internal/human_body_cook.h"
 #include "internal/human_face_model.h"
 
 #include <ludus/foundation/math/scalar.hpp>
@@ -17,6 +18,8 @@ constexpr uint32 IDENTITY_OPERATOR = 0x48464944;   // HFID
 constexpr uint32 POSE_TEST_OPERATOR = 0x48465054;  // HFPT
 constexpr uint32 DEFINITION_OPERATOR = 0x48464446; // HFDF
 constexpr uint32 FACE_SCOPE = 1;
+constexpr uint32 COMBINED_FACE_SCOPE = BODY_SCOPE + 1;
+constexpr usize COMBINED_DEFINITION_INPUTS = 3;
 constexpr uint32 IDENTITY_STAGE = 1;
 constexpr uint32 POSE_TEST_STAGE = 2;
 constexpr uint32 DEFINITION_STAGE = 3;
@@ -194,20 +197,39 @@ void WriteIdentity(const GenerationStage& stage,
     WriteQuality(quality, outProduct);
 }
 
+// The body surface is the last input of both geometry stages in a combined plan.
+GenerationStatus TryBindSurface(Input product, FaceModel& inoutModel) noexcept
+{
+    BodySurface surface;
+    if (TryReadSurfaceGeometry(product, surface) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    return TryBindFace(foundation::Move(surface), inoutModel);
+}
+
 // Shapes the identity with every expression at zero and checks it at the neutral expression: lids open, lips sealed.
 class IdentityKernel final : public GenerationStageKernel
 {
 public:
     GenerationStatus TryExecute(const GenerationStage& stage,
-                                GenerationInputProducts,
+                                GenerationInputProducts inputs,
                                 GenerationByteWriter& outProduct) noexcept override
     {
         FaceModel model;
         FaceValues values{};
-        if (TryDecodeFaceParameters(stage.Parameters, model, values) == false || model.PoseTests.IsEmpty() == false ||
-            model.Controls.GetSize() != model.IdentityCount)
+        if (inputs.GetSize() > 1 || TryDecodeFaceParameters(stage.Parameters, model, values) == false ||
+            model.PoseTests.IsEmpty() == false || model.Controls.GetSize() != model.IdentityCount)
         {
             return GenerationStatus::InvalidInput;
+        }
+        if (inputs.IsEmpty() == false)
+        {
+            const GenerationStatus status = TryBindSurface(inputs[0], model);
+            if (status != GenerationStatus::Success)
+            {
+                return status;
+            }
         }
         FaceSurface surface;
         HumanFaceQuality quality;
@@ -249,7 +271,8 @@ bool TryReadPoseTests(const GenerationStage& stage,
                       HumanFace& inoutFace) noexcept
 {
     GenerationByteReader reader(product);
-    if (inputs.GetSize() != 1 || reader.ReadDigest() != ComputeGenerationDigest(stage.Parameters) ||
+    if (inputs.IsEmpty() == true || inputs.GetSize() > 2 ||
+        reader.ReadDigest() != ComputeGenerationDigest(stage.Parameters) ||
         reader.ReadDigest() != ComputeGenerationDigest(inputs[0]))
     {
         return false;
@@ -294,10 +317,19 @@ public:
         FaceModel model;
         FaceValues values{};
         GenerationDigest accepted;
-        if (inputs.GetSize() != 1 || TryDecodeFaceParameters(stage.Parameters, model, values) == false ||
+        if (inputs.IsEmpty() == true || inputs.GetSize() > 2 ||
+            TryDecodeFaceParameters(stage.Parameters, model, values) == false ||
             TryReadIdentityPositions(inputs[0], accepted) == false)
         {
             return GenerationStatus::InvalidInput;
+        }
+        if (inputs.GetSize() == 2)
+        {
+            const GenerationStatus status = TryBindSurface(inputs[1], model);
+            if (status != GenerationStatus::Success)
+            {
+                return status;
+            }
         }
         FaceSurface surface;
         Array<uint64> neutralPairs;
@@ -355,22 +387,33 @@ public:
                                 GenerationInputProducts inputs,
                                 GenerationByteWriter& outProduct) noexcept override
     {
-        if (inputs.GetSize() != 2)
+        if (inputs.GetSize() != 2 && inputs.GetSize() != COMBINED_DEFINITION_INPUTS)
         {
             return GenerationStatus::InvalidInput;
         }
         outProduct.WriteDigest(ComputeGenerationDigest(stage.Parameters));
-        outProduct.WriteDigest(ComputeGenerationDigest(inputs[0]));
-        outProduct.WriteDigest(ComputeGenerationDigest(inputs[1]));
+        for (Input input : inputs)
+        {
+            outProduct.WriteDigest(ComputeGenerationDigest(input));
+        }
         return outProduct.HasFailed() == true ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
     }
 
     bool IsValidProduct(const GenerationStage& stage, GenerationInputProducts inputs, Input product) noexcept override
     {
         GenerationByteReader reader(product);
-        return inputs.GetSize() == 2 && reader.ReadDigest() == ComputeGenerationDigest(stage.Parameters) &&
-               reader.ReadDigest() == ComputeGenerationDigest(inputs[0]) &&
-               reader.ReadDigest() == ComputeGenerationDigest(inputs[1]) && reader.IsAtEnd() == true;
+        if (reader.ReadDigest() != ComputeGenerationDigest(stage.Parameters))
+        {
+            return false;
+        }
+        for (Input input : inputs)
+        {
+            if (reader.ReadDigest() != ComputeGenerationDigest(input))
+            {
+                return false;
+            }
+        }
+        return reader.IsAtEnd();
     }
 };
 
@@ -547,6 +590,69 @@ void WriteDefinitionParameters(const FamilyModel& family,
     outWriter.WriteUInt64(model.Revision);
 }
 
+struct FaceKernels final
+{
+    BodyKernels Body;
+    IdentityKernel Identity;
+    PoseTestKernel Poses;
+    DefinitionKernel Definition;
+};
+
+using FacePlan = StaticArray<GenerationStage, BODY_PLAN_STAGES + PLAN_STAGES>;
+
+// Optional H1 stages precede the three H2 stages. Only the final binding depends on the body material.
+bool TryPlanFace(const FaceInputs& parsed, usize firstFace, FaceKernels& inoutKernels, FacePlan& outStages) noexcept
+{
+    const FaceModel& model = parsed.Model;
+    FaceModel identity;
+    if (TryCopyIdentity(model, identity) == false)
+    {
+        return false;
+    }
+
+    if (parsed.HasBody == true &&
+        TryPlanBody(parsed.Body, inoutKernels.Body, outStages[BODY_SURFACE_INDEX], outStages[BODY_DEFINITION_INDEX]) ==
+            false)
+    {
+        return false;
+    }
+    const StaticArray<uint32, PLAN_STAGES> stageIds{{IDENTITY_STAGE, POSE_TEST_STAGE, DEFINITION_STAGE}};
+    const StaticArray<uint32, PLAN_STAGES> operators{{IDENTITY_OPERATOR, POSE_TEST_OPERATOR, DEFINITION_OPERATOR}};
+    const StaticArray<GenerationStageKernel*, PLAN_STAGES> kernels{
+        {&inoutKernels.Identity, &inoutKernels.Poses, &inoutKernels.Definition}};
+    for (usize i = 0; i < PLAN_STAGES; ++i)
+    {
+        outStages[firstFace + i].Scope = parsed.HasBody == true ? COMBINED_FACE_SCOPE : FACE_SCOPE;
+        outStages[firstFace + i].Stage = stageIds[i];
+        outStages[firstFace + i].Operator = operators[i];
+        outStages[firstFace + i].OperatorVersion = FACE_VERSION;
+        outStages[firstFace + i].Schema = FACE_VERSION;
+        outStages[firstFace + i].KernelOrNull = kernels[i];
+    }
+    GenerationByteWriter identityParameters;
+    WriteFaceParameters(identity, parsed.Identity, identityParameters);
+    GenerationByteWriter poseParameters;
+    WriteFaceParameters(model, parsed.Identity, poseParameters);
+    GenerationByteWriter binding;
+    WriteDefinitionParameters(parsed.Body.Family, model, binding);
+    GenerationStage& identityStage = outStages[firstFace + IDENTITY_INDEX];
+    GenerationStage& poseStage = outStages[firstFace + POSE_TEST_INDEX];
+    GenerationStage& definition = outStages[firstFace + DEFINITION_INDEX];
+    if (identityParameters.HasFailed() == true || poseParameters.HasFailed() == true || binding.HasFailed() == true ||
+        identityStage.Parameters.TryAddRange(identityParameters.GetBytes()) == false ||
+        poseStage.Parameters.TryAddRange(poseParameters.GetBytes()) == false ||
+        definition.Parameters.TryAddRange(binding.GetBytes()) == false ||
+        poseStage.Inputs.TryAdd(firstFace + IDENTITY_INDEX) == false ||
+        definition.Inputs.TryAdd(firstFace + IDENTITY_INDEX) == false ||
+        definition.Inputs.TryAdd(firstFace + POSE_TEST_INDEX) == false)
+    {
+        return false;
+    }
+    return parsed.HasBody == false || (identityStage.Inputs.TryAdd(BODY_SURFACE_INDEX) == true &&
+                                       poseStage.Inputs.TryAdd(BODY_SURFACE_INDEX) == true &&
+                                       definition.Inputs.TryAdd(BODY_DEFINITION_INDEX) == true);
+}
+
 } // namespace
 
 foundation::math::Vector3d ProjectHumanFacePoint(foundation::math::Vector3d point, HumanFaceCamera camera) noexcept
@@ -570,68 +676,59 @@ GenerationStatus TryCookHumanFace(const HumanFaceInputs& inputs,
 {
     HumanFaceReport report;
     FaceInputs parsed;
-    GenerationStatus status = TryReadFaceInputs(inputs, parsed, report);
+    GenerationStatus status = TryReadFacePlan(inputs, parsed, report);
     if (status != GenerationStatus::Success)
     {
         outReport = report;
         return status;
     }
     const FaceModel& model = parsed.Model;
-    FaceModel identity;
-    if (TryCopyIdentity(model, identity) == false)
+    FaceKernels kernels;
+    FacePlan stages;
+    const usize firstFace = parsed.HasBody == true ? BODY_PLAN_STAGES : 0;
+    if (TryPlanFace(parsed, firstFace, kernels, stages) == false)
     {
         outReport = report;
         return GenerationStatus::OutOfMemory;
     }
-
-    IdentityKernel identityKernel;
-    PoseTestKernel poseTestKernel;
-    DefinitionKernel definitionKernel;
-    StaticArray<GenerationStage, PLAN_STAGES> plan;
-    const StaticArray<uint32, PLAN_STAGES> stageIds{{IDENTITY_STAGE, POSE_TEST_STAGE, DEFINITION_STAGE}};
-    const StaticArray<uint32, PLAN_STAGES> operators{{IDENTITY_OPERATOR, POSE_TEST_OPERATOR, DEFINITION_OPERATOR}};
-    const StaticArray<GenerationStageKernel*, PLAN_STAGES> kernels{
-        {&identityKernel, &poseTestKernel, &definitionKernel}};
-    for (usize i = 0; i < PLAN_STAGES; ++i)
+    const BorrowedView<const GenerationStage> fullPlan{stages.GetData(), firstFace + PLAN_STAGES};
+    GenerationCandidate candidate;
+    status = inoutCoordinator.TryBeginCandidate(fullPlan, candidate);
+    HumanBody body;
+    if (status == GenerationStatus::Success && parsed.HasBody == true)
     {
-        plan[i].Scope = FACE_SCOPE;
-        plan[i].Stage = stageIds[i];
-        plan[i].Operator = operators[i];
-        plan[i].OperatorVersion = FACE_VERSION;
-        plan[i].Schema = FACE_VERSION;
-        plan[i].KernelOrNull = kernels[i];
-    }
-    {
-        GenerationByteWriter identityParameters;
-        WriteFaceParameters(identity, parsed.Identity, identityParameters);
-        GenerationByteWriter poseParameters;
-        WriteFaceParameters(model, parsed.Identity, poseParameters);
-        GenerationByteWriter binding;
-        WriteDefinitionParameters(parsed.Family, model, binding);
-        if (identityParameters.HasFailed() == true || poseParameters.HasFailed() == true ||
-            binding.HasFailed() == true ||
-            plan[IDENTITY_INDEX].Parameters.TryAddRange(identityParameters.GetBytes()) == false ||
-            plan[POSE_TEST_INDEX].Parameters.TryAddRange(poseParameters.GetBytes()) == false ||
-            plan[DEFINITION_INDEX].Parameters.TryAddRange(binding.GetBytes()) == false ||
-            plan[POSE_TEST_INDEX].Inputs.TryAdd(IDENTITY_INDEX) == false ||
-            plan[DEFINITION_INDEX].Inputs.TryAdd(IDENTITY_INDEX) == false ||
-            plan[DEFINITION_INDEX].Inputs.TryAdd(POSE_TEST_INDEX) == false)
+        status = inoutCoordinator.TryRequestScope(fullPlan, BODY_SCOPE, inoutTrace, candidate);
+        if (status == GenerationStatus::ConstraintFailed)
         {
-            outReport = report;
-            return GenerationStatus::OutOfMemory;
+            DiagnoseSurface(parsed.Body.Model, parsed.Body.Values, report.Body);
+        }
+        if (status == GenerationStatus::Success)
+        {
+            status = TryReadBodyResult(parsed.Body, stages[BODY_SURFACE_INDEX], candidate, body, report.Body);
+        }
+        if (status != GenerationStatus::Success)
+        {
+            report.Document = HumanFaceDocument::Body;
+            report.Issue = HumanFaceIssue::RejectedBody;
         }
     }
-    const BorrowedView<const GenerationStage> stages{plan.GetData(), PLAN_STAGES};
-    GenerationCandidate candidate;
-    status = inoutCoordinator.TryBeginCandidate(stages, candidate);
     if (status == GenerationStatus::Success)
     {
-        status = inoutCoordinator.TryRequestAll(stages, inoutTrace, candidate);
+        status = inoutCoordinator.TryRequestAll(fullPlan, inoutTrace, candidate);
     }
-    if (status == GenerationStatus::ConstraintFailed)
+    if (status == GenerationStatus::ConstraintFailed && report.Issue == HumanFaceIssue::None)
     {
         Array<uint64> neutralPairs;
-        if (TryFindIntersections(model.Points, model.Faces, neutralPairs) == true)
+        const GenerationStatus binding =
+            parsed.HasBody == true ? TryBindSurface(candidate.Products[BODY_SURFACE_INDEX].Bytes, parsed.Model)
+                                   : GenerationStatus::Success;
+        if (binding == GenerationStatus::ConstraintFailed)
+        {
+            report.Document = HumanFaceDocument::Face;
+            report.Issue = HumanFaceIssue::InvalidHeadHeight;
+        }
+        else if (binding == GenerationStatus::Success &&
+                 TryFindIntersections(model.Points, model.Faces, neutralPairs) == true)
         {
             DiagnoseFace({model, neutralPairs, nullptr}, parsed.Identity, report);
         }
@@ -639,17 +736,20 @@ GenerationStatus TryCookHumanFace(const HumanFaceInputs& inputs,
     HumanFace face;
     if (status == GenerationStatus::Success)
     {
-        const BorrowedView<const uint8> identityProduct = candidate.Products[IDENTITY_INDEX].Bytes;
+        const BorrowedView<const uint8> identityProduct = candidate.Products[firstFace + IDENTITY_INDEX].Bytes;
         const GenerationInputProducts poseInputs{&identityProduct, 1};
-        if (TryReadIdentity(plan[IDENTITY_INDEX], identityProduct, face) == false ||
-            TryReadPoseTests(plan[POSE_TEST_INDEX], poseInputs, candidate.Products[POSE_TEST_INDEX].Bytes, face) ==
-                false)
+        if (TryReadIdentity(stages[firstFace + IDENTITY_INDEX], identityProduct, face) == false ||
+            TryReadPoseTests(stages[firstFace + POSE_TEST_INDEX],
+                             poseInputs,
+                             candidate.Products[firstFace + POSE_TEST_INDEX].Bytes,
+                             face) == false)
         {
             status = GenerationStatus::ConstraintFailed;
         }
     }
     if (status == GenerationStatus::Success)
     {
+        face.Body = body;
         face.ControlCount = model.IdentityCount;
         for (usize i = 0; i < model.IdentityCount; ++i)
         {
@@ -659,9 +759,9 @@ GenerationStatus TryCookHumanFace(const HumanFaceInputs& inputs,
         {
             face.PoseTests[t].PoseTest = model.PoseTests[t].Id;
         }
-        face.Identity = candidate.Products[IDENTITY_INDEX].Output;
-        face.Poses = candidate.Products[POSE_TEST_INDEX].Output;
-        face.Definition = candidate.Products[DEFINITION_INDEX].Output;
+        face.Identity = candidate.Products[firstFace + IDENTITY_INDEX].Output;
+        face.Poses = candidate.Products[firstFace + POSE_TEST_INDEX].Output;
+        face.Definition = candidate.Products[firstFace + DEFINITION_INDEX].Output;
         status = inoutCoordinator.TryPublish(candidate);
     }
     else

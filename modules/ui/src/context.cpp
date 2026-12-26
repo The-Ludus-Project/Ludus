@@ -330,6 +330,7 @@ struct Context::State final
     WidgetId Fallback = 0;
     WidgetId Capture = 0;
     uint32 Pointer = 0;
+    uint64 Revision = 0;
     bool IsPointerOwned = false;
     bool HasControlOverflow = false;
 
@@ -575,8 +576,14 @@ Context::TrySetDocument(BorrowedView<const Element> elements, Viewport viewport,
     {
         mState->Capture = 0;
     }
+    ++mState->Revision;
     // Ownership survives publication, even if the original target or modal is gone.
     return Status::Ok;
+}
+
+uint64 Context::GetRevision() const noexcept
+{
+    return mState == nullptr ? 0 : mState->Revision;
 }
 
 BorrowedView<const SemanticNode> Context::GetSemanticNodes() const noexcept
