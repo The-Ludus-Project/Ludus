@@ -8,6 +8,7 @@
 #include "internal/content_thumbnails.h"
 #include "internal/content_types.h"
 #include "internal/project_explorer.h"
+#include "internal/script_workspace.h"
 #include "internal/world_document.h"
 
 #include <QAction>
@@ -619,11 +620,12 @@ void WorldReferenceService::Attach(CodeDocumentTab& inoutTab)
     mAssistances.append(&binding->Assistance);
     mWorldTabs.removeAll(QPointer<CodeDocumentTab>());
     mWorldTabs.append(&inoutTab);
-    // Used By (code editor M7): the Worlds that use the catalog asset the caret's reference names.
+    // Used By (code editor M7): the Worlds and scripts that use the catalog asset, or the
+    // scripts that name the World entity, at the caret.
     CodeEditor& editor = inoutTab.GetEditor();
     QAction* usedBy = new QAction(QStringLiteral("Used By"), &editor);
     usedBy->setObjectName(QStringLiteral("codeEditor.worldUsedBy"));
-    usedBy->setToolTip(QStringLiteral("List the Worlds that use the mesh, material or scene at the caret."));
+    usedBy->setToolTip(QStringLiteral("List the Worlds and scripts that use the asset or entity at the caret."));
     usedBy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     editor.addAction(usedBy);
     const QPointer<WorldReferenceService> service(this);
@@ -631,20 +633,50 @@ void WorldReferenceService::Attach(CodeDocumentTab& inoutTab)
         binding->Assistance.Refresh();
         const int32 position = inoutTab.GetEditor().textCursor().position();
         QString id;
+        bool isEntity = false;
         for (const CodeReference& reference : binding->Assistance.GetReferences())
         {
-            if (position >= reference.Start && position <= reference.End &&
-                IsCatalogKind(WorldJsonReferences::GetKind(reference)) == true)
+            if (position >= reference.Start && position <= reference.End)
             {
-                id = reference.Value;
+                const WorldReferenceKind kind = WorldJsonReferences::GetKind(reference);
+                if (IsCatalogKind(kind) == true)
+                {
+                    id = reference.Value;
+                    isEntity = false;
+                }
+                else if (kind == WorldReferenceKind::Entity)
+                {
+                    id = reference.Value;
+                    isEntity = true;
+                }
+            }
+        }
+        if (id.isEmpty() == true)
+        {
+            const QString text = inoutTab.GetEditor().toPlainText();
+            for (const CodeJsonString& string : FindCodeJsonStrings(text))
+            {
+                if (position >= string.Start && position <= string.End &&
+                    (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/id") == true ||
+                     IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/uuid") == true))
+                {
+                    id = string.Value;
+                    isEntity = true;
+                    break;
+                }
             }
         }
         QString message =
-            QStringLiteral("Used By lists the Worlds that use a catalog asset. Place the caret in a mesh, material or "
-                           "scene reference, then run Used By again.");
-        if (id.isEmpty() == false && service.isNull() == false && service->ShowContentUsages(id, message) == true)
+            QStringLiteral("Used By lists the Worlds that use a catalog asset. Place the caret in a mesh, material, "
+                           "scene or entity reference, then run Used By again.");
+        if (id.isEmpty() == false && service.isNull() == false)
         {
-            return;
+            const bool didShow =
+                isEntity == true ? service->ShowEntityUsages(id, message) : service->ShowContentUsages(id, message);
+            if (didShow == true)
+            {
+                return;
+            }
         }
         inoutTab.GetBanner().ShowExplanation(message);
     });
@@ -671,6 +703,72 @@ const QVector<ContentRow>& WorldReferenceService::GetCatalogRows() const
 const QJsonObject& WorldReferenceService::GetWorldSchema() const
 {
     return mSchema;
+}
+
+bool WorldReferenceService::HasProjectWorlds() const
+{
+    return mExplorer.isNull() == false && mRoot.isEmpty() == false &&
+           mExplorer->GetFiles(ProjectItemKind::World).isEmpty() == false;
+}
+
+QList<WorldEntityLocation> WorldReferenceService::FindWorldEntities() const
+{
+    QList<WorldEntityLocation> entities;
+    if (mExplorer.isNull() == true || mRoot.isEmpty() == true)
+    {
+        return entities;
+    }
+    for (const QString& path : mExplorer->GetFiles(ProjectItemKind::World))
+    {
+        QString text;
+        QString message;
+        if (readWorld(path, text, message) == false)
+        {
+            continue;
+        }
+        const QString worldName = getWorldName(path);
+        const QList<CodeJsonString> strings = FindCodeJsonStrings(text);
+        QHash<QString, QString> values;
+        for (const CodeJsonString& string : strings)
+        {
+            values.insert(string.Pointer, string.Value);
+        }
+        for (const CodeJsonString& string : strings)
+        {
+            if (string.Value.isEmpty() == true ||
+                (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/id") == false &&
+                 IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/uuid") == false))
+            {
+                continue;
+            }
+            const QString parent = GetCodeJsonParentPointer(string.Pointer);
+            entities.append(
+            {
+                .Id = string.Value,
+                .Name = values.value(parent + QStringLiteral("/name")),
+                .WorldPath = path,
+                .WorldName = worldName,
+                .Offset = string.Start,
+                .Line = GetLineAt(text, string.Start),
+                .Column = GetColumnAt(text, string.Start),
+            });
+        }
+    }
+    return entities;
+}
+
+bool WorldReferenceService::OpenWorldEntity(const QString& id, QString& outMessage)
+{
+    for (const WorldEntityLocation& entity : FindWorldEntities())
+    {
+        if (entity.Id == id)
+        {
+            Q_EMIT FileOpenRequested(entity.WorldPath, entity.Line, entity.Column);
+            return true;
+        }
+    }
+    outMessage = QStringLiteral("No project World defines entity \"%1\". Add it to a World, then try again.").arg(id);
+    return false;
 }
 
 QImage WorldReferenceService::FindPreview(const ContentRow& row)
@@ -721,6 +819,17 @@ void WorldReferenceService::SetUsagesWindow(ContentWorldUsagesWindow* windowOrNu
     mUsagesWindow = windowOrNull;
 }
 
+void WorldReferenceService::SetScriptWorkspace(ScriptWorkspace* workspaceOrNull)
+{
+    mScriptWorkspace = workspaceOrNull;
+}
+
+void WorldReferenceService::AttachScriptAssistance(CodeReferenceAssistance& inoutAssistance)
+{
+    mAssistances.removeAll(QPointer<CodeReferenceAssistance>());
+    mAssistances.append(&inoutAssistance);
+}
+
 bool WorldReferenceService::ShowContentUsages(const QString& id, QString& outMessage)
 {
     if (mUsagesWindow.isNull() == true)
@@ -737,8 +846,71 @@ bool WorldReferenceService::ShowContentUsages(const QString& id, QString& outMes
     return true;
 }
 
+bool WorldReferenceService::ShowEntityUsages(const QString& id, QString& outMessage)
+{
+    if (mUsagesWindow.isNull() == true)
+    {
+        outMessage = QStringLiteral("Used By needs its tool window. Restart the editor to restore it.");
+        return false;
+    }
+    if (id.isEmpty() == true)
+    {
+        outMessage = QStringLiteral("Place the caret in an entity reference or ID, then run Used By.");
+        return false;
+    }
+    mUsagesWindow->Show(*this, *this, FindEntityUsages(id));
+    return true;
+}
+
+ContentWorldUsages WorldReferenceService::FindEntityUsages(const QString& id) const
+{
+    ContentWorldUsages usages;
+    usages.Id = id;
+    usages.IsEntity = true;
+    usages.Description = QStringLiteral("entity \"%1\"").arg(id);
+    for (const WorldEntityLocation& entity : FindWorldEntities())
+    {
+        if (entity.Id == id && entity.Name.isEmpty() == false)
+        {
+            usages.Description = QStringLiteral("entity \"%1\" (%2)").arg(entity.Name, entity.Id);
+            break;
+        }
+    }
+    const ProjectBehaviorScripts projectScripts = ReadProjectBehaviorScripts(mRoot);
+    if (projectScripts.IsValid == false)
+    {
+        return usages;
+    }
+    for (const BehaviorScriptFile& script : projectScripts.Scripts)
+    {
+        ++usages.ScriptCount;
+        QString text;
+        QString message;
+        if (readScript(script.Path, text, message) == false)
+        {
+            usages.Problems.append(message);
+            continue;
+        }
+        for (const ContentWorldUse& use : FindLuauScriptUses(id, projectScripts.Schema, script, text))
+        {
+            if (usages.Uses.size() == MAX_CONTENT_WORLD_USES)
+            {
+                usages.IsTruncated = true;
+                return usages;
+            }
+            usages.Uses.append(use);
+        }
+    }
+    return usages;
+}
+
 ContentWorldUsages WorldReferenceService::FindContentWorldUsages(const QString& id)
 {
+    if (mUsagesWindow.isNull() == false && mUsagesWindow->GetUsages().IsEntity == true &&
+        mUsagesWindow->GetUsages().Id == id)
+    {
+        return FindEntityUsages(id);
+    }
     ContentWorldUsages usages;
     usages.Id = id;
     usages.Description = QStringLiteral("\"%1\"").arg(id);
@@ -777,11 +949,63 @@ ContentWorldUsages WorldReferenceService::FindContentWorldUsages(const QString& 
             usages.Uses.append(use);
         }
     }
+    const ProjectBehaviorScripts projectScripts = ReadProjectBehaviorScripts(mRoot);
+    if (projectScripts.IsValid == true)
+    {
+        for (const BehaviorScriptFile& script : projectScripts.Scripts)
+        {
+            ++usages.ScriptCount;
+            QString text;
+            QString message;
+            if (readScript(script.Path, text, message) == false)
+            {
+                usages.Problems.append(message);
+                continue;
+            }
+            for (const ContentWorldUse& use : FindLuauScriptUses(id, projectScripts.Schema, script, text))
+            {
+                if (usages.Uses.size() == MAX_CONTENT_WORLD_USES)
+                {
+                    usages.IsTruncated = true;
+                    return usages;
+                }
+                usages.Uses.append(use);
+            }
+        }
+    }
     return usages;
 }
 
 bool WorldReferenceService::OpenContentWorldUse(const QString& id, const ContentWorldUse& use, QString& outMessage)
 {
+    if (use.IsScript == true)
+    {
+        const ProjectBehaviorScripts projectScripts = ReadProjectBehaviorScripts(mRoot);
+        if (projectScripts.IsValid == false)
+        {
+            outMessage = QStringLiteral("The behavior contract for %1 could not be read. Restore ludus.scripts.json "
+                                        "and try again.")
+                             .arg(use.WorldName);
+            return false;
+        }
+        QString text;
+        if (readScript(use.World, text, outMessage) == false)
+        {
+            return false;
+        }
+        const BehaviorScriptFile script{ .Asset = use.ScriptAsset, .Path = use.World, .Name = use.WorldName };
+        const QList<ContentWorldUse> current = FindLuauScriptUses(id, projectScripts.Schema, script, text);
+        const ContentWorldUse* sameOrNull = FindSameContentWorldUseOrNull(current, use);
+        if (sameOrNull == nullptr)
+        {
+            outMessage = QStringLiteral("This use changed after Used By ran: %1 in %2 no longer names \"%3\". Find "
+                                        "Again lists the current uses.")
+                             .arg(use.Field, use.WorldName, id);
+            return false;
+        }
+        Q_EMIT ScriptOpenRequested(use.World, use.ScriptAsset, sameOrNull->Line, sameOrNull->Column);
+        return true;
+    }
     QString text;
     if (readWorld(use.World, text, outMessage) == false)
     {
@@ -802,6 +1026,11 @@ bool WorldReferenceService::OpenContentWorldUse(const QString& id, const Content
 
 bool WorldReferenceService::ShowContentAsset(const QString& id, QString& outMessage)
 {
+    if (mUsagesWindow.isNull() == false && mUsagesWindow->GetUsages().IsEntity == true &&
+        mUsagesWindow->GetUsages().Id == id)
+    {
+        return OpenWorldEntity(id, outMessage);
+    }
     return RevealContent(id, outMessage);
 }
 
@@ -898,6 +1127,35 @@ bool WorldReferenceService::readWorld(const QString& path, QString& outText, QSt
         return false;
     }
     outText = QString::fromUtf8(world.readAll());
+    return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the script's text and the failure message are distinct outputs.
+bool WorldReferenceService::readScript(const QString& path, QString& outText, QString& outMessage) const
+{
+    const QString file = GetComparablePath(path);
+    if (mScriptWorkspace.isNull() == false && GetComparablePath(mScriptWorkspace->GetPath()) == file)
+    {
+        outText = mScriptWorkspace->GetCurrentText();
+        return true;
+    }
+    QFile script(file);
+    const QFileInfo info(file);
+    if (info.isFile() == false || info.isSymLink() == true || script.open(QIODevice::ReadOnly) == false)
+    {
+        outMessage = QStringLiteral("%1 cannot be read, so it was not searched. Restore a readable file, then choose "
+                                    "Find Again.")
+                         .arg(getWorldName(path));
+        return false;
+    }
+    if (script.size() > MAX_LUAU_REFERENCE_FILE_BYTES)
+    {
+        outMessage = QStringLiteral("%1 is larger than a behavior script may be (%2 bytes), so it was not searched.")
+                         .arg(getWorldName(path))
+                         .arg(MAX_LUAU_REFERENCE_FILE_BYTES);
+        return false;
+    }
+    outText = QString::fromUtf8(script.readAll());
     return true;
 }
 

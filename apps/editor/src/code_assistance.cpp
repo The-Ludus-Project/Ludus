@@ -414,7 +414,7 @@ void CodeAssistance::clearAnalysisDiagnostics()
     mAnalysisIdentity = {};
     if (mEditor.GetAnalysisDiagnosticCount() > 0)
     {
-        mEditor.SetAnalysisDiagnostics({}, {});
+        mEditor.SetAnalysisDiagnostics({}, mProfile->ServerName);
     }
 }
 

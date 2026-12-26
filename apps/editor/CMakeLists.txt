@@ -1143,6 +1143,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_workspace_switch.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
+    src/internal/luau_script_references.h
+    src/luau_script_references.cpp
     src/internal/content_world_usages.h
     src/content_world_usages.cpp
     src/world_viewport_editing.cpp
@@ -2030,6 +2032,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/content_import_gate_tests.cpp
         tests/content_browser_tests.cpp
         tests/world_json_references_tests.cpp
+        tests/luau_script_references_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_person_starter_tests.cpp
         tests/first_play_fixture_tests.cpp

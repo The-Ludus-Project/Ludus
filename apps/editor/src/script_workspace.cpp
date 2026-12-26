@@ -1,8 +1,10 @@
 #include "internal/script_workspace.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
+#include "internal/code_reference_assistance.h"
 #include "internal/editor_file_write.h"
 #include "internal/item_selection.h"
+#include "internal/luau_script_references.h"
 #include "internal/play_capture_panel.h"
 #include "internal/script_language_service.h"
 #include "internal/state_view.h"
@@ -15,6 +17,7 @@
 #include <utility>
 
 #include <QAbstractItemDelegate>
+#include <QAction>
 #include <QApplication>
 #include <QColor>
 #include <QComboBox>
@@ -160,6 +163,19 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         Assistance_->ShowBindingExample(*this, Controller_->State().EnginePin.Installation);
     });
     example->setObjectName(QStringLiteral("scriptBindingExample"));
+    mUsedByActionOrNull = new QAction(QStringLiteral("Used By"), Text_);
+    mUsedByActionOrNull->setObjectName(QStringLiteral("codeEditor.scriptUsedBy"));
+    mUsedByActionOrNull->setToolTip(
+        QStringLiteral("List the Worlds and scripts that use the asset or entity reference at the caret."));
+    mUsedByActionOrNull->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    Text_->addAction(mUsedByActionOrNull);
+    connect(mUsedByActionOrNull, &QAction::triggered, this, [this]() {
+        QString message;
+        if (ShowUsedByAtCaret(message) == false && message.isEmpty() == false)
+        {
+            Status_->setText(message);
+        }
+    });
     QLabel* languageStatus = new QLabel(this);
     languageStatus->setObjectName(QStringLiteral("scriptLanguageStatus"));
     languageStatus->setWordWrap(true);
@@ -303,6 +319,15 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
                 if (isSuccessful == true)
                 {
                     Assistance_->InvalidateContract();
+                    if (mLuauReferencesOrNull != nullptr && Graph_ == false)
+                    {
+                        const QString contract = Within(Root_, Sidecar_.value(QStringLiteral("contract")).toString());
+                        mLuauReferencesOrNull->SetContract(Read(contract));
+                        if (mReferenceAssistanceOrNull != nullptr)
+                        {
+                            mReferenceAssistanceOrNull->Refresh();
+                        }
+                    }
                 }
                 refreshCookDiagnostics();
             });
@@ -311,6 +336,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
 }
 ScriptWorkspace::~ScriptWorkspace()
 {
+    delete mReferenceAssistanceOrNull;
+    mReferenceAssistanceOrNull = nullptr;
+    delete mLuauReferencesOrNull;
+    mLuauReferencesOrNull = nullptr;
     delete Assistance_;
     delete SourceController_;
     SourceController_ = nullptr;
@@ -383,7 +412,7 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
     Rendering_ = false;
     OpenSelected();
 }
-bool ScriptWorkspace::OpenAsset(const QString& asset, int line)
+bool ScriptWorkspace::OpenAsset(const QString& asset, int line, int column)
 {
     for (foundation::int32 index = 0; index < Assets_->count(); ++index)
     {
@@ -393,12 +422,91 @@ bool ScriptWorkspace::OpenAsset(const QString& asset, int line)
             Assets_->setCurrentIndex(index);
             if (Selected_ == index && line > 0 && Graph_ == false)
             {
-                Text_->GoToLine(line);
+                QTextCursor cursor(Text_->document()->findBlockByNumber(line - 1));
+                if (cursor.isNull() == false)
+                {
+                    if (column > 1)
+                    {
+                        cursor.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, column - 1);
+                    }
+                    Text_->RevealTextCursor(cursor);
+                    Text_->setFocus();
+                }
+                else
+                {
+                    Text_->GoToLine(line);
+                }
             }
             return Selected_ == index;
         }
     }
     return false;
+}
+
+void ScriptWorkspace::SetReferenceHost(LuauReferenceHost* hostOrNull)
+{
+    if (mReferenceHostOrNull == hostOrNull)
+    {
+        return;
+    }
+    delete mReferenceAssistanceOrNull;
+    mReferenceAssistanceOrNull = nullptr;
+    delete mLuauReferencesOrNull;
+    mLuauReferencesOrNull = nullptr;
+    mReferenceHostOrNull = hostOrNull;
+    if (mReferenceHostOrNull != nullptr)
+    {
+        mLuauReferencesOrNull = new LuauScriptReferences(*mReferenceHostOrNull);
+        mReferenceAssistanceOrNull =
+            new CodeReferenceAssistance(*Text_, *SourceController_, *mLuauReferencesOrNull, this);
+        connect(mReferenceAssistanceOrNull,
+                &CodeReferenceAssistance::StatusChanged,
+                this,
+                [this](const QString& message) {
+                    if (message.isEmpty() == false)
+                    {
+                        Status_->setText(message);
+                    }
+                });
+        if (Graph_ == false && Sidecar_.isEmpty() == false)
+        {
+            const QString contract = Within(Root_, Sidecar_.value(QStringLiteral("contract")).toString());
+            mLuauReferencesOrNull->SetContract(Read(contract));
+            mReferenceAssistanceOrNull->Refresh();
+        }
+    }
+}
+
+bool ScriptWorkspace::ShowUsedByAtCaret(QString& outMessage)
+{
+    if (mReferenceHostOrNull == nullptr || mReferenceAssistanceOrNull == nullptr || Graph_ == true ||
+        Path_.isEmpty() == true)
+    {
+        outMessage = QStringLiteral("Open a Luau script with a reference host, then place the caret in an asset or "
+                                    "World entity reference.");
+        return false;
+    }
+    mReferenceAssistanceOrNull->Refresh();
+    const foundation::int32 position = Text_->textCursor().position();
+    for (const CodeReference& reference : mReferenceAssistanceOrNull->GetReferences())
+    {
+        if (position >= reference.Start && position <= reference.End && reference.Value.isEmpty() == false)
+        {
+            if (LuauScriptReferences::IsEntityReference(reference) == true)
+            {
+                return mReferenceHostOrNull->ShowEntityUsages(reference.Value, outMessage);
+            }
+            return mReferenceHostOrNull->ShowContentUsages(reference.Value, outMessage);
+        }
+    }
+    outMessage = QStringLiteral("Used By lists the Worlds and scripts that use an asset or World entity. Place the "
+                                "caret in a contract-typed string literal, then run Used By again.");
+    return false;
+}
+
+QString ScriptWorkspace::GetCurrentText() const
+{
+    return Graph_ == false && Path_.isEmpty() == false ? Text_->toPlainText() : QString();
 }
 
 void ScriptWorkspace::OpenSelected()
@@ -438,6 +546,10 @@ void ScriptWorkspace::OpenSelected()
     const QString source = Graph_ == false ? Path_ : QString{};
     Text_->setReadOnly(source.isEmpty() == true);
     Assistance_->SetSource(package, contract, source);
+    if (mLuauReferencesOrNull != nullptr)
+    {
+        mLuauReferencesOrNull->SetContract(source.isEmpty() == false ? Read(contract) : QByteArray{});
+    }
     LanguageTools_->setEnabled(source.isEmpty() == false && CodeFormatter::IsAvailable() == true);
     QStringList sources;
     for (foundation::int32 index = 0; index < Assets_->count(); ++index)
@@ -474,6 +586,10 @@ void ScriptWorkspace::OpenSelected()
     }
     Text_->GetNavigation().EndSource();
     Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
+    if (mReferenceAssistanceOrNull != nullptr)
+    {
+        mReferenceAssistanceOrNull->Refresh();
+    }
     refreshCookDiagnostics();
     Rendering_ = false;
     RenderGraph();
