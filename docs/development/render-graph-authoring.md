@@ -9209,6 +9209,28 @@ a loop. Saving named baselines is
 [RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor
 edits variables but cannot run events.
 
+**Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
+clean project. A test drives the forms, menus and keys above with Properties
+hidden, so the times measure the Editor and not a person. The sensor journey
+first gives the graph's targets a fixed size by editing the graph file. They ran with the Luau provider on an Apple M5 with Metal, macOS 26.6 and a
+device pixel ratio of 2 at commit `2be62c835` (2026-12-26). The Mac was busy with
+other builds and this was a debug Editor, so the times are upper bounds.
+
+| Exposure that follows a light | Seconds | Sum of a rendered sensor | Seconds |
+| --- | --- | --- | --- |
+| Template draws the World | 86.9 | Template draws the World | 107.8 |
+| Variable follows the light | 96.4 | Sensor graph draws | 122.5 |
+| Exposure is live | 174.0 | Sum is live | 156.6 |
+| Light and camera edits checked | 204.8 | Log added, sum follows the light | 191.9 |
+| Failed build recovered | 323.6 | Replay and return to live, complete | 273.9 |
+| Saved, conflict settled, reopened | 412.5 | | |
+| Narrow and idle views, complete | 434.0 | | |
+
+A label or body edit built no shader, and an idle view drew no frame and ran no
+event. The test sends the input method events for the Korean names and the event that
+the author returned to the Editor. Nobody has typed with a live input method. The journeys need a display session:
+run them with `QT_QPA_PLATFORM=cocoa` and `LUDUS_RENDER_SCRIPT_WORKER`.
+
 ### Run a scalar callback in a source build
 
 The opt-in RS2 host runs on the presentation owner thread. Its headless
