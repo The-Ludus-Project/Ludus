@@ -56,6 +56,7 @@ struct SceneMember final
     bool HasBounds = false;
     bool IsSupported = true; ///< False for a layout or material no pass family can read.
     bool IsExcluded = false;
+    bool IsBoundaryExcluded = false; ///< The World states that the member supplies no edges.
     bool IsDuplicate = false;
     bool IsPending = false;
 };
@@ -70,7 +71,7 @@ struct SceneMemberTable final
 using SceneMemberTablePtr = foundation::SharedPtr<SceneMemberTable>;
 
 /// Copy the members of an extraction whose items name valid meshes.
-/// @param inputsOrNull Scene inputs holding analytic surfaces and pending members, or null.
+/// @param inputsOrNull Scene inputs holding analytic surfaces, voxel grids, fields and pending members, or null.
 /// @param geometryRevision Nonzero revision promise that lets the table reuse the bounds of previous.
 /// @param previous Earlier table, or empty.
 /// @param outTable Replaced on success; unchanged on failure.

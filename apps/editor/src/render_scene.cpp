@@ -32,6 +32,7 @@
 #include <ludus/foundation/math/precision.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -269,6 +270,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     // A composed packet decodes the authored surfaces without their entity names, which the snapshot still has.
     inoutScene.AnalyticSurfaces = authored.AnalyticSurfaces;
     inoutScene.Voxels = authored.Voxels;
+    inoutScene.DistanceFields = authored.DistanceFields;
     inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
     inoutScene.Atmosphere = authored.Atmosphere;
@@ -910,14 +912,71 @@ bool LoadVoxel(const QString& root,
 /// Preview descriptor binding of an analytic sphere, plane or half-plane.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
+/// Read the constant base colour, Metallic and Roughness that a surface without a mesh carries in its component.
+template <class Surface>
+bool ReadConstantMaterial(const QJsonObject& values, Surface& outSurface)
+{
+    // The renderer's admission range for perceptual roughness.
+    constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
+    const auto readUnit = [&values](const QString& key, float32& outValue) {
+        return Number(values.value(key), outValue) == true && outValue >= 0 && outValue <= 1;
+    };
+    return readUnit(QStringLiteral("r"), outSurface.BaseColor.X) == true &&
+           readUnit(QStringLiteral("g"), outSurface.BaseColor.Y) == true &&
+           readUnit(QStringLiteral("b"), outSurface.BaseColor.Z) == true &&
+           readUnit(QStringLiteral("metallic"), outSurface.Metallic) == true &&
+           readUnit(QStringLiteral("roughness"), outSurface.Roughness) == true &&
+           outSurface.Roughness >= MINIMUM_ROUGHNESS;
+}
+/// Read a distance field's shape, step budget, constant material and placement.
+bool ReadDistanceField(const QJsonObject& values,
+                       const math::TransformTRS& placement,
+                       const QString& id,
+                       PreviewField& outField,
+                       QString& outError)
+{
+    PreviewField field;
+    field.Id = id;
+    rr::BoundedField& instance = field.Instance;
+    instance.SourceId = ComputeRenderSceneSourceId(id);
+    const int32 maximumSteps = values.value(QStringLiteral("maximumSteps")).toInt();
+    if (maximumSteps < 1 || static_cast<uint32>(maximumSteps) > rr::MAX_BOUNDED_FIELD_STEPS)
+    {
+        return Fail(
+            outError,
+            QStringLiteral("set the Distance Field's Maximum steps from 1 to %1.").arg(rr::MAX_BOUNDED_FIELD_STEPS));
+    }
+    instance.MaximumSteps = static_cast<uint32>(maximumSteps);
+    instance.IsBoundaryExcluded = values.value(QStringLiteral("excludeDiffraction")).toBool();
+    if (ReadConstantMaterial(values, field) == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("set the Distance Field colour and Metallic from 0 to 1 and Roughness from 0.045 "
+                                   "to 1."));
+    }
+    if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, instance.FieldToWorld) != math::MathStatus::Success)
+    {
+        return Fail(outError, QStringLiteral("use finite, nonzero scales for the Distance Field Transform."));
+    }
+    if (Number(values.value(QStringLiteral("halfX")), instance.HalfExtent.X) == false ||
+        Number(values.value(QStringLiteral("halfY")), instance.HalfExtent.Y) == false ||
+        Number(values.value(QStringLiteral("halfZ")), instance.HalfExtent.Z) == false ||
+        Number(values.value(QStringLiteral("radius")), instance.Radius) == false ||
+        rr::IsBoundedFieldValid(instance) == false)
+    {
+        return Fail(outError,
+                    QStringLiteral("give the Distance Field a half size or a Rounding above 0, and a Transform with "
+                                   "nonzero scales."));
+    }
+    outField = foundation::Move(field);
+    return true;
+}
 /// Read an analytic surface's shape, constant material and placement; its identity is the caller's.
 bool ReadAnalyticSurface(const QJsonObject& values,
                          const math::TransformTRS& placement,
                          PreviewAnalyticSurface& outSurface,
                          QString& outError)
 {
-    // The renderer's admission range for perceptual roughness.
-    constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
     PreviewAnalyticSurface surface;
     const QString shape = values.value(QStringLiteral("shape")).toString();
     if (shape == QStringLiteral("sphere"))
@@ -936,14 +995,7 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     {
         return Fail(outError, QStringLiteral("choose the Sphere, Plane or Half Plane shape for the Analytic Surface."));
     }
-    const auto readUnit = [&values](const QString& key, float32& outValue) {
-        return Number(values.value(key), outValue) == true && outValue >= 0 && outValue <= 1;
-    };
-    if (readUnit(QStringLiteral("r"), surface.BaseColor.X) == false ||
-        readUnit(QStringLiteral("g"), surface.BaseColor.Y) == false ||
-        readUnit(QStringLiteral("b"), surface.BaseColor.Z) == false ||
-        readUnit(QStringLiteral("metallic"), surface.Metallic) == false ||
-        readUnit(QStringLiteral("roughness"), surface.Roughness) == false || surface.Roughness < MINIMUM_ROUGHNESS)
+    if (ReadConstantMaterial(values, surface) == false)
     {
         return Fail(outError,
                     QStringLiteral("set the Analytic Surface colour and Metallic from 0 to 1 and Roughness from 0.045 "
@@ -1663,14 +1715,17 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVoxelComponentId()).toObject() : QJsonObject{};
         const QString voxelPath = voxel.value(QStringLiteral("asset")).toString();
         const bool hasVoxel = voxel.value(QStringLiteral("enabled")).toBool() == true && voxelPath.isEmpty() == false;
+        const QJsonObject fieldValues =
+            hasBuiltInSchema == true ? components.value(GetDistanceFieldComponentId()).toObject() : QJsonObject{};
+        const bool hasField = fieldValues.value(QStringLiteral("enabled")).toBool() == true;
         const QJsonObject detector =
             hasBuiltInSchema == true ? components.value(GetVirtualDetectorComponentId()).toObject() : QJsonObject{};
         const bool hasDetector = detector.value(QStringLiteral("enabled")).toBool() == true;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
-        if (hasDetector == false && hasVoxel == false && hasTerrain == false && hasAperture == false &&
-            hasMedium == false && hasRenderable == false && Attached(entity, cameraBinding) == false &&
-            Attached(entity, lightBinding) == false && Attached(entity, luminaireBinding) == false &&
-            Attached(entity, analyticBinding) == false)
+        if (hasField == false && hasDetector == false && hasVoxel == false && hasTerrain == false &&
+            hasAperture == false && hasMedium == false && hasRenderable == false &&
+            Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
+            Attached(entity, luminaireBinding) == false && Attached(entity, analyticBinding) == false)
         {
             continue;
         }
@@ -1863,6 +1918,24 @@ bool RenderScene::Load(const QString& root,
                             math::Max(high.Z, voxelBounds.Max.Z)};
                 }
             }
+            assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
+        }
+        if (hasField == true)
+        {
+            if (static_cast<usize>(candidate.DistanceFields.size()) >= rr::MAX_BOUNDED_FIELDS)
+            {
+                return Fail(
+                    outError,
+                    QStringLiteral("World exceeds the %1-object limit for distance fields; disable or remove one.")
+                        .arg(rr::MAX_BOUNDED_FIELDS));
+            }
+            PreviewField field;
+            if (ReadDistanceField(fieldValues, trs, id, field, outError) == false)
+            {
+                return Fail(outError, name + QStringLiteral(": ") + outError);
+            }
+            field.Name = name;
+            candidate.DistanceFields.append(field);
             assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
         }
         if (hasDetector == true)
@@ -2622,8 +2695,8 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
     return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
-           Detector.IsPresent() == false && AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false &&
-           AtmosphereStatus.isEmpty() == true;
+           DistanceFields.isEmpty() == true && Detector.IsPresent() == false && AnalyticSurfaces.isEmpty() == true &&
+           Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
 QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
 {
@@ -2759,6 +2832,22 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
                 }
             }
         }
+    }
+    for (const PreviewField& field : DistanceFields)
+    {
+        if (id.isEmpty() == false && field.Id != id)
+        {
+            continue;
+        }
+        const math::Vector3 extent = rr::GetBoundedFieldExtent(field.Instance);
+        math::Aabb3 boundsWorld;
+        if (math::TryTransformAabb(field.Instance.FieldToWorld, {-extent, extent}, boundsWorld) !=
+            math::MathStatus::Success)
+        {
+            return false;
+        }
+        candidate = math::Merge(candidate, boundsWorld);
+        hasPoint = true;
     }
     if (Detector.IsPresent() == true && (id.isEmpty() == true || Detector.Id == id))
     {
@@ -3039,11 +3128,11 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             encodedOrNull->clear();
         }
-        // A cooked packet needs a mesh, so a World of only analytic surfaces previews without one.
-        RenderScene uncooked = authored.AnalyticSurfaces.isEmpty() == true && authored.Voxels.isEmpty() == true &&
-                                       authored.Detector.IsPresent() == false
-                                   ? RenderScene{}
-                                   : authored;
+        // A cooked packet needs a mesh, so a World of only analytic surfaces, grids, fields and a detector previews
+        // without one.
+        const bool isEmpty = authored.AnalyticSurfaces.isEmpty() == true && authored.Voxels.isEmpty() == true &&
+                             authored.DistanceFields.isEmpty() == true && authored.Detector.IsPresent() == false;
+        RenderScene uncooked = isEmpty == true ? RenderScene{} : authored;
         output = foundation::Move(uncooked);
         error.clear();
         return true;

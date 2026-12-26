@@ -26,7 +26,7 @@ constexpr StaticArray<RoleText, format::SCENE_ROLE_COUNT> ROLE_TEXTS{
      {"surface", "Surface", "Reflected and continued paths hit the object, on or off camera."},
      {"boundary", "Boundary", "The object's edges diffract light."}}};
 constexpr StaticArray<const char*, format::SCENE_CLASS_COUNT> CLASS_NAMES{
-    {"Opaque", "Masked", "Transparent", "Analytic", "Voxel"}};
+    {"Opaque", "Masked", "Transparent", "Analytic", "Voxel", "Field"}};
 
 const RoleText& GetRoleText(format::SceneRole role)
 {
@@ -112,10 +112,18 @@ bool ReadRenderGraphSceneIntent(const QJsonObject& node, uint32& outIntent, QStr
                 intent = IncludeSceneClass(intent, role, sceneClass, true);
             }
         }
+        if (role == format::SceneRole::Boundary &&
+            format::IsSceneClassIntended(intent, role, format::SceneClass::Field) == true)
+        {
+            outProblem = QStringLiteral("The Scene's Boundary role lists Field, but distance fields have no edge "
+                                        "feature model. Remove Field from Boundary; it can stay in Blocker, Receiver "
+                                        "and Surface.");
+            return false;
+        }
         if (classes.isArray() == false || classes.toArray().size() != knownClasses)
         {
             outProblem = QStringLiteral("The Scene's %1 role does not list each of Opaque, Masked, Transparent, "
-                                        "Analytic and Voxel at most once. Choose its classes again.")
+                                        "Analytic, Voxel and Field at most once. Choose its classes again.")
                              .arg(GetSceneRoleName(role));
             return false;
         }

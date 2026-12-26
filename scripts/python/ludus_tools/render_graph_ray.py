@@ -212,12 +212,13 @@ KERNEL_LINKINGS = ('Merged', 'PerProgram')
 DEFAULT_KERNEL_LINKING = 'Merged'
 # scene_interface.scene_query_providers: the representations interface v2 queries serve, in evaluation order. One
 # triangle provider is required; the packed BVH is the default and the linear scan its full-scan control. "Analytic" adds
-# spheres and unbounded planes. The order never changes a result.
+# spheres and unbounded planes, "Voxel" cooked grids and "Field" bounded distance fields. The order never changes a result.
 # docs/development/render-graph-authoring.md#trace-analytic-spheres-and-planes.
 TRIANGLE_QUERY_PROVIDERS = ('TriangleBvh', 'TriangleScan')
 ANALYTIC_QUERY_PROVIDER = 'Analytic'
 VOXEL_QUERY_PROVIDER = 'Voxel'
-SCENE_QUERY_PROVIDERS = (*TRIANGLE_QUERY_PROVIDERS, ANALYTIC_QUERY_PROVIDER, VOXEL_QUERY_PROVIDER)
+FIELD_QUERY_PROVIDER = 'Field'
+SCENE_QUERY_PROVIDERS = (*TRIANGLE_QUERY_PROVIDERS, ANALYTIC_QUERY_PROVIDER, VOXEL_QUERY_PROVIDER, FIELD_QUERY_PROVIDER)
 DEFAULT_SCENE_QUERY_PROVIDERS = ('TriangleBvh',)
 # Suffix of a per-program kernel's identity; the program's Pass::RayProgram index follows it.
 PROGRAM_COMPUTE_SUFFIX = 'Program'
@@ -233,7 +234,7 @@ IMAGE_FRAGMENT_ID = 'GraphRayImageFragment'
 # stage_helpers adds every helper file they include, so a new engine include needs no entry here.
 HELPERS = ('scene_data.h', 'renderer_gpu_preview_layout.h', 'renderer_surface_functions.slang', 'recipes.json',
            'native_metal_ray.slang', 'metal_ray_pipeline_layout.h',
-           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'scene_query_layout.h', 'scene_query.slang', 'scene_analytic.slang', 'ray_shader.slang', 'visibility_buffer.slang')
+           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'scene_query_layout.h', 'scene_query.slang', 'scene_analytic.slang', 'scene_field.slang', 'ray_shader.slang', 'visibility_buffer.slang')
 # Staged and included only for scene_interface.polygonal_light_sampling: FoundationMath's projected-solid-angle,
 # LTC, weighted-reservoir and shading-normal primitives and the renderer's LTC table lookup, in include order, so
 # packages that do not request them keep their snapshot and cache identity. The table itself is a renderer-bound buffer.
@@ -251,14 +252,17 @@ def links_per_program(technique):
 
 
 def validate_query_providers(providers, build):
-    """Require one triangle provider and optional Analytic and Voxel providers, each named once."""
+    """Require one triangle provider and optional Analytic, Voxel and Field providers, each named once."""
     build.bounded_list(providers, len(SCENE_QUERY_PROVIDERS), 'scene_query_providers')
     for provider in providers:
         build.enum(provider, SCENE_QUERY_PROVIDERS, 'scene_query_providers')
     build.require(len(set(providers)) == len(providers), 'Schema', 'scene_query_providers', 'name each provider once')
     build.require(sum(provider in TRIANGLE_QUERY_PROVIDERS for provider in providers) == 1, 'Schema',
                   'scene_query_providers', 'name exactly one triangle provider: TriangleBvh or TriangleScan')
-    build.require(VOXEL_QUERY_PROVIDER not in providers or providers[-1] == VOXEL_QUERY_PROVIDER, 'Schema',
+    build.require(FIELD_QUERY_PROVIDER not in providers or providers[-1] == FIELD_QUERY_PROVIDER, 'Schema',
+                  'scene_query_providers', 'place Field after every other provider')
+    others = [provider for provider in providers if provider != FIELD_QUERY_PROVIDER]
+    build.require(VOXEL_QUERY_PROVIDER not in others or others[-1] == VOXEL_QUERY_PROVIDER, 'Schema',
                   'scene_query_providers', 'place Voxel after the triangle and optional analytic providers')
 
 
@@ -271,12 +275,19 @@ def has_voxel_queries(interface):
     return VOXEL_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
 
 
+def has_field_queries(interface):
+    """Whether interface v2 queries of these kernels march bounded distance fields."""
+    return FIELD_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
+
+
 def query_provider_defines(interface):
     """Macros scene_query.slang reads to link the declared providers; none for the default, keeping wrapper bytes."""
     providers = interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
     names = (['TRIANGLE_SCAN'] if 'TriangleScan' in providers else [])
     if has_voxel_queries(interface):
         names.append('VOXEL_PROVIDER')
+    if has_field_queries(interface):
+        names.append('FIELD_PROVIDER')
     if has_analytic_queries(interface):
         names.append('ANALYTIC_PROVIDER')
         if providers[0] == ANALYTIC_QUERY_PROVIDER:
@@ -1120,7 +1131,8 @@ float3 EvaluateGraphRay(uint pixel)
     # A kernel always asks for every representation it serves; a scene without analytic surfaces binds an empty list.
     wrapper = wrapper.replace('LUDUS_GRAPH_REPRESENTATIONS', 'SCENE_REPRESENTATION_TRIANGLES' + (
         ' | SCENE_REPRESENTATION_ANALYTIC' if has_analytic_queries(interface) else '') + (
-        ' | SCENE_REPRESENTATION_VOXEL' if has_voxel_queries(interface) else ''), 1)
+        ' | SCENE_REPRESENTATION_VOXEL' if has_voxel_queries(interface) else '') + (
+        ' | SCENE_REPRESENTATION_FIELD' if has_field_queries(interface) else ''), 1)
     # An absent or zero line budget keeps the zero-initialized maximum and omits the assignment, so
     # packages without line queries keep their wrapper bytes.
     line_queries = interface.get('line_queries', 0)

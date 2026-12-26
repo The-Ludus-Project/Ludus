@@ -157,7 +157,8 @@
         "visibility_queries": 8,
         "scene_query_providers": [
           "TriangleBvh",
-          "Analytic"
+          "Analytic",
+          "Field"
         ]
       }
     }

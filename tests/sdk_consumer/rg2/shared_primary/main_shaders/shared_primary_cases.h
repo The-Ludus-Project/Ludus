@@ -11,6 +11,8 @@
 //   front_quad opaque mesh quad at x = [-0.4, 0.4], y = 2.0, z = [1.0, 1.8] — foreground to sphere
 //   offscreen  analytic sphere radius 1.2 around (-6.0, -4.0, 1.5) — off-camera mirror target and shadow caster
 //   lamp       emissive quad at z = 6.0 above the room
+//   field      rounded distance-field box around (0.4, 2.6, 1.8): partly behind mesh_front, before the sphere and the
+//              wall (issue 3686). Only the distance-field section submits it.
 
 #define SHARED_PRIMARY_WIDTH 96
 #define SHARED_PRIMARY_HEIGHT 64
@@ -38,6 +40,7 @@
 #define SHARED_PRIMARY_SOURCE_TIE_HIGH 48
 #define SHARED_PRIMARY_SOURCE_OFFSCREEN 49
 #define SHARED_PRIMARY_SOURCE_LAMP 50
+#define SHARED_PRIMARY_SOURCE_FIELD 51
 
 // Structured probe case indices (run on GPU and checked against CPU oracle and RayOnly control).
 #define SHARED_PRIMARY_CASE_MESH_FRONT 0

@@ -490,6 +490,20 @@ TEST_CASE("A scene outside the detector's model reports why and holds no field",
     }
 }
 
+TEST_CASE("A distance field leaves a detector unmeasured instead of being ignored",
+          "[renderer][virtual-detector][bounded-field]")
+{
+    DetectorBench bench;
+    MakeKnifeEdge(bench);
+    REQUIRE(renderer::ResolveVirtualDetectorSource(bench.MakeInputs()).Status == VirtualDetectorStatus::Measured);
+    renderer::BoundedField field;
+    renderer::SceneShaderInputs inputs = bench.MakeInputs();
+    inputs.Fields = {&field, 1};
+    const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(inputs);
+    CHECK(source.Status == VirtualDetectorStatus::FieldGeometry);
+    CHECK(source.LightId == 0);
+}
+
 TEST_CASE("Two lit lights leave a detector without a coherence group", "[renderer][virtual-detector]")
 {
     DetectorBench bench;

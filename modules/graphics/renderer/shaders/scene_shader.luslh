@@ -1381,6 +1381,7 @@ extern slang
         Voxel = 4,
         Plane = 3,
         HalfPlane = 5,
+        Field = 6,
     };
     enum class SceneHitCodec : uint32
     {
@@ -1390,6 +1391,7 @@ extern slang
         Voxel = 4,
         Plane = 3,
         HalfPlane = 5,
+        Field = 6,
     };
     struct ScenePrimitive
     {
@@ -1563,6 +1565,34 @@ extern slang
     };
     uint32 GetAnalyticSurfaceCount(in SceneContext scene);
     SceneAnalyticSurface GetAnalyticSurface(in SceneContext scene, in uint32 index);
+    /// Bounded distance fields (scene_field.slang), served by the "Field" scene query provider.
+    static const uint32 SCENE_REPRESENTATION_FIELD;
+    struct SceneField
+    {
+        uint32 InstanceIndex;
+        uint32x2 SourceId;
+        float32x3 OriginWorld;
+        float32x3x3 WorldToLocal;
+        float32x3x3 LocalToWorld;
+        float32x3 HalfExtentLocal;
+        float32 RadiusLocal;
+        float32 ToleranceLocal;
+        float32 UnitLengthWorld;
+        uint32 MaximumSteps;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        SceneMaterialKind MaterialKind;
+        bool IsValid;
+    };
+    struct SceneFieldSample
+    {
+        float32 DistanceLocal;
+        float32x3 GradientLocal;
+    };
+    uint32 GetSceneFieldCount(in SceneContext scene);
+    SceneField GetSceneField(in SceneContext scene, in uint32 index);
+    SceneFieldSample EvaluateSceneField(in SceneField field, in float32x3 positionLocal);
+    bool TryGetSceneFieldNormal(in SceneField field, in float32x3 positionLocal, out float32x3 outNormalLocal);
     /// The virtual detector (scene_detector.slang) and the unbounded edges it measures. The guide "Measure a field on a
     /// virtual detector" in render-graph-authoring.md owns the model and its limits.
     /// The edge line of an opaque half-plane (wave_utd_edge.slang): a point, unit tangent and unit direction into the
@@ -1606,6 +1636,7 @@ extern slang
         NearEdge = 10,
         PhasePrecision = 11,
         QueryFailure = 12,
+        FieldGeometry = 13,
     };
     /// The scene's virtual detector. Lengths are in metres; the axes are unit vectors.
     struct SceneDetector

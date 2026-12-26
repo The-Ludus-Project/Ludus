@@ -752,7 +752,8 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         (inoutJob.AnalyticSurfaces.IsEmpty() == false
              ? sizeof(uint32) + inoutJob.AnalyticSurfaces.GetSize() * FINGERPRINT_ANALYTIC_BYTES
              : 0) +
-        inoutJob.VoxelWords.GetSize() * sizeof(math::Vector4) + FINGERPRINT_ENVIRONMENT_BYTES +
+        (inoutJob.VoxelWords.GetSize() + inoutJob.FieldWords.GetSize()) * sizeof(math::Vector4) +
+        FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
         GetMediumFingerprintBytes(inoutJob.Medium) + GetReferenceSkyFingerprintBytes(inoutJob.Sky);
     for (usize i = 0; i < inoutJob.Scene.InstanceCount; ++i)
@@ -985,12 +986,15 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         }
         vector(analytic.Surface.ShapeToWorld.Translation);
     }
-    for (const math::Vector4 packed : inoutJob.VoxelWords)
+    for (const Array<math::Vector4>* const words : {&inoutJob.VoxelWords, &inoutJob.FieldWords})
     {
-        scalar(packed.X);
-        scalar(packed.Y);
-        scalar(packed.Z);
-        scalar(packed.W);
+        for (const math::Vector4 packed : *words)
+        {
+            scalar(packed.X);
+            scalar(packed.Y);
+            scalar(packed.Z);
+            scalar(packed.W);
+        }
     }
     vector(inoutJob.Description.Environment);
     if (inoutJob.Description.EnvironmentCoherenceWidthMeters != 0)

@@ -409,6 +409,11 @@ VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inpu
         source.Status = VirtualDetectorStatus::VoxelGeometry;
         return source;
     }
+    if (inputs.Fields.IsEmpty() == false)
+    {
+        source.Status = VirtualDetectorStatus::FieldGeometry;
+        return source;
+    }
     usize halfPlanes = 0;
     for (const AnalyticSurface& surface : inputs.AnalyticSurfaces)
     {
@@ -527,6 +532,8 @@ const char* DescribeVirtualDetectorStatus(VirtualDetectorStatus status) noexcept
             return "The scene has more than four half-planes. Remove half-planes.";
         case VirtualDetectorStatus::VoxelGeometry:
             return "The detector does not test voxel grids. Remove them from the measured scene.";
+        case VirtualDetectorStatus::FieldGeometry:
+            return "The detector does not test distance fields. Remove them from the measured scene.";
         case VirtualDetectorStatus::UnmodelledGeometry:
             return "A mesh, sphere or plane without a diffraction model blocks a path. Move it out of the paths, or "
                    "let "

@@ -415,6 +415,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_query.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_analytic.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_field.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_visibility.slang"
@@ -469,6 +470,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/atmosphere.component.json"
@@ -2409,6 +2411,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${mixed_geometry_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_MIXED_GEOMETRY_FIXTURE=\"${editor_mixed_geometry_RUNTIME_PACKAGE}\"")
+        # The same graph after Declare Used Roles: its Scene states the classes that the ray pass serves.
+        set(mixed_declared_staged "${CMAKE_CURRENT_BINARY_DIR}/mixed-geometry-declared-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/mixed_geometry" "${mixed_declared_staged}")
+        file(READ "${mixed_declared_staged}/main.lurender.json" mixed_declared_graph)
+        set(mixed_classes "[\"Opaque\", \"Analytic\", \"Voxel\", \"Field\"]")
+        string(REPLACE "\"kind\": \"Scene\""
+            "\"kind\": \"Scene\", \"domains\": {\"receiver\": ${mixed_classes}, \"blocker\": ${mixed_classes}}"
+            mixed_declared_graph "${mixed_declared_graph}")
+        file(WRITE "${mixed_declared_staged}/main.lurender.json" "${mixed_declared_graph}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_mixed_geometry_declared
+            MANIFEST "${mixed_declared_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_MIXED_GEOMETRY_DECLARED_FIXTURE=\"${editor_mixed_geometry_declared_RUNTIME_PACKAGE}\"")
         # The World's virtual detector, measured by its graph and compared in the Detector tab (#3689).
         set(virtual_detector_staged "${CMAKE_CURRENT_BINARY_DIR}/virtual-detector-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector" "${virtual_detector_staged}")
