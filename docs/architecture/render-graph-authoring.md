@@ -77,6 +77,129 @@ his context-stack traversal is not our resource-hazard graph. The
 [follow-up review](renderer-systems-gems-review.md#render-graph-and-shader-authoring-follow-up)
 records source evidence and explicit departures.
 
+## CPU execution of a graph
+
+[Roadmap #3947](https://github.com/The-Ludus-Project/Ludus/issues/3947) covers ordinary rendering,
+headless jobs and debugging. This is the proposed execution contract. Only the
+[compiler probe](../development/tools/shader-probe.md#cpu-shader-execution) is available today.
+There is no CPU device selector in the shipping player, CLI or Editor yet.
+
+### One graph across devices
+
+Every supported device that meets the selected configuration's requirements must execute
+the same graph, stage sources, settings and resource contracts. A caller chooses a device
+outside the asset. A graph never names a CPU replacement function. Native binary64 can
+make a wave calculation practical on a machine whose GPU lacks it. Both the precision
+and the algorithm still come from the shader. Replacing binary64 with two floats, changing
+a reduction order specified by the program or switching devices silently is invalid.
+
+Start with one executor for the whole configuration. Share the immutable plan, frozen
+World extraction, camera, query budgets, sample addresses and output declarations.
+The GPU executor retains its RHI commands. The CPU executor consumes the same ordered
+passes with host-owned storage, without bootstrapping a graphics device. Both paths must
+also implement the built-ins between programmable stages. A headless caller can read the
+outputs without presentation. An Editor display upload is a separate consumer.
+
+### Compiler choice
+
+Keep the [typed LUSL front end](shading-language.md#compiler-architecture) and existing Slang
+modules. At the offline build boundary, branch on the requested artifact **before** GPU
+profile validation, using the same source snapshot, include closure, manifest schemas,
+settings and selected programs. Split GPU-specific checks out of
+`render_graph_build.prepare_sources` before admitting a CPU package. Avoid compiling
+unused drafts or demanding compilation for a GPU the caller will never use.
+
+| Route | Decision and test that could change it |
+| --- | --- |
+| Slang compute ABI via `host-callable` | First choice for testing execution. The pinned compiler exports workgroup-range functions and target reflection for both languages. Start offline packaging experiments with `shader-sharedlib` and the same checked ABI. Qualify dependencies on each OS before shipping. |
+| Slang-generated C++ | Keep as an offline option for native debugging and compiler control. It shares Slang's shader semantics and limitations. Qualify prelude headers, flags and source mapping with the pinned host compiler before selecting it. |
+| Emit C++ from typed LUSL IR | Revisit if required group operations remain unavailable. Demonstrate ordered evaluation, signed wrapping, masked shifts, bounds checks, diagnostics and interoperation with existing Slang modules before adopting a second emitter. Similar syntax alone does not supply these semantics. |
+| SPIR-V then translate | Do not require this round trip. GPU resource layouts and stage built-ins would still need translation. SPIRV-Cross marks its C++ backend deprecated. Reconsider a maintained translator if it demonstrates correct synchronization and both fixture languages at comparable build cost. |
+
+Thanks to the Slang contributors, [*Slang CPU Target Support*, v2026.1.2](https://github.com/shader-slang/slang/blob/v2026.1.2/docs/cpu-target.md)
+(Features, Limitations, Host callable and the compute invocation ABI), for the range
+dispatch and target-layout model. Thanks to the Khronos Group,
+[*SPIRV-Cross*, Features](https://github.com/KhronosGroup/SPIRV-Cross/blob/2275d0efc4f2fa46851035d9d3c67c105bc8b99e/README.md#features), for
+documenting the status of C++ output. The shader compiler supplies neither a software
+rasterizer nor the graph scheduler.
+
+### Admission and native boundary
+
+1. Resolve the requested configuration and derive per-node operations, limits and precision
+   from declared requirements and reachable shader use. Match semantics, not language
+   keywords in unused functions. Check every pass and built-in before any work starts.
+   A portable ray query can use equivalent software traversal. A hardware-only query
+   cannot. Report configuration, node, program and mapped source, required and available
+   capability or limit, and a repair such as selecting a capable device. Track missing
+   baseline operations as implementation gaps.
+2. Include the source and settings digests, compiler and prelude identities, adapter
+   version, optimization and floating-point flags, host OS, architecture, ISA and ABI
+   in the artifact key. Keep the portable plan separate from executable bytes. Reject
+   mismatched targets, symbols, versions and layout digests. Compile only in a trusted
+   build. Native shader code has the authority of the host process. A matching hash
+   does not establish trust. Never load executable bytes from an arbitrary graph or
+   project cache. Require trusted application linkage or authenticated deployment and
+   isolate authoring execution from the Editor. Establish that boundary before opening
+   execution to user inputs.
+3. Ludus owns a versioned dispatch record with fixed-width group bounds, typed resource
+   indices, access, counts, strides and byte extents. A private adapter resolves leased
+   resources into Slang's reflected globals and entry parameters. The native call takes
+   half-open XYZ group ranges, entry parameters and globals. Structured buffers carry
+   a pointer and element count, constant buffers a pointer to host-layout data. Validate
+   field offsets, scalar types, alignment, array stride and access independently of GPU
+   reflection. Repack by field where necessary. No serialized pointers, exceptions,
+   standard-library objects or compiler types cross the Ludus boundary.
+4. Check dimension products, byte ranges, binding counts, scratch, history and peak live
+   storage against explicit budgets before allocation. Own color, depth, sampled and
+   storage textures with format, row and slice pitch, mip range and sample count.
+   Implement sampler filtering, addressing, LOD and format conversion according to the
+   graph contract. Preserve read-only scene views for the dispatch lifetime. Validation
+   of bindings alone does not bound shader indexing. Require checked accesses and
+   propagated failures for authoring, including raw Slang.
+
+### Execution and publication
+
+- **Compute.** Start with a deterministic single-worker reference schedule. Split independent
+  group ranges into FoundationThreading jobs. Keep scratch private to each group.
+  A barrier requires all participating lanes to reach a phase before any can continue.
+  A serial loop over whole invocations or a fence between jobs cannot emulate it.
+  Require a verified phased lowering with live lane state or reject before dispatch.
+  Preserve the specified atomic scope and ordering. Test tail groups and multiple workers.
+- **Raster.** Wrap the ordinary vertex and fragment functions as callable kernels. Run
+  vertices, clip in homogeneous space, transform to the selected viewport, bin triangles
+  in draw order and give each tile one writer. Apply winding, culling, top-left coverage,
+  perspective and flat interpolation, depth and blend state. Preserve fragment discard
+  and depth semantics. Use 2×2 quads including helper lanes for derivatives and implicit
+  LOD, or reject these operations while unavailable. Passing stage tests alone proves
+  neither coverage nor interpolation.
+- **Scene compute and rays.** Bind the same frozen scene records. Dispatch the existing
+  launch, intersection, miss, visibility and shading logic with ComputeBvh or TriangleLoop
+  as permitted. Preserve failures and query limits. Record traversal and device in evidence.
+- **Frames.** Join producers before consumers and reuse storage only after the final reader.
+  Implement operations such as Accumulate and ToneMap with the specified formats. Stage
+  next-frame writes separately from committed history. Cancel between bounded chunks,
+  join jobs before releasing leases, and publish history and outputs together only on
+  success. Preserve the previous drawable on failure. Respect reset and resize semantics.
+
+### Acceptance and delivery
+
+[CPU1](https://github.com/The-Ludus-Project/Ludus/issues/4170) tests compilation.
+[CPU2](https://github.com/The-Ludus-Project/Ludus/issues/4171) owns admission and artifacts.
+[CPU3](https://github.com/The-Ludus-Project/Ludus/issues/4172) supplies dispatch and resources
+for [raster](https://github.com/The-Ludus-Project/Ludus/issues/4173) and
+[scene queries](https://github.com/The-Ludus-Project/Ludus/issues/4174).
+[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
+installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
+and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
+exercise that same operation.
+
+Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
+depth, ray results, history and final outputs. Specify edge masks and error bounds before
+comparison. Check native binary64 with values that lose information at binary32 and verify
+rejection on incompatible targets. Record matched timing and
+[physical backend evidence](../development/gpu-coverage-ledger.md) separately.
+An executor running the same shader cannot replace the independent CPU reference path tracer.
+
 ## Owners and representations
 
 | Owner | Responsibility | Boundary |
