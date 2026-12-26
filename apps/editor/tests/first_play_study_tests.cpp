@@ -1,5 +1,6 @@
 // First-Play walkthroughs, docs/architecture/playable-world-workflow.md#first-play-fixture-world.
 // The optional reference and the controlled preparation delay live only in the study harness.
+#include "design_tokens.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
@@ -32,6 +33,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -60,18 +62,21 @@ ControlsTrial AddControlsTrial(PlayProgressNotice& inoutNotice)
 {
     QWidget* panel = new QWidget(&inoutNotice);
     QVBoxLayout* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(design::SPACING_SMALL, 0, 0, 0);
     QPushButton* toggle = new QPushButton("Controls"_L1, panel);
     toggle->setCheckable(true);
     toggle->setFocusPolicy(Qt::NoFocus);
     QLabel* reference = new QLabel(panel);
     reference->setWordWrap(true);
     reference->hide();
-    layout->addWidget(toggle);
+    layout->addWidget(toggle, 0, Qt::AlignLeft);
     layout->addWidget(reference);
     QAction* action = inoutNotice.addWidget(panel);
     action->setVisible(false);
-    QObject::connect(toggle, &QPushButton::toggled, reference, &QLabel::setVisible);
+    QObject::connect(toggle, &QPushButton::toggled, reference, [toggle, reference](bool isOpen) {
+        toggle->setText(isOpen == true ? "Hide controls"_L1 : "Controls"_L1);
+        reference->setVisible(isOpen);
+    });
     QObject::connect(&inoutNotice,
                      &PlayProgressNotice::StageShown,
                      panel,
@@ -83,6 +88,8 @@ ControlsTrial AddControlsTrial(PlayProgressNotice& inoutNotice)
                              toggle->setChecked(false);
                          }
                          reference->setText(DescribePlayControls(isInViewport));
+                         // Toolbar actions relayout on a later event. Retire the button at handoff itself.
+                         toggle->setVisible(isStarting);
                          action->setVisible(isStarting);
                      });
     return {toggle, reference};
@@ -255,7 +262,7 @@ void CheckFirstMovement(WorldWorkspace& inoutWorld, const QTemporaryDir& tools)
 #endif
 } // namespace
 
-TEST_CASE("Optional first-Play controls leave Cancel, notes and the first movement key available",
+TEST_CASE("Optional first-Play controls leave Cancel and notes available and close on handoff",
           "[editor][play][first-play-study]")
 {
     QWidget host;
@@ -271,7 +278,7 @@ TEST_CASE("Optional first-Play controls leave Cancel, notes and the first moveme
     for (bool isInViewport : {true, false})
     {
         notice.ShowStage(PlayProgressStage::PreparingWorld, "first-play"_L1, "Entrance"_L1, isInViewport);
-        notice.SetNote("Engine Raster leaves a component out."_L1);
+        notice.SetNote({});
         REQUIRE(QTest::qWaitFor([&] { return trial.Toggle->isVisible(); }) == true);
         CHECK(trial.Toggle->isChecked() == false);
         CHECK(trial.Toggle->focusPolicy() == Qt::NoFocus);
@@ -280,6 +287,14 @@ TEST_CASE("Optional first-Play controls leave Cancel, notes and the first moveme
         CHECK(trial.Reference->text().contains("WASD"_L1) == true);
         CHECK(trial.Reference->text().contains("Space"_L1) == true);
         CHECK(trial.Reference->text().contains("Enter"_L1) == (isInViewport == false));
+        QApplication::processEvents();
+        const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+        if (captures.isEmpty() == false && isInViewport == true)
+        {
+            REQUIRE(notice.grab().save(captures + "-first-play-controls.png"_L1) == true);
+        }
+        notice.SetNote("Engine Raster leaves a component out."_L1);
+        QApplication::processEvents();
         CHECK(notice.GetNote() == "Engine Raster leaves a component out."_L1);
         CHECK(stopOrNull->text() == "Cancel"_L1);
         CHECK(host.childAt(stopOrNull->mapTo(&host, stopOrNull->rect().center())) == stopOrNull);
@@ -289,9 +304,10 @@ TEST_CASE("Optional first-Play controls leave Cancel, notes and the first moveme
         notice.ShowStage(PlayProgressStage::Hidden, {}, {}, isInViewport);
         CHECK(trial.Toggle->isChecked() == false);
         notice.ShowStage(PlayProgressStage::PreparingWorld, "first-play"_L1, "Entrance"_L1, isInViewport);
-        trial.Toggle->click();
+        REQUIRE(QTest::qWaitFor([&] { return trial.Toggle->isVisible(); }) == true);
+        QTest::mouseClick(trial.Toggle, Qt::LeftButton);
         notice.ShowStage(PlayProgressStage::WaitingForFirstFrame, "first-play"_L1, {}, isInViewport);
-        CHECK(trial.Reference->isVisible() == true);
+        CHECK(QTest::qWaitFor([&] { return trial.Reference->isVisible(); }) == true);
         notice.ShowStage(PlayProgressStage::Controllable, "first-play"_L1, {}, isInViewport);
         CHECK(trial.Toggle->isVisible() == false);
         CHECK(trial.Reference->isVisible() == false);
@@ -587,7 +603,8 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         finishWalk(); // Warm Play needs no action on Controls.
 
         startSlow();
-        trial.Toggle->click();
+        REQUIRE(QTest::qWaitFor([&] { return trial.Toggle->isVisible(); }) == true);
+        QTest::mouseClick(trial.Toggle, Qt::LeftButton);
         REQUIRE(trial.Reference->isVisible() == true);
         QTest::mouseClick(stopOrNull, Qt::LeftButton);
         checkRestored(beforeEditPlay, "gate"_L1);
@@ -599,7 +616,8 @@ StartingView RunFirstPlay(bool shouldInterrupt, const QString& variant = {})
         WriteBytes(tools.filePath("fail"_L1), {});
         playOrNull->trigger();
         REQUIRE(QTest::qWaitFor([&] { return QFileInfo::exists(preparing); }, WAIT_MILLISECONDS) == true);
-        trial.Toggle->click();
+        REQUIRE(QTest::qWaitFor([&] { return trial.Toggle->isVisible(); }) == true);
+        QTest::mouseClick(trial.Toggle, Qt::LeftButton);
         REQUIRE(trial.Reference->isVisible() == true);
         checkRestored(beforeEditPlay, "gate"_L1);
         CHECK(controller.State().Result.Kind == Outcome::Failed);
