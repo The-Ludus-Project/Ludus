@@ -1,4 +1,5 @@
 #include "internal/environment_graph.h"
+#include "design_tokens.h"
 
 #include "internal/biome_files.h"
 
@@ -43,7 +44,7 @@ using foundation::usize;
 
 constexpr int WINDOW_WIDTH = 1160;
 constexpr int WINDOW_HEIGHT = 760;
-constexpr int MARGIN = 22;
+constexpr int MARGIN = design::SPACING_EXTRA_LARGE;
 constexpr int COLUMN_GAP = 96;
 constexpr int CANVAS_SPACE = 400;
 constexpr int RULE_WIDTH = 382;
@@ -179,7 +180,7 @@ QVBoxLayout* EnvironmentCanvas::makeNode(const NodeLabel& label)
     QFont font = header->font();
     font.setBold(true);
     header->setFont(font);
-    header->setMargin(PORT_RADIUS);
+    header->setMargin(design::SPACING_EXTRA_SMALL);
     layout->addWidget(header);
     mOutputs.insert(label.Key, header);
     return layout;
