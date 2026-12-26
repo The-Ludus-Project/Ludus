@@ -9052,7 +9052,7 @@ viewport. Hiding overlays or the Scripts view does not stop a script.
 | Disabled node | The attachment stays and names the node | Enable the node, or **Rebind…** |
 | Missing source file | The attachment stays | **Choose Another Source…** |
 | Compile error | The line is marked and the accepted version keeps running | **Go to Problem** |
-| Callback edited elsewhere while you edit it | Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |
+| Callback edited elsewhere while you edit it | The Editor finds the change at once or when you return to it, and Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |
 | Value outside the input's range | The authored value draws | Write a value in the range that the message names |
 | Failed shader build | The last good graph keeps drawing with its script values | Repair the shader |
 

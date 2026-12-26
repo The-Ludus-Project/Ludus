@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -115,6 +116,13 @@ RenderScriptController::RenderScriptController(const ToolingPaths& tooling,
     connect(&mWatcher, &QFileSystemWatcher::fileChanged, this, [this]() {
         static_cast<void>(mSources.RefreshFromDisk());
         Refresh();
+    });
+    // A busy system can drop a file event, so files edited elsewhere are read again when the author comes back.
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive)
+        {
+            static_cast<void>(mSources.RefreshFromDisk());
+        }
     });
 #endif
 }

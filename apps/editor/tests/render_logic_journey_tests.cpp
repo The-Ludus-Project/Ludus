@@ -511,6 +511,8 @@ TEST_CASE("Clean project: an exposure follows a World light without handwritten 
     type("--!strict\n-- mine\napi.WriteFloat32(1, event.Inputs[1] * event.Inputs[2])\n");
     REQUIRE(journey.Settle() == true);
     WriteFixture(source, "--!strict\n-- theirs\napi.WriteFloat32(1, 1)\n");
+    // The author comes back from the other program, which also covers a file event that a busy system dropped.
+    Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationActive);
     REQUIRE(journey.WaitFor([&journey]() {
         return journey.GetScripts().GetSources().HasConflict(QStringLiteral("scripts/render/scale_light.luau"));
     }) == true);

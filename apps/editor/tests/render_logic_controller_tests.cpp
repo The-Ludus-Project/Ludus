@@ -5,6 +5,8 @@
 #include "internal/render_logic_catalog.h"
 #include "render_script_fixture.h"
 
+#include <QGuiApplication>
+
 namespace ludus::editor
 {
 #if defined(Q_OS_UNIX)
@@ -364,6 +366,20 @@ TEST_CASE("A sensor sum is published for its render, and a replay changes nothin
     other.Target.Path = WORLD_B;
     project.Controller.SetContext(other);
     CHECK(logic.GetVariable(POWER).Text != QStringLiteral("7"));
+}
+
+TEST_CASE("Coming back to the Editor finds a callback that was edited elsewhere", "[editor][render-logic]")
+{
+    LogicProject project;
+    project.AddExposureDriver();
+    const QString path = QStringLiteral("scripts/render/%1.luau").arg(SCALE);
+    project.Type(SCALE, "--!strict\n-- mine\napi.WriteFloat32(1, event.Inputs[1])\n");
+    WriteFixture(project.Folder.filePath(path), "--!strict\n-- theirs\napi.WriteFloat32(1, 1)\n");
+    CHECK(project.Controller.GetSources().HasConflict(path) == false);
+    // No file event is delivered before the check, as when the system drops it.
+    Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+    CHECK(project.Controller.GetSources().HasConflict(path) == true);
+    CHECK(project.Controller.GetSources().FindOrNull(path)->GetDraft().contains("mine") == true);
 }
 
 TEST_CASE("The first event of an idle rebuilt graph reads the image that is already shown", "[editor][render-logic]")
