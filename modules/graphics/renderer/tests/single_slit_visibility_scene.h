@@ -604,7 +604,7 @@ struct SingleSlitOracleResult final
     };
 
     evaluateEdge(SINGLE_SLIT_SOURCE_LEFT_SCREEN,
-                 -SINGLE_SLIT_HALF_OPENING_WORLD,
+                 -static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
                  result.LeftMakeStatus,
                  result.IsLeftDiffracting,
                  result.LeftField,
@@ -612,7 +612,7 @@ struct SingleSlitOracleResult final
                  result.LeftIncidentQuery,
                  result.LeftSensorQuery);
     evaluateEdge(SINGLE_SLIT_SOURCE_RIGHT_SCREEN,
-                 SINGLE_SLIT_HALF_OPENING_WORLD,
+                 static_cast<foundation::float32>(SINGLE_SLIT_HALF_OPENING_WORLD),
                  result.RightMakeStatus,
                  result.IsRightDiffracting,
                  result.RightField,
