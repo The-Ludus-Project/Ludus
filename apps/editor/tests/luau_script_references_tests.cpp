@@ -525,8 +525,8 @@ TEST_CASE("Used By lists Worlds and Luau scripts for catalog assets and scripts 
     QSignalSpy scriptOpened(&service, &WorldReferenceService::ScriptOpenRequested);
     REQUIRE(usagesWindow.ActivateResult(1) == true);
     REQUIRE(scriptOpened.size() == 1);
-    CHECK(scriptOpened.at(0).at(1).toString() == QStringLiteral("0000000000000102"));
-    CHECK(scriptOpened.at(0).at(2).toInt() == 3);
+    CHECK(scriptOpened.at(0).at(0).toString() == QStringLiteral("0000000000000102"));
+    CHECK(scriptOpened.at(0).at(1).toInt() == 3);
 
     // Used By from the script caret on an entity reference lists scripts naming that entity.
     CodeEditor* scriptEditor = scripts.findChild<CodeEditor*>(QStringLiteral("scriptText"));

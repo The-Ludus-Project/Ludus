@@ -193,9 +193,8 @@ Q_SIGNALS:
     void ContentRevealed();
     /// Open project file `path` as text at one-based `line` and `column`.
     void FileOpenRequested(const QString& path, foundation::int32 line, foundation::int32 column);
-    /// Open behavior script `path` (program `asset`) in Scripts at one-based `line` and `column`.
-    void
-    ScriptOpenRequested(const QString& path, const QString& asset, foundation::int32 line, foundation::int32 column);
+    /// Open behavior script program `asset` in Scripts at one-based `line` and `column`.
+    void ScriptOpenRequested(const QString& asset, foundation::int32 line, foundation::int32 column);
 
 private:
     void loadSchema();

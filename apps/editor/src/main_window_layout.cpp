@@ -556,8 +556,7 @@ void MainWindow::BuildUi()
     connect(mWorldReferences,
             &WorldReferenceService::ScriptOpenRequested,
             this,
-            [this](const QString& path, const QString& asset, foundation::int32 line, foundation::int32 column) {
-                static_cast<void>(path);
+            [this](const QString& asset, foundation::int32 line, foundation::int32 column) {
                 if (Scripts_->OpenAsset(asset, line, column) == true)
                 {
                     static_cast<void>(mDocuments->OpenDocument(Scripts_));

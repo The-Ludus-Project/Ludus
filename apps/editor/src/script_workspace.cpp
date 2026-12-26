@@ -412,6 +412,7 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
     Rendering_ = false;
     OpenSelected();
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): one-based line and column match the editor's position order.
 bool ScriptWorkspace::OpenAsset(const QString& asset, int line, int column)
 {
     for (foundation::int32 index = 0; index < Assets_->count(); ++index)

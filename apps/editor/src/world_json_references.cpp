@@ -1003,7 +1003,7 @@ bool WorldReferenceService::OpenContentWorldUse(const QString& id, const Content
                              .arg(use.Field, use.WorldName, id);
             return false;
         }
-        Q_EMIT ScriptOpenRequested(use.World, use.ScriptAsset, sameOrNull->Line, sameOrNull->Column);
+        Q_EMIT ScriptOpenRequested(use.ScriptAsset, sameOrNull->Line, sameOrNull->Column);
         return true;
     }
     QString text;
