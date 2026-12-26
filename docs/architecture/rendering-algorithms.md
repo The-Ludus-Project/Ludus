@@ -405,9 +405,14 @@ Keep the existing finite scenes available throughout.
 | Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
 
 Start with one coherent point light, one wavelength, a thin absorbing mask
-and a passive planar detector. Bind the wavelength stored on the detector to the incident field
-and every path. An incompatible graph setting must identify the conflicting
-value. A soft conducting screen has a different coefficient and reference.
+and a passive planar detector. The virtual detector control stores the
+wavelength on the detector. In the proposed [World Data experiment](rendering-workflows.md#send-tagged-knife-edges-to-lusl),
+take it from the monochromatic source and record the resolved wavelength
+with the measurement. Bind it to the incident field and every path. Reject
+conflicting source, detector or graph values and name the fields to reconcile.
+For relative power use the same medium in both fields. An absolute electric
+field conversion must declare the medium's wave impedance and amplitude
+convention. A soft conducting screen has a different coefficient and reference.
 Changing that law is an explicit experiment change.
 
 Resolve query implementations at graph build time. At World preparation,
@@ -419,6 +424,24 @@ the result unresolved. The passive detector never blocks a segment.
 Preserve diagnostics for missing providers, unknown geometry, exhausted
 budgets and unsupported boundary laws. Keep the last accepted result
 identified by its revision while a replacement is pending or rejected.
+
+### Select diffraction candidates independently of blocking
+
+Use a query over all eligible boundaries or a selected subset. For the
+first project, one tagged half-plane yields one line. Keep a checked mapping
+from each row to its owning primitive and scene generation for endpoint
+visibility. Two coincident instances have different owners. Exclude only
+proved contact at the owned endpoint. Test both legs against other geometry.
+A passive plane supplies the detector frame and never joins the blocker set.
+
+For an analytic mask derive membership and oriented boundaries from the same
+parameters before tessellation. Mesh selection can later use cooked local
+adjacency and instance transforms. Preserve finite endpoints and incident
+faces, and flag ambiguous seams or unsupported topology. A stored subset
+needs stable source identities and repair on incompatible reimport. Selection
+only supplies candidates. The solver still checks the diffraction point,
+silhouette, coverage and visibility per connection. Compare any acceleration
+against exhaustive enumeration before claiming a speedup.
 
 ### One screen answers two questions
 
