@@ -447,6 +447,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     {
         RigidWorldSolver::Prepare(world);
     }
+    usize extraImpactPassCount = 0;
     const bool isSweeping = world.mContinuousBodyCount > 0;
     if (isSweeping == true)
     {
@@ -468,7 +469,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         }
         if (isSolving == true)
         {
-            RigidWorldSolver::WarmStart(world);
+            extraImpactPassCount += RigidWorldSolver::BeginSubstep(world);
         }
         if (isSolving == true || hasJoints == true)
         {
@@ -541,7 +542,8 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     }
     if (isSolving == true)
     {
-        const SolverDiagnostics residuals = RigidWorldSolver::EvaluateResiduals(world);
+        SolverDiagnostics residuals = RigidWorldSolver::EvaluateResiduals(world);
+        residuals.ExtraImpactPassCount = extraImpactPassCount;
         RigidWorldSolver::ApplyRestitution(world);
         if (CheckFault(world, result) == true)
         {
