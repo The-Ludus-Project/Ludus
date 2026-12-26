@@ -607,10 +607,25 @@ seam contributes no diffraction even if its original operand is selected.
 Reuse local intervals for a rigid screen transform. Recompute the affected
 expression when width, pitch, count or operand order changes. One selected
 entity can yield a different number of records without any tag change.
-Expose an **Enumerate Boundaries** projection in
-[World Data](https://github.com/The-Ludus-Project/Ludus/issues/4201).
-Filter candidates after evaluation. Test the direct path and both legs of
-each diffracted path against the full geometry.
+Feed [World Data extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221)
+with the evaluated boundary domain. The [double-slit binding](rendering-workflows.md#send-the-double-slit-from-csg-to-lusl)
+uses one screen as follows.
+
+| Stage | Double-slit result |
+| --- | --- |
+| Select | One tagged root. The two cutter copies are private operands. |
+| Extract | Enumerate four surviving lines in ascending local `u` with stable side and copy keys. |
+| Transform | Apply the root frame once to the point, tangent and occupied direction. Preserve local order as the screen rotates. |
+| Filter | Keep the four infinite lines or a deliberate subset. A missing capability fails a complete measurement. |
+| Pack | Map each retained line to the shared `KnifeEdgeData` record. Carry checked scene identities alongside the mapped values. |
+| Publish | Import the immutable array, active count and ownership map with the corresponding visibility generation. |
+
+Use explicit oriented lines for the first estimator. A project that prefers
+intervals or a parametric array can declare a different projection and pay
+the reconstruction cost in its shader. Neither representation changes the
+opaque region. Test the direct path and both legs of each diffracted path
+against the full geometry. Exclude only proved contact with the owning
+boundary. A stale lookup or unsupported domain cannot count as a clear ray.
 
 Freeze visibility, oriented records, checked ownership, active count and
 sensor inputs together for a render. Never mix old line positions with
