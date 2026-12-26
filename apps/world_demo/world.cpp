@@ -4,6 +4,7 @@
 #include "internal/room_catalog.h"
 #include "internal/room_scatter.h"
 
+#include <ludus/animation/status.hpp>
 #include <ludus/content/procedural/environment/scatter.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
@@ -12,6 +13,7 @@
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 
 #include <bit>
@@ -47,8 +49,8 @@ constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
 constexpr uint64 FNV_PRIME = 1099511628211ULL;
 constexpr usize BITS_PER_BYTE = 8;
 constexpr uint64 BYTE_MASK = 0xffu;
-/// Fixed tick duration the room's water advances by in Motion, in seconds.
-constexpr float64 WATER_TICK_SECONDS = 1.0 / static_cast<float64>(TICKS_PER_SECOND);
+/// Fixed simulation step shared by water and gameplay animation, in seconds.
+constexpr float64 TICK_SECONDS = 1.0 / static_cast<float64>(TICKS_PER_SECOND);
 bool Finite(Vec2 value) noexcept
 {
     return std::isfinite(value.X) && std::isfinite(value.Y);
@@ -163,6 +165,12 @@ Status GameWorld::Prepare(const Level& level,
     if (status != Status::Success)
     {
         return status;
+    }
+    const animation::AnimationStatus poseStatus = mPlayerRig.Prepare(mPlayerPose);
+    if (poseStatus != animation::AnimationStatus::Success)
+    {
+        return poseStatus == animation::AnimationStatus::OutOfMemory ? Status::AllocationFailure
+                                                                     : Status::InvalidConfiguration;
     }
     mPlayerWater = {};
     mLevel = level;
@@ -983,7 +991,7 @@ Status GameWorld::advanceWater(WaterTickProgress& outProgress) noexcept
             return status;
         }
     }
-    return mWater.Advance(WATER_TICK_SECONDS, outProgress);
+    return mWater.Advance(TICK_SECONDS, outProgress);
 }
 void GameWorld::Stage(EventKind kind, Vec2 anchor) noexcept
 {
@@ -1016,7 +1024,7 @@ Status GameWorld::Damage(EntityId entity) noexcept
     }
     return Status::Success;
 }
-Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
+Status GameWorld::applyGameplay(TickInput input, const PlayerPose& pose, Name& inoutNextLevel) noexcept
 {
     LUDUS_PROFILE_SCOPE(WorldGameplay);
     // Damage order is player intent, then stable enemy creation sequence, then addressed
@@ -1031,6 +1039,8 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
                 return Status::IdentityExhausted;
             }
             player->AttackReady = mTick + 31;
+            // The attack is radial about the post-collision player position.
+            const float32 reach = foundation::math::Length(pose.TipComponent);
             EntityId enemies[64] = {};
             usize count = 0;
             for (auto entity : mEnemies.GetOwners())
@@ -1042,8 +1052,8 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
             });
             for (usize index = 0; index < count; ++index)
             {
-                if (mRegistry.IsActive(enemies[index]) &&
-                    Distance(mTransforms.Find(mPlayer)->Current, mTransforms.Find(enemies[index])->Current) < 2)
+                if (mRegistry.IsActive(enemies[index]) == true &&
+                    Distance(mTransforms.Find(mPlayer)->Current, mTransforms.Find(enemies[index])->Current) < reach)
                 {
                     const auto status = Damage(enemies[index]);
                     if (status != Status::Success)
@@ -1104,9 +1114,9 @@ Status GameWorld::Gameplay(TickInput input, Name& nextLevel) noexcept
         if (exit != nullptr && exit->Entered == false)
         {
             exit->Entered = true;
-            if (nextLevel.View().empty())
+            if (inoutNextLevel.View().empty() == true)
             {
-                nextLevel = exit->NextLevel;
+                inoutNextLevel = exit->NextLevel;
             }
             Stage(EventKind::Exit, mTransforms.Find(entity)->Current);
         }
@@ -1410,6 +1420,17 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     Status status = advanceWater(trace.Water);
     // Required session outcomes are owned tick-local values until commit succeeds.
     Name nextLevel = mNextLevel;
+    PlayerPose pose = mPlayerPose;
+    if (status == Status::Success && mRegistry.IsActive(mPlayer) == true)
+    {
+        mPhase = Phase::PlayerPose;
+        trace.PoseResult = mPlayerRig.Advance(TICK_SECONDS, pose);
+        if (trace.PoseResult != animation::AnimationStatus::Success)
+        {
+            status = Status::InvalidConfiguration;
+        }
+        pose.Tick = trace.Tick;
+    }
     WaterSample playerWater;
     if (status == Status::Success)
     {
@@ -1419,7 +1440,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         {
             playerWater = mWater.Sample(mTransforms.Find(mPlayer)->Current);
         }
-        status = Gameplay(input, nextLevel);
+        status = applyGameplay(input, pose, nextLevel);
     }
     trace.Commands = mCommandCount;
     if (status == Status::Success)
@@ -1439,6 +1460,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         return status;
     }
     mNextLevel = nextLevel;
+    mPlayerPose = pose;
     mPlayerWater = playerWater;
     publishCommandOutcomes();
     // Optional cosmetics may be dropped, required level outcome lives in state.
@@ -1844,6 +1866,12 @@ uint64 GameWorld::GetReplayHash() const noexcept
             mix(0);
         }
     }
+    mix(mPlayerPose.Tick);
+    wide(mPlayerPose.Playback.GetTimeSeconds());
+    mix(static_cast<uint64>(mPlayerPose.Playback.GetCycle()));
+    number(mPlayerPose.TipComponent.X);
+    number(mPlayerPose.TipComponent.Y);
+    number(mPlayerPose.TipComponent.Z);
     // The water is simulation state Gameplay reads, so equal boundaries need equal fields and equal published reads.
     mix(mWater.GetWidth());
     mix(mWater.GetHeight());

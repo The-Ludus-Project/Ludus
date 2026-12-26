@@ -425,7 +425,7 @@ an editor must provide atomic source-file replacement through its own platform
 boundary.
 
 [world.h](../../apps/world_demo/internal/world.h) defines the game-owned component roster and observable
-state. [world.cpp](../../apps/world_demo/world.cpp) has the explicit BeginTick, Intent, Motion, Gameplay,
+state. [world.cpp](../../apps/world_demo/world.cpp) has the explicit BeginTick, Intent, Motion, PlayerPose, Gameplay,
 Commit and publication sequence. Add a component pool's initialization, recipe
 insertion and destruction removal together. Gameplay uses player/enemy/exit
 capabilities rather than branching on recipe kinds after construction.
@@ -492,6 +492,23 @@ its own synchronized transport. It rejects foreign worlds or mismatched tickets,
 and BeginTick sorts one bounded result batch by request ID. Superseded and destroyed
 entities reject delayed results. Reservations persist until their matching result
 or cancellation acknowledgement is consumed. This sample provides no worker pool.
+
+### Player melee pose
+
+After Motion, the active player's hand extends and retracts once per second.
+The room prepares a looping two-sample [clip and skeleton](../architecture/skeletal-animation.md)
+and both pose buffers at load time. Each fixed tick advances playback by 1/60
+second and evaluates the weapon tip, a rigid child of the hand. Gameplay uses
+the tip's distance from the component origin as the attack radius. A guard must
+be strictly inside that radius, which varies from 2 to 2.25 metres, measured
+from the player's position after collision. The attack cooldown is unchanged.
+
+`GetPlayerPose()` exposes the last committed tip, tick and playback cursor.
+Tick zero means the player has yet to produce a pose. Presentation never advances
+this clip or draws the weapon. A paused step advances it once. If evaluation
+fails, the tick faults before Gameplay and the trace records the Animation
+status in `PoseResult`. Even a later Commit failure preserves the last published
+pose. The replay hash includes the tip, tick, playback time and cycle.
 
 ### Room water
 

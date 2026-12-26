@@ -1,5 +1,8 @@
 #include "internal/world.h"
 #include "world_test_access.h"
+
+#include <ludus/animation/status.hpp>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -377,6 +380,8 @@ TEST_CASE("Commit preflight faults without publishing spawns or presentation", "
     REQUIRE(world.RunTick({}) == Status::CapacityExceeded);
     REQUIRE(world.GetTick() == 0);
     REQUIRE(world.GetPhase() == Phase::Faulted);
+    REQUIRE(world.GetPlayerPose().Tick == 0);
+    REQUIRE(world.GetPlayerPose().Playback.GetTimeSeconds() == 0);
     REQUIRE(world.GetTraceRing().back().LastPhase == Phase::Commit);
     REQUIRE(world.GetTraceRing().back().Result == Status::CapacityExceeded);
     REQUIRE(world.Registry().IsAlive(old));
@@ -612,4 +617,100 @@ TEST_CASE("World authoring decoder preserves outputs and rejects incompatible sa
     CHECK(level.Seed == originalSeed);
     REQUIRE(ReadWorldLevel(BuiltinLevel("second-room"), level).Error == LevelError::None);
     CHECK(level.Id.View() == "second-room");
+}
+
+TEST_CASE("Melee uses the current component tip and post-Motion distance", "[world-demo][animation]")
+{
+    // Closing by 0.1 m leaves the guard just beyond the resting 2 m reach. Tick one extends it by 1/120 m.
+    for (const float32 separation : {2.105F, 2.115F})
+    {
+        Level level;
+        REQUIRE(ReadLevel(ExampleLevel(), level).Error == LevelError::None);
+        level.Entities[1].Position.X = level.Entities[0].Position.X + separation;
+        GameWorld world;
+        REQUIRE(world.Prepare(level) == Status::Success);
+        while (world.IsBuilt() == false)
+        {
+            REQUIRE(world.BuildNext() == Status::Success);
+        }
+        REQUIRE(world.RunTick({ .Axis = {1, 0}, .IsPressed = true }) == Status::Success);
+        const PlayerPose& pose = world.GetPlayerPose();
+        REQUIRE(pose.Tick == 1);
+        REQUIRE(pose.TipComponent.X == Catch::Approx(2 + 1.0 / 120));
+        const EntityId guard = world.FindAuthored("guard-a");
+        const uint32 expectedHealth = separation < 2.11F ? 1 : 2;
+        REQUIRE(world.HealthValues().Find(guard)->Current == expectedHealth);
+    }
+}
+
+TEST_CASE("Player pose matches headless ticks through catch-up, zero-tick frames and loop wrap",
+          "[world-demo][animation]")
+{
+    GameWorld headless = Build();
+    GameWorld presented = Build();
+    TickDriver driver;
+    const TickCallback callback = MakeWorldTickCallback(presented);
+    RenderFrame frame;
+    REQUIRE(driver.Advance(callback, At(0), {}) == Status::Success);
+    for (uint64 group = 0; group < 21; ++group)
+    {
+        // Every 50 ms contains a short frame without a tick and a three-tick catch-up.
+        const uint64 start = group * 50 * MILLISECOND;
+        REQUIRE(driver.Advance(callback, At(start + MILLISECOND), {}) == Status::Success);
+        REQUIRE(presented.Extract(driver.GetAlpha(), frame) == true);
+        REQUIRE(presented.GetReplayHash() == headless.GetReplayHash());
+        REQUIRE(driver.Advance(callback, At(start + 50 * MILLISECOND), {}) == Status::Success);
+        for (usize tick = 0; tick < 3; ++tick)
+        {
+            REQUIRE(headless.RunTick({}) == Status::Success);
+        }
+        REQUIRE(presented.Extract(driver.GetAlpha(), frame) == true);
+        const PlayerPose& pose = presented.GetPlayerPose();
+        REQUIRE(pose.Tick == headless.GetTick());
+        REQUIRE(pose.Playback.GetTimeSeconds() == headless.GetPlayerPose().Playback.GetTimeSeconds());
+        REQUIRE(pose.TipComponent == headless.GetPlayerPose().TipComponent);
+        REQUIRE(presented.GetReplayHash() == headless.GetReplayHash());
+    }
+    REQUIRE(presented.GetPlayerPose().Playback.GetCycle() == 1);
+    REQUIRE(presented.GetPlayerPose().TipComponent.X == Catch::Approx(2.025));
+}
+
+TEST_CASE("Paused step advances the player pose once and a failed evaluation preserves it", "[world-demo][animation]")
+{
+    GameWorld world = Build();
+    TickDriver driver;
+    const TickCallback callback = MakeWorldTickCallback(world);
+    driver.SetMode(TickMode::Paused);
+    REQUIRE(driver.Advance(callback, At(0), {}) == Status::Success);
+    REQUIRE(driver.Step(callback) == Status::Success);
+    REQUIRE(driver.GetMode() == TickMode::Paused);
+    const PlayerPose committed = world.GetPlayerPose();
+    REQUIRE(committed.Tick == 1);
+    REQUIRE(world.GetTraceRing().back().PoseResult == ludus::animation::AnimationStatus::Success);
+    REQUIRE(committed.Playback.GetTimeSeconds() == 1.0 / TICKS_PER_SECOND);
+    REQUIRE(driver.Advance(callback, At(NANOSECONDS_PER_SECOND), {}) == Status::Success);
+    REQUIRE(world.GetPlayerPose().Playback.GetTimeSeconds() == committed.Playback.GetTimeSeconds());
+
+    ludus::world_demo::internal::WorldTestAccess::InvalidateComponentPose(world);
+    REQUIRE(driver.Step(callback) == Status::InvalidConfiguration);
+    REQUIRE(driver.GetMode() == TickMode::Faulted);
+    REQUIRE(world.GetPhase() == Phase::Faulted);
+    REQUIRE(world.GetTraceRing().back().LastPhase == Phase::PlayerPose);
+    REQUIRE(world.GetTraceRing().back().PoseResult == ludus::animation::AnimationStatus::InvalidArgument);
+    REQUIRE(world.GetTick() == committed.Tick);
+    REQUIRE(world.GetPlayerPose().Tick == committed.Tick);
+    REQUIRE(world.GetPlayerPose().Playback.GetTimeSeconds() == committed.Playback.GetTimeSeconds());
+    REQUIRE(world.GetPlayerPose().TipComponent == committed.TipComponent);
+    REQUIRE(world.RunTick({}) == Status::InvalidPhase);
+}
+
+TEST_CASE("A retiring player no longer requires pose evaluation", "[world-demo][animation]")
+{
+    GameWorld world = Build();
+    REQUIRE(world.RunTick({}) == Status::Success);
+    REQUIRE(world.QueueDestroy(world.FindAuthored("player-start")) == Status::Success);
+    ludus::world_demo::internal::WorldTestAccess::InvalidateComponentPose(world);
+    REQUIRE(world.RunTick({ .IsPressed = true }) == Status::Success);
+    REQUIRE(world.GetTraceRing().back().PoseResult == ludus::animation::AnimationStatus::NotEvaluated);
+    REQUIRE(world.GetPlayerPose().Tick == 1);
 }
