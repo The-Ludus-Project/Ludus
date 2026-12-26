@@ -153,6 +153,9 @@ public:
     /// Route both World extraction surfaces through the selected project renderer.
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
     void SetProject(const QString& root, foundation::uint64 epoch);
+    [[nodiscard]] bool CreateProjectTag(const QString& id, QString& outError);
+    void ShowNewProjectTag();
+    void ShowWorldQuery();
     [[nodiscard]] bool Open(const QString& path);
     /// Open a saved sequence in the timeline, switching to its authored World if necessary.
     void OpenProjectSequence(const QString& path);

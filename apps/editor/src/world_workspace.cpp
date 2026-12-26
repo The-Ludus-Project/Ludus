@@ -1988,6 +1988,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             Changed(error);
             return;
         }
+        // Render rebuilds Add Component. Qt still walks the triggering action's
+        // menu chain after this signal, so keep it alive until dispatch returns.
+        action->setParent(this);
+        action->setObjectName({});
+        action->deleteLater();
         Render();
         Snapshot();
         Changed(isMultipleSelection == true
@@ -2122,7 +2127,7 @@ bool WorldWorkspace::loadProjectSchema(WorldDocument& inoutCandidate,
         {
             return false;
         }
-        return inoutCandidate.LoadSchema(outSchema, outError);
+        return inoutCandidate.LoadSchema(outSchema, outError, Root_);
     }
     if (Inside(path, true) == false || Read(path, outSchema, WorldDocument::MAX_SCHEMA_BYTES) == false)
     {
@@ -2130,7 +2135,7 @@ bool WorldWorkspace::loadProjectSchema(WorldDocument& inoutCandidate,
                                   "Restore a readable project schema and retry.");
         return false;
     }
-    if (inoutCandidate.LoadSchema(outSchema, outError) == false)
+    if (inoutCandidate.LoadSchema(outSchema, outError, Root_) == false)
     {
         outError = QStringLiteral("The project schema authoring/world.schema.json could not be loaded. %1 "
                                   "Restore the matching project schema from a working revision and retry.")
@@ -2327,7 +2332,8 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     QByteArray currentSchema;
     WorldDocument currentDefinition;
     if (loadProjectSchema(currentDefinition, currentSchema, error, isDemo) == false || currentSchema != schema ||
-        Inside(path, true) == false || (isLegacy == true && Inside(destination, false) == false) ||
+        currentDefinition.GetProjectTags() != candidate.GetProjectTags() || Inside(path, true) == false ||
+        (isLegacy == true && Inside(destination, false) == false) ||
         Read(path, bytes, WorldDocument::MAX_BYTES) == false)
     {
         return reportOpenFailure(
@@ -2890,7 +2896,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         WorldDocument currentDefinition;
         QByteArray currentSchema;
         if (Inside(conversion, false) == false || loadProjectSchema(currentDefinition, currentSchema, error) == false ||
-            currentSchema != ConversionSchema_ || candidate.LoadSchema(ConversionSchema_, error) == false ||
+            currentSchema != ConversionSchema_ || candidate.LoadSchema(ConversionSchema_, error, Root_) == false ||
             candidate.New(error) == false || candidate.ImportScene(Scene_->Document(), error) == false)
         {
             invalidateScene();
@@ -5413,12 +5419,21 @@ void WorldWorkspace::RenderInspector()
         delete item;
     }
     mAttachRow->hide();
+    for (QAction* action : mComponentMenu->actions())
+    {
+        if (action->menu() != nullptr)
+        {
+            action->menu()->clear();
+        }
+    }
     mComponentMenu->clear();
     if (mSelectedEntities.size() > 1)
     {
         QString summaryText = QStringLiteral("%1 entities selected. Duplicate or Delete acts on the whole selection.")
                                   .arg(mSelectedEntities.size());
-        for (const QString& component : {GetStaticColliderComponentId(), GetAlwaysLoadedComponentId()})
+        QStringList choices{GetStaticColliderComponentId(), GetAlwaysLoadedComponentId()};
+        choices.append(Document_.GetProjectTags());
+        for (const QString& component : choices)
         {
             const QStringList targets = getComponentTargets(component);
             if (targets.isEmpty() == true)
@@ -6152,7 +6167,25 @@ void WorldWorkspace::RenderInspector()
 }
 void WorldWorkspace::addComponentChoice(const QString& label, const QString& component)
 {
-    QAction* action = mComponentMenu->addAction(GetEditorIcon(GetComponentIcon(component)), label);
+    QMenu* menu = mComponentMenu;
+    QString title = label;
+    if (Document_.GetProjectTags().contains(component) == true && label.contains(QLatin1Char('.')) == true)
+    {
+        const QString group = label.section(QLatin1Char('.'), 0, 0);
+        title = label.section(QLatin1Char('.'), 1);
+        QMenu* groupOrNull = mComponentMenu->findChild<QMenu*>(QStringLiteral("worldTagGroup:") + group);
+        if (groupOrNull == nullptr)
+        {
+            groupOrNull = new QMenu(group, mComponentMenu);
+            groupOrNull->setObjectName(QStringLiteral("worldTagGroup:") + group);
+        }
+        if (mComponentMenu->actions().contains(groupOrNull->menuAction()) == false)
+        {
+            mComponentMenu->addMenu(groupOrNull);
+        }
+        menu = groupOrNull;
+    }
+    QAction* action = menu->addAction(GetEditorIcon(GetComponentIcon(component)), title);
     action->setObjectName(QStringLiteral("worldAttach:") + component);
     action->setData(component);
 }
@@ -6184,7 +6217,17 @@ void WorldWorkspace::finishComponentMenu()
     connect(search, &QLineEdit::textChanged, mComponentMenu, [choices](const QString& text) {
         for (QAction* choice : choices)
         {
-            choice->setVisible(choice->text().contains(text, Qt::CaseInsensitive) == true);
+            bool isMatch = choice->text().contains(text, Qt::CaseInsensitive);
+            if (choice->menu() != nullptr)
+            {
+                for (QAction* child : choice->menu()->actions())
+                {
+                    const bool hasTag = child->data().toString().contains(text, Qt::CaseInsensitive);
+                    child->setVisible(hasTag);
+                    isMatch = isMatch == true || hasTag == true;
+                }
+            }
+            choice->setVisible(isMatch);
         }
     });
     connect(mComponentMenu, &QMenu::aboutToShow, search, [search]() {
@@ -7623,7 +7666,7 @@ bool WorldWorkspace::Save()
     WorldDocument definition;
     QString schemaError;
     if (loadProjectSchema(definition, schema, schemaError, HasWorldDemoSchema(Document_)) == false ||
-        schema != SchemaDisk_)
+        schema != SchemaDisk_ || definition.GetProjectTags() != Document_.GetProjectTags())
     {
         Changed(QStringLiteral("The project schema changed. Save was refused; keep this world open and reconcile the "
                                "schema before retrying."));
@@ -7812,7 +7855,7 @@ bool WorldWorkspace::Recover()
     if (isSceneWorkerActive() || Dirty() || Unsaved_ || Inside(Path_, true) == false ||
         Read(Path_, current, WorldDocument::MAX_BYTES) == false || current != Disk_ ||
         loadProjectSchema(definition, schema, schemaError, HasWorldDemoSchema(Document_)) == false ||
-        schema != SchemaDisk_ ||
+        schema != SchemaDisk_ || definition.GetProjectTags() != Document_.GetProjectTags() ||
         Read(Path_ + QStringLiteral(".ludus-recovery"),
              envelope,
              WorldDocument::MAX_BYTES + MAX_RECOVERY_HEADER_BYTES) == false ||
@@ -7830,7 +7873,7 @@ bool WorldWorkspace::Recover()
     }
     WorldDocument candidate;
     QString error;
-    if (candidate.LoadSchema(SchemaDisk_, error) == false || candidate.Load(bytes, error) == false)
+    if (candidate.LoadSchema(SchemaDisk_, error, Root_) == false || candidate.Load(bytes, error) == false)
     {
         Changed(error);
         return false;

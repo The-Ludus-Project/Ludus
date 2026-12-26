@@ -73,8 +73,9 @@ The goal is to turn a knife into a slit by duplicating and moving a World
 entity, keeping the shader and its bindings unchanged. The Editor already
 [creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
 and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
-The tag creation, World Data controls, passive plane binding and active-count
-access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
+[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches)
+are available. The World Data mapping controls, passive plane binding and
+active-count access below are design targets. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
 and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
 separately. This example uses one record per half-plane.
 

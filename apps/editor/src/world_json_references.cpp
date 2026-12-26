@@ -1090,7 +1090,7 @@ void WorldReferenceService::loadSchema()
         return;
     }
     WorldDocument document;
-    if (document.LoadSchema(bytes, mSchemaProblem) == false)
+    if (document.LoadSchema(bytes, mSchemaProblem, mRoot) == false)
     {
         mSchemaPath.clear();
         return;
