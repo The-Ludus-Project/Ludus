@@ -9,6 +9,7 @@
 #include <ludus/foundation/geometry/distance.hpp>
 #include <ludus/foundation/geometry/frame.hpp>
 #include <ludus/foundation/geometry/path.hpp>
+#include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/geometry/query.hpp>
 #include <ludus/foundation/geometry/surface.hpp>
 #include <ludus/foundation/geometry/sweep.hpp>
@@ -638,4 +639,41 @@ TEST_CASE("Every surface and mesh allocation failure returns OutOfMemory and pre
     }
     REQUIRE(isEverySampleOk == true);
     REQUIRE(evaluationAllocations == 0);
+}
+
+TEST_CASE("Planar evaluation checks budgets before allocation and publishes only on success",
+          "[geometry][planar][alloc]")
+{
+    const PlanarNode strip{1, PlanarOperation::Strip, 0, 0, 0, 2};
+    PlanarConstruction input{ .Nodes = {&strip, 1}, .MaxBytes = MakeLimits().MaxPreparedBytes };
+    PlanarRegion region;
+    GeometryStatus status = GeometryStatus::Success;
+    usize allocations = 0;
+    {
+        const CountingScope scope(0);
+        status = TryEvaluatePlanarRegion(input, region);
+        allocations = gAllocationCount;
+    }
+    REQUIRE(status == GeometryStatus::Success);
+    REQUIRE(allocations > 0);
+    const PlanarBoundary* original = region.Boundaries.GetData();
+    REQUIRE(original != nullptr);
+    for (usize failure = 1; failure <= allocations; ++failure)
+    {
+        {
+            const CountingScope scope(failure);
+            status = TryEvaluatePlanarRegion(input, region);
+        }
+        REQUIRE(status == GeometryStatus::OutOfMemory);
+        REQUIRE(region.Boundaries.GetData() == original);
+    }
+    input.MaxBytes = region.RequiredBytes - 1;
+    {
+        const CountingScope scope(0);
+        status = TryEvaluatePlanarRegion(input, region);
+        allocations = gAllocationCount;
+    }
+    REQUIRE(status == GeometryStatus::BudgetExceeded);
+    REQUIRE(allocations == 0);
+    CHECK(region.Boundaries.GetData() == original);
 }

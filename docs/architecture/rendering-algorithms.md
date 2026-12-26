@@ -551,7 +551,10 @@ independently after the same simple scenes pass.
 
 ## Planar CSG for slit screens
 
-**Proposed in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).**
+[FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
+in plane coordinates. World persistence, viewport editing, provider integration
+and bounded contours remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
+
 The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
 uses constructive solid geometry (CSG) operations on regions of a common
 supporting plane. The result is a zero-thickness surface. Subtracting a
