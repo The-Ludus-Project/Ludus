@@ -1,147 +1,162 @@
 # Engine loop overview
 
-Status: Overview and architecture assessment of the implemented runtime loops,
-read from `develop` at `46f03beb7` on 2026-11-18. The ordering and timing
-contracts stay with their owners; this page maps how executables compose them
-and records where the implementation has drifted from those contracts.
-The [subsystem inventory](#what-drives-each-subsystem) was refreshed for
-[#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786).
+This page maps the loop each executable runs, the order of one iteration
+and the module that owns each step. The [assessment](#architecture-assessment)
+keeps the findings from `46f03beb7` (2026-11-18) and distinguishes implemented
+changes from proposals. The current map is a source review of `afaf9a20e`.
+The linked fixtures describe their coverage. This review did not run them.
 
-Read this page to answer three questions: which loop runs a given executable,
-what happens in one iteration and in which order, and which engine module owns
-each step. The detailed contracts are in
-[frame and tick updates](frame-update.md), [high-resolution time](high-resolution-time.md#native-frame-pacing),
-[module startup and shutdown](module-lifecycle.md), the
-[game host and live reload](project-live-reload.md) and the
+The ordering and timing contracts live in [frame and tick updates](frame-update.md),
+[high-resolution time](high-resolution-time.md#native-frame-pacing),
+[module startup and shutdown](module-lifecycle.md),
+[game host and live reload](project-live-reload.md) and
 [renderer systems](renderer-systems.md).
 
 ## No single engine-owned loop
 
-Ludus does not ship a `Engine::Run()` that owns the frame. Each executable is a
-composition root that calls engine modules in an order it writes as ordinary
-code. This is deliberate: [frame-update.md](frame-update.md) makes call sites the
-authoritative phase order, with no reflection, per-entity virtual callbacks or
-registered update lists. The engine supplies the building blocks:
+Each executable chooses its loop. Native game modules share GameHost's
+schedule. World Demo, the first-person player and smoke compose engine
+services directly. Under the [frame and tick contract](frame-update.md),
+ordinary function calls define phase order.
 
 | Step | Engine owner | Building block |
 | --- | --- | --- |
 | Wait for the next frame start | `Ludus::PlatformPacing` | `platform::LoopPacing`, `FramePacer`, `PacingClock` ([frame_pacing.h](../../modules/platform/include/ludus/platform/frame_pacing.h)) |
 | Pump window and browser events | `Ludus::Platform` | `Window::HandleEvent`, `PollBrowserInput`, keyboard sinks |
 | Close one input step | `Ludus::Input` | `InputSystem::ConsumeStep`, `GetAction` ([actions.h](../../modules/input/include/ludus/input/actions.h)) |
-| Read one timestamp and clamp it | `Ludus::FoundationTime` | `time::Now`, `FrameClock::Sample` ([timers.hpp](../../modules/foundation/time/include/ludus/foundation/time/timers.hpp)) |
+| Sample a timestamp and clamp elapsed time | `Ludus::FoundationTime` | `time::Now`, `FrameClock::Sample` ([timers.hpp](../../modules/foundation/time/include/ludus/foundation/time/timers.hpp)) |
+| Distribute input and run bounded fixed ticks | `Ludus::GameplayWorld` | `InputBridge`, `TickDriver`, game-supplied `TickCallback` ([tick_driver.h](../../modules/gameplay/world/include/ludus/gameplay/world/tick_driver.h)) |
 | Store entities and components | `Ludus::GameplayWorld` | `EntityRegistry`, `ComponentPool` |
 | Open, record and present a frame | `Ludus::Rhi` | Global session (`rhi::Start`, `SetFrameTarget`, `BeginFrameStatus`, `EndFrameStatus`) or explicit device (`DeviceHandle`, `SurfaceHandle`) |
 | Draw a world snapshot | `Ludus::Renderer` | Viewport raster and render-graph paths |
 
-The fixed-step accumulator, the gameplay input bridge, the level session and
-the module lifecycle runner are **not** in this list: today they exist only
-inside sample applications. See [the assessment](#architecture-assessment).
+World Demo owns its level session and gameplay phases. The
+[lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) remains
+private to smoke.
 
 ## One frame in the reference order
 
-The [world reference](../examples/world-demo.md) is the only loop that
-implements the complete [frame-update](frame-update.md) contract. Its native
-iteration is `Application::Frame` followed by `Application::Pace`
-([application.cpp](../../apps/world_demo/application.cpp)):
+[World Demo](../examples/world-demo.md) is the reference for the
+[bounded fixed-step policy](frame-update.md#time-and-frame-ownership).
+Its native iteration is `Application::Frame` followed by `Application::Pace`
+([application.cpp](../../apps/world_demo/application.cpp)).
 
 ```mermaid
 flowchart TD
     Pump[Pump window events] --> Visible[Report window visibility to pacing]
-    Visible --> Now[Read the frame's one timestamp]
-    Now --> Load[Poll level load; activate a ready level at the boundary]
+    Visible --> Now[Read the simulation timestamp]
+    Now --> Load[Poll level load and apply flow transitions]
     Load --> Device{RHI device ready}
     Device -->|Pending| Done
-    Device -->|Ready| Prepare[Prepare renderer; read window or canvas state]
-    Prepare --> Input[Close the input step and read actions]
-    Input --> UI[UI edges: pause, step, reload]
-    UI --> Advance[TickDriver.Advance: clamp, accumulate, run up to 4 fixed ticks]
-    Advance --> Extract[Extract RenderFrame with interpolation alpha]
-    Extract --> Outbox[Deliver and consume the presentation outbox]
-    Outbox --> Render[Update renderer, set frame target, present]
-    Render --> Done[End frame]
-    Done --> Pace[Pace: swapchain, idle, cap or hidden rate]
+    Device -->|Ready| Prepare[Prepare renderer and read window or canvas state]
+    Prepare --> Ready{Renderer and World ready}
+    Ready -->|No| Done
+    Ready -->|Yes| Input[Close the input step and read actions]
+    Input --> UI[Apply UI requests and any paused step]
+    UI --> Advance[Advance up to four fixed ticks]
+    Advance --> Extract[Extract presentation or retain the previous frame]
+    Extract --> Outbox[Service optional cues and drain events]
+    Outbox --> Render[Service live graph if enabled and prepare rendering]
+    Render --> Submit[Present if the target is ready]
+    Submit --> Done[End frame]
+    Done --> Pace[Pace by swapchain, idle rate, cap or hidden rate]
     Pace --> Pump
 ```
 
-1. **Pump.** `Window::HandleEvent` delivers platform events; keyboard records
-   reach `InputSystem` through the attached sink. Closing the window ends the loop.
-2. **Visibility and the timestamp.** The frame reports visibility to its pacing
-   policy and reads `time::Now()` once. Every later step uses that value.
-3. **Session transitions.** `Session::PollLoad` advances a level candidate;
-   `Session::Activate` publishes it only at this boundary and resets the tick
-   driver and pacing schedule, so loading time never becomes catch-up ticks.
-4. **Device readiness.** Browser startup is asynchronous; a pending device ends
-   the frame early without simulating.
-5. **Input.** `ConsumeStep` closes the step. UI-owned edges (pause, single step,
-   reload) are taken before gameplay samples its `TickInput`.
-6. **Fixed ticks.** `TickDriver::Advance` samples the one `FrameClock`, adds
-   `elapsed_ns × rate` to a checked rational phase and runs
-   `GameWorld::RunTick` while a whole tick is due and the catch-up budget (4)
-   allows. Excess whole ticks are discarded and counted. Hidden, paused and
-   faulted frames drop debt instead of ticking. `RunTick` itself is the explicit
-   phase chain BeginTick → Intent → Motion and collision → Gameplay → Commit →
-   EndTick ([world.cpp](../../apps/world_demo/world.cpp)).
-7. **Presentation.** `GameWorld::Extract` interpolates previous-to-current
-   transforms by the carried phase into a reusable `RenderFrame`; the outbox of
-   copied event records is delivered once and consumed.
-8. **Render and present.** `FrameRenderer::Update` and `Present` draw,
-   tone-map, encode and present in one submission through the explicit
-   `DeviceHandle`. A skipped target is not a failure.
-9. **Pace.** `Application::Pace` tells `platform::LoopPacing` whether the frame
-   presented. With a visible window and no cap, FIFO paces submitted frames
-   and the clock paces idle frames. The clock also enforces the optional cap
-   and the hidden rate while minimized or occluded.
+1. **Pump and sample.** `Window::HandleEvent` sends keyboard records to the
+   input sink. A close ends the loop. `runFrame` reports visibility to pacing
+   and reads one monotonic timestamp for simulation and live graph reload.
+2. **Apply transitions.** `Session::PollLoad` advances the candidate.
+   `processFlowBoundary` applies ready transitions before simulation. Replacing
+   the World resets the driver and pacing schedule. The new World starts
+   with zero elapsed time.
+3. **Check readiness.** A pending device ends the iteration early. With a
+   ready device, `playFrame` prepares the renderer and reads window or canvas
+   state. Input consumption and simulation require a ready renderer and a
+   built World.
+4. **Route input.** `ConsumeStep` publishes one snapshot. Pause, resume and
+   restart requests reach a second flow boundary before the gameplay bridge
+   sees the actions. An explicit paused Step runs one tick with neutral input.
+5. **Run fixed ticks.** [`TickDriver::Advance`](../../modules/gameplay/world/src/tick_driver.cpp)
+   samples one `FrameClock`, adds `elapsed_ns × rate` to the integer phase and
+   calls the game's tick function up to four times. It counts and discards
+   excess whole ticks. Hidden, paused and faulted frames drop debt.
+   [`GameWorld::RunTick`](../../apps/world_demo/world.cpp) runs BeginTick →
+   Intent → Motion and collision → PlayerPose for an active player → Gameplay
+   → Commit. A successful tick publishes the staged pose, water state,
+   events and command outcomes before returning to Idle.
+6. **Extract and deliver.** `GameWorld::ExtractPresentation` interpolates
+   transforms and updates the camera director. A simulation fault skips
+   extraction. A camera failure retains the previous frame. The application
+   services optional room cues, drains copied events and command outcomes,
+   then services optional live graph reload. A later skipped acquisition
+   cannot replay those events.
+7. **Draw and pace.** `FrameRenderer::Update` prepares the view. With a ready
+   target, `Present` draws, tone-maps, encodes and presents. `Application::Pace`
+   reports whether the frame presented. FIFO paces visible submissions and
+   the clock paces idle frames, the optional cap and the hidden rate.
 
 In the browser the same `Frame` runs from `emscripten_set_main_loop`
 ([main.cpp](../../apps/world_demo/main.cpp)), and the presentation callback
-paces it; `Pace` returns without waiting.
+paces it. `Pace` returns without waiting.
 
 ## The loops that exist
 
 | Executable | Loop owner | Time model | Rendering path |
 | --- | --- | --- | --- |
-| Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: explicit `DeviceHandle` and primary surface, clear colour only |
-| Shipping static game | `RunStatic` enters `HostSession::RunLoop` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | One fixed 1/60 s `Update` per running iteration | Same presenter |
-| Browser game player | `Frame` from `emscripten_set_main_loop` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | One fixed 1/60 s `Update` per visible, running callback | Global RHI session, clear colour only |
-| World reference (native, browser, editor-hosted window) | `Application::Frame` ([application.cpp](../../apps/world_demo/application.cpp)) | Bounded fixed-step accumulator with interpolation | Explicit `DeviceHandle` and engine `Renderer` |
-| Smoke (native, browser) | `Application::Tick` ([application.cpp](../../apps/smoke/application.cpp)) | Variable step from the clamped `FrameClock` | Global RHI session through the smoke renderer |
-| Editor | Qt event loop plus `QTimer`s and worker threads | Per-preview timers; the walk preview runs its own 120 Hz accumulator | Editor viewports; see the [editor architecture](editor-architecture.md) |
+| Custom Live Play | [`HostSession::RunLoop`](../../modules/runtime/game_host/src/host_session.cpp) | One 1/60 s tick per running iteration at ordinary speed, up to four in fast-forward | Explicit device and surface, clear colour or [prepared World](#3-the-engine-game-path-cannot-draw-a-world) |
+| Native static game | [`RunStatic`](../../modules/runtime/game_host/src/static_session.cpp) enters the same loop | Same frame-coupled timestep | Same presenter |
+| Browser game player | [`Frame`](../../apps/web_samples/game_player.cpp) from `emscripten_set_main_loop` | One 1/60 s tick per visible, running callback | Global RHI session, clear colour |
+| Built-in Starting World Play on macOS | [First-person player](../../apps/first_person_player/main.cpp) | Bounded World ticks and a separate walking controller | Engine Raster or the project's bound render graph |
+| World Demo (native, browser, editor-hosted window) | [`Application::Frame`](../../apps/world_demo/application.cpp) | Bounded fixed ticks with interpolation | Explicit device and engine Renderer |
+| Smoke (native, browser) | [`Application::Tick`](../../apps/smoke/application.cpp) | Variable step from the clamped `FrameClock` | Global RHI session through the smoke renderer |
+| Editor | Qt event loop, timers and worker threads | Per-preview timers | [Editor viewports](editor-architecture.md) |
 
-Small samples (`input_demo`, `cornell-box`, `audio-content`) have their own
-`while` loops and are not listed. The editor never steps a game simulation
-itself. **Play** on a game project starts the project's game host through
-`scripts/python/play_tool.py` with a control socket, so the frame is
-`HostSession::RunLoop`. **Play** in the World workspace requires the
-`ludus_world_demo` target and starts it with `LUDUS_HOSTED_WINDOW` set. That
-process runs the World reference loop and renders into a surface the editor
-imports. Neither path renders on a thread other than the game process's main
-thread.
+[Play setup](playable-world-workflow.md#set-up-play-for-a-project) selects
+the game process. A custom game uses [the Live Play tool](../../scripts/python/play_tool.py)
+and GameHost's control socket. Built-in Starting World Play launches the
+first-person player. [Passing a prepared World to GameHost](playable-world-workflow.md#play-a-prepared-world-through-gamehost)
+is a separate opt-in route. World Demo integration is optional through
+`LUDUS_EDITOR_WORLD_DEMO`.
+
+### First-person player
+
+[`PlayerSimulation`](../../apps/first_person_player/player_simulation.h)
+owns a GameplayWorld driver for real-time weather and fluid ticks. Scripted
+ticks and paused steps are explicit. The [player loop](../../apps/first_person_player/main.cpp)
+advances the control view before motion and supplies elapsed time separately
+to [`WalkingController`](../../modules/gameplay/traversal/src/walking_controller.cpp).
+Walking uses a 120 Hz floating-point accumulator with a 100 ms clamp.
+Replaying the World tick count alone therefore does not specify movement.
+The player samples interactive object sequences from elapsed World ticks.
 
 ### Game host
 
-`game_host::Run` starts a `FramePresenter` (window, keyboard sink, bindings for
-three actions, an explicit RHI device and its primary surface), loads the
-gameplay module and calls `HostSession::RunLoop`. A failed device start keeps
-its error, destroys what started and releases the window. The headless profile
-creates neither a window nor a device. Each iteration:
+[FramePresenter](../../modules/runtime/game_host/src/frame_presenter.cpp)
+owns input, the window and an explicit device with its primary surface.
+Headless mode creates neither a window nor a device. Native dynamic and
+static dispatch share [`HostSession::RunLoop`](../../modules/runtime/game_host/src/host_session.cpp).
 
-1. `platform::LoopPacing` waits for the next fixed frame start at 60 Hz while visible or 10 Hz while hidden.
-2. `FrameClock::Sample` feeds timing telemetry only.
-3. `FramePresenter::Poll` pumps the window and closes the input step;
-   `PumpControl` reads the non-blocking control socket and dispatches validated
-   editor commands (pause, step, reload, property edits, asset reload, stop) at
-   the frame boundary.
-4. `stepFrame` calls the module's `Update` with a `FrameInput` (fixed delta,
-   simulation seconds, size, held-action bits, paused flag). A script-debug
-   pause makes the tick partial; any other non-Ok status fails the session.
-5. `FramePresenter::Present` validates the returned `RenderParams`, sets the
-   frame target on its device and surface, and clears and presents the window.
-   A skipped acquisition (a zero-sized or unavailable surface) opens no frame
-   and counts as no presentation.
+1. `LoopPacing` waits for the next frame start. Its target is 60 Hz while
+   visible and 10 Hz while hidden. `FrameClock::Sample` feeds telemetry.
+2. `FramePresenter::Poll` pumps the window and closes the input step.
+   `PumpControl` applies editor commands at the frame boundary. Visibility
+   changes affect the next wait.
+3. `stepFrame` requests the module's `Update` according to the
+   [hosted time model](frame-update.md#hosted-gamehost-time-model). Editor
+   Pause allows non-advancing render updates. Step advances one tick and
+   leaves the session paused. Fast-forward shares one held input snapshot
+   across its batch. A supported `ScriptPaused` result suspends a partial
+   invocation. Other update errors fail the session.
+4. `presentFrame` selects the last completed `RenderParams` or the
+   [World snapshot path](#3-the-engine-game-path-cannot-draw-a-world).
+   A skipped acquisition counts as no submission. The
+   [script suspension finding](#script-suspension-and-world-extraction)
+   covers a missing check on the World path.
 
-The reload transaction (Validate, Quiesce, Snapshot, Stage, Commit, Retire) runs
-inside a dispatched command, between frames, so it is serialized with stepping.
-The contract is in [project live reload](project-live-reload.md) and
+The [reload transaction](../../modules/runtime/game_host/src/reload_transaction.cpp)
+runs inside a dispatched command, serialized with stepping. See
+[project live reload](project-live-reload.md) and
 [ADR 0012](../decisions/0012-game-host-and-live-reload.md).
 
 ### Smoke application
@@ -153,14 +168,14 @@ through the private [lifecycle runner](../../apps/smoke/internal/lifecycle.h)
 
 ## Rendering one frame
 
-Every frame entry point reaches the GPU through one RHI choke point,
-`internal::BeginSurfaceFrame` and `EndFrameStatus` in
-[rhi.cpp](../../modules/graphics/rhi/src/rhi.cpp), which call the backend's
-`Begin` and `End`. In the World reference on Vulkan the order is:
+This trace covers the ordinary World Demo raster viewport on Vulkan.
+Offscreen work can [skip surface acquisition](#7-frame-bookkeeping-is-repeated-above-the-rhi).
+The [RHI](../../modules/graphics/rhi/src/rhi.cpp) owns device submission.
 
 1. **Between frames.** `rhi::PollLifetime` collects completed work and
-   transfers. `FrameRenderer::Update` builds the frame view and items, and
-   `Renderer::CreateSnapshot` or `ReplaceSnapshot` and `PrepareView` accept them.
+   transfers. [`FrameRenderer::Update`](../../apps/world_demo/frame_renderer.cpp)
+   builds the view and items, creates or replaces the renderer snapshot and
+   passes it to `RasterViewport::Update`.
 2. **Target.** `rhi::SetFrameTarget(device, surface, …)` records the extent, and
    a resize, for the next frame.
 3. **Open.** `RasterViewport::Render` opens the frame through its
@@ -180,268 +195,252 @@ submission ordinal) each have one owner inside the RHI. A zero-size target, an
 out-of-date swapchain or an acquire timeout returns `Skipped`. Loops treat that
 as success without counting a presented image.
 
-**Device loss.** Loss tears the session down, and no loop recreates the device:
-the World reference enters `Failed`, and the game host fails the play session.
+**Device loss.** World Demo enters `Failed` and GameHost fails the play session.
 
-**What the game hands over.** A game-API module returns only `RenderParams`.
-The World reference extracts a `RenderFrame` of bounded draw records and
-converts it into renderer `SceneItem`s, which the renderer copies on
-acceptance.
+**What the game hands over.** World Demo converts its extracted draw records
+to renderer `SceneItem` values. GameApi modules return `RenderParams` from
+`Update`. With the optional WorldFrame capability and prepared content,
+GameHost also requests a [bounded snapshot](#3-the-engine-game-path-cannot-draw-a-world)
+through a separate callback.
 
 ## What drives each subsystem
 
-No engine code advances a subsystem on a game's behalf. The only exception is
-input, which the game host's presenter steps once per frame. Everything else is
-called, if at all, by an application loop:
+A call in a game loop establishes its timing. A test or offline tool exercises
+the named API under its own schedule. The table lists representative callers.
 
 | Subsystem | Per-frame or per-tick entry | Driven by |
 | --- | --- | --- |
-| Input | `InputSystem::ConsumeStep` | Game host presenter, World reference, input demo: once per presented frame |
+| Input | `InputSystem::ConsumeStep` | GameHost presenter, World Demo and input demo, once per presentation frame that reaches input, even if acquisition later skips |
 | Gameplay world storage | None (`EntityRegistry`, `ComponentPool` are storage) | World reference `GameWorld::RunTick`, app code |
 | Camera | `TryEvaluateCamera` (stateless) | World reference extraction, cornell-box, editor |
-| [Camera rigs and director](camera-systems.md) | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | The first-person player advances the control view before motion. Stateful rig and director calls are exercised in module tests. |
-| Collision queries | `CollisionWorld` raycasts and casts | Editor walk preview through `first_person_player`'s `WalkingController::Advance` |
-| [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion, by the fixed tick duration; native Raster Play's fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
-| [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
-| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Offline sequence capture samples cameras before rendering each output frame. Object sampling is exercised in tests. |
+| [Camera rigs and director](camera-systems.md) | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | [World Demo extraction](../../apps/world_demo/world.cpp) updates the director. The first-person player advances the control view before motion. Module tests cover rigs. |
+| Collision queries | `CollisionWorld` raycasts and casts | First-person player through `WalkingController::Advance` |
+| [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion and native Raster Play fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
+| [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | [World Demo player rig](../../apps/world_demo/player_rig.cpp) in PlayerPose before Gameplay. See [player melee pose](../examples/world-demo.md#player-melee-pose). |
+| [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | [First-person player](../../apps/first_person_player/player_sequence.cpp) stages object poses from simulation time. Offline sequence capture samples cameras at output times. |
 | [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |
-| [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | `audio-content` example; editor audio preview and startup sound service loops |
-| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
-| Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
+| [Audio](audio-authoring.md) | `AudioSystem::Service`, `AudioAppAdapter::Update`, content `Loader::Service` | [World Demo room cues](../../apps/world_demo/room_cues.cpp) when enabled, first-person ambience, `audio-content`, editor preview and startup sound |
+| [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example and editor render preview during scene residency setup and teardown |
+| Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press and `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
 | [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | [World Demo with live graph reload](../examples/world-demo.md#live-graph-reload) after extraction, using the frame’s monotonic timestamp. Editor Live Preview has its own reload path. |
 
 ## Startup and shutdown around the loop
 
-[Module lifecycle](module-lifecycle.md) defines an authored start plan, polled
-begin, reverse attempted-start journal and cleanup quarantine. Only the smoke
-application uses it. The game host and the world reference start their window,
-RHI and renderer in hand-written order and stop them in destructors or
-`Shutdown` functions with the same order.
+[Module lifecycle](module-lifecycle.md) describes an authored start plan,
+polled startup, reverse attempted-start journal and cleanup quarantine.
+Only [smoke](../../apps/smoke/internal/lifecycle.h) uses this runner.
+[World Demo](../../apps/world_demo/application.cpp) and
+[GameHost](../../modules/runtime/game_host/src/frame_presenter.cpp) order
+their own startup and rollback. GameHost starts the window and device first,
+then starts World raster work on demand. On shutdown,
+[`WorldPresentation::Stop`](../../modules/runtime/game_host/src/world_presentation.cpp)
+closes admission and pumps notices for up to five seconds. A failed drain
+reports failure and keeps the slot storage and leased content until process
+exit. The presenter stops renderer state, destroys the device and releases
+the window. See the [lifecycle comparison](#9-the-lifecycle-runner-has-one-consumer).
 
 ## Architecture assessment
 
-This section records a review of the loops above against their contracts and
-the repository's [responsibility-boundary rules](../../AGENTS.md#responsibility-boundaries-and-incremental-refactoring).
-Each finding names its evidence so it can be re-checked; the recommendations are
-proposals; each is tracked by the issue in the table below.
+The original review compared these loops with the
+[responsibility boundaries](../../AGENTS.md#responsibility-boundaries-and-incremental-refactoring).
+The issue numbers and section links below preserve that history. The
+disposition describes the scope of each original finding. A recorded design
+decision can leave implementation or qualification work in a follow-up.
 
 ### Keep these properties
 
-The loop design is sound where it is implemented. Preserve these properties
-in any refactoring:
-
-- **Call sites are the schedule.** No loop uses registration, reflection or
-  per-entity virtual updates; the order is readable in one function per loop.
-- **One timestamp per frame and one clamp.** The engine and reference loops read
-  `time::Now()` once and clamp through a single `FrameClock`; the browser game
-  player and the editor walk preview are the exceptions (findings 1 and 5). The
-  world reference's rational
-  phase makes tick counts independent of frame partitioning and reports
-  clamped, discarded and excluded time separately.
-- **No waiting in the frame.** Browser callbacks never block; native waits
-  happen only in the injected-clock pacer, which is unit-testable.
-- **Explicit failure, responsive faults.** Loop functions are `noexcept` and
-  return statuses. A simulation fault stops ticks but keeps pumping and
-  presenting; a presentation failure is never reported as a simulation fault.
-- **Boundary-only transitions.** Level activation, module reload and property
-  edits apply between frames, and a failed candidate preserves the active world
-  or module.
+- **Call sites define the schedule.** Keep input, simulation and presentation
+  order visible at the composition root.
+- **Account for time by policy.** In the World driver one clamp and rational
+  phase preserve tick counts for the same accepted time within the catch-up
+  budget. Track clamping, discarded ticks and lifecycle exclusions separately.
+  GameHost's frame coupling is an explicit ABI decision.
+- **Keep callbacks responsive.** Browser callbacks return while startup or
+  rendering is pending. Native pacing uses an injectable clock. Surface
+  acquisition and device waits have separate graphics contracts.
+- **Preserve the last valid state.** Apply level and module replacement at
+  boundaries. Distinguish a rejected replacement from a committed generation
+  whose next drawable fails. Separate gameplay faults from presentation errors.
 
 ### Findings
 
-| # | Finding | Severity | Size | Issue |
-| --- | --- | --- | --- | --- |
-| 1 | [The fixed-tick driver lived in the sample](#1-the-fixed-tick-contract-has-no-engine-implementation) | Resolved | M | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
-| 2 | [Game host ticks are coupled to frames](#2-game-host-ticks-are-coupled-to-frames) | High (decision) | M | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
-| 3 | [The engine game path cannot draw a World](#3-the-engine-game-path-cannot-draw-a-world) | High (direction) | L | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
-| 4 | [Subsystems are built ahead of any loop](#4-subsystems-are-built-ahead-of-any-loop) | High | Policy | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
-| 5 | [Three game-API frame loops](#5-three-game-api-frame-loops) | Medium | S | [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) |
-| 6 | [`HostSession` concentrates five responsibilities](#6-hostsession-concentrates-five-responsibilities) | Medium | M | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
-| 7 | [Frame bookkeeping is repeated above the RHI](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Medium | M | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
-| 8 | [Two pacing policies over one pacer](#8-two-pacing-policies-over-one-pacer) | Resolved | S | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
-| 9 | [The lifecycle runner has one consumer](#9-the-lifecycle-runner-has-one-consumer) | Low | S | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
-| 10 | [Two RHI frame entry points and an unused synchronous API](#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api) | Low | S | [#1792](https://github.com/The-Ludus-Project/Ludus/issues/1792) |
-| 11 | [The input step contract names the wrong unit](#11-the-input-step-contract-names-the-wrong-unit) | Low | S | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
-| 12 | [Repeated helpers and constants in the loop path](#12-repeated-helpers-and-constants-in-the-loop-path) | Low | S | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
+| # | Finding | Disposition | Issue |
+| --- | --- | --- | --- |
+| 1 | [Fixed ticks and input](#1-the-fixed-tick-contract-has-no-engine-implementation) | Exported by GameplayWorld | [#1783](https://github.com/The-Ludus-Project/Ludus/issues/1783) |
+| 2 | [Frame-coupled GameHost](#2-game-host-ticks-are-coupled-to-frames) | ABI 1 decision | [#1784](https://github.com/The-Ludus-Project/Ludus/issues/1784) |
+| 3 | [Hosted World presentation](#3-the-engine-game-path-cannot-draw-a-world) | ADR proposed, first profile implemented. [Script suspension gap](#script-suspension-and-world-extraction) remains. | [#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785) |
+| 4 | [Subsystem consumers](#4-subsystems-are-built-ahead-of-any-loop) | Consumer policy adopted, separate integrations | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
+| 5 | [GameApi players](#5-three-game-api-frame-loops) | Shared update sequence | [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) |
+| 6 | [GameHost responsibilities](#6-hostsession-concentrates-five-responsibilities) | Command, reload and reply handling split | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
+| 7 | [Frame bookkeeping](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Open for producer adoption | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
+| 8 | [Pacing policies](#8-two-pacing-policies-over-one-pacer) | Shared Platform pacer | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
+| 9 | [Lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) | Open for comparison with GameHost | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
+| 10 | [RHI entry points](#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api) | Synchronous facade removed | [#1792](https://github.com/The-Ludus-Project/Ludus/issues/1792) |
+| 11 | [Input step](#11-the-input-step-contract-names-the-wrong-unit) | Presentation frame documented | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
+| 12 | [Shared helpers and constants](#12-repeated-helpers-and-constants-in-the-loop-path) | Owners established | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
 
 #### 1. The fixed-tick driver lived in the sample {#1-the-fixed-tick-contract-has-no-engine-implementation}
 
-The baseline implementation put the driver beside the World Demo's gameplay
-rules. GameplayWorld now exports the driver, and the World Demo supplies a
-callback for its game rules. [Fixed-tick API](../modules/gameplay/world.md#fixed-tick-driving)
-
-| Loop | Time model |
-| --- | --- |
-| World reference | Bounded fixed step, rational phase, interpolation |
-| Game host | One fixed step per frame, no accumulator |
-| Smoke | Variable step |
-| Browser game player | Variable step, 0.1 s clamp |
-| Editor walk preview (`WalkingController`) | Fixed 120 Hz `float64` accumulator, 0.1 s clamp, no interpolation or discard accounting |
-
-Hosted games and the editor walk preview have their own integration work.
-The preview accumulator differs in representation, rate, clamp and
-catch-up policy. [Walking controller](../../modules/gameplay/traversal/src/walking_controller.cpp)
+[GameplayWorld](../modules/gameplay/world.md#fixed-tick-driving) exports the
+driver and input bridge. The application supplies the tick function and owns
+its rules. Both World Demo and the [first-person player](#first-person-player)
+use the driver. The [loop inventory](#the-loops-that-exist) describes the
+other time models.
 
 #### 2. Game host ticks are coupled to frames
 
-`HostSession::updateGame` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp))
-passes a constant `1/60 s` delta for each `Update`, and `RunLoop` calls it once
-per paced frame. Its `FrameClock` feeds telemetry only. The code says this is
-intended ("Ticks still follow frames"), and it differs from the
-[world reference policy](frame-update.md#time-and-frame-ownership) in three ways:
+The [hosted time model and trace](frame-update.md#hosted-gamehost-time-model)
+record frame coupling as the ABI 1 policy. At ordinary speed 30 running
+iterations advance half a second of simulation. A hidden native window
+still advances at the 10 Hz target. A hidden browser game pauses updates.
+`FrameInput` carries fixed delta and simulation time. Neither player passes
+a catch-up budget or interpolation alpha to the module.
 
-- Simulation speed follows the frame rate: a 30 fps stretch runs the game at
-  half speed, with no catch-up.
-- A minimized or occluded window keeps ticking at the 10 Hz hidden rate. The
-  world reference drops hidden time.
-- `FrameInput` carries no interpolation alpha or accepted elapsed time, so a
-  module cannot decouple presentation from ticks itself.
+#### 3. Hosted World presentation {#3-the-engine-game-path-cannot-draw-a-world}
 
-**Decision.** The [hosted time model and trace](frame-update.md#hosted-gamehost-time-model)
-record frame coupling as the ABI 1 exception. The shared player implementation
-is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
+[ADR 0028](../decisions/0028-hosted-world-presentation.md#implementation-status)
+is proposed. Its implementation table records the first delivered profile
+([#2791](https://github.com/The-Ludus-Project/Ludus/issues/2791)).
+[`HostSession::presentFrame`](../../modules/runtime/game_host/src/host_session.cpp)
+selects the World path when the session has prepared content and the module
+advertises GameApi 1.2 `Capability::WorldFrame`. Otherwise the compatibility
+presenter validates `RenderParams` and clears the window.
 
-#### 3. The engine game path cannot draw a World
+1. **Extract.** [`WorldPresentation`](../../modules/runtime/game_host/src/world_presentation.cpp)
+   borrows one of three [snapshot slots](../../modules/runtime/game_host/src/render_frame_pool.cpp).
+   Capacity pressure defers extraction before the callback. A module such as
+   the [built-in provider](../../apps/world_provider/world_provider.cpp) appends
+   value records to the checked host writer during the call.
+2. **Admit.** [`FrameAdmission`](../../modules/runtime/game_host/src/frame_admission.cpp)
+   resolves logical keys against the prepared catalog and leases the content
+   generation. The last accepted snapshot advances after the pool accepts
+   ownership. Rejection keeps the previous image. Resource preparation is
+   synchronous in this profile. The ADR's pending resource path is prospective.
+3. **Submit.** [`FramePresenter::SubmitWorld`](../../modules/runtime/game_host/src/frame_presenter.cpp)
+   draws through Engine Raster on macOS Metal. Other builds report
+   `RenderingUnavailable` for windowed World sessions. A headless session
+   admits and discards the snapshot without a graphics device.
+4. **Acknowledge and release.** For a hosted World, the top-level
+   `presented_frames` counter and first `FramePresented` event track host
+   submission. The [status reply](../../modules/runtime/game_host/src/host_commands.cpp)
+   carries a separate `world` record. Its last presented identity advances
+   when the viewport acknowledges compositor submission. The
+   [hosted frame tracker](../../modules/runtime/game_host/src/hosted_frame_tracker.cpp)
+   supplies notices. Slot retirement requires both producer completion and
+   consumer return. A window presented directly by GameHost acknowledges at
+   its own submission.
 
-The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
-that are validated but never rendered
-([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents a window on its own explicit
-device and surface ([ADR 0028](../decisions/0028-hosted-world-presentation.md#implementation-status)).
-World Demo runs its own
-World extraction and Renderer. The Editor reaches the sample's codec and draw
-conversion only through its optional editor library
-([world_demo_adapter.h](../../apps/world_demo/editor/internal/world_demo_adapter.h)),
-linked when `LUDUS_EDITOR_WORLD_DEMO` is ON.
-Built-in Starting World Play also has a dedicated first-person player that
-consumes prepared World content. The reloadable GameHost path still lacks
-a World draw contract.
+For example, after a reload the active module can be B while the last
+accepted snapshot belongs to A. After admission the accepted snapshot can
+be B while the viewport still shows A. The
+[hosted trace fixture](../../modules/runtime/game_host/tests/world_trace_tests.mm)
+checks those identities, pixels, rejection, capacity and late returns.
 
-[ADR 0028](../decisions/0028-hosted-world-presentation.md) proposes a bounded
-`RenderFrame` handoff to the engine Renderer and a built-in GameApi provider
-that can draw a prepared World through the supervised host.
+##### Script suspension and World extraction
 
-#### 4. Subsystems are built ahead of any loop
+Track the combined capability regression in [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262).
 
-The [consumer inventory](#what-drives-each-subsystem) distinguishes game loops,
-offline tools, examples, editor services and tests. Those consumers exercise
-different timing contracts. For example, offline capture samples the
-sequencer at an output time, while interactive playback must share a time
-with camera and draw extraction.
+**Static review finding.** The [loader](../../modules/runtime/game_host/src/module_loader.cpp)
+checks `ScriptDebug` and `WorldFrame` independently. A module can advertise
+both. Consider a successful update that produced image A. The next update
+changes a transform and returns `ScriptPaused` before completing gameplay.
+[`updateGame`](../../modules/runtime/game_host/src/host_session.cpp) sets
+`mIsScriptPaused` and stops the batch. Later `stepFrame` calls skip updates.
+The play state can still be Running or Paused, so `RunLoop` continues to
+`presentFrame`. With a free slot, [`WorldPresentation::Extract`](../../modules/runtime/game_host/src/world_presentation.cpp)
+can call the suspended instance in that same iteration and again in later
+iterations. A valid snapshot could therefore expose the partial transform.
+This scenario follows the source paths and has no runtime reproduction here.
+
+**Proposed boundary.** GameHost should allow a fresh extraction only after
+the final update for that opportunity completes successfully, consistent with
+[`ExtractRenderFrame`](../../modules/runtime/game_api/include/ludus/runtime/game_api/api.h)
+and [hosted update timing](../development/project-live-reload.md#hosted-update-timing).
+Keep pumping control, processing earlier submissions and releasing leases
+while the script is suspended. Preserve the last drawable. A successful
+non-advancing Editor Pause update remains eligible for extraction.
+
+**Proposed regression.** The [SDK pause fixture](../../tests/sdk_consumer/game_frame/game.cpp)
+exercises retained clear colour. The [World trace module](../../modules/runtime/game_host/tests/world_trace_fixture.cpp)
+advertises Reload and WorldFrame. Exercise both ScriptDebug and WorldFrame
+in a single fixture with a free slot throughout suspension.
+
+1. Present A, then change a visible value partway through an update and
+   suspend it. Check the interruption iteration and several more iterations.
+   Require zero new extraction calls, no acceptance from the partial state
+   and no advance of the interrupted update's frame index or simulation time.
+2. Let earlier work complete and return its images. Check that the host
+   processes the notices and answers status requests. Repeat with Stop during
+   suspension and check that submitted slots and their leases drain.
+3. In the resume case, allow fresh extraction after a successful update.
+   Include a pause inside a fast-forward batch and a separate ordinary
+   Editor Pause control to distinguish a partial update from a completed
+   render-only update.
+
+#### 4. Subsystem consumers {#4-subsystems-are-built-ahead-of-any-loop}
 
 The [contributor guide](../../AGENTS.md#build-and-test-conventions) requires a
 consumer loop alongside subsystem tests for new per-tick features. The
-[integration follow-ups](https://github.com/The-Ludus-Project/Ludus/issues/1786)
-name the World reference or a shared-driver application consumer and define
-what each must verify.
+[consumer inventory](#what-drives-each-subsystem) includes the World Demo
+camera director and player pose. Two separate World Demo proposals remain.
 
-#### 5. Three game-API frame loops
+- [#2808](https://github.com/The-Ludus-Project/Ludus/issues/2808) would sample
+  a shot's camera and objects at one playhead time before extraction.
+  The first-person player's interactive object clips have a different scope.
+- [#2812](https://github.com/The-Ludus-Project/Ludus/issues/2812) would service
+  level resources before polling candidates and retain exact-version leases
+  during a delayed or rejected replacement.
 
-At assessment, hosted Play and shipping each built a 1/60-second
-`FrameInput` in separate native loops. The browser sample used wall time
-clamped to 0.1 seconds. Native shipping also terminated on `ScriptPaused`,
-while hosted Play retained a suspended module with ScriptDebug capability.
+#### 5. GameApi players share an update sequence {#5-three-game-api-frame-loops}
 
-Both native paths now run through `HostSession::RunLoop`. The in-process
-standalone source provides the API table without a dynamic loader handle or
-control channel. Both paths retain the last completed render on a supported
-script pause, and neither a partial update nor its uncommitted render
-advances the frame sequence. The browser sample uses that same sequence and
-timestep with browser-owned presentation and page visibility. See the
-[callback contract and fixture](../development/project-live-reload.md#hosted-update-timing).
+Both native paths use `HostSession::RunLoop`. The browser owns its callback,
+visibility and presentation. All three use
+[`GameFrameSequence`](../../modules/runtime/game_api/src/internal/game_frame.h).
+Only a successful `Update` commits the returned `RenderParams` and increments
+the frame index. Simulation time advances only for a successful advancing
+update. A separate extraction callback reads the live instance, which is
+why the [suspension check](#script-suspension-and-world-extraction) matters.
 
-#### 6. `HostSession` concentrates five responsibilities
+#### 6. GameHost serialization and implementation boundaries {#6-hostsession-concentrates-five-responsibilities}
 
-[host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp) has
-1,376 lines. `Dispatch` alone is about 470 lines of string-compared command
-branches, which mix literals such as `"Load"` with `CommandKindName(...)`.
-`ReloadTo` is about 250 lines. The class also owns output framing and the
-retained-result cache, the frame loop and telemetry. The header's reason for a
-single owner (it serializes reload against stepping and edits) is valid, and
-that serialization should stay. The code inside it is what needs splitting.
-Member naming mixes `State_` with `mIsFastForwarding`, and the members use
-owning `std::string`, which is [ADR 0003](../decisions/0003-standard-library-usage-policy.md)
-migration debt.
-
-**Recommendation.** Keep `HostSession` as the serializing owner, and extract
-one boundary per change, each with regression coverage first:
-
-1. Decode commands to `CommandKind` once in the protocol codec, and dispatch to
-   one private handler per kind.
-2. Move the reload transaction into a component with its own narrow state.
-3. Move the output queue and result retention into the control-channel side.
+[`HostSession`](../../modules/runtime/game_host/src/host_session.cpp) serializes
+stepping, editing and reload. The [protocol codec](../../modules/runtime/game_host/src/protocol_codec.cpp)
+decodes commands. [Command handlers](../../modules/runtime/game_host/src/host_commands.cpp)
+dispatch by kind. The [reload transaction](../../modules/runtime/game_host/src/reload_transaction.cpp)
+owns Validate → Quiesce → Snapshot → Stage → Commit → Retire.
+[Control replies](../../modules/runtime/game_host/src/control_replies.cpp)
+queue output and retain results for replay.
 
 #### 7. Frame bookkeeping is repeated above the RHI
 
-Inside the RHI, fences, frames in flight, presentation and retirement each have
-one owner (see [rendering one frame](#rendering-one-frame)). Above it, the
-renderer and editor have at least seven entry points that open their own
-frames or graphs. Among them are `RasterViewport::Render`,
-`RenderGraph::Render`, `Renderer::Submit`, the GPU preview and reference-capture
-advances, and several editor readers and shadow producers. They repeat the
-same bookkeeping:
+The original review found repeated output leasing, close retries and
+status translation. The RHI permits one open frame per device. Offscreen and
+presented work share its frame slots and retirement ledger.
+[`frame_producer.h`](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
+now provides three pieces of that contract.
 
-- **Double-buffered output images** with a generation lease and producer token,
-  in `RasterViewport`, the GPU preview job, `RenderGraph` and the editor's
-  graph display and shadow producers.
-- **Retrying a frame left open** after `EndFrame` fails to reserve the
-  submission, written four times
-  ([viewport.cpp](../../modules/graphics/renderer/src/viewport.cpp),
-  [render_graph.cpp](../../modules/graphics/renderer/src/render_graph.cpp),
-  `render_preview.cpp`, `preview_gpu_generation.cpp`).
-- **`DeviceStatus` to `RasterStatus` mapping**, written four times: the two
-  renderer files above and the frame-opening paths of `SubmitCommands` and
-  `ExecuteOrderedGraph` in
-  [lifetime_services.h](../../modules/graphics/rhi/src/internal/lifetime_services.h)
-  and [ordered_graph.h](../../modules/graphics/rhi/src/internal/ordered_graph.h).
-  The RHI exposes three frame status enums (`FrameStatus`, `DeviceStatus`,
-  `RasterStatus`), so every layer translates. The editor render preview's
-  `DeviceStatus` switch turns browser admission failures into user text; it is
-  not a `RasterStatus` mapping.
+- `ToRasterStatus` translates `DeviceStatus` for the renderer and RHI
+  submission paths, including [lifetime services](../../modules/graphics/rhi/src/internal/lifetime_services.h)
+  and [ordered graphs](../../modules/graphics/rhi/src/internal/ordered_graph.h).
+- `FrameRecording` tracks the acquired surface, first recording failure and
+  retry when a close cannot reserve its submission.
+  [RenderGraph](../../modules/graphics/renderer/src/render_graph.cpp) and the
+  [editor browser graph](../../apps/editor/src/internal/browser_render_graph.h)
+  own recordings.
+- `FrameProducer` adds two output slots, generation leases and a producer
+  token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
+  uses it to publish an output only after a successful frame.
 
-The RHI allows one open frame per device. Offscreen-only and presented
-submissions share the device's frame slots and resource retirement. Metal still
-requires the presenting target path for standalone shadow, copy and compute work.
-
-The largest translation units hide their size by including implementation
-headers:
-
-| File | Own lines | Including | Mixed responsibilities |
-| --- | --- | --- | --- |
-| [renderer.cpp](../../modules/graphics/renderer/src/renderer.cpp) | 6,194 | `gpu_preview_services.h`, `reference_services.h` (about 10,800 lines in all) | `Renderer`: about 70 public methods spanning mesh and snapshot storage, pipeline cache, L0 submit, L1 views, lighting presentation, shadow atlas, GPU preview and the reference path tracer |
-| [render_graph.cpp](../../modules/graphics/renderer/src/render_graph.cpp) | 4,615 | | An inline `State` of about 1,180 lines; scene update, resize, ray accumulation, debug capture and reporting |
-| [raster.cpp](../../modules/graphics/rhi/src/raster.cpp) | 3,527 | lifetime, transfer, compute, ordered-graph, ray and interop service headers (about 9,700 lines in all) | Resource registry, draw encoding, frame ledger and retirement, spatial upscale |
-
-Including a header of implementation code does not establish a compilation
-boundary under the [refactoring rules](../../AGENTS.md#responsibility-boundaries-and-incremental-refactoring).
-
-**Recommendation.** Give the RHI one small "frame producer" helper that owns the
-two output slots, the producer token, the retry of a frame left open and the
-status translation, and adopt it in each entry point one at a time. Plan the
-renderer's split by responsibility (reference tracer, GPU preview, raster views)
-into real translation units with narrow state, following the existing
-[renderer decomposition priority](editor-gui-systems.md#implementation-boundaries-and-refactoring).
-
-**Progress (2026-11-19, [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789)).**
-[frame_producer.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/frame_producer.h)
-provides the helper in three parts:
-
-- `rhi::ToRasterStatus` is the one `DeviceStatus` to `RasterStatus`
-  translation. The two renderer copies and both RHI submission paths use it.
-- `rhi::FrameRecording` owns one open frame: the surface it was acquired on,
-  the first recording failure and the retry of a close that could not reserve
-  its submission. A single-output producer, such as `RenderGraph` or a shadow
-  producer, uses it directly.
-- `rhi::FrameProducer` adds the two output slots: generation leases, the
-  latest producer token per slot and publication of a slot only after a fully
-  successful frame.
-
-`RasterViewport` is the reference adoption of `FrameProducer`, and
-`RenderGraph::Render` adopts `FrameRecording`. The remaining entry points adopt
-the helper one per change: the GPU preview job, the editor render preview's
-retry, the editor shadow producer and the editor graph display frames. The header documents ownership, lifetime, thread affinity and failure
-behaviour.
+**Remaining work.** [Editor render preview](../../apps/editor/src/render_preview.cpp)
+still detects an open shadow frame and retries `EndFrame` directly. It also
+tracks when to re-enter `RasterViewport::Render` for a retained recording.
+[#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) calls for
+adoption one producer at a time. Force close reservation to fail, then verify
+that only the owner retries, pending preparation preserves the last drawable
+and the lease survives until its last consumer returns. Keep renderer
+decomposition aligned with the [refactoring rules](../../AGENTS.md#responsibility-boundaries-and-incremental-refactoring)
+and [renderer priorities](editor-gui-systems.md#implementation-boundaries-and-refactoring).
 
 **Decision (2026-11-19).** Support `FrameTarget::ShouldPresentToSurface = false`
 on Vulkan and Metal before adding another standalone submission. A standalone
@@ -483,7 +482,7 @@ restoring the window, the fixture releases the first command buffer at the slot
 wait and verifies that it completes before drawable acquisition while the second
 submission and its texture retirement remain pending. It then checks three
 completed submissions and one native present request for the acquired drawable.
-In a local macOS Cocoa session, the same fixture was instrumented to check
+The earlier macOS Cocoa validation instrumented the same fixture to check
 `MTLDrawable.presentedTime` through `addPresentedHandler`. The first restored
 drawable reported a nonzero display timestamp with Metal API Validation both
 enabled and disabled. Some runs reported zero, which Metal also uses for a
@@ -502,7 +501,7 @@ decisions as part of the architecture.
 
 #### 8. Two pacing policies over one pacer
 
-**Resolved.** Both native loops use [`platform::LoopPacing`](../../modules/platform/include/ludus/platform/frame_pacing.h).
+**Resolved.** GameHost and World Demo use [`platform::LoopPacing`](../../modules/platform/include/ludus/platform/frame_pacing.h).
 GameHost waits before sampling the frame clock and polling the window. World
 checks whether the frame presented before pacing at frame end. Each loop owns
 its own schedule. Platform handles visibility changes, caps and phase resets
@@ -516,71 +515,57 @@ checks both schedules through a duplicate hide, a reveal and a late wake.
 
 #### 9. The lifecycle runner has one consumer
 
-The [module lifecycle](module-lifecycle.md) runner is private to
-[apps/smoke](../../apps/smoke/internal/lifecycle.h). The game host and the
-World reference order window, RHI and renderer startup by hand and stop them in
-destructors and `Shutdown` functions. `FramePresenter::Stop`, for example,
-destroys its device and then releases its window.
+The [smoke runner](../../apps/smoke/internal/lifecycle.h) journals each
+attempted start. [GameHost](../../modules/runtime/game_host/src/frame_presenter.cpp)
+now has a renderer on the World path, so [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791)
+can compare actual ownership before deciding whether to share the runner.
 
-**Recommendation.** Promote the runner when a second loop adopts it, most
-naturally the game host once its presenter gains a renderer (finding 3).
-Until then, state in module-lifecycle.md that only smoke uses it, rather than
-promoting it speculatively.
+| Profile | Current startup dependencies | Cleanup to preserve |
+| --- | --- | --- |
+| Smoke | Window → RHI → renderer, polled by the authored plan | Clean attempted stages once in reverse order and retain the first failure. |
+| Windowed GameHost with World | Window and keyboard sink → explicit device and primary surface → frame tracking → World renderer on first submission | Detach the sink, stop renderer state while the device is alive, reset tracking, destroy the device and release the window. |
+| Headless GameHost | Input and optional prepared content, with no graphics acquisition | Discard admitted snapshots, release content and avoid graphics startup and teardown requirements. |
 
-#### 10. Two RHI frame entry points and an unused synchronous API
+**Proposed comparison.** Inject a failure after device acquisition and before
+renderer readiness. Record attempted starts, the first error, cleanup order
+and release counts under the current paths and a candidate shared plan.
+Check repeated Stop and the headless control. Use that evidence to decide
+whether a shared runner preserves the [lifecycle contract](module-lifecycle.md)
+without adding graphics dependencies to headless sessions.
 
-The game host and smoke present through the global session facade (`Start`,
-`SetFrameTarget`, `BeginFrameStatus`, `EndFrameStatus`). The World reference
-uses the explicit `DeviceHandle` and `SurfaceHandle`. Both entry points share
-one owner, and [rhi-gdi.md](rhi-gdi.md#current-implementation-and-compatibility)
-keeps the facade deliberately during migration. The older synchronous entry
-points in [rhi.h](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
-(`Initialize`, `ConnectWindow`, `InitializeRendering`, `BeginFrame`,
-`EndFrame`) have no application caller. Only the RHI tests and
-`tests/sdk_consumer` call them.
+#### 10. RHI entry points {#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api}
 
-**Recommendation.** Deprecate and then remove the synchronous entry points,
-migrating their tests to `Start` and `GetStartup`. Move the game host presenter
-to the explicit device as part of finding 3.
+GameHost and World Demo use explicit device and surface handles. Smoke and
+the browser game player use the [global session facade](rhi-gdi.md#current-implementation-and-compatibility).
+The [session API](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
+retains `Start`, `GetStartup`, `SetFrameTarget`, `BeginFrameStatus` and
+`EndFrameStatus`. The older synchronous session entry points have been removed.
 
-#### 11. The input step contract names the wrong unit
+#### 11. A presentation frame owns the input step {#11-the-input-step-contract-names-the-wrong-unit}
 
-[keyboard.h](../../modules/input/include/ludus/input/keyboard.h) says one owner
-calls `ConsumeStep` "once per executed simulation step". Every caller calls it
-once per presented frame. That is what [frame-update.md](frame-update.md#input-across-frames-and-ticks)
-intends: the gameplay `InputBridge` holds edges across zero-tick and catch-up
-frames. In the game host, up to four fast-forward updates share one step.
+[Input](../../modules/input/include/ludus/input/keyboard.h) documents one
+`ConsumeStep` per presentation frame. A frame can consume input and then
+skip acquisition. In World Demo, [`InputBridge`](frame-update.md#input-across-frames-and-ticks)
+retains edges across zero-tick frames and delivers them once during catch-up.
+In GameHost, up to four fast-forward updates share the held mask.
 
-**Recommendation.** Correct the header comment to say "once per presentation
-frame", and point to the bridge for distributing edges across ticks. This is a
-documentation fix, not a behaviour change.
+#### 12. Shared helpers and constants {#12-repeated-helpers-and-constants-in-the-loop-path}
 
-#### 12. Repeated helpers and constants in the loop path
-
-- **FNV-1a digest.** The checkpoint ABI's `BodyDigest` and the frame-clear
-  artifact both require FNV-1a, but `game_api` provides no helper. The digest
-  is re-implemented in `host_session.cpp`, `frame_presenter.cpp` and
-  `examples/live-edit-game/src/game.cpp`.
-- **Finiteness test.** `frame_presenter.cpp` hand-codes a float bit test that
-  FoundationMath's `IsFinite` already provides.
-- **Constants.** The 60 Hz rate is declared three times
-  (`host_session.cpp`, `static_session.cpp`, `world.h`), next to the
-  `16'666'667 ns` pacing interval, and 800×600 is declared twice.
-
-**Recommendation.** Add one documented `ComputeCheckpointDigest(ByteView)` to
-[checkpoint.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/checkpoint.h)
-for host and modules. Use `IsFinite`, and give the host rate and default
-extent one owner. Fold this into findings 1 and 5 where they touch the same
-lines.
+[GameApi](../../modules/runtime/game_api/include/ludus/runtime/game_api/checkpoint.h)
+supplies `ComputeCheckpointDigest` for modules and host artifacts. The
+[presenter](../../modules/runtime/game_host/src/frame_presenter.cpp) uses
+FoundationMath's `IsFinite`. The shared
+[frame sequence](../../modules/runtime/game_api/src/internal/game_frame.h)
+defines the ABI players' 60 Hz rate, fixed delta and 800×600 default extent.
+World driver policy remains independently configurable.
 
 ### Suggested order
 
-1. Decide finding 2's governing time model. It determines whether finding 1's
-   extraction serves one loop or several.
-2. Finding 1 as a structural move, then finding 5 (one game-API loop), which
-   removes most of finding 12. Fix finding 11's comment at the same time.
-3. Connect the remaining subsystems in the World reference or an application
-   using the shared driver, following [finding 4](#4-subsystems-are-built-ahead-of-any-loop).
-4. Finding 6's three extractions and finding 7's frame producer helper, one
-   boundary per change.
-5. Finding 3 as an ADR, followed by findings 9 and 10, which depend on it.
+1. Cover [script suspension with a World module](#script-suspension-and-world-extraction)
+   first. A single interrupted update could expose unfinished gameplay to the viewport.
+2. Continue [frame producer adoption](#7-frame-bookkeeping-is-repeated-above-the-rhi)
+   with a close-retry case for each producer. Compare the
+   [lifecycle plans](#9-the-lifecycle-runner-has-one-consumer) independently.
+3. Track [World Demo integration](#4-subsystems-are-built-ahead-of-any-loop)
+   by consumer and phase. Include a retained-view or retained-level case for
+   each failed candidate.

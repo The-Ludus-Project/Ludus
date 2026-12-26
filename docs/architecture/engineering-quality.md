@@ -10,7 +10,9 @@ The initial decisions were recorded before the
 incorporate its scenario coverage, reproducibility, profiling and failure-context
 improvements. The [implemented Q0 contracts](../development/continuous-integration.md#sanitizer-failure-controls)
 cover fatal UBSan, isolated sanitizer controls and bounded analysis inventory.
-No performance improvement is claimed.
+No performance improvement is claimed. The [production and research
+readiness review](production-research-readiness.md) applies these criteria
+to concrete release, recovery and measurement decisions.
 
 ## 1. Objectives and boundaries
 
@@ -90,9 +92,10 @@ Keep `CMakePresets.json` and CMake targets authoritative for configure/build/tes
 configuration; use the CMake File API and compilation database for target/source
 discovery. Existing toolchain files and Conan locks remain authoritative pins.
 Extend `config/tool_versions.json` for additional command-line tool pins; record
-the resolved executable version and digest in each run. Native reference LLVM
-must be major 18; patch upgrades are reviewed and measured. Do not treat a newer
-clang-tidy or extension-bundled clangd as equivalent to the reference checker.
+the resolved executable version and digest in each run. Use the native major
+and minimum patch in [tool versions](../../config/tool_versions.json)
+([ADR 0025](../decisions/0025-llvm-toolchain-pin.md)). Match clang-tidy and
+clangd to that toolchain, including when an IDE bundles its own binaries.
 
 Introduce one small `config/quality.json` only for the shared validation
 inventory: schema version, lane/check IDs, required job IDs, supported host and
@@ -109,15 +112,18 @@ Add functions to existing scripts rather than a new all-purpose CI executor.
 
 ## 4. Validation lanes and scheduling
 
-| Lane | Trigger | Required evidence | Blocking policy |
-| --- | --- | --- | --- |
-| Fast source checks | Every PR, main and manual run | Routing tests, applicable format/include rules, tooling tests, Ruff/actionlint, docs checks | Required for its applicable scope |
-| Native correctness | Code/tooling PRs, main and manual | Existing Linux flavors, full tests, SDK consumer/relocation, stable analyzer checks, ASan/UBSan, focused TSan, short seeded fuzzing | Required; preserve present gates |
-| Target correctness | Applicable native/browser changes; conservative full fallback | Existing macOS/backend tests and exact packaged browser acceptance | Required for supported capabilities |
-| Coverage and extended diagnostics | Short coverage on code PRs; longer runs scheduled/main | Coverage, expanded race scenarios, bounded Valgrind and fuzzing | Reports first; promote stable correctness checks after triage |
-| Build cost | Existing code PR/main budget lane | Clean uncached frontend/header budgets and detailed traces | Preserve current required budgets |
-| Hardware/performance | Scheduled and explicit runs on controlled devices | Backend/device tests, frame/audio budgets, benchmark repetitions | Report until calibrated; release candidate acceptance for declared devices |
-| Release acceptance | Candidate/tag | Locked build, relocated installed SDK, package verification, symbols, smoke journeys and notices | Required before publication |
+The [CI guide](../development/continuous-integration.md#integrate-changes-and-promote-a-validated-batch)
+owns the current schedule. Integration and promotion answer different questions.
+Q2–Q4 below propose extensions within that split.
+
+| Lane | When | Evidence and decision |
+| --- | --- | --- |
+| Source and documentation | Integration PR | Route the change, check policy, host tooling, public API and published documentation. |
+| Native integration | Applicable PR targeting `develop` | Compile the Linux Editor and shader worker, check generated files, [quick unit and Editor tests](../development/continuous-integration.md#quick-pull-request-tests) and analysis. Include Objective-C++ analysis for affected sources. |
+| Combined qualification | Batch candidate | Run the applicable full native, sanitizer, browser, SDK, Editor and build-budget checks. Only promotion advances `main`. |
+| Coverage and extended diagnostics | Proposed Q2 and Q3 | Evaluate scenario reports, source coverage, expanded race tests, Memcheck and fuzzing in advisory runs before proposing required checks. |
+| Hardware and performance | Scheduled and explicit runs on controlled devices | Record actual capability, adapter, frame and audio budgets. Calibrate before relying on timing for release decisions. |
+| Release acceptance | Candidate for a declared target | Verify the locked build, relocated installed SDK, package identity, symbols, smoke journeys and notices before publishing. |
 
 The hardware/performance lane is implemented as the nightly `performance`
 workflow ([Runtime profiling](../development/runtime-profiling.md)). It records
@@ -140,7 +146,7 @@ requires successful classification and exactly the expected outcomes; unexpected
 skip, cancellation, missing report or empty required suite fails. A legitimate
 docs-only skip is recorded with its reason. Scheduled failures create a visible
 failure and an owned investigation; they cannot silently turn the PR gate green.
-If merge queues are adopted, support and test `merge_group` before enabling them.
+Keep promotion tied to the validated candidate and the expected previous `main`.
 
 Separate configure, build, test, analysis and report steps to retain readable
 logs. `fail-fast: false` collects independent findings; cancel superseded PR runs
@@ -181,8 +187,8 @@ additional actionable defects before becoming permanent lanes.
 ### Dynamic analysis
 
 Build the executed code with the selected sanitizer, including testable private
-implementation copies and relevant in-tree dependencies. ASan/UBSan remains the
-PR default. Enforce `-fno-sanitize-recover=undefined` or an equivalent tested
+implementation copies and relevant in-tree dependencies. The combined batch runs
+ASan/UBSan. Enforce `-fno-sanitize-recover=undefined` or an equivalent tested
 runtime policy; set symbolizer discovery explicitly. Check negative controls in
 isolated expected-failure processes: known bounds/UB/race defects must fail with
 the expected diagnostic. An expected-failure child must not become a normal
@@ -213,7 +219,7 @@ insufficient. Make inputs bounded, deterministic and headless. Check semantic
 properties such as round-trip behavior, unchanged output on failure and bounded
 work; avoid a duplicated implementation used as its own oracle.
 
-Run short seeded campaigns on PRs and longer budgeted campaigns on a schedule.
+For Q3, measure short seeded campaigns separately from longer scheduled runs.
 Keep small reviewed seed corpora in tests; store grown corpora in CI artifacts.
 Always replay known regressions in ordinary tests. Preserve input, seed,
 executable identity, sanitizer config and minimized reproducer. Minimize against
@@ -398,7 +404,7 @@ binary interface, not a substitute for installed consumer tests.
 
 ## 8. Evidence and error-report contract
 
-Each validation invocation writes under ignored `out/quality/<run>/<lane>/`:
+Q2 proposes the following records under ignored `out/quality/<run>/<lane>/`.
 
 - `run.json`: schema version, revision/dirty state, event and check ID,
   host/target/toolchain identities, UTC start/end, command argv/cwd, declared
@@ -571,7 +577,7 @@ whose Linux backend replaces Crashpad's signal stack with a 64 KiB one.
 Retain clangd and CMake Tools. Select a prepared preset, expose its compile
 database through a stable ignored local reference, and update that reference
 only after valid configure. Bind clangd to matching toolchain headers and a
-reviewed LLVM 18 executable; browser/native databases remain separate. Preserve
+matching native compiler version. Keep browser and native databases separate. Preserve
 custom VS Code settings, user shortcuts, F5 and launch preferences during repair.
 
 Expose named process tasks for format verification/fix, static analysis,

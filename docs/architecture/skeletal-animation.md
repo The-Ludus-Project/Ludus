@@ -1384,6 +1384,52 @@ A2 limits:
   generations and a cook command remain cook-pipeline work. Masked and range
   decode crossovers are measured with A3's masks.
 
+### A3 review before implementation
+
+The [A3 work item](https://github.com/The-Ludus-Project/Ludus/issues/1179) owns the first compiled plan. The following
+decisions refine its acceptance. The current
+[World Demo player rig](../../apps/world_demo/player_rig.cpp) advances one
+player in a tick-local candidate, and `GameWorld::RunTick` publishes it after
+Gameplay and Commit. Keep this rollback boundary when a plan drives the
+weapon tip. A presentation sample, inspector read or failed tick must
+never deliver another crossing.
+
+**Handle missing tracks before computing additive deltas.**
+[SampleJoint](../../modules/animation/src/clip.cpp) fills missing tracks
+with rest. For a joint whose rest translation is 0 and named reference
+translation is 2, applying that default as a full-weight additive would
+translate the base by −2 despite no track being authored. Preserve track
+presence at cook time. An absent additive track has zero effective weight,
+even when the authored mask includes it. A present track explicitly keyed
+at rest still subtracts the named reference. Test both against the same
+dense pose with a nonidentity reference and compare reference and ACL
+sampling. Use noncommuting rotations to expose reversed multiplication.
+
+**Bound the plan at preparation.** Retain source IDs for each operation,
+including the transition, and report peak simultaneous pose buffers,
+scratch bytes and active players. Check the maximum, one fewer buffer,
+a shared sample feeding two layers, and a transition interrupted during
+overlap. Inject an invalid final joint and a full event buffer. Neither
+failure may publish earlier joints, advance the revision, consume the
+transition or lose a crossing. Retry once and compare with an uninterrupted
+run, including an aliased destination if supported.
+
+**Use one authored trace as the oracle.** For Grounded/Move → Stop and
+Grounded → Airborne, record the prior completed tick, typed inputs, winner
+ID, exits and entries, participating players, root owner and event IDs.
+With both predicates true, expect Move then Grounded to exit and only
+Airborne to enter. With the child alone, Grounded remains active. Edit
+the exit threshold and duration, predict the first eligible tick and
+sample the exact endpoint. Replay with and without extra presentation
+samples. Compare world-space foot position against the declared support
+anchor throughout the contact window. Record drift before evaluating a
+contact correction under [A4](https://github.com/The-Ludus-Project/Ludus/issues/1180).
+
+Keep marker synchronization and the A2 sparse-decode crossover visible as
+separate measurements. Compare full and selected tracks at matched times
+and joint masks, including ancestor closure. A passing blend identity
+case establishes neither marker compatibility nor a faster sparse path.
+
 ## Research venues and adoption policy
 
 Follow production experience and research together. The priorities below are

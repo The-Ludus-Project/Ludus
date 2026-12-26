@@ -139,6 +139,21 @@ not. Logs recorded before the tag existed are read through the script's
 `LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
 2 for invalid input.
 
+### Check the source attempts before accepting a row
+
+Review one device and one attempt at a time. Keep the first failing log
+beside any successful retry. The parser currently keys results by test name.
+In a synthetic replay of two CTest sections for `ludus_rhi_ray_queries`,
+failure followed by success yielded **Passed** and the reverse order yielded
+**Failed**. A Vulkan llvmpipe line paired with the Metal device fixture also
+produced **Passed** with a warning. These are parser checks only.
+
+If the adapter conflicts with the record, resolve the mismatch from the
+original run before copying any row. If the same test ran twice, identify
+both attempts and link their individual results. An interrupted attempt
+cannot prove a capability. [#4264](https://github.com/The-Ludus-Project/Ludus/issues/4264) tracks preserving that distinction
+in both report formats.
+
 ## Standalone benchmark evidence
 
 These runs exercise the named capabilities through wgpu directly. They

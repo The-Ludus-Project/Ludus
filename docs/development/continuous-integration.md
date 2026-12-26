@@ -22,8 +22,9 @@ documentation-only, they also compile: the **Editor, shader worker and unit test
 job checks that each source compiles once, builds every default target with the
 Editor and shader worker and warnings as errors, checks the
 [checked-in generated sources](#generated-sources) that build produces tools for,
-and analyzes the Editor document sources, without running its other tests or
-journeys. Both **Clang static analysis**
+runs the [quick unit and Editor tests](#quick-pull-request-tests) and
+analyzes the Editor document sources. Full test suites and journeys run
+in the combined batch. Both **Clang static analysis**
 shards analyze every translation unit, and shard 0 checks changed lines with the
 naming and magic-number rules. A change to an Objective-C++ (`.mm`) source also
 runs **macOS Objective-C++ analysis**, because the Linux compile database has no
@@ -94,8 +95,9 @@ failure to fix. Promotion is unchanged: the `Ubuntu Clang` gate still requires
 the source/tooling job to succeed. Like every coordinator edit, this takes effect
 for batches only after it reaches `main`.
 
-PR checks establish that the Linux development configuration with the Editor
-compiles and passes analysis, not test or platform readiness. Another platform's
+For a native change, PR checks establish that the Linux development
+configuration with the Editor builds, passes analysis and passes the quick
+suite. Another platform's
 compile failure, a test failure or a runtime regression can still enter `develop`;
 the batch must reject it before `main` advances. Inspect failed batch diagnostics and submit a focused fix or
 revert through a `develop` PR, as described in [recovery](#recover-a-failed-batch).
@@ -896,9 +898,9 @@ met only in the batch, even when that test took a fraction of a second. Batch
 44365236406 failed on a Shader API test that #1905 had made stale; the test took
 0.06 s, and it failed on every platform.
 
-`config/pull_request_tests.txt` lists the unit and Editor CTest entries that
-finished in under a second in the batch's Linux Editor job: 98 entries, about 7 s
-together. Its **Run quick unit and Editor tests** step runs them on every tier,
+[The quick test list](../../config/pull_request_tests.txt) names individual
+unit and Editor CTest entries selected for short runtime in the Linux
+Editor job. Its **Run quick unit and Editor tests** step runs them on every tier,
 right after the generated-source check, with `--tests-from-file` and a `--timeout`
 of 120 s for entries that declare none. The batch's full unit and Editor run passes
 `--exclude-from-file` with the same list, so each test still runs once there.
