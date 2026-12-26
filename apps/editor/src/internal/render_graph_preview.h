@@ -277,6 +277,8 @@ public:
     [[nodiscard]] bool IsStepping() const noexcept;
     /// Metadata of the published frame, independent of newer, pending or rejected generations.
     [[nodiscard]] RenderGraphCompletedRender GetPresentedRender() const noexcept;
+    /// Borrow the graph for diagnostics between presentation and the next Tick. Null during replacement or submission.
+    [[nodiscard]] const graphics::renderer::RenderGraph* GetPresentedGraphOrNull() const noexcept;
     /// Probe a normalized top-left position on the paused image. Completion emits DebugChanged.
     void InspectPixel(QPointF position);
     [[nodiscard]] bool IsReadingPixel() const noexcept;

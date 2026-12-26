@@ -238,9 +238,26 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_player_cloud_weather_tests PROPERTIES LABELS "unit;weather" TIMEOUT 60)
 endif()
 
+# Share the native Play renderer with the optional World replay. Neither needs a second copy
+# of the player shaders or the player UI to submit the same cooked graph.
+option(LUDUS_VOXEL_GI_STUDY "Build the voxel GI replay in the native Editor tests" OFF)
+if((APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER) OR
+   (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW) OR
+   LUDUS_VOXEL_GI_STUDY)
+    add_library(ludus_player_renderer STATIC EXCLUDE_FROM_ALL player_renderer.cpp)
+    target_link_libraries(ludus_player_renderer PUBLIC ludus_cooked_scene Ludus::GameplayTraversal
+        Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer PRIVATE Ludus::FoundationLogging
+        Ludus::FoundationThreading Ludus::FoundationTime Ludus::SceneFormat)
+    ludus_apply_project_defaults(ludus_player_renderer)
+    ludus_compile_renderer_shaders(TARGET ludus_player_renderer SHADERS renderer_flat renderer_composite renderer_overlay)
+    get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
+    ludus_compile_render_graph(TARGET ludus_player_renderer NAME player_raster
+        MANIFEST "${player_graph}/main.lushader.json")
+endif()
+
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
-        main.cpp raster_trial.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
+        main.cpp raster_trial.cpp player_capture.cpp player_scene.cpp player_behavior.cpp player_world.cpp
         player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp
         player_render_providers.cpp player_render_results.cpp player_render_text.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
@@ -390,16 +407,13 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         set_tests_properties(ludus_first_person_standalone_capture PROPERTIES TIMEOUT 300
             LABELS "native;renderer;graphics-capture")
     endif()
-    ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite renderer_overlay)
-    get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
-    ludus_compile_render_graph(TARGET ludus_first_person_player NAME player_raster
-        MANIFEST "${player_graph}/main.lushader.json")
+    target_link_libraries(ludus_first_person_player PRIVATE ludus_player_renderer)
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2 AND TARGET luslc)
         # WB5: two Worlds with distinct bound graphs, cooked for Metal with the same helpers and tools.
         add_test(NAME ludus_first_person_world_bound_graphs
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bound_graph_fixture.py"
                 "$<TARGET_FILE:ludus_first_person_player>" --default-graph "${player_graph}"
-                --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_first_person_player/player_raster/helper"
+                --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_player_renderer/player_raster/helper"
                 --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>")
         set_tests_properties(ludus_first_person_world_bound_graphs PROPERTIES TIMEOUT 600
             LABELS "native;renderer;gpu;world-graph-bindings")
@@ -413,7 +427,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             add_test(NAME ludus_first_person_world_render_logic
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_logic_route_fixture.py"
                     "$<TARGET_FILE:ludus_first_person_player>" --default-graph "${player_graph}"
-                    --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_first_person_player/player_raster/helper"
+                    --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_player_renderer/player_raster/helper"
                     --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>"
                     --script-tools "${PROJECT_BINARY_DIR}/modules/runtime/behavior" ${player_hosted_tests})
             set_tests_properties(ludus_first_person_world_render_logic PROPERTIES TIMEOUT 900
@@ -427,15 +441,12 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TESTS AND LUDUS_EDITOR_RENDER_PREVIEW)
     add_executable(ludus_terrain_player_trial EXCLUDE_FROM_ALL
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/cliff_world/main.cpp"
-        player_scene.cpp player_renderer.cpp raster_trial.cpp)
+        player_scene.cpp raster_trial.cpp)
     target_include_directories(ludus_terrain_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_cooked_scene
         Ludus::GameplayTraversal Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Ludus::Platform
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson
         Ludus::FoundationLogging Ludus::FoundationThreading Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_terrain_player_trial)
-    ludus_compile_renderer_shaders(TARGET ludus_terrain_player_trial SHADERS renderer_flat renderer_composite renderer_overlay)
-    get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
-    ludus_compile_render_graph(TARGET ludus_terrain_player_trial NAME player_raster
-        MANIFEST "${player_graph}/main.lushader.json")
+    target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_player_renderer)
 endif()

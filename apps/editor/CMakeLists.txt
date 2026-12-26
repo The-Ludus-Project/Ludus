@@ -2189,6 +2189,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/voxel_world_tests.cpp
             tests/voxel_edit_tests.cpp)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentVoxel ludus_voxel_golden_corpus)
+        if(LUDUS_VOXEL_GI_STUDY)
+            target_sources(ludus_editor_tests PRIVATE tests/voxel_gi/replay.cpp)
+            target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/first_person_player"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            target_link_libraries(ludus_editor_tests PRIVATE ludus_player_renderer)
+        endif()
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.

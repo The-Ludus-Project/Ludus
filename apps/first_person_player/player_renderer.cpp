@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 
 #include "player_raster.h"
@@ -333,6 +334,13 @@ bool PlayerRenderer::prepareFade(float32 opacity, rr::PreparedOverlay& outOverla
 
 Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) noexcept
 {
+    // A cooked graph can contain ray passes. Prepare their next dispatch before acquiring
+    // the surface so NotReady can be retried without consuming a presentation.
+    const Status prepared = mGraph.PrepareEncoding();
+    if (prepared != Status::Ready)
+    {
+        return prepared;
+    }
     rr::PreparedOverlay overlay;
     const bool shouldFade = fadeOpacity != 0;
     if (shouldFade == true && prepareFade(fadeOpacity, overlay) == false)
@@ -363,8 +371,15 @@ Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) 
         .ColorLoad = rhi::RasterLoad::Load,
         .DepthStore = depthStore,
     };
-    bool isDrawn = mGraph.Encode(surface) == Status::Ready &&
-                   mCompositor.DrawPresentation(mPresentation, composite) == Status::Ready;
+    bool isDrawn = mGraph.Encode(surface) == Status::Ready;
+    if (isDrawn == true)
+    {
+        constexpr char NAME[] = "Play composite";
+        rhi::GpuScopeDescription description;
+        static_cast<void>(rhi::MakeGpuScope(1, {NAME, sizeof(NAME) - 1}, description));
+        const rhi::GpuScope scope(mDevice, description);
+        isDrawn = mCompositor.DrawPresentation(mPresentation, composite) == Status::Ready;
+    }
     if (isDrawn == true && mHasMarker == true)
     {
         const uint32 y = mIsLower == true ? mHeight - MARKER_INSET_PIXELS - MARKER_SIDE_PIXELS : MARKER_INSET_PIXELS;
