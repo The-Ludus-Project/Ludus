@@ -350,7 +350,7 @@ void CheckHitsAgainstOracle(const voxel::VoxelGrid& grid,
     {
         for (uint32 px = 0; px < extent; ++px)
         {
-            const math::Vector3d direction = testing::MakePrimaryRayDirection(camera, px, py, extent, extent);
+            const math::Vector3d direction = testing::MakePrimaryRayDirection(camera, {px, py, extent, extent});
             voxel::VoxelRayHit expected;
             REQUIRE(voxel::RaycastVoxelCells(grid, {camera.OriginCell, direction, camera.MaxDistanceCell}, expected) ==
                     voxel::VoxelStatus::Success);
@@ -507,7 +507,8 @@ TEST_CASE("GPU voxel empty-space bounds match V1 oracle when full, reset and par
             }
             else if (cacheState == 2)
             {
-                bounds::ResetVoxelBoundSubset(hierarchy, 0, hierarchy.Nodes.GetSize(), 2, 1);
+                bounds::ResetVoxelBoundSubset(hierarchy,
+                                              { .FirstNode = 0, .NodeCount = hierarchy.Nodes.GetSize(), .Stride = 2 });
             }
             const Array<uint32> paddedNodes = PadNodesToVec4(hierarchy.Nodes);
             usize hitIndex = 0;

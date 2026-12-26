@@ -46,7 +46,14 @@ uint32 GetIndex(VoxelCoordinates cell, VoxelCoordinates size) noexcept
     return (cell[2] * size[1] + cell[1]) * size[0] + cell[0];
 }
 
-uint32 GetMaterial(const VoxelAsset& asset, VoxelCoordinates cell, uint32& outEdge, uint32& outBounds) noexcept
+struct VoxelMaterialLookup final
+{
+    uint32 Material = 0;
+    uint32 Edge = 0;
+    uint32 Bounds = 0;
+};
+
+VoxelMaterialLookup LookupMaterial(const VoxelAsset& asset, VoxelCoordinates cell) noexcept
 {
     const VoxelCoordinates size = asset.GetSize();
     VoxelCoordinates chunks{};
@@ -58,24 +65,22 @@ uint32 GetMaterial(const VoxelAsset& asset, VoxelCoordinates cell, uint32& outEd
     }
     const Array<uint32>& nodes = asset.GetNodes();
     uint32 value = nodes[GetIndex(chunk, chunks)];
-    outEdge = CHUNK;
+    uint32 edge = CHUNK;
     while ((value & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_MIXED)
     {
-        outEdge /= BLOCK;
+        edge /= BLOCK;
         VoxelCoordinates local{};
         for (usize i = 0; i < AXES; ++i)
         {
-            local[i] = cell[i] / outEdge % BLOCK;
+            local[i] = cell[i] / edge % BLOCK;
         }
         value = nodes[(value >> LUDUS_VOXEL_NODE_TAG_BITS) + GetIndex(local, {{BLOCK, BLOCK, BLOCK}})];
     }
     if ((value & LUDUS_VOXEL_NODE_TAG_MASK) == LUDUS_VOXEL_NODE_TAG_UNIFORM)
     {
-        outBounds = 0;
-        return value >> LUDUS_VOXEL_NODE_TAG_BITS;
+        return { .Material = value >> LUDUS_VOXEL_NODE_TAG_BITS, .Edge = edge, .Bounds = 0 };
     }
-    outBounds = value >> LUDUS_VOXEL_NODE_TAG_BITS;
-    return 0;
+    return { .Material = 0, .Edge = edge, .Bounds = value >> LUDUS_VOXEL_NODE_TAG_BITS };
 }
 
 math::Vector3d Widen(math::Vector3 value) noexcept
@@ -150,9 +155,10 @@ bool TraceGrid(const VoxelInstance& instance,
             }
             coordinates[i] = static_cast<uint32>(cell);
         }
-        uint32 edge = 0;
-        uint32 bounds = 0;
-        const uint32 material = GetMaterial(asset, coordinates, edge, bounds);
+        const VoxelMaterialLookup lookup = LookupMaterial(asset, coordinates);
+        const uint32 material = lookup.Material;
+        uint32 edge = lookup.Edge;
+        const uint32 bounds = lookup.Bounds;
         const uint32 feature = GetIndex(coordinates, size);
         const auto isExcluded = [instanceIndex, feature](VoxelCellReference reference) noexcept {
             return reference.InstanceIndex == instanceIndex && reference.PrimitiveIndex == feature;

@@ -45,11 +45,12 @@ void ApplyCacheState(VoxelBoundHierarchy& inoutHierarchy, CacheState state) noex
     }
     else if (state == CacheState::PartialHalf)
     {
-        ResetVoxelBoundSubset(inoutHierarchy, 0, inoutHierarchy.Nodes.GetSize() / 2, 1, 1);
+        ResetVoxelBoundSubset(inoutHierarchy, { .FirstNode = 0, .NodeCount = inoutHierarchy.Nodes.GetSize() / 2 });
     }
     else if (state == CacheState::PartialAlternating)
     {
-        ResetVoxelBoundSubset(inoutHierarchy, 0, inoutHierarchy.Nodes.GetSize(), 2, 1);
+        ResetVoxelBoundSubset(inoutHierarchy,
+                              { .FirstNode = 0, .NodeCount = inoutHierarchy.Nodes.GetSize(), .Stride = 2 });
     }
 }
 
@@ -193,7 +194,7 @@ TEST_CASE("Voxel empty-space bounds match V1 oracle on Sparse courtyard and Dens
             for (uint32 px = 0; px < GRID_SAMPLES; ++px)
             {
                 const math::Vector3d direction =
-                    testing::MakePrimaryRayDirection(camera, px, py, GRID_SAMPLES, GRID_SAMPLES);
+                    testing::MakePrimaryRayDirection(camera, {px, py, GRID_SAMPLES, GRID_SAMPLES});
                 const voxel::VoxelRay localRay{camera.OriginCell, direction, camera.MaxDistanceCell};
                 // Scale cell size explicitly so world distance matches cell units.
                 const VoxelQueryRay ray{camera.OriginCell * testing::VOXEL_BENCH_CELL_METRES,

@@ -36,36 +36,35 @@ struct VoxelBenchmarkCamera final
     float64 MaxDistanceCell = 512.0;
 };
 
-LUDUS_INLINE void SetVoxelBox(voxel::VoxelGrid& inoutGrid,
-                              uint32 minX,
-                              uint32 maxX,
-                              uint32 minY,
-                              uint32 maxY,
-                              uint32 minZ,
-                              uint32 maxZ,
-                              uint16 material) noexcept
+struct GridBox final
 {
-    for (uint32 z = minZ; z < maxZ; ++z)
+    VoxelCoordinates Min{};
+    VoxelCoordinates Max{};
+    uint16 Material = 0;
+};
+
+LUDUS_INLINE void SetVoxelBox(voxel::VoxelGrid& inoutGrid, GridBox box) noexcept
+{
+    for (uint32 z = box.Min[2]; z < box.Max[2]; ++z)
     {
-        for (uint32 y = minY; y < maxY; ++y)
+        for (uint32 y = box.Min[1]; y < box.Max[1]; ++y)
         {
-            for (uint32 x = minX; x < maxX; ++x)
+            for (uint32 x = box.Min[0]; x < box.Max[0]; ++x)
             {
-                inoutGrid.Cells[voxel::GetVoxelCellIndex(inoutGrid, x, y, z)] = material;
+                inoutGrid.Cells[voxel::GetVoxelCellIndex(inoutGrid, x, y, z)] = box.Material;
             }
         }
     }
 }
 
-LUDUS_INLINE bool
-TryInitGrid(uint32 sizeX, uint32 sizeY, uint32 sizeZ, uint16 paletteCount, voxel::VoxelGrid& outGrid) noexcept
+LUDUS_INLINE bool TryInitGrid(VoxelCoordinates size, uint16 paletteCount, voxel::VoxelGrid& outGrid) noexcept
 {
     voxel::VoxelGrid grid{};
-    grid.SizeX = sizeX;
-    grid.SizeY = sizeY;
-    grid.SizeZ = sizeZ;
+    grid.SizeX = size[0];
+    grid.SizeY = size[1];
+    grid.SizeZ = size[2];
     grid.CellSizeMicrometres = VOXEL_BENCH_CELL_MICROMETRES;
-    const usize cellCount = static_cast<usize>(sizeX) * static_cast<usize>(sizeY) * static_cast<usize>(sizeZ);
+    const usize cellCount = static_cast<usize>(size[0]) * static_cast<usize>(size[1]) * static_cast<usize>(size[2]);
     if (grid.Cells.TryResize(cellCount) == false || grid.Palette.TryResize(paletteCount) == false)
     {
         return false;
@@ -93,33 +92,25 @@ TryInitGrid(uint32 sizeX, uint32 sizeY, uint32 sizeZ, uint16 paletteCount, voxel
 LUDUS_INLINE bool TryBuildSparseCourtyardGrid(voxel::VoxelGrid& outGrid) noexcept
 {
     voxel::VoxelGrid grid;
-    if (TryInitGrid(SPARSE_VOXEL_SIZE_X, SPARSE_VOXEL_SIZE_Y, SPARSE_VOXEL_SIZE_Z, 4, grid) == false)
+    if (TryInitGrid({{SPARSE_VOXEL_SIZE_X, SPARSE_VOXEL_SIZE_Y, SPARSE_VOXEL_SIZE_Z}}, 4, grid) == false)
     {
         return false;
     }
     // Ground slab.
-    SetVoxelBox(grid, 0, SPARSE_VOXEL_SIZE_X, 0, 2, 0, SPARSE_VOXEL_SIZE_Z, 1);
+    SetVoxelBox(grid, {{{0, 0, 0}}, {{SPARSE_VOXEL_SIZE_X, 2, SPARSE_VOXEL_SIZE_Z}}, 1});
     // Perimeter walls with large open bays.
     constexpr uint32 WALL_THICKNESS = 2;
     constexpr uint32 WALL_HEIGHT = 64;
-    SetVoxelBox(grid, 0, SPARSE_VOXEL_SIZE_X, 2, WALL_HEIGHT, 0, WALL_THICKNESS, 1);
+    SetVoxelBox(grid, {{{0, 2, 0}}, {{SPARSE_VOXEL_SIZE_X, WALL_HEIGHT, WALL_THICKNESS}}, 1});
+    SetVoxelBox(
+        grid,
+        {{{0, 2, SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS}}, {{SPARSE_VOXEL_SIZE_X, WALL_HEIGHT, SPARSE_VOXEL_SIZE_Z}}, 1});
     SetVoxelBox(grid,
-                0,
-                SPARSE_VOXEL_SIZE_X,
-                2,
-                WALL_HEIGHT,
-                SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS,
-                SPARSE_VOXEL_SIZE_Z,
-                1);
-    SetVoxelBox(grid, 0, WALL_THICKNESS, 2, WALL_HEIGHT, WALL_THICKNESS, SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS, 1);
+                {{{0, 2, WALL_THICKNESS}}, {{WALL_THICKNESS, WALL_HEIGHT, SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS}}, 1});
     SetVoxelBox(grid,
-                SPARSE_VOXEL_SIZE_X - WALL_THICKNESS,
-                SPARSE_VOXEL_SIZE_X,
-                2,
-                WALL_HEIGHT,
-                WALL_THICKNESS,
-                SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS,
-                1);
+                {{{SPARSE_VOXEL_SIZE_X - WALL_THICKNESS, 2, WALL_THICKNESS}},
+                 {{SPARSE_VOXEL_SIZE_X, WALL_HEIGHT, SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS}},
+                 1});
     // Carve wide arched bays along the four outer walls.
     constexpr uint32 BAY_OFFSET = 36;
     constexpr uint32 BAY_STRIDE = 48;
@@ -127,24 +118,16 @@ LUDUS_INLINE bool TryBuildSparseCourtyardGrid(voxel::VoxelGrid& outGrid) noexcep
     constexpr uint32 BAY_HEIGHT = 38;
     for (uint32 offset = BAY_OFFSET; offset + BAY_WIDTH < SPARSE_VOXEL_SIZE_X; offset += BAY_STRIDE)
     {
-        SetVoxelBox(grid, offset, offset + BAY_WIDTH, 2, BAY_HEIGHT, 0, WALL_THICKNESS, 0);
+        SetVoxelBox(grid, {{{offset, 2, 0}}, {{offset + BAY_WIDTH, BAY_HEIGHT, WALL_THICKNESS}}, 0});
         SetVoxelBox(grid,
-                    offset,
-                    offset + BAY_WIDTH,
-                    2,
-                    BAY_HEIGHT,
-                    SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS,
-                    SPARSE_VOXEL_SIZE_Z,
-                    0);
-        SetVoxelBox(grid, 0, WALL_THICKNESS, 2, BAY_HEIGHT, offset, offset + BAY_WIDTH, 0);
+                    {{{offset, 2, SPARSE_VOXEL_SIZE_Z - WALL_THICKNESS}},
+                     {{offset + BAY_WIDTH, BAY_HEIGHT, SPARSE_VOXEL_SIZE_Z}},
+                     0});
+        SetVoxelBox(grid, {{{0, 2, offset}}, {{WALL_THICKNESS, BAY_HEIGHT, offset + BAY_WIDTH}}, 0});
         SetVoxelBox(grid,
-                    SPARSE_VOXEL_SIZE_X - WALL_THICKNESS,
-                    SPARSE_VOXEL_SIZE_X,
-                    2,
-                    BAY_HEIGHT,
-                    offset,
-                    offset + BAY_WIDTH,
-                    0);
+                    {{{SPARSE_VOXEL_SIZE_X - WALL_THICKNESS, 2, offset}},
+                     {{SPARSE_VOXEL_SIZE_X, BAY_HEIGHT, offset + BAY_WIDTH}},
+                     0});
     }
     // 4x4 colonnade of slender pillars spanning large empty courtyards.
     constexpr uint32 PILLAR_START = 48;
@@ -155,40 +138,32 @@ LUDUS_INLINE bool TryBuildSparseCourtyardGrid(voxel::VoxelGrid& outGrid) noexcep
     {
         for (uint32 px = PILLAR_START; px < SPARSE_VOXEL_SIZE_X - PILLAR_WIDTH; px += PILLAR_STRIDE)
         {
-            SetVoxelBox(grid, px, px + PILLAR_WIDTH, 2, PILLAR_HEIGHT, pz, pz + PILLAR_WIDTH, 2);
+            SetVoxelBox(grid, {{{px, 2, pz}}, {{px + PILLAR_WIDTH, PILLAR_HEIGHT, pz + PILLAR_WIDTH}}, 2});
             // Capital accent cap.
             SetVoxelBox(grid,
-                        px - 1,
-                        px + PILLAR_WIDTH + 1,
-                        PILLAR_HEIGHT - 2,
-                        PILLAR_HEIGHT,
-                        pz - 1,
-                        pz + PILLAR_WIDTH + 1,
-                        4);
+                        {{{px - 1, PILLAR_HEIGHT - 2, pz - 1}},
+                         {{px + PILLAR_WIDTH + 1, PILLAR_HEIGHT, pz + PILLAR_WIDTH + 1}},
+                         4});
         }
     }
     // Two elevated cross-bridges leaving huge empty spans above and below.
-    SetVoxelBox(grid, 2, SPARSE_VOXEL_SIZE_X - 2, 36, 38, 100, 108, 3);
-    SetVoxelBox(grid, 100, 108, 36, 38, 2, SPARSE_VOXEL_SIZE_Z - 2, 3);
+    SetVoxelBox(grid, {{{2, 36, 100}}, {{SPARSE_VOXEL_SIZE_X - 2, 38, 108}}, 3});
+    SetVoxelBox(grid, {{{100, 36, 2}}, {{108, 38, SPARSE_VOXEL_SIZE_Z - 2}}, 3});
     // Corner hollow tower with roof overhang and open doorway.
     constexpr uint32 TOWER_MIN_X = 188;
     constexpr uint32 TOWER_MAX_X = 236;
     constexpr uint32 TOWER_MIN_Z = 188;
     constexpr uint32 TOWER_MAX_Z = 236;
     constexpr uint32 TOWER_HEIGHT = 104;
-    SetVoxelBox(grid, TOWER_MIN_X, TOWER_MAX_X, 2, TOWER_HEIGHT, TOWER_MIN_Z, TOWER_MIN_Z + 2, 2);
-    SetVoxelBox(grid, TOWER_MIN_X, TOWER_MAX_X, 2, TOWER_HEIGHT, TOWER_MAX_Z - 2, TOWER_MAX_Z, 2);
-    SetVoxelBox(grid, TOWER_MIN_X, TOWER_MIN_X + 2, 2, TOWER_HEIGHT, TOWER_MIN_Z + 2, TOWER_MAX_Z - 2, 2);
-    SetVoxelBox(grid, TOWER_MAX_X - 2, TOWER_MAX_X, 2, TOWER_HEIGHT, TOWER_MIN_Z + 2, TOWER_MAX_Z - 2, 2);
+    SetVoxelBox(grid, {{{TOWER_MIN_X, 2, TOWER_MIN_Z}}, {{TOWER_MAX_X, TOWER_HEIGHT, TOWER_MIN_Z + 2}}, 2});
+    SetVoxelBox(grid, {{{TOWER_MIN_X, 2, TOWER_MAX_Z - 2}}, {{TOWER_MAX_X, TOWER_HEIGHT, TOWER_MAX_Z}}, 2});
+    SetVoxelBox(grid, {{{TOWER_MIN_X, 2, TOWER_MIN_Z + 2}}, {{TOWER_MIN_X + 2, TOWER_HEIGHT, TOWER_MAX_Z - 2}}, 2});
+    SetVoxelBox(grid, {{{TOWER_MAX_X - 2, 2, TOWER_MIN_Z + 2}}, {{TOWER_MAX_X, TOWER_HEIGHT, TOWER_MAX_Z - 2}}, 2});
     SetVoxelBox(grid,
-                TOWER_MIN_X - 2,
-                TOWER_MAX_X + 2,
-                TOWER_HEIGHT,
-                TOWER_HEIGHT + 3,
-                TOWER_MIN_Z - 2,
-                TOWER_MAX_Z + 2,
-                4);
-    SetVoxelBox(grid, TOWER_MIN_X + 14, TOWER_MAX_X - 14, 2, 26, TOWER_MIN_Z, TOWER_MIN_Z + 2, 0);
+                {{{TOWER_MIN_X - 2, TOWER_HEIGHT, TOWER_MIN_Z - 2}},
+                 {{TOWER_MAX_X + 2, TOWER_HEIGHT + 3, TOWER_MAX_Z + 2}},
+                 4});
+    SetVoxelBox(grid, {{{TOWER_MIN_X + 14, 2, TOWER_MIN_Z}}, {{TOWER_MAX_X - 14, 26, TOWER_MIN_Z + 2}}, 0});
     // Narrow 1-cell fins along the central courtyard for grazing rays and cell-level detail.
     for (uint32 i = 0; i < 6; ++i)
     {
@@ -205,7 +180,7 @@ LUDUS_INLINE bool TryBuildSparseCourtyardGrid(voxel::VoxelGrid& outGrid) noexcep
 LUDUS_INLINE bool TryBuildDenseLatticeGrid(voxel::VoxelGrid& outGrid) noexcept
 {
     voxel::VoxelGrid grid;
-    if (TryInitGrid(DENSE_VOXEL_SIZE_X, DENSE_VOXEL_SIZE_Y, DENSE_VOXEL_SIZE_Z, 4, grid) == false)
+    if (TryInitGrid({{DENSE_VOXEL_SIZE_X, DENSE_VOXEL_SIZE_Y, DENSE_VOXEL_SIZE_Z}}, 4, grid) == false)
     {
         return false;
     }
@@ -251,14 +226,18 @@ LUDUS_INLINE VoxelBenchmarkCamera MakeBenchmarkCamera(bool isSparse) noexcept
     return {origin, forward, right, up, 0.5773502691896257, 512.0};
 }
 
-LUDUS_INLINE math::Vector3d MakePrimaryRayDirection(const VoxelBenchmarkCamera& camera,
-                                                    uint32 pixelX,
-                                                    uint32 pixelY,
-                                                    uint32 width,
-                                                    uint32 height) noexcept
+struct PixelSample final
 {
-    const float64 u = ((static_cast<float64>(pixelX) + 0.5) / static_cast<float64>(width)) * 2.0 - 1.0;
-    const float64 v = 1.0 - ((static_cast<float64>(pixelY) + 0.5) / static_cast<float64>(height)) * 2.0;
+    uint32 X = 0;
+    uint32 Y = 0;
+    uint32 Width = 0;
+    uint32 Height = 0;
+};
+
+LUDUS_INLINE math::Vector3d MakePrimaryRayDirection(const VoxelBenchmarkCamera& camera, PixelSample sample) noexcept
+{
+    const float64 u = ((static_cast<float64>(sample.X) + 0.5) / static_cast<float64>(sample.Width)) * 2.0 - 1.0;
+    const float64 v = 1.0 - ((static_cast<float64>(sample.Y) + 0.5) / static_cast<float64>(sample.Height)) * 2.0;
     return NormalizeBenchmarkVector(camera.Forward + camera.Right * (u * camera.HalfTanFov) +
                                     camera.Up * (v * camera.HalfTanFov));
 }

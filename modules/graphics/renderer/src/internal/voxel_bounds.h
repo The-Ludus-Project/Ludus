@@ -48,12 +48,12 @@ inline constexpr foundation::usize VOXEL_BOUND_FACE_COUNT = 2 * VOXEL_AXES;
 /// Repacked node words for one VoxelAsset under a selected VoxelBoundMode.
 struct VoxelBoundHierarchy final
 {
-    VoxelBoundMode Mode = VoxelBoundMode::Bare;    ///< Encoding stored in Nodes.
-    VoxelCoordinates Size{};                       ///< Grid dimensions in cells.
-    foundation::float64 CellSize = 0;              ///< Cell edge length in object metres.
-    foundation::uint32 FirstBlock = 0;             ///< First mixed-chunk block-reference node index.
-    foundation::uint32 FirstCell = 0;              ///< First stored-block cell node index.
-    foundation::Array<foundation::uint32> Nodes{}; ///< Packed node words (same word count as VoxelAsset::GetNodes).
+    VoxelBoundMode Mode = VoxelBoundMode::Bare;  ///< Encoding stored in Nodes.
+    VoxelCoordinates Size{};                     ///< Grid dimensions in cells.
+    foundation::float64 CellSize = 0;            ///< Cell edge length in object metres.
+    foundation::uint32 FirstBlock = 0;           ///< First mixed-chunk block-reference node index.
+    foundation::uint32 FirstCell = 0;            ///< First stored-block cell node index.
+    foundation::Array<foundation::uint32> Nodes; ///< Packed node words (same word count as VoxelAsset::GetNodes).
 };
 
 /// Statistics collected while constructing a VoxelBoundHierarchy.
@@ -125,13 +125,17 @@ TryBuildVoxelBoundHierarchyFromRawNodes(foundation::BorrowedView<const foundatio
 /// Clear all bound payloads on empty nodes, leaving hierarchy topology and occupied cells intact.
 void ResetVoxelBounds(VoxelBoundHierarchy& inoutHierarchy) noexcept;
 
-/// Clear bound payloads on empty nodes whose index lies in [firstNode, firstNode + nodeCount)
-/// matching `(index % stride) < clearedPerStride`, to simulate partially rebuilt caches.
-void ResetVoxelBoundSubset(VoxelBoundHierarchy& inoutHierarchy,
-                           foundation::usize firstNode,
-                           foundation::usize nodeCount,
-                           foundation::usize stride,
-                           foundation::usize clearedPerStride) noexcept;
+/// Range and stride selection for simulating partially rebuilt bound caches.
+struct VoxelBoundResetRange final
+{
+    foundation::usize FirstNode = 0;        ///< First node index to consider.
+    foundation::usize NodeCount = 0;        ///< Number of consecutive nodes to inspect.
+    foundation::usize Stride = 1;           ///< Repeating modulus across node indices (must be nonzero).
+    foundation::usize ClearedPerStride = 1; ///< Leading entries within each stride cleared to zero.
+};
+
+/// Clear bound payloads on empty nodes matching `range`, to simulate partially rebuilt caches.
+void ResetVoxelBoundSubset(VoxelBoundHierarchy& inoutHierarchy, VoxelBoundResetRange range) noexcept;
 
 /// Trace a single placed voxel instance using a VoxelBoundHierarchy, matching TryTraceVoxels
 /// and the V1 CPU oracle on cell, face, material and distance.

@@ -10,15 +10,15 @@
 #include "foundation_math.luslh"
 
 #ifndef LUDUS_VOXEL_BOUND_MODE
-#define LUDUS_VOXEL_BOUND_MODE 0
+#    define LUDUS_VOXEL_BOUND_MODE 0
 #endif
 
 #ifndef LUDUS_VOXEL_SECONDARY
-#define LUDUS_VOXEL_SECONDARY 0
+#    define LUDUS_VOXEL_SECONDARY 0
 #endif
 
 #ifndef LUDUS_VOXEL_COUNT
-#define LUDUS_VOXEL_COUNT 0
+#    define LUDUS_VOXEL_COUNT 0
 #endif
 
 // Parameters layout (6 float4/uint4 words):
@@ -185,9 +185,9 @@ uint32x4 TraceRay(in uint32x3 gridSize,
             edge /= VOXEL_EDGE;
             uint32x3 local = (cell / edge) % VOXEL_EDGE;
             word = ReadNodeWord(word - VOXEL_CHILD_BASE + GetLinearIndex(local, uint32x3(VOXEL_EDGE)));
-#if LUDUS_VOXEL_COUNT != 0
+#    if LUDUS_VOXEL_COUNT != 0
             outDescents += 1;
-#endif
+#    endif
         }
         material = word;
 #else
@@ -197,9 +197,9 @@ uint32x4 TraceRay(in uint32x3 gridSize,
             uint32x3 local = (cell / edge) % VOXEL_EDGE;
             uint32 childOffset = word >> VOXEL_TAG_BITS;
             word = ReadNodeWord(childOffset + GetLinearIndex(local, uint32x3(VOXEL_EDGE)));
-#if LUDUS_VOXEL_COUNT != 0
+#    if LUDUS_VOXEL_COUNT != 0
             outDescents += 1;
-#endif
+#    endif
         }
         if ((word & VOXEL_TAG_MASK) == VOXEL_TAG_UNIFORM)
         {
@@ -285,9 +285,9 @@ void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
     if ((primary.y & VOXEL_HIT_BIT) == 0)
     {
         outputHits[rayIndex] = uint32x4(0);
-#if LUDUS_VOXEL_COUNT != 0
+#    if LUDUS_VOXEL_COUNT != 0
         visitStats[rayIndex] = uint32x2(0);
-#endif
+#    endif
         return;
     }
     excludedCell = uint32x3(primary.x & VOXEL_COORD_MASK,
@@ -311,15 +311,15 @@ void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
 #endif
     uint32 steps = 0;
     uint32 descents = 0;
-    outputHits[rayIndex] = TraceRay(gridSize = gridSize,
-                                    chunkCounts = chunkCounts,
-                                    originCell = originCell,
-                                    directionCell = directionCell,
+    outputHits[rayIndex] = TraceRay(gridSize        = gridSize,
+                                    chunkCounts     = chunkCounts,
+                                    originCell      = originCell,
+                                    directionCell   = directionCell,
                                     maxDistanceCell = maxDistanceCell,
-                                    hasExcluded = hasExcluded,
-                                    excludedCell = excludedCell,
-                                    outSteps <=> steps,
-                                    outDescents <=> descents);
+                                    hasExcluded     = hasExcluded,
+                                    excludedCell    = excludedCell,
+                                    outSteps       <=> steps,
+                                    outDescents    <=> descents);
 #if LUDUS_VOXEL_COUNT != 0
     visitStats[rayIndex] = uint32x2(steps, descents);
 #endif

@@ -87,22 +87,21 @@ bool TryBuildOccupiedPrefix(const Array<uint8>& isOccupied, VoxelCoordinates siz
     return true;
 }
 
-// True when every node in [minX, maxX] x [minY, maxY] x [minZ, maxZ] is empty.
-bool IsBoxEmptyPrefix(const Array<uint32>& prefix,
-                      VoxelCoordinates size,
-                      uint32 minX,
-                      uint32 maxX,
-                      uint32 minY,
-                      uint32 maxY,
-                      uint32 minZ,
-                      uint32 maxZ) noexcept
+struct IndexBox final
 {
-    const uint32 x0 = minX;
-    const uint32 x1 = maxX + 1;
-    const uint32 y0 = minY;
-    const uint32 y1 = maxY + 1;
-    const uint32 z0 = minZ;
-    const uint32 z1 = maxZ + 1;
+    VoxelCoordinates Min{};
+    VoxelCoordinates Max{};
+};
+
+// True when every node in [box.Min, box.Max] (inclusive) is empty.
+bool IsBoxEmptyPrefix(const Array<uint32>& prefix, VoxelCoordinates size, IndexBox box) noexcept
+{
+    const uint32 x0 = box.Min[0];
+    const uint32 x1 = box.Max[0] + 1;
+    const uint32 y0 = box.Min[1];
+    const uint32 y1 = box.Max[1] + 1;
+    const uint32 z0 = box.Min[2];
+    const uint32 z1 = box.Max[2] + 1;
     const uint32 sum = prefix[ComputePrefixIndex(x1, y1, z1, size)] - prefix[ComputePrefixIndex(x0, y1, z1, size)] -
                        prefix[ComputePrefixIndex(x1, y0, z1, size)] - prefix[ComputePrefixIndex(x1, y1, z0, size)] +
                        prefix[ComputePrefixIndex(x0, y0, z1, size)] + prefix[ComputePrefixIndex(x0, y1, z0, size)] +
@@ -210,56 +209,56 @@ bool TryComputeChebyshevField(const Array<uint8>& isOccupied, VoxelCoordinates s
 
 // Grow a guaranteed-empty axis-aligned box round-robin across the six faces (-X, +X, -Y, +Y, -Z, +Z).
 BoundsArray
-GrowDirectionalBoundsPrefix(const Array<uint32>& prefix, VoxelCoordinates size, uint32 x, uint32 y, uint32 z) noexcept
+GrowDirectionalBoundsPrefix(const Array<uint32>& prefix, VoxelCoordinates size, VoxelCoordinates origin) noexcept
 {
-    uint32 minX = x;
-    uint32 maxX = x;
-    uint32 minY = y;
-    uint32 maxY = y;
-    uint32 minZ = z;
-    uint32 maxZ = z;
+    uint32 minX = origin[0];
+    uint32 maxX = origin[0];
+    uint32 minY = origin[1];
+    uint32 maxY = origin[1];
+    uint32 minZ = origin[2];
+    uint32 maxZ = origin[2];
     BoundsArray bounds{};
     bool hasGrown = true;
     while (hasGrown == true)
     {
         hasGrown = false;
         if (bounds[FACE_NEGATIVE_X] < VOXEL_DIRECTIONAL_MAX_BOUND && minX > 0 &&
-            IsBoxEmptyPrefix(prefix, size, minX - 1, minX - 1, minY, maxY, minZ, maxZ) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{minX - 1, minY, minZ}}, {{minX - 1, maxY, maxZ}}}) == true)
         {
             --minX;
             ++bounds[FACE_NEGATIVE_X];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_X] < VOXEL_DIRECTIONAL_MAX_BOUND && maxX + 1 < size[0] &&
-            IsBoxEmptyPrefix(prefix, size, maxX + 1, maxX + 1, minY, maxY, minZ, maxZ) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{maxX + 1, minY, minZ}}, {{maxX + 1, maxY, maxZ}}}) == true)
         {
             ++maxX;
             ++bounds[FACE_POSITIVE_X];
             hasGrown = true;
         }
         if (bounds[FACE_NEGATIVE_Y] < VOXEL_DIRECTIONAL_MAX_BOUND && minY > 0 &&
-            IsBoxEmptyPrefix(prefix, size, minX, maxX, minY - 1, minY - 1, minZ, maxZ) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{minX, minY - 1, minZ}}, {{maxX, minY - 1, maxZ}}}) == true)
         {
             --minY;
             ++bounds[FACE_NEGATIVE_Y];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_Y] < VOXEL_DIRECTIONAL_MAX_BOUND && maxY + 1 < size[1] &&
-            IsBoxEmptyPrefix(prefix, size, minX, maxX, maxY + 1, maxY + 1, minZ, maxZ) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{minX, maxY + 1, minZ}}, {{maxX, maxY + 1, maxZ}}}) == true)
         {
             ++maxY;
             ++bounds[FACE_POSITIVE_Y];
             hasGrown = true;
         }
         if (bounds[FACE_NEGATIVE_Z] < VOXEL_DIRECTIONAL_MAX_BOUND && minZ > 0 &&
-            IsBoxEmptyPrefix(prefix, size, minX, maxX, minY, maxY, minZ - 1, minZ - 1) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{minX, minY, minZ - 1}}, {{maxX, maxY, minZ - 1}}}) == true)
         {
             --minZ;
             ++bounds[FACE_NEGATIVE_Z];
             hasGrown = true;
         }
         if (bounds[FACE_POSITIVE_Z] < VOXEL_DIRECTIONAL_MAX_BOUND && maxZ + 1 < size[2] &&
-            IsBoxEmptyPrefix(prefix, size, minX, maxX, minY, maxY, maxZ + 1, maxZ + 1) == true)
+            IsBoxEmptyPrefix(prefix, size, {{{minX, minY, maxZ + 1}}, {{maxX, maxY, maxZ + 1}}}) == true)
         {
             ++maxZ;
             ++bounds[FACE_POSITIVE_Z];
@@ -269,14 +268,14 @@ GrowDirectionalBoundsPrefix(const Array<uint32>& prefix, VoxelCoordinates size, 
     return bounds;
 }
 
-uint64 MakeBlockBoxMask(uint32 minX, uint32 maxX, uint32 minY, uint32 maxY, uint32 minZ, uint32 maxZ) noexcept
+uint64 MakeBlockBoxMask(IndexBox box) noexcept
 {
     uint64 mask = 0;
-    for (uint32 z = minZ; z <= maxZ; ++z)
+    for (uint32 z = box.Min[2]; z <= box.Max[2]; ++z)
     {
-        for (uint32 y = minY; y <= maxY; ++y)
+        for (uint32 y = box.Min[1]; y <= box.Max[1]; ++y)
         {
-            for (uint32 x = minX; x <= maxX; ++x)
+            for (uint32 x = box.Min[0]; x <= box.Max[0]; ++x)
             {
                 const uint32 bit = (z * BLOCK_EDGE + y) * BLOCK_EDGE + x;
                 mask |= uint64{1} << bit;
@@ -286,8 +285,11 @@ uint64 MakeBlockBoxMask(uint32 minX, uint32 maxX, uint32 minY, uint32 maxY, uint
     return mask;
 }
 
-uint32 ComputeBlockCellChebyshev(uint64 occupiedMask, uint32 x, uint32 y, uint32 z) noexcept
+uint32 ComputeBlockCellChebyshev(uint64 occupiedMask, VoxelCoordinates cell) noexcept
 {
+    const uint32 x = cell[0];
+    const uint32 y = cell[1];
+    const uint32 z = cell[2];
     uint32 radius = 0;
     for (uint32 candidate = 1; candidate < BLOCK_EDGE; ++candidate)
     {
@@ -296,9 +298,11 @@ uint32 ComputeBlockCellChebyshev(uint64 occupiedMask, uint32 x, uint32 y, uint32
         {
             break;
         }
-        const uint64 mask =
-            MakeBlockBoxMask(x - candidate, x + candidate, y - candidate, y + candidate, z - candidate, z + candidate);
-        if ((occupiedMask & mask) != 0)
+        const IndexBox cube{
+            {{x - candidate, y - candidate, z - candidate}},
+            {{x + candidate, y + candidate, z + candidate}},
+        };
+        if ((occupiedMask & MakeBlockBoxMask(cube)) != 0)
         {
             break;
         }
@@ -307,50 +311,53 @@ uint32 ComputeBlockCellChebyshev(uint64 occupiedMask, uint32 x, uint32 y, uint32
     return radius;
 }
 
-BoundsArray ComputeBlockCellDirectional(uint64 occupiedMask, uint32 x, uint32 y, uint32 z) noexcept
+BoundsArray ComputeBlockCellDirectional(uint64 occupiedMask, VoxelCoordinates cell) noexcept
 {
-    uint32 minX = x;
-    uint32 maxX = x;
-    uint32 minY = y;
-    uint32 maxY = y;
-    uint32 minZ = z;
-    uint32 maxZ = z;
+    uint32 minX = cell[0];
+    uint32 maxX = cell[0];
+    uint32 minY = cell[1];
+    uint32 maxY = cell[1];
+    uint32 minZ = cell[2];
+    uint32 maxZ = cell[2];
     BoundsArray bounds{};
     bool hasGrown = true;
     while (hasGrown == true)
     {
         hasGrown = false;
-        if (minX > 0 && (occupiedMask & MakeBlockBoxMask(minX - 1, minX - 1, minY, maxY, minZ, maxZ)) == 0)
+        if (minX > 0 && (occupiedMask & MakeBlockBoxMask({{{minX - 1, minY, minZ}}, {{minX - 1, maxY, maxZ}}})) == 0)
         {
             --minX;
             ++bounds[FACE_NEGATIVE_X];
             hasGrown = true;
         }
-        if (maxX + 1 < BLOCK_EDGE && (occupiedMask & MakeBlockBoxMask(maxX + 1, maxX + 1, minY, maxY, minZ, maxZ)) == 0)
+        if (maxX + 1 < BLOCK_EDGE &&
+            (occupiedMask & MakeBlockBoxMask({{{maxX + 1, minY, minZ}}, {{maxX + 1, maxY, maxZ}}})) == 0)
         {
             ++maxX;
             ++bounds[FACE_POSITIVE_X];
             hasGrown = true;
         }
-        if (minY > 0 && (occupiedMask & MakeBlockBoxMask(minX, maxX, minY - 1, minY - 1, minZ, maxZ)) == 0)
+        if (minY > 0 && (occupiedMask & MakeBlockBoxMask({{{minX, minY - 1, minZ}}, {{maxX, minY - 1, maxZ}}})) == 0)
         {
             --minY;
             ++bounds[FACE_NEGATIVE_Y];
             hasGrown = true;
         }
-        if (maxY + 1 < BLOCK_EDGE && (occupiedMask & MakeBlockBoxMask(minX, maxX, maxY + 1, maxY + 1, minZ, maxZ)) == 0)
+        if (maxY + 1 < BLOCK_EDGE &&
+            (occupiedMask & MakeBlockBoxMask({{{minX, maxY + 1, minZ}}, {{maxX, maxY + 1, maxZ}}})) == 0)
         {
             ++maxY;
             ++bounds[FACE_POSITIVE_Y];
             hasGrown = true;
         }
-        if (minZ > 0 && (occupiedMask & MakeBlockBoxMask(minX, maxX, minY, maxY, minZ - 1, minZ - 1)) == 0)
+        if (minZ > 0 && (occupiedMask & MakeBlockBoxMask({{{minX, minY, minZ - 1}}, {{maxX, maxY, minZ - 1}}})) == 0)
         {
             --minZ;
             ++bounds[FACE_NEGATIVE_Z];
             hasGrown = true;
         }
-        if (maxZ + 1 < BLOCK_EDGE && (occupiedMask & MakeBlockBoxMask(minX, maxX, minY, maxY, maxZ + 1, maxZ + 1)) == 0)
+        if (maxZ + 1 < BLOCK_EDGE &&
+            (occupiedMask & MakeBlockBoxMask({{{minX, minY, maxZ + 1}}, {{maxX, maxY, maxZ + 1}}})) == 0)
         {
             ++maxZ;
             ++bounds[FACE_POSITIVE_Z];
@@ -638,7 +645,7 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                 }
                 else
                 {
-                    const BoundsArray bounds = GrowDirectionalBoundsPrefix(chunkPrefix, chunkCounts, cx, cy, cz);
+                    const BoundsArray bounds = GrowDirectionalBoundsPrefix(chunkPrefix, chunkCounts, {{cx, cy, cz}});
                     hierarchy.Nodes[chunkIndex] = PackDirectionalVoxelNode(bounds);
                     if (HasAnyBound(bounds) == true)
                     {
@@ -698,7 +705,7 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                                 else
                                 {
                                     const BoundsArray bounds =
-                                        GrowDirectionalBoundsPrefix(blockPrefix, blockCounts, gx, gy, gz);
+                                        GrowDirectionalBoundsPrefix(blockPrefix, blockCounts, {{gx, gy, gz}});
                                     hierarchy.Nodes[nodeIndex] = PackDirectionalVoxelNode(bounds);
                                     if (HasAnyBound(bounds) == true)
                                     {
@@ -743,7 +750,7 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                         ++stats.EmptyCellCount;
                         if (mode == VoxelBoundMode::Chebyshev)
                         {
-                            const uint32 radius = ComputeBlockCellChebyshev(occupiedMask, lx, ly, lz);
+                            const uint32 radius = ComputeBlockCellChebyshev(occupiedMask, {{lx, ly, lz}});
                             hierarchy.Nodes[nodeIndex] = PackChebyshevVoxelNode(radius);
                             if (radius != 0)
                             {
@@ -752,7 +759,7 @@ bool TryBuildVoxelBoundHierarchyFromRawNodes(BorrowedView<const uint32> sourceNo
                         }
                         else
                         {
-                            const BoundsArray bounds = ComputeBlockCellDirectional(occupiedMask, lx, ly, lz);
+                            const BoundsArray bounds = ComputeBlockCellDirectional(occupiedMask, {{lx, ly, lz}});
                             hierarchy.Nodes[nodeIndex] = PackDirectionalVoxelNode(bounds);
                             if (HasAnyBound(bounds) == true)
                             {
@@ -835,20 +842,17 @@ void ResetVoxelBounds(VoxelBoundHierarchy& inoutHierarchy) noexcept
     }
 }
 
-void ResetVoxelBoundSubset(VoxelBoundHierarchy& inoutHierarchy,
-                           usize firstNode,
-                           usize nodeCount,
-                           usize stride,
-                           usize clearedPerStride) noexcept
+void ResetVoxelBoundSubset(VoxelBoundHierarchy& inoutHierarchy, VoxelBoundResetRange range) noexcept
 {
-    if (inoutHierarchy.Mode == VoxelBoundMode::Bare || stride == 0)
+    if (inoutHierarchy.Mode == VoxelBoundMode::Bare || range.Stride == 0)
     {
         return;
     }
-    const usize limit = math::Min(inoutHierarchy.Nodes.GetSize(), firstNode + nodeCount);
-    for (usize i = firstNode; i < limit; ++i)
+    const usize limit = math::Min(inoutHierarchy.Nodes.GetSize(), range.FirstNode + range.NodeCount);
+    for (usize i = range.FirstNode; i < limit; ++i)
     {
-        if ((i % stride) < clearedPerStride && (inoutHierarchy.Nodes[i] & VOXEL_NODE_TAG_MASK) == VOXEL_NODE_TAG_EMPTY)
+        if ((i % range.Stride) < range.ClearedPerStride &&
+            (inoutHierarchy.Nodes[i] & VOXEL_NODE_TAG_MASK) == VOXEL_NODE_TAG_EMPTY)
         {
             inoutHierarchy.Nodes[i] = VOXEL_NODE_TAG_EMPTY;
         }
