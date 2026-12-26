@@ -1,0 +1,46 @@
+#pragma once
+
+bool TraceVoxelReceiver(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, out Receiver receiver)
+{
+    receiver = MakeReceiver(TraceVoxelFace(scene = scene, ray = MakeCameraRay(launch, float32x2(0.5)), queries <=> queries));
+    receiver.Throughput = float32x3(1);
+    return receiver.IsValid;
+}
+
+// One diffuse bounce, including emission encountered by the BSDF ray. No environment or mesh proposals.
+SampleRecord SampleVoxelBounce(in SceneContext scene, in RayLaunch launch, in Receiver receiver, inout RayQueryContext queries)
+{
+    SampleRecord record = 0;
+    record.Sample.TriangleIndex = SCENE_INVALID_INDEX;
+    float32x3 directionWorld = float32x3(0);
+    record.SourcePdf = SampleSourceDirection(receiver = receiver,
+                                             random   = float32x2(SampleGiRandom(launch, 0), SampleGiRandom(launch, 1)), directionWorld => directionWorld);
+    if (record.SourcePdf <= 0)
+    {
+        return record;
+    }
+    SurfaceHit hit = TraceVoxelFace(scene = scene, ray = MakeVoxelRay(receiver.Hit, directionWorld), queries <=> queries);
+    ShadingPoint point = 0;
+    if (hit.IsValid == true && MakeDiffusePoint(scene    = scene, hit = hit, viewDirectionWorld = -directionWorld,
+                                                queries <=> queries, point => point) == true)
+    {
+        record.Sample.TriangleIndex = hit.TriangleIndex;
+        record.Sample.Barycentric = hit.Barycentric;
+        record.Sample.RadianceOut = point.Material.Emission + ShadeVoxelSun(scene        = scene, launch = launch,
+                                                                            shadingPoint = point, dimensionFirst = 0, queries <=> queries);
+    }
+    return record;
+}
+
+float32x3 EvaluateVoxelBounce(in SceneContext scene, in ShadingPoint shadingPoint, in GiSample sample,
+                              inout RayQueryContext queries)
+{
+    SurfaceHit hit = RestoreVoxelFace(scene, sample.TriangleIndex, sample.Barycentric);
+    float32x3 directionWorld = NormalizeOrZero(hit.PositionWorld - shadingPoint.Hit.PositionWorld);
+    if (dot(directionWorld, hit.GeometricNormalWorld) >= 0)
+    {
+        return float32x3(0);
+    }
+    float32 cosine = max(dot(directionWorld, shadingPoint.ShadingNormalWorld), 0);
+    return shadingPoint.Material.BaseColor * sample.RadianceOut * (cosine / PI);
+}

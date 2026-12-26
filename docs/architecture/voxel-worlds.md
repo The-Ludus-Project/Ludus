@@ -245,6 +245,133 @@ into 64 bits (§4.1, Table 4), and generating new samples only where that
 history is short (§4.2, Table 5). Voxel cone tracing for raster scenes stays
 with [#1636](https://github.com/The-Ludus-Project/Ludus/issues/1636).
 
+### V7 measurement contract
+
+The opt-in study uses a single 16³ grid of metre cells, a diffuse floor and
+back wall, a pillar, and two emissive blue cells. One directional light
+supplies red and green only. This separates the squared error due to small
+BSDF-only emitters (blue) from sunlight (red plus green). Add CPU and GPU
+emitter proposals if blue accounts for more than half the baseline squared
+error. The estimator measures one diffuse bounce at pixel centres in a
+black environment. Primary emission and direct sun appear in the displayed
+image and are excluded from the linear indirect measurements.
+
+Run the Production configuration of ReSTIR GI without progressive averaging
+at 160 × 96. Hold the initial camera for 40 frames, move it right in four
+half-metre steps (hold the last view for 40 frames), reverse the horizontal
+sun direction for 40 frames, then add a wall for 40 frames. The budget for
+this small replay is 8.33 ms p95 GPU frame time and 8 MiB of persistent
+history, including both reservoir banks. Record every physical pass and
+report diagnostic storage separately. Exclude pipeline preparation and
+readback. This measures the replay resolution only.
+
+Compare unfiltered ReSTIR GI, then a 32-frame mean, then the same mean
+with new samples only below eight retained estimates. Reject a different
+cell, face or millimetre depth. Start fresh on camera, lighting or edit
+changes. Skipped frames occupy no valid sample slot. This conservative
+adaptation of NAADF §§4.1–4.2 omits reprojection and compression.
+
+Use a disjoint sequence of at least 8192 cosine-weighted paths per pixel
+per distinct state, without reuse. Require the RMS difference of the two
+half estimates to be at most 5% of reference RMS. Independently check every
+sixteenth pixel in each dimension, starting at (8, 8). On primary hits,
+integrate the same bounce through the CPU voxel provider in double precision
+with 128 equal-area rings and 128 sectors on the tangent disk. Require GPU
+error at these probes to be at most 5% of CPU RMS in each state.
+
+Compare linear RGB
+RMSE over all frames and pixels and the RMS of consecutive differences
+of the error (flicker). Report signed mean error divided by mean reference
+radiance and the same ratio in shadow. Require both RMSE and flicker to
+decrease against the previous variant, absolute bias below 5% in both
+regions and both budgets on each surface. Adopt guided generation only
+if the history itself qualifies.
+
+#### Reproduce the comparison
+
+Use a clean native Development build with tests, the Editor and render
+preview enabled. Add `-DLUDUS_VOXEL_GI_STUDY=ON` at configure time and build
+`ludus_editor_tests`. On macOS, from the source root, with the initialized
+host tools on PATH and NumPy installed in the analysis environment, run
+
+```bash
+build=out/build/macos-clang-development
+study=apps/editor/tests/voxel_gi
+export LUDUS_VOXEL_GI="$PWD/out/voxel-gi"
+PYTHONPATH=scripts/python python3 "$study/stage.py" --output "$LUDUS_VOXEL_GI" \
+  --helper "$build/apps/first_person_player/ludus-graphs/ludus_player_renderer/player_raster/helper" \
+  --compiler out/shader-tools/slang/bin/slangc --luslc "$build/tools/luslc/luslc" \
+  --spirv-cross out/shader-tools/spirv-cross/bin/spirv-cross
+QT_QPA_PLATFORM=offscreen "$build/apps/editor/ludus_editor_tests" '[.voxel-gi]'
+python3 "$study/test_study.py"
+python3 "$study/analyze.py" "$LUDUS_VOXEL_GI"
+```
+
+The [study sources](../../apps/editor/tests/voxel_gi/) specialize the
+Production graph in the output directory. The face encoding is valid only for
+the study's single untransformed grid. The viewport presents each revision
+through `RenderGraphPreview`. The Play replay supplies that same extraction
+to `PlayerRenderer` at its scene input, bypassing the normal triangle-only
+snapshot. It exercises graph selection, scene update and presentation on
+the Play renderer. It does not qualify a standalone packaged game.
+
+Each variant writes per-frame nanoseconds and allocation sizes in JSON,
+linear RGB and diagnostic flags in a binary file, and viewport PNGs for
+inspection. The flag records miss, generated or reused, plus a shadow bit.
+A failed query invalidates the run. The diagnostic plane takes another 16
+bytes per pixel. For Vulkan use `--profile spirv --validator PATH` with the
+Linux build paths. Compare runs on the same physical adapter.
+
+### V7 results on Metal
+
+Keep the ReSTIR GI baseline. The 32-frame mean reduced RMSE by 35% and
+flicker by 56%, but required 9.375 MiB of history against the 8 MiB limit.
+Guided generation used the same memory and increased both errors relative
+to the mean. Emissive cells accounted for 12.02% of baseline squared error
+on each surface, below the 50% trigger for adding emitter proposals. Neither
+candidate changes the shipping templates.
+
+Measured on a physical Apple M5, macOS 26.6 (25G72), Development build
+`18fc263cd`, 2026-12-26. Each row covers one 163-frame replay at 160 × 96.
+The machine also had other workloads running. Read these timings as
+observations at this extent. GPU timings are median / p95 in milliseconds.
+Metal pass intervals can overlap. Use the measured frame interval for the
+budget instead of summing the columns.
+
+| Surface | Variant | Frame | GPU preview transport | GPU preview image | Play composite |
+| --- | --- | ---: | ---: | ---: | ---: |
+| World | Baseline | 3.348 / 7.823 | 3.216 / 4.359 | 2.729 / 4.332 | — |
+| World | 32 frames | 3.226 / 6.196 | 2.551 / 5.245 | 2.429 / 4.230 | — |
+| World | Guided | 1.420 / 4.349 | 0.807 / 3.436 | 0.794 / 3.316 | — |
+| Play | Baseline | 3.323 / 6.237 | 3.009 / 4.708 | 2.470 / 4.555 | 2.302 / 4.425 |
+| Play | 32 frames | 2.858 / 6.166 | 2.385 / 4.277 | 2.321 / 4.403 | 2.266 / 4.749 |
+| Play | Guided | 1.431 / 4.984 | 0.845 / 3.634 | 0.809 / 3.672 | 0.777 / 3.406 |
+
+World and Play returned byte-identical linear indirect RGB and flags for
+each variant. The table applies to both. Generated is the fraction of primary
+hits that requested a new sample. The shadow region includes hits with no
+red direct contribution. The diagnostic plane used 245,760 bytes in each run.
+
+| Variant | History bytes | Generated | RMSE | Flicker | Bias | Shadow bias |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1,966,080 | 100% | 0.123683 | 0.096463 | −0.18% | −3.55% |
+| 32 frames | 9,830,400 | 100% | 0.079951 | 0.042223 | −0.52% | −2.27% |
+| Guided | 9,830,400 | 41.10% | 0.088627 | 0.043865 | −0.51% | −1.40% |
+
+Across the seven states, the largest relative RMS differences were 3.78%
+between the two 4096-path reference halves and 2.83% between the full
+reference and the CPU probes. All states met both 5% limits. These results
+cover the single-grid, one-bounce specialization and the two renderer
+entry points above. Other backends remain [open in #4241](https://github.com/The-Ludus-Project/Ludus/issues/4241).
+
+The viewport images below show frame 40 at the final camera position,
+before the sun change. Look at the noise on the floor and pillar. These
+display images include direct light. The comparison uses the linear buffer.
+
+| Baseline | 32 frames | Guided |
+| --- | --- | --- |
+| ![Baseline voxel GI](../assets/voxel/gi-baseline.png) | ![32-frame voxel GI](../assets/voxel/gi-history.png) | ![Guided voxel GI](../assets/voxel/gi-guided.png) |
+
 ## Edit in the World
 
 The Editor imports a `.vox` or voxel source into the project, places it in a

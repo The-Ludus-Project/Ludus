@@ -2273,6 +2273,16 @@ RenderGraphCompletedRender RenderGraphPreview::GetPresentedRender() const noexce
 {
     return mState->Presented;
 }
+const renderer::RenderGraph* RenderGraphPreview::GetPresentedGraphOrNull() const noexcept
+{
+    const State& state = *mState;
+    if (state.Presented.Serial == 0 || state.Completed.Serial != state.Presented.Serial ||
+        state.Activation.GetReport().ActiveGeneration != state.Presented.Generation)
+    {
+        return nullptr;
+    }
+    return mState->Activation.GetActiveOrNull();
+}
 void RenderGraphPreview::InspectPixel(QPointF position)
 {
     State& state = *mState;
