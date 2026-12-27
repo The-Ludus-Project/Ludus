@@ -391,6 +391,13 @@ cmake --build "$build" --target install
 python3 apps/first_person_player/tests/flashlight_fixture.py \
   "$PWD/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor" --release-sdk "$sdk"
 """),
+    Check('world-release-graph', 'Replay a bound World and its Raster control from the selected Release SDK',
+          needs=('flashlight-release',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
+          run=r"""out/host-tools/venv/bin/python apps/first_person_player/tests/world_release_sdk_fixture.py \
+  --editor out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor \
+  --sdk out/install/flashlight-release --compiler out/shader-tools/slang/bin/slangc \
+  --workspace "$RUNNER_TEMP/world-release-graph"
+"""),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
 sdk="$PWD/out/install/macos-clang-release"

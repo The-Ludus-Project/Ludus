@@ -182,10 +182,10 @@ SDK after an explicit switch. Build checks the stamp before compilation and rele
 before Run locates the executable.
 
 The [macOS World package](../development/game-packaging-publishing.md#package-a-built-in-raster-world-on-macos)
-has a related risk. `release.py` selects the Release SDK for the player and
-script compiler. For a bound render graph, `world_release.bound_graph_tools`
-resolves the project's default profile and store again. A Development
-selection can supply different shader helpers or block the cook if missing.
+carries the selected Release SDK through player, render script and graph
+preparation. The graph cook reads shader helpers and recipes from that SDK
+and host tools from the Release preset. The project default still governs
+Build & Preview. See [World graph package identities](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 
 **Decision.** Carry one resolved SDK through each operation. Compare its
 canonical prefix, profile, toolchain, public headers, exported CMake inputs
