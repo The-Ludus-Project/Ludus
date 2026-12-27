@@ -14,6 +14,7 @@
 namespace ludus::runtime::game_host::tests
 {
 using UpdateCallback = decltype(game_api::GameApiTable::Update);
+using QuiesceCallback = decltype(game_api::GameApiTable::Quiesce);
 using ScriptDebugCallback = decltype(game_api::GameApiTable::ProcessScriptDebug);
 
 struct HostedFrameTraceAccess
@@ -35,6 +36,14 @@ struct HostedFrameTraceAccess
         game_api::GameApiTable& table = inoutSession.mActive.Table_;
         const UpdateCallback original = table.Update;
         table.Update = callback;
+        return original;
+    }
+
+    static QuiesceCallback ReplaceQuiesce(HostSession& inoutSession, QuiesceCallback callback) noexcept
+    {
+        game_api::GameApiTable& table = inoutSession.mActive.Table_;
+        const QuiesceCallback original = table.Quiesce;
+        table.Quiesce = callback;
         return original;
     }
 

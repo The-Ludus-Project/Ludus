@@ -236,6 +236,12 @@ the interrupted Step still owes. The tick counts once and the session stays
 paused for the next Step or Resume. Without a suspended script, a paused session
 rejects `ScriptDebug` as `InvalidRequest`.
 
+A tick can also stop at a breakpoint while Play is running. If Pause or Reload
+arrives with the debugger's continue, before the next loop update, the host first
+issues the advancing update that counts the finished tick. It then quiesces the
+module. If that update stops at another breakpoint, the command replies `Busy`
+and Play stays running with the script suspended.
+
 Browser samples share the 1/60-second frame input and completed-update
 accounting. Visible, running animation callbacks each advance one tick.
 The page schedules presentation and freezes updates while hidden or while

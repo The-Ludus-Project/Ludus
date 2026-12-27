@@ -440,6 +440,17 @@ void HostSession::handlePause(uint64 requestId) noexcept
 {
     if (mState == PlayState::Running)
     {
+        // A tick finished by the debugger in this control pump still needs its advancing Update. Run it before
+        // the work gate and Quiesce, so it completes under the same conditions as the rest of the tick.
+        if (settleInterruptedTick() == false)
+        {
+            EmitCommandResult(requestId,
+                              mIsScriptPaused == true ? CommandStatus::Busy : CommandStatus::InvalidRequest,
+                              mIsScriptPaused == true
+                                  ? "tick stopped at another script breakpoint; use script-debug resume or Stop"
+                                  : "update failed before pause");
+            return;
+        }
         mServices.GateWork();
         // Quiesce is a reload-capability callback; a mandatory-only module
         // may lack it. Host-level pause still stops simulation advance via
