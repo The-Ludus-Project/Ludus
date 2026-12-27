@@ -3,6 +3,7 @@
 
 #include <ludus/content/render_graph_format/plan.h>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -199,6 +200,22 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         item.SourceId = static_cast<uint64>(i) + 1;
         item.MeshIndex = static_cast<uint32>(object.Mesh);
         item.MeshToWorld = object.Transform;
+        if (object.FoliageOrNull.Get() != nullptr)
+        {
+            if (object.Transform != math::Affine3::Identity() || math::IsFinite(object.FoliageLodPixels) == false ||
+                object.FoliageLodPixels < 0 ||
+                (object.FoliageLodPixels > 0 && object.FoliageLodMesh >= static_cast<uint32>(extraction.Meshes.size())))
+            {
+                outError = QStringLiteral("Foliage part %1 has an invalid transform or LOD. Use the identity transform "
+                                          "and choose an existing coarse mesh or set the pixel threshold to zero.")
+                               .arg(object.Id);
+                return false;
+            }
+            // Borrow the owner from the retained scene copy, never from the caller's draft.
+            item.FoliageOrNull = &object.FoliageOrNull;
+            item.FoliageLodMesh = object.FoliageLodMesh;
+            item.FoliageLodPixels = object.FoliageLodPixels;
+        }
         item.Material.Color = color;
         // An authored masked renderable asks for DefaultStaticMasked techniques whatever its tint.
         const bool isMasked = object.Coverage.Mode == WorldCoverageMode::Masked;
