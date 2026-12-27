@@ -25,8 +25,9 @@ void LoadRoom(Session& inoutSession)
 
 bool HasSignal(audio::AudioSystem& inoutAudio)
 {
-    constexpr uint32 FRAMES = 1024;
-    StaticArray<float32, FRAMES * 2> samples;
+    constexpr usize FRAMES = 1024;
+    constexpr usize STEREO_CHANNELS = 2;
+    StaticArray<float32, FRAMES * STEREO_CHANNELS> samples;
     REQUIRE(inoutAudio.RenderOffline(MakeSpan(samples),
                                      audio::ChannelLayout::Stereo,
                                      audio::BufferLayout::Interleaved,
