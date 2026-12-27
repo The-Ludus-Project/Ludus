@@ -1094,25 +1094,61 @@ about cloth dynamics.
 
 ### H7 Populations and aging
 
-Take persistent roster IDs, an authored style distribution, exact quotas
-where required and locked choices. Reserve locked assignments first.
-Allocate the remaining slots in stable order with addressed draws and a
-bounded search over eligible choices. Distinguish a proven shortfall from
-a search budget exhausted without a solution. Report the affected group,
-requested count and eligible count. Keep the prior roster on failure.
+Use `<ludus/content/procedural/character/human_population.h>` from
+`Ludus::ProceduralCharacter`. Supply a `HumanPopulationPlan` with the H1–H3
+family documents and maps, a root seed and a nonzero project revision.
+Give each body, face, style and cosmetic preset a persistent nonzero ID.
+A cosmetic ID is local to its style. Bump the revision when changing these
+assets, the style distribution or the stage definitions.
 
-For example, assign four people exactly two coats. One locked coat leaves
-one to assign. Locking three coats makes the quota impossible. Test both
-cases, reorder the input and reload the saved roster. Record the distribution
-and number of distinct resolved appearances. Adding a person may rebalance
-a constrained group. Preserve accepted identities and locks and report any
-changed assignments.
+1. Give each `HumanPersonRecipe` a persistent 64-bit ID and a baseline body.
+   Set `LockedFace` or `LockedStyle` to require a particular choice. Zero
+   requests a draw. To pin a drawn face, copy the resident's `Face` into
+   `LockedFace` and cook the edit.
+2. Call `TryCookHumanPopulation` with the recipes, a generation cache store,
+   a trace and the last accepted population. Read `People` in ID order,
+   `Counts` in style order and `DistinctAppearances` by H3 definition digest.
+   Two people with the same geometry and materials count once, even when
+   they belong to different style groups. Adding a person can change a
+   constrained assignment. The report lists those IDs in `ChangedStyles`.
+3. Save the accepted `Snapshot` bytes alongside the game's own records.
+   `TryLoadHumanPopulation` checks the version, seed, revision and checksum,
+   reruns the recipes and verifies the resolved choices and definition
+   digests. Retain the original assets to replay an older revision.
+   On failure the previous population and its snapshot remain available.
+   The cache and trace can contain work from a rejected candidate.
 
-Model adult aging as authored changes to a saved baseline at named stages.
-Re-evaluate from that baseline to avoid accumulating drift. Keep identity
-controls and explicit locks, recheck fit and compare direct and stepped
-evaluation of the same stage. The game supplies elapsed time, roles and
-relationships. Appearance never assigns an occupation, ability or behaviour.
+For an adult stage, add a `HumanAdultStage` mapping the baseline body ID
+and stage name to an absolute H1 build. Set the person's `Stage` and cook
+again. The map always starts from the saved baseline. An empty name
+restores it. Author the variant with the identity controls you want to
+keep. H2 rechecks the same face against the resulting build, style fit
+uses measured stature in metres and H3 validates the selected surface.
+A style represents a group of appearance recipes. Garment deformation
+belongs to H6. The game supplies elapsed time, roles and relationships.
+
+Version 1 uses the person ID as the random scope. The HFAC, HSTY and HCOS
+domains separate face, style and cosmetics. Face and cosmetic draws use
+dimension zero. Only cosmetics use the reroll counter as the event.
+`TryRerollHumanCosmetic` advances that counter on a draft, failing before
+wraparound. A draw can select the same preset again. Style preferences
+use successive dimensions to sample positive weights without replacement.
+Catalog order and cache hits never advance a draw.
+
+The solver admits 1–64 people, 1–16 styles, up to 32 entries in each preset
+list and 32 stage mappings. It reserves locked styles and searches in
+person ID order, pruning branches that cannot fill the remaining quotas.
+`AssignmentLimit` permits at most 65,536 tentative assignments. On
+`SearchExhausted`, increase the budget within that bound or simplify the
+constraints. On a proven quota conflict, compare `Required` and `Available`
+for the reported style. For example, locking three coats against two slots
+requires unlocking one coat or increasing the quota. A missing lock needs
+the original preset restored or an explicit edit to that person's recipe.
+Check `Detail` for a rejected body, face or surface.
+
+Run the `[population]` cases of `ludus_procedural_character_tests` from
+`tests/scenes/characters/neutral-human` to exercise the four-person roster,
+adult stage replay, rerolls and failed edits.
 
 ### H8 World and SDK
 
