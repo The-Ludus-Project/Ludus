@@ -482,6 +482,34 @@ void ComputeMain()
             self.assertIn("symlinks", result.stderr)
             config.unlink()
 
+    def test_format_controls_prose_and_failed_write(self):
+        name = "comments.lusl"
+        self.write(".lusl-format", "ColumnLimit: 32\nMaxEmptyLinesToKeep: 0\n"
+                   "Ludus: {Overrides: {SkipNext: '// freeze'}}\n")
+        source = ("// Wrap this ordinary prose at the chosen width.\n\n\n"
+                  "// freeze\n  void Hold(){x=0;}\n"
+                  "#if ON\n #define X 1\n#endif\ny=2;// result\n")
+        expected = ("// Wrap this ordinary prose at\n// the chosen width.\n"
+                    "// freeze\n  void Hold(){x=0;}\n"
+                    "#if ON\n#    define X 1\n#endif\ny = 2;  // result\n")
+        self.write(name, source)
+        preview = run("format", name, root=self.root)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertEqual(preview.stdout, expected)
+        self.assertEqual(run("format", "--write", name, root=self.root).returncode, 0)
+        self.assertEqual((self.root / name).read_text(encoding="utf-8"), expected)
+        self.assertEqual(run("format", "--check", name, root=self.root).returncode, 0)
+        self.write(".lusl-format", "ColumnLimit: 32\nReflowComments: Never\n")
+        self.assertTrue(run("format", name, root=self.root).stdout.startswith("// Wrap this ordinary prose at\n// the "))
+        for marker in ("off", "on", "skip", "keep"):
+            broken = f"x=1;\n// lusl-format {marker}\n"
+            (self.root / name).write_bytes(broken.encode())
+            failed = run("format", "--write", name, root=self.root)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("comments.lusl:2:1:", failed.stderr)
+            self.assertIn(f"lusl-format {marker}", failed.stderr)
+            self.assertEqual((self.root / name).read_bytes(), broken.encode())
+
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 1)

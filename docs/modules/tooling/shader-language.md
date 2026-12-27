@@ -381,7 +381,7 @@ block starts after `#endif`, so it is balanced whether or not `HAS_TINT` is set:
     }
 ```
 
-The formatter changes whitespace only and cannot add missing braces. Indentation
+The formatter preserves code tokens and cannot add missing braces. Indentation
 does not show what a body contains either: in an unbraced `if` followed by two
 indented statements, only the first is conditional. Wrap just that statement to
 keep the current behavior.
@@ -435,15 +435,44 @@ return RejectKnifeSample(
 Both sides stay explicit, also when they match. The formatter drops optional
 padding if the group would exceed the limit.
 
-**Only whitespace changes.**
-- The formatter works on the unpreprocessed tokens and comments, not the syntax
-  tree. Macros, conditional groups and comments therefore survive.
-- Lexing the output gives the same tokens and comments, in order, as lexing the
-  input.
-- Formatting the output again changes nothing.
-- Where removing a space would fuse two tokens (`. 1`, `- -`, `/ /`), the space
-  stays.
-- Tests check these properties on fixed and random sources.
+**Protect a layout.** Put a control on its own line before the code. The
+formatter recognizes controls before planning any calls, even in inactive
+branches. A string, a trailing comment or a macro continuation cannot act as a
+control.
+
+```cpp
+// lusl-format off
+float32 a    = 1;
+float32 beta = 2;
+// lusl-format on
+
+// lusl-format skip
+void Retain(){Work();}
+
+// lusl-format keep
+void Compact(){Work();}
+```
+
+The region between `off` and `on` and the complete statement or declaration
+following `skip` retain their bytes. Use `keep` for the same unit when only
+the line breaks matter. The formatter can still fix spacing and indentation.
+Remove a nested or unmatched marker, supply the missing partner or complete
+the following unit at the reported location. No partial edit is published.
+
+**Comments and directives.** The preset reflows standalone `//` and `///`
+prose to the column limit. A documentation section starts with a blank
+`///` line between sections. Consecutive `@param` descriptions share a column
+and wrapped lines continue there. Leave two spaces at the end of a line to
+request a hard break. The formatter conservatively skips groups containing
+lists, tables, diagrams, fences, URLs or unfamiliar tags. Block comments keep
+their spelling. Trailing line comments stay attached to their argument or
+statement with a two-space gap and align on adjacent lines when they fit.
+
+The printer first verifies every token including comments. After reflow it
+checks the ordered words, punctuation, tags and prefix kind of each changed
+group between the same code tokens. Other comment and code spellings must
+still match exactly. Set `ReflowComments: Never` for whitespace-only edits.
+Formatting the result again produces no edits.
 
 **Current limits.**
 - Parameter lists and other expressions keep authored breaks. A comment,
@@ -455,15 +484,20 @@ padding if the group would exceed the limit.
 - Layout counts Unicode scalars in the source. Common combining accents and
   variation selectors have zero width, CJK and common emoji take two columns.
   This deterministic approximation does not depend on the editor font.
-- Directive lines are kept as written after the `#`.
+- Includes retain their order. The printer indents after `#` by conditional
+  depth independently of code. It aligns adjacent single-value object macros
+  when they fit. Function-like headers, replacement lists, token pasting and
+  escaped continuations keep their spelling and internal spacing. If a local
+  definition uses stringification, local macro arguments also retain spacing.
+  Formatting does not expand includes to discover external macro definitions.
 - A source that does not lex, such as one with an unterminated comment, is not
   formatted.
 
-On success, `FormatResult::Edits` describes each changed whitespace gap in
+On success, `FormatResult::Edits` describes each changed gap or prose group in
 original UTF-8 byte coordinates. Apply edits in reverse order using the
-replacement slices of `Text`. `ProtectedSpans` locates original comment and
-directive body bytes. A failed request produces neither edits nor formatted
-text. The printer verifies token and comment spellings before publishing.
+replacement slices of `Text`. `ProtectedSpans` locates verbatim ranges and
+unchanged comment and directive tokens. A failed request produces neither edits nor formatted
+text.
 
 ### Inspect project formatting
 
@@ -491,11 +525,15 @@ before the C++ section. See the [inheritance example and preset](../../architect
 for nested mappings and the shader-specific options.
 
 The editor, language service and CLI use the same `ResolveFormatStyle` in
-`format_style.hpp`. Preset version 2 applies `IndentWidth`,
+`format_style.hpp`. Preset version 3 applies `IndentWidth`,
 `ContinuationIndentWidth`, `TabWidth` and `PPIndentWidth` (1–32 spaces),
 `ColumnLimit` and `Ludus.Wrapping.MaxAlignmentColumn`. Set `ColumnLimit: 0`
-to keep authored call breaks. The engine repository uses this setting until
-the separate package migration. For a preview outside that policy, copy a
+to keep authored call breaks and disable paragraph wrapping. The repository
+retains its existing one-space trailing gap and disables comment reflow and
+alignment of trailing comments and macros until package migration. Set
+`MaxEmptyLinesToKeep: 0` to remove optional blank lines. The preset caps them
+at one. See the [control names and comment options](../../architecture/shader-formatting.md#comments-and-protected-regions)
+for the protected layouts. For a preview outside that policy, copy a
 source to an empty project and run `luslc format --root Project sample.lusl`.
 Other settings remain available for inspection.
 A configuration error stops formatting of that source. Correct the indicated

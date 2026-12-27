@@ -18,7 +18,7 @@ inline std::string FormatText(std::string_view text, Status& outStatus)
 }
 
 /// Token and comment spellings of `text` joined by line breaks, or empty when it does not lex.
-inline std::string SpellTokens(std::string_view text)
+inline std::string SpellTokens(std::string_view text, bool shouldKeepComments = true)
 {
     foundation::Array<Token> tokens;
     foundation::Array<Diagnostic> diagnostics;
@@ -27,7 +27,7 @@ inline std::string SpellTokens(std::string_view text)
     internal::LexInput input;
     input.Text = text;
     input.FileIndex = 0;
-    input.ShouldKeepComments = true;
+    input.ShouldKeepComments = shouldKeepComments;
     if (internal::LexText(input, tokens, sink) != internal::LexOutcome::Complete)
     {
         return {};

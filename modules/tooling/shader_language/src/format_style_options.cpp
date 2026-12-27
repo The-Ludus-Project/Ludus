@@ -458,7 +458,7 @@ Status ApplyStyleLayers(const Array<StyleLayer>& layers, FormatStyle& inoutStyle
     return ValidateEffectiveStyle(inoutStyle);
 }
 
-usize ReadStyleWidth(const FormatStyle* styleOrNull, std::string_view key) noexcept
+std::string_view ReadStyleValue(const FormatStyle* styleOrNull, std::string_view key) noexcept
 {
     std::string_view value;
     if (styleOrNull == nullptr)
@@ -480,6 +480,12 @@ usize ReadStyleWidth(const FormatStyle* styleOrNull, std::string_view key) noexc
             value = propertyOrNull->Value.GetView();
         }
     }
+    return value;
+}
+
+usize ReadStyleWidth(const FormatStyle* styleOrNull, std::string_view key) noexcept
+{
+    const std::string_view value = ReadStyleValue(styleOrNull, key);
     uint64 width = 0;
     if (ParseUint64(value.data(), value.size(), width) != NumberParseStatus::Success || width > MAX_OPTION_NUMBER)
     {

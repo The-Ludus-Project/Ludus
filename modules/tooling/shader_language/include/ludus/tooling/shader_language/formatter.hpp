@@ -20,7 +20,8 @@ struct FormatSpan final
     foundation::usize Size = 0;   ///< Number of bytes.
 };
 
-/// Replace a whitespace gap in the original snapshot with bytes borrowed from FormatResult::Text.
+/// Replace a whitespace gap or verified standalone prose group in the original snapshot with bytes borrowed from
+/// FormatResult::Text.
 struct FormatEdit final
 {
     FormatSpan Original;                     ///< Range to remove from the original input.
@@ -37,9 +38,9 @@ struct FormatResult final
     foundation::Array<char> Text;
     /// Ordered, disjoint original-coordinate edits. Apply from last to first. Empty on failure or no change.
     foundation::Array<FormatEdit> Edits;
-    /// Verbatim comment and directive body ranges in source order. Empty on failure.
+    /// Verbatim control ranges and unchanged comment and directive tokens in source order. Empty on failure.
     foundation::Array<FormatSpan> ProtectedSpans;
-    /// Lexical problems that prevented formatting. Locations use file index zero.
+    /// Lexical, override or layout problems that prevented formatting. Locations use file index zero.
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.
     foundation::usize DroppedDiagnosticCount = 0;
@@ -47,9 +48,11 @@ struct FormatResult final
 
 /// @brief Format one LUSL source file in the Ludus style.
 ///
-/// Works on the unpreprocessed text, so macros, conditional groups and comments are kept. Only
-/// whitespace changes: lexing the result gives the same tokens and comments in the same order, and
-/// formatting it again changes nothing. The style follows the repository's C++ formatting:
+/// Operates before preprocessing. All code tokens and their order are preserved. Only standalone
+/// line-comment prose may change comment boundaries. Reflow preserves the prefix kind and ordered
+/// words, punctuation and documentation tags at the same code anchor. Other comments retain their
+/// exact spelling. Standalone lusl-format off/on and skip protect bytes, and keep preserves breaks.
+/// Reformatting the result leaves it unchanged. The default style uses
 /// four-space indentation, braces on their own lines, indented `case` labels, single spaces around
 /// binary operators, directives indented after `#` by conditional depth, and at most one blank
 /// line. Calls pack whole arguments at 120 columns. Comments and directives constrain reflow.
@@ -58,12 +61,13 @@ struct FormatResult final
 /// @param text UTF-8 source without zero bytes, at most `shader_compiler::MAX_SOURCE_BYTES` bytes.
 /// @param outResult Receives the result; any previous contents are replaced.
 /// @return The same value as `outResult.Outcome`: InvalidRequest for text outside those bounds,
-/// Failed when the source does not lex (an unterminated comment or string, for example) or the
+/// Failed when the source does not lex, an override is incomplete or unmatched, the
 /// formatted text would exceed the byte bound, nesting exceeds MAX_SYNTAX_DEPTH or verification fails.
 [[nodiscard]] Status FormatSource(std::string_view text, FormatResult& outResult) noexcept;
 
 struct FormatStyle;
 /// Format a borrowed UTF-8 source with a resolved LUSL style. ColumnLimit zero retains authored call breaks.
+/// Zero or ReflowComments: Never keeps the strict whitespace-only contract for comments.
 /// Otherwise call packing uses the resolved column limit, alignment threshold and continuation indent.
 /// The same input limits and result guarantees as FormatSource apply. An unresolved or non-LUSL
 /// style returns InvalidRequest and clears the output. The caller retains both inputs until return.

@@ -1,2 +1,6 @@
 # Keep existing packages on authored call breaks until the separate SF9 migration.
 ColumnLimit: 0
+SpacesBeforeTrailingComments: 1
+AlignTrailingComments: {Kind: Never}
+AlignConsecutiveMacros: None
+ReflowComments: Never
