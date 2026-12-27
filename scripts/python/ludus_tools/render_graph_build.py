@@ -1582,6 +1582,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     require(not ray_path_capture, 'Capability', 'RayTracing',
                             'named texture dispatch does not support ray path capture')
                     technique['scene_interface']['named_texture_count'] = profile['named_texture_count']
+                if profile['external_input_count']:
+                    technique['scene_interface']['external_input_count'] = profile['external_input_count']
                 # The capture profile links the larger capture budget into every wrapper of this build.
                 if capture_profile:
                     interface = technique['scene_interface']
@@ -1921,6 +1923,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 record['storage_texture'] = True
                             if profile['named_texture_count']:
                                 record['named_texture_count'] = profile['named_texture_count']
+                            if profile['external_input_count']:
+                                record['external_input_count'] = profile['external_input_count']
                             if ray_path_capture:
                                 record['ray_path_capture'] = True
                             if capture_profile:

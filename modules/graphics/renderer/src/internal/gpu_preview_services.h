@@ -742,7 +742,8 @@ rhi::BindingLayoutHandle GetGpuComputeLayout(const GpuPreviewState& state, const
 // The compute bindings of a job, one per binding of the job's layout (GpuPreviewState::ComputeBindings), each chosen
 // by its slot: the layout's order and optional slots (storage, visibility, ray path capture, LTC table, failure
 // summary) then need no position arithmetic. parameters is the job's uniform or one row band's copy; failures is the
-// failure summary of the camera history the bindings serve. Returns the binding count, or zero for a slot this
+// failure summary of the camera history the bindings serve; externalInputs is the job's storage or a staged camera
+// update's. Returns the binding count, or zero for a slot this
 // renderer does not own.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): uniform and failure-summary buffers occupy distinct layout slots.
 usize MakeGpuComputeBindings(
@@ -750,6 +751,7 @@ usize MakeGpuComputeBindings(
     const GpuPreviewRecord& job,
     rhi::BufferHandle parameters,
     rhi::BufferHandle failures,
+    const internal::GpuPreviewExternalInputs& externalInputs,
     StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY>& outBindings) noexcept
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
@@ -770,6 +772,16 @@ usize MakeGpuComputeBindings(
             continue;
         }
         namespace format = content::render_graph_format;
+        if (slot >= format::FIRST_EXTERNAL_INPUT_BINDING)
+        {
+            const uint32 externalSlot = slot - format::FIRST_EXTERNAL_INPUT_BINDING;
+            if (externalSlot >= state.ExternalInputCount)
+            {
+                return 0;
+            }
+            binding = {slot, externalInputs[externalSlot].Buffer, 0, externalInputs[externalSlot].Size};
+            continue;
+        }
         const uint32 sampledSlot = slot == format::FIRST_SAMPLED_TEXTURE_BINDING ? 0
                                    : slot >= format::FIRST_ADDITIONAL_SAMPLED_TEXTURE_BINDING
                                        ? slot - format::FIRST_ADDITIONAL_SAMPLED_TEXTURE_BINDING + 1
@@ -883,6 +895,41 @@ Status PollGraphShaderTextureView(rhi::DeviceHandle device, internal::GpuPreview
     return status == Status::Ready ? rhi::GetStatus(device, inoutTexture.View) : status;
 }
 
+/// Whether external input storage fills exactly the slots the kernel binds and aliases no storage the job writes.
+bool AreExternalInputsBindable(const GpuPreviewState& state,
+                               const internal::GpuPreviewExternalInputs& externalInputs,
+                               BorrowedView<const GpuPreviewGraphBuffer> writable,
+                               const GpuPreviewGraphBuffer& rayPathCapture) noexcept
+{
+    for (usize slot = 0; slot < externalInputs.GetSize(); ++slot)
+    {
+        const GpuPreviewGraphBuffer& input = externalInputs[slot];
+        const bool isPresent = input.Buffer != rhi::BufferHandle{};
+        if (isPresent != (slot < state.ExternalInputCount) || isPresent != (input.Size != 0) ||
+            input.Size % LUDUS_GPU_PREVIEW_VECTOR_BYTES != 0 ||
+            (isPresent == true && input.Buffer == rayPathCapture.Buffer))
+        {
+            return false;
+        }
+        for (const GpuPreviewGraphBuffer& buffer : writable)
+        {
+            if (isPresent == true && input.Buffer == buffer.Buffer)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+bool AreExternalInputsBindable(const GpuPreviewState& state, const GpuPreviewGraphInvocation* invocationOrNull) noexcept
+{
+    // A kernel with external inputs runs only as a graph invocation, which names their storage.
+    return invocationOrNull == nullptr ? state.ExternalInputCount == 0
+                                       : AreExternalInputsBindable(state,
+                                                                   invocationOrNull->ExternalInputs,
+                                                                   invocationOrNull->Buffers,
+                                                                   invocationOrNull->RayPathCapture);
+}
 /// Finish a reserved job's creation once its ray scene is ready (defined after PollGpuJob).
 Status
 AdvanceGpuPreviewCreation(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPreviewRecord& inoutJob) noexcept;
@@ -1052,6 +1099,14 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
                         return ready;
                     }
                 }
+                for (uint32 slot = 0; slot < inoutState.ExternalInputCount; ++slot)
+                {
+                    const Status ready = rhi::GetStatus(device, inoutJob.ExternalInputs[slot].Buffer);
+                    if (ready != Status::Ready)
+                    {
+                        return ready;
+                    }
+                }
                 if (inoutState.HasRayPathCapture == true)
                 {
                     const Status ready = rhi::GetStatus(device, inoutJob.RayPathCapture.Buffer);
@@ -1061,8 +1116,12 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
                     }
                 }
                 StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-                const usize count =
-                    MakeGpuComputeBindings(inoutState, inoutJob, inoutJob.Parameters, inoutJob.Failures, bindings);
+                const usize count = MakeGpuComputeBindings(inoutState,
+                                                           inoutJob,
+                                                           inoutJob.Parameters,
+                                                           inoutJob.Failures,
+                                                           inoutJob.ExternalInputs,
+                                                           bindings);
                 if (count == 0)
                 {
                     return Status::InvalidDescription;
@@ -1325,6 +1384,8 @@ void Renderer::State::DropGpuPreview(usize slot) noexcept
     job.HasPendingCamera = false;
     static_cast<void>(rhi::Destroy(Device, job.ComputeBindings));
     job.RayPathCapture = {};
+    job.ExternalInputs = {};
+    job.PendingExternalInputs = {};
     for (usize bufferIndex = 0; bufferIndex < internal::GPU_GRAPH_BUFFER_COUNT; ++bufferIndex)
     {
         if (job.HasOwnedGraphBuffers[bufferIndex] == true)
@@ -1487,8 +1548,9 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
         return status;
     }
     // A graph ray kernel closes its bindings with renderer-owned slots in slot order: the ray path capture buffer of a
-    // diagnostic capture-variant kernel, the aerial perspective table, the LTC table, the failure summary and the
-    // Atmosphere sky. Each is optional; peel them from the back and validate each as the renderer binds it.
+    // diagnostic capture-variant kernel, the aerial perspective table, the LTC table, the failure summary, the
+    // Atmosphere sky, additional sampled textures and the external inputs. Each is optional; peel them from the back
+    // and validate each as the renderer binds it.
     std::span<const rhi::RasterBinding> kernelBindings = {compute.Bindings.GetDataOrNull(), compute.Bindings.GetSize()};
     bool isTrailingValid = true;
     const auto peel = [&kernelBindings, &isTrailingValid](uint32 slot,
@@ -1509,6 +1571,20 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
         return bindingOrNull;
     };
     namespace format = content::render_graph_format;
+    uint32 externalInputCount = 0;
+    for (uint32 slot = format::MAX_PASS_EXTERNAL_INPUTS; slot != 0; --slot)
+    {
+        if (peel(format::FIRST_EXTERNAL_INPUT_BINDING + slot - 1,
+                 rhi::RasterBindingKind::StorageRead,
+                 LUDUS_GPU_PREVIEW_VECTOR_BYTES) != nullptr)
+        {
+            ++externalInputCount;
+        }
+        else if (externalInputCount != 0)
+        {
+            return Status::InvalidDescription;
+        }
+    }
     uint32 sampledTextureCount = 0;
     for (uint32 slot = format::MAX_SAMPLED_TEXTURES - 1; slot != 0; --slot)
     {
@@ -1600,7 +1676,8 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     const usize storageBindingCount = baseBindingCount + options.StorageBuffers.GetSize();
     const bool hasPersistentBuffers = options.StorageBuffers.IsEmpty() == true &&
                                       bufferBindingCount == baseBindingCount + internal::GPU_GRAPH_BUFFER_COUNT;
-    if (((sampledTextureCount != 0 || hasStorageTexture == true || shaderTextureCount != 0) &&
+    if (((sampledTextureCount != 0 || hasStorageTexture == true || shaderTextureCount != 0 ||
+          externalInputCount != 0) &&
          (hasPersistentBuffers == false || hasVisibilityBuffer == true)) ||
         options.StorageBuffers.IsValid() == false || options.StorageBuffers.GetSize() > format::MAX_STORAGE_BUFFERS ||
         (hasPersistentBuffers == false && bufferBindingCount != storageBindingCount) || compute.WorkgroupSize[0] == 0 ||
@@ -1716,6 +1793,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     core::UniquePtr<GpuPreviewState> state(allocation);
     state->Options = options;
     state->HasPersistentBuffers = hasPersistentBuffers;
+    state->ExternalInputCount = externalInputCount;
     state->NativeRecordBytes = nativeRecordBytes;
     state->HasNativeRayQueries = hasNativeRayQueries;
     for (usize i = 0; i < options.StorageBuffers.GetSize(); ++i)
@@ -2410,6 +2488,10 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         return Status::InvalidDescription;
     }
+    if (AreExternalInputsBindable(state, invocationOrNull) == false)
+    {
+        return Status::InvalidDescription;
+    }
     if (invocationOrNull != nullptr && invocationOrNull->DenoisingQuality != 0 &&
         internal::IsGpuDenoisingAvailable() == false)
     {
@@ -2948,6 +3030,8 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     }
     uniform.Options.Y = invocationOrNull != nullptr ? invocationOrNull->ToneMappingExposure : state.Options.Exposure;
     job.HasNativeRayInvocation = invocationOrNull != nullptr && invocationOrNull->HasNativeRayInvocation == true;
+    job.ExternalInputs =
+        invocationOrNull != nullptr ? invocationOrNull->ExternalInputs : internal::GpuPreviewExternalInputs{};
     job.IsRecordReadCompute = invocationOrNull != nullptr && invocationOrNull->IsRecordReadCompute == true;
     job.RayProgram = invocationOrNull != nullptr ? invocationOrNull->Program : 0;
     job.DenoisingQuality = invocationOrNull != nullptr ? invocationOrNull->DenoisingQuality : 0;

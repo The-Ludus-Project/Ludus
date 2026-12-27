@@ -1,0 +1,668 @@
+// Publish World Data arrays to two graphs through their named external inputs, then compare what each shader read with
+// the packed records. One graph paints edge directions, the other copies every load into a Buffer for an exact check.
+#include "edge_directions.h"
+#include "edge_pair.h"
+#include "edge_probe.h"
+#include "renderer_composite.h"
+
+#include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/span_compatibility.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/external_input.hpp>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/runtime/render_script_staging/world_record.hpp>
+
+#include <bit>
+#include <new>
+#include <string_view>
+
+namespace
+{
+using namespace ludus::foundation;
+using namespace ludus::runtime::render_script_staging;
+namespace renderer = ludus::graphics::renderer;
+namespace rhi = ludus::graphics::rhi;
+namespace format = ludus::content::render_graph_format;
+namespace composite = ludus::shaders::renderer_composite;
+namespace packages = ludus::render_graph_packages;
+using RasterStatus = rhi::RasterStatus;
+using Error = renderer::RenderGraphExternalInputError;
+
+constexpr logging::LogCategory LOG_INPUTS{"ExternalInputs"};
+constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+constexpr int SKIPPED = 77;
+// Values prepare.py authors.
+constexpr uint32 WIDTH = 8;
+constexpr uint32 HEIGHT = 2;
+constexpr usize PIXEL_COUNT = WIDTH * HEIGHT;
+constexpr usize CAPACITY = 4;
+constexpr usize PARTIAL_COUNT = 2;
+constexpr usize VECTOR_WIDTH = 3;
+constexpr usize ROW_WORDS = 4;
+constexpr usize EDGE_FIELDS = 3;
+constexpr usize EDGE_VALUES = VECTOR_WIDTH * EDGE_FIELDS;
+constexpr usize EDGE_WORDS = ROW_WORDS * EDGE_FIELDS;
+constexpr usize EDGE_BYTES = EDGE_WORDS * sizeof(uint32);
+constexpr usize SAMPLE_VALUES = 4;
+constexpr usize SAMPLE_BYTES = SAMPLE_VALUES * sizeof(uint32);
+constexpr usize PROBE_WORDS = ROW_WORDS + CAPACITY * EDGE_WORDS;
+using EdgeBytes = StaticArray<uint8, CAPACITY * EDGE_BYTES>;
+using PixelSums = StaticArray<math::Vector4, PIXEL_COUNT * renderer::RENDER_GRAPH_ACCUMULATION_WORDS>;
+using ProbeWords = StaticArray<uint32, PROBE_WORDS>;
+
+bool Expect(bool condition, std::string_view what) noexcept
+{
+    if (condition == false)
+    {
+        LUDUS_LOG_ERROR(LOG_INPUTS, "Failed: {}", what);
+    }
+    return condition;
+}
+template <typename Poll>
+bool WaitUntilReady(std::string_view operation, RasterStatus status, Poll poll) noexcept
+{
+    const uint64 start = time::NowTicks();
+    while ((status == RasterStatus::Pending || status == RasterStatus::NotReady) && time::NowTicks() - start < TIMEOUT)
+    {
+        threading::YieldThread();
+        status = poll();
+    }
+    if (status != RasterStatus::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_INPUTS, "{} returned status {}", operation, static_cast<uint32>(status));
+    }
+    return status == RasterStatus::Ready;
+}
+
+/// Direction of one sentinel edge, in eighths so that the shader's remapping to a color is exact.
+math::Vector3 GetDirection(usize record, uint32 seed) noexcept
+{
+    constexpr float32 STEP = 0.125F;
+    const float32 offset = static_cast<float32>(record + seed) * STEP;
+    return {offset, -offset, 1.0F - offset};
+}
+/// Pack CAPACITY records whose values differ in every lane, record and seed. Active or not, none is zero.
+bool PackEdges(const WorldRecordLayout& layout, uint32 seed, EdgeBytes& outBytes) noexcept
+{
+    constexpr StaticArray<WorldRecordInput, EDGE_FIELDS> FIELDS{{
+        {"OriginWorld", HostType::Float32, VECTOR_WIDTH},
+        {"DirectionWorld", HostType::Float32, VECTOR_WIDTH},
+        {"CoveredDirectionWorld", HostType::Float32, VECTOR_WIDTH},
+    }};
+    constexpr float64 ORIGIN = 1000.25;
+    constexpr float64 COVERED = -70000.5;
+    StaticArray<HostValue, CAPACITY * EDGE_VALUES> values{};
+    for (usize record = 0; record < CAPACITY; ++record)
+    {
+        const math::Vector3 direction = GetDirection(record, seed);
+        const StaticArray<float32, VECTOR_WIDTH> lanes{{direction.X, direction.Y, direction.Z}};
+        for (usize lane = 0; lane < VECTOR_WIDTH; ++lane)
+        {
+            const float64 identity =
+                static_cast<float64>(seed * CAPACITY * VECTOR_WIDTH + record * VECTOR_WIDTH + lane);
+            const usize first = record * EDGE_VALUES + lane;
+            values[first] = {HostType::Float32, ORIGIN + identity};
+            values[first + VECTOR_WIDTH] = {HostType::Float32, static_cast<float64>(lanes[lane])};
+            values[first + 2 * VECTOR_WIDTH] = {HostType::Float32, COVERED - identity};
+        }
+    }
+    WorldRecordPlan plan;
+    return layout.Stride == EDGE_BYTES && layout.Capacity == CAPACITY &&
+           plan.Compile(layout, FIELDS).Code == Status::Ready &&
+           plan.Pack(layout.Key, CAPACITY, values, outBytes).Code == Status::Ready;
+}
+/// Find the generated layout of one record type for the running backend. Strides differ between this example's types.
+const WorldRecordLayout*
+FindLayoutOrNull(BorrowedView<const WorldRecordLayout> layouts, usize stride, format::ShaderTarget target) noexcept
+{
+    for (const WorldRecordLayout& layout : layouts)
+    {
+        if (layout.Stride == stride && layout.Key.Target == target)
+        {
+            return &layout;
+        }
+    }
+    return nullptr;
+}
+renderer::RenderGraphExternalInputDescription Describe(const WorldRecordLayout& layout,
+                                                       uint64 revision,
+                                                       usize activeCount,
+                                                       BorrowedView<const uint8> records) noexcept
+{
+    return
+    {
+        .Target = layout.Key.Target,
+        .LayoutDigest = layout.Key.Digest,
+        .Stride = layout.Stride,
+        .Capacity = layout.Capacity,
+        .Revision = revision,
+        .ActiveCount = activeCount,
+        .Records = records,
+    };
+}
+bool Publish(rhi::DeviceHandle device,
+             const renderer::RenderGraphExternalInputDescription& description,
+             renderer::RenderGraphExternalInput& outInput) noexcept
+{
+    return WaitUntilReady("publishing records", outInput.Publish(device, description), [&] {
+        return outInput.GetStatus();
+    });
+}
+
+/// One graph with its own activation, drawing an empty scene.
+struct Consumer final
+{
+    rhi::DeviceHandle Device{};
+    rhi::SurfaceHandle Surface{};
+    renderer::RenderGraphActivation Activation{};
+
+    [[nodiscard]] bool Load(std::string_view path) noexcept
+    {
+        return stage(path, true);
+    }
+    /// Offer another graph while the current one keeps drawing.
+    [[nodiscard]] bool Reload(std::string_view path) noexcept
+    {
+        return stage(path, false);
+    }
+    [[nodiscard]] RasterStatus Update(uint64 revision) noexcept
+    {
+        renderer::ViewDescription camera;
+        camera.OrthographicCamera = true;
+        renderer::SceneShaderInputs scene;
+        renderer::RenderGraphReport report;
+        const BorrowedView<const renderer::RenderGraphItem> noItems{};
+        return Activation.Update({},
+                                 noItems,
+                                 {&camera, 1},
+                                 revision,
+                                 renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                 report,
+                                 &scene);
+    }
+    /// Offer the scene, draw one sample and wait for the submission.
+    [[nodiscard]] bool Draw(uint64 revision) noexcept
+    {
+        rhi::SubmissionToken completion;
+        return WaitUntilReady("preparing a frame", Update(revision), [&] { return Activation.Poll(); }) == true &&
+               waitForCandidate(true) == true &&
+               Expect(Activation.GetActiveOrNull() != nullptr, "an active graph") == true &&
+               Expect(Activation.GetActiveOrNull()->Render(Surface, WIDTH, HEIGHT, completion) == RasterStatus::Ready,
+                      "rendering") == true &&
+               WaitUntilReady("waiting for a submission", RasterStatus::Pending, [&] {
+                   return rhi::GetStatus(Device, completion);
+               });
+    }
+    template <typename T, usize N>
+    [[nodiscard]] bool Read(rhi::BufferHandle buffer, StaticArray<T, N>& outValues) noexcept
+    {
+        rhi::ReadbackTicket ticket;
+        const RasterStatus requested = rhi::RequestBufferReadback(Device, buffer, 0, sizeof(outValues), ticket);
+        if (WaitUntilReady("readback", requested, [&] { return rhi::GetStatus(Device, ticket); }) == false)
+        {
+            return false;
+        }
+        const RasterStatus copied =
+            rhi::CopyReadback(Device, ticket, reinterpret_cast<uint8*>(outValues.GetData()), sizeof(outValues));
+        return Expect(rhi::Release(Device, ticket) == RasterStatus::Ready && copied == RasterStatus::Ready, "readback");
+    }
+    /// Compare the first sample of every pixel column with a linear color. Rebinding restarts accumulation, so more
+    /// than one sample would mix two publications.
+    template <typename GetColor>
+    [[nodiscard]] bool CheckPixels(GetColor getColor) noexcept
+    {
+        rhi::BufferHandle buffer;
+        PixelSums sums{};
+        if (Expect(Activation.GetActiveOrNull()->GetAccumulation(0, buffer) == RasterStatus::Ready, "accumulation") ==
+                false ||
+            Read(buffer, sums) == false)
+        {
+            return false;
+        }
+        for (usize pixel = 0; pixel < PIXEL_COUNT; ++pixel)
+        {
+            const math::Vector4 sum = sums[pixel * renderer::RENDER_GRAPH_ACCUMULATION_WORDS];
+            const math::Vector3 expected = getColor(pixel % WIDTH);
+            if (math::Vector3{sum.X, sum.Y, sum.Z} != expected || std::bit_cast<uint32>(sum.W) != 1)
+            {
+                LUDUS_LOG_ERROR(LOG_INPUTS,
+                                "Pixel {} is ({}, {}, {}) after {} samples, expected ({}, {}, {}) after one",
+                                pixel,
+                                sum.X,
+                                sum.Y,
+                                sum.Z,
+                                std::bit_cast<uint32>(sum.W),
+                                expected.X,
+                                expected.Y,
+                                expected.Z);
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    /// Poll until the staged graph asks for a frame, or until it draws or fails once it has one. While another graph
+    /// draws, Poll reports that graph's status, so only the report describes the candidate.
+    [[nodiscard]] bool waitForCandidate(bool hasFrame) noexcept
+    {
+        const uint64 start = time::NowTicks();
+        while (time::NowTicks() - start < TIMEOUT)
+        {
+            static_cast<void>(Activation.Poll());
+            const renderer::RenderGraphActivationReport report = Activation.GetReport();
+            if (report.Candidate == renderer::RenderGraphCandidateState::Failed ||
+                report.Candidate == renderer::RenderGraphCandidateState::None ||
+                (hasFrame == false && report.IsCandidateSetupReady == true))
+            {
+                return true;
+            }
+            threading::YieldThread();
+        }
+        return Expect(false, "waiting for the staged graph");
+    }
+    [[nodiscard]] bool stage(std::string_view path, bool isFirst) noexcept
+    {
+        const usize separator = path.find_last_of('/');
+        filesystem::Directory directory;
+        filesystem::File file;
+        Array<uint8> bytes;
+        renderer::RenderGraphPackage* allocationOrNull = new (std::nothrow) renderer::RenderGraphPackage;
+        core::UniquePtr<renderer::RenderGraphPackage> package{allocationOrNull};
+        if (package.Get() == nullptr || separator == std::string_view::npos ||
+            directory.Open(path.substr(0, separator)).Succeeded() == false ||
+            directory.OpenRead(path.substr(separator + 1), file).Succeeded() == false ||
+            file.Size() > format::MAX_PACKAGE_BYTES || bytes.TryResize(static_cast<usize>(file.Size())) == false)
+        {
+            return Expect(false, path);
+        }
+        const filesystem::ReadResult read = file.ReadAt(0, MakeSpan(bytes));
+        if (Expect(read.Outcome.Succeeded() == true && read.BytesRead == bytes.GetSize(), "reading a package") == false)
+        {
+            return false;
+        }
+        const renderer::RenderGraphPackageStatus decoded = package->Decode(bytes);
+        if (decoded != renderer::RenderGraphPackageStatus::Ready)
+        {
+            LUDUS_LOG_ERROR(LOG_INPUTS, "Decoding {} returned status {}", path, static_cast<uint32>(decoded));
+            return false;
+        }
+        if (isFirst == true && Expect(Activation.Initialize(Device,
+                                                            package->GetInterfaceIdentity(),
+                                                            composite::Vertex(),
+                                                            composite::Fragment()) == RasterStatus::Ready &&
+                                          Activation.Resize(WIDTH, HEIGHT) == RasterStatus::Ready,
+                                      "initializing an activation") == false)
+        {
+            return false;
+        }
+        const RasterStatus staged = Activation.Stage(Move(package));
+        return Expect(staged == RasterStatus::Pending || staged == RasterStatus::Ready, "staging the graph") == true &&
+               waitForCandidate(false) == true &&
+               Expect(Activation.GetReport().Candidate != renderer::RenderGraphCandidateState::Failed,
+                      "preparing the graph") == true;
+    }
+};
+
+math::Vector3 GetDirectionColor(usize column, usize activeCount, uint32 seed) noexcept
+{
+    constexpr float32 HALF = 0.5F;
+    const usize record = column * CAPACITY / WIDTH;
+    const math::Vector3 direction = GetDirection(record, seed);
+    return record < activeCount
+               ? math::Vector3{direction.X * HALF + HALF, direction.Y * HALF + HALF, direction.Z * HALF + HALF}
+               : math::Vector3{};
+}
+/// Every word the probe stored: declared capacity and stride, then the active records and zeros after them.
+bool CheckProbe(Consumer& inoutProbe, const EdgeBytes& records, usize activeCount) noexcept
+{
+    rhi::BufferHandle buffer;
+    usize bytes = 0;
+    ProbeWords words{};
+    uint32 resource = 0;
+    while (resource < packages::edge_probe::RESOURCES.GetSize() &&
+           packages::edge_probe::RESOURCES[resource].Kind != format::Aspect::Buffer)
+    {
+        ++resource;
+    }
+    if (Expect(inoutProbe.Activation.GetActiveOrNull()->GetPersistentBuffer(resource, buffer, bytes) ==
+                       RasterStatus::Ready &&
+                   bytes >= sizeof(words),
+               "probe buffer") == false ||
+        inoutProbe.Read(buffer, words) == false)
+    {
+        return false;
+    }
+    ProbeWords expected{};
+    expected[0] = CAPACITY;
+    expected[1] = static_cast<uint32>(activeCount);
+    expected[2] = EDGE_BYTES;
+    for (usize index = 0; index < activeCount * EDGE_WORDS; ++index)
+    {
+        if (core::TryReadLittleEndian({records.GetData() + index * sizeof(uint32), sizeof(uint32)},
+                                      expected[ROW_WORDS + index]) == false)
+        {
+            return false;
+        }
+    }
+    for (usize record = 0; record < activeCount; ++record)
+    {
+        // The last lane of each record's third row repeats the record's first word through LoadWord.
+        expected[ROW_WORDS + (record + 1) * EDGE_WORDS - 1] = expected[ROW_WORDS + record * EDGE_WORDS];
+    }
+    for (usize index = 0; index < PROBE_WORDS; ++index)
+    {
+        if (words[index] != expected[index])
+        {
+            LUDUS_LOG_ERROR(LOG_INPUTS,
+                            "Probe word {} is {} with {} active records, expected {}",
+                            index,
+                            words[index],
+                            activeCount,
+                            expected[index]);
+            return false;
+        }
+    }
+    return true;
+}
+/// Each refused binding names its cause and leaves the accepted publication in place.
+bool CheckRejections(rhi::DeviceHandle device,
+                     Consumer& inoutConsumer,
+                     const WorldRecordLayout& layout,
+                     const EdgeBytes& records) noexcept
+{
+    constexpr uint64 REVISION = 40;
+    renderer::RenderGraph& graph = *inoutConsumer.Activation.GetActiveOrNull();
+    uint32 input = 0;
+    renderer::RenderGraphExternalInputState before;
+    if (Expect(graph.FindExternalInput(layout.Resource, input) == true &&
+                   graph.GetExternalInputState(input, before) == true && before.IsBound == true,
+               "a bound input") == false)
+    {
+        return false;
+    }
+    const auto isRefused =
+        [&](const renderer::RenderGraphExternalInput& publication, uint64 revision, RasterStatus status, Error error) {
+            const RasterStatus refused = graph.SetExternalInput(input, publication, revision);
+            renderer::RenderGraphExternalInputState after;
+            const renderer::RenderGraphExternalInputRejection rejection = graph.GetLastExternalInputRejection();
+            return refused == status && rejection.Error == error && rejection.Input == input &&
+                   graph.GetExternalInputState(input, after) == true && after.Revision == before.Revision;
+        };
+    const renderer::RenderGraphExternalInputDescription valid = Describe(layout, REVISION, CAPACITY, records);
+    renderer::RenderGraphExternalInput publication;
+    if (Expect(isRefused(publication, REVISION, RasterStatus::InvalidDescription, Error::Uninitialized),
+               "an unpublished input is refused") == false)
+    {
+        return false;
+    }
+    renderer::RenderGraphExternalInputDescription changed = valid;
+    changed.ActiveCount = CAPACITY + 1;
+    if (Expect(publication.Publish(device, changed) == RasterStatus::CapacityExceeded, "overflow is refused") == false)
+    {
+        return false;
+    }
+    changed = valid;
+    changed.Records = {records.GetData(), records.GetSize() - EDGE_BYTES};
+    if (Expect(publication.Publish(device, changed) == RasterStatus::InvalidDescription,
+               "active records without data are refused") == false)
+    {
+        return false;
+    }
+    if (Publish(device, valid, publication) == false ||
+        Expect(isRefused(publication, REVISION + 1, RasterStatus::InvalidDescription, Error::StaleRevision),
+               "a stale revision is refused") == false)
+    {
+        return false;
+    }
+    StaticArray<uint8, format::IDENTITY_BYTES> digest = layout.Key.Digest;
+    digest[0] ^= 1U;
+    changed = valid;
+    changed.LayoutDigest = digest;
+    if (Publish(device, changed, publication) == false ||
+        Expect(isRefused(publication, REVISION, RasterStatus::InvalidDescription, Error::LayoutMismatch),
+               "another layout is refused") == false)
+    {
+        return false;
+    }
+    changed = valid;
+    changed.Capacity = CAPACITY + 1;
+    if (Publish(device, changed, publication) == false ||
+        Expect(isRefused(publication, REVISION, RasterStatus::InvalidDescription, Error::CapacityMismatch),
+               "another capacity is refused") == false)
+    {
+        return false;
+    }
+    changed = valid;
+    changed.Target = format::ShaderTarget::GlslEs;
+    return Publish(device, changed, publication) == true &&
+           Expect(isRefused(publication, REVISION, RasterStatus::Unsupported, Error::TargetMismatch),
+                  "another backend is refused") == true;
+}
+/// A replacement that needs another input fails by name while the drawing graph continues. Once the host publishes that
+/// input, the replacement draws with the records the activation kept for the input both graphs declare.
+bool CheckReplacement(rhi::DeviceHandle device,
+                      Consumer& inoutConsumer,
+                      format::ShaderTarget target,
+                      std::string_view pairPath) noexcept
+{
+    constexpr uint64 REVISION = 50;
+    const WorldRecordLayout* edgesOrNull = FindLayoutOrNull(packages::edge_pair::WORLD_RECORDS, EDGE_BYTES, target);
+    const WorldRecordLayout* samplesOrNull = FindLayoutOrNull(packages::edge_pair::WORLD_RECORDS, SAMPLE_BYTES, target);
+    EdgeBytes edges{};
+    renderer::RenderGraphExternalInput publication;
+    if (Expect(edgesOrNull != nullptr && samplesOrNull != nullptr, "two layouts") == false ||
+        Expect(PackEdges(*edgesOrNull, 1, edges), "packing records") == false ||
+        Publish(device, Describe(*edgesOrNull, REVISION, PARTIAL_COUNT, edges), publication) == false ||
+        Expect(inoutConsumer.Activation.SetExternalInput(edgesOrNull->Resource, publication, REVISION) ==
+                   RasterStatus::Ready,
+               "publishing the shared input") == false ||
+        inoutConsumer.Draw(1) == false || inoutConsumer.Reload(pairPath) == false || inoutConsumer.Draw(1) == false)
+    {
+        return false;
+    }
+    const renderer::RenderGraphActivationReport failed = inoutConsumer.Activation.GetReport();
+    if (Expect(failed.Candidate == renderer::RenderGraphCandidateState::Failed &&
+                   failed.CandidateFailureStage == renderer::RenderGraphFailureStage::ExternalInputs &&
+                   failed.CandidateExternalInput.Error == Error::Missing && failed.CandidateExternalInput.Input == 1 &&
+                   failed.ActiveGeneration == 1,
+               "the replacement names its missing input") == false ||
+        inoutConsumer.CheckPixels([](usize column) { return GetDirectionColor(column, PARTIAL_COUNT, 1); }) == false)
+    {
+        return false;
+    }
+    // A host without a producer draws an empty set instead.
+    inoutConsumer.Activation.SetMissingExternalInput(renderer::RenderGraphMissingExternalInput::UseEmpty);
+    if (inoutConsumer.Reload(pairPath) == false || inoutConsumer.Draw(1) == false)
+    {
+        return false;
+    }
+    renderer::RenderGraphExternalInputState shared;
+    renderer::RenderGraphExternalInputState empty;
+    const renderer::RenderGraph& graph = *inoutConsumer.Activation.GetActiveOrNull();
+    return Expect(inoutConsumer.Activation.GetReport().ActiveGeneration == failed.CandidateGeneration + 1 &&
+                      graph.GetExternalInputState(0, shared) == true && shared.Revision == REVISION &&
+                      shared.IsPlaceholder == false && graph.GetExternalInputState(1, empty) == true &&
+                      empty.IsPlaceholder == true && empty.ActiveCount == 0 && empty.Revision == 0,
+                  "the replacement keeps the shared input and reads an empty one") == true &&
+           inoutConsumer.CheckPixels([](usize) { return math::Vector3{static_cast<float32>(PARTIAL_COUNT), 0, 0}; }) ==
+               true;
+}
+/// Two graphs read the same publications, from an empty set to a full one.
+bool RunSharedPublications(rhi::DeviceHandle device,
+                           rhi::SurfaceHandle surface,
+                           format::ShaderTarget target,
+                           std::string_view directionsPath,
+                           std::string_view probePath,
+                           std::string_view pairPath) noexcept
+{
+    const WorldRecordLayout* layoutOrNull =
+        FindLayoutOrNull(packages::edge_directions::WORLD_RECORDS, EDGE_BYTES, target);
+    const WorldRecordLayout* probeLayoutOrNull =
+        FindLayoutOrNull(packages::edge_probe::WORLD_RECORDS, EDGE_BYTES, target);
+    if (Expect(layoutOrNull != nullptr && probeLayoutOrNull != nullptr && layoutOrNull->Key == probeLayoutOrNull->Key,
+               "both graphs share one layout") == false)
+    {
+        return false;
+    }
+    Consumer directions{device, surface, {}};
+    Consumer probe{device, surface, {}};
+    if (directions.Load(directionsPath) == false || probe.Load(probePath) == false)
+    {
+        return false;
+    }
+    // Nothing is published yet, so the first extraction names the missing input instead of drawing.
+    if (Expect(directions.Update(1) == RasterStatus::InvalidDescription, "a missing input rejects the update") ==
+            false ||
+        Expect(directions.Activation.GetActiveOrNull() != nullptr &&
+                   directions.Activation.GetActiveOrNull()->GetLastExternalInputRejection().Error == Error::Missing &&
+                   directions.Activation.GetActiveOrNull()->GetLastFailureStage() ==
+                       renderer::RenderGraphFailureStage::ExternalInputs,
+               "the graph names the missing input") == false)
+    {
+        return false;
+    }
+    // An unused record is packed and uploaded with nonzero values; the shaders must still read zero there.
+    constexpr StaticArray<usize, 5> ACTIVE_COUNTS{{0, PARTIAL_COUNT, CAPACITY, 1, 0}};
+    EdgeBytes records{};
+    for (uint32 step = 0; step < ACTIVE_COUNTS.GetSize(); ++step)
+    {
+        const uint64 revision = step + 1;
+        const usize activeCount = ACTIVE_COUNTS[step];
+        if (PackEdges(*layoutOrNull, step, records) == false)
+        {
+            return Expect(false, "packing records");
+        }
+        {
+            renderer::RenderGraphExternalInput publication;
+            if (Publish(device, Describe(*layoutOrNull, revision, activeCount, records), publication) == false ||
+                Expect(directions.Activation.SetExternalInput(layoutOrNull->Resource, publication, revision) ==
+                               RasterStatus::Ready &&
+                           probe.Activation.SetExternalInput(layoutOrNull->Resource, publication, revision) ==
+                               RasterStatus::Ready,
+                       "binding one publication to two graphs") == false)
+            {
+                return false;
+            }
+            // The producer drops its share here; the graphs keep the records alive.
+        }
+        // The scene never changes, so later steps replace only the view values and the records.
+        if (directions.Draw(1) == false || probe.Draw(1) == false || directions.CheckPixels([&](usize column) {
+                return GetDirectionColor(column, activeCount, step);
+            }) == false ||
+            CheckProbe(probe, records, activeCount) == false)
+        {
+            return false;
+        }
+        LUDUS_LOG_INFO(LOG_INPUTS, "Two graphs read {} of {} records", activeCount, CAPACITY);
+    }
+    if (CheckRejections(device, directions, *layoutOrNull, records) == false)
+    {
+        return false;
+    }
+    return CheckReplacement(device, directions, target, pairPath);
+}
+/// One pass reads two arrays with separate counts.
+bool RunPair(rhi::DeviceHandle device,
+             rhi::SurfaceHandle surface,
+             format::ShaderTarget target,
+             std::string_view path) noexcept
+{
+    const WorldRecordLayout* edgesOrNull = FindLayoutOrNull(packages::edge_pair::WORLD_RECORDS, EDGE_BYTES, target);
+    const WorldRecordLayout* samplesOrNull = FindLayoutOrNull(packages::edge_pair::WORLD_RECORDS, SAMPLE_BYTES, target);
+    Consumer pair{device, surface, {}};
+    if (Expect(edgesOrNull != nullptr && samplesOrNull != nullptr, "two layouts") == false || pair.Load(path) == false)
+    {
+        return false;
+    }
+    constexpr StaticArray<WorldRecordInput, 3> FIELDS{{
+        {"SampleUv", HostType::Float32, 2},
+        {"Index", HostType::UInt32},
+        {"Sign", HostType::Int32},
+    }};
+    constexpr usize SAMPLE_COUNT = 3;
+    StaticArray<HostValue, SAMPLE_COUNT * SAMPLE_VALUES> values{};
+    float32 sum = 0;
+    for (usize record = 0; record < SAMPLE_COUNT; ++record)
+    {
+        const float32 coordinate = static_cast<float32>(record + 1) * 0.5F;
+        sum += coordinate;
+        values[record * SAMPLE_VALUES] = {HostType::Float32, static_cast<float64>(coordinate)};
+        values[record * SAMPLE_VALUES + 1] = {HostType::Float32, 1.0};
+        values[record * SAMPLE_VALUES + 2] = {HostType::UInt32, static_cast<float64>(record)};
+        values[record * SAMPLE_VALUES + 3] = {HostType::Int32, -1}; // ludus-style: magic-number fourth lane
+    }
+    WorldRecordPlan plan;
+    StaticArray<uint8, SAMPLE_COUNT * SAMPLE_BYTES> samples{};
+    EdgeBytes edges{};
+    renderer::RenderGraphExternalInput edgeInput;
+    renderer::RenderGraphExternalInput sampleInput;
+    return Expect(PackEdges(*edgesOrNull, 0, edges) == true &&
+                      plan.Compile(*samplesOrNull, FIELDS).Code == Status::Ready &&
+                      plan.Pack(samplesOrNull->Key, SAMPLE_COUNT, values, samples).Code == Status::Ready,
+                  "packing two arrays") == true &&
+           Publish(device, Describe(*edgesOrNull, 1, PARTIAL_COUNT, edges), edgeInput) == true &&
+           Publish(device, Describe(*samplesOrNull, 1, SAMPLE_COUNT, samples), sampleInput) == true &&
+           Expect(pair.Activation.SetExternalInput(edgesOrNull->Resource, edgeInput, 1) == RasterStatus::Ready &&
+                      pair.Activation.SetExternalInput(samplesOrNull->Resource, sampleInput, 1) == RasterStatus::Ready,
+                  "binding two arrays") == true &&
+           pair.Draw(1) == true && pair.CheckPixels([&](usize) {
+               return math::Vector3{static_cast<float32>(PARTIAL_COUNT), static_cast<float32>(SAMPLE_COUNT), sum};
+           }) == true;
+}
+int Run(std::string_view directions, std::string_view probe, std::string_view pair) noexcept
+{
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::StartupInfo failure;
+    if (rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, device, surface, &failure) !=
+        rhi::DeviceStatus::Ready)
+    {
+        if (failure.Error == rhi::StartupError::AdapterUnavailable)
+        {
+            LUDUS_LOG_INFO(LOG_INPUTS, "[capability-unavailable:portable-raster] No graphics adapter");
+            return SKIPPED;
+        }
+        return 1;
+    }
+    rhi::DeviceInfo info;
+    if (rhi::GetDeviceInfo(device, info) != rhi::DeviceStatus::Ready)
+    {
+        return 1;
+    }
+    LUDUS_LOG_INFO(LOG_INPUTS, "Adapter {}", info.Adapter.Name.GetData());
+    const format::ShaderTarget target =
+        info.Adapter.Identity.Api == rhi::Backend::Metal ? format::ShaderTarget::Metal : format::ShaderTarget::Spirv;
+    return RunSharedPublications(device, surface, target, directions, probe, pair) == true &&
+                   RunPair(device, surface, target, pair) == true
+               ? 0
+               : 1;
+}
+} // namespace
+
+int main(int argumentCount, char** arguments)
+{
+    constexpr int ARGUMENTS = 4;
+    if (argumentCount != ARGUMENTS)
+    {
+        return 1;
+    }
+    static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
+    const int result = Run(arguments[1], arguments[2], arguments[ARGUMENTS - 1]);
+    rhi::Shutdown();
+    static_cast<void>(logging::LogSystem::Shutdown());
+    return result;
+}

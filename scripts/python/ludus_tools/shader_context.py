@@ -123,6 +123,7 @@ def _resource_api(snapshot, value, source):
               'writable': field['writable'],
               **({'native_structured': True} if buffers.is_native_record(field['record'])
                  else {'byte_access': True} if field['record'] else {}),
+              **({'external': True} if buffers.is_external_input(field['record']) else {}),
               **({'legacy_raw': True} if not field['record'] and not field['word_view'] else {})})
             for field in fields]
         if language.is_language_source(source):

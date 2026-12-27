@@ -65,11 +65,15 @@ public:
     [[nodiscard]] foundation::uint32 GetLightCount() const noexcept;
     // Borrow the job's failure summary for the current camera history. Unsupported when the kernel declares none.
     [[nodiscard]] rhi::RasterStatus GetFailures(rhi::BufferHandle& outBuffer) const noexcept;
-    // Stage a camera with the pass's effective display exposure and sample limit; zero disables either.
-    [[nodiscard]] rhi::RasterStatus PrepareCamera(const ViewDescription& camera,
-                                                  foundation::uint64 revision,
-                                                  foundation::float32 toneMappingExposure,
-                                                  foundation::uint32 accumulationSamples) noexcept;
+    // Stage a camera with the pass's effective display exposure and sample limit; zero disables either. The camera's
+    // samples read externalInputs, which fill the slots that Initialize's invocation filled.
+    [[nodiscard]] rhi::RasterStatus PrepareCamera(
+        const ViewDescription& camera,
+        foundation::uint64 revision,
+        foundation::float32 toneMappingExposure,
+        foundation::uint32 accumulationSamples,
+        const foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>&
+            externalInputs) noexcept;
     [[nodiscard]] rhi::RasterStatus PollCamera() noexcept;
     void CommitCamera() noexcept;
     void DiscardCamera() noexcept;

@@ -11,6 +11,7 @@
 #include <ludus/graphics/rhi/ray.h>
 
 #include "../shaders/renderer_gpu_preview_layout.h"
+#include "internal/external_input.h"
 #include "internal/gpu_denoiser.h"
 #include "internal/scene_participation.h"
 
@@ -225,6 +226,11 @@ struct RenderGraphPackage::State final
     /// The scene resource word names the failure summary: AppendSceneResourceBindings adds its slot after the LTC
     /// table.
     bool HasFailureSummary = false;
+    /// Version 58 external input rows, their names borrowed from Bytes, and the slots the ray kernels bind.
+    StaticArray<format::ExternalInput, format::MAX_EXTERNAL_INPUTS> ExternalInputs{};
+    StaticArray<BorrowedView<const char>, format::MAX_EXTERNAL_INPUTS> ExternalInputNames{};
+    uint32 ExternalInputCount = 0;
+    uint32 KernelExternalInputCount = 0;
     /// Version 37 World-feature bits: the linked kernel reads the Atmosphere sky table (its last slot) or the aerial
     /// perspective table (before the LTC table). AppendSceneResourceBindings adds them in slot order.
     bool HasAtmosphereSky = false;
@@ -245,7 +251,7 @@ struct RenderGraphPackage::State final
     static constexpr usize STAGE_BINDING_CAPACITY =
         LUDUS_GRAPH_VISIBILITY_BINDING_COUNT + format::MAX_STORAGE_BUFFERS + LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT +
         LUDUS_GRAPH_FAILURE_BINDING_COUNT + LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT + format::MAX_SHADER_TEXTURES +
-        format::MAX_SAMPLED_TEXTURES;
+        format::MAX_SAMPLED_TEXTURES + format::MAX_PASS_EXTERNAL_INPUTS;
     // RasterBinding initializes Visibility to Both, including every nested array element.
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     StaticArray<StaticArray<rhi::RasterBinding, STAGE_BINDING_CAPACITY>, format::STAGE_ROLE_COUNT> Bindings{};
@@ -256,6 +262,7 @@ struct RenderGraphPackage::State final
     StaticArray<rhi::RasterShaderInput, format::VISIBILITY_INPUT_COUNT> Inputs{};
     StaticArray<StaticArray<StageView, format::SHADER_TARGET_COUNT>, format::STAGE_ROLE_COUNT> Stages{};
     RenderGraphPackageStatus DecodeRecords(ByteReader& inoutReader) noexcept;
+    RenderGraphPackageStatus DecodeExternalInputs(ByteReader& inoutReader) noexcept;
     RenderGraphPackageStatus DecodeUniforms(ByteReader& inoutReader) noexcept;
     void DeriveBindings() noexcept;
     [[nodiscard]] RenderGraphPackageStatus AppendSceneResourceBindings() noexcept;
@@ -912,7 +919,7 @@ RenderGraphPackageStatus RenderGraphPackage::State::AppendSceneResourceBindings(
             (HasLtcTable == true && isNativeStages == false ? LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT : 0) +
             (HasFailureSummary == true ? LUDUS_GRAPH_FAILURE_BINDING_COUNT : 0) +
             (hasAerialPerspective == true ? 1 : 0) + (hasAtmosphereSky == true ? 1 : 0) + SampledTextureCount +
-            (HasSceneStorageTexture == true ? 1 : 0) + ShaderTextureCount;
+            (HasSceneStorageTexture == true ? 1 : 0) + ShaderTextureCount + KernelExternalInputCount;
         if (Bindings[role].GetSize() - BindingCounts[role] < appended)
         {
             return RenderGraphPackageStatus::CapacityExceeded;
@@ -980,8 +987,116 @@ RenderGraphPackageStatus RenderGraphPackage::State::AppendSceneResourceBindings(
                                                      rhi::RasterVisibility::Compute,
                                                      0};
         }
+        for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
+        {
+            Bindings[role][BindingCounts[role]++] = {format::FIRST_EXTERNAL_INPUT_BINDING + slot,
+                                                     rhi::RasterBindingKind::StorageRead,
+                                                     rhi::RasterVisibility::Compute,
+                                                     LUDUS_GPU_PREVIEW_VECTOR_BYTES};
+        }
     }
     return hasComputeRole == true ? RenderGraphPackageStatus::Ready : RenderGraphPackageStatus::Malformed;
+}
+RenderGraphPackageStatus RenderGraphPackage::State::DecodeExternalInputs(ByteReader& inoutReader) noexcept
+{
+    const uint32 count = inoutReader.ReadWord();
+    if (inoutReader.IsOk() == false || count == 0)
+    {
+        return RenderGraphPackageStatus::Malformed;
+    }
+    if (count > format::MAX_EXTERNAL_INPUTS)
+    {
+        return RenderGraphPackageStatus::CapacityExceeded;
+    }
+    ExternalInputCount = count;
+    for (uint32 index = 0; index < count; ++index)
+    {
+        format::ExternalInput& input = ExternalInputs[index];
+        input.Version = inoutReader.ReadWord();
+        input.Stride = inoutReader.ReadWord();
+        input.Count = inoutReader.ReadWord();
+        input.TargetMask = inoutReader.ReadWord();
+        if (inoutReader.IsOk() == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        if (input.Version != format::EXTERNAL_INPUT_VERSION)
+        {
+            return RenderGraphPackageStatus::UnsupportedVersion;
+        }
+        if (format::IsExternalInputAdmitted(input) == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
+        {
+            if (format::HasExternalInputTarget(input, static_cast<format::ShaderTarget>(target)) == false)
+            {
+                continue;
+            }
+            const std::span<const uint8> digest = inoutReader.ReadIdentity();
+            for (usize i = 0; i < digest.size(); ++i)
+            {
+                input.LayoutDigests[target][i] = digest[i];
+            }
+        }
+        const uint32 length = inoutReader.ReadWord();
+        if (length == 0 || length > format::MAX_PASS_NAME_BYTES)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        const std::span<const uint8> name = inoutReader.ReadPadded(length);
+        ExternalInputNames[index] = {reinterpret_cast<const char*>(name.data()), name.size()};
+        rhi::GpuDebugName validated;
+        if (inoutReader.IsOk() == false || rhi::MakeGpuDebugName(ExternalInputNames[index], validated) == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        for (uint32 earlier = 0; earlier < index; ++earlier)
+        {
+            const BorrowedView<const char> other = ExternalInputNames[earlier];
+            if (std::string_view{other.GetDataOrNull(), other.GetSize()} ==
+                std::string_view{ExternalInputNames[index].GetDataOrNull(), ExternalInputNames[index].GetSize()})
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+        }
+    }
+    for (uint32 index = 0; index < Header.PassCount; ++index)
+    {
+        format::Pass& pass = Passes[index];
+        for (uint32& input : pass.ExternalInputs)
+        {
+            input = inoutReader.ReadWord();
+        }
+        if (inoutReader.IsOk() == false || format::AreExternalInputsAdmitted(pass, count) == false)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
+        const uint32 slots = format::GetExternalInputCount(pass);
+        KernelExternalInputCount = slots > KernelExternalInputCount ? slots : KernelExternalInputCount;
+    }
+    // Only the scene compute kernel with persistent buffers has the slots, and a layout exists for each target it has.
+    bool hasKernel = false;
+    for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
+    {
+        if (Stages[static_cast<usize>(format::StageRole::PersistentRayCompute)][target].IsPresent == false)
+        {
+            continue;
+        }
+        hasKernel = true;
+        for (uint32 index = 0; index < count; ++index)
+        {
+            if (format::HasExternalInputTarget(ExternalInputs[index], static_cast<format::ShaderTarget>(target)) ==
+                false)
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+        }
+    }
+    // The cooker writes this version only for a graph whose passes read an external input.
+    return hasKernel == false || KernelExternalInputCount == 0 ? RenderGraphPackageStatus::Malformed
+                                                               : RenderGraphPackageStatus::Ready;
 }
 RenderGraphPackageStatus RenderGraphPackage::State::DecodeRecords(ByteReader& inoutReader) noexcept
 {
@@ -1196,8 +1311,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::TERRAIN_LAYER_PACKAGE_VERSION && version != format::SCENE_DOMAIN_PACKAGE_VERSION &&
-         version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
+        (version != format::EXTERNAL_INPUT_PACKAGE_VERSION && version != format::TERRAIN_LAYER_PACKAGE_VERSION &&
+         version != format::SCENE_DOMAIN_PACKAGE_VERSION && version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
          version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
          version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
          version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
@@ -1697,6 +1812,14 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
             return RenderGraphPackageStatus::Malformed;
         }
     }
+    if (version >= format::EXTERNAL_INPUT_PACKAGE_VERSION)
+    {
+        status = candidate->DecodeExternalInputs(reader);
+        if (status != RenderGraphPackageStatus::Ready)
+        {
+            return status;
+        }
+    }
     if (reader.IsComplete() == false)
     {
         return RenderGraphPackageStatus::Malformed;
@@ -1757,7 +1880,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     if (candidate->HasLtcTable == true || candidate->HasFailureSummary == true || candidate->HasAtmosphereSky == true ||
         candidate->HasAerialPerspective == true || candidate->SampledTextureCount != 0 ||
         candidate->HasSceneStorageTexture == true || candidate->NativeRecordStride != 0 ||
-        candidate->ShaderTextureCount != 0)
+        candidate->ShaderTextureCount != 0 || candidate->KernelExternalInputCount != 0)
     {
         status = candidate->AppendSceneResourceBindings();
         if (status != RenderGraphPackageStatus::Ready)
@@ -1850,7 +1973,9 @@ RenderGraphPlan RenderGraphPackage::GetPlan() const noexcept
             state.HasPassNames == true
                 ? BorrowedView<const BorrowedView<const char>>{state.PassNames.GetData(), state.Header.PassCount}
                 : BorrowedView<const BorrowedView<const char>>{},
-            {state.StorageBuffers.GetData(), state.StorageBufferCount}};
+            {state.StorageBuffers.GetData(), state.StorageBufferCount},
+            {state.ExternalInputs.GetData(), state.ExternalInputCount},
+            {state.ExternalInputNames.GetData(), state.ExternalInputCount}};
 }
 RenderGraphMissingCapabilities
 RenderGraphPackage::GetMissingBrowserCapabilities(const rhi::DeviceInfo& information) const noexcept
@@ -2341,6 +2466,81 @@ struct RenderGraphActivation::State final
     RenderGraphActivationReport Report{};
     /// Retention every generation's graph offers its large ray scenes (SetInputRetention).
     RenderGraphInputRetention InputRetention{};
+    /// One retained publication of SetExternalInput. A name occurs once per record layout.
+    struct NamedExternalInput final
+    {
+        rhi::GpuDebugName Name{};
+        RenderGraphExternalInput Publication;
+        [[nodiscard]] bool IsSameLayout(const internal::ExternalInputPublication& other) const noexcept
+        {
+            const internal::ExternalInputPublication& own = *Publication.mPublication;
+            return own.Target == other.Target && own.LayoutDigest == other.LayoutDigest && own.Stride == other.Stride &&
+                   own.Capacity == other.Capacity;
+        }
+    };
+    /// Both live generations may declare every input with a different layout.
+    static constexpr usize NAMED_EXTERNAL_INPUT_COUNT = 2 * format::MAX_EXTERNAL_INPUTS;
+    StaticArray<NamedExternalInput, NAMED_EXTERNAL_INPUT_COUNT> ExternalInputs{};
+    RenderGraphMissingExternalInput MissingExternalInput = RenderGraphMissingExternalInput::Reject;
+    /// Whether a live generation declares this entry's name with this entry's layout.
+    [[nodiscard]] bool IsExternalInputUsed(const NamedExternalInput& entry) const noexcept
+    {
+        const internal::ExternalInputPublication& records = *entry.Publication.mPublication;
+        for (const Generation* generationOrNull : {Active.Get(), Candidate.Get()})
+        {
+            uint32 input = 0;
+            if (generationOrNull == nullptr ||
+                generationOrNull->Graph.FindExternalInput(internal::GetTextView(entry.Name), input) == false)
+            {
+                continue;
+            }
+            const format::ExternalInput& declared = generationOrNull->Package->GetPlan().ExternalInputs[input];
+            if (records.Stride == declared.Stride && records.Capacity == declared.Count &&
+                std::memcmp(records.LayoutDigest.GetData(),
+                            declared.LayoutDigests[static_cast<usize>(records.Target)],
+                            format::IDENTITY_BYTES) == 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    /// Bind the retained publications to one generation. Its next Update rejects an input that stays unbound.
+    /// @return Ready to continue with Update, or NotReady while a publication is validated.
+    [[nodiscard]] Status BindExternalInputs(Generation& inoutGeneration) noexcept
+    {
+        RenderGraph& graph = inoutGeneration.Graph;
+        for (uint32 input = 0; input < graph.GetExternalInputCount(); ++input)
+        {
+            RenderGraphExternalInputState declared;
+            static_cast<void>(graph.GetExternalInputState(input, declared));
+            Status bound = Status::NotReady;
+            bool isOffered = false;
+            for (const NamedExternalInput& entry : ExternalInputs)
+            {
+                const BorrowedView<const char> name = internal::GetTextView(entry.Name);
+                if (entry.Publication.IsPublished() == false || bound == Status::Ready ||
+                    std::string_view{name.GetDataOrNull(), name.GetSize()} !=
+                        std::string_view{declared.Name.GetDataOrNull(), declared.Name.GetSize()})
+                {
+                    continue;
+                }
+                // A publication for the other generation's layout is refused here and the search goes on.
+                bound = graph.SetExternalInput(input, entry.Publication, entry.Publication.GetRevision());
+                isOffered = true;
+                if (bound == Status::NotReady)
+                {
+                    return bound;
+                }
+            }
+            if (isOffered == true && bound != Status::Ready)
+            {
+                return bound;
+            }
+        }
+        return MissingExternalInput == RenderGraphMissingExternalInput::UseEmpty ? graph.BindEmptyExternalInputs()
+                                                                                 : Status::Ready;
+    }
     /// Recording path every generation adopts when it activates (SetExecution).
     RenderGraphExecution Execution = RenderGraphExecution::Direct;
     void FailCandidate(Status status, RenderGraphFailureStage stage) noexcept
@@ -2464,6 +2664,7 @@ Status RenderGraphActivation::StageAtSize(core::UniquePtr<RenderGraphPackage> pa
     state.Report.CandidateReport = {};
     state.Report.CandidateRejection = RenderGraphSceneRejection::None;
     state.Report.CandidateFailureStage = RenderGraphFailureStage::None;
+    state.Report.CandidateExternalInput = {};
     state.Report.CandidateGeneration = ++state.NextSerial;
     state.Report.CandidateRenderer =
         RequiresHardwareRayTracing(package->GetPlan()) == true
@@ -2665,6 +2866,71 @@ RenderGraphExecution RenderGraphActivation::GetExecution() const noexcept
 {
     return mState.Get() == nullptr ? RenderGraphExecution::Direct : mState->Execution;
 }
+Status RenderGraphActivation::SetExternalInput(BorrowedView<const char> name,
+                                               const RenderGraphExternalInput& publication,
+                                               uint64 expectedRevision) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    rhi::GpuDebugName stored;
+    const BorrowedView<const char> trimmed = internal::TrimTerminator(name);
+    if (trimmed.IsValid() == false || trimmed.IsEmpty() == true || rhi::MakeGpuDebugName(trimmed, stored) == false ||
+        publication.IsPublished() == false || expectedRevision == 0 || publication.GetRevision() != expectedRevision)
+    {
+        return Status::InvalidDescription;
+    }
+    State::NamedExternalInput* selectedOrNull = nullptr;
+    State::NamedExternalInput* freeOrNull = nullptr;
+    State::NamedExternalInput* unusedOrNull = nullptr;
+    for (State::NamedExternalInput& entry : state.ExternalInputs)
+    {
+        if (entry.Publication.IsPublished() == false)
+        {
+            freeOrNull = freeOrNull == nullptr ? &entry : freeOrNull;
+        }
+        else if (entry.Name.Text == stored.Text && entry.IsSameLayout(*publication.mPublication) == true)
+        {
+            selectedOrNull = &entry;
+        }
+        else if (unusedOrNull == nullptr && state.IsExternalInputUsed(entry) == false)
+        {
+            unusedOrNull = &entry;
+        }
+    }
+    selectedOrNull = selectedOrNull != nullptr ? selectedOrNull : freeOrNull != nullptr ? freeOrNull : unusedOrNull;
+    if (selectedOrNull == nullptr)
+    {
+        return Status::CapacityExceeded;
+    }
+    selectedOrNull->Name = stored;
+    selectedOrNull->Publication = publication;
+    return Status::Ready;
+}
+void RenderGraphActivation::ClearExternalInputs() noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return;
+    }
+    mState->ExternalInputs = {};
+    for (Generation* generationOrNull : {mState->Active.Get(), mState->Candidate.Get()})
+    {
+        if (generationOrNull != nullptr)
+        {
+            generationOrNull->Graph.ClearExternalInputs();
+        }
+    }
+}
+void RenderGraphActivation::SetMissingExternalInput(RenderGraphMissingExternalInput policy) noexcept
+{
+    if (mState.Get() != nullptr)
+    {
+        mState->MissingExternalInput = policy;
+    }
+}
 Status RenderGraphActivation::Poll() noexcept
 {
     if (mState.Get() == nullptr)
@@ -2766,9 +3032,18 @@ Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
     bool isActiveAccepting = false;
     if (state.Active.Get() != nullptr)
     {
-        activeStatus =
-            state.Active->Graph
-                .Update(meshes, items, cameras, sceneRevision, policy, outReport, sceneInputsOrNull, contentRevision);
+        activeStatus = state.BindExternalInputs(*state.Active);
+        if (activeStatus == Status::Ready)
+        {
+            activeStatus = state.Active->Graph.Update(meshes,
+                                                      items,
+                                                      cameras,
+                                                      sceneRevision,
+                                                      policy,
+                                                      outReport,
+                                                      sceneInputsOrNull,
+                                                      contentRevision);
+        }
         isActiveAccepting = IsAccepted(activeStatus);
         if (isActiveAccepting == true)
         {
@@ -2780,6 +3055,16 @@ Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
         return activeStatus;
     }
     Generation& candidate = *state.Candidate;
+    const Status bound = state.BindExternalInputs(candidate);
+    if (bound != Status::Ready)
+    {
+        state.Report.CandidateExternalInput = candidate.Graph.GetLastExternalInputRejection();
+        if (bound != Status::NotReady && isActiveAccepting == true)
+        {
+            state.FailCandidate(bound, RenderGraphFailureStage::ExternalInputs);
+        }
+        return state.Active.Get() != nullptr ? activeStatus : bound;
+    }
     RenderGraphReport candidateReport;
     const Status candidateStatus = candidate.Graph.Update(meshes,
                                                           candidateItems,
@@ -2789,6 +3074,7 @@ Status RenderGraphActivation::Update(BorrowedView<const RenderGraphMesh> meshes,
                                                           candidateReport,
                                                           sceneInputsOrNull,
                                                           contentRevision);
+    state.Report.CandidateExternalInput = candidate.Graph.GetLastExternalInputRejection();
     if (candidateStatus != Status::NotReady)
     {
         state.Report.CandidateReport = candidateReport;
