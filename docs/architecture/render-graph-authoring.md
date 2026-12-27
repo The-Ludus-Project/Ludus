@@ -136,7 +136,12 @@ rasterizer nor the graph scheduler.
    baseline operations as implementation gaps.
 2. Include the source and settings digests, compiler and prelude identities, adapter
    version, optimization and floating-point flags, host OS, architecture, ISA and ABI
-   in the artifact key. Keep the portable plan separate from executable bytes. Reject
+   in the artifact key. Include the host C++ compiler that `slangc` runs as well: its
+   family, version text and target, without install paths. `slangc` chooses that compiler
+   itself, so the build identifies it from a small probe library and reads the bytes
+   without loading them. Record the same identity in the plan and each stage descriptor.
+   Fail before compiling any stage if it cannot be resolved.
+   Keep the portable plan separate from executable bytes. Reject
    mismatched targets, symbols, versions and layout digests. Compile only in a trusted
    build. Native shader code has the authority of the host process. A matching hash
    does not establish trust. Never load executable bytes from an arbitrary graph or
