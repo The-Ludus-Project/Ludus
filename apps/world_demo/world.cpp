@@ -25,6 +25,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace ludus::world_demo
 {

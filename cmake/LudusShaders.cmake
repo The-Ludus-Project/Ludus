@@ -278,11 +278,17 @@ function(ludus_compile_shader)
         endif()
         list(APPEND cross_args --spirv-cross "${LUDUS_SPIRV_CROSS}" --spirv-cross-lock "${cross_lock}")
         list(APPEND cross_depends "${LUDUS_SPIRV_CROSS}" "${LUDUS_SPIRV_CROSS}.build.json" "${cross_lock}")
-        list(APPEND cross_byproducts "${output}/${SH_NAME}.vertex.essl" "${output}/${SH_NAME}.fragment.essl")
-        if(NOT SH_RASTER)
-            list(APPEND cross_byproducts
-                "${output}/${SH_NAME}.vertex.glsl-es.spv" "${output}/${SH_NAME}.fragment.glsl-es.spv"
-                "${output}/vertex.glsl-es.reflection.json" "${output}/fragment.glsl-es.reflection.json")
+        if(is_translated_compute)
+            # Metal ray queries use SPIRV-Cross on a single compute stage.
+            # Missing raster outputs would invalidate this rule on every build.
+            list(APPEND cross_byproducts "${output}/${SH_NAME}.compute.spv")
+        else()
+            list(APPEND cross_byproducts "${output}/${SH_NAME}.vertex.essl" "${output}/${SH_NAME}.fragment.essl")
+            if(NOT SH_RASTER)
+                list(APPEND cross_byproducts
+                    "${output}/${SH_NAME}.vertex.glsl-es.spv" "${output}/${SH_NAME}.fragment.glsl-es.spv"
+                    "${output}/vertex.glsl-es.reflection.json" "${output}/fragment.glsl-es.reflection.json")
+            endif()
         endif()
     endif()
     if(SH_NATIVE_BINDING_ARRAYS)

@@ -43,12 +43,12 @@ class DependencyDiagnosticsTests(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
             env={**os.environ, "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", "")})
 
-    def shader_body(self, system="Darwin", extra=""):
+    def shader_body(self, system="Darwin", extra="", stages="VERTEX vertexMain FRAGMENT fragmentMain"):
         return (f'set(CMAKE_SYSTEM_NAME "{system}")\n{extra}\n'
                 f'include("{self.cmake}/LudusShaders.cmake")\n'
                 'add_library(sample STATIC dummy.cpp)\n'
                 f'ludus_compile_shader(TARGET sample NAME sample SOURCE "{self.shader}" '
-                'VERTEX vertexMain FRAGMENT fragmentMain)\n')
+                f'{stages})\n')
 
     def assert_failure(self, result, *messages):
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -147,6 +147,21 @@ class DependencyDiagnosticsTests(unittest.TestCase):
         # Removed tools in an existing cache must fail on reconfigure.
         self.tool.unlink()
         self.assert_failure(self.configure(self.shader_body()), "LUDUS_SLANG_COMPILER")
+
+    def test_metal_ray_queries_declare_only_compute_outputs(self):
+        Path(str(self.tool) + ".build.json").write_text("{}")
+        for mode in ("NATIVE_RAY_QUERIES", "SOFTWARE_RAY_QUERIES"):
+            with self.subTest(mode=mode):
+                result = self.configure(self.shader_body(stages=f"COMPUTE computeMain {mode}"),
+                                        f"-DLUDUS_SLANG_COMPILER={self.tool}", f"-DLUDUS_SPIRV_CROSS={self.tool}")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                targets = subprocess.check_output([NINJA, "-C", str(self.root / "build"), "-t", "targets", "all"],
+                                                  text=True)
+                self.assertIn("sample.compute.spv", targets)
+                self.assertIn("sample.compute.metal", targets)
+                self.assertIn("compute.reflection.json", targets)
+                self.assertNotIn(".essl", targets)
+                self.assertNotIn(".glsl-es.", targets)
 
     def test_command_name_is_resolved_to_absolute_dependency(self):
         # CMake uses --version, whereas Slang uses -version. Test the shared helper.

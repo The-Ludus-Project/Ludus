@@ -945,6 +945,54 @@ Generated shaders and graphs were not rebuilt in this pair; their halved counts
 are in the table. Compare the CI job summaries' build times across several
 batches before drawing conclusions about runner wall time.
 
+### Clean macOS engine and editor build
+
+On an Apple silicon Mac with 16 GiB of RAM, the full default build of
+`macos-clang-development` finished about two minutes sooner after the changes
+below. Both runs used revision `5f89b1b3b`, first unchanged and then with the
+build changes applied. The times describe one pair on a shared host.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| CMake configure and generate | 12.9 s | 18.1 s |
+| Full Ninja build | 665.6 s | 542.5 s |
+| Configure plus build | 678.5 s | 560.5 s |
+| Build CPU time, user plus system | 1,866.4 s | 1,859.6 s |
+| Final editor link, symbols and bundle, included above | 55.8 s | 13.2 s |
+
+The runs used Clang 23.1.3, CMake 3.29.6, Ninja 1.11.1.3, eight jobs,
+warnings as errors, render preview and crash capture. Tests and ccache were off.
+Each run started with a new build tree and reused the same downloaded sources,
+SDK and installed dependencies. Setup and downloads were outside the timing.
+For this comparison, the profiling harness used the normal native editor
+precompiled headers and Clang time traces. The header budget run disables
+precompiled headers, so its numbers answer a different question.
+
+The main changes affect when work runs and how often it repeats.
+
+- The application Qt meta-object scan started 244 s into the build instead of
+  366 s. Ninja waits for the generated inputs and can overlap the scan with
+  library builds. The application already owns the main window's meta-object.
+- Single-source targets skipped six private precompiled headers. The engine
+  stopped including `<utility>` in `core.h`, and the filesystem scheduler and
+  game host now use FoundationTime for monotonic clock reads.
+- On the native LLVM toolchain, one archive command replaces and indexes a
+  static C++ library. The total elapsed time summed over static library jobs
+  fell from 100.5 s to 35.4 s. Parallel jobs overlap, so these times cannot
+  be added to the wall-clock savings.
+- The executable linker took about a second in each run. The final step also
+  links debug information. On the same executable, switching the system
+  `dsymutil` to its parallel linker took 10.6 s versus 19.5 s with its default.
+  Both symbol bundles matched the executable UUID and resolved the same source
+  lines in `main` and the main window constructor.
+
+CPU time barely changed. Background load varied enough to affect even
+unchanged targets. Compare several runs before projecting the savings to
+another machine. Check the next unchanged build as well. A Metal ray-query
+compute stage previously declared nonexistent GLSL ES raster outputs and
+forced ten Ninja steps on each rebuild. With the compute outputs declared,
+the next full Ninja invocation found no work and took 0.31 s.
+
 ### Renderer and RHI test compilations
 
 The 2026-11-08 batch profile ([run 42522837843](https://github.com/The-Ludus-Project/Ludus/actions/runs/42522837843))
