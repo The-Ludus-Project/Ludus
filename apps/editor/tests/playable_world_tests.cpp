@@ -87,7 +87,7 @@ TEST_CASE("Hosted Play confirms only a visible frame in its own control director
 
 namespace
 {
-void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped)
+void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped, int fadeMilliseconds = 120)
 {
     REQUIRE(temporary.isValid() == true);
     const QString root = temporary.path();
@@ -104,7 +104,7 @@ void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped)
     QString error;
     REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
     QJsonObject draft = world.Draft();
-    QJsonObject binding{{"cue"_L1, "music/room"_L1}, {"gain"_L1, 0.5}, {"fadeMilliseconds"_L1, 120}};
+    QJsonObject binding{{"cue"_L1, "music/room"_L1}, {"gain"_L1, 0.5}, {"fadeMilliseconds"_L1, fadeMilliseconds}};
     if (isSessionScoped == true)
     {
         QJsonObject initial = binding;
@@ -116,7 +116,7 @@ void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped)
         REQUIRE(fadeOrNull != nullptr);
         REQUIRE(scopeOrNull->currentIndex() == 0);
         scopeOrNull->setCurrentIndex(1);
-        fadeOrNull->setValue(120);
+        fadeOrNull->setValue(fadeMilliseconds);
         binding.insert("scope"_L1, "session"_L1);
         draft = dialog.ApplyTo(draft);
         REQUIRE(draft.value("ambience"_L1) == binding);
@@ -174,7 +174,7 @@ void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped)
     REQUIRE(Decode(accepted, snapshot) == true);
     CHECK(snapshot.Ambience.Cue == "music/room");
     CHECK(snapshot.Ambience.Gain == 0.5F);
-    CHECK(snapshot.Ambience.FadeMilliseconds == 120);
+    CHECK(snapshot.Ambience.FadeMilliseconds == static_cast<foundation::uint32>(fadeMilliseconds));
     CHECK(snapshot.Ambience.IsSessionScoped == isSessionScoped);
     if (isSessionScoped == true)
     {
@@ -195,7 +195,7 @@ void PrepareAmbienceRoom(const QTemporaryDir& temporary, bool isSessionScoped)
                                                         static_cast<qsizetype>(snapshot.Ambience.Revision.size()))));
     CHECK(ReadBytes(staged) == encoded);
     QByteArray corrupt = accepted;
-    corrupt.replace("\"fadeMilliseconds\":120", "\"fadeMilliseconds\":-1");
+    corrupt.replace("\"fadeMilliseconds\":" + QByteArray::number(fadeMilliseconds), "\"fadeMilliseconds\":-1");
     CHECK(Decode(corrupt, snapshot) == false);
     CHECK(snapshot.Ambience.Cue == "music/room");
 }
@@ -221,7 +221,9 @@ TEST_CASE("Session ambience follows a saved doorway route through Editor Play an
           "[.session-ambience-route]")
 {
     QTemporaryDir temporary;
-    PrepareAmbienceRoom(temporary, true);
+    // At 120 Hz the first doorway can arrive in 125 ms. Leave room for a complete post-fade meter window.
+    constexpr int ROUTE_FADE_MILLISECONDS = 40;
+    PrepareAmbienceRoom(temporary, true, ROUTE_FADE_MILLISECONDS);
     const QString second = QStringLiteral("hall.world.json");
     REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json"),
                         temporary.filePath(second)) == true);
@@ -278,6 +280,7 @@ TEST_CASE("Session ambience follows a saved doorway route through Editor Play an
                 CHECK(output.count("Entered World hall.world.json"_L1) == 1);
                 CHECK(output.count("Entered World room.world.json"_L1) == 1);
             }
+            CHECK(output.contains("Route frame 30 world room.world.json "_L1) == true);
             const QRegularExpression audio(QStringLiteral(
                 R"(Route audio (\d+) cursor (\d+) start (\d+) streams 1 commands 2 starvations 0 stereo (\S+) (\S+))"));
             foundation::uint64 previous = 0;
