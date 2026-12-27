@@ -3,6 +3,8 @@
 #include "ambience_zone_playback.h"
 
 #include <ludus/audio/content/loader.h>
+#include <ludus/content/ambience/ambience_zones.h>
+#include <ludus/content/content.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -49,6 +51,11 @@ struct PlayerAmbience::Session final
     audio::content::PreparedMusicStream Stream;
     audio::VoiceHandle Voice;
     core::UniquePtr<AmbienceZonePlayback> Zones;
+    // The manifest owns its string views and can retire even while the loader is still working.
+    content::ResourceId Cue;
+    float32 Gain = 1;
+    uint32 FadeMilliseconds = 0;
+    bool IsSessionScoped = false;
     State Loop = State::Silent;
     uint64 Tick = 0;
 
@@ -93,23 +100,47 @@ struct PlayerAmbience::Session final
         return true;
     }
 
-    bool BeginLoop(std::string_view root, std::string_view cue) noexcept
+    bool BeginLoop(std::string_view root, const PlayerAmbienceBinding& binding) noexcept
     {
-        if (Loader.Begin(root, cue) != content::Status::Pending)
+        Gain = binding.Gain;
+        FadeMilliseconds = binding.FadeMilliseconds;
+        IsSessionScoped = binding.IsSessionScoped;
+        if (Cue.Set(binding.Cue) == false || Loader.Begin(root, Cue.View()) != content::Status::Pending)
         {
             LUDUS_LOG_ERROR(LOG_AMBIENCE,
                             "Cannot load ambience {}. Restore the packaged audio catalog and restart Play.",
-                            cue);
+                            binding.Cue);
             return false;
         }
         return true;
     }
 
-    bool BeginZones(std::string_view root, const PlayerAmbienceZones& zones) noexcept
+    bool BeginZones(std::string_view root, const content::ambience::AmbienceZones& zones) noexcept
     {
+        // Admission already excludes a World's own loop from its zones. A carried loop came from another
+        // snapshot, so suppress any matching zone here without changing the destination's document.
+        content::ambience::AmbienceZones filtered;
+        if (IsSessionScoped == true && Loop != State::Failed)
+        {
+            for (usize i = 0; i < zones.Zones.GetSize(); ++i)
+            {
+                if (zones.Zones[i].Cue.View() != Cue.View())
+                {
+                    continue;
+                }
+                if (filtered.Zones.IsEmpty() == true && content::ambience::TryCopyAmbienceZones(zones, filtered) !=
+                                                            content::ambience::AmbienceStatus::Success)
+                {
+                    LUDUS_LOG_ERROR(LOG_AMBIENCE, "Cannot copy the destination zones. Free memory and restart Play.");
+                    return false;
+                }
+                filtered.Zones[i].IsEnabled = false;
+            }
+        }
+        const content::ambience::AmbienceZones& active = filtered.Zones.IsEmpty() == true ? zones : filtered;
         Zones.Reset(new (std::nothrow) AmbienceZonePlayback(System));
         if (Zones.Get() == nullptr ||
-            Zones->TryConfigure(zones.Zones, root, gameplay::ambience::MAX_AMBIENCE_ZONE_VOICES) == false)
+            Zones->TryConfigure(active, root, gameplay::ambience::MAX_AMBIENCE_ZONE_VOICES) == false)
         {
             LUDUS_LOG_ERROR(LOG_AMBIENCE, "Cannot start the ambience zones. Free memory and prepare the World again.");
             Zones.Reset();
@@ -118,7 +149,7 @@ struct PlayerAmbience::Session final
         return true;
     }
 
-    bool Start(audio::content::Lease lease, const PlayerAmbienceBinding& binding) noexcept
+    bool Start(audio::content::Lease lease) noexcept
     {
         audio::content::Music music;
         if (Loader.GetMusic(lease, music) != content::Status::Ok || music.Region.Enabled == false ||
@@ -126,21 +157,20 @@ struct PlayerAmbience::Session final
         {
             return false;
         }
-        const float32 target = music.Gain * binding.Gain;
-        const float32 initial = binding.FadeMilliseconds == 0 ? target : 0;
+        const float32 target = music.Gain * Gain;
+        const float32 initial = FadeMilliseconds == 0 ? target : 0;
         if (System.PlayStreamGroup({&Stream.Handle, 1}, {&initial, 1}, Stream.Bus, music.Priority, Voice) !=
             audio::Status::Ok)
         {
             return false;
         }
-        if (binding.FadeMilliseconds == 0)
+        if (FadeMilliseconds == 0)
         {
             return true;
         }
         audio::SystemSnapshot snapshot;
         System.GetSystemSnapshot(snapshot);
-        const uint64 frames =
-            static_cast<uint64>(binding.FadeMilliseconds) * System.GetSampleRate() / MILLISECONDS_PER_SECOND;
+        const uint64 frames = static_cast<uint64>(FadeMilliseconds) * System.GetSampleRate() / MILLISECONDS_PER_SECOND;
         return System.SetStreamGroupGains(Voice, {&target, 1}, {snapshot.RenderFrame, static_cast<uint32>(frames)}) ==
                audio::Status::Ok;
     }
@@ -156,7 +186,7 @@ struct PlayerAmbience::Session final
         }
         if (Loop == State::Preparing || Loop == State::Playing)
         {
-            Loop = PollLoop(frame.Binding, Loop);
+            Loop = PollLoop();
         }
         if (Zones.Get() == nullptr)
         {
@@ -180,9 +210,9 @@ struct PlayerAmbience::Session final
         return true;
     }
 
-    State PollLoop(const PlayerAmbienceBinding& binding, State state) noexcept
+    State PollLoop() noexcept
     {
-        if (state == State::Playing)
+        if (Loop == State::Playing)
         {
             audio::VoiceInfo info;
             if (System.GetVoiceInfo(Voice, info) == audio::Status::Ok && info.State != audio::VoiceState::Terminal)
@@ -191,7 +221,7 @@ struct PlayerAmbience::Session final
             }
             LUDUS_LOG_ERROR(LOG_AMBIENCE,
                             "Ambience {} stopped. Restore its stereo source and restart Play.",
-                            binding.Cue);
+                            Cue.View());
             return State::Failed;
         }
         audio::content::Lease lease;
@@ -203,11 +233,11 @@ struct PlayerAmbience::Session final
         }
         if (status == content::Status::Ok)
         {
-            const bool hasStarted = Start(lease, binding);
+            const bool hasStarted = Start(lease);
             static_cast<void>(Loader.Release(lease));
             if (hasStarted == true)
             {
-                LUDUS_LOG_INFO(LOG_AMBIENCE, "Started stereo ambience {}.", binding.Cue);
+                LUDUS_LOG_INFO(LOG_AMBIENCE, "Started stereo ambience {}.", Cue.View());
                 static_cast<void>(logging::LogSystem::Flush());
                 return State::Playing;
             }
@@ -215,7 +245,7 @@ struct PlayerAmbience::Session final
         LUDUS_LOG_ERROR(LOG_AMBIENCE,
                         "Cannot stream ambience {}. Restore the catalog, looping music definition and stereo source, "
                         "then prepare the World again.",
-                        binding.Cue);
+                        Cue.View());
         return State::Failed;
     }
 };
@@ -235,6 +265,20 @@ void PlayerAmbience::SetSnapshotPath(std::string_view path) noexcept
     }
 }
 
+void PlayerAmbience::OnWorldActivated() noexcept
+{
+    if (mSession.Get() != nullptr && mSession->IsSessionScoped == true &&
+        (mSession->Loop == State::Preparing || mSession->Loop == State::Playing))
+    {
+        mSession->Zones.Reset();
+    }
+    else
+    {
+        mSession.Reset();
+    }
+    mState = mDirectory.GetView().empty() == true ? State::Failed : State::Waiting;
+}
+
 void PlayerAmbience::Service(const PlayerAmbienceBinding& binding, bool isVisible, audio::Mode mode) noexcept
 {
     Service({ .Binding = binding, .IsVisible = isVisible, .Mode = mode });
@@ -242,39 +286,43 @@ void PlayerAmbience::Service(const PlayerAmbienceBinding& binding, bool isVisibl
 
 void PlayerAmbience::openSession(const PlayerAmbienceFrame& frame) noexcept
 {
-    mSession.Reset(new (std::nothrow) Session);
+    StaticString<content::MAX_ROOT_BYTES> root;
     if (mSession.Get() == nullptr)
     {
-        LUDUS_LOG_ERROR(LOG_AMBIENCE, "Cannot mount the World ambience. Free memory and restart Play.");
-        mState = State::Failed;
-        return;
+        mSession.Reset(new (std::nothrow) Session);
+        if (mSession.Get() == nullptr)
+        {
+            LUDUS_LOG_ERROR(LOG_AMBIENCE, "Cannot mount the World ambience. Free memory and restart Play.");
+            mState = State::Failed;
+            return;
+        }
+        if (mSession->Open(frame.Mode) == false)
+        {
+            mState = State::Failed;
+            return;
+        }
+        if (frame.Binding.Cue.empty() == false)
+        {
+            const bool hasBegun = TryMakeRoot(mDirectory, frame.Binding.Revision, root) == true &&
+                                  mSession->BeginLoop(root.GetView(), frame.Binding) == true;
+            mSession->Loop = hasBegun == true ? State::Preparing : State::Failed;
+        }
     }
     mSession->Tick = frame.Tick;
-    if (mSession->Open(frame.Mode) == false)
-    {
-        mState = State::Failed;
-        return;
-    }
-    StaticString<content::MAX_ROOT_BYTES> root;
-    const bool hasLoop = frame.Binding.Cue.empty() == false;
-    if (hasLoop == true)
-    {
-        const bool hasBegun = TryMakeRoot(mDirectory, frame.Binding.Revision, root) == true &&
-                              mSession->BeginLoop(root.GetView(), frame.Binding.Cue) == true;
-        mSession->Loop = hasBegun == true ? State::Preparing : State::Failed;
-    }
     if (HasZones(frame) == true && TryMakeRoot(mDirectory, frame.ZonesOrNull->Revision, root) == true)
     {
-        static_cast<void>(mSession->BeginZones(root.GetView(), *frame.ZonesOrNull));
+        static_cast<void>(mSession->BeginZones(root.GetView(), frame.ZonesOrNull->Zones));
     }
-    mState = mSession->Zones.Get() != nullptr ? State::Playing : hasLoop == true ? mSession->Loop : State::Failed;
+    mState = mSession->Zones.Get() != nullptr  ? State::Playing
+             : mSession->Loop == State::Silent ? State::Failed
+                                               : mSession->Loop;
 }
 
 void PlayerAmbience::Service(const PlayerAmbienceFrame& frame) noexcept
 {
     if (mState == State::Waiting)
     {
-        if (frame.Binding.Cue.empty() == true && HasZones(frame) == false)
+        if (mSession.Get() == nullptr && frame.Binding.Cue.empty() == true && HasZones(frame) == false)
         {
             mState = State::Silent;
             return;
@@ -300,6 +348,32 @@ void PlayerAmbience::Service(const PlayerAmbienceFrame& frame) noexcept
     if (mState == State::Failed)
     {
         mSession.Reset();
+    }
+}
+
+void PlayerAmbience::ReportRouteLoop([[maybe_unused]] uint32 frame) const noexcept
+{
+    if (mSession.Get() == nullptr || mSession->Loop != State::Playing)
+    {
+        return;
+    }
+    audio::SystemSnapshot snapshot;
+    audio::VoiceInfo voice;
+    audio::BusMeter meter;
+    mSession->System.GetSystemSnapshot(snapshot);
+    if (mSession->System.GetVoiceInfo(mSession->Voice, voice) == audio::Status::Ok &&
+        mSession->System.GetBusMeter(0, meter) == audio::Status::Ok)
+    {
+        LUDUS_LOG_INFO(LOG_AMBIENCE,
+                       "Route audio {} cursor {} start {} streams {} commands {} starvations {} stereo {} {}",
+                       frame,
+                       voice.CursorFrame,
+                       voice.StartFrame,
+                       snapshot.StreamVoices,
+                       snapshot.AcceptedCommands,
+                       snapshot.StreamStarvations,
+                       meter.PostPeakL,
+                       meter.PostPeakR);
     }
 }
 

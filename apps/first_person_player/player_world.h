@@ -1,6 +1,5 @@
 #pragma once
 
-#include "player_ambience.h"
 #include "player_behavior.h"
 #include "player_pickup.h"
 #include "player_render_results.h"
@@ -53,7 +52,6 @@ public:
     PlayerRenderer Renderer;
     /// Scripts and callbacks of the World's bound graph. Reads Renderer's graph.
     PlayerRenderResults RenderLogic;
-    PlayerAmbience Ambience;
     gameplay::camera::CameraControlView Aim;
     foundation::math::Vector3d EyeWorld;
 

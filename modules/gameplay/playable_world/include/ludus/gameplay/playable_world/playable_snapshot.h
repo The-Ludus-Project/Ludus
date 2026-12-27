@@ -121,6 +121,8 @@ struct PlayerAmbienceBinding final
     std::string_view Revision;               ///< Lowercase digest naming the adjacent staged content directory.
     foundation::float32 Gain = 1;            ///< Linear multiplier on the music definition's gain.
     foundation::uint32 FadeMilliseconds = 0; ///< Linear fade from silence on first presentation.
+    /// Keep this loop through successful World activations until Play stops. The first session loop wins.
+    bool IsSessionScoped = false;
 };
 
 /// The World's ambience zones and where their cues are staged.
@@ -140,9 +142,9 @@ struct PlayableSnapshot final
     resources::SceneDefinition Scene;                     ///< The decoded, digest-checked cooked scene.
     graphics::renderer::AtmosphereDescription Atmosphere; ///< Sky and clouds the World authors.
     PlayerEarthSettings Earth;                            ///< Earth observer and celestial lights.
-    PlayerAmbienceBinding Ambience;                       ///< One World-owned loop, independent of the scene geometry.
-    PlayerAmbienceZones AmbienceZones;                    ///< Spatial ambience mixed at the player's head.
-    foundation::Array<PlayerSpawn> Spawns;                ///< Spawn points in manifest order.
+    PlayerAmbienceBinding Ambience;        ///< One World or Play session loop, independent of the scene geometry.
+    PlayerAmbienceZones AmbienceZones;     ///< Spatial ambience mixed at the player's head.
+    foundation::Array<PlayerSpawn> Spawns; ///< Spawn points in manifest order.
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
     foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.
     foundation::Array<foundation::uint8> BehaviorPackage; ///< Cooked behavior package bytes, or empty.
