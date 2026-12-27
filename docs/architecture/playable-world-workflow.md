@@ -618,14 +618,26 @@ held keys. Relative capture is currently available on macOS.
    the recording. Use the music, master or sfx bus.
 2. In the built-in World's **Environment** tab, choose **World Ambience…**. Enter the music ID,
    set the gain multiplier from 0 to 1 and choose a fade-in from 0 to 60,000 milliseconds.
-   Clear the ID to return to silence. Confirm the edit and save the World. Undo restores the previous binding.
+   Under **Playback scope**, leave **This World** selected to stop the cue when you leave,
+   or choose **Play session** to keep it playing through [doorways](#connect-prepared-worlds-through-a-doorway).
+   Clear the ID to remove the binding. Confirm the edit and save the World. Undo restores the previous binding.
 3. Start **Play**. The macOS Raster player starts one stream after the first presented frame.
    In the viewport it also waits for the Editor to show that frame. The audio device clock drives
    the fade and loop independently of the sky clock. Stop closes the session, including a pending
    load. Restart opens a new stream from the beginning. A silent World opens no audio device.
 
+![World Ambience with music/room at half gain, a 120 ms fade and Play session selected](../assets/editor/session-ambience.png)
+
+A session loop keeps its playback position and gain through a round trip. The first session
+loop takes precedence over later Worlds’ loop settings, including silence. Its fade runs once,
+even when a destination opens during loading. Spatial zones still change with the World.
+A destination zone using the session cue stays silent to avoid doubling the sound.
+A refused doorway leaves the current World and its audio playing. Stop retires the loop.
+To hear the destination’s own loop on arrival, choose **This World** for the outgoing loop.
+
 The World stores one optional top-level member, for example
-`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250}`.
+`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250,"scope":"session"}`.
+Omitting `scope` keeps the original per-World behavior.
 The music definition owns the source, loop region and base gain. Preparation reports missing
 or incompatible content before replacing the snapshot. Restore the named source or change the
 music ID and retry. If the device fails, the World remains playable. Check **Output**, select
@@ -638,6 +650,8 @@ World Release includes it under app resources. The player streams from that copy
 run without the original project. Older snapshots and Worlds without a binding stay silent.
 Version 14 snapshots add [ambience zones](world-building.md#spatial-ambience-zones-wb10-implemented),
 which play different cues in different places beside this loop.
+Version 15 records session scope and allows `ambienceZones` to be null. Use a matching
+player for these snapshots. Existing World loops retain their earlier snapshot versions.
 
 To check playback on a Mac, use a disposable project with an empty content directory.
 Generate the original two-second stereo tone with
@@ -649,6 +663,13 @@ to `music/theme`, gain 0.25 and fade 200 ms, save and reopen it. Run the
 one start after readiness in each Play and the standalone player. Listen for the tone to
 continue past two seconds and stop between runs. The player test executable
 `ludus_player_ambience_tests '[.device]'` checks both output meters on a real device.
+
+For the two-World case, run `ludus_editor_tests '[.session-ambience-route]'` on a Mac
+with a Metal desktop and stereo output. It saves and reopens the dialog selection, prepares
+both rooms and runs the same route in the Editor Play viewport and standalone. It checks
+the device cursor, one start and fade, both channels and a missing destination.
+`ludus_player_ambience_tests '[ambience]'` also compares offline samples against an
+uninterrupted loop through both handoffs and a new session.
 
 ## Prepare a first-person World snapshot
 

@@ -123,10 +123,6 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
         LUDUS_LOG_ERROR(LOG_WORLD, "Cannot read the cooked World {}. Prepare the World again.", path);
         return false;
     }
-    if (HasAmbience() == true)
-    {
-        Ambience.SetSnapshotPath(path);
-    }
     const foundation::parsing::JsonValue sceneBytes = Snapshot.Manifest.Root().Get("sceneBytes");
     if (sceneBytes.Valid() == true && sceneBytes.Null() == false && Snapshot.Lighting.Charts.IsEmpty() == true)
     {

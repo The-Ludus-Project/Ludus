@@ -1284,9 +1284,20 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const QByteArray cue = binding.value(QStringLiteral("cue")).toString().toUtf8();
         const foundation::float64 gain = binding.value(QStringLiteral("gain")).toDouble(-1);
         const foundation::int64 fade = binding.value(QStringLiteral("fadeMilliseconds")).toInteger(-1);
+        const QJsonValue scope = binding.value(QStringLiteral("scope"));
+        if (scope.isUndefined() == false &&
+            scope.toString() != QLatin1StringView(content::scene_format::PLAYABLE_AMBIENCE_SESSION))
+        {
+            return Fail(
+                error,
+                QStringLiteral("Set ambience scope to \"session\" or remove scope to play only in this World."));
+        }
         if (HasBuiltInSchema() == false ||
-            Fields(binding, {QStringLiteral("cue"), QStringLiteral("gain"), QStringLiteral("fadeMilliseconds")}) ==
-                false ||
+            Fields(binding,
+                   {QStringLiteral("cue"),
+                    QStringLiteral("gain"),
+                    QStringLiteral("fadeMilliseconds"),
+                    QStringLiteral("scope")}) == false ||
             content::ValidId({cue.constData(), static_cast<foundation::usize>(cue.size())}) == false || gain < 0 ||
             gain > 1 || fade < 0 || fade > content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS)
         {

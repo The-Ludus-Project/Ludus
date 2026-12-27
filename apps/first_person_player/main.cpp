@@ -1,6 +1,7 @@
 #include "ambience_trace.h"
 #include "ambience_zone_playback.h"
 #include "input_trial.h"
+#include "player_ambience.h"
 #include "player_ambience_listener.h"
 #include "player_bindings.h"
 #include "player_capture.h"
@@ -250,10 +251,10 @@ void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::Relativ
 }
 
 /// Save what the walk was given to hear beside its path. A World without zones has nothing to save.
-[[nodiscard]] bool FinishAmbience(PlayerWorld& inoutWorld) noexcept
+[[nodiscard]] bool FinishAmbience(PlayerAmbience& inoutAmbience) noexcept
 {
-    const AmbienceZonePlayback* zonesOrNull = inoutWorld.Ambience.GetZonesOrNull();
-    const audio::AudioSystem* systemOrNull = inoutWorld.Ambience.GetSystemOrNull();
+    const AmbienceZonePlayback* zonesOrNull = inoutAmbience.GetZonesOrNull();
+    const audio::AudioSystem* systemOrNull = inoutAmbience.GetSystemOrNull();
     if (zonesOrNull == nullptr || systemOrNull == nullptr)
     {
         return true;
@@ -571,6 +572,7 @@ PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, floa
 }
 
 bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
+          std::string_view launchPath,
           platform::Window& inoutWindow,
           rhi::DeviceHandle device,
           rhi::SurfaceHandle surface,
@@ -580,6 +582,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
           bool shouldRunProjectBehavior,
           RouteHitchTrial* hitchTrialOrNull) noexcept
 {
+    // Route snapshots are siblings of the manifest. Keep their audio owner outside the replaceable World.
+    PlayerAmbience ambience;
+    ambience.SetSnapshotPath(launchPath);
     uint64 worldGeneration = 1;
     if (inoutActive->Open(device, shouldVerifyFixture, routeOrNull) == false ||
         ActivateRenderLogic(*inoutActive, worldGeneration, nullptr) == false)
@@ -789,7 +794,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (gWalk.GetOutcome() != WalkOutcome::Walking)
                 {
                     const bool hasReached = FinishWalk(world.EyeWorld);
-                    return FinishAmbience(world) == true && hasReached == true;
+                    return FinishAmbience(ambience) == true && hasReached == true;
                 }
             }
         }
@@ -1002,6 +1007,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     renderText.SetTarget(native.HostedSurfaceOrNull, worldGeneration, shouldLogRenderText);
                     candidate->RenderLogic.SetText(&renderText);
                     candidate->Simulation.SetPaused(isPaused);
+                    ambience.OnWorldActivated();
                     inoutActive = Move(candidate);
                     gAmbienceTrace = {}; // The record covers the World that the walk ends in.
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
@@ -1243,7 +1249,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
-        if (world.HasAmbience() == true && gShouldStop == 0)
+        if ((world.HasAmbience() == true || ambience.GetSystemOrNull() != nullptr) && gShouldStop == 0)
         {
             if (native.System != platform::WindowSystem::Hosted)
             {
@@ -1258,7 +1264,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                   channel.OpenRead(sky_control::VISIBLE_FILE, receipt).Succeeded() == true;
             }
             const bool isWalk = gWalk.IsEnabled() == true;
-            world.Ambience.Service(
+            ambience.Service(
             {
                 .Binding = world.Snapshot.Ambience,
                 .ZonesOrNull = &world.Snapshot.AmbienceZones,
@@ -1270,7 +1276,11 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 .IsPaused = isPaused,
                 .ShouldWaitForCues = isWalk,
             });
-            AmbienceZonePlayback* zonesOrNull = world.Ambience.GetZonesOrNull();
+            if (shouldVerifyRoute == true)
+            {
+                ambience.ReportRouteLoop(frames);
+            }
+            AmbienceZonePlayback* zonesOrNull = ambience.GetZonesOrNull();
             if (isWalk == true && zonesOrNull != nullptr &&
                 gAmbienceTrace.Record(*zonesOrNull, world.EyeWorld) == false)
             {
@@ -1427,6 +1437,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     return shouldVerifyFixture == false;
 }
 bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
+                std::string_view launchPath,
                 PlayerRoute* routeOrNull,
                 bool shouldVerifyFixture,
                 bool shouldRunProjectBehavior,
@@ -1472,6 +1483,7 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
             LUDUS_LOG_WARN(LOG_PLAYER, "Editor frame captures are unavailable: the capture bridge could not attach.");
         }
         isSuccessful = Play(inoutWorld,
+                            launchPath,
                             *window,
                             device,
                             surface,
@@ -1512,7 +1524,7 @@ bool Run(std::string_view path,
         return gGraphs.Check(*world);
     }
     return gGraphs.Apply(*world, true) == true &&
-           RunSession(world, nullptr, shouldVerifyFixture, shouldRunProjectBehavior);
+           RunSession(world, path, nullptr, shouldVerifyFixture, shouldRunProjectBehavior);
 }
 
 bool RunRoute(std::string_view manifest,
@@ -1539,7 +1551,7 @@ bool RunRoute(std::string_view manifest,
         return gGraphs.Check(*world);
     }
     return gGraphs.Apply(*world, true) == true &&
-           RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior, hitchTrialOrNull);
+           RunSession(world, manifest, &route, shouldVerifyFixture, shouldRunProjectBehavior, hitchTrialOrNull);
 }
 
 // Manifest, site and trace path, in the order of the --world-route ... --verify-route-hitch arguments.

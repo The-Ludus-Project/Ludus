@@ -714,15 +714,18 @@ bool PreparePlayableWorld(const QString& root,
         }
         manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
         manifest.insert("ambience"_L1, ambience);
-        if (hasWeatherStart == true || hasZones == true)
+        const bool isSessionScoped = ambience.toObject().contains("scope"_L1);
+        if (hasWeatherStart == true || hasZones == true || isSessionScoped == true)
         {
             manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_WEATHER_START_VERSION));
             manifest.insert("weatherStart"_L1, hasWeatherStart == true ? weatherStart : QJsonValue(QJsonValue::Null));
         }
-        if (hasZones == true)
+        if (hasZones == true || isSessionScoped == true)
         {
-            manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION));
-            manifest.insert("ambienceZones"_L1, zones);
+            const uint32 version = isSessionScoped == true ? format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION
+                                                           : format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
+            manifest.insert("version"_L1, static_cast<int32>(version));
+            manifest.insert("ambienceZones"_L1, hasZones == true ? QJsonValue(zones) : QJsonValue(QJsonValue::Null));
         }
         if (lighting.isEmpty() == true)
         {

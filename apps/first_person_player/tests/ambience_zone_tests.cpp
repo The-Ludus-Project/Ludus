@@ -382,6 +382,39 @@ TEST_CASE("The World loop and the zones stay within the stream voices", "[world]
     CHECK(listening.MaximumStreams == MAX_AMBIENCE_ZONE_VOICES + 1);
 }
 
+TEST_CASE("A session loop follows the player but the zones belong to each visit", "[world][ambience]")
+{
+    const Fixture fixture({"music/world", "music/forest", "music/river"});
+    PlayerAmbienceBinding session = WORLD_LOOP;
+    session.IsSessionScoped = true;
+    content::ambience::AmbienceZones forest;
+    Add(forest, MakeZone("forest", "music/forest", -10, 10));
+    Listening listening(fixture, Move(forest), session);
+    listening.Stay(0, 120);
+    REQUIRE(listening.GetAudio().StreamVoices == 2);
+    PlayerAmbience& player = listening.Player;
+    audio::AudioSystem* systemOrNull = player.GetSystemOrNull();
+    REQUIRE(systemOrNull != nullptr);
+    player.OnWorldActivated();
+    CHECK(player.GetZonesOrNull() == nullptr);
+    PlayerAmbienceZones river;
+    river.Revision = REVISION;
+    Add(river.Zones, MakeZone("river", "music/river", -10, 10));
+    Add(river.Zones, MakeZone("bed", "music/world", -10, 10));
+    player.Service(
+    {
+        .Binding = NO_LOOP,
+        .ZonesOrNull = &river,
+        .IsVisible = true,
+        .Mode = audio::Mode::Offline,
+    });
+    REQUIRE(player.GetSystemOrNull() == systemOrNull);
+    REQUIRE(player.GetZonesOrNull() != nullptr);
+    REQUIRE(listening.GetMixer().GetCues().GetSize() == 1);
+    CHECK(listening.GetMixer().GetCues()[0].Cue.View() == "music/river");
+    CHECK(river.Zones.Zones[1].IsEnabled == true);
+}
+
 TEST_CASE("Zones outlive a World loop that cannot play", "[world][ambience]")
 {
     const Fixture fixture({"music/forest", "music/river", "music/room", "music/world"}, "music/world");
