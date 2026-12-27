@@ -775,10 +775,9 @@ void MainWindow::BuildMenus()
     PauseAction_->setObjectName(QStringLiteral("play.pause"));
     PauseAction_->setToolTip(QStringLiteral("Pause the running Live Play session. Available while Live Play runs."));
     StepAction_ = playMenu->addAction(QStringLiteral("Step"));
-    StepAction_->setToolTip(QStringLiteral("Advance the paused Live Play session by one step."));
+    StepAction_->setObjectName(QStringLiteral("play.step"));
     ResumeAction_ = playMenu->addAction(QStringLiteral("Resume"));
     ResumeAction_->setObjectName(QStringLiteral("play.resume"));
-    ResumeAction_->setToolTip(QStringLiteral("Resume the paused Live Play session."));
     playMenu->addAction(mFastForwardAction);
     mFastForwardAction->setObjectName(QStringLiteral("playFastForward"));
     mFastForwardAction->setIconText(QStringLiteral("Fast-forward"));
@@ -2044,8 +2043,16 @@ void MainWindow::RenderCapabilities()
         mSessionToolbar->setVisible(isSessionLive);
     }
     PauseAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Running);
-    ResumeAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
-    StepAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
+    const bool isPausedInScript = Controller_->PlayState().IsPausedInScript();
+    const QString scriptPauseReason =
+        QStringLiteral("A script is stopped inside this paused tick. Continue or step it in Scripts first, or Stop.");
+    ResumeAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    ResumeAction_->setToolTip(isPausedInScript == true ? scriptPauseReason
+                                                       : QStringLiteral("Resume the paused Live Play session."));
+    StepAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    StepAction_->setToolTip(isPausedInScript == true
+                                ? scriptPauseReason
+                                : QStringLiteral("Advance the paused Live Play session by one step."));
     RefreshPropertiesAction_->setEnabled(play == PlayPhase::Running || play == PlayPhase::Paused);
     ApplySessionButton_->setEnabled(Controller_->CanEditProperties());
     ApplyDocumentButton_->setEnabled(Controller_->CanApplyToTuningDocument(Properties_->currentRow()));
@@ -2679,8 +2686,14 @@ void MainWindow::RenderStatus()
     else if (Controller_->PlayState().Phase != PlayPhase::Stopped)
     {
         const auto& play = Controller_->PlayState();
+        // The host's Busy reply to an interrupted Step names protocol commands; name the Editor's controls instead.
+        const QString message =
+            play.IsPausedInScript() == true
+                ? QStringLiteral("Paused inside a script. Continue or step it in Scripts to finish this tick; Play "
+                                 "then stays paused.")
+                : play.Message;
         RuntimeLabel_->setText(QStringLiteral("Play session %1 · generation %2 · PID %4\n%3")
-                                   .arg(play.Session, play.Generation, play.Message)
+                                   .arg(play.Session, play.Generation, message)
                                    .arg(play.HostPid));
     }
     else if (state.OperationPhase == Phase::Running)
