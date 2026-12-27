@@ -11591,6 +11591,33 @@ TEST_CASE("Plane-parallel skin comparator resolves escape and absorption by scat
 
 namespace
 {
+/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
+void ReportSkinAdapter(rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo info;
+    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+    const char* backend = "";
+    switch (info.Startup.SelectedBackend)
+    {
+        case rhi::Backend::Vulkan:
+            backend = "Vulkan";
+            break;
+        case rhi::Backend::WebGPU:
+            backend = "WebGPU";
+            break;
+        case rhi::Backend::WebGL2:
+            backend = "WebGL 2";
+            break;
+        case rhi::Backend::Metal:
+            backend = "Metal";
+            break;
+        case rhi::Backend::Direct3D12:
+            backend = "D3D12";
+            break;
+    }
+    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
+}
+
 void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = SKIN_ALBEDO)
 {
     rhi::Shutdown();
@@ -11610,6 +11637,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = S
     {
         WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
+    ReportSkinAdapter(devices.Device);
 
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
@@ -11779,6 +11807,24 @@ TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gp
     CheckReferenceSkinSlab(SLAB_HALF_SPACE_WORLD);
 }
 
+namespace
+{
+/// Print one implementation's raw per-seed AOV means, the evidence recorded for each backend (renderer-systems.md,
+/// "Metal finite-slab validation").
+void ReportSkinSeedMeans(const char* implementation, const SkinSeedImages& images)
+{
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        const ImageMeans means = MeasureImage(images[seed]);
+        WARN(implementation << " seed " << SKIN_FIRST_SEED + seed << " emission " << means.Emission.X << " "
+                            << means.Emission.Y << " " << means.Emission.Z << ", direct " << means.Direct.X << " "
+                            << means.Direct.Y << " " << means.Direct.Z << ", indirect " << means.Indirect.X << " "
+                            << means.Indirect.Y << " " << means.Indirect.Z << ", radiance " << means.Radiance.X << " "
+                            << means.Radiance.Y << " " << means.Radiance.Z);
+    }
+}
+} // namespace
+
 TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several depths",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -11797,8 +11843,9 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
     }
     if (devices.HasGpu == false)
     {
-        SKIP("GPU compute storage is unavailable");
+        SKIP("[capability-unavailable:compute-storage] The lit-room skin comparison needs GPU compute storage");
     }
+    ReportSkinAdapter(devices.Device);
     // A skin slab facing the camera, a white Lambertian wall at an angle beside it and a one-sided emitter that lights
     // both, under a coloured environment.
     Array<SkinSceneItem> scene;
@@ -11830,6 +11877,12 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
             SkinSeedImages cpu;
             SkinSeedImages gpu;
             CaptureSkinSeeds(devices, capture, cpu, gpu);
+            WARN("Skin lit room, depth " << depth << ", "
+                                         << (sampling == rr::ReferenceLightSampling::UniformArea
+                                                 ? "UniformArea"
+                                                 : "SeparateDirectional"));
+            ReportSkinSeedMeans("CPU", cpu);
+            ReportSkinSeedMeans("GPU", gpu);
             ImageMeans means = MeasureImage(cpu[0]);
             CAPTURE(means.Direct.X, means.Indirect.X, means.Radiance.X);
             CHECK(means.Direct.X > 0);
