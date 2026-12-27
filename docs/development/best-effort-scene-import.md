@@ -205,7 +205,8 @@ Ludus cooks the scalar subset of optional
 [`KHR_materials_anisotropy`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy)
 on opaque pure metals with constant metallic and roughness factors. Every
 primitive using the material needs authored `NORMAL` and `TANGENT` attributes.
-Base-color textures remain usable. The cook resolves the tangent width as
+Base-color and normal textures remain usable; a normal map tilts the frame in
+which the authored tangent is projected. The cook resolves the tangent width as
 `mix(alpha, 1, strength²)` and the bitangent width as `alpha`, where
 `alpha` is perceptual roughness squared with the engine's positive GGX floor.
 The scalar inputs always put the wider axis on the rotated tangent. The
@@ -256,6 +257,40 @@ GPU RT1 captures and requires the GPU and both graphs to agree with the CPU
 reference within the same relative pixel tolerance. The paths share the
 seed and camera sample dimensions so they sample the narrow highlights
 at the same subpixel positions.
+
+#### Controlled brushed surfaces
+
+The Khronos scene shows that two implementations agree. To compare the same
+path with a known answer, run the driver with `--anisotropy-surfaces` instead
+of `--anisotropy`:
+
+```bash
+python3 tests/sdk_consumer/project_brdf_world/verify.py \
+    --anisotropy-surfaces \
+    --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+    --sdk out/install/macos-clang-development \
+    --evidence out/anisotropy-surfaces
+```
+
+`controlled_surfaces.py` beside the driver writes three GLB files and evaluates
+their direct response without calling Ludus:
+
+- `cylinder` has an axial brush on its lower half and a circumferential brush on
+  its upper half, both authored as tangents.
+- `cylinder-turned-chart` is the same mesh with turned, stretched and mirrored
+  texture coordinates. Its image must match the first one.
+- `patch` has brushes at 0° and 90° and an isotropic control. One row adds a
+  smooth normal map, the other has none.
+
+Every material is a white pure metal with perceptual roughness 0.5, and the
+brushed ones have strength 0.5. The Editor export, both views, both lights and
+the 3% pixel tolerance are those of the Khronos run. In addition, the SDK,
+World graph, CPU and GPU images must each match the analytic image within 3%,
+over the whole image and within each brush region. The brush angle that best
+explains a region's pixels must lie within 0.5° of the authored one.
+`comparison.json` lists each error. The
+[renderer contract](../architecture/renderer-systems.md#controlled-anisotropic-surfaces)
+describes the frames and the separate highlight-moment tests.
 
 ### Export static 3D art for Ludus
 

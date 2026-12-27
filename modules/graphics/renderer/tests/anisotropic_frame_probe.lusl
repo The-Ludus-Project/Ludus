@@ -1,0 +1,33 @@
+// Test-only (issue 3139): one sampled reflection and one evaluated density per record, both viewed along the shading
+// normal, through the engine helpers that the GPU reference path tracer uses. FrameProbeRecord in
+// anisotropic_frame_gpu_tests.cpp is the host layout.
+#include "foundation_math.luslh"
+#include "material_scattering_api.luslh"
+
+static const uint32 WORDS_PER_PROBE = 5;
+static const uint32 TANGENT_WORD = 1;
+// GGX widths, brush rotation in radians and disk radius.
+static const uint32 LOBE_WORD = 2;
+static const uint32 LIGHT_AND_PDF_WORD = 3;
+static const uint32 SAMPLED_WORD = 4;
+
+RWStructuredBuffer<float32x4> probes;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 baseWord = dispatchThreadId.x * WORDS_PER_PROBE;
+    float32x4 normalAndTurns = probes[baseWord];
+    float32x3 normalWorld = normalAndTurns.xyz;
+    float32x4 tangentWorld = probes[baseWord + TANGENT_WORD];
+    float32x4 lobe = probes[baseWord + LOBE_WORD];
+    float32x3 lightWorld = probes[baseWord + LIGHT_AND_PDF_WORD].xyz;
+    float32x3 halfWorld = NormalizeOrZero(normalWorld + lightWorld);
+    float32 pdf =
+        ComputeDirectionalGgxWorld(lobe.xy, normalWorld, tangentWorld, lobe.z, normalWorld, lightWorld, halfWorld).z;
+    float32x2 disk = ComputeUnitAzimuth(normalAndTurns.w) * lobe.w;
+    float32x3 sampledWorld =
+        SampleDirectionalGgxReflection(lobe.xy, normalWorld, tangentWorld, lobe.z, normalWorld, disk);
+    probes[baseWord + LIGHT_AND_PDF_WORD] = float32x4(lightWorld, pdf);
+    probes[baseWord + SAMPLED_WORD] = float32x4(sampledWorld, 0);
+}

@@ -698,7 +698,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/wave_tracing_parity_tests.cpp
         tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
-        tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
+        tests/anisotropic_frame_gpu_tests.cpp tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -890,6 +890,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
         DEPENDS shaders/material_scattering.slang)
+    # Issue #3139: the frames that sampling and evaluation recover, against analytic cylinder frames.
+    target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_frame_gpu_tests.cpp)
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_frame_probe
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/anisotropic_frame_probe.lusl" COMPUTE ComputeMain
+        INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format"
+                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_scattering.slang")
     target_sources(ludus_renderer_render_tests PRIVATE tests/wave_polarization_sweep_gpu_tests.cpp)
     # Issue #2954: the engine's polarimetric helpers on the frame-singularity sweep, against the CPU oracle.
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_polarization_sweep_gpu

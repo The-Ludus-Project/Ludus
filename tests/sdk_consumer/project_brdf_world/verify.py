@@ -22,7 +22,6 @@ See docs/development/project-sdk-workflow.md#qualify-a-project-brdf-provider.
 import argparse
 import hashlib
 import json
-import math
 import os
 import shutil
 import struct
@@ -33,8 +32,16 @@ from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent
 ROOT = FIXTURE.parents[2]
+sys.path.insert(0, str(FIXTURE))
+import controlled_surfaces
+from controlled_surfaces import relative_error
 EXPORT_TEST = "The project Oren-Nayar provider World exports its cooked scene and matched captures"
 ANISOTROPY_EXPORT_TEST = "The Khronos anisotropy World exports its cooked scene and matched captures"
+SURFACE_EXPORT_TEST = "A controlled anisotropic surface World exports its cooked scene and matched captures"
+# Summed pixel colour distance over summed reference radiance, for every anisotropy capture pair.
+ANISOTROPY_PIXEL_TOLERANCE = 0.03
+# Controlled surfaces also bound the brush axis that each region's pixels imply.
+SURFACE_AXIS_TOLERANCE_DEGREES = 0.5
 APP = "bin/project_brdf_capture"
 PACKAGE_GRAPH = "compute_ray_tracing.lurgrt"
 # Distinct exit codes the standalone app returns; they must match capture.cpp.
@@ -251,57 +258,140 @@ def stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, prese
     return package, relocated
 
 
+def export_anisotropy(editor, test, workspace, export, evidence, env, source, configuration):
+    """Run one Editor export of `source` and return the cooked index of each World light."""
+    export.mkdir(parents=True, exist_ok=False)
+    export_env = dict(env, LUDUS_ANISOTROPY_GLTF=str(source), LUDUS_ANISOTROPY_EXPORT=str(export),
+                      LUDUS_ANISOTROPY_TRAVERSAL=configuration, QT_QPA_PLATFORM="offscreen")
+    log = evidence / "editor-export.log"
+    run([editor, test], cwd=workspace, env=export_env, log=log)
+    light_indices = export / "light-indices.json"
+    if not light_indices.is_file():
+        raise RuntimeError(f"The World export did not complete on {configuration}. See {log}.")
+    return json.loads(light_indices.read_text())
+
+
+def record_anisotropy_provenance(tools, relocated, export, package, evidence, source, configuration, issue):
+    recorded = provenance(tools, relocated, export, package, issue=issue)
+    recorded["source_sha256"] = sha256(source)
+    recorded["graph_configuration"] = configuration
+    (evidence / "provenance.json").write_text(json.dumps(recorded, indent=2) + "\n")
+
+
+def compare_anisotropy(package, export, evidence, env, indices, decode):
+    """Capture each view and light with the SDK app. Return its errors against the Editor's captures, and its pixels."""
+    results = {}
+    captures = {}
+    for view in ("saved", "oblique"):
+        shutil.copyfile(export / f"view-{view}.bin", package / "view.bin")
+        for light in ("first", "second"):
+            case = f"{view}-{light}"
+            output = f"sdk-{case}.lurgcap"
+            expected = export / f"editor-{case}-graph.lurgcap"
+            run([package / APP, "--anisotropy-lights", str(1 << indices[light]), output],
+                cwd=package, env=env, log=evidence / "sdk.log")
+            actual, pixels = decode((package / output).read_bytes())
+            results[case] = {}
+            for label, baseline_path in (("editor", expected), ("reference", export / f"editor-{case}-cpu.luhdr")):
+                baseline, reference = decode(baseline_path.read_bytes())
+                fields = ("width", "height", "target_samples")
+                if (any(actual[field] != baseline[field] for field in fields) or actual["failed_pixels"] or
+                        baseline.get("failed_pixels", 0) or actual["partial"] or baseline["partial"]):
+                    raise RuntimeError(f"{output}: capture is incomplete or differs from {baseline_path.name}")
+                results[case][f"{label}PixelError"] = relative_error(pixels, reference)
+            captures[case] = (actual, pixels)
+            shutil.copyfile(package / output, evidence / output)
+    return results, captures
+
+
 def verify_anisotropy(editor, tools, sdk, consumer, evidence, preset, source, configuration):
     sys.path.insert(0, str(ROOT / "scripts/python"))
     from capture_hdr import decode
 
     evidence.mkdir(parents=True, exist_ok=True)
     export = evidence / "export"
-    export.mkdir(exist_ok=False)
     env = dict(os.environ)
-    export_env = dict(env, LUDUS_ANISOTROPY_GLTF=str(source), LUDUS_ANISOTROPY_EXPORT=str(export),
-                      LUDUS_ANISOTROPY_TRAVERSAL=configuration, QT_QPA_PLATFORM="offscreen")
     with tempfile.TemporaryDirectory() as directory:
         workspace = Path(directory)
-        run([editor, ANISOTROPY_EXPORT_TEST], cwd=workspace, env=export_env, log=evidence / "editor-export.log")
-        light_indices = export / "light-indices.json"
-        if not light_indices.is_file():
-            raise RuntimeError(f"The World export did not complete on {configuration}. See {evidence / 'editor-export.log'}.")
-        indices = json.loads(light_indices.read_text())
+        indices = export_anisotropy(editor, ANISOTROPY_EXPORT_TEST, workspace, export, evidence, env, source,
+                                    configuration)
         package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset, configuration)
         run([package / APP, "--check-anisotropy"], cwd=package, env=env, log=evidence / "sdk.log")
-        recorded = provenance(tools, relocated, export, package, issue=1397)
-        recorded["source_sha256"] = sha256(source)
-        recorded["graph_configuration"] = configuration
-        (evidence / "provenance.json").write_text(json.dumps(recorded, indent=2) + "\n")
-        pixel_tolerance = 0.03
-        results = {}
-        for view in ("saved", "oblique"):
-            shutil.copyfile(export / f"view-{view}.bin", package / "view.bin")
-            for light in ("first", "second"):
-                case = f"{view}-{light}"
-                output = f"sdk-{case}.lurgcap"
-                expected = export / f"editor-{case}-graph.lurgcap"
-                run([package / APP, "--anisotropy-lights", str(1 << indices[light]), output],
-                    cwd=package, env=env, log=evidence / "sdk.log")
-                actual, pixels = decode((package / output).read_bytes())
-                results[case] = {}
-                for label, baseline_path in (("editor", expected), ("reference", export / f"editor-{case}-cpu.luhdr")):
-                    baseline, reference = decode(baseline_path.read_bytes())
-                    fields = ("width", "height", "target_samples")
-                    if (any(actual[field] != baseline[field] for field in fields) or actual["failed_pixels"] or
-                            baseline.get("failed_pixels", 0) or actual["partial"] or baseline["partial"]):
-                        raise RuntimeError(f"{output}: capture is incomplete or differs from {baseline_path.name}")
-                    energy = math.fsum(math.hypot(*pixel[:3]) for pixel in reference)
-                    if energy <= 0:
-                        raise RuntimeError(f"{baseline_path} has no positive radiance")
-                    distance = math.fsum(math.dist(pixel[:3], baseline[:3]) for pixel, baseline in zip(pixels, reference))
-                    results[case][f"{label}PixelError"] = distance / energy
-                shutil.copyfile(package / output, evidence / output)
+        record_anisotropy_provenance(tools, relocated, export, package, evidence, source, configuration, issue=1397)
+        results, _ = compare_anisotropy(package, export, evidence, env, indices, decode)
         (evidence / "comparison.json").write_text(json.dumps(
-            {"pixelTolerance": pixel_tolerance, "cases": results}, indent=2) + "\n")
-        if any(not 0 <= error <= pixel_tolerance for case in results.values() for error in case.values()):
+            {"pixelTolerance": ANISOTROPY_PIXEL_TOLERANCE, "cases": results}, indent=2) + "\n")
+        if any(not 0 <= error <= ANISOTROPY_PIXEL_TOLERANCE for case in results.values() for error in case.values()):
             raise RuntimeError(f"Standalone anisotropy captures exceed the World or CPU reference tolerance: {results}")
+
+
+def find_surface_failures(report):
+    """List every controlled-surface measurement outside its tolerance."""
+    failures = []
+    for fixture, cases in report["fixtures"].items():
+        for case, result in cases.items():
+            errors = {key: value for key, value in result.items() if key.endswith("PixelError")}
+            for capture, analytic in result["analytic"].items():
+                errors[f"{capture} analytic"] = analytic["pixelError"]
+                for region, entry in analytic["regions"].items():
+                    errors[f"{capture} analytic, {region}"] = entry["pixelError"]
+                    axis = entry.get("axisErrorDegrees", 0)
+                    if not abs(axis) <= report["axisToleranceDegrees"]:
+                        failures.append(f"{fixture} {case} {capture}, {region}: brush axis off by {axis:.3f} degrees")
+            failures.extend(f"{fixture} {case} {label}: pixel error {error:.4f}" for label, error in errors.items()
+                            if not 0 <= error <= report["pixelTolerance"])
+    return failures
+
+
+def verify_surfaces(editor, tools, sdk, consumer, evidence, preset, configuration):
+    """Qualify the generated cylinder and patch: World, SDK, CPU and GPU captures against the analytic response."""
+    sys.path.insert(0, str(ROOT / "scripts/python"))
+    from capture_hdr import decode
+
+    env = dict(os.environ)
+    report = {"pixelTolerance": ANISOTROPY_PIXEL_TOLERANCE, "axisToleranceDegrees": SURFACE_AXIS_TOLERANCE_DEGREES,
+              "fixtures": {}}
+    captures = {}
+    package = relocated = None
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        for fixture in controlled_surfaces.FIXTURES:
+            fixture_evidence = evidence / fixture
+            export = fixture_evidence / "export"
+            fixture_evidence.mkdir(parents=True, exist_ok=False)
+            source = fixture_evidence / f"{fixture}.glb"
+            source.write_bytes(controlled_surfaces.make_glb(fixture))
+            indices = export_anisotropy(editor, SURFACE_EXPORT_TEST, workspace, export, fixture_evidence, env, source,
+                                        configuration)
+            if package is None:
+                package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset,
+                                                    configuration)
+            shutil.copyfile(export / "scene.luscn", package / "scene.luscn")
+            run([package / APP, "--check-anisotropy"], cwd=package, env=env, log=fixture_evidence / "sdk.log")
+            record_anisotropy_provenance(tools, relocated, export, package, fixture_evidence, source, configuration,
+                                         issue=3139)
+            results, captures[fixture] = compare_anisotropy(package, export, fixture_evidence, env, indices, decode)
+            lights = json.loads((export / "authored-lights.json").read_text())
+            traced = {}
+            for case, (capture, pixels) in captures[fixture].items():
+                view, light = case.split("-")
+                if view not in traced:
+                    traced[view] = controlled_surfaces.trace_pixels(fixture, capture)
+                images = {"sdk": pixels}
+                for name, suffix in (("editorGraph", "graph.lurgcap"), ("editorCpu", "cpu.luhdr"), ("editorGpu", "gpu.luhdr")):
+                    images[name] = decode((export / f"editor-{case}-{suffix}").read_bytes())[1]
+                results[case]["analytic"] = {name: controlled_surfaces.compare(traced[view], image, lights[light])
+                                             for name, image in images.items()}
+            report["fixtures"][fixture] = results
+    # The brush is authored as tangents, so another texture chart must leave the cylinder's image unchanged.
+    for case, (_, pixels) in captures["cylinder-turned-chart"].items():
+        report["fixtures"]["cylinder-turned-chart"][case]["chartPixelError"] = relative_error(
+            pixels, captures["cylinder"][case][1])
+    (evidence / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+    failures = find_surface_failures(report)
+    if failures:
+        raise RuntimeError("Controlled anisotropic surfaces differ:\n" + "\n".join(failures))
+    print(f"Controlled anisotropic surface evidence written to {evidence}")
 
 
 def verify(editor, tools, sdk, consumer, evidence, preset):
@@ -371,14 +461,21 @@ def main():
     parser.add_argument("--consumer", type=Path, default=FIXTURE, help="This fixture directory.")
     parser.add_argument("--evidence", type=Path, help="Directory for the export and comparison evidence.")
     parser.add_argument("--plan", action="store_true", help="Print the command sequence without executing.")
-    parser.add_argument("--anisotropy", type=Path, help="Qualify the Khronos AnisotropyRotationTest.glb instead.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--anisotropy", type=Path, help="Qualify the Khronos AnisotropyRotationTest.glb instead.")
+    mode.add_argument("--anisotropy-surfaces", action="store_true",
+                      help="Qualify the generated brushed cylinder and patch against their analytic response instead.")
     parser.add_argument("--anisotropy-traversal", choices=("ComputeBvh", "Default"), default="ComputeBvh",
                         help="Use ComputeBvh or the Default template configuration with native inline ray queries.")
     arguments = parser.parse_args()
     if arguments.evidence is None:
-        arguments.evidence = ROOT / ("out/anisotropy-world" if arguments.anisotropy else "out/project-brdf-world")
-    if arguments.plan and arguments.anisotropy is not None:
-        print(f"Export {arguments.anisotropy} with the Editor test {ANISOTROPY_EXPORT_TEST!r}")
+        arguments.evidence = ROOT / ("out/anisotropy-world" if arguments.anisotropy else
+                                     "out/anisotropy-surfaces" if arguments.anisotropy_surfaces else
+                                     "out/project-brdf-world")
+    if arguments.plan and (arguments.anisotropy is not None or arguments.anisotropy_surfaces):
+        source, test = ((arguments.anisotropy, ANISOTROPY_EXPORT_TEST) if arguments.anisotropy is not None else
+                        (", ".join(controlled_surfaces.FIXTURES), SURFACE_EXPORT_TEST))
+        print(f"Export {source} with the Editor test {test!r}")
         print(f"Build the relocated SDK consumer using {arguments.anisotropy_traversal} and compare "
               f"each view and light pair in {arguments.evidence}")
         return
@@ -396,6 +493,11 @@ def main():
         verify_anisotropy(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
                           arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset,
                           arguments.anisotropy.resolve(), arguments.anisotropy_traversal)
+        return
+    if arguments.anisotropy_surfaces:
+        verify_surfaces(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
+                        arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset,
+                        arguments.anisotropy_traversal)
         return
     verify(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
            arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset)

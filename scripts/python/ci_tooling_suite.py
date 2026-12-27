@@ -32,6 +32,8 @@ TEST_MODULES = (
     # GPU coverage ledger rows from ctest logs and the uniform capability skip.
     "test_gpu_coverage",
     "test_reference_targets",
+    # The generated brushed surfaces and analytic response that qualify World and SDK anisotropy.
+    "test_controlled_surfaces",
     # The open-world landscape budget baseline record (docs/architecture/world-budgets.md).
     "test_world_budget_baseline",
     # The advisory churn review pilot's history extraction and offline reports.
