@@ -54,7 +54,16 @@ inline constexpr float64 STANDARD_GRAVITY_METERS_PER_SECOND_SQUARED = 9.80665;
 /// Largest admitted magnitude of a gravity component, meters per second squared.
 inline constexpr float64 MAX_GRAVITY_COMPONENT_METERS_PER_SECOND_SQUARED = 1.0e3;
 
-/// @brief Fixed capacity and clock of a RigidWorld, chosen at initialization.
+/// @brief Minimum table sizes for RigidWorld::TryGrowContactCapacity. Omitted fields keep their current sizes.
+struct ContactCapacity final
+{
+    usize Pairs = 0;   ///< Touching collider pairs, up to MAX_RIGID_WORLD_CONTACT_PAIRS.
+    usize Points = 0;  ///< Reduced contact points, up to MAX_RIGID_WORLD_CONTACT_POINTS.
+    usize Rows = 0;    ///< Scalar solver rows, up to MAX_RIGID_WORLD_SOLVER_ROWS.
+    usize Islands = 0; ///< Dynamic body islands, up to MAX_RIGID_WORLD_BODIES.
+};
+
+/// @brief Initial capacities and fixed clock of a RigidWorld.
 ///
 /// Changing TickSeconds or SubstepCount changes integration results; both belong to replay configuration.
 struct RigidWorldSettings final
@@ -129,6 +138,30 @@ enum class FaultReason : uint8
     SensorQueryFailed,
 };
 
+/// @brief Return the unqualified FaultReason enumerator spelling for diagnostics.
+/// @return A string literal with static lifetime, or "Unknown" for an unrecognized value.
+[[nodiscard]] constexpr const char* GetFaultReasonName(FaultReason value) noexcept
+{
+    switch (value)
+    {
+        case FaultReason::None:
+            return "None";
+        case FaultReason::NonFiniteState:
+            return "NonFiniteState";
+        case FaultReason::LeftCoordinateEnvelope:
+            return "LeftCoordinateEnvelope";
+        case FaultReason::ColliderUpdateFailed:
+            return "ColliderUpdateFailed";
+        case FaultReason::ContinuousQueryFailed:
+            return "ContinuousQueryFailed";
+        case FaultReason::SensorCapacityExceeded:
+            return "SensorCapacityExceeded";
+        case FaultReason::SensorQueryFailed:
+            return "SensorQueryFailed";
+    }
+    return "Unknown";
+}
+
 /// @brief Outcome of one RigidWorld::Step call.
 ///
 /// Result is Success when the tick advanced exactly once. A preflight failure (Phase Idle) leaves the tick, the
@@ -148,8 +181,8 @@ struct StepResult final
     BodyHandle FaultBody{};                ///< The first body found in the fault state.
     /// The contact table this tick's contacts did not fit, for Result CapacityExceeded.
     ContactTable ExhaustedTable = ContactTable::None;
-    /// Entries the exhausted contact or solver table would have needed. On a sensor capacity fault, the
-    /// number of directed sensor pairs the failed tick found. Recreate with enough capacity or reduce load.
+    /// Entries needed in the first exhausted contact or solver table. See RigidWorld::TryGrowContactCapacity.
+    /// On a sensor capacity fault, the number of directed sensor pairs found. Sensor capacity is fixed.
     usize RequiredCount = 0;
 };
 
@@ -221,6 +254,17 @@ public:
     /// AllocationFailure; or IdentityExhausted. The world is unchanged on failure.
     [[nodiscard]] Status TryInitialize(collision::GeometryStore& inoutStore,
                                        const RigidWorldSettings& settings) noexcept;
+
+    /// @brief Grow the enabled contact and solver tables between ticks on the owner thread.
+    ///
+    /// Use after Step returns CapacityExceeded, then retry the same tick without resubmitting commands.
+    /// Preserves handles, published contacts, cached impulses and pending commands. Existing checkpoints
+    /// still restore into this world and retain their original capture limits. Step itself never allocates.
+    /// @param minimum Absolute counts. Smaller requests never shrink a table. Rows and islands require Solve.
+    /// @return Success, InvalidPhase if uninitialized or a collision read view is active, Faulted for a
+    /// faulted world, InvalidArgument for a disabled table, CapacityExceeded above a limit, or AllocationFailure.
+    /// On failure settings and simulation state are unchanged. Private storage already reserved may be retained.
+    [[nodiscard]] Status TryGrowContactCapacity(const ContactCapacity& minimum) noexcept;
 
     /// @brief Create a body and its colliders.
     ///
@@ -322,7 +366,7 @@ public:
     /// @return See StepResult. Preflight fails with InvalidPhase when uninitialized or a collision read view is
     /// active, and with Faulted for a faulted world. Contact detection fails with CapacityExceeded when the tick's
     /// contacts exceed MaxContactPairs or MaxContactPoints, or when solving them needs more than MaxSolverRows rows
-    /// or MaxIslands islands.
+    /// or MaxIslands islands. TryGrowContactCapacity can raise these limits before retrying.
     [[nodiscard]] StepResult Step() noexcept;
 
     /// @brief Read one body's plain-value state. Permitted while Faulted, for diagnostics.
@@ -469,7 +513,7 @@ public:
     {
         return mLiveCount;
     }
-    /// The settings the world was initialized with.
+    /// Current settings, including any increases from TryGrowContactCapacity.
     [[nodiscard]] LUDUS_INLINE const RigidWorldSettings& GetSettings() const noexcept
     {
         return mSettings;

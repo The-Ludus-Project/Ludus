@@ -405,6 +405,63 @@ void RigidWorldContacts::Publish(RigidWorld& inoutWorld, uint64 tick) noexcept
     inoutWorld.mContactTick = tick;
 }
 
+Status RigidWorld::TryGrowContactCapacity(const ContactCapacity& minimum) noexcept
+{
+    const Status phase = checkMutable();
+    if (phase != Status::Success)
+    {
+        return phase;
+    }
+    const bool isSolving = RigidWorldSolver::IsSolving(*this);
+    if ((mSettings.MaxContactPairs == 0 && (minimum.Pairs > 0 || minimum.Points > 0)) ||
+        (isSolving == false && (minimum.Rows > 0 || minimum.Islands > 0)))
+    {
+        return Status::InvalidArgument;
+    }
+    if (minimum.Pairs > MAX_RIGID_WORLD_CONTACT_PAIRS || minimum.Points > MAX_RIGID_WORLD_CONTACT_POINTS ||
+        minimum.Rows > MAX_RIGID_WORLD_SOLVER_ROWS || minimum.Islands > MAX_RIGID_WORLD_BODIES)
+    {
+        return Status::CapacityExceeded;
+    }
+    const uint32 pairs = math::Max(mSettings.MaxContactPairs, static_cast<uint32>(minimum.Pairs));
+    const uint32 points = math::Max(mSettings.MaxContactPoints, static_cast<uint32>(minimum.Points));
+    const uint32 rows = math::Max(mSettings.MaxSolverRows, static_cast<uint32>(minimum.Rows));
+    const uint32 islands = math::Max(mSettings.MaxIslands, static_cast<uint32>(minimum.Islands));
+
+    // Reserve both generations before changing any logical size. A patch needs at least one point.
+    for (ContactTables& tables : mContactTables)
+    {
+        if (tables.Pairs.TryEnsureCapacity(pairs) == false || tables.Patches.TryEnsureCapacity(points) == false ||
+            tables.Points.TryEnsureCapacity(points) == false)
+        {
+            return Status::AllocationFailure;
+        }
+    }
+    const uint32 solverPoints = rows / CONTACT_POINT_ROW_COUNT;
+    if (isSolving == true)
+    {
+        if (mSolverManifolds.TryEnsureCapacity(points) == false ||
+            mSolverPoints.TryEnsureCapacity(solverPoints) == false || mIslands.TryEnsureCapacity(islands) == false)
+        {
+            return Status::AllocationFailure;
+        }
+        mSolverManifolds.Resize(points);
+        mSolverPoints.Resize(solverPoints);
+        mIslands.Resize(islands);
+    }
+    for (ContactTables& tables : mContactTables)
+    {
+        tables.Pairs.Resize(pairs);
+        tables.Patches.Resize(points);
+        tables.Points.Resize(points);
+    }
+    mSettings.MaxContactPairs = pairs;
+    mSettings.MaxContactPoints = points;
+    mSettings.MaxSolverRows = rows;
+    mSettings.MaxIslands = islands;
+    return Status::Success;
+}
+
 Status RigidWorld::TryExportContacts(foundation::BorrowedView<ContactPointState> pointBuffer,
                                      ContactExportResult& outResult) const noexcept
 {

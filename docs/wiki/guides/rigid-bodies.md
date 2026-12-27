@@ -6,9 +6,10 @@ description: Build against the installed PhysicsRigid SDK, step a world headless
 
 Use `Ludus::PhysicsRigid` to drop, stack, push and bounce rigid bodies in a
 fixed-tick world, with no editor or renderer. The same code builds natively
-and for Emscripten from the installed SDK. Every call is `noexcept`, returns a
-status, and allocates only while a world is initialized. This guide shows the
-usual steps; the [rigid module page](../../architecture/physics-rigid.md) holds
+and for Emscripten from the installed SDK. The rigid world reserves its
+tables at initialization. You can grow contact and solver tables between ticks.
+Stepping never allocates. This guide shows the usual steps. The
+[rigid module page](../../architecture/physics-rigid.md) holds
 the full contracts, solver model and evidence.
 
 ## Link the SDK
@@ -42,7 +43,7 @@ the same as natively. Link flags:
 | `-sALLOW_MEMORY_GROWTH=1` | Unless `-sINITIAL_MEMORY` is large enough for every table you reserve: `TryInitialize` allocates them all at once |
 | `-sASSERTIONS=1` | Optional; Emscripten's own runtime checks while debugging |
 
-`tests/sdk_consumer/rigid_web/CMakeLists.txt` is a complete headless example.
+The [installed example](#check-a-prediction-with-the-runnable-example) includes a complete headless CMake project.
 On wasm32, `usize` (counts in `StepResult` and the export results) is 32 bits
 wide: write counts to logs or files with an explicit width.
 
@@ -52,8 +53,8 @@ A world owns one collision world. Shapes live in a `GeometryStore` that you
 create first and keep alive for the world's lifetime: declare the store
 before the world (and before any checkpoint) so that it is destroyed last.
 Each collider takes its own lease on its shape, so you may release your own
-lease with `store.TryRelease` once the bodies exist. Size every table when
-you initialize; nothing grows later.
+lease with `store.TryRelease` once the bodies exist. Choose initial capacities
+when you initialize. Only the four [step limits](#handle-a-failed-step) can grow.
 
 | Setting | Set it to |
 | --- | --- |
@@ -194,13 +195,11 @@ native and Wasm run.
 
 ## Check a prediction with the runnable example
 
-The SDK consumer samples in the source tree (`tests/sdk_consumer`, built
-against the installed SDK) include a runnable version of the falling sphere,
-built natively and as Wasm from the same code
-(`tests/sdk_consumer/rigid_example.cpp`). Its frozen fixture,
-`tests/sdk_consumer/rigid_example.json`, drops two 0.25 m spheres from rest
-at 1.5 m (`low`, at x = 0) and 2.0 m (`high`, at x = 2) above a floor, at 60
-ticks per second with four substeps and `g = 9.80665` m/s².
+The SDK installs a standalone project in `share/Ludus/examples/falling-sphere`.
+It drops two spheres of radius 0.25 m from rest at 1.5 m (`low`, x = 0) and
+2.0 m (`high`, x = 2). It checks every height and vertical velocity through
+tick 28, before either sphere reaches the floor, so it needs no contact tables.
+The world runs at 60 ticks per second with four substeps and `g = 9.80665` m/s².
 
 **Predict first.** Which sphere's center first reaches 1.0 m, and at which
 tick? Does the higher sphere fall faster once it has fallen as far?
@@ -237,9 +236,34 @@ Fixture version 1. First at or below 1.0 m: `low` at tick 20, `high` at tick 27.
 Both spheres fall identically, the higher one 0.5 m behind: velocity depends
 only on the time fallen, not on the starting height.
 
-Run the example and compare its output with the table. Every run prints one
-line per sphere and tick, and checks each against the expected samples to
-1e-9:
+Set `SDK` to the absolute path of a native installation. These commands use a
+Development SDK. Match the build type to your installation.
+
+```bash
+cmake -S "$SDK/share/Ludus/examples/falling-sphere" -B fall-native -G Ninja \
+    -DCMAKE_PREFIX_PATH="$SDK" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build fall-native
+./fall-native/falling_sphere
+```
+
+For Wasm, activate Emscripten and set `WEB_SDK` to the installed web SDK.
+
+```bash
+emcmake cmake -S "$WEB_SDK/share/Ludus/examples/falling-sphere" -B fall-web -G Ninja \
+    -DLudus_DIR="$WEB_SDK/lib/cmake/Ludus" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build fall-web
+node fall-web/falling_sphere.js
+```
+
+Both programs exit with zero when every prediction agrees within 1e-9 m
+and 1e-9 m/s. The console log shows the height at each predicted crossing.
+The expected samples ship beside `main.cpp` in `rigid_example_expected.h`.
+
+### Compare detailed traces from a source checkout
+
+The full SDK consumer (`tests/sdk_consumer/rigid_example.cpp`) adds a floor
+and checks the same predictions from `tests/sdk_consumer/rigid_example.json`.
+It prints one line per sphere and tick for replay comparisons.
 
 ```text
 rigid-replay sample tick=19 body=example-low px=0 py=1.0018358003472225 pz=0 vx=0 vy=-3.1054391666666636 vz=0
@@ -282,27 +306,57 @@ samples with `python3 scripts/python/generate_rigid_example.py`.
 
 ## Handle a failed step
 
-A step either completes or tells you why it did not. Nothing is applied in
-part.
+A capacity failure during detection leaves the world ready to retry. A fault
+during simulation can leave partial state and requires recovery.
 
 | `StepResult::Result` | What happened | What to do |
 | --- | --- | --- |
 | `InvalidPhase` | The world is uninitialized, or a collision read view is still alive | Destroy the view; step again |
-| `CapacityExceeded` | A contact, row or island table is full; `ExhaustedTable` names the first full table found and `RequiredCount` what that table needed | Remove load, or rebuild with that maximum raised (below). The tick, poses and pending commands are unchanged |
-| `Faulted` | A body's state became nonfinite or left the coordinate range; `Fault` and `FaultBody` say which | Restore a checkpoint taken earlier, or destroy and rebuild the world |
+| `CapacityExceeded` | A contact, row or island table is full; `ExhaustedTable` names the first full table found and `RequiredCount` what that table needed | Reduce the load or grow the tables and retry (below). The tick, poses and pending commands are unchanged |
+| `Faulted` | Simulation failed after detection. Inspect `Fault` and `FaultBody` | Restore a checkpoint taken earlier, or destroy and rebuild the world |
 
 Admission calls fail the same way: a full body table or command queue
 returns `CapacityExceeded` and creates or admits nothing.
 
-A world cannot be resized or initialized twice. To raise a maximum, export
-every body's state with `TryExportBodyStates`, create a new `RigidWorld` with
-the larger settings over the same store, and create each body again from its
-description with the exported pose and velocities; then destroy the old world.
-The new world issues new handles, starts at tick 0 and has no pending
-commands, so map your handles and enqueue the commands again.
-Raise the related tables together (`MaxSolverRows` with `MaxContactPoints`),
-because a larger table can let the next one fill: `RequiredCount` reports only
-the first full table.
+For logs, `rigid::GetStatusName(step.Result)`,
+`rigid::GetContactTableName(step.ExhaustedTable)`,
+`rigid::GetFaultReasonName(step.Fault)` and `rigid::GetSweepOutcomeName(sweep.Outcome)`
+return the enumerator spelling or `"Unknown"` for an invalid value.
+
+### Retry a tick without replacing handles
+
+After a capacity failure, detection has counted **all** pairs and points,
+even if the first table filled. For a solving world, reserve three rows per
+point and one island per body as an upper bound. Check the point limit
+before multiplying on wasm32. For `DetectOnly`, omit `Rows` and `Islands`.
+
+```cpp
+rigid::StepResult step = world.Step();
+if (step.Result == rigid::Status::CapacityExceeded)
+{
+    const rigid::ContactDiagnostics& counts = world.GetContactDiagnostics();
+    if (counts.PointCount > rigid::MAX_RIGID_WORLD_CONTACT_POINTS ||
+        world.TryGrowContactCapacity(
+        {
+            .Pairs = counts.PairCount,
+            .Points = counts.PointCount,
+            .Rows = counts.PointCount * rigid::CONTACT_POINT_ROW_COUNT,
+            .Islands = world.GetBodyCount(),
+        }) != rigid::Status::Success)
+    {
+        return false; // Reduce the load or budget more memory before retrying.
+    }
+    step = world.Step();
+}
+return step.Result == rigid::Status::Success;
+```
+
+Call `TryGrowContactCapacity` between ticks on the owner thread after releasing
+collision read views. Counts are minimum sizes. A smaller or omitted count
+leaves that table alone. Growth can allocate. On failure the admitted sizes
+and simulation state stay unchanged. On success the original handles, tick,
+cached impulses and commands remain valid. Do not enqueue the commands again.
+Body, collider and command capacities stay fixed.
 
 ## Checkpoint and replay a run
 
@@ -324,6 +378,10 @@ if (checkpoint.TryRestore(world) != rigid::Status::Success)   // back to checkpo
     return false;
 }
 ```
+
+After growth, restoring an older checkpoint keeps the larger limits. If a new
+capture would overflow that checkpoint, `TryCapture` returns `CapacityExceeded`
+and preserves its previous capture. Reserve a fresh checkpoint on the grown world.
 
 `world.ComputeStateHash()` gives one number per tick to compare two runs. A
 checkpoint is not a save file: it holds this process's handles. Equal inputs
@@ -354,8 +412,7 @@ The optional behavioral comparison with Box3D builds separately; see
 
 ## Limits
 
-There are no joints, sleeping, or continuous collision against moving bodies
-yet, and the solver is serial. Tall stacks and large mass ratios need more
+Continuous collision against moving bodies is unsupported and the solver is serial. Tall stacks and large mass ratios need more
 substeps or iterations. Contacts are found from each tick's starting poses and
 solved softly, so a fast body can sink a few centimeters into a surface on
 impact. The overlap is then removed over the following ticks at up to
