@@ -3219,6 +3219,21 @@ def command_profile_engine(args: argparse.Namespace) -> int:
     scenario correctness failures only; timings are report-only."""
     import runtime_profile
 
+    if args.review_drift:
+        import runtime_profile_history
+
+        if not args.baseline:
+            raise EngineError("--review-drift requires --baseline PATH to a monthly report.json")
+        if (args.preset or args.list or args.output or args.scenario or args.capability or args.device
+                or args.manifest or args.repetitions or args.no_build):
+            raise EngineError("use --review-drift only with nightly report paths and --baseline PATH")
+        try:
+            review = runtime_profile_history.review([Path(path) for path in args.review_drift], Path(args.baseline))
+        except runtime_profile.ProfileError as error:
+            raise EngineError(str(error)) from error
+        print(json.dumps(review, indent=2, sort_keys=True))
+        return 0
+
     root = repo_root()
     preset = args.preset or NATIVE_PRESET_PREFIX + "-profile"
     ensure_known_preset(preset)
@@ -3611,6 +3626,8 @@ def make_parser() -> argparse.ArgumentParser:
     runtime_parser.add_argument("--repetitions", type=int, choices=range(1, 51), metavar="1..50",
                                 help="override each scenario's measured repetitions")
     runtime_parser.add_argument("--output", help="report directory (default: out/runtime-profile/<preset>)")
+    runtime_parser.add_argument("--review-drift", nargs="+", metavar="REPORT",
+                                help="compare the newest comparable hosted report with a 4+ week --baseline, without building")
     runtime_parser.add_argument("--baseline", help="earlier report.json to compare medians against")
     runtime_parser.add_argument("--manifest", help="scenario manifest (default: config/runtime_profile_scenarios.json)")
     runtime_parser.add_argument("--no-build", action="store_true", help="run already-built executables")
