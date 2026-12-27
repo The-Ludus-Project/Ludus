@@ -134,8 +134,9 @@ out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
 out/project-tooling-venv/bin/python tests/sdk_consumer/verify_butler_install.py --cli "$PWD/out/project-tooling-venv/bin/ludus"
 """),
     # wiki.yml also runs this check alone, on Intel in batches. The pinned packages need Python 3.12, which hosted
-    # images keep in the tool cache; elsewhere it comes from PATH. Intel builds the pinned Doxygen from source.
-    Check('documentation-tools', 'Build and check the documentation with the macOS tools', timeout_minutes=25,
+    # images keep in the tool cache; elsewhere it comes from PATH. Intel builds the pinned Doxygen from source;
+    # hosted Intel runners vary, and a slow one did not finish in 25 minutes. The wiki.yml job stops at 30.
+    Check('documentation-tools', 'Build and check the documentation with the macOS tools', timeout_minutes=28,
           run=r"""python312="$(find "${RUNNER_TOOL_CACHE:-/nonexistent}/Python" -path '*/3.12.*/bin/python3.12' 2>/dev/null | sort | tail -n 1 || true)"
 "${python312:-python3.12}" -m venv out/documentation-tools
 export PATH="$PWD/out/documentation-tools/bin:$PATH"
