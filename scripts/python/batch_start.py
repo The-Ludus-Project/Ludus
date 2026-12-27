@@ -69,7 +69,6 @@ def declared_fixes(client, since: datetime) -> frozenset[str]:
 
 def unfixed_failures(client, jobs: list[dict], failed: frozenset[str]) -> list[str]:
     """Return the failed jobs of a rejected batch that no merged pull request declares fixed."""
-    failed = failed - batch_ci.AGGREGATE_JOBS
     if not failed:
         return []
     captured_at = capture_time(jobs)
@@ -94,8 +93,8 @@ def ignored_completion(client, run_id: int, base: str) -> str | None:
     if not has_suites(jobs):
         return f"Batch run {run_id} captured nothing." if run.get("head_sha") == base else None
     if (run.get("conclusion") == "cancelled" and not batch_ci.has_run_to_end(jobs)
-            and develop_health.read_batch(client, run) is None):
-        return f"Batch run {run_id} was cancelled by hand."
+            and develop_health.read_batch(client, run, jobs) is None):
+        return f"Batch run {run_id} was interrupted without a confirmed rejection."
     return None
 
 
@@ -119,7 +118,8 @@ def decide(client, *, current_run_id: int, completed_run_id: int | None = None) 
             return False, f"Batch run {run['id']} is already waiting to capture develop."
     if active:
         run, jobs = active[0]
-        failed = frozenset(job["name"] for job in batch_ci.stopping_suite_jobs(jobs))
+        facts = batch_ci.read_evidence(client.request, jobs, run_id=run["id"], attempt=run["run_attempt"])
+        failed = frozenset(job["name"] for job in facts.failures)
         if not failed:
             return False, f"Batch {run['id']} is validating; its completion leads to the next one."
         unfixed = unfixed_failures(client, jobs, failed)
@@ -134,11 +134,10 @@ def decide(client, *, current_run_id: int, completed_run_id: int | None = None) 
         jobs = batch_ci.list_run_jobs(client, run["id"])
         if not has_suites(jobs):
             continue
-        health = develop_health.read_batch(client, run)
-        if health is None and not batch_ci.has_run_to_end(jobs):
+        health = develop_health.read_batch(client, run, jobs)
+        if health is None:
             continue
-        # A batch that ran to its end without a health result lost jobs only to runner capacity.
-        unfixed = unfixed_failures(client, jobs, frozenset(health.failed_jobs if health is not None else ()))
+        unfixed = unfixed_failures(client, jobs, frozenset(health.failed_jobs))
         if unfixed:
             return False, describe_unfixed(run["id"], unfixed)
         break
