@@ -402,11 +402,12 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/mixed_query_oracle.cpp)
+        tests/scene_query_case_checks.cpp tests/mixed_query_oracle.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders")
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")
     ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_test_oracles)
