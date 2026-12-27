@@ -1,6 +1,6 @@
-"""Automatic engine selection for explicit, staged CLI/Editor creation.
+"""Automatic engine selection for explicit project creation and repair.
 
-Discovery reads only named locations; preparation runs only after Create.
+Discovery reads only named locations. Only explicit setup operations may prepare the engine.
 An explicit SDK/environment override is never silently replaced on failure.
 
 The tooling checkout builds and installs its engine below ``out/install``, but a
@@ -98,9 +98,46 @@ def _current_store_sdk(store: SdkStore, root: Path, profile: str, version: str, 
     return max(matches, key=lambda prefix: prefix.stat().st_mtime_ns) if matches else None
 
 
+def checkout_engine_version(root: Path) -> str:
+    """The engine version the tooling checkout ``root`` builds."""
+    try:
+        cmake = (root / "CMakeLists.txt").read_text()
+    except OSError as exc:
+        raise ToolingError("MissingTools", "Cannot identify the editor engine checkout") from exc
+    version = re.search(r"project\([^\n]*\bVERSION\s+([0-9.]+)", cmake)
+    if not version:
+        raise ToolingError("MissingTools", "Cannot identify the editor engine version")
+    return version.group(1)
+
+
+def _find_current_checkout_install(root: Path, profile: str, version: str, revision: str) -> Path | None:
+    """An install below the checkout's ``out/install`` built from its current revision, if any."""
+    if not revision:
+        return None
+    candidates = [root / "out/install" / profile]
+    if (root / "out/build" / profile / "cmake/LudusSdkManifest.json").is_file():
+        candidates.insert(0, prepared_sdk_prefix(root, profile))
+    for candidate in candidates:
+        try:
+            identity = validate_creation_sdk(candidate, profile)
+        except ToolingError:
+            continue  # A missing/stale editor-owned install is prepared automatically.
+        if identity.engine_version == version and identity.source_revision == revision:
+            return candidate
+    return None
+
+
+def has_current_engine(root: Path, profile: str, store: SdkStore) -> bool:
+    """True when ``select_creation_sdk`` can select this checkout's engine without building it. Read-only."""
+    root = root.resolve()
+    version, revision = checkout_engine_version(root), source_revision(root)
+    return (_find_current_checkout_install(root, profile, version, revision) is not None
+            or _current_store_sdk(store, root, profile, version, revision) is not None)
+
+
 def select_creation_sdk(root: Path, *, explicit: Path | None = None,
                         prepare=None, environ=None, profile: str | None = None,
-                        store: SdkStore | None = None) -> Path:
+                        store: SdkStore | None = None, required_version: str | None = None) -> Path:
     """Explicit > environment > current editor engine > prepare editor engine.
 
     An explicit prefix (``--sdk`` or ``LUDUS_SDK_PREFIX``) is returned as given,
@@ -109,6 +146,9 @@ def select_creation_sdk(root: Path, *, explicit: Path | None = None,
     checkout is published, an entry already published at this revision is
     reused (even after ``out/install`` was removed), and only then is the engine
     prepared and published.
+
+    ``required_version`` is the engine version an existing project requires. A
+    checkout that builds another version is rejected before anything is built.
 
     ABI/compiler and real configure/build/test validation still run in repair;
     discovery alone never reports a project ready.
@@ -125,33 +165,24 @@ def select_creation_sdk(root: Path, *, explicit: Path | None = None,
         return prefix
     root = root.resolve()
     prefix = root / "out/install" / profile
-    try:
-        cmake = (root / "CMakeLists.txt").read_text()
-    except OSError as exc:
-        raise ToolingError("MissingTools", "Cannot identify the editor engine checkout") from exc
-    version = re.search(r"project\([^\n]*\bVERSION\s+([0-9.]+)", cmake)
-    if not version:
-        raise ToolingError("MissingTools", "Cannot identify the editor engine version")
+    version = checkout_engine_version(root)
+    if required_version is not None and version != required_version:
+        raise ToolingError("SdkIncompatible", f"The project requires Ludus {required_version}, but the tooling checkout "
+                                              f"{root} builds {version}. Use a checkout of Ludus {required_version}, or "
+                                              f"select a matching install with --sdk <install>.")
     revision = source_revision(root)
-    candidates = [prefix]
-    if (root / "out/build" / profile / "cmake/LudusSdkManifest.json").is_file():
-        candidates.insert(0, prepared_sdk_prefix(root, profile))
     store = store or SdkStore()
-    for candidate in candidates:
-        try:
-            identity = validate_creation_sdk(candidate, profile)
-        except ToolingError:
-            continue  # A missing/stale editor-owned install is prepared automatically.
-        if identity.engine_version == version.group(1) and revision and identity.source_revision == revision:
-            return publish_tooling_sdk(root, candidate, store)
-    published = _current_store_sdk(store, root, profile, version.group(1), revision)
+    installed = _find_current_checkout_install(root, profile, version, revision)
+    if installed is not None:
+        return publish_tooling_sdk(root, installed, store)
+    published = _current_store_sdk(store, root, profile, version, revision)
     if published is not None:
         return published
     if prepare is None:
         raise ToolingError("MissingTools", "The editor engine needs preparation; use Create with prepared tooling")
     prefix = prepare(prefix) or prefix
     identity = validate_creation_sdk(prefix, profile)
-    if (identity.engine_version != version.group(1)
+    if (identity.engine_version != version
             or (revision and identity.source_revision != revision)):
         raise ToolingError("SdkIncompatible", "Prepared engine does not match the editor tooling checkout")
     return publish_tooling_sdk(root, prefix, store)
