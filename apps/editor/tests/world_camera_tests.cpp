@@ -17,6 +17,7 @@
 #include <QAction>
 #include <QByteArray>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +26,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QString>
 #include <QTabWidget>
@@ -259,6 +262,41 @@ TEST_CASE("The Camera tab edits one authority and derives the other", "[editor][
     EnterText(panel, "worldCameraFNumber", QStringLiteral("4"));
     CHECK(panel.findChild<QLabel*>(QStringLiteral("worldCameraStatus"))->isVisibleTo(&panel) == false);
     CHECK(panel.GetSettings().Lens.FNumber == 4);
+}
+
+TEST_CASE("The Camera tab fits a narrow dock without horizontal scrolling", "[editor][world-camera][layout]")
+{
+    // Content width of the World lists beside a viewport in the default layout.
+    constexpr int32 NARROW_WIDTH = 256;
+    constexpr int32 HEIGHT = 700;
+    for (const bool isPhysical : {false, true})
+    {
+        INFO("Physical: " << isPhysical);
+        camera::PhysicalCameraSettings settings;
+        if (isPhysical == true)
+        {
+            settings = MakeFiftyMillimetre();
+        }
+        WorldCameraPanel panel;
+        panel.SetCamera(WorldCameraAvailability::Editable, MakeView(settings));
+        panel.resize(NARROW_WIDTH, HEIGHT);
+        panel.show();
+        QCoreApplication::processEvents();
+        const QScrollArea* scrollOrNull = panel.findChild<QScrollArea*>();
+        REQUIRE(scrollOrNull != nullptr);
+        CHECK(scrollOrNull->horizontalScrollBar()->maximum() == 0);
+        const QLineEdit* isoOrNull = panel.findChild<QLineEdit*>(QStringLiteral("worldCameraMaximumIso"));
+        REQUIRE(isoOrNull != nullptr);
+        CHECK(isoOrNull->text() == QStringLiteral("10000000"));
+        CHECK(isoOrNull->cursorPosition() == 0);
+        const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+        if (captures.isEmpty() == false)
+        {
+            REQUIRE(scrollOrNull->widget()->grab().save(
+                        captures + (isPhysical == true ? QStringLiteral("-camera-physical.png")
+                                                       : QStringLiteral("-camera-simple.png"))) == true);
+        }
+    }
 }
 
 TEST_CASE("Every camera preset applies and Game default keeps the framing", "[editor][world-camera]")
@@ -503,9 +541,9 @@ TEST_CASE("A viewport click focuses the World camera on the surface under it",
     WaitForWorld(workspace);
     const PreviewStartView stored = GetStoredView(workspace);
     REQUIRE(stored.HasPhysicalSettings == true);
-    // The view's axis meets the floor at the camera's target.
+    // The view's axis meets the floor at the origin.
     CHECK(static_cast<float64>(stored.Physical.Lens.FocusDistance) ==
-          Catch::Approx(math::Distance(stored.EyeWorld, stored.TargetWorld)).epsilon(0.02));
+          Catch::Approx(math::Length(stored.EyeWorld)).epsilon(0.02));
 
     const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
     if (captures.isEmpty() == false)

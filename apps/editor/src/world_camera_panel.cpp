@@ -46,6 +46,8 @@ constexpr int32 DERIVED_DIGITS = 4;
 /// Significant digits of an authored angle, which is stored in radians and shown in degrees.
 constexpr int32 ANGLE_DIGITS = 6;
 constexpr int32 CUSTOM_FORMAT_INDEX = 0;
+/// Characters of a choice that stay readable in the narrowest dock; longer ones are elided there.
+constexpr int32 MINIMUM_CHOICE_CHARACTERS = 8;
 /// Largest magnitude a field passes on for validation: beyond every setting's range and inside float32.
 constexpr float64 LARGEST_ENTRY = 1.0e30;
 
@@ -132,6 +134,12 @@ float32* GetNumberOrNull(camera::PhysicalCameraSettings& inoutSettings, Physical
     }
 }
 
+/// The shortest decimal that reads back as value, without an exponent.
+QString FormatDecimal(float32 value)
+{
+    return QString::number(content::camera_source::GetShortestDecimal(value), 'f', QLocale::FloatingPointShortest);
+}
+
 /// Seconds as a camera labels them: "1/60" when that names exactly the stored time, otherwise a decimal.
 QString FormatSeconds(float32 seconds)
 {
@@ -144,7 +152,7 @@ QString FormatSeconds(float32 seconds)
             return QStringLiteral("1/%1").arg(denominator, 0, 'f', 0);
         }
     }
-    return QString::number(content::camera_source::GetShortestDecimal(seconds), 'g', QLocale::FloatingPointShortest);
+    return FormatDecimal(seconds);
 }
 
 QString FormatNumber(const camera::PhysicalCameraSettings& settings, PhysicalCameraSetting setting)
@@ -160,10 +168,7 @@ QString FormatNumber(const camera::PhysicalCameraSettings& settings, PhysicalCam
     {
         return QString::number(static_cast<float64>(math::RadiansToDegrees(*valueOrNull)), 'g', ANGLE_DIGITS);
     }
-    return IsTime(setting) == true ? FormatSeconds(*valueOrNull)
-                                   : QString::number(content::camera_source::GetShortestDecimal(*valueOrNull),
-                                                     'g',
-                                                     QLocale::FloatingPointShortest);
+    return IsTime(setting) == true ? FormatSeconds(*valueOrNull) : FormatDecimal(*valueOrNull);
 }
 
 /// Read a decimal, or a fraction such as "1/60", in the C locale.
@@ -206,6 +211,7 @@ QComboBox* MakeChoice(const char* objectName, const char* accessibleName, QWidge
     combo->setObjectName(QString::fromUtf8(objectName));
     combo->setAccessibleName(QString::fromUtf8(accessibleName));
     combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    combo->setMinimumContentsLength(MINIMUM_CHOICE_CHARACTERS);
     return combo;
 }
 QLabel* AddDerivedRow(QFormLayout& inoutForm, const char* label, const char* objectName, const char* toolTip)
@@ -278,6 +284,8 @@ QFormLayout* WorldCameraPanel::addGroup(const QString& title)
     QGroupBox* group = new QGroupBox(title, mContent);
     QFormLayout* form = new QFormLayout(group);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    // The tab shares a narrow dock: a field that does not fit beside its label moves below it.
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     mContent->layout()->addWidget(group);
     mForms.append(form);
     return form;
@@ -803,6 +811,8 @@ void WorldCameraPanel::showSettings()
     {
         field.EditOrNull->setText(FormatNumber(mSettings, field.Setting));
         field.EditOrNull->setModified(false);
+        // A value wider than its field shows its leading digits, not its last ones.
+        field.EditOrNull->setCursorPosition(0);
     }
     SelectData(*mMode, static_cast<int32>(mSettings.Lens.Authority));
     SelectData(*mGateFit, static_cast<int32>(mSettings.Sensor.GateFit));

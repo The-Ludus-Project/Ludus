@@ -461,7 +461,7 @@ bool BendCameraRay(uint32 pixel, uint32 sample, inout Ray ray)
     ray.DirectionWorld = NormalizeOrZero(slopeWorld);
     ray.MinimumDistanceWorld *= distanceScale;
     ray.MaximumDistanceWorld = (Sampling.z & INFINITE_FAR_FLAG) == 0 ? ray.MaximumDistanceWorld * distanceScale
-                                                                     : ray.MaximumDistanceWorld + axisXAndRadius.w;
+        : ray.MaximumDistanceWorld + axisXAndRadius.w;
     return IsFiniteBits(ray.MaximumDistanceWorld);
 }
 bool GenerateCameraRay(uint32 pixel, uint32 sample, out Ray ray)
