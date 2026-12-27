@@ -173,13 +173,33 @@ durability across power loss.
 
 Track configured build identity in [#4256](https://github.com/The-Ludus-Project/Ludus/issues/4256) and World Release in [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257).
 
-**Current gap.** Editing only a public header left `resolve.compute_stamp`
-unchanged in a fixture. The stamp covers selected CMake files, the manifest
-and libraries. The saved prefix does not participate in the comparison.
-`operations.py` forces and checks the selected `Ludus_DIR` for Visual Studio
-profiles only. Check whether a repaired Ninja preset or cache still points to an earlier
-SDK after an explicit switch. Build checks the stamp before compilation and releases the tree lock
-before Run locates the executable.
+For native project builds, the CLI, Editor and live Play compare the resolved
+install with the build tree. A version 2 stamp in
+`.cmake/.ludus-sdk-stamp.json` records the canonical SDK prefix, variant
+and a digest of the relative names and contents of these installed inputs.
+
+- `share/Ludus/LudusSdkManifest.json`
+- All files under `include/`, including generated policy headers
+- CMake files and static archives (`.cmake`, `.a`, `.lib`) under `lib/`,
+  including bundled package exports
+
+A repaired preset supplies its compiler, build tool and dependency search
+paths. The selected SDK replaces the first search root and sets
+`Ludus_DIR` for both Ninja and Visual Studio. A missing or stale cache,
+a changed SDK or a legacy stamp triggers one fresh configure and a clean
+build. A configure-only command leaves the clean step pending. This also
+rebuilds objects when an edited header retains its original timestamp.
+An unchanged CLI build reuses the configured tree, including for a locked
+store install. Each project keeps its own build outputs.
+
+The tools check the CMake cache and SDK again after building. Run holds
+the tree lock through artifact selection and checks again before launch.
+If a check fails, finish the SDK installation and retry the build. Never
+update the install concurrently with a build. The checks observe changes
+at operation boundaries and cannot detect a temporary edit restored between
+checks. External dependency contents and host tool binaries are outside
+the SDK digest. Run project repair after moving tools or changing those
+dependencies.
 
 The [macOS World package](../development/game-packaging-publishing.md#package-a-built-in-raster-world-on-macos)
 has a related risk. `release.py` selects the Release SDK for the player and
