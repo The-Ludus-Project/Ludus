@@ -128,10 +128,9 @@ thread); and reading a file in an editor-level event loop before each use
 Limits and coupling: a nested Wasm call made while another call is suspended
 cannot wait for disk and fails with `EIO` (Qt queues its own events during the
 suspension, so this needs a JavaScript callback that calls Wasm directly).
-Qt sends those queued events as one batch when the call resumes. Qt 6.10.3
-sent a batch by its starting length, so a nested event loop that emptied the
-queue first ended Qt's event loop and froze the editor. The editor's Qt build
-backports the upstream reentrant sender (see
+Qt 6.11.3 sends queued events when the call resumes. Its reentrant sender
+checks the remaining queue on each iteration, and its pointer target check
+handles an empty path after dispatch (see
 [Ludus changes to Qt](../development/browser-editor.md#ludus-changes-to-qt)).
 Qt cancels the browser default of input only when it handles the queued
 event, after the browser has already applied that default. A queued key
@@ -209,7 +208,7 @@ Its package and browser document checks do not establish those later capabilitie
 ## Full-authoring frontend qualification
 
 This is a proposed acceptance gate, not a result of the current document port.
-[Qt 6.10 WebAssembly documentation](https://doc.qt.io/qt-6.10/wasm.html) describes
+[Qt 6.11 WebAssembly documentation](https://doc.qt.io/qt-6.11/wasm.html) describes
 WebGL presentation and basic accessibility support, with complex widgets such
 as trees/tables potentially missing support. Removing window chrome improves
 layout but does not solve that semantic limitation.
