@@ -14,6 +14,7 @@
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
+#include "reference_hdr_check.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -57,6 +58,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -650,6 +652,17 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
+    // The two traversals of one request share a name apart from the traversal, which check_reference_hdr.py pairs.
+    const uint32 settings = rr::internal::ComputeReferenceHdrFlags(description,
+                                                                   rr::ReferenceTraversal::NativeQueries,
+                                                                   true,
+                                                                   description.MediumOrNull != nullptr);
+    const std::string name = std::to_string(outInfo.SceneFingerprintLow) + "-" + std::to_string(settings) + "-" +
+                             std::to_string(description.Seed) + "-" + std::to_string(description.Width) + "x" +
+                             std::to_string(description.Height) + "-" + std::to_string(description.TargetSamples) +
+                             "-" + std::to_string(description.MaxDepth) + "." +
+                             rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final

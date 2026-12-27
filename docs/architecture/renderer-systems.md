@@ -4568,7 +4568,7 @@ reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
 bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
-and reports `light_sampling`, `center_rays` and `material_profile`.
+and reports `light_sampling`, `material_profile` and each camera flag.
 
 Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
@@ -4600,23 +4600,42 @@ extrema, settings, digest and capture SHA-256. Partial files remain visibly
 marked. The decoder checks header fields, sample counts and finite,
 nonnegative RGB.
 
-**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
-shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
-and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
-produced `Unsupported capture profile/header`. This check exercised the file
-reader only. Its operator labels also lack multiple-edge UTD, so widening
-the accepted mask alone would mislabel that capture as angular spectrum.
+[`reference_hdr_format.h`](../../modules/graphics/renderer/src/internal/reference_hdr_format.h)
+owns the flags and the combinations each one admits. The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` mirrors that
+table, and `test_ray_reference.py` fails when either side changes alone.
+The decoder names the reason for each rejection: an unknown bit, a missing
+or conflicting flag, a wrong file length, or an invalid count.
 
-**Acceptance for offline parity.** Feed both tools native CPU and GPU files
-for each supported option above, including a polarimetric medium and an
-older geometric control. Check decoded RGB and counts against
-`CopyReferencePixels` and the named settings against the capture request.
-Pair each rejected combination with a valid case carrying the same bit.
-For example, multiple-edge UTD must decode in vacuum and reject with a
-medium. Also reject unknown bits and two simultaneous connection operators.
-Keep parity unresolved if either traversal loses samples, settings or an
-entire capture during import.
+| Setting | Admitted combinations |
+| --- | --- |
+| Any optical setting | Flag 256 with CPU oracle or GPU compute, and no resampled light sampling |
+| Connection | One operator |
+| Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
+| Conducting edges | Single-edge or multiple-edge UTD |
+| Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
+
+A polarimetric file does not record its analyzer, light polarizer or plate, and
+the scene digest excludes them. The decoder lists them in
+`unrecorded_settings`, and `compare-render --max-rmse` does not pass such a
+file. Compare the capture requests as well.
+
+**Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
+`ludus_reference_hdr_compare-render` capture every admitted optical
+combination with the CPU oracle, partial and complete, and feed the native files
+to each tool. They require the requested settings, and the means and counts of
+`CopyReferencePixels`. The comparison check needs numpy and Pillow and
+is skipped without them. The [reference parity cases](#gpu-compute-reference) make the
+same native flag and pixel checks on both traversals. To pass their files
+through the tools and compare each CPU/GPU pair, name an existing directory:
+
+```sh
+mkdir -p out/reference-hdr
+LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests "GPU-compute raw AOVs*"
+python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr --max-rmse 0.001
+```
 
 #### Advisory RT1 receiver bias trial
 
