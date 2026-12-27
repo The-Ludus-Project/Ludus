@@ -4789,9 +4789,11 @@ Measure performance-sensitive compute work before it opts back into fast math.
 
 ### Metal compute compile memory
 
-The Metal backend also compiles every compute library for size
-(`MTLLibraryOptimizationLevelSize`); `ConfigureMetalComputeLibrary` in the RHI's
-`metal_compile_options.h` sets both choices. macOS's jetsam table
+The Metal backend compiles compute libraries for size
+(`MTLLibraryOptimizationLevelSize`), except render-graph ray kernels, which use
+Metal's default level ([below](#metal-size-optimization-and-out-of-line-calls)).
+`ConfigureMetalComputeLibrary` in the RHI's `metal_compile_options.h` sets both the
+math mode and the level. macOS's jetsam table
 (`com.apple.jetsamproperties.Mac.plist`) gives `com.apple.MTLCompilerService` a
 500 MB soft memory limit, which jetsam enforces under memory pressure. A process
 above it can be killed partway through a compile, and Metal then reports
@@ -4813,9 +4815,9 @@ successful compile.
 | Geometric transport, `cornell:striped` 256 x 256, 64 spp | 12.1-12.3 ms per dispatch | 10.8-12.9 ms |
 
 Size changes output bits: the `ludus_reference_benchmark` checksums differ from
-the default level's, with the same path query counts. Every compute library uses
-the same level, so bitwise comparisons between kernels and repeated captures stay
-meaningful. With size, all 128 reference oracle and wave graph cases, including
+the default level's, with the same path query counts. All render-graph ray kernels
+share one level and all reference kernels share the other, so bitwise comparisons
+within each group and repeated captures stay meaningful. With size, all 128 reference oracle and wave graph cases, including
 the 16-round bit-for-bit repetition test, passed on an Apple M5. The render-graph
 ray, template and frame cases gave the same results as at the default level: five
 cases that failed or timed out on that loaded Mac failed the same way at both
@@ -4863,6 +4865,38 @@ geometric Slang kernels and 2400 KB against 2425 KB for the optical LUSL kernel.
 alternating cold compiles, each kernel's peak was 20-80 MB below that candidate's.
 Compare candidates with this whole-module measure: count each function's MSL once per
 inlined copy, from every `[[kernel]]` and `noinline` root.
+
+### Metal size optimization and out-of-line calls
+
+Render-graph ray kernels set `RasterShaderDescription::ShouldUseMetalDefaultOptimization`,
+so the RHI compiles them at Metal's default level. These kernels merge every ray program
+of a graph and keep path and traversal state live across `noinline` functions. Compiled
+for size, that combination returned corrupted values in pixels that varied between
+identical runs on an Apple M5 (macOS 26.6).
+
+The guided ReSTIR FG+ temporal and spatial passes reported 2 to 140 pixels with
+`SCENE_FAILURE_PRIMARY_MATERIAL`, from reservoirs whose receivers were valid. The RIS
+projected-solid-angle kernel reported traversal stack overflow, or a different image,
+when its opacity test was inlined. Four cooked kernels that failed were compiled from
+unchanged MSL in each configuration:
+
+| Configuration | Failed runs |
+| --- | --- |
+| Size, `noinline` functions kept | every run of three kernels, 2 of 8 of the fourth |
+| Size, every `noinline` function inlined | 0 of 22 |
+| Default level, `noinline` functions kept | 0 of 19 |
+
+Waiting for the GPU after every dispatch, raising `maxCallStackDepth` and Metal shader
+validation ruled out a missing barrier, the declared call depth and an invalid memory
+access. Editing the shader is not a dependable fix: small unrelated changes hid the
+fault in one graph and exposed it in the other. Inlining everything is not one either,
+because several kernels would pass the 2 MiB artifact limit.
+
+The guided FG kernel peaked at 150 MB in the compiler service at the default level,
+against 144 MB for size. Across the 185 cases of `ludus_render_graph_ray_tests`, no
+graph kernel's compile exceeded 207 MB. The reference kernels also contain `noinline` functions, but
+stay at the size level because the optical kernel does not fit the memory limit
+otherwise. Their oracle comparisons have not shown this fault.
 
 ### Traversal capability and backend boundary
 
@@ -9326,6 +9360,11 @@ covariance, and the deterministic kernel measures the underlying model limit.
 | −45° | G | 0.90 ± 8.77 | 3.21 ± 10.31 | 0.2007 ± 0.0208 |
 | −45° | B | 0.36 ± 2.00 | 0.35 ± 6.68 | 0.1367 ± 0.0068 |
 
+The [Vulkan run on Intel UHD Graphics 620](https://github.com/The-Ludus-Project/Ludus/issues/3132#issuecomment-8127531723)
+used the same six seeds and 32 samples per probe. All 27 matched comparisons
+passed, and both tracers passed the normal and mirrored controls. Across RGB and all three
+angles, the largest absolute CPU–GPU differences were 0.000124 mm in centroid,
+0.000207 percentage points in imbalance and `2.58e-6` sr⁻¹ in raw disk radiance.
 
 The independent directional walk used 12 batches of 262,144 photons for each
 channel and incidence. The two six-batch halves differed by at most 0.106 mm

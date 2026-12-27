@@ -1048,7 +1048,7 @@ Status GameWorld::applyGameplay(TickInput input, const PlayerPose& pose, Name& i
             }
             player->AttackReady = mTick + 31;
             // The attack is radial about the post-collision player position.
-            const float32 reach = foundation::math::Length(pose.TipComponent);
+            const float32 reach = pose.Reach;
             EntityId enemies[64] = {};
             usize count = 0;
             for (auto entity : mEnemies.GetOwners())
@@ -1432,12 +1432,12 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     if (status == Status::Success && mRegistry.IsActive(mPlayer) == true)
     {
         mPhase = Phase::PlayerPose;
+        pose.Tick = trace.Tick;
         trace.PoseResult = mPlayerRig.Advance(TICK_SECONDS, pose);
         if (trace.PoseResult != animation::AnimationStatus::Success)
         {
             status = Status::InvalidConfiguration;
         }
-        pose.Tick = trace.Tick;
     }
     WaterSample playerWater;
     if (status == Status::Success)

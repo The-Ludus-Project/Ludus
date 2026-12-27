@@ -108,12 +108,19 @@ QString GetBoundEntity(const sequence::SequenceBindingRecord& binding)
     return QString::fromLatin1(text.GetData(), static_cast<qsizetype>(identity::UUID_TEXT_LENGTH));
 }
 
-class RotationKeyEdit final : public QUndoCommand
+QByteArray GetDigestBytes(const sequencer::SequenceWorldDigest& digest)
+{
+    return QByteArray(reinterpret_cast<const char*>(digest.GetData()), static_cast<qsizetype>(digest.GetSize()));
+}
+
+class SequenceEdit final : public QUndoCommand
 {
 public:
-    RotationKeyEdit(QByteArray previous, QByteArray next, std::function<void(const QByteArray&)> restore)
-        : QUndoCommand(QStringLiteral("Set rotation key")), mPrevious(Move(previous)), mNext(Move(next)),
-          mRestore(Move(restore))
+    SequenceEdit(const QString& text,
+                 QByteArray previous,
+                 QByteArray next,
+                 std::function<void(const QByteArray&)> restore)
+        : QUndoCommand(text), mPrevious(Move(previous)), mNext(Move(next)), mRestore(Move(restore))
     {
     }
     void undo() override
@@ -199,6 +206,12 @@ WorldRotationTimeline::WorldRotationTimeline(QWidget* parent)
     connect(&mHistory, &QUndoStack::canUndoChanged, undo, &QPushButton::setEnabled);
     connect(&mHistory, &QUndoStack::canRedoChanged, redo, &QPushButton::setEnabled);
     connect(&mHistory, &QUndoStack::cleanChanged, this, [this]() { refreshControls(); });
+    connect(&mHistory, &QUndoStack::undoTextChanged, undo, [undo](const QString& text) {
+        undo->setText(text.isEmpty() == true ? tr("Undo Key") : tr("Undo %1").arg(text));
+    });
+    connect(&mHistory, &QUndoStack::redoTextChanged, redo, [redo](const QString& text) {
+        redo->setText(text.isEmpty() == true ? tr("Redo Key") : tr("Redo %1").arg(text));
+    });
     undo->setEnabled(false);
     redo->setEnabled(false);
     connect(mScrubber, &QSlider::valueChanged, this, [this](int position) {
@@ -451,14 +464,100 @@ bool WorldRotationTimeline::IsForCurrentWorld(const EditorSequenceSource& source
     return matchesWorld(source.Document.World, world);
 }
 
-bool WorldRotationTimeline::OpenSequence(const QString& path, const EditorSequenceSource& source)
+bool WorldRotationTimeline::rebindSequence(const QString& path,
+                                           const EditorSequenceSource& source,
+                                           QByteArray& outSource)
 {
-    if (IsForCurrentWorld(source) == false)
+    const sequence::SequenceDocument& clip = source.Document;
+    const QString worldPath = mWorldPath;
+    const QString relativeWorld = QDir(mProjectRoot).relativeFilePath(worldPath);
+    if (mWorldOrNull == nullptr || mWorldOrNull->Loaded() == false || mWorldOrNull->HasUuidRecords() == true ||
+        clip.World.Document != identity::AssetId{} || clip.World.HasContentDigest == false ||
+        clip.Bindings.GetSize() != 1 || clip.Bindings[0].Kind != sequencer::SequenceBindingKind::LegacyWorldObject ||
+        clip.Tracks.GetSize() != 1 || path.endsWith(SEQUENCE_SUFFIX, Qt::CaseInsensitive) == false ||
+        (clip.WorldPath.Length != 0 && clip.WorldPath.View() != GetView(relativeWorld.toUtf8())))
     {
         showStatus(tr("Open the World revision this sequence was authored against, then open the sequence."));
         return false;
     }
-    if (ConfirmDiscard() == false)
+    if (mWorldOrNull->Dirty() == true)
+    {
+        showStatus(tr("Save the World before reopening this sequence to rebind it."));
+        return false;
+    }
+
+    // Resolve the original key against the same saved bytes that will be pinned, never the selection.
+    QString error;
+    QByteArray bytes;
+    WorldDocument saved = *mWorldOrNull;
+    if (ProjectFiles::Read(mProjectRoot, mWorldPath, WorldDocument::MAX_BYTES, bytes, error) == false ||
+        saved.Load(bytes, error) == false)
+    {
+        showStatus(tr("Reopen the saved World before rebinding. %1").arg(error));
+        return false;
+    }
+    const QString key = GetBoundEntity(clip.Bindings[0]);
+    const QJsonObject entity = saved.Entity(key);
+    if (entity.isEmpty() == true || saved.GetObjectPlacement(entity).value(ROTATION).toArray().size() != AXIS_COUNT)
+    {
+        showStatus(tr("Rotation target %1 is missing or has no editable rotation in %2. "
+                      "Restore the original target and save the World before reopening this sequence.")
+                       .arg(key, relativeWorld));
+        return false;
+    }
+    if (saved.Draft() != mWorldOrNull->Draft())
+    {
+        showStatus(tr("The saved World changed. Reopen it before rebinding this sequence."));
+        return false;
+    }
+
+    const QByteArray digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    const QString previousDigest = QString::fromLatin1(GetDigestBytes(clip.World.ContentDigest).toHex());
+    QMessageBox dialog(QMessageBox::Question, tr("Rebind Sequence"), {}, QMessageBox::Cancel, this);
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setText(
+        tr("Rebind %1 to the saved World %2?\nTarget: %3")
+            .arg(QDir(mProjectRoot).relativeFilePath(path), relativeWorld, saved.GetQualifiedEntityName(key)));
+    dialog.setInformativeText(tr("Replace the World SHA-256 digest and save the sequence. "
+                                 "The sequence ID, rotation track and all %1 keys stay unchanged.\n\n"
+                                 "Previous: %2\nSaved: %3")
+                                  .arg(clip.Tracks[0].KeyCount)
+                                  .arg(previousDigest, QString::fromLatin1(digest.toHex())));
+    QPushButton* rebind = dialog.addButton(tr("Rebind and Save"), QMessageBox::AcceptRole);
+    dialog.setDefaultButton(QMessageBox::Cancel);
+    dialog.exec();
+    if (dialog.clickedButton() != rebind || ConfirmDiscard() == false)
+    {
+        return false;
+    }
+
+    // Either modal can run file notifications or save an edited copy of this very clip.
+    EditorSequenceSource current;
+    sequencer::SequenceWorldReference world;
+    if (mWorldPath != worldPath || mWorldOrNull->Dirty() == true || mWorldOrNull->Draft() != saved.Draft() ||
+        ProjectFiles::IsProjectFile(mProjectRoot, worldPath) == false || tryReadWorldReference(true, world) == false ||
+        GetDigestBytes(world.ContentDigest) != digest ||
+        ReadProjectSequence(mProjectRoot, path, current, error) == false || current.Bytes != source.Bytes)
+    {
+        showStatus(tr("The World or sequence changed. Reopen both files and review the binding again."));
+        return false;
+    }
+    current.Document.World.ContentDigest = world.ContentDigest;
+    if (TrySerialize(current.Document, outSource, error) == false ||
+        WriteEditorFileAtomically(path, outSource, error) == false)
+    {
+        showStatus(error);
+        return false;
+    }
+    return true;
+}
+
+bool WorldRotationTimeline::OpenSequence(const QString& path, const EditorSequenceSource& source)
+{
+    QByteArray rebound;
+    const bool shouldRebind = IsForCurrentWorld(source) == false;
+    const bool isAccepted = shouldRebind == true ? rebindSequence(path, source, rebound) : ConfirmDiscard();
+    if (isAccepted == false)
     {
         return false;
     }
@@ -466,8 +565,21 @@ bool WorldRotationTimeline::OpenSequence(const QString& path, const EditorSequen
     mHistory.clear();
     mSequencePath = path;
     mPlayheadTick = source.Document.PlaybackStartTick;
-    restoreSource(source.Bytes);
-    startPreview();
+    if (shouldRebind == true)
+    {
+        mHistory.push(new SequenceEdit(tr("Rebind"), source.Bytes, rebound, [this](const QByteArray& value) {
+            StopPreview();
+            restoreSource(value);
+            startPreview();
+        }));
+        mHistory.setClean();
+        Q_EMIT SequenceSaved(path);
+    }
+    else
+    {
+        restoreSource(source.Bytes);
+        startPreview();
+    }
     return true;
 }
 
@@ -544,7 +656,10 @@ void WorldRotationTimeline::startPreview()
     }
     if (matchesWorld(mSequence.World, mPreviewWorld) == false)
     {
-        showStatus(tr("Open the World revision this sequence was authored against, then select Preview."));
+        showStatus(mSequence.Bindings.IsEmpty() == false &&
+                           mSequence.Bindings[0].Kind == sequencer::SequenceBindingKind::LegacyWorldObject
+                       ? tr("Reopen the saved clip from Browse Sequences to rebind it to the saved World.")
+                       : tr("Open the World revision this sequence was authored against, then select Preview."));
         return;
     }
     mIsPreviewing = true;
@@ -949,7 +1064,8 @@ void WorldRotationTimeline::keyRotation()
     }
     if (source != mSource)
     {
-        mHistory.push(new RotationKeyEdit(mSource, source, [this](const QByteArray& value) { restoreSource(value); }));
+        mHistory.push(
+            new SequenceEdit(tr("Key"), mSource, source, [this](const QByteArray& value) { restoreSource(value); }));
     }
 }
 } // namespace ludus::editor

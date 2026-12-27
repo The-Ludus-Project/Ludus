@@ -1,4 +1,5 @@
 #include "internal/environment_pack_workflow.h"
+#include "internal/environment_preset_dialog.h"
 
 #include <ludus/foundation/containers/array.hpp>
 
@@ -102,6 +103,8 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
                                                  const QString& library)
     : QDialog(parentOrNull), mProjectRoot(projectRoot), mPackList(new QListWidget(this)), mDetails(new QLabel(this)),
       mProfile(new QComboBox(this)), mFindingList(new QListWidget(this)), mStatus(new QLabel(this)),
+      mPresets(new QPushButton(QStringLiteral("Presets…"), this)),
+      mUndo(new QPushButton(QStringLiteral("Undo preset"), this)),
       mCheck(new QPushButton(QStringLiteral("Check"), this)), mInstall(new QPushButton(QStringLiteral("Install"), this))
 {
     setWindowTitle(QStringLiteral("Environment Packs"));
@@ -142,6 +145,11 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
     QPushButton* close = new QPushButton(QStringLiteral("Close"), this);
     addLibrary->setObjectName(QStringLiteral("environmentAddLibrary"));
     commands->addWidget(addLibrary);
+    mPresets->setObjectName(QStringLiteral("environmentPresets"));
+    mUndo->setObjectName(QStringLiteral("environmentUndoPreset"));
+    mUndo->setEnabled(false);
+    commands->addWidget(mPresets);
+    commands->addWidget(mUndo);
     commands->addStretch();
     commands->addWidget(mCheck);
     commands->addWidget(mInstall);
@@ -155,6 +163,28 @@ EnvironmentPackWorkflow::EnvironmentPackWorkflow(QWidget* parentOrNull,
         {
             AddLibrary(folder);
         }
+    });
+    connect(mPresets, &QPushButton::clicked, this, [this]() {
+        EnvironmentPresetDialog dialog(this, mProjectRoot, mPacks, mSource);
+        if (dialog.exec() == QDialog::Accepted)
+        {
+            mPreviousSelection = foundation::Move(mSource.Project);
+            mSource.Project = dialog.TakeSelection();
+            mUndo->setEnabled(true);
+            refreshPacks();
+            refreshProfiles();
+            mFindingList->clear();
+            setStatus(QStringLiteral(
+                "Preset applied to the selection. Install to save or Undo preset to restore the previous selection."));
+        }
+    });
+    connect(mUndo, &QPushButton::clicked, this, [this]() {
+        mSource.Project = foundation::Move(mPreviousSelection);
+        mUndo->setEnabled(false);
+        refreshPacks();
+        refreshProfiles();
+        mFindingList->clear();
+        setStatus(QStringLiteral("Previous selection restored. Install to save it to the project."));
     });
     connect(mCheck, &QPushButton::clicked, this, [this]() { CheckSelection(); });
     connect(mInstall, &QPushButton::clicked, this, [this]() { InstallSelection(); });
@@ -276,22 +306,64 @@ bool EnvironmentPackWorkflow::SetPackSelected(const QString& id, bool isSelected
     const QByteArray bytes = id.toUtf8();
     const qsizetype index = FindRequirement(mSource.Project, ToView(bytes));
     const environment_pack::EnvironmentPackEntry* newestOrNull = findNewest(id);
-    const bool isKnown = index >= 0 || newestOrNull != nullptr;
-    if (isSelected == false && index >= 0)
+    if (index < 0 && newestOrNull == nullptr)
     {
-        mSource.Project.Packs.RemoveAt(static_cast<usize>(index));
+        return false;
     }
-    else if (isSelected == true && index < 0 && newestOrNull != nullptr &&
-             mSource.Project.Packs.TryAdd(
-                 { .Id = newestOrNull->Manifest.Id, .Minimum = newestOrNull->Manifest.Version }) == false)
+    if (isSelected == (index >= 0))
     {
-        setStatus(QStringLiteral("Memory is unavailable; the selection is unchanged."));
+        return true;
+    }
+    environment_pack::EnvironmentProject& project = mSource.Project;
+    environment_pack::EnvironmentProject edited{};
+    edited.Profile = project.Profile;
+    environment_pack::PackFindings findings{};
+    PackStatus status = PackStatus::AllocationFailed;
+    bool hasEdit = edited.Packs.TryAddRange(project.Packs.AsView());
+    if (hasEdit == true && isSelected == false)
+    {
+        edited.Packs.RemoveAt(static_cast<usize>(index));
+    }
+    else if (hasEdit == true && newestOrNull != nullptr)
+    {
+        environment_pack::PackRequirement requirement
+        {
+            .Id = newestOrNull->Manifest.Id,
+            .Minimum = newestOrNull->Manifest.Version,
+        };
+        // Promoting a dependency to a direct requirement keeps the preset's exact release.
+        for (const environment_pack::EnvironmentPackPin& pin : project.Pins)
+        {
+            if (pin.Id.GetView() == requirement.Id.GetView())
+            {
+                requirement.Minimum = pin.Version;
+                break;
+            }
+        }
+        hasEdit = edited.Packs.TryAdd(requirement);
+    }
+    if (hasEdit == true)
+    {
+        edited.Pins.Swap(project.Pins);
+        status = environment_pack::ReconcileEnvironmentPins(mPacks, edited, findings);
+        edited.Pins.Swap(project.Pins);
+        if (status == PackStatus::Success)
+        {
+            project.Packs.Swap(edited.Packs);
+        }
+    }
+    if (status != PackStatus::Success)
+    {
+        showFindings(findings);
+        setStatus(status == PackStatus::AllocationFailed
+                      ? QStringLiteral("Memory is unavailable. The selection is unchanged.")
+                      : QStringLiteral("Cannot change the pinned selection. Resolve the findings and retry."));
     }
     for (int row = 0; row < mPackList->count(); ++row)
     {
         updatePackItem(*mPackList->item(row));
     }
-    return isKnown;
+    return status == PackStatus::Success;
 }
 
 void EnvironmentPackWorkflow::updatePackItem(QListWidgetItem& inoutItem)
@@ -511,6 +583,7 @@ void EnvironmentPackWorkflow::updateActions()
 {
     mPackList->setEnabled(mIsProjectReadable);
     mProfile->setEnabled(mIsProjectReadable);
+    mPresets->setEnabled(mIsProjectReadable);
     mCheck->setEnabled(mIsProjectReadable);
     mInstall->setEnabled(mIsProjectReadable);
 }

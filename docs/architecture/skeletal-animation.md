@@ -3,12 +3,13 @@
 Status: proposed architecture for Ludus, October 11, 2026, against checkout
 `ab49fe8`. Repository capability descriptions below refer to that historical
 snapshot; implementation must reconcile them with the current module contracts.
-This proposal defines runtime and content contracts. Slices A0 to A3 are
+This proposal defines runtime and content contracts. Slices A0 to A4 are
 implemented in `modules/animation`; see
 [A0 skeleton and pose foundation](#a0-skeleton-and-pose-foundation),
 [A1 reference sampler and playback](#a1-reference-sampler-and-playback),
-[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder) and
-[A3 compiled pose plans](#a3-compiled-pose-plans). The mesh renderer and
+[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder),
+[A3 compiled pose plans](#a3-compiled-pose-plans) and
+[A4 native modifiers](#a4-native-modifiers). The mesh renderer and
 animation editor remain future work. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
@@ -1463,6 +1464,85 @@ replay repeats the same inputs and heights. With simultaneous jump and stop
 requests, the Grounded override exits Move then Grounded and enters only
 Airborne. With stop alone, Grounded stays active. The allocation test injects
 each preparation failure and checks 128 interrupted fades without allocation.
+
+### A4 native modifiers
+
+Include `<ludus/animation/modifiers.hpp>` and link `Ludus::Animation`.
+The [World Demo player rig](../../apps/world_demo/player_rig.cpp) uses this
+pipeline during [Player pose](frame-update.md#simulation-phase-contract) in
+`GameWorld::RunTick`. After collision, it stages playback with `TICK_SECONDS`
+and runs a native modifier that reads the weapon tip in component space and
+writes its radial reach to a curve. Gameplay reads both candidates before
+the World commits. A rejected tick publishes neither clock nor modifier state.
+
+1. Prepare a `ModifierPipeline` for one skeleton generation and one owner.
+   Give each `PoseModifier` a unique ID. Declare all game joint and curve
+   slots in callback order and mark writes explicitly. Use `BeforeConstraints`
+   for a shared pelvis correction, `Constraints` for ordered solves,
+   `AfterConstraints` for corrections or output curves and `Extract` for
+   read-only inspection. Preparation copies bindings and rejects duplicate
+   slots, reversed stages and undeclared shared writes. Use `Ordered` to
+   compose with an earlier correction. For lower-priority aim or reach,
+   `Yield` preserves the entire previously claimed chain and measures the
+   remaining error. This policy does not search for an alternative joint solution.
+2. Stage the A3 plan. Pass its candidate locals, the accepted rigid character
+   transform, simulation tick, positive step in seconds, matching input
+   schemas and initial curves to `ModifierPipeline::TryStage`. Use package
+   units throughout. Read `GetCandidateJoints()` and `GetCandidateCurves()`
+   only on success. Commit both owners once after accepting the tick.
+   To retry, restage from the last publication. Read `GetReports()` after
+   commit. Presentation may consume completed poses at any cadence.
+3. Set `ShouldReset` for a seek, teleport, network correction or LOD change.
+   Reprepare on a new skeleton revision. A reset clears continuity, game
+   bytes and anchors before processing the new inputs. Use fresh authored
+   locals each tick. Feeding back a solved pose would accumulate corrections.
+
+The scalar path reserves two frames and FK scratch at preparation. Each
+of at most 32 operations can bind eight joints and eight of the 64 curves,
+with up to 128 bytes each of game history and transient scratch. Native
+callbacks receive copies of the declared values. A read-only write, invalid
+output or failing callback rejects the complete stage. Keep callbacks pure
+and their code loaded for the lifetime of the instance. The engine can
+discard its own buffers but cannot undo external effects.
+
+#### Solvers and contact inputs
+
+Aim writes one joint. Set its local forward, perpendicular up and optional
+pivot offset. The target position and preferred up direction are in world
+space. Swing aligns the offset ray, then bounded twist chooses roll.
+For distributed aim, list joints from parent to child with separate weights.
+Two-bone and contact records write a direct root, middle and tip chain.
+The solver uses current FK lengths, with no stretch. Use unit scale along
+the complete path to the root. Other scales yield `UnsupportedScale`.
+Set `ShouldOrientTip` to target a wrist rotation. A positive `SoftDistance`
+eases extension exponentially over that band and can leave a measured
+residual inside nominal reach. Swivel limits apply about the target axis
+relative to the projected parent-space reference. The game selects the
+interval for each target direction. A parallel pole reuses the last bend,
+then falls back to the reference. There is no general anatomical rig fitter.
+
+For a foot or hand, supply an owned, current-tick `ContactQuery`. A window
+of at least 0.6 and relative speed at or below `CaptureSpeed` capture the
+point and normal in platform space. A window of 0.4 or less, speed above
+twice that threshold, stale or missing ground, or a changed platform identity
+releases the anchor over `RampSeconds`. Release also starts when the required
+ankle or wrist lies outside the chain's reach by more than `ReachSlack`.
+The minimum reach is the absolute difference between the bone lengths and
+the maximum is their sum. A lost platform
+uses its last known world anchor during release. Supply the sole offset
+and local normal. `SwingLimit` bounds tilt from authored component orientation.
+The solver compensates the ankle position for the rotated sole offset.
+Inspect position and normal errors separately. Automatic pelvis balance,
+long chains and full-body coupling remain outside this slice.
+
+Run `ludus_animation_tests '[modifiers]'`, `ludus_animation_allocation_tests`
+and `ludus_world_demo_tests '[animation]'`. The two-foot fixture advances
+eight 0.125-second ticks. The one-second source and two-second destination
+share normalized contact phases through explicit start and rate settings.
+The fade starts on tick 3. Left support covers ticks 1–4 and right support
+4–6. Tick 4 checks both feet against the same corrected pelvis. The test
+compares world positions when drawing every tick and every third tick.
+The installed SDK animation consumer also stages aim during an A3 fade.
 
 ### A3 review before implementation
 

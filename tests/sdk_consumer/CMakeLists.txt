@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience GameplayWildlife ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
 # Direct CMake exports and CLI/editor project admission must agree. A target can
 # be installed successfully while missing from the identity manifest (#196), so
 # every exported Ludus module must be listed. Bundled third-party libraries are
@@ -92,14 +92,17 @@ if(NOT EMSCRIPTEN)
         "${player_source}/player_simulation.cpp" "${player_source}/player_cloud_weather.cpp"
         "${player_source}/player_fluid_surface.cpp" "${player_source}/player_file.cpp")
     target_include_directories(ludus_sdk_weather_player PRIVATE "${player_source}")
-    target_link_libraries(ludus_sdk_weather_player PRIVATE ludus_sdk_weather_corpus Ludus::GameplayPlayableWorld
+    target_link_libraries(ludus_sdk_weather_player PRIVATE ludus_sdk_weather_corpus Ludus::GameplayWildlife Ludus::GameplayPlayableWorld
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson Ludus::PhysicsFluid)
     ludus_apply_app_policy(ludus_sdk_weather_player)
+    add_executable(ludus_sdk_wildlife_player wildlife_player.cpp)
+    target_link_libraries(ludus_sdk_wildlife_player PRIVATE Ludus::GameplayWildlife Ludus::PhysicsCollision Ludus::FoundationTime)
+    ludus_apply_app_policy(ludus_sdk_wildlife_player)
     add_executable(ludus_sdk_climate_player climate_player.cpp
         "${player_source}/player_simulation.cpp" "${player_source}/player_cloud_weather.cpp"
         "${player_source}/player_fluid_surface.cpp" "${player_source}/player_file.cpp")
     target_include_directories(ludus_sdk_climate_player PRIVATE "${player_source}")
-    target_link_libraries(ludus_sdk_climate_player PRIVATE Ludus::ProceduralClimate Ludus::GameplayPlayableWorld
+    target_link_libraries(ludus_sdk_climate_player PRIVATE Ludus::ProceduralClimate Ludus::GameplayWildlife Ludus::GameplayPlayableWorld
         Ludus::GameplayWeather Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationParsingJson
         Ludus::PhysicsFluid)
     ludus_apply_app_policy(ludus_sdk_climate_player)

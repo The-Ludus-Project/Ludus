@@ -39,6 +39,7 @@
 #include "internal/world_material_creation.h"
 #include "internal/world_materials_panel.h"
 #include "internal/world_parent_conflict.h"
+#include "internal/world_play_sequence.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_rotation_timeline.h"
@@ -64,6 +65,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDateTimeEdit>
 #include <QDialog>
@@ -122,6 +124,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/sequence_content/sequence_content.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
@@ -3133,6 +3136,201 @@ TEST_CASE("A project sequence opens its World and enters preview", "[editor][wor
     CHECK(reopenedTimelineOrNull->IsPreviewing() == true);
 }
 
+TEST_CASE("Sequencer repairs only a stale saved legacy rotation binding", "[editor][world][sequence-rebind]")
+{
+    using namespace Qt::StringLiterals;
+    namespace sequence = ludus::content::sequence_content;
+    namespace sequencer = ludus::gameplay::sequencer;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString worldName = QStringLiteral("room.world.json");
+    const QString clipName = QStringLiteral("door.luseq.json");
+    const QString worldPath = QDir(root).filePath(worldName);
+    const QString clipPath = QDir(root).filePath(clipName);
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    RenderScene scene = MakeInteractionScene();
+    bool hasUuidBinding = false;
+    SECTION("UUID clips open directly after a World edit")
+    {
+        hasUuidBinding = true;
+        QJsonObject versionTwo = world.Draft();
+        versionTwo.insert("version"_L1, 2);
+        versionTwo.insert("document"_L1, QStringLiteral("a8517f65-8127-4bf4-99c2-e53b1a6d9700"));
+        REQUIRE(world.Load(QJsonDocument(versionTwo).toJson(), error) == true);
+        QString hinge;
+        REQUIRE(CreateWorldObject(world,
+                                  ludus::platform::GetSystemEntropySource(),
+                                  QStringLiteral("Hinge"),
+                                  hinge,
+                                  error) == true);
+        scene.Objects[0].Id = hinge;
+    }
+    SECTION("Legacy clips require confirmation after a World edit")
+    {
+        REQUIRE(world.ImportScene(ImportedLevel(), error) == true);
+    }
+    const QString target = scene.Objects[0].Id;
+    const QByteArray originalWorld = world.Encode();
+    Write(worldPath, originalWorld);
+    world.AcknowledgeSave();
+    RenderPreview preview;
+    ConfigureInteractionPreview(preview, scene);
+    PreviewViewport viewport(&preview, nullptr, false);
+    ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
+    interaction.SetWorld(world, target, true);
+    WorldRotationTimeline timeline(nullptr);
+    timeline.SetWorld(world, worldPath, root, viewport, preview, target, true);
+    timeline.CreateSequence();
+    QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
+    QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
+    REQUIRE(keyOrNull != nullptr);
+    REQUIRE(scrubberOrNull != nullptr);
+    REQUIRE(keyOrNull->isEnabled() == true);
+    keyOrNull->click();
+    scrubberOrNull->setValue(60);
+    interaction.SetSequenceRotation({0, 90, 0});
+    keyOrNull->click();
+    scrubberOrNull->setValue(30);
+    const ludus::foundation::math::Affine3 halfOpen = preview.MakeSequencePreviewScene().Objects[0].Transform;
+    REQUIRE(halfOpen != scene.Objects[0].Transform);
+    REQUIRE(timeline.SaveSequence(clipPath) == true);
+    timeline.StopPreview();
+    EditorSequenceSource original;
+    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, clipPath, original, error) == true);
+    REQUIRE(original.Document.RotationKeys.GetSize() == 2);
+    REQUIRE(timeline.IsForCurrentWorld(original) == true);
+
+    QString other;
+    REQUIRE(CreateWorldObject(world, ludus::platform::GetSystemEntropySource(), QStringLiteral("Cube"), other, error) ==
+            true);
+    Write(worldPath, world.Encode());
+    world.AcknowledgeSave();
+    interaction.SetWorld(world, other, true);
+    timeline.SetWorld(world, worldPath, root, viewport, preview, other, true);
+    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
+    if (hasUuidBinding == true)
+    {
+        REQUIRE(original.Document.Bindings[0].Kind == sequencer::SequenceBindingKind::WorldObject);
+        CHECK(timeline.IsForCurrentWorld(original) == true);
+        REQUIRE(timeline.OpenSequence(clipPath, original) == true);
+        CHECK(timeline.IsPreviewing() == true);
+        CHECK(saves.isEmpty() == true);
+        CHECK(Read(clipPath) == original.Bytes);
+        return;
+    }
+
+    REQUIRE(timeline.IsForCurrentWorld(original) == false);
+    QLabel* statusOrNull = timeline.findChild<QLabel*>(QStringLiteral("worldSequenceStatus"));
+    REQUIRE(statusOrNull != nullptr);
+    // A valid World without the target must not fall back to the selected object.
+    WorldDocument missing = world;
+    REQUIRE(missing.New(error) == true);
+    Write(worldPath, missing.Encode());
+    CHECK(timeline.OpenSequence(clipPath, original) == false);
+    CHECK(statusOrNull->text().contains(target) == true);
+    CHECK(Read(clipPath) == original.Bytes);
+    Write(worldPath, world.Encode());
+
+    QJsonObject components = world.Entity(target).value("components"_L1).toObject();
+    components.insert("interactSequence"_L1, QJsonObject{{"clip"_L1, clipName}, {"reach"_L1, 2}});
+    REQUIRE(world.Edit(target, components, QStringLiteral("Door"), error) == true);
+    CHECK(timeline.OpenSequence(clipPath, original) == false);
+    CHECK(statusOrNull->text().contains("Save the World"_L1) == true);
+    const QByteArray editedWorld = world.Encode();
+    Write(worldPath, editedWorld);
+    world.AcknowledgeSave();
+    QJsonArray records{QJsonObject{{"id"_L1, target}}};
+    CHECK(EncodeWorldPlaySequences(root, worldName, world, scene, records, error) == false);
+
+    const QByteArray previous = QCryptographicHash::hash(originalWorld, QCryptographicHash::Sha256).toHex();
+    const QByteArray next = QCryptographicHash::hash(editedWorld, QCryptographicHash::Sha256).toHex();
+    const auto openClip = [&](bool shouldAccept, bool shouldChangeFile) {
+        bool hasPrompt = false;
+        QTimer::singleShot(0, &timeline, [&]() {
+            QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            REQUIRE(dialogOrNull != nullptr);
+            hasPrompt = true;
+            CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+            CHECK(dialogOrNull->text().contains(target) == true);
+            CHECK(dialogOrNull->text().contains(clipName) == true);
+            CHECK(dialogOrNull->text().contains(worldName) == true);
+            CHECK(dialogOrNull->informativeText().contains(QString::fromLatin1(previous)) == true);
+            CHECK(dialogOrNull->informativeText().contains(QString::fromLatin1(next)) == true);
+            if (shouldChangeFile == true)
+            {
+                Write(clipPath, original.Bytes + '\n');
+            }
+            if (shouldAccept == true)
+            {
+                for (QAbstractButton* button : dialogOrNull->buttons())
+                {
+                    if (dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+                    {
+                        button->click();
+                        return;
+                    }
+                }
+            }
+            QTest::keyClick(dialogOrNull, Qt::Key_Return);
+        });
+        const bool isOpen = timeline.OpenSequence(clipPath, original);
+        REQUIRE(hasPrompt == true);
+        return isOpen;
+    };
+    REQUIRE(openClip(false, false) == false);
+    CHECK(Read(clipPath) == original.Bytes);
+    REQUIRE(openClip(true, true) == false);
+    CHECK(Read(clipPath) == original.Bytes + '\n');
+    CHECK(saves.isEmpty() == true);
+    Write(clipPath, original.Bytes);
+    REQUIRE(openClip(true, false) == true);
+    CHECK(saves.size() == 1);
+    CHECK(Read(worldPath) == editedWorld);
+    QByteArray expected = original.Bytes;
+    expected.replace(previous, next);
+    CHECK(Read(clipPath) == expected);
+    REQUIRE(timeline.IsPreviewing() == true);
+    scrubberOrNull->setValue(30);
+    CHECK(preview.MakeSequencePreviewScene().Objects[0].Transform == halfOpen);
+
+    REQUIRE(EncodeWorldPlaySequences(root, worldName, world, scene, records, error) == true);
+    const QJsonObject payload =
+        records[0].toObject().value("interactSequence"_L1).toObject().value("clip"_L1).toObject();
+    const QByteArray cooked = QByteArray::fromHex(payload.value("bytes"_L1).toString().toLatin1());
+    sequence::SequenceDocument playable;
+    sequence::SequenceContentError diagnostic;
+    REQUIRE(sequence::TryDecodeSequence({reinterpret_cast<const ludus::foundation::uint8*>(cooked.constData()),
+                                         static_cast<ludus::foundation::usize>(cooked.size())},
+                                        playable,
+                                        diagnostic) == sequence::SequenceContentStatus::Success);
+    CHECK(playable.Sequence == original.Document.Sequence);
+    REQUIRE(playable.RotationKeys.GetSize() == original.Document.RotationKeys.GetSize());
+    for (ludus::foundation::usize index = 0; index < playable.RotationKeys.GetSize(); ++index)
+    {
+        CHECK(playable.RotationKeys[index].Tick == original.Document.RotationKeys[index].Tick);
+        CHECK(playable.RotationKeys[index].Value == original.Document.RotationKeys[index].Value);
+        CHECK(playable.RotationKeys[index].Interpolation == original.Document.RotationKeys[index].Interpolation);
+    }
+
+    QPushButton* undoOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceUndo"));
+    QPushButton* redoOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceRedo"));
+    REQUIRE(undoOrNull != nullptr);
+    REQUIRE(redoOrNull != nullptr);
+    undoOrNull->click();
+    CHECK(timeline.IsPreviewing() == false);
+    REQUIRE(timeline.SaveSequence(clipPath) == true);
+    CHECK(Read(clipPath) == original.Bytes);
+    redoOrNull->click();
+    CHECK(timeline.IsPreviewing() == true);
+    REQUIRE(timeline.SaveSequence(clipPath) == true);
+    CHECK(Read(clipPath) == expected);
+}
 TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly without editing the World",
           "[editor][world][world-rotation-timeline]")
 {

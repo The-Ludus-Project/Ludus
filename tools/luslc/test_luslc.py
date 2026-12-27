@@ -624,6 +624,34 @@ uint32 Compute(in bool isFirst, in bool isSecond)
         self.assertEqual(header.returncode, 1)
         self.assertIn("needs at least one .lusl module", header.stderr)
 
+    def test_format_call_layout_matches_shader_language(self):
+        source = ("void F()\n{\n    const bool hasValidSensorFootprint = TryComputeSensorFootprint(\n"
+                  "        launch, float32x2(0), extent,\n"
+                  "        out visibleSensorMinWorld, out visibleSensorMaxWorld, out visibleSensorAreaWorld);\n}\n")
+        for limit in (119, 120, 121):
+            with self.subTest(limit=limit):
+                self.write(".lusl-format", f"ColumnLimit: {limit}\n")
+                self.write("sample.lusl", source)
+                preview = run("format", "sample.lusl", root=self.root)
+                self.assertEqual(preview.returncode, 0, preview.stderr)
+                expected = [40, 117, 62] if limit == 119 else [96, 120, 95]
+                self.assertEqual([len(line) for line in preview.stdout.splitlines()[2:-1]], expected)
+                self.assertEqual(run("format", "--check", "sample.lusl", root=self.root).returncode, 1)
+                written = run("format", "--write", "sample.lusl", root=self.root)
+                self.assertEqual(written.returncode, 0, written.stderr)
+                self.assertEqual((self.root / "sample.lusl").read_text(encoding="utf-8"), preview.stdout)
+                self.assertEqual(run("format", "--check", "sample.lusl", root=self.root).returncode, 0)
+
+        self.write(".lusl-format", "ColumnLimit: 32\n")
+        self.write("named.lusl", "Fail(queries<=>queries,reason=INVALID,area=>sensorArea);")
+        self.assertEqual(run("format", "named.lusl", root=self.root).stdout,
+                         "Fail(queries <=> queries,\n     reason   = INVALID,\n     area     => sensorArea);\n")
+        for bad in ("Call(/*", "F(" * 5000 + "x" + ")" * 5000):
+            self.write("broken.lusl", bad)
+            failed = run("format", "--write", "broken.lusl", root=self.root)
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertEqual((self.root / "broken.lusl").read_bytes(), bad.encode())
+
     def test_repository_sources_are_formatted(self):
         """Every .lusl and .luslh file in the repository keeps the formatter's layout."""
         if REPOSITORY is None:

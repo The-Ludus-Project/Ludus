@@ -77,34 +77,36 @@ def resolve_sdk(
     # 1) explicit per-operation override
     if cli_prefix is not None:
         prefix = Path(cli_prefix)
-        identity = validate_install_prefix(prefix)
-        require_compatible(
-            identity, required_flavor=flavor, required_features=required_features, reference=host
-        )
-        return Resolution(prefix, identity, SOURCE_OPTION, True, compute_stamp(prefix))
+        with store.read_prefix(prefix):
+            identity = validate_install_prefix(prefix)
+            require_compatible(
+                identity, required_flavor=flavor, required_features=required_features, reference=host
+            )
+            return Resolution(prefix, identity, SOURCE_OPTION, True, compute_stamp(prefix))
 
     # 2) saved local override
     override = local_settings.find(target, flavor)
     if override is not None:
         prefix = Path(override.prefix)
-        problem = describe_prefix_problem(prefix)
-        if problem:
-            # A hand-edited or moved .ludus/local.json entry: name the fix, not just the missing file.
-            raise ToolingError(
-                SDK_NOT_FOUND,
-                f"saved engine selection in .ludus/local.json is unusable. {problem} "
-                + ("Automatic repair selects this editor's engine: Project > Repair Project Setup, or "
-                   "'ludus project repair <project> --tools <Ludus checkout>'. To use another install, choose it "
-                   "there or run 'ludus project engine <project> --sdk <install>'."
-                   if not prefix.exists() else
-                   "Select an install with Project > Repair Project Setup or "
-                   "'ludus project engine <project> --sdk <install>'."),
+        with store.read_prefix(prefix):
+            problem = describe_prefix_problem(prefix)
+            if problem:
+                # A hand-edited or moved .ludus/local.json entry: name the fix, not just the missing file.
+                raise ToolingError(
+                    SDK_NOT_FOUND,
+                    f"saved engine selection in .ludus/local.json is unusable. {problem} "
+                    + ("Automatic repair selects this editor's engine: Project > Repair Project Setup, or "
+                       "'ludus project repair <project> --tools <Ludus checkout>'. To use another install, choose it "
+                       "there or run 'ludus project engine <project> --sdk <install>'."
+                       if not prefix.exists() else
+                       "Select an install with Project > Repair Project Setup or "
+                       "'ludus project engine <project> --sdk <install>'."),
+                )
+            identity = load_prefix_manifest(prefix)
+            require_compatible(
+                identity, required_flavor=flavor, required_features=required_features, reference=host
             )
-        identity = load_prefix_manifest(prefix)
-        require_compatible(
-            identity, required_flavor=flavor, required_features=required_features, reference=host
-        )
-        return Resolution(prefix, identity, SOURCE_LOCAL, True, compute_stamp(prefix))
+            return Resolution(prefix, identity, SOURCE_LOCAL, True, compute_stamp(prefix))
 
     # 3) locked release in the store
     if not lock.resolved:
@@ -139,7 +141,8 @@ def resolve_sdk(
     require_compatible(
         installed.identity, required_flavor=flavor, required_features=required_features, reference=host
     )
-    return Resolution(installed.prefix, installed.identity, SOURCE_LOCKED, False, compute_stamp(installed.prefix))
+    with store.read_prefix(installed.prefix):
+        return Resolution(installed.prefix, installed.identity, SOURCE_LOCKED, False, compute_stamp(installed.prefix))
 
 
 # --- Resolved-input stamp -----------------------------------------------------

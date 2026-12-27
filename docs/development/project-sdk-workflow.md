@@ -67,10 +67,8 @@ SDKs install into a shared user store (Linux default `~/.local/share/ludus`;
 macOS default `~/Library/Application Support/Ludus`). `--store`,
 `LUDUS_SDK_STORE`, and `XDG_DATA_HOME` retain explicit location precedence. Each SDK directory is immutable
 and content-addressed, so several projects share one copy. Installation validates
-archive bounds/containment, the payload digest and the manifest identity, stages
-to a sibling directory and atomically publishes — a concurrent or cancelled
-install never exposes a partial SDK, and an existing good SDK is never replaced by
-a partial one. Repair a corrupt store entry explicitly with `--repair`.
+archive bounds and containment, the payload digest and the manifest identity
+before publishing the complete SDK by rename.
 
 Engines that the tooling builds from its checkout for a project (New Project,
 **Use this editor's engine**, automatic repair) enter the same store. The
@@ -98,6 +96,29 @@ Projects created with `--store` by earlier versions have this gap; `ludus --stor
 <dir> project repair` closes it as well. Creation and `project engine` print the
 same warning when the store cannot be written: the project keeps its engine, but
 prune cannot see it until the command succeeds.
+
+### Repair an SDK archive
+
+If installation reports `SdkCorrupt`, repeat the original install command
+with `--repair` and the same store, archive and expected digest. For example,
+
+```bash
+ludus sdk install --archive ludus-sdk-development.tar.gz --digest <sha256> --repair
+ludus sdk list
+```
+
+Ordinary retries leave a marked SDK untouched. A failed repair preserves
+the previous copy, including any corruption marker. A successful repair
+keeps the published path and existing project references. After an
+interruption, `ludus sdk list` runs
+[recovery](../architecture/project-sdk-workflow.md#recoverable-archive-repair)
+under the entry lock. Leave the temporary directories in place for recovery.
+
+Close builds and other programs using the SDK before repair. Replacing a
+nonempty directory takes two renames across the supported platforms.
+Ludus store readers wait for the switch, but a program opening files
+directly can briefly see a missing path. Windows can refuse a rename
+while files are open. Close the programs holding those files and retry.
 
 ### Remove store entries no project uses
 

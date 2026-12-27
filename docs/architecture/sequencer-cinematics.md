@@ -706,15 +706,31 @@ creating a sequence for that revision. A version-2 sequence binds by the
 World and entity UUIDs. Transform-only hinges support Sequencer preview.
 **Interact Sequence** in Play still requires an imported mesh target.
 
+### Rebind a rotation after saving a version-1 World
+
+Saving any World edit can change the file digest, even when the target did
+not change. Save the World, then reopen the clip from **Browse Sequences**
+or Project Explorer. Sequencer looks up the original entity ID in the
+saved World. Selecting another entity cannot redirect the track.
+
+Review the clip and World paths, target name and ID, key count and old and
+new SHA-256 digests. **Cancel** leaves the clip untouched. **Rebind and Save**
+updates the digest in the clip and starts preview. Scrub to check the
+motion. The sequence ID, track and keys stay the same. **Undo Rebind**
+restores the previous binding in the timeline. Choose **Save** to write it
+back, or **Redo Rebind** to return to the new binding.
+
+If the target is missing or no longer supports rotation, restore the
+original entity and its transform, save the World and reopen the clip.
+Version-2 UUID bindings keep their usual open and preview workflow.
+
 ### Play a saved rotation on Interact
 
 In **World**, select the imported mesh named by the saved rotation binding.
 Add **Interact Sequence**, enter the project-relative `.luseq.json` path,
-and set **Reach** in metres. A version-1 clip pins the saved World bytes.
-After saving the binding on a version-1 World, update the clip's World digest
-to match that saved revision.
-[Editor rebinding for legacy clips](https://github.com/The-Ludus-Project/Ludus/issues/3062)
-tracks bringing this step into Sequencer.
+and set **Reach** in metres. Save the World. For a version-1 World,
+[rebind the clip](#rebind-a-rotation-after-saving-a-version-1-world)
+before starting Play.
 
 Choose **Play This World** with Raster. A fresh **Interact** press in reach
 plays one enabled rotation track on the Play clock. The mesh pivots around

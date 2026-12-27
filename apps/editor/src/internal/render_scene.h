@@ -19,6 +19,7 @@
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/bounded_field.hpp>
+#include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
@@ -110,6 +111,11 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// One immutable World generation per species variant shared by all its mesh parts.
+    foundation::SharedPtr<const graphics::renderer::FoliageStand> FoliageOrNull = nullptr;
+    /// Authored coarse part, used only for a positive projected diameter threshold.
+    foundation::uint32 FoliageLodMesh = 0;
+    foundation::float32 FoliageLodPixels = 0;
 };
 struct PreviewCamera final
 {
