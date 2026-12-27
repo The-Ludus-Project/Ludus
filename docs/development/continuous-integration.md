@@ -996,6 +996,35 @@ rejects a generator `--check` test without the label, a labelled test without a
 bounded timeout or with fixtures, and an Editor job whose check is missing,
 gated by tier or placed before the build.
 
+### Check LUSL formatting before building the Editor
+
+From a clean Linux or macOS checkout with the host tools prepared by
+`./init.sh`, run this from the repository root:
+
+```bash
+python3 tools/luslc/check_format.py
+```
+
+The command builds or updates just the host `luslc` from this checkout. To
+reuse a native build, including on Windows, build its `luslc` target first
+and pass `--luslc <path-to-executable>`. This option uses the binary as
+provided. Rebuild it after compiler changes.
+
+The check uses the repository root for style inheritance. It checks all
+`.lusl` and `.luslh` files, including new and renamed files, in sorted batches
+of up to 256. It skips `.git` and `out` directories at any depth. Run the
+printed repair for an authored file, review the diff and repeat the check
+until all batches pass. For a generated layout, fix the owner or generator
+and run `python3 cmake/shaders/generate_lusl_layouts.py`. The separate
+[generated-source checks](#generated-sources) still verify freshness.
+
+On integration PRs the **Editor, shader worker and unit tests** job builds
+`luslc` first in the configured build tree. **Check LUSL formatting early
+(advisory)** reports failures before the full build, which reuses the target.
+The required `luslc_tests` in the quick suite repeats the same repository
+check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
+to compare hosted cost and diagnostics before changing enforcement.
+
 ### Quick pull-request tests
 
 The same job builds every unit and Editor test on every tier, but integration
