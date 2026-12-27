@@ -559,7 +559,7 @@ private:
 
     void respondError(parsing::JsonValue id, ErrorCode error, std::string_view message) noexcept
     {
-        const std::string_view code = error == ErrorCode::MethodNotFound   ? METHOD_NOT_FOUND_CODE
+        const std::string_view code = error == ErrorCode::MethodNotFound  ? METHOD_NOT_FOUND_CODE
                                       : error == ErrorCode::RequestFailed ? REQUEST_FAILED_CODE
                                                                           : INVALID_REQUEST_CODE;
         parsing::JsonWriter writer = makeWriter();
@@ -902,8 +902,7 @@ private:
         writePositions(inoutWriter, start, end);
     }
 
-    static void
-    writePositions(parsing::JsonWriter& inoutWriter, const Position& start, const Position& end) noexcept
+    static void writePositions(parsing::JsonWriter& inoutWriter, const Position& start, const Position& end) noexcept
     {
         inoutWriter.Raw("{\"start\":{\"line\":");
         inoutWriter.Integer(start.Line);

@@ -6,6 +6,7 @@
 
 #include "design_tokens.h"
 #include "internal/code_edit_scope.h"
+#include "internal/code_keymap.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_literal_adjustment.h"
 #include "internal/code_literal_values.h"
@@ -310,6 +311,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
       mSyntax(new CodeSyntaxService(document())), mHighlighter(new CodeSyntaxHighlighter(document(), *mSyntax)),
       mStructure(new CodeStructureView(this, *mSyntax)),
       mFormatAction(new QAction(QStringLiteral("Format Document"), this)),
+      mFormatSelectionAction(new QAction(QStringLiteral("Format Selection or Statement"), this)),
       mChooseFormatterAction(new QAction(QStringLiteral("Choose Formatter..."), this)), mMultiCursor(*this)
 {
     setTabChangesFocus(isCodeTabMovingFocus);
@@ -565,14 +567,25 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
         QSettings().setValue(QStringLiteral("codeEditor/autoCloseBrackets"), shouldPair);
     });
     addAction(pairs);
-    mFormatAction->setObjectName(QStringLiteral("codeEditorFormat"));
-    mFormatAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
-    mFormatAction->setShortcutContext(Qt::WidgetShortcut);
-    mFormatAction->setEnabled(false);
+    const CodeKeymap keymap;
+    mFormatAction->setObjectName(QString::fromLatin1(FORMAT_DOCUMENT_COMMAND_ID));
+    mFormatSelectionAction->setObjectName(QString::fromLatin1(FORMAT_SELECTION_COMMAND_ID));
+    mFormatSelectionAction->setToolTip(
+        QStringLiteral("Format the selected code, or the statement at the caret when nothing is selected."));
+    for (QAction* action : {mFormatAction, mFormatSelectionAction})
+    {
+        action->setShortcut(QKeySequence(keymap.ResolveShortcut(action->objectName())));
+        action->setShortcutContext(Qt::WidgetShortcut);
+        action->setEnabled(false);
+    }
+    SetFormatSelectionUnavailableReason(
+        QStringLiteral("Open a LUSL shader from its render graph, or use Format Document for other languages."));
     mChooseFormatterAction->setEnabled(false);
     addAction(mFormatAction);
+    addAction(mFormatSelectionAction);
     addAction(mChooseFormatterAction);
     connect(mFormatAction, &QAction::triggered, this, &CodeEditor::FormatRequested);
+    connect(mFormatSelectionAction, &QAction::triggered, this, &CodeEditor::FormatSelectionRequested);
     connect(mChooseFormatterAction, &QAction::triggered, this, &CodeEditor::ChooseFormatterRequested);
     updateGutterWidth();
     mNavigation = new CodeNavigation(*this);
@@ -1795,6 +1808,21 @@ void CodeEditor::SetCanFormat(bool canFormat)
 #endif
 }
 
+void CodeEditor::SetFormatSelectionUnavailableReason(const QString& reason)
+{
+    mFormatSelectionAction->setEnabled(reason.isEmpty() == true);
+    SetCodeCommandUnavailableReason(*mFormatSelectionAction, reason);
+}
+
+void CodeEditor::SetProposedRange(const QTextCursor& range)
+{
+    if (mProposedRange != range || mProposedRange.isNull() != range.isNull())
+    {
+        mProposedRange = range;
+        updateSelections();
+    }
+}
+
 void CodeEditor::BeginEditOperation(CodeEditKind kind)
 {
     Q_EMIT EditStarted(kind);
@@ -2646,6 +2674,16 @@ void CodeEditor::updateSelections()
             placeholder.format.setBackground(placeholderColor);
             selections.append(placeholder);
         }
+    }
+    // The code Expand to Statement or Select Enclosing Declaration would take.
+    if (mProposedRange.hasSelection() == true)
+    {
+        QTextEdit::ExtraSelection proposed;
+        proposed.cursor = mProposedRange;
+        QColor proposedColor = palette().color(QPalette::Highlight);
+        proposedColor.setAlpha(SECONDARY_SELECTION_ALPHA);
+        proposed.format.setBackground(proposedColor);
+        selections.append(proposed);
     }
     appendDiagnosticSelections(selections);
     if (mDefinitionLink.hasSelection() == true)

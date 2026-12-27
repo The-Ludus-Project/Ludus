@@ -1825,6 +1825,13 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             mSource->SetCanFormat(false);
         }
     });
+    connect(mSource, &CodeEditor::FormatSelectionRequested, this, [this]() {
+        mStatus->setText(FormatLuslSelection(*mSource,
+                                             *mSourceController,
+                                             mProjectRoot,
+                                             QDir(mDocument.GetPackageRoot()).filePath(mSourceFile->currentText()),
+                                             mShaderFormatStyle));
+    });
     connect(mSourceFormatter, &CodeFormatter::Finished, this, [this](bool, const QString& message) {
         mStatus->setText(message);
         mSource->SetCanFormat(canFormatSource());
@@ -5331,6 +5338,7 @@ void RendererWorkspace::renderSource()
     mSource->GetNavigation().EndSource();
     mSource->setEnabled(file.isEmpty() == false);
     mSource->SetCanFormat(canFormatSource());
+    mSource->SetFormatSelectionUnavailableReason(DescribeRangeFormatting(mSource->GetLanguage()));
     updateSourceInterfaceVisibility();
     updateSourceInterfaceContents();
     updateSourceDiagnostics(false);

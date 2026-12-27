@@ -684,9 +684,8 @@ int RunFormat(const Options& options, const filesystem::Directory& root) noexcep
         language::FormatRefusal refusal;
         const BorrowedView<const language::FormatSpan> ranges(options.Ranges.GetData(), options.RangeCount);
         const language::Status status =
-            options.RangeCount == 0
-                ? language::FormatSource(MakeView(text), style, result)
-                : language::FormatSelections(MakeView(text), style, ranges, refusal, result);
+            options.RangeCount == 0 ? language::FormatSource(MakeView(text), style, result)
+                                    : language::FormatSelections(MakeView(text), style, ranges, refusal, result);
         if (status == language::Status::InvalidRequest && options.RangeCount != 0)
         {
             WriteError("luslc: a --range lies outside the file or splits a UTF-8 character\n");

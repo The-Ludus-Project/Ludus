@@ -491,6 +491,14 @@ Expose equivalent range edits over LSP with the negotiated position encoding.
 The CLI, editor and LSP must agree for the same language, contents, root,
 style, range and tool version.
 
+**Delivered for LUSL (SF6).** The commands, both default shortcuts, `luslc format
+--range` and the LSP range requests are implemented; see
+[Format a selection or statement](../modules/tooling/shader-language.md#format-a-selection-or-statement)
+and [Format shader source](../development/render-graph-authoring.md#format-shader-source).
+`CodeWhitespaceMap` pairs the two texts token by token, so each view maps its own
+cursors, folds and scroll position on the edit, Undo and Redo. Slang ranges follow
+with the [SF5 adapter](https://github.com/The-Ludus-Project/Ludus/issues/4195).
+
 ## Automatic formatting
 
 Enter computes local indentation immediately, including hanging calls and
