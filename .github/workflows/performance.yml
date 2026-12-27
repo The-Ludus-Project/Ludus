@@ -274,3 +274,29 @@ jobs:
           path: out/runtime-profile/device-${{ matrix.lane }}/
           if-no-files-found: warn
           retention-days: 90
+
+  archive:
+    name: Retain monthly hosted reports
+    needs: hosted
+    # A failure on one lane must not discard the other lane's report.
+    if: >-
+      !cancelled() && github.event_name == 'schedule' &&
+      github.repository == 'The-Ludus-Project/Ludus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-profile-{ubuntu,macos}
+          path: out/monthly-profiles
+      - name: Append new lane and month assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/python/runtime_profile_history.py

@@ -142,6 +142,49 @@ history into `develop` through an integration PR using a merge commit. Squashing
 or rebasing that PR discards the ancestry link; promotion rejects a candidate
 that diverges from `main`, even when the files contain the same repair.
 
+### Check changed Editor sources for WebAssembly
+
+Use the [advisory check](https://github.com/The-Ludus-Project/Ludus/issues/4269)
+when editing `apps/editor`. A native build can accept a conversion that fails
+with 32-bit Qt. Start with a clean Linux x64 checkout, Python 3.12, Git,
+Clang 23 and LLD 23. Fetch `origin/develop` and run the first command on your
+branch. Repeat without `--bootstrap` once the kit is installed.
+
+```sh
+python3 scripts/build-web-editor --bootstrap --check-changed "$(git merge-base origin/develop HEAD)"
+python3 scripts/build-web-editor --check-changed "$(git merge-base origin/develop HEAD)"
+```
+
+The base is an explicit commit. The check includes working tree edits and
+untracked, non-ignored Editor files. On a merge commit use `HEAD^1` to check
+the integrated change against its first parent. For each changed C or C++
+source, the command prints the matching objects from the [browser Editor
+configuration](browser-editor.md#reproduce-the-pages-payload). Ninja builds
+those targets with the pinned Qt and Emscripten kit, generated headers,
+release flags and warnings as errors. Each check reconfigures
+`out/build/web-editor-check` and rebuilds the selected objects. Ninja can reuse
+up-to-date prerequisites. Qt metadata generation skips linked libraries while
+retaining its explicit file dependencies. The viewport needs host shader
+compilers, so bootstrap installs them. The check skips the separate sample
+players and their Luau provider.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All changed Editor paths had browser compile commands and produced objects. |
+| 1 | Setup, generation or compilation failed. Check the first failing command and diagnostic. |
+| 2 | Incomplete. The report lists uncovered paths, including headers, deleted files and native-only sources. Mixed changes still build every matched object. |
+| 3 | No Editor paths changed. No compilation ran. |
+
+A header edit does not select its consumers. Use the full build for those,
+changes outside the Editor, linking and packaging. Native checks and the full
+browser batch still run under their existing rules.
+
+Record the reported setup and object times separately for cold and warm Qt
+runs. The [pilot budget](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
+allows five extra runner minutes per applicable PR. Building Qt alone exceeded
+that in the [cold terrain run](https://github.com/The-Ludus-Project/Ludus/actions/runs/51815239532/job/160189567809).
+Keep this command local pending review of cache availability and runner cost.
+
 ### Batch workflow definitions
 
 Because a batch runs `main`'s workflow files against the candidate's sources, any
@@ -302,6 +345,34 @@ appears in the list. The job summary gives the reason for every decision. The pu
 trigger works as soon as this workflow is on `develop`; the completion trigger uses
 `main`'s definition, so it starts after promotion. It adds no pull-request check, but
 batches run for more hours of the day and share the hosted runners with pull requests.
+
+#### Replay scheduled captures without starting a batch
+
+Run `python3 scripts/python/batch_replay.py` from the checkout. It prints JSON
+and needs no token, Git history or network access. Run
+`PYTHONPATH=scripts/python python3 -m unittest test_batch_replay` for the
+historical comparison and recovery cases. Neither command dispatches a
+workflow, writes the attempt marker or supplies validation evidence.
+
+For each capture, `baseline` compares the current starter's push decision
+with the coordinator's read-only capture guards just before the run takes
+the slot. A starter request and a successful capture are separate events.
+The report shows the preceding validation, failed jobs, declarations from
+later merges, outstanding jobs and failures that finished after the first
+matching repair merged. It also shows the oldest unpromoted PR, its wait
+in seconds and how many first-parent changes appeared in earlier captures.
+An unknown declaration history cannot justify delaying work.
+
+The `model` repeats that comparison without results from runs it would have
+deferred. It holds at most one eligible scheduled tick for the same
+unresolved jobs, with a two-hour expiry from the first hold. Another push
+cannot restart the clock. The next opportunity proceeds even before expiry.
+Any matching repair, including a partial one, preserves the fallback. Manual
+dispatch, stale workflow replacement, unchanged candidates and runner
+retries retain their existing guards. A delayed tick supplies no validation
+or attempt. The [20-capture comparison](../architecture/engineering-quality.md#scheduled-capture-replay)
+explains why this policy remains offline. For an urgent qualification,
+use the existing [manual procedure](#integrate-changes-and-promote-a-validated-batch).
 
 #### Follow-up workflows of an automatic batch
 
