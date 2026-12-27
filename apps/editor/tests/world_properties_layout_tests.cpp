@@ -1191,6 +1191,9 @@ TEST_CASE("Properties binds a Flashlight to the player, prop and spotlight",
     choose("attachment"_L1, "Right shoulder"_L1);
     choose("action"_L1, "Lantern (L)"_L1);
     TypeInto(workspace, "flashlight/offsetX"_L1, "0.15"_L1);
+    QCheckBox* startOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:flashlight/startsOn"));
+    REQUIRE(startOrNull != nullptr);
+    startOrNull->click();
     ApplyChanges(workspace, workspace);
     REQUIRE(workspace.Save() == true);
     WaitForWorld(workspace);
@@ -1202,13 +1205,20 @@ TEST_CASE("Properties binds a Flashlight to the player, prop and spotlight",
     CHECK(rule.value("light"_L1).toString() == light);
     CHECK(rule.value("action"_L1).toString() == "Lantern (L)"_L1);
     CHECK(rule.value("attachment"_L1).toString() == "Right shoulder"_L1);
-    CHECK(rule.value("offsetX"_L1).toDouble() == 0.15);
+    // The numeric inspector commits the same binary32 value that Play mounts.
+    CHECK(rule.value("offsetX"_L1).toDouble() == static_cast<float64>(0.15F));
+    CHECK(rule.value("startsOn"_L1).toBool() == true);
     const QJsonObject beam =
         workspace.Document().Entity(light).value("components"_L1).toObject().value("light"_L1).toObject();
     CHECK(beam.value("intensity"_L1).toDouble() == 80);
     CHECK(beam.value("range"_L1).toDouble() == 9);
     CHECK(beam.value("innerAngle"_L1).toDouble() == 12);
     CHECK(beam.value("outerAngle"_L1).toDouble() == 19);
+    WaitForWorld(workspace);
+    REQUIRE(workspace.SelectEntity(prop) == true);
+    workspace.RevealFlashlightField(player, "light"_L1);
+    CHECK(workspace.GetSelectedEntity() == player);
+    CHECK(workspace.findChild<QComboBox*>(QStringLiteral("worldField:flashlight/light")) != nullptr);
     workspace.StopPreview();
 }
 
