@@ -9,6 +9,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
+#include <ludus/gameplay/wildlife/population.h>
 #include <ludus/gameplay/world/tick_driver.h>
 
 namespace ludus::first_person
@@ -49,6 +50,13 @@ public:
     {
         return {mEvents.GetData(), mEventCount};
     }
+
+    /// Optional regional session, started or restored at the same tick as Weather before Start.
+    /// The game keeps the population and collision context alive until unbound.
+    gameplay::wildlife::Population* WildlifeOrNull = nullptr;
+    gameplay::wildlife::CanTraverse CanTraverseOrNull = nullptr;
+    void* WildlifeContextOrNull = nullptr;
+    foundation::usize WildlifeBudget = gameplay::wildlife::MAX_WILDLIFE_MEMBERS;
 
     gameplay::weather::WeatherSimulation Weather;
     PlayerCloudWeather Clouds;
