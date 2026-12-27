@@ -1,0 +1,601 @@
+{
+  "viewer": "1.47",
+  "cases": {
+    "presented": {
+      "labels": [
+        "Viewport/Scene",
+        "Graph/G0Capture",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "sample merged output"
+      ],
+      "endLabels": 11,
+      "submissions": 1,
+      "presents": 1,
+      "resources": [
+        "G0/InputTexture",
+        "G0/OffscreenColor",
+        "G0/OffscreenColor/Depth",
+        "G0/UniformBuffer",
+        "Ludus/Frame",
+        "Ludus/Frame (Baked)",
+        "Ludus/Queue"
+      ],
+      "draws": [
+        {
+          "event": 33,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 41,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 65,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 89,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 113,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 137,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 161,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 185,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 209,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 230,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "sample merged output"
+          ],
+          "color": "Swapchain Image 90",
+          "depth": "2D Depth Attachment 109"
+        }
+      ],
+      "colorSha256": "66b767e3829992e8127c3469f581e9b05d7f1e47829bf918731de8d10bb82b5d",
+      "swapchainSha256": "1dcba285ec067ba5a46ed0c8c3ce77ac38127ebb7e9926c07e5b8e151f86cd9e",
+      "artifact": "ludus-capture-1-1.renderdoc",
+      "captureSha256": "9e2dff92a4c8cd65310db448efe897cc2a3aba3c6b408fa042072ce676099741"
+    },
+    "presented-merged": {
+      "labels": [
+        "Viewport/Scene",
+        "Graph/G0Capture",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "sample merged output"
+      ],
+      "endLabels": 12,
+      "submissions": 1,
+      "presents": 1,
+      "resources": [
+        "G0/InputTexture",
+        "G0/OffscreenColor",
+        "G0/OffscreenColor/Depth",
+        "G0/UniformBuffer",
+        "Ludus/Frame",
+        "Ludus/Frame (Baked)",
+        "Ludus/Queue"
+      ],
+      "draws": [
+        {
+          "event": 34,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 42,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 52,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 62,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 72,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 82,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 92,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 102,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 112,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 134,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "sample merged output"
+          ],
+          "color": "Swapchain Image 91",
+          "depth": "2D Depth Attachment 109"
+        }
+      ],
+      "colorSha256": "66b767e3829992e8127c3469f581e9b05d7f1e47829bf918731de8d10bb82b5d",
+      "swapchainSha256": "1dcba285ec067ba5a46ed0c8c3ce77ac38127ebb7e9926c07e5b8e151f86cd9e",
+      "artifact": "ludus-capture-1-2.renderdoc",
+      "captureSha256": "946c5c1097c942003571b0b7a8017d574f7bf1b04d93947b77e261ba74cfd859"
+    },
+    "offscreen": {
+      "labels": [
+        "Viewport/Scene",
+        "Graph/G0Capture",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay"
+      ],
+      "endLabels": 10,
+      "submissions": 1,
+      "presents": 0,
+      "resources": [
+        "G0/InputTexture",
+        "G0/OffscreenColor",
+        "G0/OffscreenColor/Depth",
+        "G0/UniformBuffer",
+        "Ludus/Frame",
+        "Ludus/Frame (Baked)",
+        "Ludus/Queue"
+      ],
+      "draws": [
+        {
+          "event": 31,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 39,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 63,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 87,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 111,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 135,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 159,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 183,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 207,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        }
+      ],
+      "colorSha256": "66b767e3829992e8127c3469f581e9b05d7f1e47829bf918731de8d10bb82b5d",
+      "artifact": "ludus-capture-1-3.renderdoc",
+      "captureSha256": "ca9b009f0bd11528873d4fdf1e5b6c297a5002e43d3a9c2b8e8a72bc1ffc909b"
+    },
+    "offscreen-merged": {
+      "labels": [
+        "Viewport/Scene",
+        "Graph/G0Capture",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay",
+        "painter overlay"
+      ],
+      "endLabels": 11,
+      "submissions": 1,
+      "presents": 0,
+      "resources": [
+        "G0/InputTexture",
+        "G0/OffscreenColor",
+        "G0/OffscreenColor/Depth",
+        "G0/UniformBuffer",
+        "Ludus/Frame",
+        "Ludus/Frame (Baked)",
+        "Ludus/Queue"
+      ],
+      "draws": [
+        {
+          "event": 32,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 40,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 50,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 60,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 70,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 80,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 90,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 100,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 110,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "painter overlay",
+            "painter overlay"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        }
+      ],
+      "colorSha256": "66b767e3829992e8127c3469f581e9b05d7f1e47829bf918731de8d10bb82b5d",
+      "artifact": "ludus-capture-1-4.renderdoc",
+      "captureSha256": "ddd409e98ed9470981b2ce4732608753c1214438449f88e1cd614df13db54583"
+    },
+    "culled": {
+      "labels": [
+        "Viewport/Scene",
+        "Graph/G0Capture",
+        "scene",
+        "UI with read-only depth",
+        "composite to presentation"
+      ],
+      "endLabels": 5,
+      "submissions": 1,
+      "presents": 1,
+      "resources": [
+        "G0/InputTexture",
+        "G0/OffscreenColor",
+        "G0/OffscreenColor/Depth",
+        "G0/UniformBuffer",
+        "Ludus/Frame",
+        "Ludus/Frame (Baked)",
+        "Ludus/Queue"
+      ],
+      "draws": [
+        {
+          "event": 33,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "scene"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 41,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "scene"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 62,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "UI with read-only depth"
+          ],
+          "color": "G0/OffscreenColor",
+          "depth": "G0/OffscreenColor/Depth"
+        },
+        {
+          "event": 83,
+          "scopes": [
+            "Viewport/Scene",
+            "Graph/G0Capture",
+            "composite to presentation"
+          ],
+          "color": "Swapchain Image 92",
+          "depth": "2D Depth Attachment 109"
+        }
+      ],
+      "colorSha256": "bd3a5f16ae34d404a4220efd768cc4915ad14da136e5043cd4278c87100e2cde",
+      "swapchainSha256": "fcccafe3266fb779d6fc4f514b45268acdb79fd8d53f0e5211d2284dc6dc3ef7",
+      "artifact": "ludus-capture-1-5.renderdoc",
+      "captureSha256": "595edb007eab19571c094322cfe18556c005ee18ba143e501adb7ecbf7da6d74"
+    }
+  },
+  "verified": true
+}
