@@ -246,6 +246,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_game_host_session_tests
         tests/session_tests.cpp
         tests/hosted_timing_replay_tests.cpp
+        tests/paused_script_step_tests.cpp
         tests/frame_presenter_tests.cpp
         tests/hosted_frame_tracker_tests.cpp
         tests/render_frame_pool_tests.cpp)

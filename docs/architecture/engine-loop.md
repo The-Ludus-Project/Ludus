@@ -161,7 +161,9 @@ static dispatch share [`HostSession::RunLoop`](../../modules/runtime/game_host/s
    Pause allows non-advancing render updates. Step advances one tick and
    leaves the session paused. Fast-forward shares one held input snapshot
    across its batch. A supported `ScriptPaused` result suspends a partial
-   invocation. Other update errors fail the session.
+   invocation. If that was a Step, the
+   [script debugger finishes its tick](../development/project-live-reload.md#hosted-update-timing)
+   under Editor Pause. Other update errors fail the session.
 4. `presentFrame` selects the last completed `RenderParams` or the
    [World snapshot path](#3-the-engine-game-path-cannot-draw-a-world).
    A skipped acquisition counts as no submission. The
