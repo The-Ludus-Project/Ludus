@@ -26,6 +26,7 @@ using foundation::math::Vector3;
 constexpr usize POSE_LANES = 3;
 
 /// View schema text without its optional terminator.
+/// @pre The view is valid.
 [[nodiscard]] std::string_view GetText(BorrowedView<const char> text) noexcept
 {
     const usize size = text.GetSize();
@@ -78,6 +79,7 @@ CompileColumn(const WorldDataColumn& column, Column& outColumn, WorldDataError& 
     if (column.Kind > WorldDataColumnKind::AxisZWorld || column.Component.empty() == false ||
         column.Property.empty() == false || column.Input.Lanes != POSE_LANES ||
         (column.Input.Type != HostType::Float32 && column.Input.Type != HostType::Float64) ||
+        column.Input.Unit.IsValid() == false || column.Input.Space.IsValid() == false ||
         GetText(column.Input.Unit) != unit || GetText(column.Input.Space) != "World")
     {
         return Fail(

@@ -427,6 +427,16 @@ TEST_CASE("Invalid declarations keep the running activation")
     columns = KNIFE_COLUMNS;
     columns[2].Property = {};
     requireRejected(declaration);
+    // Annotation views without storage are rejected before their text is read.
+    columns = KNIFE_COLUMNS;
+    columns[0].Input.Unit = {nullptr, 1};
+    requireRejected(declaration);
+    REQUIRE(fixture.Session.Replace(0, declaration, error) == WorldDataStatus::InvalidPlan);
+    columns = KNIFE_COLUMNS;
+    columns[0].Input.Space = {nullptr, 1};
+    requireRejected(declaration);
+    REQUIRE(fixture.Session.Replace(0, declaration, error) == WorldDataStatus::InvalidPlan);
+    REQUIRE(fixture.Session.GetRecords(0).Version == 1);
     REQUIRE(fixture.Session.Activate({}, fixture.World, nullptr, error) == WorldDataStatus::InvalidPlan);
     REQUIRE(fixture.Session.Commit({nullptr, 1}) == Progress::Denied);
     REQUIRE(fixture.Session.Refresh(1) == Progress::Denied);
